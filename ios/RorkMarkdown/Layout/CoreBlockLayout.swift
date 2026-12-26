@@ -1108,10 +1108,12 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// Returns whether some lines draw between two horizontal places.
     func draws(lines range: Range<Int>, between left: CGFloat, and right: CGFloat) -> Bool {
-        unit.lines[range].contains { line in
-            line.drawn.range.map(Self.drawingExtent).map {
+        range.contains { line in
+            let backgrounds = unit.backgrounds.onLine(line).lazy.map { $0.x...$0.x + $0.width }
+            let ink = unit.lines[line].drawn.range
+            return (backgrounds + (ink.map { [$0] } ?? [])).map(Self.drawingExtent).contains {
                 $0.lowerBound < right && $0.upperBound > left
-            } ?? false
+            }
         }
     }
 

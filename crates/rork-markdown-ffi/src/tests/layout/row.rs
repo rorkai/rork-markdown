@@ -4,7 +4,7 @@ use super::unit::{EMPTY, PLAIN, contents, create, free, paragraph};
 use super::*;
 
 /// A row with the cells `ab cd` and `e` and one without text, in the font that [`tables`] describes
-/// at 10 points.
+/// at 10 points. The tail indent of its style would wrap every line.
 struct TestRow {
     fonts: Fonts,
     text: Vec<u16>,
@@ -47,7 +47,10 @@ impl TestRow {
             fonts,
             text: "ab cd\te\t".encode_utf16().collect(),
             paragraphs: [RmdStyledParagraphs {
-                style: STYLE,
+                style: RmdParagraphStyle {
+                    tail_indent: 1.0,
+                    ..STYLE
+                },
                 end: 8,
             }],
             runs: [RmdTextRun { end: 8, ..PLAIN }],
@@ -247,6 +250,8 @@ fn a_row_with_an_invalid_argument_returns_nothing() {
         ..RmdTextFormula::default()
     };
     let attachment = RmdTextAttachment::default();
+    let mut unpaired_surrogate = test.text.clone();
+    unpaired_surrogate[5] = 0xD800;
     let [first, second, third] = test.cells;
     let overlapping = [first, RmdCellText { start: 4, ..second }, third];
     let past_the_end = [first, second, RmdCellText { end: 9, ..third }];
@@ -280,6 +285,10 @@ fn a_row_with_an_invalid_argument_returns_nothing() {
         },
         RmdUnit {
             styled_paragraph_count: 0,
+            ..test.unit()
+        },
+        RmdUnit {
+            text: unpaired_surrogate.as_ptr(),
             ..test.unit()
         },
     ] {

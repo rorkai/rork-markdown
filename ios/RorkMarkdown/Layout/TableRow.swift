@@ -263,9 +263,9 @@ package struct TableRow {
                     width: columns.extent.upperBound,
                     fonts: fonts,
                     simplification: simplification,
-                    columns: zip(columns.widths.indices, columns.widths).map { column, width in
+                    columns: text.cellRanges.indices.map { column in
                         let left = columns.textEdge(ofColumn: column)
-                        return left...left + width
+                        return left...left + columns.widths[column]
                     }
                 )
             )

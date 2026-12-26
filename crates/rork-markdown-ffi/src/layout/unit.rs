@@ -333,10 +333,9 @@ pub unsafe extern "C" fn rmd_unit_layout_create(
 ///
 /// # Safety
 ///
-/// `layout` is null or a unit layout from `rmd_unit_layout_create` that is not being freed, and
-/// nothing reads the pointers of `*out_contents` once it is. `out_contents` is null or points to
-/// aligned storage for the contents, which may be uninitialized and which nothing else reads or
-/// writes during the call.
+/// `layout` is null or a unit layout of this library that is not being freed, and nothing reads the
+/// pointers of `*out_contents` once it is. `out_contents` is null or points to aligned storage for
+/// the contents, which may be uninitialized and which nothing else reads or writes during the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_unit_layout_contents(
     layout: Option<&RmdUnitLayout>,
@@ -360,10 +359,10 @@ pub unsafe extern "C" fn rmd_unit_layout_contents(
 ///
 /// # Safety
 ///
-/// `layout` is null or a unit layout from `rmd_unit_layout_create` that is not being freed, and
-/// nothing uses the display list of `*out_paragraph` once it is. `out_paragraph` is null or points
-/// to aligned storage for the paragraph, which may be uninitialized and which nothing else reads or
-/// writes during the call.
+/// `layout` is null or a unit layout of this library that is not being freed, and nothing uses the
+/// display list of `*out_paragraph` once it is. `out_paragraph` is null or points to aligned storage
+/// for the paragraph, which may be uninitialized and which nothing else reads or writes during the
+/// call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_unit_layout_paragraph(
     layout: Option<&RmdUnitLayout>,
@@ -409,10 +408,10 @@ pub unsafe extern "C" fn rmd_unit_layout_paragraph(
 ///
 /// # Safety
 ///
-/// `layout` is null or a unit layout from `rmd_unit_layout_create` that is not being freed.
-/// `out_rectangles` points to `capacity` writable rectangles unless `capacity` is 0, and they may be
-/// uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which may be
-/// uninitialized. The outputs do not overlap, and nothing else reads or writes them during the call.
+/// `layout` is null or a unit layout of this library that is not being freed. `out_rectangles`
+/// points to `capacity` writable rectangles unless `capacity` is 0, and they may be uninitialized.
+/// `out_count` is null or points to aligned storage for a `size_t`, which may be uninitialized. The
+/// outputs do not overlap, and nothing else reads or writes them during the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_unit_layout_decorations(
     layout: Option<&RmdUnitLayout>,
@@ -460,9 +459,9 @@ pub unsafe extern "C" fn rmd_unit_layout_decorations(
 ///
 /// # Safety
 ///
-/// `layout` is null or points to a pointer that is null or holds a unit layout from
-/// `rmd_unit_layout_create`. No other thread is using that layout, nothing else frees it, and no
-/// pointer from `rmd_unit_layout_contents` is read once the call begins.
+/// `layout` is null or points to a pointer that is null or holds a unit layout of this library. No
+/// other thread is using that layout, nothing else frees it, and no pointer from
+/// `rmd_unit_layout_contents` is read once the call begins.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_unit_layout_free(
     layout: Option<&mut *mut RmdUnitLayout>,

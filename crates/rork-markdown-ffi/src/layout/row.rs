@@ -30,8 +30,8 @@ pub struct RmdCellPlacement {
     /// The width of the cell's text that `rmd_table_row_widths` gave, or infinity when the caller
     /// does not know it.
     ///
-    /// A cell that fits its column by this width lays out without wrapping first. The core does not
-    /// read it when it gets the `RmdTableRow` itself.
+    /// A cell that fits its column by this width lays out without wrapping first. With an
+    /// `RmdTableRow` the core takes the width from there, but this one still has to be valid.
     pub text_width: f64,
 }
 
@@ -72,7 +72,8 @@ pub struct RmdTableRow {
 /// Lays out the cells of a table row on lines that do not wrap.
 ///
 /// `unit` is a unit with `cells`, or an empty one. Each cell lays out alone, as
-/// `rmd_unit_layout_create` does it, and the widths in the styles of the unit do not count.
+/// `rmd_unit_layout_create` does it, and the widths and the tail indents above 0 in the styles of
+/// the unit do not count.
 ///
 /// The caller owns the row and releases it with `rmd_table_row_free`. It keeps no pointer to the
 /// unit or the state. The call fails as `rmd_unit_layout_create` does. It also returns

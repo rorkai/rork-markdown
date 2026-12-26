@@ -273,25 +273,30 @@ func spacesLeaveALeaningLetterWhole() throws {
 }
 
 @Test(
-    "Parts of a tall row draw what the whole row draws, also ink that leaves its line"
+    "Parts of a row draw what the whole row draws, also ink that leaves its line and spaces of code"
 )
 func partsOfARowDrawTheWholeRow() throws {
     let letters = Array(repeating: "Ǻ", count: 24).joined(separator: "<br>")
-    var table = try TableSample("| A | B |\n|---|--:|\n| \(letters) | b |")
+    var table = try TableSample("| A | B |\n|---|--:|\n| \(letters) | `b          ` |")
     table.style.body.font = try #require(UIFont(name: "AvenirNext-Regular", size: 17))
     let row = try table.layouts().rows[1]
     let whole = InkCanvas(width: row.contentWidth, height: row.height) { context in
         row.draw(lines: row.lines.indices, in: context, for: .standard)
     }
-    let parts = InkCanvas(width: row.contentWidth, height: row.height) { context in
-        for top in stride(from: 0, to: row.height, by: 16) {
-            context.saveGState()
-            context.clip(to: CGRect(x: 0, y: top, width: row.contentWidth, height: 16))
-            row.draw(lines: row.lines.indices, in: context, for: .standard)
-            context.restoreGState()
+    let bounds = CGRect(x: 0, y: 0, width: row.contentWidth, height: row.height)
+    for (width, height) in [(bounds.width, 16), (16, bounds.height)] {
+        let parts = InkCanvas(width: bounds.width, height: bounds.height) { context in
+            for x in stride(from: 0, to: bounds.width, by: width) {
+                for y in stride(from: 0, to: bounds.height, by: height) {
+                    context.saveGState()
+                    context.clip(to: CGRect(x: x, y: y, width: width, height: height))
+                    row.draw(lines: row.lines.indices, in: context, for: .standard)
+                    context.restoreGState()
+                }
+            }
         }
+        #expect(parts == whole)
     }
-    #expect(parts == whole)
 }
 
 @Test(

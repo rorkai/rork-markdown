@@ -152,14 +152,14 @@ pub const RMD_CELL_ALIGNMENT_RIGHT: RmdCellAlignment = 3_u32;
 pub struct RmdCellText {
     /// The offset in UTF-16 code units where the text starts.
     pub start: u32,
-    /// The offset where the text ends, which is `start` for a cell without text.
+    /// The offset where the text ends, which is `start` for a cell without text beside other cells.
+    /// In a row of one cell, `rmd_unit_text_create` gives a zero-width space to a cell without text.
     pub end: u32,
-    /// The color of the text outside links, code spans and the like.
+    /// The color of the line of a cell without text.
     pub color: u32,
     /// Where the lines of the cell lie in its column.
     pub alignment: RmdCellAlignment,
-    /// The index of the font of that text. The line of a cell without text is as high as this font
-    /// makes it.
+    /// The index of the font that decides how high the line of a cell without text is.
     pub font: u16,
     /// Whether the column should be wide enough for every word of the cell, as for one of the header
     /// row, and not only for the first one with the text before it on its line.
@@ -472,13 +472,18 @@ impl<'a> UnitText<'a> {
         let length = u32::try_from(self.text.len()).ok()?;
         let mut position = 0;
         let is_in_order = self.cells.iter().all(|cell| {
-            let follows = position <= cell.range.start && cell.range.start <= cell.range.end;
+            let between = position..cell.range.start;
+            let follows = between.start <= between.end && cell.range.start <= cell.range.end;
             position = cell.range.end;
             let is_boundary = |offset| unit_text::is_boundary(self.text, offset);
-            follows && is_boundary(cell.range.start) && is_boundary(cell.range.end)
+            follows
+                && is_boundary(cell.range.start)
+                && is_boundary(cell.range.end)
+                && is_utf16(part(self.text, &between))
         });
         if !is_in_order
             || position > length
+            || !is_utf16(part(self.text, &(position..length)))
             || self.cells.is_empty() && length > 0
             || self.styles.last().map_or(0, |style| style.end) != length
             || self.styles.windows(2).any(|pair| pair[1].end < pair[0].end)
@@ -573,9 +578,13 @@ impl<'a> UnitText<'a> {
         self.measured_words = None;
     }
 
+    /// Ends the lines at a width instead of a distance from their start.
     fn set_width(&mut self, width: f64) {
         for paragraphs in &mut self.styles {
             paragraphs.style.width = width;
+            if paragraphs.style.tail_indent > 0.0 {
+                paragraphs.style.tail_indent = 0.0;
+            }
         }
     }
 
@@ -1065,6 +1074,11 @@ fn merge(offsets: &mut Vec<u32>, others: Vec<u32>) {
 /// Returns the code units of a text in a range that lies inside it.
 fn part<'a>(text: &'a [u16], range: &Range<u32>) -> &'a [u16] {
     &text[range.start as usize..range.end as usize]
+}
+
+/// Returns whether every surrogate of a text has its other half beside it.
+fn is_utf16(text: &[u16]) -> bool {
+    char::decode_utf16(text.iter().copied()).all(|character| character.is_ok())
 }
 
 /// Returns the values at the start of `values` that `is_before` holds for, and leaves the others.

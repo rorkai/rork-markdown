@@ -19,6 +19,7 @@ use rork_markdown_layout::style::{
 };
 use rork_markdown_layout::table::{CellAlignment, MeasuredWords};
 use rork_markdown_layout::typesetter::{DEFAULT_TAB_STOPS, ParagraphStyle};
+use rork_markdown_layout::unit::TextRun;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -481,6 +482,8 @@ fn a_row_joins_the_texts_of_its_cells_with_tabs() -> Result {
             assert_eq!(own.cells.len(), 1);
             assert_eq!(own.cells[0].range.end as usize, own.text.len());
             let shown = if text(own) == "\u{200B}" {
+                let look = own.runs.first().ok_or("no run")?;
+                assert_eq!(cell.look, TextRun { end: 0, ..*look });
                 &[]
             } else {
                 &own.text[..]
@@ -1034,6 +1037,24 @@ fn a_cell_tells_only_what_its_own_records_show() -> Result {
     };
     let ranges = block_with(row, &STYLE, &options)?.record_ranges;
     assert_eq!(ranges, [0..3, 0..1, 0..1, 1..3]);
+    Ok(())
+}
+
+#[test]
+fn the_line_breaks_that_a_cell_leaves_out_show_nothing_of_the_next_cell() -> Result {
+    let row = &units("| a<br><br> | bc |\n| - | - |\n")[0];
+    let options = BlockTextOptions {
+        locates_records: true,
+        ..*OPTIONS
+    };
+    let block = block_with(row, &STYLE, &options)?;
+    assert_eq!(text(&block), "a\tbc");
+    let ranges = row.records.iter().zip(&block.record_ranges);
+    let breaks: Vec<_> = ranges
+        .filter(|(record, _)| record.kind == RecordKind::InlineHtml)
+        .map(|(_, range)| range.clone())
+        .collect();
+    assert_eq!(breaks, [1..1, 1..1]);
     Ok(())
 }
 

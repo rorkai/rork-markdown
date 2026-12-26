@@ -766,12 +766,23 @@ impl<'a> Builder<'a> {
         if !self.options.is_plain_text {
             self.direct_paragraphs();
         }
+        self.end_ranges(0..usize::MAX);
+        self.block
+    }
+
+    /// Ends the ranges of some records where the text ends.
+    fn end_ranges(&mut self, records: Range<usize>) {
         let length = self.block.len();
-        for range in &mut self.block.record_ranges {
+        let first = self.options.cell.unwrap_or(0);
+        let ranges = self
+            .block
+            .record_ranges
+            .iter_mut()
+            .skip(records.start.saturating_sub(first));
+        for range in ranges.take(records.len()) {
             range.end = range.end.min(length);
             range.start = range.start.min(range.end);
         }
-        self.block
     }
 
     /// Gives the markers beside a card and the thematic breaks the direction of the text around
