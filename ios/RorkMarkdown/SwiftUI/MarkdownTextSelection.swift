@@ -26,16 +26,15 @@ extension View {
     /// Turn selection off where a long press on the text should reach a gesture of an enclosing
     /// view, such as a context menu. A long press on a link opens the link's own menu either way.
     ///
-    /// A Markdown view that keeps a growing reply at the end of a scroll view stops doing so
-    /// while the reader touches the scroll view or holds a selection in it, so the selected text
-    /// stays where it is. A scroll view with `.defaultScrollAnchor(.bottom, for: .initialOffset)`
-    /// still follows the end on its own until the reader drags it. On the iOS 26.5 and 27.2
-    /// simulators, text that the reader selects at the end of a streaming reply then moves up
-    /// with each update (2026-12-13). Selecting text above the end, or after the reply is
-    /// complete, works as usual.
+    /// A Markdown view that keeps a scroll view at the end of growing text stops doing so while the
+    /// reader touches the scroll view or holds a selection in it, so the selected text stays where
+    /// it is. A scroll view with `.defaultScrollAnchor(.bottom, for: .initialOffset)` still follows
+    /// the end on its own until the reader drags it. On the iOS 26.5 and 27.2 simulators, a
+    /// selection at the end of growing text then moves up with each update (2026-12-13). Selecting
+    /// text above the end, or after the text is complete, works as usual.
     ///
     /// ```swift
-    /// Markdown(message.text)
+    /// Markdown(note.text)
     ///     .markdownTextSelection(.disabled)
     /// ```
     ///

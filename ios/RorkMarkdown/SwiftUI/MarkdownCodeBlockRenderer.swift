@@ -7,20 +7,20 @@ public import UIKit
 ///
 /// A renderer suits content that cannot show half of its source, such as a diagram or a chart
 /// that a block describes. While a block streams, the built-in code block draws it. Once a later
-/// block starts or the reply is complete, the view calls ``makeBody(code:)`` with the block's
+/// block starts or the text is complete, the view calls ``makeBody(code:)`` with the block's
 /// whole code and shows the result in place of the built-in block.
 ///
 /// The view calls ``makeBody(code:)`` once for each block and measures the result once for each
-/// width it lays the reply out at. It proposes the width of the built-in block's card and no
+/// width it lays the text out at. It proposes the width of the built-in block's card and no
 /// height, so the result takes its ideal height. Give a view without one, such as a chart, a frame
 /// with a height. A view whose height changes later, such as after it loads something, keeps the
 /// height of its first measurement, so give it a fixed size while it loads. The view draws in a
-/// layer of its own, so its updates never lay out the rest of the reply. It takes the place of the
+/// layer of its own, so its updates never lay out the rest of the text. It takes the place of the
 /// card, without the padding, background or header of the code block style.
 ///
-/// The card spans the width of the reply. Inside a list or a quote, it starts where the text
-/// around it does. The reader's selection skips the block, and VoiceOver reads what the view's
-/// own elements describe.
+/// The card spans the width of the Markdown view. Inside a list or a quote, it starts where the
+/// text around it does. The reader's selection skips the block, and VoiceOver reads what the
+/// view's own elements describe.
 ///
 /// A view compares renderers with `==` and makes its blocks' views again only when the renderer
 /// changes. If several Markdown views share a renderer, give it the same value each time, so that
@@ -37,7 +37,7 @@ public import UIKit
 ///     }
 /// }
 ///
-/// Markdown(reply)
+/// Markdown(text)
 ///     .markdownCodeBlockRenderer(PaletteRenderer())
 /// ```
 ///
@@ -64,7 +64,7 @@ public protocol MarkdownCodeBlockRenderer: Equatable {
     /// Returns the view of a code block that has closed.
     ///
     /// - Parameter code: The block's whole code and its language.
-    /// - Returns: The view that the reply shows in place of the block.
+    /// - Returns: The view to show in place of the block.
     @ViewBuilder
     func makeBody(code: MarkdownCode) -> Body
 }
@@ -138,7 +138,7 @@ public protocol MarkdownStreamingCodeBlockRenderer: Equatable {
     /// Returns the view of a code block, which shows the block's lines as they arrive.
     ///
     /// - Parameter code: The lines of the block, which the view updates as the block grows.
-    /// - Returns: The view that the reply shows in place of the block.
+    /// - Returns: The view to show in place of the block.
     @ViewBuilder
     func makeBody(code: MarkdownStreamingCode) -> Body
 }
@@ -164,8 +164,8 @@ extension MarkdownStreamingCodeBlockRenderer {
 /// off lays out all of its text when it is measured, so it slows down as the block grows.
 ///
 /// Once the block leaves the area near the screen, the Markdown view lets go of its view. If the
-/// block comes back, it makes a new view and appends the whole code again. In rare cases, a
-/// streamed reply changes code before its end. The view then also starts over with a new view.
+/// block comes back, it makes a new view and appends the whole code again. In rare cases, text that
+/// arrives later changes code before its end. The view then also starts over with a new view.
 ///
 /// ```swift
 /// struct LogRenderer: MarkdownCodeBlockUIViewRepresentable {
@@ -201,7 +201,7 @@ public protocol MarkdownCodeBlockUIViewRepresentable: Equatable {
     ///
     /// - Parameter language: The first word of the block's info string, or `nil` if the block
     ///   names no language.
-    /// - Returns: The view that the reply shows in place of the block.
+    /// - Returns: The view to show in place of the block.
     func makeUIView(language: String?) -> UIViewType
 
     /// Adds code that arrived at the end of a block to the block's view.
@@ -347,8 +347,8 @@ private struct CodeBlockRendererModifier: ViewModifier {
     }
 }
 
-/// A code block renderer of any of the three kinds, which a reply compares with the renderer's
-/// own `==`.
+/// A code block renderer of any of the three kinds, which a document compares with the
+/// renderer's own `==`.
 @MainActor
 package final class CodeBlockRenderer {
     /// How a renderer draws the blocks it takes.

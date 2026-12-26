@@ -239,7 +239,7 @@ struct MarkdownStyleInputs: Equatable {
     /// Returns the layout style of the theme.
     ///
     /// Colors become dynamic UIKit colors, so a change of appearance or contrast draws the
-    /// reply again without a new layout.
+    /// document again without a new layout.
     @MainActor
     func layoutStyle() -> LayoutStyle {
         let traits = Self.traits(for: dynamicTypeSize, legibilityWeight: legibilityWeight)

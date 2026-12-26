@@ -7,12 +7,12 @@ extension View {
     /// else, or pass an empty set to turn math off.
     ///
     /// ```swift
-    /// Markdown(message.text)
+    /// Markdown(note.text)
     ///     .markdownMathDelimiters([.doubleDollar, .parentheses, .brackets, .fence])
     /// ```
     ///
     /// A single `$` opens a formula only where it does not look like a price or a shell variable,
-    /// so `$5 and $10` stays text. While a reply streams in, text after such a `$` that can still
+    /// so `$5 and $10` stays text. While the text grows, the part after such a `$` that can still
     /// be either one stays hidden for at most 400 milliseconds.
     ///
     /// A view that gets a new set reads its whole text again and drops the reader's selection.

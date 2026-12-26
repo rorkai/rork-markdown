@@ -21,7 +21,7 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make docs` | Builds the DocC documentation and fails on any warning. |
 | `make xcframework` | Builds the core into `.build/xcframework/CRorkMarkdown.xcframework`, which the package links, with `LICENSE` and `NOTICE` next to its libraries, and fails if one of its libraries exports more than the C API. Run it before opening the package in Xcode. The targets that build the package run it first. |
 | `make demo` | Builds the demo app in Release and opens it on the newest iPhone simulator, or on `SIMULATOR`, with the conversation that `DEMO_SCENARIO` names. |
-| `make reply-geometry` | Writes where everything in a set of replies lies to the folder that `GEOMETRY` names, for a comparison before and after a change to the layout, as [Testing.md](docs/Testing.md#geometry-of-replies) describes. |
+| `make reply-geometry` | Writes where everything in a set of documents lies to the folder that `GEOMETRY` names, for a comparison before and after a change to the layout, as [Testing.md](docs/Testing.md#geometry-of-documents) describes. |
 | `make header` | Regenerates the C header of the FFI crate with cbindgen. |
 | `make fixtures` | Writes the patch fixtures in `fixtures/patches` and the display list fixtures in `fixtures/display-lists` again from their cases. |
 | `make documents` | Writes the shared benchmark documents in `fixtures/documents` again from their generator. |
@@ -32,7 +32,7 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make check-tables` | Downloads the same data as `make tables` and fails if the core's character tables differ from what `make tables` writes. |
 | `make notices` | Writes the part of `NOTICE` that holds the license files of every crate that the C library compiles in, from the crates that `Cargo.lock` pins. |
 | `make check-notices` | Fails if `NOTICE` differs from what `make notices` writes, such as after a dependency was added or updated. |
-| `make fuzz` | Streams 1,000 seeded random replies into the core parser in random chunks and fails if a patch does not apply or the model differs from a parse of the reply so far, as [Testing.md](docs/Testing.md#fuzzing) describes. `FUZZ_ARGUMENTS` picks the seed and the cases. |
+| `make fuzz` | Streams 1,000 seeded random documents into the core parser in random chunks and fails if a patch does not apply or the model differs from a parse of the text so far, as [Testing.md](docs/Testing.md#fuzzing) describes. `FUZZ_ARGUMENTS` picks the seed and the cases. |
 | `make miri` | Installs the nightly toolchain that the Makefile pins, with Miri, and runs the tests of the FFI crate under Miri, as [Testing.md](docs/Testing.md#miri) describes. |
 | `make check-android` | Builds the Android library with Gradle, runs its unit tests and Android lint, and fails if the release AAR holds a path of the machine that built it. |
 | `make check-header-import` | Type-checks a Swift file that uses every export and constant of the C header, so a header that Swift imports with the wrong types fails. |

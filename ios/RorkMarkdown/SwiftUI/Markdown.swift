@@ -1,13 +1,13 @@
 public import SwiftUI
 import UIKit
 
-/// A view that shows Markdown text, such as a reply that a language model streams.
+/// A view that shows Markdown text, whether it is finished or still being written.
 ///
-/// Pass the whole text each time it grows, with `isComplete` set to `false` until it stops. If
-/// the new text starts with the text before it and that text was not complete, the view parses
-/// and lays out only what it adds. Any other text replaces the reply and is parsed again from the
-/// start. To tell the two apart, the view compares the bytes of the previous text, which takes
-/// about 6 µs for a 300 KB reply on a Mac with an M5 Max.
+/// Pass the whole text each time it grows, with `isComplete` set to `false` until it stops. If the
+/// new text starts with the text before it and that text was not complete, the view parses and lays
+/// out only what it adds. Any other text replaces the old one and is parsed from the start. To tell
+/// the two apart, the view compares the bytes of the previous text, which takes about 6 µs for a
+/// document of 300 KB on a Mac with an M5 Max.
 ///
 /// A text that only checks or unchecks tasks, such as `- [ ] Milk` that becomes `- [x] Milk`, is
 /// parsed again too, but it does not replace the reply. The blocks that it does not change stay
@@ -15,7 +15,7 @@ import UIKit
 /// one is ready, also if the text is long.
 ///
 /// ```swift
-/// Markdown(message.text, isComplete: !message.isWriting)
+/// Markdown(note.text, isComplete: note.isComplete)
 ///     .font(.body)
 ///     .lineHeight(.exact(points: 24))
 ///     .markdownBlockSpacing(12)
@@ -68,9 +68,9 @@ import UIKit
 /// height the environment asks for. A smaller line height leaves the natural height, so the
 /// glyphs of one line never reach into the next.
 ///
-/// The view takes the width it is offered and the height its text needs. A reply that lays out
-/// within a few milliseconds has its exact height in its first frame. A longer one lays out
-/// what is on screen first and estimates the rest, then swaps in the exact heights at once.
+/// The view takes the width it is offered and the height its text needs. A document that lays out
+/// within a few milliseconds has its exact height in its first frame. A longer one lays out what is
+/// on screen first and estimates the rest, then swaps in the exact heights at once.
 ///
 /// A text of 40 KB or more that replaces the text before it, such as a finished reply that a
 /// conversation opens, is parsed away from the main thread. Until the parse ends, the
@@ -78,11 +78,11 @@ import UIKit
 /// blocks keep that height when they arrive, unless the spacing between them alone is taller,
 /// until their exact heights replace it. If the view was on screen during the parse, the blocks
 /// that start around its visible area then lay out away from the main thread as well, and the
-/// view draws the reply once they have. A block that starts further up lays out its visible part
+/// view draws the text once they have. A block that starts further up lays out its visible part
 /// on the main thread.
 ///
 /// If a scroll view encloses the view and shows the end of its content, it keeps showing the end
-/// as the reply grows, until the reader scrolls. Otherwise the view scrolls it by the distance
+/// as the text grows, until the reader scrolls. Otherwise the view scrolls it by the distance
 /// that a change moves the text at the top of the visible area, so the text the reader sees stays
 /// where it is. A `UITableView` sets its content offset itself, so there the view only keeps
 /// showing the end, and only once the reader or the app has scrolled to it. If the host sets the
@@ -187,7 +187,7 @@ private struct MarkdownSurface: UIViewRepresentable {
     }
 }
 
-/// The reply of a ``Markdown`` view and the style it was laid out with.
+/// The document of a ``Markdown`` view and the style it was laid out with.
 @MainActor
 private final class MarkdownSurfaceCoordinator {
     private(set) var document: ReplyDocument?
@@ -196,7 +196,7 @@ private final class MarkdownSurfaceCoordinator {
     private var mathDelimiters = MarkdownMathDelimiters()
     private var openURL: OpenURLAction?
 
-    /// The document that a host keeps and the view shows, or `nil` when the view owns its reply.
+    /// The document that a host keeps and the view shows, or `nil` when the view owns its document.
     private var hostDocument: MarkdownDocument?
 
     /// Whether the view shows a document that a host keeps, whose width the host sets.
@@ -204,8 +204,8 @@ private final class MarkdownSurfaceCoordinator {
         hostDocument != nil
     }
 
-    /// Returns the height of the reply at a width that SwiftUI proposes, or `nil` before the view
-    /// shows content.
+    /// Returns the height of the document at a width that SwiftUI proposes, or `nil` before the
+    /// view shows content.
     ///
     /// A host's document keeps the width that the host gave it, so the view reports the
     /// document's height for every proposal and never lays the document out at another width.
@@ -219,7 +219,7 @@ private final class MarkdownSurfaceCoordinator {
         return document?.layout.height(forProposedWidth: width)
     }
 
-    /// Shows new content and returns the reply that holds it.
+    /// Shows new content and returns the document that holds it.
     func update(_ content: MarkdownContent, environment: EnvironmentValues) -> ReplyDocument {
         openURL = environment.openURL
         let document: ReplyDocument
@@ -243,9 +243,9 @@ private final class MarkdownSurfaceCoordinator {
         return document
     }
 
-    /// Shows new text, after it lays the reply out again if the environment changed its style.
+    /// Shows new text, after it lays the document out again if the environment changed its style.
     ///
-    /// A parser keeps its math delimiters for its whole life, so a new set starts a new reply.
+    /// A parser keeps its math delimiters for its whole life, so a new set starts a new document.
     private func update(
         text: String,
         isComplete: Bool,

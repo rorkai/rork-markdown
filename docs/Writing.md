@@ -103,7 +103,7 @@ The problems in these two examples are invented. The first one describes a quote
 
 > Stale ink survives the epoch bump in the fold arm. Since #412 the last unit keeps its serial, so 7 of 64 probes at two widths show one row of glyphs too many.
 
-The rewrite says what the reader of a reply sees, and leaves the cause to the pull request that fixes it.
+The rewrite says what the reader of a document sees, and leaves the cause to the pull request that fixes it.
 
 > When someone folds a long quote, its last line stays on the screen, on top of the text below, until they scroll.
 
@@ -113,7 +113,7 @@ The second one is a comment on an issue that already lists problems with footnot
 
 It becomes one more item of that list, and nobody has to read the thread to understand it.
 
-> - [ ] While a reply is still arriving, a tap on a footnote number can open the next footnote.
+> - [ ] While a document is still arriving, a tap on a footnote number can open the next footnote.
 
 [Issue #101](https://github.com/rorkai/rork-markdown/issues/101) has this form for a list of problems. [Issue #248](https://github.com/rorkai/rork-markdown/issues/248) describes a single one. It opens with what someone sees and when, and only then gives the cause and the fix, in the words of the code, for the person who works on it.
 

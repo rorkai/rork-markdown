@@ -1,8 +1,8 @@
 import RorkMarkdown
 import SwiftUI
 
-/// Draws the images of a reply as pictures that the app makes from symbols, each after a moment of
-/// loading.
+/// Draws the images of a document as pictures that the app makes from symbols, each after a moment
+/// of loading.
 ///
 /// The address of a picture names a symbol and a size, as in `demo:mountain.2.fill?300x200`. An
 /// address without a size gets a notice in place of a picture, and an image between words is as

@@ -1,108 +1,73 @@
 # Text engine measurements
 
-This document holds the measurements for the design in [TextEngine.md](TextEngine.md). It sets the budgets before anything is measured, lists each risk with the measurement that shows it and its bar, and records the numbers measured so far. The design links to the numbers here instead of repeating them. Every number from a phone comes from an iPhone 17 Pro at 120 Hz. A comparison with today's renderer means `main` at the time of the measurement, and each result names the commit of `main` it was measured on.
+This document holds the measurements behind [TextEngine.md](TextEngine.md). It gives the budgets, how the tests compare text with that of iOS, the facts that a rule of the engine relies on, and the numbers that chose a rule. The design links to them instead of repeating them. Every number from a phone comes from an iPhone 17 Pro at 120 Hz. A comparison with `main` names the commit of `main` that it ran on.
+
+iOS lays out its own text with TextKit 2. A row about TextKit 2 therefore says what iOS does.
 
 ## Budgets
 
-These budgets are set before the prototype runs, so that the numbers judge the design instead of the design setting its own bar. If a measurement misses a budget, the design changes.
+If a measurement misses a budget, the design changes.
 
 | Budget | Bar |
 | --- | --- |
 | Binary size that the layout crate and its dependencies add to a stripped arm64 app | At most 2 MB, on top of the parser's 800 KB |
-| Memory that a laid-out reply keeps, by the library's estimate | At most 9.9 MB for the 318 KB reply that `scroll-long` shows, a third of the last estimate for TextKit's layouts of it. For the tables reply and a CJK reply, at most what the core kept in the release before, because no run measured TextKit's layouts of either. [Memory of a laid-out reply](#memory-of-a-laid-out-reply) has the runs. |
-| Process footprint while the 318 KB reply scrolls | At most `main` on the same run, judged by five alternating pairs |
-| Process footprint with several long replies open | At most `main` on the same run |
-| One append to an open paragraph of 6,225 characters, the longest one in 31,482 public replies, laid out whole | At most 20 ms on the phone, a quarter of the 80 ms between appends. [Streaming](TextEngine.md#streaming) says why an append lays out the whole paragraph. |
-| Frames during a 15-second fast scroll through the 318 KB reply and through the 200-message conversation, with and without a held selection | No frame presented later than one refresh interval after the previous one, at the median of five runs. A miss is recorded here, and the bar stays. |
+| Memory that a laid-out document keeps, by the library's estimate | At most 9.9 MB for the 318 KB document that `scroll-long` shows. For the document of tables and a CJK document, at most what the core kept in the release before. [Memory of a laid-out document](#memory-of-a-laid-out-document) has the runs. |
+| Process footprint while the 318 KB document scrolls | At most `main` on the same run, judged by five alternating pairs. The tiles, the laid-out text, the fonts and the rest of the process are also measured on their own. |
+| Process footprint with several long documents open | At most `main` on the same run, with the same parts measured on their own |
+| One append to an open paragraph of 6,225 characters, the longest one in 31,482 public model replies, laid out whole | At most 20 ms on the phone, a quarter of the 80 ms between appends. [Streaming](TextEngine.md#streaming) says why an append lays out the whole paragraph. |
+| Frames during a 15-second fast scroll through the 318 KB document and through the 200-message conversation, with and without a held selection | No frame presented later than one refresh interval after the previous one, at the median of five runs. A miss is recorded here, and the bar stays. |
 | Text against a UIKit view beside it | 0 frames apart |
-| Time to the first text of a reply, end to end | No later than today's renderer |
+| Time to the first text of a document, end to end | No later than on `main` without the change |
 | Font setup, as the first layout after launch minus the same layout repeated | At most 2 ms |
-| Layout of a reply on one core | For the whole of `mixed` and of `table-1000`, no slower than the core in the release before, timed with `core-layout` in both builds by turns on the same device. The bar was TextKit's time until the library dropped its TextKit layout, and [the core met it on a simulator](#layout-against-textkit) (2026-12-25). |
+| Layout of a document on one core | For the whole of `mixed` and of `table-1000`, no slower than in the release before, timed with `core-layout` in both builds by turns on the same device |
+| Layout of the whole 318 KB document after a new width, while its last paragraph streams | At most twice the time of the same layout without the stream |
 
-## Risks
+## Comparison with TextKit 2
 
-| Risk | Measurement | Bar |
-| --- | --- | --- |
-| Glyph advances differ from Core Text | Advance and position of each glyph from each shaper, for every sample at every Dynamic Type size | Each advance within 0.01 pt, and the drift at a line's end within a quarter of a device pixel, or the font is listed for the Core Text shaper |
-| Glyphs or fallback fonts differ from TextKit | The [pixel matrix](#pixel-matrix), and the font of every cluster in the corpus, which holds Hangul followed by Han and by 、, and different fallback scripts and emoji next to each other in each order | Within the matrix's tolerances, and no fallback font that differs |
-| A theme or fallback font yields no tables | `CTFontCopyTable` for every theme font and every fallback font the corpus reaches, on the phone | Every font yields its tables |
-| Lines break in other places | Range of every line in the corpus, at every width from 200 to 500 pt in steps of 1 pt and at every Dynamic Type size | Identical, or an [accepted difference](#accepted-line-differences) |
-| Carets differ | Every caret position of the right-to-left and mixed samples against TextKit's | Equivalent positions, as TextEngine.md defines them |
-| Streaming costs grow with the paragraph | The lengths of the paragraphs, list items and quotes in public replies, and the time to lay out the longest one whole | The append budget |
-| A full layout never commits while text streams | A full layout of the 318 KB reply after a width change while its last paragraph streams | It commits, in at most twice the time of the same layout without the stream |
-| Layout gets slower | The 318 KB reply and the table of 1,000 rows on one core | The layout budget |
-| Workers wait on each other | Throughput, and the time workers spend waiting, each on its own, for 1,000 independent paragraphs of CJK and mixed text on one core and on all cores | All cores at least twice the throughput of one |
-| Frames drop while scrolling | Presented frames, counted against the display's refresh interval, during the scrolls of the scrolling budget on the phone | The scrolling budget |
-| Text and views move apart | A capture of the phone's screen over USB against a UIKit sibling, during each motion that [Staying in step with UIKit](TextEngine.md#staying-in-step-with-uikit) lists, with presented times. A row that was already drawn and lacks its text counts as apart. A high-speed camera that films every refresh confirms a result of 0. | The budget for text against a UIKit view |
-| The first text is late | Time from opening each benchmark reply to its first text, a CJK reply at the largest text size, a cold open, and a fast scroll into a discarded document that holds one very long paragraph of mixed-direction text | The time to first text budget |
-| Layout holds more memory than planned | The library's estimate for the laid-out 318 KB reply, the tables reply and a CJK reply | The memory budget |
-| The process grows | Footprint while the 318 KB reply scrolls and with several long replies open, with each part of the [footprint](#footprint) on its own | The footprint budgets |
-| The binary grows too much | Size added to a stripped arm64 app | The binary size budget |
-| Font setup slows the first layout | The first layout after launch minus the same layout repeated | The font setup budget |
-| Selection or VoiceOver regresses | `CoreDrawingTests` and `CoreDisplayListTests` compare carets, hit tests and selections with TextKit 2. `SpokenUnitTests` and `TableElementTests` check what VoiceOver reads and that its elements stay while text streams. No test runs VoiceOver itself, so a person checks it on the phone while text streams, off the screen and with each accessibility setting. | Every test passes, and VoiceOver keeps its place and reads all text |
+The tests lay out the same samples with the core and with TextKit 2. The samples hold headings, paragraphs, lists, quotes and code, but no table, HTML or display formula. They add Chinese text with quotation marks, scripts without spaces between words and the 16 samples of the text-correctness corpus in `ios/RorkMarkdownTests/Fixtures/TextCorrectness.json`. The corpus includes mixed direction, stacked marks and every script that [Engineering.md](Engineering.md#text-correctness) names.
 
-### Footprint
+### Lines
 
-The footprint measurements report these parts on their own.
-
-- The tiles.
-- The laid-out text.
-- Font tables, the shaping state of each font and the fallback cache.
-- The rest of the process.
-
-## Pixel matrix
-
-The matrix covers the 16 samples of the text-correctness corpus in `ios/RorkMarkdownTests/Fixtures/TextCorrectness.json`, which include mixed direction, stacked marks and every script that [Engineering.md](Engineering.md#text-correctness) names. It adds bold and italic, code, and an underlined sample with descenders. Each sample runs at the default and the largest text size, in light and dark.
-
-Both images are drawn at the device's scale in the same color space and compared in 8-bit channels. A pixel differs when any channel differs by more than 2 levels. The count of differing pixels covers the width of the sample's block with 40 points around it. A localized error fails a cell whatever the count. It is a connected region of more than 4 pixels that each differ by more than 64 levels, which a missing or misplaced glyph leaves and anti-aliasing does not.
-
-A cell passes when its line ranges are identical to TextKit's or differ only by accepted differences, no glyph is missing, no ink is clipped, and the ink bounds of each line are within one device pixel of TextKit's. No pixel may differ, except in the two blocks of Thai text for which the [drawing baseline](#drawing-baseline) gives a number.
+The line test compares the text range and the top of every line. It lays each sample out at widths from 200 to 500 points in steps of 50, at the smallest, the standard and the largest text size, with body text and headings in the system font, Helvetica and Times New Roman. Code keeps its own font. `CORE_LAYOUT_WIDTH_STEP=1` compares every width, which takes minutes.
 
 ### Accepted line differences
 
-A line range that differs from TextKit's is accepted only when its cause is known and following TextKit would mean guessing at behavior that Apple does not document. A maintainer accepts it in review of the pull request that adds it, with its cause, to the list of accepted differences that the golden tests read. An accepted difference passes both gates, the line test and the pixel matrix, so it does not hold back the migration. Every other difference fails both.
+`KnownDifference` in the tests lists the known causes of a difference. The test finds one cause for each unit and fails if it finds none. It goes by the first line whose range differs. If all ranges match, it goes by the baselines of the lines and the height of the unit. A second difference in the same unit can therefore stay unseen. Some of these differences are accepted, because the core follows a rule of its own there, or because following TextKit would mean guessing at behavior that Apple does not document. The others are open problems, and the list names their issues. A pull request that accepts a difference adds its cause to the list, and a maintainer accepts it in review.
 
-## Drawing baseline
+### Pixels
 
-The tests lay out each block of their samples with the core and with TextKit, and draw the blocks whose lines match with both, at the standard text size and a scale of 2. No pixel differs by more than two levels, apart from two blocks of Thai text (iOS 27.2 simulator, 2026-12-26). In the heading of the sample `thai`, 900 pixels may differ, because Core Text puts the marks of bold letters where they lie on regular ones. In the paragraph of `words without spaces`, 200 may differ, because one letter rounds to the next quarter of a pixel.
+The pixel test draws the blocks whose lines match, at the standard text size and a scale of 2. A pixel differs when one of its 8-bit channels differs by more than 2 levels. No pixel differs, apart from two blocks of Thai text (iOS 27.2 simulator, 2026-12-26). In the heading of the sample `thai`, 900 pixels may differ, because Core Text puts the marks of bold letters where they lie on regular ones. In the paragraph of `words without spaces`, 200 may differ, because one letter rounds to the next quarter of a pixel.
 
 Each run draws from the origin of its line, because TextKit draws a line from there and Core Graphics moves the image of an emoji to whole pixels from that origin. The glyphs of a run draw in one call, because Core Graphics merges overlapping glyphs of one call in the fonts of some scripts, such as Arabic. The [checks](#checks) record both rules.
 
 ## Checks
 
-These facts were checked before the prototype, and the design relies on them. A font matrix, as `CTFontGetMatrix` gives it, maps a point (x, y) of a glyph to (a × x + c × y, b × x + d × y). So a widens the glyphs, c slants them and d stretches them vertically.
+The engine relies on each of these facts. A font matrix, as `CTFontGetMatrix` gives it, maps a point (x, y) of a glyph to (a × x + c × y, b × x + d × y). So a widens the glyphs, c slants them and d stretches them vertically.
 
 | Check | Result |
 | --- | --- |
 | HarfRust's advances against Core Text's for the system font, on iOS simulators (2026-12-15) | Exact from 11 to 17 pt and at 28 and 40 pt, within 0.12 font units a glyph from 19 to 23 pt, and exactly one font unit wider for every glyph at 33, 34, 47 and 53 pt. Without Core Text's axis values, the advances did not match. |
 | HarfRust's advances against Core Text's for other fonts, on iOS simulators (2026-12-15) | Within 0.001 pt for the system font's bold, SF Mono, PingFang, Kailasa, Arabic, Hebrew, Thai and Korean, and different for emoji and Devanagari |
 | The tracking that Core Text adds to a glyph, as its advance from `CTFontGetAdvancesForGlyphs` minus its advance in Core Graphics, on the iOS 27.2 simulator (2026-12-20) | `.SFUI-Regular` and the hidden faces of SF and PingFang for other scripts took what their `trak` table gives at the point size without its fraction, such as 30 units for SF Devanagari at 14 pt and 12 for `.SFUI-Regular` at 53 pt, where the tables give 30.8 and 12.5. Helvetica and Times took none, and neither did PingFangSC-Regular, although it has the same `trak` table as PingFang's hidden faces. Each glyph with an advance in its font's `hmtx` table and after shaping took it, so the Devanagari vowel sign े, which kerning gives an advance, took none. |
-| The system font's default instance against the 17 pt instance that Core Text uses (2026-12-15) | 12% narrower |
-| Latin line breaks of TextKit against a first layout in Rust, on an iOS simulator (2026-12-15) | TextKit broke earlier at the same width, with either of two shaping setups, for a cause not yet known |
 | "1111111111" in the 17 pt system font (2026-12-15) | 74.5 pt without the monospaced-digit feature, 102.8 pt with it |
-| Hangul word priority in TextKit 2 (2026-12-15) | Changed where a Korean sample broke at 233 of 281 widths, and where an English sample broke at none |
 | `.standard` in TextKit 2 against push-out and Hangul word priority set together, on the iOS 27.2 simulator (2026-12-24) | Broke 197 texts in many scripts alike at nine widths and in four fonts, on devices set to English, Japanese and German. It had no effect beyond these two. |
 | Push-out in TextKit 2, on the iOS 27.2 simulator (2026-12-24) | Moved one line end in 36 of 1,773 layouts of those texts in the 17 pt system font, always the last word of a first line whose rest was one word of at most 10 UTF-16 code units. In the body font on a device set to Japanese or German, it moved other line ends too. |
 | Lines that moved in TextKit 2 under Hangul word priority while 71 of those texts grew word by word, in the body font at 250 and 361 pt, on the iOS 27.2 simulator (2026-12-24) | On a device set to English, none of the 4,912 steps moved a line. With Japanese or Simplified Chinese first, about 445 of them did. Korean moved lines in 180 steps and German in 54. In the 17 pt system font, no step moved a line in any of these languages. |
 | A space followed by a combining mark or a joiner in TextKit 2, on macOS 27.0.1 and the iOS 26.5 and 27.2 simulators (2026-12-18) | Broke between the space and the mark under both line break strategies and started the next line with the mark |
 | TextKit 2's breaks where ICU4X's rules for Unicode 15.1 and 18 differ away from quotation marks, on macOS 27.0.1 and the iOS 26.5 and 27.2 simulators (2026-12-21) | In 954 short strings, one for each such difference found, TextKit broke as the rules for Unicode 17 do in all of them, as those for 18 do in 792 and as those for 15.1 do in 162 |
-| Places in 31,482 public replies, away from quotation marks, where a set of rules and the one of Unicode 17 disagree on whether a line can break, on macOS (2026-12-22) | 80,775 for the rules of Unicode 15.1, of which 1,871 are in lines without code, a table or a formula, and 6 for the core's |
-| Lines of the core and of TextKit 2 in 518 paragraphs of those replies whose breaks differ between the rules of Unicode 15.1 and the core's, at 18 widths from 160 to 500 pt, on the iOS 27.2 simulator (2026-12-22) | At the standard text size, 902 of 9,324 layouts differed with the rules of 15.1 and 11 with the core's. At the largest size, where many words are wider than a line, 3,963 and 1,927 did. |
+| Places in 31,482 public model replies, away from quotation marks, where a set of rules and the one of Unicode 17 disagree on whether a line can break, on macOS (2026-12-22) | 80,775 for the rules of Unicode 15.1, of which 1,871 are in lines without code, a table or a formula, and 6 for the core's |
 | TextKit 2's breaks at quotation marks without a space beside them, by the first of the preferred languages, on the iOS 26.5 and 27.2 simulators (2026-12-21) | `里\|“word”\|中` and `里\|‘word’中` in English, Simplified Chinese and Korean, where a bar is a break. `里\|“word”\|中` and `里‘word’\|中` in Traditional Chinese. `里“word\|”\|中` and `里‘word’\|中` in Japanese. `里“word”\|中` and `里‘word’\|中` in German and French. UAX #14 has no break in either text. |
 | Lines of the core and of TextKit 2 in 1,200 random Chinese, Japanese, Korean and mixed paragraphs at six widths from 240 to 500 pt, with English first, on the iOS 26.5 and 27.2 simulators (2026-12-21) | Of the 600 paragraphs with quotation marks, 197 differed at the standard text size and 290 at the largest, where 398 and 508 did with the rules for Unicode 15.1. Of the 600 without them, 5 differed at each size with either rules. |
 | Lines of the core and of TextKit 2 in 16 paragraphs of Thai, Lao, Khmer and Burmese at each whole width from 150 to 700 pt, with English first (2026-12-22) | None of the 8,816 layouts differed on the iOS 26.5 simulator. On the iOS 27.2 simulator, two Thai ones differed, each at a width where a word fit one engine by less than 0.01 pt and not the other. |
 | ICU4X's dictionaries for Thai, Lao, Khmer and Burmese in icu_segmenter_data 2.4.0 (2026-12-15) | 1,036,109 bytes |
 | Fallback after Hangul, with TextKit's font fixing and with a `CTLine`, on iOS simulators and macOS 27 (2026-12-15) | Font fixing put 漢字 and 、 in PingFang alone or after a space, and in Apple SD Gothic Neo directly after Hangul. A `CTLine` put the last two characters of 漢字한국어漢字 in PingFang, where font fixing chose Apple SD Gothic Neo. |
 | The glyphs of ❤︎ in the font that TextKit's font fixing picks, on macOS 27.0.1 (2026-12-15) | Zapf Dingbats, with glyph 115 for U+2764 and none for U+FE0E |
-| The fonts that TextKit's font fixing and a `CTLine` pick for two hearts in a row, on macOS 27.0.1 (2026-12-15) | Apple Color Emoji for ❤️ and Zapf Dingbats for ❤︎, both in ❤️❤︎ and in ❤︎❤️, and Zapf Dingbats for a bare ❤ after ❤️. Apple Color Emoji maps U+2764 to its color glyph 338. |
 | The glyphs of 🇯🇵, 1️⃣ and a lone regional indicator in Apple Color Emoji, on macOS 27.0.1 (2026-12-15) | The character map gave glyphs without an `sbix` image, 25 and 31 for the regional indicators and 6, 42 and 15 for the keycap's characters. Shaping turned each sequence into one glyph with an image, 491 and 139. A lone U+1F1EF kept outline glyph 25 in Apple Color Emoji, which both the provider and TextKit's font fixing chose for it. |
 | Fonts for 中 followed by U+0301 and for 漢**字**, with TextKit's font fixing and the system font's cascade list, on macOS 27.0.1 (2026-12-15) | For 中 followed by U+0301, `CTFontCreateForStringWithLanguage` returned PingFang, which has no glyph for U+0301. Font fixing chose Hiragino with glyphs 2980 and 127. Of the 41 fonts in the cascade list, the first that covers both characters is the 11th, and it gave the same glyphs. In 漢**字**, font fixing chose PingFang Regular and PingFang Bold. |
 | The color tables of `NotoColorEmoji.ttf` in the Android 9 and 10 SDKs (2026-12-15) | `CBDT` and `CBLC`, with no `sbix` or `COLR` table. The library supports Android from version 8. |
 | The tables that Core Text counts as color glyphs, in `CTFontTraits.h` of the iOS 27.3 SDK (2026-12-15) | `sbix`, `COLR` and `SVG ` |
-| Memory that the layout crate's typesetter keeps after a layout, on an M-series Mac (2026-12-16) | At most 323 bytes for each byte of text, for tabs with a style run for each byte in a line without a width. Latin text took 94 to 168 bytes, and Chinese, Arabic, Devanagari, emoji and stacked marks took 21 to 84. The cost grew linearly from 1,024 to 4,096 bytes. A fresh typesetter added 0.8 µs to the layout of a paragraph of 16 bytes, which is 9%, and 4.7 µs to those of 1,024 and 4,096 bytes, which is 2.2% and 0.6%. Of the paragraphs in the two benchmark replies, 95.4% and 79.2% hold at most 1,024 bytes. |
-| Layout of a whole paragraph with fallback, on one core of an M-series Mac (2026-12-17) | Three paragraphs of Chinese and three of Latin, of 20,000 UTF-16 units, as long as the 64 KB of `fixtures/documents/paragraph.md` and as long as the 318 KB reply. Chinese in the system font, where a provider gave each Han character Hiragino Sans GB, took 13.2, 13.8 and 44.1 ms, and 11.3, 11.5 and 35.5 ms set in Hiragino Sans GB itself, so fallback added 17 to 24%. The Latin of `paragraph.md` took 3.2, 10.7 and 54.8 ms, within 1% of its time without fallback. Analysis of the whole Chinese paragraph took 0.8, 0.9 and 4.1 ms. The times are the median thread CPU time of seven runs on a busy machine. |
-| Analysis of a whole paragraph, on one core of an Apple M5 Max (2026-12-22) | The Latin of `fixtures/documents/paragraph.md` without its marks for emphasis and code, repeated to the length, took 2.3 ms at 47 KB, 3.2 ms at 65 KB and 15.3 ms at 318 KB. The times are thread CPU times, the medians of three runs at a load average of 17 to 22. |
-| Layout of a paragraph as long as the longest one in the public replies, on one core of an Apple M5 Max (2026-12-22) | The first 6,225 characters of `fixtures/documents/paragraph.md`, with its bold text and code, took 2.5 ms at 370 pt, the median of 31 runs of thread CPU time on a busy machine. |
+| Memory that the layout crate's typesetter keeps after a layout, on an M-series Mac (2026-12-16) | At most 323 bytes for each byte of text, for tabs with a style run for each byte in a line without a width. Latin text took 94 to 168 bytes, and Chinese, Arabic, Devanagari, emoji and stacked marks took 21 to 84. The cost grew linearly from 1,024 to 4,096 bytes. A fresh typesetter added 0.8 µs to the layout of a paragraph of 16 bytes, which is 9%, and 4.7 µs to those of 1,024 and 4,096 bytes, which is 2.2% and 0.6%. Of the paragraphs in the two benchmark documents, 95.4% and 79.2% hold at most 1,024 bytes. |
+| Layout of a paragraph as long as the longest one in the public model replies, on one core of an Apple M5 Max (2026-12-22) | The first 6,225 characters of `fixtures/documents/paragraph.md`, with its bold text and code, took 2.5 ms at 370 pt, the median of 31 runs of thread CPU time on a busy machine. |
 | What `CTFontCreateForStringWithLanguage` returns for a range, on iOS simulators and macOS 27 (2026-12-15) | One font and no covered range. For the whole of 中文😀ไทย it returned PingFang, which covers two of the seven code units. |
 | Decorations that TextKit 2 draws at a scale of 4, on the iOS 27.2 simulator (2026-12-16) | A background spans the advance of its run, with both edges moved left to whole pixels, and from the ascent of the tallest font on the line above the baseline to the descent of the deepest one below it. A strikethrough and an underline are 1 pt thick and reach about 0.44 pt past their run, 4.749 pt above and 1 pt below the baseline. |
 | Marks and positioning features under a font matrix that slants by 0.25, in a `CTLine` on the iOS 27.2 simulator (2026-12-17) | In Times New Roman and Arial, Core Text put each mark's origin at its base's origin plus 1.25 times its distance from that origin, to within 0.01 pt, and did not move it for its height, for Latin marks and Hebrew points alike. Bodoni 72 and Helvetica Neue hold no `GPOS` table, the table in which a font positions glyphs against each other. In them Core Text kept the center of each mark's ink where it is in upright text. To do so it moved the mark's origin along the baseline by 0.25 times the height of that center in the glyph, to the left for a mark above the baseline and to the right for one below it, also with an a of 1.25 or a d of 1.5. A circumflex in Bodoni 72 moved 2.5 pt. Arial Hebrew attaches its points through its `kerx` table, the table of Apple's font format that kerns and attaches glyphs, and Core Text placed them by the same rule as in Times New Roman. It scaled the advance that `palt` took from a punctuation mark in Hiragino Sans by 1.25, as it scales kerning. |
@@ -137,24 +102,13 @@ These facts were checked before the prototype, and the design relies on them. A 
 | Caret stops in TextKit 2, on macOS 27.0.1 (2026-12-18) | The stops followed extended grapheme clusters. क्षि and स्ते were one stop each, and so were a family emoji and each flag. Hangul jamo L, V and T made one stop. TextKit 2 had no stop between b and a zero-width space after it, and it had a stop between ก and ำ, which UAX #29 joins into one cluster. It did the same in กำลัง on the iOS 27.2 simulator. |
 | Carets inside a ligature in TextKit 2, on macOS 27.0.1 (2026-12-18) | Zapfino's ligatures and lam-alef in four Arabic fonts, SF Arabic among them, divided their advance evenly. Hoefler Text placed the stops inside ffi unevenly, as its `lcar` table gives them. The `GDEF` tables of SF, SF Arabic and SF Devanagari hold no ligature caret list, and neither does Thonburi's. |
 | Carets of TextKit 2 against the core's, for 11 samples in the 17 pt system font on the iOS 26.5 and 27.2 simulators (2026-12-18) | 372 of 398 carets lay within 0.01 pt, also in pointed Hebrew such as שָׁלוֹם, where a mark comes before its base letter with a negative advance and TextKit 2 puts the cluster's edge at the letter. The other 26 lay between two glyphs that kern, in lines that held right-to-left text. There TextKit 2 put the caret where `CTLineGetOffsetForStringIndex` puts it, where the boundary would lie without the kerning, up to 0.33 pt from the glyphs' edge where the core puts it. On iOS 27.2, in a line of one font, TextKit 2 put the caret on the edge, as after F in `Fa ab`. A combining mark or text in a fallback font in the line made it leave the kerning out, as after F in `Fa日`. |
-| Emoji and Devanagari carets of TextKit 2 against the core's, on the iOS 26.5 and 27.2 simulators (2026-12-18) | The core advanced each of the sample's four emoji 6 pt less than TextKit 2, so the carets after them lay from 6 to 24 pt apart. It advanced 👍🏽 17 pt in .AppleColorEmojiUI at 17 pt, where `CTFontGetAdvancesForGlyphs` gave 23 pt for the same glyph. In नमस्ते क्षत्रिय हिन्दी, 9 of 20 carets differed by up to 0.68 pt, because the core placed glyphs otherwise than a `CTLine`. |
 | Glyph placement by Core Graphics drawing in place, against bitmaps placed on the grid, on the iOS 27.2 simulator (2026-12-15) | Outline glyphs sat on whole pixels in y. In x they took one position at a font size from 100/3 pixels up, two positions, 0 and ½, from 50/3 pixels, and three below that. A color glyph's image rounded to the nearest pixel in 960 of 960 placements at every size from 10 to 36 pixels. |
-
-## Rows sized from documents
-
-From 419ade4 on, the benchmark keeps a `MarkdownDocument` for each message, sizes its rows from the documents and resizes a row in the document's change handler, as [Sizing rows](TextEngine.md#sizing-rows) describes. No cell sizes itself, and no patch fixes the heights. The runs below used 419ade4 on the iPhone 17 Pro with iOS 27.0.1, which still laid out its text with TextKit (2026-12-18). Each cell gives two runs of 20 seconds in rotated order.
-
-| Run | Turns over 8.3 ms in scroll-transcript | In fling-transcript | In the reversal | Longest turn |
-| --- | --- | --- | --- | --- |
-| Tiles | 0, 1 | 0, 0 | 0, 0 | 8.5 ms |
-
-The documents of these runs were laid out before each run, so no height changed while they measured, and no frame showed a stale row. One run streamed the 318 KB reply, and one scrolled the conversation while it laid out. Their heights changed 220 and 201 times, and no frame showed a row at a height other than its document's. No row was stale or still estimated when a run ended. On an iPhone 16 Pro Max simulator with iOS 27.2, the cold scroll without the handler's invalidation counted 1,331 stale row frames and ended with 200 stale rows.
 
 ## Table columns
 
-These counts chose the rule for the widths of [table columns](TextEngine.md#table-columns). They come from 2,517 different tables in 216,779 replies of the sources below, which the parser of this repository found (2026-12-22 and 2026-12-23). Core Text measured and wrapped the cells on macOS 27.0.1 in the system font, with a semibold header, code at 0.9 times the text size and 12 points of padding on each side of a cell. The computed widths equal those of `rmd_table_column_widths`.
+These counts chose the rule for the widths of [table columns](TextEngine.md#table-columns). They come from 2,517 different tables in 216,779 model replies of the sources below, which the parser of this repository found (2026-12-22 and 2026-12-23). Core Text measured and wrapped the cells on macOS 27.0.1 in the system font, with a semibold header, code at 0.9 times the text size and 12 points of padding on each side of a cell. The computed widths equal those of `rmd_table_column_widths`.
 
-The browser's rule is the automatic table layout of CSS, which gives each column at least the width of its longest word. The fixed rule gives each column the width of its text between 60 and 300 points with padding, whatever the width of the reply. A narrow column here is one that wraps and is narrower than 5 em. The iPad width is 700 points. The rule with one least width is the chosen one without its limit of 16 em, so a column of a table that scrolls keeps the least width too.
+The browser's rule is the automatic table layout of CSS, which gives each column at least the width of its longest word. The fixed rule gives each column the width of its text between 60 and 300 points with padding, whatever the width of the document. A narrow column here is one that wraps and is narrower than 5 em. The iPad width is 700 points. The rule with one least width is the chosen one without its limit of 16 em, so a column of a table that scrolls keeps the least width too.
 
 | Rule and setting | Lines of all tables | Tables that scroll | Tables with a narrow column | Tables with a word on several lines |
 | --- | --- | --- | --- | --- |
@@ -170,18 +124,18 @@ The browser's rule is the automatic table layout of CSS, which gives each column
 | One least width, iPad width | 33,604 | 202 | 0 | 84 |
 | Chosen, iPad width | 31,404 | 202 | 0 | 51 |
 
-Most words on several lines are web addresses, file paths and identifiers, and some are long German, Russian or Swedish words. A least width of 10 em instead of 8 would put fewer words on several lines, but tables with two columns would then scroll on a phone. At the largest text size, a column of 8 em fills the reply, so the limit changes nothing there.
+Most words on several lines are web addresses, file paths and identifiers, and some are long German, Russian or Swedish words. A least width of 10 em instead of 8 would put fewer words on several lines, but tables with two columns would then scroll on a phone. At the largest text size, a column of 8 em fills the document, so the limit changes nothing there.
 
-The limit of 16 em comes from the 1,435 tables that scroll at 361 points, the width of a reply on a phone with 16 points on each side. Each row counts 22 points for a line and 16 points of padding. The table's width includes the padding of its cells.
+The limit of 16 em comes from the 1,435 tables that scroll at 361 points, the width of a document on a phone with 16 points on each side. Each row counts 22 points for a line and 16 points of padding. The table's width includes the padding of its cells.
 
-| Limit | Height of these tables | Median height | Median width, as a multiple of the reply's | Rows of more than four lines |
+| Limit | Height of these tables | Median height | Median width, as a multiple of the document's | Rows of more than four lines |
 | --- | --- | --- | --- | --- |
 | None, one least width | 861,000 points | 388 points | 1.33 | 1,430 |
 | 12 em | 651,000 points | 304 points | 1.84 | 346 |
 | 16 em, as chosen | 560,000 points | 266 points | 2.13 | 165 |
-| The reply's width | 507,000 points | 234 points | 2.30 | 102 |
+| The document's width | 507,000 points | 234 points | 2.30 | 102 |
 
-A column as wide as the reply would hide that the table goes on.
+A column as wide as the document would hide that the table goes on.
 
 The second comparison streamed each table three characters at a time at 370 points. A column moves sideways when a column before it gets wider or narrower.
 
@@ -223,63 +177,16 @@ A streamed update of that table took 0.06 to 0.07 ms of the main thread at the m
 
 ## Tiles against Metal
 
-The library could also draw its text with Metal, behind a switch that was off by default. A background queue drew the text into strips, which are pictures 128 points tall that ordinary layers show. The GPU drew a strip from an atlas of glyph images, or Core Graphics drew it. The last run compared both with the tiles that Core Graphics draws on the main thread, on an iPhone 17 Pro with iOS 27.0.1 (2026-12-25). `stream-long` streams a long reply, `scroll-long` scrolls through one, and `fling-transcript` flings through a conversation. Each number but the first is a median, of five runs for time and power and of three for memory.
-
-| Measure | Tiles | Strips from the GPU | Strips from Core Graphics |
-| --- | --- | --- | --- |
-| Late frames, in 30 runs | 0 | 0 | 0 |
-| Processor time of `stream-long`, in ms per second | 145 | 213 | 247 |
-| Processor time of `fling-transcript`, in ms per second | 202 | 303 | 312 |
-| Power of the phone in `stream-long` | 7.78 | 7.44 | 7.37 |
-| Power of the phone in `fling-transcript` | 9.09 | 9.37 | 9.36 |
-| Peak footprint of `stream-long`, in MB | 76.3 | 119.2 | 76.5 |
-| Peak footprint of `scroll-long`, in MB | 74.8 | 110.5 | 77.5 |
-
-The power is the value that the Power Profiler in Instruments gives without a unit. It varied by up to 20% between runs of the same renderer, so its differences say nothing here.
-
-A scroll moves pictures that are usually finished before they reach the screen, because the tiles for half a screen above and below it draw in the spare time of the main thread. Drawing them faster therefore gained nothing, although Metal also moved the drawing off the main thread. The strips also needed a wait of up to 50 ms before a change could show together with its text.
+A renderer that drew the text with Metal from an atlas of glyph images ran against the tiles on an iPhone 17 Pro with iOS 27.0.1 (2026-12-25). Neither showed a late frame in 30 runs. While a long document streamed, the tiles took 145 ms of processor time per second and Metal 213. In a fling through a conversation, they took 202 and 303. The peak footprint of the streaming run was 76.3 MB with the tiles and 119.2 MB with Metal. A scroll moves pictures that are usually finished before they reach the screen, so drawing them faster gained nothing.
 
 No phone slower than the iPhone 17 Pro was measured. On such a phone, a paragraph that fills the screen while it streams is the first case to measure, because the main thread draws its changed tiles again with every update.
 
-## Memory of a laid-out reply
+## Memory of a laid-out document
 
-Each layout estimates the bytes that it keeps in `retainedBytes`, and the memory of a reply is the sum over its layouts. The runs of the core laid out the replies 370 points wide at the standard text size. A megabyte in this section is 1,048,576 bytes.
+Each layout estimates the bytes that it keeps in `retainedBytes`, and the memory of a document is the sum over its layouts. The runs laid the documents out 370 points wide at the standard text size on the iOS 27.2 simulator (2026-12-25). A megabyte in this section is 1,048,576 bytes.
 
-The 318 KB reply of the bar is the one that `scroll-long` shows, 318,000 UTF-16 code units from `BenchmarkDocuments.longReply()`, and not `mixed`. The last estimate for TextKit's layouts of it is 29.8 MB, from a run on an iPhone 17 Pro (2026-12-16). A third of it is the bar of 9.9 MB. The core misses it today. It keeps 16.1 MB for the same reply on the iOS 27.2 simulator, of which 3.7 MB are the rows of its tables (2026-12-25). Malloc counted 16.3 MB.
+The 318 KB document of the budget is the one that `scroll-long` shows, 318,000 UTF-16 code units from `BenchmarkDocuments.longReply()`, and not `mixed`. The core keeps 16.1 MB for it, of which 3.7 MB are the rows of its tables, and so misses the budget of 9.9 MB. Malloc counted 16.3 MB.
 
-The tables reply is the 349 KB of release notes that `open-tables-swiftui` opens, and no run estimated TextKit's layouts of it. A run on the same phone gave 8.5 MB for `table-1000` (2026-12-21), but each row was still one paragraph with tabs then, and the cells have layouts of their own since 2026-12-22. That number is therefore no bar for a table in columns. The core keeps 57.2 MB for the tables reply and 11.4 MB for `table-1000`, on the same day and the same simulator. Malloc counted 60.8 and 12.2 MB, so the estimate for tables is 6 to 7% low.
+The document of tables is the 349 KB of release notes that `open-tables-swiftui` opens. The core keeps 57.2 MB for it and 11.4 MB for `table-1000`. Malloc counted 60.8 and 12.2 MB, so the estimate for tables is 6 to 7% low.
 
-No run estimated TextKit's layouts of a CJK reply either. [Layout against TextKit](#layout-against-textkit) only gives what the estimate comes to for the text of Chinese replies.
-
-## Layout against TextKit
-
-The core and TextKit 2 laid out the same replies in the same build on an Apple M5 Max (2026-12-22). The rows with a time or a footprint for both come from the benchmark app on the iOS 27.2 simulator, where TextKit still laid out the tables, the code blocks and the images in both runs. The other rows come from a program that calls only the layout crate, with the simulator's fonts. No phone ran them yet, and the font setup budget is not measured.
-
-| Measurement | TextKit 2 | Core |
-| --- | --- | --- |
-| `mixed.md`, a 318 KB reply, layout of the whole reply | 302 ms | 254 ms |
-| `mixed.md`, layout of its first 800 points | 3.6 to 5.0 ms | 2.9 to 3.8 ms |
-| `paragraph.md`, one paragraph of 64 KB | 72 to 84 ms | 68 to 76 ms |
-| Footprint after the finished 318 KB reply opens | 74.4 to 74.7 MB | 56.3 to 57.3 MB |
-| Footprint after a scroll through that reply, and its peak | 80.1 to 80.6 MB, 89.1 to 89.6 MB | 59.7 to 60.0 MB, 69.0 to 69.3 MB |
-| Memory that the text of `mixed.md` keeps, 254,956 characters | More than 15 MB by the library's estimate | 3.1 MB of display lists |
-| Memory that the text of 372 Chinese replies keeps, 111,292 characters in 319 KB | More than 5 MB by the same estimate | 2.7 MB of display lists |
-| Memory that the text of the 1,000 rows of `table-1000.md` keeps | Not estimated | 0.8 MB of display lists |
-| Time to free the display lists of `mixed.md` | Not measured | 0.1 ms |
-| 1,000 paragraphs that need a fallback font, 177,292 characters, on 1 thread and on 18 | Not measured | 117 ms and 20 ms at the median, with 11 to 14% more CPU time on 18 |
-| Size added to a stripped app | None | 1.9 MB of the 2.5 MB that the core takes, as [Testing.md](Testing.md) breaks down |
-
-The machine was busy with other work. Over five runs of the benchmark, whose times grew about twofold with the load, the core took 81% to 85% of TextKit's time for the whole of `mixed.md`. The time for the whole of `mixed.md` in the table comes from an earlier run on a quieter machine. The app also prepares what drawing reads, which the layout crate alone does not. By itself, the crate laid out `mixed.md` in 77 ms and the Chinese replies in 74 ms on one core.
-
-The last run that timed both engines used the commit that gave the core the code blocks, 81c78c8f, on the same machine and simulator (2026-12-25). `core-layout` laid out each whole document with both engines in three runs. The machine was busy again, so the table gives the times of the quietest run, and what the core took of TextKit's time in each of the three.
-
-| Document | TextKit 2 | Core | Core's share of TextKit's time |
-| --- | --- | --- | --- |
-| `mixed`, 318 KB | 356 ms | 265 ms | 60%, 65% and 74% |
-| `table-1000`, a table of 1,000 rows | 195 ms | 96 ms | 45%, 51% and 49% |
-| `code-2000`, a code block of 2,000 lines | 59 ms | 29 ms | 49%, 51% and 49% |
-| `paragraph`, one paragraph of 64 KB | 48 ms | 45 ms | 103%, 94% and 94% |
-
-So the core met the layout budget of that time on the simulator, for the 318 KB reply and for the table. An older run timed both engines on an iPhone 17 Pro. The core took 166 ms for the whole of `math`, a reply of 318 KB with formulas, which both engines laid out as source text, and TextKit 2 took 320 ms (2026-12-21). The core did not lay out code blocks and tables yet, so that run says nothing about them. The library has no TextKit layout anymore, so later changes compare with the release before them. Releases up to 0.1.0-beta.4 give a time for each engine, and only the core's counts.
-
-The advances, the fallback fonts and the pixels of both engines are compared in [Checks](#checks) and [Pixel matrix](#pixel-matrix).
+The display lists of 372 Chinese model replies, 111,292 characters in 319 KB, take 2.7 MB (2026-12-22).

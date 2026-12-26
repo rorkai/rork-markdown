@@ -1,6 +1,6 @@
 # Showing Math
 
-Typeset the TeX formulas of a reply, and know which commands the view reads.
+Typeset the TeX formulas of a document, and know which commands the view reads.
 
 ## Overview
 
@@ -37,7 +37,7 @@ size and the color. For formulas in a line of text, pass text attributes with a 
 
 ### Copy and read aloud
 
-The reader selects a formula as a whole, and a copy gives its TeX with the delimiters of the reply.
+The reader selects a formula as a whole, and a copy gives its TeX with the delimiters of the source.
 VoiceOver reads formulas in words. The words are Russian where the text around the formula is Russian,
 and English everywhere else.
 
@@ -55,7 +55,7 @@ The view reads these commands of LaTeX and amsmath. An environment stands betwee
 | Lines and columns | `\\` `\cr` `&` `\hline` `\hdashline` `\substack` |
 | Numbers of formulas on lines of their own | `\tag` `\notag` `\nonumber` |
 | Named operators | `\arccos` `\arcsin` `\arctan` `\arg` `\cos` `\cosh` `\cot` `\coth` `\csc` `\deg` `\det` `\dim` `\exp` `\gcd` `\hom` `\inf` `\ker` `\lg` `\lim` `\liminf` `\limsup` `\ln` `\log` `\max` `\min` `\Pr` `\sec` `\sin` `\sinh` `\sup` `\tan` `\tanh` `\operatorname` |
-| Named operators of Russian texts | `\tg` `\ctg` `\cotg` `\cosec` `\arctg` `\arcctg` `\sh` `\ch` `\th` `\cth` |
+| Named operators in Russian text | `\tg` `\ctg` `\cotg` `\cosec` `\arctg` `\arcctg` `\sh` `\ch` `\th` `\cth` |
 | Relations with more space, and negation | `\iff` `\implies` `\impliedby` `\not` |
 | Limits and remainders | `\limits` `\nolimits` `\displaylimits` `\bmod` `\pmod` `\mod` `\pod` |
 | Delimiters | `\left` `\right` `\middle` `\big` `\Big` `\bigg` `\Bigg` and each with `l`, `r` or `m` |
