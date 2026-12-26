@@ -710,26 +710,35 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// The check waits for a later layout pass while the cell has no row yet. It also waits while
     /// the row is under the status bar. UIKit adds the safe area to the margins there, so the height
-    /// depends on the place of the row. A cell of a SwiftUI `List` reports no height. If the reply
-    /// changed its height, the view asks both of these cells once without a comparison.
+    /// depends on the place of the row. The height of a header or a footer of a collection view is
+    /// not known either. If the reply changed its height, the view asks each of them once without a
+    /// comparison.
+    ///
+    /// A cell can lay itself out while it measures its content. If that gives the reply another
+    /// height, the view starts a new check, and this one ends.
     private func checkRowHeight() {
         guard var check = rowHeightCheck, window != nil, !isInCellWithoutRow,
             let cell = enclosingCell
         else {
             return
         }
+        rowHeightCheck = nil
         let isUnderBar = cell.safeAreaInsets.top != 0 || cell.safeAreaInsets.bottom != 0
-        guard !isUnderBar, let height = heightNeeded(by: cell) else {
-            if check.followsChange {
-                check.followsChange = false
+        let height = isUnderBar ? nil : heightNeeded(by: cell)
+        guard rowHeightCheck == nil else {
+            return
+        }
+        guard let height else {
+            let asks = check.followsChange
+            check.followsChange = false
+            rowHeightCheck = isUnderBar ? check : nil
+            if asks {
                 cell.invalidateIntrinsicContentSize()
             }
-            rowHeightCheck = isUnderBar ? check : nil
             return
         }
         guard abs(height - cell.bounds.height) > 1, check.requests < RowHeightCheck.mostRequests
         else {
-            rowHeightCheck = nil
             return
         }
         check.requests += 1
@@ -751,16 +760,18 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// Returns the height that the list gives a cell when it measures its content again, or `nil` if
-    /// the cell reports none.
+    /// that is not known.
     ///
     /// A collection view asks its cell for its preferred attributes, and a subclass can return
     /// another height there than the one that its content needs.
     private func heightNeeded(by cell: UIView) -> CGFloat? {
-        if let list = scrollView as? UICollectionView, let cell = cell as? UICollectionViewCell,
-            let path = list.indexPath(for: cell),
-            let attributes = list.layoutAttributesForItem(at: path)?.copy()
-                as? UICollectionViewLayoutAttributes
-        {
+        if let list = scrollView as? UICollectionView {
+            guard let cell = cell as? UICollectionViewCell, let path = list.indexPath(for: cell),
+                let attributes = list.layoutAttributesForItem(at: path)?.copy()
+                    as? UICollectionViewLayoutAttributes
+            else {
+                return nil
+            }
             return cell.preferredLayoutAttributesFitting(attributes).size.height
         }
         let height = cell.systemLayoutSizeFitting(
