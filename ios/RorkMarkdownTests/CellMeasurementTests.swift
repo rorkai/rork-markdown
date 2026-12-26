@@ -90,3 +90,79 @@ func onlyTheCellThatHoldsTheReplyMeasuresIt() throws {
     #expect(row.cell.measurements == earlier.0)
     #expect(other.measurements == earlier.1 + 1)
 }
+
+/// A cell that is as tall as the reply in it.
+private final class ReplyCell: UICollectionViewCell {
+    let surface = MarkdownSurfaceView(frame: .zero)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        surface.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(surface)
+        NSLayoutConstraint.activate([
+            surface.topAnchor.constraint(equalTo: contentView.topAnchor),
+            surface.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            surface.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            surface.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("ReplyCell is created in code only.")
+    }
+}
+
+@MainActor
+@Test("A row measured at an estimated height gets the exact height once its view is on screen")
+func rowMeasuredAtAnEstimateGetsTheExactHeight() async throws {
+    let window = try makeWindow()
+    let frames = Frames()
+    let jobs = HeldJobs()
+    let reply = ReplyDocument(
+        width: 320,
+        style: TextSize.standard.style,
+        schedule: { [jobs] in jobs.schedule($0) },
+        nextFrame: { [frames] in frames.schedule($0) }
+    )
+    reply.layout.synchronousBudget = .zero
+    let paragraph = "The gauge was clean at the visit, and the water stood far below its mark."
+    reply.update(
+        text: Array(repeating: paragraph, count: 6).joined(separator: "\n\n"),
+        isComplete: true
+    )
+    let list = UICollectionView(
+        frame: CGRect(x: 0, y: 100, width: 320, height: 640),
+        collectionViewLayout: UICollectionViewCompositionalLayout.list(
+            using: .init(appearance: .plain)
+        )
+    )
+    let cell = UICollectionView.CellRegistration<ReplyCell, Int> { cell, _, _ in
+        cell.surface.reply = reply.layout
+    }
+    let source = UICollectionViewDiffableDataSource<Int, Int>(collectionView: list) {
+        $0.dequeueConfiguredReusableCell(using: cell, for: $1, item: $2)
+    }
+    var rows = NSDiffableDataSourceSnapshot<Int, Int>()
+    rows.appendSections([0])
+    rows.appendItems([0])
+    await source.apply(rows, animatingDifferences: false)
+    list.layoutIfNeeded()
+    let row = IndexPath(item: 0, section: 0)
+    let measured = try #require(list.cellForItem(at: row)).frame.height
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.layout.laidOut()
+    try #require(abs(measured - reply.layout.height) > 10)
+
+    window.addSubview(list)
+    window.isHidden = false
+    window.layoutIfNeeded()
+    frames.run()
+    window.layoutIfNeeded()
+
+    let newView = MarkdownSurfaceView(frame: .zero)
+    newView.reply = reply.layout
+    let shown = try #require(list.cellForItem(at: row)).frame.height
+    #expect(abs(shown - newView.intrinsicContentSize.height) < 1)
+}
