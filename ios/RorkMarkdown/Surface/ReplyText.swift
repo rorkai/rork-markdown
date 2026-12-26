@@ -389,16 +389,23 @@ extension ReplyLayout {
     /// Returns text with a line feed for each line break inside a paragraph and without zero-width
     /// spaces, as every copy holds it.
     nonisolated static func copyCharacters(of text: String) -> String {
-        guard text.unicodeScalars.contains(where: { $0 == "\u{200B}" || $0 == "\u{2028}" }) else {
-            return text
-        }
-        return String(
-            String.UnicodeScalarView(
-                text.unicodeScalars.lazy.filter { $0 != "\u{200B}" }.map {
-                    $0 == "\u{2028}" ? "\n" : $0
+        var text = text
+        return text.withUTF8 { source in
+            String(unsafeUninitializedCapacity: source.count) { copy in
+                var count = 0
+                var rest = source[...]
+                while let byte = rest.first {
+                    let isSpace = byte == 0xE2 && rest.starts(with: "\u{200B}".utf8)
+                    let isLineBreak = byte == 0xE2 && rest.starts(with: "\u{2028}".utf8)
+                    rest.removeFirst(isSpace || isLineBreak ? 3 : 1)
+                    if !isSpace {
+                        copy.initializeElement(at: count, to: isLineBreak ? 0x0A : byte)
+                        count += 1
+                    }
                 }
-            )
-        )
+                return count
+            }
+        }
     }
 
     /// Returns the HTML of the text between two positions, as ``HTMLExcerpt`` describes.
