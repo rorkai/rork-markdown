@@ -111,6 +111,20 @@ impl Shape {
         let top = if self.is_aligned { top.round() } else { top };
         (top, top + self.height)
     }
+
+    /// Returns the heights that hold both this shape and another one over the same text.
+    pub(crate) fn joined(self, other: Self) -> Self {
+        let bottom = (self.ascent - self.height).min(other.ascent - other.height);
+        let highest = if other.ascent > self.ascent {
+            other
+        } else {
+            self
+        };
+        Self {
+            height: highest.ascent - bottom,
+            ..highest
+        }
+    }
 }
 
 /// What [`lay_out`] lays out.

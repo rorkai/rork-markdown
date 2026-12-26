@@ -108,20 +108,21 @@ pub use layout::{
     RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdAttachment, RmdBreakIterator,
     RmdCascadeFontCallback, RmdCodePointRange, RmdCopyOutlineCallback, RmdCopyTableCallback,
     RmdDisplayList, RmdFallbackFontCallback, RmdFallbackProvider, RmdFeature, RmdFontMatrix,
-    RmdFontMetrics, RmdFontSource, RmdFontState, RmdFontTable, RmdFormula, RmdFormulas,
-    RmdGraphemeEdges, RmdLineBreaksCallback, RmdOutline, RmdParagraphStyle, RmdPathElement,
-    RmdPathElementKind, RmdPoint, RmdRect, RmdRectangleKind, RmdReleaseCallback, RmdSelectionRect,
-    RmdSizedFontCallback, RmdSpan, RmdStyleRun, RmdTabAlignment, RmdTabStop, RmdTextExtent,
-    RmdTextFonts, RmdTextPosition, RmdTextRun, RmdUnit, RmdUnitContents, RmdUnitLayout,
-    RmdUnitLine, RmdUnitRectangle, RmdVariation, RmdWritingDirection, rmd_display_list_caret_rect,
-    rmd_display_list_closest_position, rmd_display_list_create,
-    rmd_display_list_formulas_shown_as_source, rmd_display_list_free,
+    RmdFontMetrics, RmdFontSource, RmdFontState, RmdFontTable, RmdFormula, RmdFormulaFonts,
+    RmdFormulas, RmdGraphemeEdges, RmdLineBreaksCallback, RmdOutline, RmdParagraphStyle,
+    RmdPathElement, RmdPathElementKind, RmdPoint, RmdRect, RmdRectangleKind, RmdReleaseCallback,
+    RmdSelectionRect, RmdSizedFontCallback, RmdSpan, RmdSplitsLigatureCallback, RmdStyleRun,
+    RmdStyledParagraphs, RmdTabAlignment, RmdTabStop, RmdTextAttachment, RmdTextExtent,
+    RmdTextFonts, RmdTextFormula, RmdTextPosition, RmdTextRun, RmdTextShape, RmdUnit,
+    RmdUnitContents, RmdUnitLayout, RmdUnitLine, RmdUnitParagraph, RmdUnitRectangle, RmdVariation,
+    RmdWritingDirection, rmd_display_list_caret_rect, rmd_display_list_closest_position,
+    rmd_display_list_create, rmd_display_list_formulas_shown_as_source, rmd_display_list_free,
     rmd_display_list_grapheme_edges, rmd_display_list_line_group_bytes,
     rmd_display_list_line_group_count, rmd_display_list_line_rects,
     rmd_display_list_selection_rects, rmd_font_state_add_font, rmd_font_state_create,
     rmd_font_state_free, rmd_font_state_set_break_iterator, rmd_font_state_set_fallback_provider,
     rmd_grapheme_cluster_ends, rmd_unit_layout_contents, rmd_unit_layout_create,
-    rmd_unit_layout_decorations, rmd_unit_layout_free,
+    rmd_unit_layout_decorations, rmd_unit_layout_free, rmd_unit_layout_paragraph,
 };
 
 pub use reply::{
@@ -186,7 +187,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 24_u32;
+pub const RMD_ABI_VERSION: u32 = 25_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -299,6 +300,7 @@ enum Function {
     DisplayListFree,
     UnitLayoutCreate,
     UnitLayoutContents,
+    UnitLayoutParagraph,
     UnitLayoutDecorations,
     UnitLayoutFree,
     ReplyLayoutCreate,
@@ -1042,6 +1044,7 @@ impl Function {
             Self::DisplayListFree => "rmd_display_list_free",
             Self::UnitLayoutCreate => "rmd_unit_layout_create",
             Self::UnitLayoutContents => "rmd_unit_layout_contents",
+            Self::UnitLayoutParagraph => "rmd_unit_layout_paragraph",
             Self::UnitLayoutDecorations => "rmd_unit_layout_decorations",
             Self::UnitLayoutFree => "rmd_unit_layout_free",
             Self::ReplyLayoutCreate => "rmd_reply_layout_create",

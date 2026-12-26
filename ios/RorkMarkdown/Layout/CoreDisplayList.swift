@@ -79,13 +79,11 @@ package final class CoreDisplayList: Sendable {
     /// The line groups of the paragraph, from the top.
     package let lineGroups: [LineGroup]
 
-    /// The core's display list, which this object and its line groups share.
-    private let handle: DisplayListHandle
-
     /// The core's pointer to the display list, which is valid as long as this object.
-    var displayList: OpaquePointer {
-        handle.pointer
-    }
+    nonisolated(unsafe) let displayList: OpaquePointer
+
+    /// What keeps the display list, which this object and its line groups share.
+    private let owner: any AnyObject & Sendable
 
     /// Takes ownership of a display list from `rmd_display_list_create` and reads its line groups.
     ///
@@ -95,9 +93,23 @@ package final class CoreDisplayList: Sendable {
     ///
     /// - Throws: ``CoreFontState/Failure/status(_:)`` if the core does not give a line group.
     ///   ``CoreFontState/Failure/lineGroup(_:)`` if a line group breaks the format.
-    init(taking displayList: OpaquePointer) throws(CoreFontState.Failure) {
-        let handle = DisplayListHandle(displayList)
-        self.handle = handle
+    convenience init(taking displayList: OpaquePointer) throws(CoreFontState.Failure) {
+        try self.init(displayList, owner: DisplayListHandle(displayList))
+    }
+
+    /// Reads the line groups of a display list that belongs to another object.
+    ///
+    /// - Parameters:
+    ///   - displayList: The core's display list.
+    ///   - owner: An object that frees the display list no earlier than its own `deinit`, which may
+    ///     run on any thread.
+    /// - Throws: ``CoreFontState/Failure``, as ``init(taking:)`` does.
+    init(
+        _ displayList: OpaquePointer,
+        owner: any AnyObject & Sendable
+    ) throws(CoreFontState.Failure) {
+        self.displayList = displayList
+        self.owner = owner
         var lineGroups: [LineGroup] = []
         var count = 0
         let status = rmd_display_list_line_group_count(displayList, &count)
@@ -117,7 +129,7 @@ package final class CoreDisplayList: Sendable {
                     try LineGroup(
                         bytes: LineGroupBytes(
                             borrowing: UnsafeBufferPointer(start: bytes, count: length),
-                            owner: handle
+                            owner: owner
                         )
                     )
                 )
@@ -424,10 +436,10 @@ extension RmdRect {
 ///
 /// It is `Sendable`, with its pointer `nonisolated(unsafe)`, because the core never changes a
 /// display list once it creates it, and every call on one except the free call may run on any
-/// thread at the same time as others. A ``CoreDisplayList`` and each of its line groups hold the
-/// handle while they call the core or read the bytes of a line group. So `deinit`, which frees the
-/// display list, runs only after the last call and read have ended, on whichever thread lets go of
-/// the handle last.
+/// thread at the same time as others. A ``CoreDisplayList`` that owns its display list and each of
+/// its line groups hold the handle while they call the core or read the bytes of a line group. So
+/// `deinit`, which frees the display list, runs only after the last call and read have ended, on
+/// whichever thread lets go of the handle last.
 private final class DisplayListHandle: Sendable {
     nonisolated(unsafe) let pointer: OpaquePointer
 

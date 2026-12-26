@@ -200,20 +200,37 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                 context: context,
                 sized_font: sizedFont
             )
+            let unitText: [UInt16] = [0x2066, 0x78, 0x2069, 0xFFFC]
             let unitRun = RmdTextRun(
-                shape_ascent: 0,
-                shape_height: 0,
-                end: 0,
+                end: 4,
                 color: 0,
                 background: RMD_NO_INDEX,
                 link: RMD_NO_INDEX,
                 font: 0,
                 is_struck: false,
-                is_underlined: false,
-                is_formula: false,
-                has_shape: false,
-                is_shape_aligned: false
+                is_underlined: false
             )
+            let styledParagraphs = RmdStyledParagraphs(style: style, end: 4)
+            let unitFormula = RmdTextFormula(
+                start: 0,
+                end: 3,
+                identity: 0,
+                fonts: 0,
+                source_font: 0,
+                is_closed: true,
+                is_display: false,
+                shows_source: false
+            )
+            let formulaFonts = RmdFormulaFonts(math: 0, text: formulas.text_fonts)
+            let unitAttachment = RmdTextAttachment(
+                offset: 3,
+                identity: 0,
+                width: 1,
+                height: 1,
+                depth: 0
+            )
+            let shape = RmdTextShape(ascent: 1, height: 1, start: 0, end: 1, is_aligned: true)
+            var unitParagraph = RmdUnitParagraph()
             var unitLayout: OpaquePointer?
             var unitContents = RmdUnitContents()
             var decorations = [RmdUnitRectangle](repeating: RmdUnitRectangle(), count: 4)
@@ -292,19 +309,19 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                     identities.count,
                     &identityCount
                 ),
-                withUnsafePointer(to: displayList) { paragraphs in
-                    withUnsafePointer(to: unitRun) { runs in
-                        var unit = RmdUnit(
-                            paragraphs: paragraphs,
-                            paragraph_count: 1,
-                            runs: runs,
-                            run_count: 1,
-                            scrolls_formulas: true
-                        )
-                        return rmd_unit_layout_create(state, &unit, &unitLayout)
-                    }
-                },
+                withUnit(
+                    text: unitText,
+                    textLength: unitText.count,
+                    run: [unitRun],
+                    paragraphs: [styledParagraphs],
+                    formula: [unitFormula],
+                    formulaFonts: [formulaFonts],
+                    attachment: [unitAttachment],
+                    shape: [shape],
+                    context: context
+                ) { rmd_unit_layout_create(state, $0, &unitLayout) },
                 rmd_unit_layout_contents(unitLayout, &unitContents),
+                rmd_unit_layout_paragraph(unitLayout, 0, &unitParagraph),
                 rmd_unit_layout_decorations(
                     unitLayout,
                     0,
@@ -320,6 +337,49 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
             ]
         }
     }
+}
+
+func withUnit(
+    text: UnsafePointer<UInt16>,
+    textLength: Int,
+    run: UnsafePointer<RmdTextRun>,
+    paragraphs: UnsafePointer<RmdStyledParagraphs>,
+    formula: UnsafePointer<RmdTextFormula>,
+    formulaFonts: UnsafePointer<RmdFormulaFonts>,
+    attachment: UnsafePointer<RmdTextAttachment>,
+    shape: UnsafePointer<RmdTextShape>,
+    context: UnsafeMutableRawPointer?,
+    _ body: (UnsafePointer<RmdUnit>) -> RmdStatus
+) -> RmdStatus {
+    let sizedFont: RmdSizedFontCallback = { _, _, _, _ in false }
+    let splitsLigature: RmdSplitsLigatureCallback = { _, font, text, length, change in
+        guard let text, change < length else { return false }
+        return font == 0 && text[change] == 0x66
+    }
+    var unit = RmdUnit(
+        text: text,
+        text_length: textLength,
+        runs: run,
+        run_count: 1,
+        styled_paragraphs: paragraphs,
+        styled_paragraph_count: 1,
+        formulas: formula,
+        formula_count: 1,
+        formula_fonts: formulaFonts,
+        formula_font_count: 1,
+        attachments: attachment,
+        attachment_count: 1,
+        shapes: shape,
+        shape_count: 1,
+        left_padding: 0,
+        right_padding: 0,
+        context: context,
+        sized_font: sizedFont,
+        splits_ligature: splitsLigature,
+        scrolls_formulas: true,
+        is_plain_text: false
+    )
+    return body(&unit)
 }
 
 func mathExpressionKinds() -> [RmdMathExpressionKind] {

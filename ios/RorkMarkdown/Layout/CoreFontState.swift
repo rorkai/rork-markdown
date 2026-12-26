@@ -533,6 +533,19 @@ package final class CoreFontState: Sendable {
         return self.index(of: CTFontCreateCopyWithAttributes(font, pointSize, nil, nil))
     }
 
+    /// Gives the core ``sizedFont(of:pointSize:)`` of the state that `context` points to.
+    private static let sizedFont: RmdSizedFontCallback = { context, font, pointSize, out in
+        guard let context, let out else {
+            return false
+        }
+        let state = Unmanaged<CoreFontState>.fromOpaque(context).takeUnretainedValue()
+        guard let index = state.sizedFont(of: font, pointSize: CGFloat(pointSize)) else {
+            return false
+        }
+        out.pointee = index
+        return true
+    }
+
     /// Returns the index of a font instance equal to `font`, after adding `font` as ``add(_:)``
     /// does when the state holds none.
     ///
@@ -1080,23 +1093,7 @@ package final class CoreFontState: Sendable {
                             error_style: formulas.errorTextStyle,
                             rule_color: formulas.ruleColorRole,
                             context: Unmanaged.passUnretained(self).toOpaque(),
-                            sized_font: { context, font, pointSize, out in
-                                guard let context, let out else {
-                                    return false
-                                }
-                                let state = Unmanaged<CoreFontState>.fromOpaque(context)
-                                    .takeUnretainedValue()
-                                guard
-                                    let index = state.sizedFont(
-                                        of: font,
-                                        pointSize: CGFloat(pointSize)
-                                    )
-                                else {
-                                    return false
-                                }
-                                out.pointee = index
-                                return true
-                            }
+                            sized_font: Self.sizedFont
                         )
                         return rmd_display_list_create(
                             state,
@@ -1120,40 +1117,184 @@ package final class CoreFontState: Sendable {
         return try CoreDisplayList(taking: displayList)
     }
 
-    /// Stacks the paragraphs of a unit and places what their text draws besides its glyphs.
+    /// Lays out the text of a unit.
     ///
     /// - Parameters:
-    ///   - paragraphs: The paragraphs in the order of the text, which this state laid out.
-    ///   - runs: The runs, which cover the text of all paragraphs in order.
+    ///   - text: The text, which names fonts of this state.
+    ///   - width: The width in points that lines break to fit, or infinity for none.
     ///   - scrollsFormulas: Whether a part of a formula that is wider than its line scrolls on a
     ///     card of its own.
     /// - Returns: The lines and what lies on them.
-    /// - Throws: ``Failure/status(_:)`` if the core refuses the runs.
+    /// - Throws: ``Failure/status(_:)`` if the core refuses the text.
     func unitLayout(
-        of paragraphs: [CoreDisplayList],
-        runs: [RmdTextRun],
+        of text: UnitText,
+        width: CGFloat,
         scrollsFormulas: Bool
     ) throws(Failure) -> CoreUnitLayout {
-        let displayLists: [OpaquePointer?] = paragraphs.map(\.displayList)
-        var layout: OpaquePointer?
-        let status = withExtendedLifetime(paragraphs) {
-            displayLists.withUnsafeBufferPointer { displayLists in
-                runs.withUnsafeBufferPointer { runs in
-                    var unit = RmdUnit(
-                        paragraphs: displayLists.baseAddress,
-                        paragraph_count: displayLists.count,
-                        runs: runs.baseAddress,
-                        run_count: runs.count,
-                        scrolls_formulas: scrollsFormulas
-                    )
-                    return rmd_unit_layout_create(state, &unit, &layout)
-                }
+        let tabStops = text.paragraphStyles.flatMap { paragraphs in
+            paragraphs.style.tabStops.map { stop in
+                RmdTabStop(location: stop.location, alignment: Self.tabAlignment(stop.alignment))
             }
+        }
+        var layout: OpaquePointer?
+        let status = tabStops.withUnsafeBufferPointer { tabStops in
+            var remaining = tabStops[...]
+            let paragraphs = text.paragraphStyles.map { paragraphs in
+                let own = remaining.prefix(paragraphs.style.tabStops.count)
+                remaining = remaining.dropFirst(own.count)
+                return RmdStyledParagraphs(
+                    style: Self.coreStyle(
+                        of: paragraphs.style,
+                        width: width,
+                        tabStops: UnsafeBufferPointer(rebasing: own)
+                    ),
+                    end: UInt32(paragraphs.end)
+                )
+            }
+            return layOut(
+                text,
+                characters: text.characters,
+                runs: text.runs,
+                paragraphs: paragraphs,
+                formulas: text.formulas,
+                formulaFonts: text.formulaFonts,
+                attachments: text.attachments,
+                shapes: text.shapes,
+                scrollsFormulas: scrollsFormulas,
+                into: &layout
+            )
         }
         guard status == RMD_OK, let layout else {
             throw .status(status)
         }
         return try CoreUnitLayout(taking: layout)
+    }
+
+    /// Calls the core with the arrays of a unit's text, whose pointers stay valid until it returns.
+    private func layOut(
+        _ text: UnitText,
+        characters: UnsafePointer<UInt16>,
+        runs: UnsafePointer<RmdTextRun>,
+        paragraphs: [RmdStyledParagraphs],
+        formulas: UnsafePointer<RmdTextFormula>,
+        formulaFonts: UnsafePointer<RmdFormulaFonts>,
+        attachments: UnsafePointer<RmdTextAttachment>,
+        shapes: UnsafePointer<RmdTextShape>,
+        scrollsFormulas: Bool,
+        into layout: inout OpaquePointer?
+    ) -> RmdStatus {
+        paragraphs.withUnsafeBufferPointer { paragraphs in
+            var unit = RmdUnit(
+                text: characters,
+                text_length: text.characters.count,
+                runs: runs,
+                run_count: text.runs.count,
+                styled_paragraphs: paragraphs.baseAddress,
+                styled_paragraph_count: paragraphs.count,
+                formulas: formulas,
+                formula_count: text.formulas.count,
+                formula_fonts: formulaFonts,
+                formula_font_count: text.formulaFonts.count,
+                attachments: attachments,
+                attachment_count: text.attachments.count,
+                shapes: shapes,
+                shape_count: text.shapes.count,
+                left_padding: text.padding.left,
+                right_padding: text.padding.right,
+                context: Unmanaged.passUnretained(self).toOpaque(),
+                sized_font: Self.sizedFont,
+                splits_ligature: { context, font, text, length, change in
+                    guard let context, let text else {
+                        return false
+                    }
+                    let state = Unmanaged<CoreFontState>.fromOpaque(context).takeUnretainedValue()
+                    let characters = UnsafeBufferPointer(start: text, count: length)
+                    return state.splitsLigature(in: characters, at: change, font: font)
+                },
+                scrolls_formulas: scrollsFormulas,
+                is_plain_text: text.isPlainText
+            )
+            return rmd_unit_layout_create(state, &unit, &layout)
+        }
+    }
+
+    /// Returns the core's style for a paragraph style, with tab stops that the caller keeps.
+    private static func coreStyle(
+        of style: NSParagraphStyle,
+        width: CGFloat,
+        tabStops: UnsafeBufferPointer<RmdTabStop>
+    ) -> RmdParagraphStyle {
+        RmdParagraphStyle(
+            width: width,
+            direction: direction(style.baseWritingDirection),
+            first_line_head_indent: style.firstLineHeadIndent,
+            head_indent: style.headIndent,
+            tail_indent: style.tailIndent,
+            tab_stops: tabStops.baseAddress,
+            tab_stop_count: tabStops.count,
+            default_tab_interval: style.defaultTabInterval,
+            minimum_line_height: style.minimumLineHeight,
+            line_spacing: style.lineSpacing,
+            paragraph_spacing_before: style.paragraphSpacingBefore,
+            paragraph_spacing: style.paragraphSpacing,
+            language: nil,
+            language_len: 0
+        )
+    }
+
+    /// Returns whether Core Text starts a glyph at a change of look inside a glyph of the core,
+    /// because it splits a ligature there.
+    ///
+    /// Core Text gives all the letters around the glyph the font that the core drew it in, because
+    /// fallback depends on the text before them. It splits a ligature alike for any attribute that
+    /// changes, so a color stands for each of them (macOS 27.0.1, 2026-12-26).
+    ///
+    /// The core shapes each part without the text around it when the font has a `morx` table, so
+    /// the ligature then stays whole if its letters take other forms apart than Core Text gives
+    /// them, as joined Arabic letters do.
+    private func splitsLigature(
+        in characters: UnsafeBufferPointer<UInt16>,
+        at change: Int,
+        font index: UInt16
+    ) -> Bool {
+        guard let font = font(at: index) else {
+            return false
+        }
+        let text = NSMutableAttributedString(
+            string: String(decoding: characters, as: UTF16.self),
+            attributes: [.font: font, .foregroundColor: UIColor.black]
+        )
+        let parts = [0..<change, change..<text.length].map { NSRange($0) }
+        text.addAttribute(.foregroundColor, value: UIColor.white, range: parts[1])
+        let line = Self.shape(text)
+        guard line.indices.contains(change) else {
+            return false
+        }
+        guard CTFontCopyTable(font, CTFontTableTag(kCTFontTableMorx), []) != nil else {
+            return true
+        }
+        let glyphs = parts.flatMap { Self.shape(text.attributedSubstring(from: $0)).glyphs }
+        return glyphs.sorted() == line.glyphs.sorted()
+    }
+
+    /// Returns the glyphs that Core Text gives a text on one line, and the UTF-16 offsets of the
+    /// characters that they start at.
+    private static func shape(
+        _ text: NSAttributedString
+    ) -> (glyphs: [CGGlyph], indices: [CFIndex]) {
+        let runs = CTLineGetGlyphRuns(CTLineCreateWithAttributedString(text)) as? [CTRun] ?? []
+        var glyphs: [CGGlyph] = []
+        var indices: [CFIndex] = []
+        for run in runs {
+            let count = CTRunGetGlyphCount(run)
+            var runGlyphs = [CGGlyph](repeating: 0, count: count)
+            var runIndices = [CFIndex](repeating: 0, count: count)
+            CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &runGlyphs)
+            CTRunGetStringIndices(run, CFRange(location: 0, length: 0), &runIndices)
+            glyphs += runGlyphs
+            indices += runIndices
+        }
+        return (glyphs, indices)
     }
 
     /// Returns how wide the core lays out a text on one line in a font, in points.

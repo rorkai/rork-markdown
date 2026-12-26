@@ -1,5 +1,5 @@
-//! The formulas of a paragraph that `rmd_display_list_create` typesets, and the boxes of closed
-//! formulas that a font state keeps for later layouts.
+//! The formulas that the core typesets in a paragraph, and the boxes of closed formulas that a font
+//! state keeps for later layouts.
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_void;
@@ -135,26 +135,11 @@ pub(super) struct Formulas<'a> {
 
 impl<'a> Formulas<'a> {
     /// Returns the formulas of `input` when each lies inside `text` as its kind asks, they come
-    /// in order without overlapping, each lies inside one of `runs` unless it is empty, and a
-    /// display formula that starts the text is the paragraph's only formula and spans all of its
-    /// text but the separator that ends it.
-    ///
-    /// It checks only that each formula lies inside a run, and the layout checks the runs.
-    pub(super) fn new(
-        input: &RmdFormulas,
-        list: &'a [RmdFormula],
-        text: &str,
-        runs: &[StyleRun],
-    ) -> Option<Self> {
+    /// in order without overlapping, and a display formula that starts the text is the paragraph's
+    /// only formula and spans all of its text but the separator that ends it.
+    pub(super) fn new(input: &RmdFormulas, list: &'a [RmdFormula], text: &str) -> Option<Self> {
         let mut end = 0;
-        let mut run = 0;
         for formula in list {
-            while runs
-                .get(run)
-                .is_some_and(|candidate| candidate.range.end < formula.end)
-            {
-                run += 1;
-            }
             let range = usize::try_from(formula.start).ok()?..usize::try_from(formula.end).ok()?;
             let source = text.get(range.clone())?;
             let ends_text = matches!(&text[range.end..], "" | "\n" | "\r" | "\r\n" | "\u{2029}");
@@ -168,11 +153,7 @@ impl<'a> Formulas<'a> {
                         } else {
                             ends_text
                         }
-                }
-                && (range.is_empty()
-                    || runs
-                        .get(run)
-                        .is_some_and(|run| run.range.start <= formula.start));
+                };
             if !valid {
                 return None;
             }
@@ -195,6 +176,20 @@ impl<'a> Formulas<'a> {
             rule_color: input.rule_color,
             context: input.context,
             sized_font: input.sized_font,
+        })
+    }
+
+    /// Returns whether each of `formulas` lies inside one of `runs` unless it is empty.
+    ///
+    /// Both come in order, and the layout checks the runs.
+    pub(super) fn lie_inside_runs(formulas: &[RmdFormula], runs: &[StyleRun]) -> bool {
+        let mut runs = runs.iter().peekable();
+        formulas.iter().all(|formula| {
+            while runs.next_if(|run| run.range.end < formula.end).is_some() {}
+            formula.start == formula.end
+                || runs
+                    .peek()
+                    .is_some_and(|run| run.range.start <= formula.start)
         })
     }
 

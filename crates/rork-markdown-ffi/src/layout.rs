@@ -14,6 +14,7 @@
 
 pub(crate) mod formulas;
 pub(crate) mod unit;
+mod unit_text;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -24,7 +25,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rork_markdown_layout::analysis::{self, BreakIterator};
-use rork_markdown_layout::display_list::WritingDirection;
+use rork_markdown_layout::display_list::{self, LineGroupContents, WritingDirection};
 use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{Font, PathElement, TableData};
 use rork_markdown_layout::geometry::{
@@ -43,9 +44,14 @@ pub use formulas::{RmdFormula, RmdFormulas, RmdSizedFontCallback, RmdTextFonts};
 pub(crate) use unit::pointer;
 pub use unit::{
     RMD_NO_INDEX, RMD_RECTANGLE_BACKGROUND, RMD_RECTANGLE_RULE, RMD_RECTANGLE_STRIKETHROUGH,
-    RMD_RECTANGLE_UNDERLINE, RmdRectangleKind, RmdSpan, RmdTextExtent, RmdTextRun, RmdUnit,
-    RmdUnitContents, RmdUnitLayout, RmdUnitLine, RmdUnitRectangle, rmd_unit_layout_contents,
+    RMD_RECTANGLE_UNDERLINE, RmdRectangleKind, RmdSpan, RmdTextExtent, RmdTextRun, RmdUnitContents,
+    RmdUnitLayout, RmdUnitLine, RmdUnitParagraph, RmdUnitRectangle, rmd_unit_layout_contents,
     rmd_unit_layout_create, rmd_unit_layout_decorations, rmd_unit_layout_free,
+    rmd_unit_layout_paragraph,
+};
+pub use unit_text::{
+    RmdFormulaFonts, RmdSplitsLigatureCallback, RmdStyledParagraphs, RmdTextAttachment,
+    RmdTextFormula, RmdTextShape, RmdUnit,
 };
 
 use formulas::{BoxKey, Formulas, MathState, Shown, Typeset};
@@ -97,10 +103,10 @@ const POOL_LIMIT: usize = 4;
 
 /// The layout of one paragraph, as the line groups of its display list.
 ///
-/// Create one with `rmd_display_list_create` and free it with `rmd_display_list_free`. It owns its
-/// bytes, never changes and stays valid after the font state that laid it out is freed. Every
-/// call that takes a display list, except the free call, may run on any thread at the same time
-/// as others.
+/// Create one with `rmd_display_list_create` and free it with `rmd_display_list_free`. One that
+/// `rmd_unit_layout_paragraph` gives belongs to its unit layout. A display list owns its bytes,
+/// never changes and stays valid after the font state that laid it out is freed. Every call that
+/// takes a display list, except the free call, may run on any thread at the same time as others.
 #[derive(Debug)]
 pub struct RmdDisplayList {
     line_groups: Box<[LineGroup]>,
@@ -109,6 +115,43 @@ pub struct RmdDisplayList {
     /// language. The geometry queries read its width, direction and indents, and a unit its spacing.
     style: ParagraphStyle<'static>,
     formulas_shown_as_source: Box<[u32]>,
+}
+
+impl RmdDisplayList {
+    /// Writes the line groups that `style` laid out from the UTF-16 `text`.
+    fn new(
+        line_groups: &[LineGroupContents],
+        text: Box<[u16]>,
+        style: &ParagraphStyle<'_>,
+        formulas_shown_as_source: Box<[u32]>,
+    ) -> Result<Self, RmdStatus> {
+        let line_groups = line_groups
+            .iter()
+            .zip(geometry::extents(line_groups))
+            .map(|(line_group, extent)| {
+                line_group
+                    .to_bytes()
+                    .map(|bytes| LineGroup::new(&bytes, extent, &line_group.pen_positions))
+            })
+            .collect::<Result<_, _>>()
+            .map_err(|_| RMD_LAYOUT_FAILED)?;
+        Ok(Self {
+            line_groups,
+            text,
+            style: ParagraphStyle {
+                width: style.width,
+                direction: style.direction,
+                first_line_head_indent: style.first_line_head_indent,
+                head_indent: style.head_indent,
+                tail_indent: style.tail_indent,
+                line_spacing: style.line_spacing,
+                paragraph_spacing_before: style.paragraph_spacing_before,
+                paragraph_spacing: style.paragraph_spacing,
+                ..ParagraphStyle::default()
+            },
+            formulas_shown_as_source,
+        })
+    }
 }
 
 /// The bytes of one line group, kept in 4-byte words so that they start on a 4-byte boundary.
@@ -152,7 +195,7 @@ impl LineGroup {
 /// the query keeps the reader of each line group it has checked.
 struct CheckedLineGroups<'a> {
     display_list: &'a RmdDisplayList,
-    readers: RefCell<HashMap<usize, Option<rork_markdown_layout::display_list::LineGroup<'a>>>>,
+    readers: RefCell<HashMap<usize, Option<display_list::LineGroup<'a>>>>,
 }
 
 impl<'a> CheckedLineGroups<'a> {
@@ -178,13 +221,15 @@ impl LineGroups for CheckedLineGroups<'_> {
         self.display_list.line_groups.get(index)?.extent.clone()
     }
 
-    fn group(&self, index: usize) -> Option<rork_markdown_layout::display_list::LineGroup<'_>> {
+    fn group(&self, index: usize) -> Option<display_list::LineGroup<'_>> {
         if let Some(reader) = self.readers.borrow().get(&index) {
             return *reader;
         }
-        let reader = self.display_list.line_groups.get(index).and_then(|group| {
-            rork_markdown_layout::display_list::LineGroup::new(group.bytes()).ok()
-        });
+        let reader = self
+            .display_list
+            .line_groups
+            .get(index)
+            .and_then(|group| display_list::LineGroup::new(group.bytes()).ok());
         self.readers.borrow_mut().insert(index, reader);
         reader
     }
@@ -450,12 +495,12 @@ pub type RmdCascadeFontCallback = Option<
 /// Picks fonts for text that the fonts of a paragraph's runs cannot show, which is usually a
 /// wrapper around Core Text's font fallback.
 ///
-/// The core calls `fallback_font` and `cascade_font` during `rmd_display_list_create`, on the
-/// thread that runs that call. Layouts on several threads can call them at the same time, so each
-/// one must be safe to call while either runs on another thread. A callback may call
-/// `rmd_font_state_add_font` on the same state, such as to add the font it picked and give that
-/// font's index, and the core holds no lock of the state while a callback runs. Either callback
-/// may be null when the provider has nothing to give that way.
+/// The core calls `fallback_font` and `cascade_font` during `rmd_display_list_create` and
+/// `rmd_unit_layout_create`, on the thread that runs that call. Layouts on several threads can call
+/// them at the same time, so each one must be safe to call while either runs on another thread. A
+/// callback may call `rmd_font_state_add_font` on the same state, such as to add the font it picked
+/// and give that font's index, and the core holds no lock of the state while a callback runs.
+/// Either callback may be null when the provider has nothing to give that way.
 ///
 /// The core calls `release_context` exactly once, after the last call of either callback has
 /// returned. It runs on whichever thread ends the last use of the provider, which is the thread
@@ -530,11 +575,12 @@ pub type RmdLineBreaksCallback = Option<
 /// Finds line breaks that take a dictionary, which the core does not carry, usually with the
 /// platform's own break iterator, such as `CFStringTokenizer` on iOS.
 ///
-/// The core calls `line_breaks` during `rmd_display_list_create`, on the thread that runs that
-/// call, once for each paragraph of its text that has a character of such a script. Layouts on
-/// several threads can call it at the same time, so it must be safe to call while it runs on
-/// another thread. It calls no function of the core on the state. It may be null, and the core
-/// then breaks such text only where UAX #14 lets it without a dictionary, such as after a space.
+/// The core calls `line_breaks` during `rmd_display_list_create` and `rmd_unit_layout_create`, on
+/// the thread that runs that call, once for each paragraph of its text that has a character of such
+/// a script. Layouts on several threads can call it at the same time, so it must be safe to call
+/// while it runs on another thread. It calls no function of the core on the state. It may be null,
+/// and the core then breaks such text only where UAX #14 lets it without a dictionary, such as
+/// after a space.
 ///
 /// The core calls `release_context` exactly once, after the last call of `line_breaks` has
 /// returned. It runs on whichever thread ends the last use of the iterator, which is the thread
@@ -660,6 +706,65 @@ pub struct RmdParagraphStyle {
     pub language: *const u8,
     /// The length of `language` in bytes.
     pub language_len: usize,
+}
+
+impl RmdParagraphStyle {
+    /// Returns the tab stops, or `None` when the pointer is null with a nonzero count or a stop
+    /// has an unknown alignment.
+    ///
+    /// # Safety
+    ///
+    /// `tab_stops` points to `tab_stop_count` readable stops unless `tab_stop_count` is 0.
+    unsafe fn checked_tab_stops(&self) -> Option<Vec<TabStop>> {
+        // SAFETY: The caller guarantees what `values` asks for.
+        let stops = unsafe { values(self.tab_stops, self.tab_stop_count) }?;
+        stops
+            .iter()
+            .map(|stop| {
+                let alignment = match stop.alignment {
+                    RMD_TAB_ALIGNMENT_LEFT => TabAlignment::Left,
+                    RMD_TAB_ALIGNMENT_NATURAL => TabAlignment::Natural,
+                    _ => return None,
+                };
+                Some(TabStop {
+                    location: stop.location,
+                    alignment,
+                })
+            })
+            .collect()
+    }
+
+    /// Returns the style with the stops that [`Self::checked_tab_stops`] gave, or `None` when the
+    /// direction is unknown or the language is not UTF-8.
+    ///
+    /// # Safety
+    ///
+    /// `language` points to `language_len` readable bytes unless `language_len` is 0, and they stay
+    /// unchanged as long as the style is in use.
+    unsafe fn checked<'a>(&'a self, tab_stops: &'a [TabStop]) -> Option<ParagraphStyle<'a>> {
+        // SAFETY: The caller guarantees what `input` asks for.
+        let language = unsafe { input(self.language, self.language_len) }?;
+        let language = std::str::from_utf8(language).ok()?;
+        Some(ParagraphStyle {
+            width: self.width,
+            direction: match self.direction {
+                RMD_WRITING_DIRECTION_LEFT_TO_RIGHT => Some(WritingDirection::LeftToRight),
+                RMD_WRITING_DIRECTION_RIGHT_TO_LEFT => Some(WritingDirection::RightToLeft),
+                RMD_WRITING_DIRECTION_NATURAL => None,
+                _ => return None,
+            },
+            first_line_head_indent: self.first_line_head_indent,
+            head_indent: self.head_indent,
+            tail_indent: self.tail_indent,
+            tab_stops,
+            default_tab_interval: self.default_tab_interval,
+            minimum_line_height: self.minimum_line_height,
+            line_spacing: self.line_spacing,
+            paragraph_spacing_before: self.paragraph_spacing_before,
+            paragraph_spacing: self.paragraph_spacing,
+            language: Some(language).filter(|language| !language.is_empty()),
+        })
+    }
 }
 
 /// A stretch of a paragraph's text that takes one font and one text style.
@@ -1337,39 +1442,16 @@ pub unsafe extern "C" fn rmd_display_list_create(
         // SAFETY: The caller guarantees that `attachments` points to `attachment_count` readable
         // attachments unless `attachment_count` is 0, and `values` checks the null pointer.
         let attachments = unsafe { values(attachments, attachment_count) };
-        // SAFETY: The caller guarantees that the style's `language` points to `language_len`
-        // readable bytes unless `language_len` is 0, and `input` checks the null pointer.
-        let language = unsafe { input(style.language, style.language_len) }
-            .and_then(|language| std::str::from_utf8(language).ok());
         // SAFETY: The caller guarantees that the style's `tab_stops` points to `tab_stop_count`
-        // readable stops unless `tab_stop_count` is 0, and `values` checks the null pointer.
-        let stops = unsafe { values(style.tab_stops, style.tab_stop_count) };
-        let tab_stops = stops.and_then(|stops| {
-            stops
-                .iter()
-                .map(|stop| {
-                    let alignment = match stop.alignment {
-                        RMD_TAB_ALIGNMENT_LEFT => TabAlignment::Left,
-                        RMD_TAB_ALIGNMENT_NATURAL => TabAlignment::Natural,
-                        _ => return None,
-                    };
-                    Some(TabStop {
-                        location: stop.location,
-                        alignment,
-                    })
-                })
-                .collect::<Option<Vec<_>>>()
+        // readable stops unless `tab_stop_count` is 0.
+        let tab_stops = unsafe { style.checked_tab_stops() };
+        let style = tab_stops.as_ref().and_then(|tab_stops| {
+            // SAFETY: The caller guarantees that the style's `language` points to `language_len`
+            // readable bytes unless `language_len` is 0.
+            unsafe { style.checked(tab_stops) }
         });
-        let direction = match style.direction {
-            RMD_WRITING_DIRECTION_LEFT_TO_RIGHT => Some(Some(WritingDirection::LeftToRight)),
-            RMD_WRITING_DIRECTION_RIGHT_TO_LEFT => Some(Some(WritingDirection::RightToLeft)),
-            RMD_WRITING_DIRECTION_NATURAL => Some(None),
-            _ => None,
-        };
-        let (Some(text), Some(runs), Some(attachments)) = (text, runs, attachments) else {
-            return RMD_INVALID_ARGUMENT;
-        };
-        let (Some(direction), Some(tab_stops), Some(language)) = (direction, tab_stops, language)
+        let (Some(text), Some(runs), Some(attachments), Some(style)) =
+            (text, runs, attachments, style)
         else {
             return RMD_INVALID_ARGUMENT;
         };
@@ -1387,7 +1469,9 @@ pub unsafe extern "C" fn rmd_display_list_create(
                 // readable values unless `formula_count` is 0, and `values` checks the null
                 // pointer.
                 let list = unsafe { values(input.formulas, input.formula_count) };
-                let checked = list.and_then(|list| Formulas::new(input, list, text, &runs));
+                let checked = list
+                    .filter(|list| Formulas::lie_inside_runs(list, &runs))
+                    .and_then(|list| Formulas::new(input, list, text));
                 let Some(checked) = checked else {
                     return RMD_INVALID_ARGUMENT;
                 };
@@ -1396,20 +1480,6 @@ pub unsafe extern "C" fn rmd_display_list_create(
             None => None,
         };
         panic_if_selected(Function::DisplayListCreate);
-        let style = ParagraphStyle {
-            width: style.width,
-            direction,
-            first_line_head_indent: style.first_line_head_indent,
-            head_indent: style.head_indent,
-            tail_indent: style.tail_indent,
-            tab_stops: &tab_stops,
-            default_tab_interval: style.default_tab_interval,
-            minimum_line_height: style.minimum_line_height,
-            line_spacing: style.line_spacing,
-            paragraph_spacing_before: style.paragraph_spacing_before,
-            paragraph_spacing: style.paragraph_spacing,
-            language: Some(language).filter(|language| !language.is_empty()),
-        };
         match state.lay_out(text, &runs, (formulas.as_ref(), attachments), &style) {
             Ok(display_list) => {
                 *out_display_list = Box::into_raw(Box::new(display_list));
@@ -1426,9 +1496,8 @@ pub unsafe extern "C" fn rmd_display_list_create(
 ///
 /// # Safety
 ///
-/// `display_list` is null or a display list from `rmd_display_list_create` that is not being
-/// freed. `out_count` is null or points to aligned storage for a `size_t`, which may be
-/// uninitialized.
+/// `display_list` is null or a display list from the core that is not being freed. `out_count` is
+/// null or points to aligned storage for a `size_t`, which may be uninitialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_display_list_line_group_count(
     display_list: Option<&RmdDisplayList>,
@@ -1456,10 +1525,9 @@ pub unsafe extern "C" fn rmd_display_list_line_group_count(
 ///
 /// # Safety
 ///
-/// `display_list` is null or a display list from `rmd_display_list_create` that is not being
-/// freed. `out_bytes` and `out_len` are null or point to aligned storage for their types, which
-/// may be uninitialized. The two outputs do not overlap, and nothing else reads or writes them
-/// during the call.
+/// `display_list` is null or a display list from the core that is not being freed. `out_bytes` and
+/// `out_len` are null or point to aligned storage for their types, which may be uninitialized. The
+/// two outputs do not overlap, and nothing else reads or writes them during the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_display_list_line_group_bytes(
     display_list: Option<&RmdDisplayList>,
@@ -1503,9 +1571,9 @@ pub unsafe extern "C" fn rmd_display_list_line_group_bytes(
 ///
 /// # Safety
 ///
-/// `display_list` is null or a display list from `rmd_display_list_create` that is not being
-/// freed. `out_position` is null or points to aligned storage for a text position, which may be
-/// uninitialized and which nothing else reads or writes during the call.
+/// `display_list` is null or a display list from the core that is not being freed. `out_position`
+/// is null or points to aligned storage for a text position, which may be uninitialized and which
+/// nothing else reads or writes during the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_display_list_closest_position(
     display_list: Option<&RmdDisplayList>,
@@ -1561,9 +1629,9 @@ pub unsafe extern "C" fn rmd_display_list_closest_position(
 ///
 /// # Safety
 ///
-/// `display_list` is null or a display list from `rmd_display_list_create` that is not being
-/// freed. `out_rect` is null or points to aligned storage for a rectangle, which may be
-/// uninitialized and which nothing else reads or writes during the call.
+/// `display_list` is null or a display list from the core that is not being freed. `out_rect` is
+/// null or points to aligned storage for a rectangle, which may be uninitialized and which nothing
+/// else reads or writes during the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_display_list_caret_rect(
     display_list: Option<&RmdDisplayList>,
@@ -1631,11 +1699,11 @@ pub unsafe extern "C" fn rmd_display_list_caret_rect(
 ///
 /// # Safety
 ///
-/// `display_list` is null or a display list from `rmd_display_list_create` that is not being
-/// freed. `out_rects` points to `capacity` writable selection rectangles unless `capacity` is 0,
-/// and they may be uninitialized. `out_count` is null or points to aligned storage for a
-/// `size_t`, which may be uninitialized. The outputs do not overlap, and nothing else reads or
-/// writes them during the call.
+/// `display_list` is null or a display list from the core that is not being freed. `out_rects`
+/// points to `capacity` writable selection rectangles unless `capacity` is 0, and they may be
+/// uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which may be
+/// uninitialized. The outputs do not overlap, and nothing else reads or writes them during the
+/// call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_display_list_selection_rects(
     display_list: Option<&RmdDisplayList>,
@@ -1697,11 +1765,10 @@ pub unsafe extern "C" fn rmd_display_list_selection_rects(
 ///
 /// # Safety
 ///
-/// `display_list` is null or a display list from `rmd_display_list_create` that is not being
-/// freed. `out_rects` points to `capacity` writable rectangles unless `capacity` is 0, and they
-/// may be uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which
-/// may be uninitialized. The outputs do not overlap, and nothing else reads or writes them during
-/// the call.
+/// `display_list` is null or a display list from the core that is not being freed. `out_rects`
+/// points to `capacity` writable rectangles unless `capacity` is 0, and they may be uninitialized.
+/// `out_count` is null or points to aligned storage for a `size_t`, which may be uninitialized. The
+/// outputs do not overlap, and nothing else reads or writes them during the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_display_list_line_rects(
     display_list: Option<&RmdDisplayList>,
@@ -1757,11 +1824,11 @@ pub unsafe extern "C" fn rmd_display_list_line_rects(
 ///
 /// # Safety
 ///
-/// `display_list` is null or a display list from `rmd_display_list_create` that is not being
-/// freed. `out_edges` points to `capacity` writable `RmdGraphemeEdges` values unless `capacity` is
-/// 0, and they may be uninitialized. `out_count` is null or points to aligned storage for a
-/// `size_t`, which may be uninitialized. The outputs do not overlap, and nothing else reads or
-/// writes them during the call.
+/// `display_list` is null or a display list from the core that is not being freed. `out_edges`
+/// points to `capacity` writable `RmdGraphemeEdges` values unless `capacity` is 0, and they may be
+/// uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which may be
+/// uninitialized. The outputs do not overlap, and nothing else reads or writes them during the
+/// call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_display_list_grapheme_edges(
     display_list: Option<&RmdDisplayList>,
@@ -1825,11 +1892,11 @@ pub unsafe extern "C" fn rmd_display_list_grapheme_edges(
 ///
 /// # Safety
 ///
-/// `display_list` is null or a display list from `rmd_display_list_create` that is not being
-/// freed. `out_identities` points to `capacity` writable `uint32_t` values unless `capacity` is 0,
-/// and they may be uninitialized. `out_count` is null or points to aligned storage for a `size_t`,
-/// which may be uninitialized. The outputs do not overlap, and nothing else reads or writes them
-/// during the call.
+/// `display_list` is null or a display list from the core that is not being freed. `out_identities`
+/// points to `capacity` writable `uint32_t` values unless `capacity` is 0, and they may be
+/// uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which may be
+/// uninitialized. The outputs do not overlap, and nothing else reads or writes them during the
+/// call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_display_list_formulas_shown_as_source(
     display_list: Option<&RmdDisplayList>,
@@ -1953,8 +2020,7 @@ pub(crate) fn write<T>(
 }
 
 impl RmdFontState {
-    /// Lays out a paragraph with a typesetter from the pool, which goes back to the pool when the
-    /// layout ends without a panic and [`Self::give_back`] keeps it.
+    /// Lays out a paragraph, typesetting its formulas first.
     fn lay_out(
         &self,
         text: &str,
@@ -1962,101 +2028,95 @@ impl RmdFontState {
         (formulas, attachments): (Option<&Formulas<'_>>, &[RmdAttachment]),
         style: &ParagraphStyle,
     ) -> Result<RmdDisplayList, RmdStatus> {
-        let fonts = Arc::clone(&self.fonts.lock().unwrap_or_else(PoisonError::into_inner));
-        if formulas.is_some_and(|formulas| !formulas.names_fonts_among(fonts.len()))
-            || runs.iter().any(|run| usize::from(run.font) >= fonts.len())
+        let provider = self.provider();
+        let mut fonts = self.layout_fonts(provider.as_deref());
+        let count = fonts.fonts().len();
+        if formulas.is_some_and(|formulas| !formulas.names_fonts_among(count))
+            || runs.iter().any(|run| usize::from(run.font) >= count)
         {
             return Err(RMD_INVALID_ARGUMENT);
         }
-        let provider = self
-            .fallback_provider
+        let typeset = match formulas {
+            Some(formulas) => self.typeset(text, formulas, &mut fonts, style.language)?,
+            None => Vec::new(),
+        };
+        let shown_as_source = formulas.map_or(&[][..], |formulas| formulas.list).iter();
+        let shown_as_source = shown_as_source
+            .zip(&typeset)
+            .filter(|(_, typeset)| typeset.is_none())
+            .map(|(formula, _)| formula);
+        let style = if shown_as_source.clone().any(Formulas::fills_paragraph) {
+            unwrapped(style)
+        } else {
+            *style
+        };
+        let paragraph = ParagraphText {
+            text,
+            runs,
+            formulas: formulas.map(|formulas| (formulas, typeset.as_slice())),
+            attachments,
+        };
+        let line_groups = self.line_groups(&mut fonts, &paragraph, &style)?;
+        RmdDisplayList::new(
+            &line_groups,
+            text.encode_utf16().collect(),
+            &style,
+            shown_as_source.map(|formula| formula.identity).collect(),
+        )
+    }
+
+    /// Returns the provider that picks fonts for a layout, or `None` when it has nothing to give.
+    fn provider(&self) -> Option<Arc<Provider>> {
+        self.fallback_provider
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-            .filter(|provider| provider.fallback_font.is_some() || provider.cascade_font.is_some());
-        let mut fonts = match &provider {
+            .filter(|provider| provider.fallback_font.is_some() || provider.cascade_font.is_some())
+    }
+
+    /// Returns the state's fonts for a layout that falls back through `provider`.
+    fn layout_fonts<'a>(&'a self, provider: Option<&'a Provider>) -> LayoutFonts<'a> {
+        let fonts = Arc::clone(&self.fonts.lock().unwrap_or_else(PoisonError::into_inner));
+        match provider {
             Some(provider) => LayoutFonts::Provider(ProviderFonts {
                 state: self,
                 provider,
                 fonts,
             }),
             None => LayoutFonts::Fixed { state: self, fonts },
-        };
-        let typeset = match formulas {
-            Some(formulas) => self.typeset(text, formulas, &mut fonts, style.language)?,
-            None => Vec::new(),
-        };
-        let shows_display_source = formulas.is_some_and(|formulas| {
-            formulas
-                .list
-                .iter()
-                .zip(&typeset)
-                .any(|(formula, typeset)| Formulas::fills_paragraph(formula) && typeset.is_none())
-        });
-        let style = if shows_display_source {
-            unwrapped(style)
-        } else {
-            *style
-        };
+        }
+    }
+
+    /// Lays out the lines of a paragraph with a typesetter from the pool, which goes back to the
+    /// pool when the layout ends without a panic and [`Self::give_back`] keeps it.
+    fn line_groups(
+        &self,
+        fonts: &mut LayoutFonts<'_>,
+        paragraph: &ParagraphText<'_>,
+        style: &ParagraphStyle,
+    ) -> Result<Vec<LineGroupContents>, RmdStatus> {
         let mut typesetter = self.typesetter();
         let mut contents = Vec::new();
-        let laid_out = fonts.lay_out(
-            &mut typesetter,
-            (text, runs),
-            formulas.map(|formulas| (formulas, typeset.as_slice())),
-            attachments,
-            &style,
-            &mut contents,
-        );
-        let math_items: usize = typeset
+        let laid_out = fonts.lay_out(&mut typesetter, paragraph, style, &mut contents);
+        let math_items: usize = paragraph
+            .formulas
+            .map_or(&[][..], |(_, typeset)| typeset)
             .iter()
             .flatten()
             .map(|typeset| typeset.layout.glyphs.len() + typeset.layout.rules.len())
             .sum();
-        self.give_back(typesetter, text.len() + math_items);
-        laid_out.map_err(|error| match error {
-            typesetter::Error::TextTooLong
-            | typesetter::Error::InvalidRuns
-            | typesetter::Error::InvalidStyle
-            | typesetter::Error::InvalidFormulas
-            | typesetter::Error::InvalidAttachments => RMD_INVALID_ARGUMENT,
-            _ => RMD_LAYOUT_FAILED,
-        })?;
-        let line_groups = contents
-            .iter()
-            .zip(geometry::extents(&contents))
-            .map(|(line_group, extent)| {
-                line_group
-                    .to_bytes()
-                    .map(|bytes| LineGroup::new(&bytes, extent, &line_group.pen_positions))
-            })
-            .collect::<Result<_, _>>()
-            .map_err(|_| RMD_LAYOUT_FAILED)?;
-        let formulas_shown_as_source = formulas.map_or_else(Box::default, |formulas| {
-            formulas
-                .list
-                .iter()
-                .zip(&typeset)
-                .filter(|(_, typeset)| typeset.is_none())
-                .map(|(formula, _)| formula.identity)
-                .collect()
-        });
-        Ok(RmdDisplayList {
-            line_groups,
-            text: text.encode_utf16().collect(),
-            style: ParagraphStyle {
-                width: style.width,
-                direction: style.direction,
-                first_line_head_indent: style.first_line_head_indent,
-                head_indent: style.head_indent,
-                tail_indent: style.tail_indent,
-                line_spacing: style.line_spacing,
-                paragraph_spacing_before: style.paragraph_spacing_before,
-                paragraph_spacing: style.paragraph_spacing,
-                ..ParagraphStyle::default()
-            },
-            formulas_shown_as_source,
-        })
+        self.give_back(typesetter, paragraph.text.len() + math_items);
+        match laid_out {
+            Ok(()) => Ok(contents),
+            Err(
+                typesetter::Error::TextTooLong
+                | typesetter::Error::InvalidRuns
+                | typesetter::Error::InvalidStyle
+                | typesetter::Error::InvalidFormulas
+                | typesetter::Error::InvalidAttachments,
+            ) => Err(RMD_INVALID_ARGUMENT),
+            Err(_) => Err(RMD_LAYOUT_FAILED),
+        }
     }
 
     /// Typesets each of `formulas` in `text`, or takes its box from the cache once it has closed,
@@ -2606,17 +2666,20 @@ impl LayoutFonts<'_> {
         }
     }
 
-    /// Lays out the paragraph `text` with its `runs` and `attachments` into `contents`, with each
-    /// formula that `formulas` typeset as its box and every other one as its text.
+    /// Lays out a paragraph into `contents`.
     fn lay_out(
         &mut self,
         typesetter: &mut Typesetter,
-        (text, runs): (&str, &[StyleRun]),
-        formulas: Option<(&Formulas<'_>, &[Option<Arc<Typeset>>])>,
-        attachments: &[RmdAttachment],
+        paragraph: &ParagraphText<'_>,
         style: &ParagraphStyle,
-        contents: &mut Vec<rork_markdown_layout::display_list::LineGroupContents>,
+        contents: &mut Vec<LineGroupContents>,
     ) -> Result<(), typesetter::Error> {
+        let ParagraphText {
+            text,
+            runs,
+            formulas,
+            attachments,
+        } = *paragraph;
         let fonts = self.refreshed();
         let mut objects = Vec::with_capacity(attachments.len());
         let mut attachments = attachments.iter().peekable();
@@ -2673,6 +2736,15 @@ impl LayoutFonts<'_> {
             }
         }
     }
+}
+
+/// The text of a paragraph with what the typesetter places in it.
+struct ParagraphText<'a> {
+    text: &'a str,
+    runs: &'a [StyleRun],
+    /// The formulas with their boxes. A formula without a box lays out as its text.
+    formulas: Option<(&'a Formulas<'a>, &'a [Option<Arc<Typeset>>])>,
+    attachments: &'a [RmdAttachment],
 }
 
 /// A table that a host's source gave, which holds its source so that the context outlives it.
