@@ -515,9 +515,15 @@ impl<'a> CardSearch<'a> {
 
     /// Returns whether inline HTML is a `<br>` tag.
     fn is_line_break(&self, html: &Record) -> bool {
-        let tag = self.block.text(html.start..html.end).to_lowercase();
-        tag.strip_prefix("<br")
-            .and_then(|rest| rest.strip_suffix('>'))
-            .is_some_and(|rest| matches!(rest.trim(), "" | "/"))
+        is_line_break(self.block.text(html.start..html.end))
     }
+}
+
+/// Returns whether an HTML tag is `<br>`, in any letter case and with or without a slash at its
+/// end.
+pub(crate) fn is_line_break(tag: &str) -> bool {
+    tag.to_lowercase()
+        .strip_prefix("<br")
+        .and_then(|rest| rest.strip_suffix('>'))
+        .is_some_and(|rest| matches!(rest.trim(), "" | "/"))
 }

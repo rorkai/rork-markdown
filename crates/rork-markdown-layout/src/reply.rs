@@ -38,6 +38,7 @@ use rork_markdown_core::{
 pub use piece::PartContent;
 pub use units::{Container, CutContainer, LINES_PER_UNIT, LayoutUnit, UnitCounts, Units};
 
+pub(crate) use piece::is_line_break;
 use piece::{Piece, SearchStart};
 use plain_text::PlainText;
 
@@ -57,7 +58,7 @@ pub const PLAIN_TEXT_PART: u64 = 1 << 63;
 pub const SHOWS_WAITING_TEXT: u16 = 1 << 15;
 
 /// The flag of an `inline-math` record whose text can still turn out to be a formula or a price.
-const WAITS: u16 = 1 << 1;
+pub(crate) const WAITS: u16 = 1 << 1;
 
 /// The most records that waiting text takes after its own, which has at most 64 code units.
 const MAX_WAITING_RECORDS: usize = 65;

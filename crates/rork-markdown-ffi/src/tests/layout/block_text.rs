@@ -27,13 +27,25 @@ const VALUES: RmdLayoutStyleValues = RmdLayoutStyleValues {
         ..TEXT
     },
     thematic_break: TEXT,
+    headings: [TEXT; 6],
+    table: TEXT,
+    table_header: TEXT,
+    heading_padding: [PADDING; 6],
     code_padding: PADDING,
     formula_padding: PADDING,
     thematic_break_padding: PADDING,
     code_tab_interval: 20.0,
     tab_interval: 30.0,
     thematic_break_height: 1.0,
+    code_span_font: RMD_NO_INDEX,
+    code_span_color: RMD_NO_INDEX,
+    code_span_background: RMD_NO_INDEX,
+    link_color: 2,
+    inline_formula_color: RMD_NO_INDEX,
+    formula_font: RMD_NO_INDEX,
     formula_color: RMD_NO_INDEX,
+    is_link_underlined: true,
+    is_table_header_bold: true,
 };
 
 const OPTIONS: RmdUnitTextOptions = RmdUnitTextOptions {
@@ -42,23 +54,65 @@ const OPTIONS: RmdUnitTextOptions = RmdUnitTextOptions {
     inset: 0.0,
     code_colors: ptr::null(),
     code_color_count: 0,
+    source_formulas: ptr::null(),
+    source_formula_count: 0,
     context: ptr::null_mut(),
     font: Some(find_font),
+    formula_fonts: None,
+    image_size: None,
+    cell: RMD_NO_INDEX,
     is_plain_text: false,
 };
 
-/// Finds the only font of a state, and adds the numbers that the core asks for to the vector that
-/// `context` points to, unless it is null.
-unsafe extern "C" fn find_font(context: *mut c_void, font: u32, _out_font: *mut u16) -> bool {
+/// Adds what the core asks for to the vector that a context points to, unless it is null.
+unsafe fn note(context: *mut c_void, request: (&'static str, u32, u32)) {
     // SAFETY: The context is null or points to a vector that nothing else uses during the call.
-    if let Some(numbers) = unsafe { context.cast::<Vec<u32>>().as_mut() } {
-        numbers.push(font);
+    if let Some(requests) = unsafe { context.cast::<Vec<(&'static str, u32, u32)>>().as_mut() } {
+        requests.push(request);
     }
+}
+
+/// Finds the only font of a state.
+unsafe extern "C" fn find_font(
+    context: *mut c_void,
+    font: u32,
+    traits: RmdFontTraits,
+    _out_font: *mut u16,
+) -> bool {
+    // SAFETY: The tests pass a context that `note` takes.
+    unsafe { note(context, ("font", font, traits)) };
     true
 }
 
-unsafe extern "C" fn find_no_font(_: *mut c_void, _: u32, _: *mut u16) -> bool {
+unsafe extern "C" fn find_no_font(_: *mut c_void, _: u32, _: RmdFontTraits, _: *mut u16) -> bool {
     false
+}
+
+unsafe extern "C" fn find_formula_fonts(
+    context: *mut c_void,
+    font: u32,
+    _out_fonts: *mut RmdFormulaFonts,
+) -> bool {
+    // SAFETY: The tests pass a context that `note` takes.
+    unsafe { note(context, ("formula fonts", font, 0)) };
+    true
+}
+
+unsafe extern "C" fn size_of_image(
+    context: *mut c_void,
+    image: u32,
+    _maximum_width: f64,
+    _line_height: f64,
+    out_width: *mut f64,
+    out_height: *mut f64,
+) -> bool {
+    // SAFETY: The tests pass a context that `note` takes, and the core passes valid outputs.
+    unsafe {
+        note(context, ("image", image, 0));
+        out_width.write(30.0);
+        out_height.write(20.0);
+    }
+    true
 }
 
 /// A font state with one font, a style, and the first unit of a reply.
@@ -75,7 +129,7 @@ impl Block {
         assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
         let (status, style) = create_style(Some(&VALUES));
         assert_eq!(status, RMD_OK);
-        let mut host = Host::new();
+        let mut host = Host::with_flags(RMD_PARSER_MATH_ALL);
         let mut reply = Reply::new();
         take_patch(host.append(markdown.as_bytes()));
         assert_eq!(reply.update(&mut host).0, RMD_OK);
@@ -158,14 +212,14 @@ fn a_block_of_code_lends_its_text_to_the_unit_layout() {
         end: 9,
         color: 5,
     }];
-    let mut numbers: Vec<u32> = Vec::new();
+    let mut requests: Vec<(&str, u32, u32)> = Vec::new();
     let (status, text) = block.text(&RmdUnitTextOptions {
         code_colors: colors.as_ptr(),
         code_color_count: colors.len(),
-        context: (&raw mut numbers).cast(),
+        context: (&raw mut requests).cast(),
         ..OPTIONS
     });
-    assert_eq!((status, numbers), (RMD_OK, vec![7]));
+    assert_eq!((status, requests), (RMD_OK, vec![("font", 7, 0)]));
     let (status, held) = contents(text);
     assert_eq!((status, held.thematic_break_count), (RMD_OK, 0));
     let unit = held.unit;
@@ -222,11 +276,104 @@ fn a_thematic_break_comes_with_the_shape_that_keeps_room_for_it() {
 }
 
 #[test]
+fn a_heading_lends_its_links_formulas_and_images() {
+    let _exclusive = exclusive();
+    let block = Block::new("## **a** [b](c) \\(x\\) ![d](e)\n");
+    let mut requests: Vec<(&str, u32, u32)> = Vec::new();
+    let source_formulas = [16];
+    let (status, text) = block.text(&RmdUnitTextOptions {
+        source_formulas: source_formulas.as_ptr(),
+        source_formula_count: source_formulas.len(),
+        context: (&raw mut requests).cast(),
+        formula_fonts: Some(find_formula_fonts),
+        image_size: Some(size_of_image),
+        ..OPTIONS
+    });
+    assert_eq!(status, RMD_OK);
+    let expected = [
+        ("font", 0, RMD_FONT_TRAIT_BOLD),
+        ("font", 0, 0),
+        ("formula fonts", 0, 0),
+        ("image", 12, 0),
+    ];
+    assert_eq!(requests, expected);
+    let (_, held) = contents(text);
+    let unit = &held.unit;
+    // SAFETY: The text keeps what it lends until it is freed below.
+    let (links, formulas, delimiters, attachments, headings) = unsafe {
+        (
+            lent(held.links, held.link_count),
+            lent(unit.formulas, unit.formula_count),
+            lent(held.delimiters, held.delimiter_count),
+            lent(unit.attachments, unit.attachment_count),
+            lent(held.headings, held.heading_count),
+        )
+    };
+    let links: Vec<_> = links
+        .iter()
+        .map(|link| (link.start, link.end, link.destination))
+        .collect();
+    assert_eq!(links, [(2, 3, 0)]);
+    let expected = RmdTextFormula {
+        start: 4,
+        end: 7,
+        identity: 16,
+        fonts: 0,
+        source_font: 0,
+        is_closed: true,
+        is_display: false,
+        shows_source: true,
+    };
+    assert_eq!((formulas, unit.formula_font_count), (&[expected][..], 1));
+    // SAFETY: The delimiters belong to the text too.
+    let (opening, closing) = unsafe {
+        (
+            lent(delimiters[0].opening, delimiters[0].opening_length),
+            lent(delimiters[0].closing, delimiters[0].closing_length),
+        )
+    };
+    assert_eq!((opening, closing), (&[0x5C, 0x28][..], &[0x5C, 0x29][..]));
+    assert_eq!((attachments.len(), attachments[0].offset), (1, 8));
+    let box_height = attachments[0].height + attachments[0].depth;
+    assert_eq!((attachments[0].width, box_height), (30.0, 20.0));
+    let headings: Vec<_> = headings
+        .iter()
+        .map(|heading| (heading.start, heading.end, heading.level))
+        .collect();
+    assert_eq!(headings, [(0, 9, 2)]);
+    free(text);
+}
+
+#[test]
+fn without_callbacks_a_formula_shows_its_source_and_an_image_its_alternative_text() {
+    let _exclusive = exclusive();
+    let block = Block::new("$x$ ![d](e)\n");
+    let (status, text) = block.text(&OPTIONS);
+    assert_eq!(status, RMD_OK);
+    let (_, held) = contents(text);
+    let unit = &held.unit;
+    // SAFETY: The text keeps what it lends until it is freed below.
+    let (characters, formulas) = unsafe {
+        (
+            lent(unit.text, unit.text_length),
+            lent(unit.formulas, unit.formula_count),
+        )
+    };
+    let characters = String::from_utf16_lossy(characters);
+    assert_eq!(characters, "\u{2066}x\u{2069} d");
+    assert_eq!(formulas[0].fonts, RMD_NO_INDEX);
+    let (status, layout) = create(block.fonts.state(), Some(unit));
+    assert_eq!(status, RMD_OK);
+    free_layout(layout);
+    free(text);
+}
+
+#[test]
 fn a_text_that_the_core_does_not_build_or_a_wrong_argument_gives_no_text() {
     let _exclusive = exclusive();
     let invalid = (RMD_INVALID_ARGUMENT, ptr::null_mut());
-    let paragraph = Block::new("Text");
-    assert_eq!(paragraph.text(&OPTIONS), (RMD_UNSUPPORTED, ptr::null_mut()));
+    let list = Block::new("- Item\n");
+    assert_eq!(list.text(&OPTIONS), (RMD_UNSUPPORTED, ptr::null_mut()));
     let block = Block::new("```\nab\n```\n");
     let refused = RmdUnitTextOptions {
         font: Some(find_no_font),
@@ -242,6 +389,12 @@ fn a_text_that_the_core_does_not_build_or_a_wrong_argument_gives_no_text() {
             code_color_count: 1,
             ..OPTIONS
         },
+        RmdUnitTextOptions {
+            source_formula_count: 1,
+            ..OPTIONS
+        },
+        RmdUnitTextOptions { cell: 1, ..OPTIONS },
+        RmdUnitTextOptions { cell: 9, ..OPTIONS },
     ] {
         assert_eq!(block.text(&options), invalid, "{options:?}");
     }

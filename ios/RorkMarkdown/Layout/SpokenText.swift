@@ -26,17 +26,7 @@ struct SpokenText {
     /// - Parameter cell: The text of the cell, where every image is its alternative text.
     init(ofCell cell: BlockText) {
         characters = TableRowLayout.shownText(of: cell.string.string) as NSString
-        formulas = cell.formulas.map { formula in
-            LaidOutFormula(
-                range: formula.range.lowerBound..<formula.range.upperBound,
-                opening: formula.delimiters.opening,
-                closing: formula.delimiters.closing,
-                isDisplay: formula.isDisplay,
-                isIsolated: formula.isIsolated,
-                isClosed: formula.isClosed,
-                showsSource: false
-            )
-        }
+        formulas = cell.formulas.map(LaidOutFormula.init)
         images = []
     }
 

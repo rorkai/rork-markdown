@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 27u
+#define RMD_ABI_VERSION 28u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -1231,6 +1231,22 @@ typedef struct {
    */
   RmdTextStyle thematic_break;
   /**
+   * The headings of levels 1 to 6.
+   */
+  RmdTextStyle headings[6];
+  /**
+   * The text in the rows of tables below the header row.
+   */
+  RmdTextStyle table;
+  /**
+   * The text in the header rows of tables.
+   */
+  RmdTextStyle table_header;
+  /**
+   * The space around headings of levels 1 to 6.
+   */
+  RmdPadding heading_padding[6];
+  /**
    * The space around code blocks.
    */
   RmdPadding code_padding;
@@ -1255,10 +1271,46 @@ typedef struct {
    */
   double thematic_break_height;
   /**
+   * The host's number of the font of code spans, or `RMD_NO_INDEX` for that of the text around
+   * them.
+   */
+  uint32_t code_span_font;
+  /**
+   * The host's number of the color of code spans, or `RMD_NO_INDEX` for that of the text around
+   * them.
+   */
+  uint32_t code_span_color;
+  /**
+   * The host's number of the color behind code spans, or `RMD_NO_INDEX` for none.
+   */
+  uint32_t code_span_background;
+  /**
+   * The host's number of the color of links, or `RMD_NO_INDEX` for that of the text around them.
+   */
+  uint32_t link_color;
+  /**
+   * The host's number of the color of inline formulas, or `RMD_NO_INDEX` for that of the text
+   * around them.
+   */
+  uint32_t inline_formula_color;
+  /**
+   * The host's number of the font of the text that display formulas are as large as, or
+   * `RMD_NO_INDEX` for that of the text around them.
+   */
+  uint32_t formula_font;
+  /**
    * The host's number of the color of display formulas, or `RMD_NO_INDEX` for that of the text
    * around them.
    */
   uint32_t formula_color;
+  /**
+   * Whether links are underlined.
+   */
+  bool is_link_underlined;
+  /**
+   * Whether the text in header rows takes the bold face of its font.
+   */
+  bool is_table_header_bold;
 } RmdLayoutStyleValues;
 
 /**
@@ -1284,15 +1336,66 @@ typedef struct {
 } RmdCodeColor;
 
 /**
- * Finds a font of the style in the font state of the call.
- *
- * `font` is the host's number of the font. `out_font` points to a `uint16_t` of the core that it
- * has set to 0. The callback writes there the index that `rmd_font_state_add_font` gave the font
- * in the state and returns true, or returns false when the state refuses the font. It may call
- * `rmd_font_state_add_font` on the same state, and the core holds no lock of the state while it
- * runs. `out_font` is valid only during the call.
+ * The faces of a font that some text takes, as a sum of the `RMD_FONT_TRAIT` constants.
  */
-typedef bool (*RmdStyleFontCallback)(void *context, uint32_t font, uint16_t *out_font);
+typedef uint32_t RmdFontTraits;
+
+/**
+ * Finds a face of a font of the style in the font state of the call.
+ *
+ * `font` is the host's number of the font, and `traits` name the face. `out_font` points to a
+ * `uint16_t` of the core that it has set to 0. The callback writes there the index that
+ * `rmd_font_state_add_font` gave the face in the state and returns true, or returns false when the
+ * state refuses the face. It may call `rmd_font_state_add_font` on the same state, and the core
+ * holds no lock of the state while it runs. `out_font` is valid only during the call.
+ */
+typedef bool (*RmdStyleFontCallback)(void *context,
+                                     uint32_t font,
+                                     RmdFontTraits traits,
+                                     uint16_t *out_font);
+
+/**
+ * The fonts that formulas typeset with, by the indices that `rmd_font_state_add_font` gave them.
+ */
+typedef struct {
+  /**
+   * The math font, a font with a `MATH` table, at the point size of display and text style.
+   */
+  uint16_t math;
+  /**
+   * The fonts of text inside the formulas.
+   */
+  RmdTextFonts text;
+} RmdFormulaFonts;
+
+/**
+ * Finds the fonts that formulas take beside text in a font of the style.
+ *
+ * `font` is the host's number of the font of the text. `out_fonts` points to fonts of the core
+ * that are all 0. The callback writes there indices in the font state of the call and returns
+ * true, or returns false to show the source of the formulas. It may add fonts as
+ * `RmdStyleFontCallback` may. `out_fonts` is valid only during the call.
+ */
+typedef bool (*RmdFormulaFontsCallback)(void *context, uint32_t font, RmdFormulaFonts *out_fonts);
+
+/**
+ * Gives the size of the box that takes the place of an image.
+ *
+ * `image` is the index of the image's record in the unit. The lines of its paragraph are
+ * `maximum_width` points wide, and a line of letters around it is `line_height` points high.
+ * `out_width` and `out_height` point to numbers of the core that are 0. The callback writes there
+ * the size in points and returns true, or returns false to show the alternative text of the image.
+ * The core asks at most once for each image, in the order of the text. It does not ask for one
+ * whose address has not arrived, for one in the alternative text of another image, or for one that
+ * is nested so deep that the core shows only the text there. It holds no lock while the callback
+ * runs. The outputs are valid only during the call.
+ */
+typedef bool (*RmdImageSizeCallback)(void *context,
+                                     uint32_t image,
+                                     double maximum_width,
+                                     double line_height,
+                                     double *out_width,
+                                     double *out_height);
 
 /**
  * What the text of a unit depends on besides its records and the style.
@@ -1311,7 +1414,8 @@ typedef struct {
    */
   double inset;
   /**
-   * The colors of parts of a code block, in the order of its text and without an overlap.
+   * The colors of parts of a code block, in the order of its text and without an overlap. The
+   * caller owns them and leaves them unchanged until the call returns.
    */
   const RmdCodeColor *code_colors;
   /**
@@ -1319,8 +1423,17 @@ typedef struct {
    */
   size_t code_color_count;
   /**
-   * What `font` works with, such as an object of the host. The caller keeps it valid until the
-   * call returns, and the core never retains or releases it.
+   * The formulas that show their source without the core reading them, by their identities in
+   * ascending order. The caller owns them and leaves them unchanged until the call returns.
+   */
+  const uint32_t *source_formulas;
+  /**
+   * The number of `source_formulas`.
+   */
+  size_t source_formula_count;
+  /**
+   * What the callbacks work with, such as an object of the host. The caller keeps it valid until
+   * the call returns, and the core never retains or releases it.
    */
   void *context;
   /**
@@ -1328,8 +1441,23 @@ typedef struct {
    */
   RmdStyleFontCallback font;
   /**
+   * Finds the fonts of formulas, or is null to show the source of every formula.
+   */
+  RmdFormulaFontsCallback formula_fonts;
+  /**
+   * Gives the sizes of images, or is null to show the alternative text of every image.
+   */
+  RmdImageSizeCallback image_size;
+  /**
+   * The index of the record of a cell in a unit that is a table row, whose text the call builds in
+   * place of that of the unit, or `RMD_NO_INDEX`. A cell shows the alternative texts of its
+   * images.
+   */
+  uint32_t cell;
+  /**
    * Whether the paragraphs take the default style in place of that of the block and
-   * `is_plain_text` of the unit is true, for text that the core refuses in the style.
+   * `is_plain_text` of the unit is true, for text that the core refuses in the style. Images then
+   * show their alternative texts.
    */
   bool is_plain_text;
 } RmdUnitTextOptions;
@@ -1430,20 +1558,6 @@ typedef struct {
    */
   bool shows_source;
 } RmdTextFormula;
-
-/**
- * The fonts that formulas typeset with, by the indices that `rmd_font_state_add_font` gave them.
- */
-typedef struct {
-  /**
-   * The math font, a font with a `MATH` table, at the point size of display and text style.
-   */
-  uint16_t math;
-  /**
-   * The fonts of text inside the formulas.
-   */
-  RmdTextFonts text;
-} RmdFormulaFonts;
 
 /**
  * A box in the text of a unit where the host shows a picture, as `RmdAttachment` describes it.
@@ -1616,6 +1730,65 @@ typedef struct {
 } RmdUnit;
 
 /**
+ * A link in the text of a unit whose address is not empty.
+ */
+typedef struct {
+  /**
+   * The offset in UTF-16 code units where the text of the link starts.
+   */
+  uint32_t start;
+  /**
+   * The offset where the text ends.
+   */
+  uint32_t end;
+  /**
+   * The index of the address among the strings of the unit.
+   */
+  uint32_t destination;
+} RmdTextLink;
+
+/**
+ * The source around the text of a formula in UTF-16.
+ */
+typedef struct {
+  /**
+   * The source before the text, such as `$`.
+   */
+  const uint16_t *opening;
+  /**
+   * The number of code units of `opening`.
+   */
+  size_t opening_length;
+  /**
+   * The source after the text. After an open formula, it is what the parser holds back, such as
+   * the start of a command or of the closing delimiter.
+   */
+  const uint16_t *closing;
+  /**
+   * The number of code units of `closing`.
+   */
+  size_t closing_length;
+} RmdFormulaDelimiters;
+
+/**
+ * A heading in the text of a unit.
+ */
+typedef struct {
+  /**
+   * The offset in UTF-16 code units where the heading starts.
+   */
+  uint32_t start;
+  /**
+   * The offset where the heading ends.
+   */
+  uint32_t end;
+  /**
+   * The level of the heading, from 1 to 6.
+   */
+  uint32_t level;
+} RmdTextHeading;
+
+/**
  * The place of the rule of a thematic break beside its character.
  */
 typedef struct {
@@ -1643,6 +1816,30 @@ typedef struct {
    * are null and false here.
    */
   RmdUnit unit;
+  /**
+   * The links in the order of the text, which the runs name by their indices.
+   */
+  const RmdTextLink *links;
+  /**
+   * The number of `links`.
+   */
+  size_t link_count;
+  /**
+   * The source around each formula of `unit`, in the same order.
+   */
+  const RmdFormulaDelimiters *delimiters;
+  /**
+   * The number of `delimiters`.
+   */
+  size_t delimiter_count;
+  /**
+   * The headings in the order of the text.
+   */
+  const RmdTextHeading *headings;
+  /**
+   * The number of `headings`.
+   */
+  size_t heading_count;
   /**
    * The thematic breaks in the order of the text.
    */
@@ -2649,6 +2846,16 @@ typedef struct {
  * The distance is the point size of the font plus `line_height` points.
  */
 #define RMD_LINE_HEIGHT_LEADING 3u
+
+/**
+ * The bold face.
+ */
+#define RMD_FONT_TRAIT_BOLD 1u
+
+/**
+ * The italic face.
+ */
+#define RMD_FONT_TRAIT_ITALIC 2u
 
 /**
  * The rectangle is a background behind text.
@@ -3795,22 +4002,23 @@ RmdStatus rmd_layout_style_create(const RmdLayoutStyleValues *values, RmdLayoutS
 RmdStatus rmd_layout_style_free(RmdLayoutStyle **style);
 
 /**
- * Builds the text of a code block, of raw HTML, of a thematic break, or of a display formula whose
- * source is too long to typeset.
+ * Builds the text of a unit or of a table cell in the look of a style.
  *
  * On `RMD_OK`, `*out_text` holds the text, which `rmd_unit_text_free` frees. The call otherwise
- * leaves it null. It returns `RMD_UNSUPPORTED` for a unit with another root, whose text the host
- * builds, and `RMD_LAYOUT_FAILED` when `font` finds no font. It returns `RMD_INVALID_ARGUMENT` when
- * an argument or `font` is null, or when `code_colors` is null with a nonzero count. A panic leaves
- * `*out_text` null, and there is nothing to free.
+ * leaves it null. It returns `RMD_UNSUPPORTED` for a list, a quote and a whole table, whose text
+ * the host builds, and `RMD_LAYOUT_FAILED` when `font` does not find a font that the text needs. The
+ * source of a formula takes the font of the text around it when `font` does not find that of code.
+ * The call returns `RMD_INVALID_ARGUMENT` when an argument or `font` is null, when an array is null
+ * with a nonzero count, and when `cell` is neither `RMD_NO_INDEX` nor a cell of a unit that is a
+ * table row. A panic leaves `*out_text` null, and there is nothing to free.
  *
  * # Safety
  *
  * `state`, `style` and `unit` are null or objects of this library that are not being freed.
- * `options` is null or points to readable options whose `code_colors` are null or point to
- * `code_color_count` readable values. Its `font` keeps the promises of `RmdStyleFontCallback` with
- * its `context`. The options stay unchanged until the call returns, also while the callback runs.
- * `out_text` is null or points to aligned storage for a pointer, which may be uninitialized and
+ * `options` is null or points to readable options whose arrays are null or point to as many
+ * readable values as their counts tell. Its callbacks keep the promises of their types with its
+ * `context`. The options and the arrays stay unchanged until the call returns, also while callbacks
+ * run. `out_text` is null or points to aligned storage for a pointer, which may be uninitialized and
  * which nothing else reads or writes until the call returns.
  */
 RmdStatus rmd_unit_text_create(const RmdFontState *state,

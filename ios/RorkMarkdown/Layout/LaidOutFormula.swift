@@ -65,3 +65,18 @@ extension [LaidOutFormula] {
         return self[first...].prefix { $0.range.lowerBound < range.upperBound }
     }
 }
+
+extension LaidOutFormula {
+    /// Creates a formula of a text that ``BlockText`` built, which does not show its source.
+    init(_ span: FormulaSpan) {
+        self.init(
+            range: span.range.lowerBound..<span.range.upperBound,
+            opening: span.delimiters.opening,
+            closing: span.delimiters.closing,
+            isDisplay: span.isDisplay,
+            isIsolated: span.isIsolated,
+            isClosed: span.isClosed,
+            showsSource: false
+        )
+    }
+}

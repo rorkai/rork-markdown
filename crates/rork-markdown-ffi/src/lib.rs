@@ -99,27 +99,28 @@ pub use accessibility::{
 };
 
 pub use layout::{
-    RMD_AFFINITY_DOWNSTREAM, RMD_AFFINITY_UPSTREAM, RMD_LINE_HEIGHT_EXACT, RMD_LINE_HEIGHT_LEADING,
-    RMD_LINE_HEIGHT_MULTIPLE, RMD_LINE_HEIGHT_NATURAL, RMD_NO_INDEX,
-    RMD_PATH_ELEMENT_ADD_CURVE_TO_POINT, RMD_PATH_ELEMENT_ADD_LINE_TO_POINT,
-    RMD_PATH_ELEMENT_ADD_QUAD_CURVE_TO_POINT, RMD_PATH_ELEMENT_CLOSE_SUBPATH,
-    RMD_PATH_ELEMENT_MOVE_TO_POINT, RMD_RECTANGLE_BACKGROUND, RMD_RECTANGLE_RULE,
-    RMD_RECTANGLE_STRIKETHROUGH, RMD_RECTANGLE_UNDERLINE, RMD_TAB_ALIGNMENT_LEFT,
-    RMD_TAB_ALIGNMENT_NATURAL, RMD_WRITING_DIRECTION_LEFT_TO_RIGHT, RMD_WRITING_DIRECTION_NATURAL,
-    RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdAttachment, RmdBreakIterator,
-    RmdCascadeFontCallback, RmdCodeColor, RmdCodePointRange, RmdCopyOutlineCallback,
-    RmdCopyTableCallback, RmdDisplayList, RmdFallbackFontCallback, RmdFallbackProvider, RmdFeature,
-    RmdFontMatrix, RmdFontMetrics, RmdFontSource, RmdFontState, RmdFontTable, RmdFormula,
-    RmdFormulaFonts, RmdFormulas, RmdGraphemeEdges, RmdLayoutStyle, RmdLayoutStyleValues,
-    RmdLineBreaksCallback, RmdLineHeightRule, RmdOutline, RmdPadding, RmdParagraphStyle,
-    RmdPathElement, RmdPathElementKind, RmdPoint, RmdRect, RmdRectangleKind, RmdReleaseCallback,
-    RmdSelectionRect, RmdSizedFontCallback, RmdSpan, RmdSplitsLigatureCallback,
+    RMD_AFFINITY_DOWNSTREAM, RMD_AFFINITY_UPSTREAM, RMD_FONT_TRAIT_BOLD, RMD_FONT_TRAIT_ITALIC,
+    RMD_LINE_HEIGHT_EXACT, RMD_LINE_HEIGHT_LEADING, RMD_LINE_HEIGHT_MULTIPLE,
+    RMD_LINE_HEIGHT_NATURAL, RMD_NO_INDEX, RMD_PATH_ELEMENT_ADD_CURVE_TO_POINT,
+    RMD_PATH_ELEMENT_ADD_LINE_TO_POINT, RMD_PATH_ELEMENT_ADD_QUAD_CURVE_TO_POINT,
+    RMD_PATH_ELEMENT_CLOSE_SUBPATH, RMD_PATH_ELEMENT_MOVE_TO_POINT, RMD_RECTANGLE_BACKGROUND,
+    RMD_RECTANGLE_RULE, RMD_RECTANGLE_STRIKETHROUGH, RMD_RECTANGLE_UNDERLINE,
+    RMD_TAB_ALIGNMENT_LEFT, RMD_TAB_ALIGNMENT_NATURAL, RMD_WRITING_DIRECTION_LEFT_TO_RIGHT,
+    RMD_WRITING_DIRECTION_NATURAL, RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdAttachment,
+    RmdBreakIterator, RmdCascadeFontCallback, RmdCodeColor, RmdCodePointRange,
+    RmdCopyOutlineCallback, RmdCopyTableCallback, RmdDisplayList, RmdFallbackFontCallback,
+    RmdFallbackProvider, RmdFeature, RmdFontMatrix, RmdFontMetrics, RmdFontSource, RmdFontState,
+    RmdFontTable, RmdFontTraits, RmdFormula, RmdFormulaDelimiters, RmdFormulaFonts,
+    RmdFormulaFontsCallback, RmdFormulas, RmdGraphemeEdges, RmdImageSizeCallback, RmdLayoutStyle,
+    RmdLayoutStyleValues, RmdLineBreaksCallback, RmdLineHeightRule, RmdOutline, RmdPadding,
+    RmdParagraphStyle, RmdPathElement, RmdPathElementKind, RmdPoint, RmdRect, RmdRectangleKind,
+    RmdReleaseCallback, RmdSelectionRect, RmdSizedFontCallback, RmdSpan, RmdSplitsLigatureCallback,
     RmdStyleFontCallback, RmdStyleRun, RmdStyledParagraphs, RmdTabAlignment, RmdTabStop,
-    RmdTextAttachment, RmdTextExtent, RmdTextFonts, RmdTextFormula, RmdTextPosition, RmdTextRun,
-    RmdTextShape, RmdTextStyle, RmdThematicBreak, RmdUnit, RmdUnitContents, RmdUnitLayout,
-    RmdUnitLine, RmdUnitParagraph, RmdUnitRectangle, RmdUnitText, RmdUnitTextContents,
-    RmdUnitTextOptions, RmdVariation, RmdWritingDirection, rmd_display_list_caret_rect,
-    rmd_display_list_closest_position, rmd_display_list_create,
+    RmdTextAttachment, RmdTextExtent, RmdTextFonts, RmdTextFormula, RmdTextHeading, RmdTextLink,
+    RmdTextPosition, RmdTextRun, RmdTextShape, RmdTextStyle, RmdThematicBreak, RmdUnit,
+    RmdUnitContents, RmdUnitLayout, RmdUnitLine, RmdUnitParagraph, RmdUnitRectangle, RmdUnitText,
+    RmdUnitTextContents, RmdUnitTextOptions, RmdVariation, RmdWritingDirection,
+    rmd_display_list_caret_rect, rmd_display_list_closest_position, rmd_display_list_create,
     rmd_display_list_formulas_shown_as_source, rmd_display_list_free,
     rmd_display_list_grapheme_edges, rmd_display_list_line_group_bytes,
     rmd_display_list_line_group_count, rmd_display_list_line_rects,
@@ -193,7 +194,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 27_u32;
+pub const RMD_ABI_VERSION: u32 = 28_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.

@@ -53,9 +53,17 @@ package final class FontFaces: Equatable, Sendable {
 
 /// A font with the inline elements that change its face.
 private struct FaceRequest: Hashable, Sendable {
-    var font: UIFont
-    var isBold: Bool
-    var isItalic: Bool
+    private let sharedFont: SharedFont
+    private let isBold: Bool
+    private let isItalic: Bool
+
+    init(font: UIFont, isBold: Bool, isItalic: Bool) {
+        sharedFont = SharedFont(font)
+        self.isBold = isBold
+        self.isItalic = isItalic
+    }
+
+    private var font: UIFont { sharedFont.font as UIFont }
 
     /// The tag of the weight axis of a variable font, `wght`.
     private static let weightAxis = NSNumber(value: 0x7767_6874)

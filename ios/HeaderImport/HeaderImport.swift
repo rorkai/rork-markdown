@@ -479,17 +479,35 @@ func callEveryTextExport(state: OpaquePointer?, unit: OpaquePointer?) -> [RmdSta
         body: text,
         code: text,
         thematic_break: text,
+        headings: (text, text, text, text, text, text),
+        table: text,
+        table_header: text,
+        heading_padding: (padding, padding, padding, padding, padding, padding),
         code_padding: padding,
         formula_padding: padding,
         thematic_break_padding: padding,
         code_tab_interval: 40,
         tab_interval: 28,
         thematic_break_height: 1,
-        formula_color: RMD_NO_INDEX
+        code_span_font: RMD_NO_INDEX,
+        code_span_color: RMD_NO_INDEX,
+        code_span_background: RMD_NO_INDEX,
+        link_color: RMD_NO_INDEX,
+        inline_formula_color: RMD_NO_INDEX,
+        formula_font: RMD_NO_INDEX,
+        formula_color: RMD_NO_INDEX,
+        is_link_underlined: true,
+        is_table_header_bold: true
     )
     let codeColors = [RmdCodeColor(line: 0, start: 0, end: 1, color: 1)]
-    let font: RmdStyleFontCallback = { _, font, index in
+    let font: RmdStyleFontCallback = { _, font, traits, index in
         index?.pointee = UInt16(font)
+        return traits & (RMD_FONT_TRAIT_BOLD | RMD_FONT_TRAIT_ITALIC) == traits
+    }
+    let formulaFonts: RmdFormulaFontsCallback = { _, _, fonts in fonts != nil }
+    let imageSize: RmdImageSizeCallback = { _, _, width, height, outWidth, outHeight in
+        outWidth?.pointee = width
+        outHeight?.pointee = height
         return true
     }
     var style: OpaquePointer?
@@ -503,8 +521,13 @@ func callEveryTextExport(state: OpaquePointer?, unit: OpaquePointer?) -> [RmdSta
             inset: 0,
             code_colors: codeColors.baseAddress,
             code_color_count: codeColors.count,
+            source_formulas: nil,
+            source_formula_count: 0,
             context: nil,
             font: font,
+            formula_fonts: formulaFonts,
+            image_size: imageSize,
+            cell: RMD_NO_INDEX,
             is_plain_text: false
         )
         return rmd_unit_text_create(state, style, unit, &options, &unitText)
@@ -513,7 +536,15 @@ func callEveryTextExport(state: OpaquePointer?, unit: OpaquePointer?) -> [RmdSta
     let rule: RmdThematicBreak? =
         contents.thematic_break_count > 0 ? contents.thematic_breaks?.pointee : nil
     let width: Double = (rule?.inset ?? 0) + (rule?.trailing_inset ?? 0)
-    let isInside = Int(rule?.offset ?? 0) <= contents.unit.text_length && width >= 0
+    let link: RmdTextLink? = contents.link_count > 0 ? contents.links?.pointee : nil
+    let heading: RmdTextHeading? = contents.heading_count > 0 ? contents.headings?.pointee : nil
+    let delimiters: RmdFormulaDelimiters? =
+        contents.delimiter_count > 0 ? contents.delimiters?.pointee : nil
+    let ends: [UInt32] = [rule?.offset, link?.end, heading?.end].compactMap(\.self)
+    let isInside =
+        ends.allSatisfy { Int($0) <= contents.unit.text_length } && width >= 0
+        && link?.destination != RMD_NO_INDEX && heading?.level ?? 1 <= 6
+        && delimiters?.opening_length ?? 1 > 0 && delimiters?.closing_length ?? 0 >= 0
     return [
         created,
         status,

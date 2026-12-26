@@ -26,7 +26,7 @@ package final class FormulaFonts: Equatable, Sendable {
     /// The first use creates it, and a use on another thread meanwhile waits until it is there.
     private static let systemMathFont = UIFont(name: "STIXTwoMath-Regular", size: 17)
 
-    private let picked = Mutex<[UIFont: Faces?]>([:])
+    private let picked = Mutex<[SharedFont: Faces?]>([:])
     private let isPrepared = Atomic(false)
 
     /// Creates an empty set of fonts.
@@ -65,7 +65,8 @@ package final class FormulaFonts: Equatable, Sendable {
     ///   - faces: The faces of the style that the text is in.
     /// - Returns: The fonts, or `nil` when the system has no math font.
     package func faces(beside font: UIFont, of faces: FontFaces) -> Faces? {
-        if let found = picked.withLock({ $0[font] }) {
+        let key = SharedFont(font)
+        if let found = picked.withLock({ $0[key] }) {
             return found
         }
         let math = Self.mathFont(beside: font).map { math in
@@ -79,7 +80,7 @@ package final class FormulaFonts: Equatable, Sendable {
                 monospaced: .monospacedSystemFont(ofSize: font.pointSize, weight: .regular)
             )
         }
-        picked.withLock { $0[font] = .some(math) }
+        picked.withLock { $0[key] = .some(math) }
         return math
     }
 

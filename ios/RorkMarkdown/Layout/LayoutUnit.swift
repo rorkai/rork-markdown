@@ -328,6 +328,9 @@ package struct UnitRecords: RandomAccessCollection, Sendable {
     /// Whether these are the records of one cell of a row.
     var isCell: Bool { row != nil }
 
+    /// The index in the unit of the cell that these records are, or `nil` for all records.
+    var cell: Int? { isCell ? offset + 1 : nil }
+
     package subscript(position: Int) -> UnitRecord {
         precondition(position >= 0 && position < count)
         if position == 0, let row {
