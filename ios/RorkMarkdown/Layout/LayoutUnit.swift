@@ -39,6 +39,14 @@ package final class LayoutUnit: Sendable {
         withExtendedLifetime(self) { body(pointer) }
     }
 
+    /// Calls a function of the core with several units, which stay alive until the call returns.
+    static func withPointers<Result>(
+        to units: [LayoutUnit],
+        _ body: ([OpaquePointer?]) -> Result
+    ) -> Result {
+        withExtendedLifetime(units) { body(units.map(\.pointer)) }
+    }
+
     /// The id of the block that holds the unit.
     package var block: UInt64 { contents.block }
 

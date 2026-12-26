@@ -24,7 +24,10 @@ use crate::unit::TextRun;
 use crate::unit_text::{StyledParagraphs, right_to_left};
 
 use containers::{FirstLine, Marker, OuterMarker};
-use inline::{Inline, ParagraphLooks, Place, descendants};
+use inline::{Inline, ParagraphLooks, Place};
+
+pub(crate) use formula::{IS_OPEN, delimiters, visible_lines};
+pub(crate) use inline::{children, descendants, is_break, size};
 
 pub use containers::card_insets;
 pub use markers::{Bounds, Bullet, Delimiter, MarkerWidths, MeasuredLine};
@@ -423,7 +426,7 @@ impl BlockText {
         let mut builder = Builder::new(unit, style, options, host);
         if options.locates_records {
             let located = match options.cell {
-                Some(cell) => cell..descendants(unit, cell).end,
+                Some(cell) => cell..descendants(&unit.records, cell).end,
                 None => 0..unit.records.len(),
             };
             builder.block.record_ranges = vec![0..0; located.len()];
@@ -533,7 +536,7 @@ impl<'a> Builder<'a> {
         let (unit, style) = (self.unit, self.style);
         let record = &unit.records[index];
         if record.depth >= MAX_DEPTH {
-            let text = segment_text(unit, descendants(unit, index));
+            let text = segment_text(unit, &unit.records[descendants(&unit.records, index)]);
             return self.add_plain_paragraph(&text, context);
         }
         match record.kind {
@@ -682,7 +685,7 @@ impl<'a> Builder<'a> {
     fn add_lines(&mut self, index: usize, mut context: Context) -> Option<()> {
         let unit = self.unit;
         let look = self.look(Inline::default(), &context.text)?;
-        let text = segment_text(unit, descendants(unit, index));
+        let text = segment_text(unit, &unit.records[descendants(&unit.records, index)]);
         let mut colors = if index == 0 && unit.records[0].kind == RecordKind::Code {
             self.options.code_colors
         } else {
@@ -1059,10 +1062,10 @@ fn cluster_ends(text: &[u16]) -> Vec<u32> {
         .collect()
 }
 
-/// Returns the text that the segments in a range of a unit's records show, one after the other.
-fn segment_text(unit: &LayoutUnit, records: Range<usize>) -> Vec<u16> {
+/// Returns the text that the segments among some records of a unit show, one after the other.
+pub(crate) fn segment_text(unit: &LayoutUnit, records: &[Record]) -> Vec<u16> {
     let mut text = Vec::new();
-    for record in unit.records.get(records).unwrap_or(&[]) {
+    for record in records {
         match record.kind {
             RecordKind::Text => text.extend_from_slice(source(unit, record.start..record.end)),
             RecordKind::Replaced => {
@@ -1075,7 +1078,7 @@ fn segment_text(unit: &LayoutUnit, records: Range<usize>) -> Vec<u16> {
 }
 
 /// Returns the part of the reply's source in a range that the unit holds.
-fn source(unit: &LayoutUnit, range: Range<u32>) -> &[u16] {
+pub(crate) fn source(unit: &LayoutUnit, range: Range<u32>) -> &[u16] {
     let index =
         |offset: u32| (offset.saturating_sub(unit.text_start) as usize).min(unit.text.len());
     unit.text

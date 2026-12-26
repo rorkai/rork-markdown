@@ -14,6 +14,7 @@
 //! The [`unit_text`] module cuts the text of a unit into its paragraphs and gives each of them the
 //! form that the typesetter takes. The [`mod@unit`] module stacks the paragraphs and finds where
 //! their backgrounds, links, strikethroughs and underlines lie.
+//! The [`excerpt`] module writes the selected part of some units as Markdown or as HTML.
 //! The [`table`] module sets the widths of a table's columns from the measures of its cells.
 //! The [`math`] module typesets the formulas that the math crate reads, by TeX's rules and the
 //! math font's `MATH` table.
@@ -39,6 +40,7 @@
 pub mod analysis;
 pub mod block_text;
 pub mod display_list;
+pub mod excerpt;
 pub mod fallback;
 pub mod font;
 pub mod geometry;

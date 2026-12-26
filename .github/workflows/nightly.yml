@@ -29,6 +29,8 @@ jobs:
         run: make fuzz FUZZ_ARGUMENTS="--seed $GITHUB_RUN_ID --seconds 1800"
       - name: Fuzz the math crate for 5 minutes from the run's own seed
         run: make fuzz-math FUZZ_ARGUMENTS="--seed $GITHUB_RUN_ID --seconds 300"
+      - name: Fuzz the Markdown of selections for 5 minutes from the run's own seed
+        run: make fuzz-excerpts FUZZ_ARGUMENTS="--seed $GITHUB_RUN_ID --seconds 300"
       - name: Upload the failing case
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

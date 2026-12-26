@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 30u
+#define RMD_ABI_VERSION 31u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -85,10 +85,10 @@
 #define RMD_PLAIN_TEXT_PART (1ull << 63)
 
 /**
- * Bytes that a parser returns, such as a patch or an export.
+ * Bytes that the core returns, such as a patch or the Markdown of a selection.
  *
  * The buffer owns its bytes. Read them with `rmd_buffer_bytes` and free the buffer with
- * `rmd_buffer_free`. The buffer stays valid after its parser is freed.
+ * `rmd_buffer_free`. The buffer stays valid after what it came from is freed.
  */
 typedef struct RmdBuffer RmdBuffer;
 
@@ -188,11 +188,6 @@ typedef struct RmdUnitText RmdUnitText;
  * A status code that every export except `rmd_abi_version` returns.
  */
 typedef uint32_t RmdStatus;
-
-/**
- * A format that `rmd_parser_export` writes.
- */
-typedef uint32_t RmdExportFormat;
 
 /**
  * The counts of a text that estimate its height before its blocks are known.
@@ -307,6 +302,11 @@ typedef struct {
    */
   uint32_t columns;
 } RmdSpokenToken;
+
+/**
+ * A format that `rmd_layout_units_export` writes.
+ */
+typedef uint32_t RmdExportFormat;
 
 /**
  * One font table that a font source gives the core.
@@ -2831,16 +2831,6 @@ typedef struct {
 #define RMD_LAYOUT_FAILED 8u
 
 /**
- * The export format for the plain text that a reader sees.
- */
-#define RMD_EXPORT_PLAIN_TEXT 0u
-
-/**
- * The export format for HTML that escapes all text and attributes and leaves out raw HTML.
- */
-#define RMD_EXPORT_HTML 1u
-
-/**
  * A number, for `AXMathExpressionNumber`, whose text is the number.
  */
 #define RMD_MATH_EXPRESSION_NUMBER 0u
@@ -3066,6 +3056,21 @@ typedef struct {
  * token's `columns` gives, counted from 1.
  */
 #define RMD_SPOKEN_COLUMN 28u
+
+/**
+ * Markdown that shows the selection as the reply does.
+ *
+ * Its blocks have an empty line between them, and none follows the last one.
+ */
+#define RMD_EXPORT_MARKDOWN 0u
+
+/**
+ * HTML for apps that paste text with its formatting, without a document around it.
+ *
+ * It names no typeface and no color. It is empty when the selection has no formatting, because
+ * plain text then pastes the same.
+ */
+#define RMD_EXPORT_HTML 1u
 
 /**
  * The step starts a contour at a point.
@@ -3484,35 +3489,6 @@ RmdStatus rmd_parser_snapshot(RmdParser *parser,
                               RmdBuffer **out_buffer);
 
 /**
- * Exports a range of the reply as plain text or HTML.
- *
- * `start` and `end` are UTF-16 offsets into the reply's source text. The range is half-open, so
- * it covers `start` up to but not including `end`, and an empty range exports nothing. If `start`
- * is greater than `end` or `end` is past the end of the source, the call returns `RMD_INVALID_ARGUMENT`.
- * An endpoint inside a grapheme cluster moves outward to the edge of that cluster, so an export
- * never splits one.
- *
- * A host maps a selection to these offsets through the source map of each block it touches.
- * `format` is `RMD_EXPORT_PLAIN_TEXT` or `RMD_EXPORT_HTML`, and any other value returns
- * `RMD_INVALID_ARGUMENT`. The buffer holds UTF-8.
- *
- * On `RMD_OK`, `*out_buffer` holds a buffer that the caller owns and frees with
- * `rmd_buffer_free`. The call borrows `parser` only while it runs.
- *
- * The core cannot export yet, so a call with valid arguments returns `RMD_UNSUPPORTED`.
- *
- * # Safety
- *
- * `parser` is null or a parser from `rmd_parser_create` that no other thread is using. `out_buffer` is
- * null or points to aligned storage for a pointer, which may be uninitialized.
- */
-RmdStatus rmd_parser_export(RmdParser *parser,
-                            uint32_t start,
-                            uint32_t end,
-                            RmdExportFormat format,
-                            RmdBuffer **out_buffer);
-
-/**
  * Returns a pointer to a buffer's bytes and their count.
  *
  * `*out_bytes` points into the buffer, which still owns the bytes, so the caller never frees that
@@ -3744,6 +3720,40 @@ RmdStatus rmd_formula_accessibility_text(const RmdFormulaAccessibility *accessib
  * it, and no pointer that its other calls returned is read once the call begins.
  */
 RmdStatus rmd_formula_accessibility_free(RmdFormulaAccessibility **accessibility);
+
+/**
+ * Writes the selected part of a reply as Markdown or as HTML.
+ *
+ * `units` holds each unit that the selection touches, in the order of the reply. The first unit
+ * of a table or a code block comes with the others of its block even if the selection does not
+ * touch it, because only that unit holds the header row or the language. `start` and `end` are the
+ * UTF-16 offsets of the selection in the source of the reply, which includes `start` and not
+ * `end`. It holds the marker of a list item if it holds the start of the item. An offset inside a
+ * grapheme cluster splits the cluster, so the host moves it to an edge first.
+ *
+ * A selection inside a single block leaves out the lists, quotes and tables around it that it does
+ * not need. A formula comes whole. `format` is `RMD_EXPORT_MARKDOWN` or `RMD_EXPORT_HTML`. The
+ * buffer holds UTF-8, and it is empty when the selection holds no text.
+ *
+ * On `RMD_OK`, `*out_buffer` holds a buffer that the caller owns and frees with
+ * `rmd_buffer_free`. A null unit, a null argument, another format and a `start` after `end` return
+ * `RMD_INVALID_ARGUMENT`, but `units` may be null if `unit_count` is 0. A panic leaves
+ * `*out_buffer` null. The call borrows the units only while it runs, and several threads may call
+ * it with the same units at once.
+ *
+ * # Safety
+ *
+ * `units` points to `unit_count` pointers that nothing changes during the call, unless
+ * `unit_count` is 0. Each of them is null or a unit from `rmd_reply_layout_unit` that has not been
+ * freed. `out_buffer` is null or points to aligned storage for a pointer, which may be
+ * uninitialized and is not a part of `units`.
+ */
+RmdStatus rmd_layout_units_export(const RmdLayoutUnit *const *units,
+                                  size_t unit_count,
+                                  uint32_t start,
+                                  uint32_t end,
+                                  RmdExportFormat format,
+                                  RmdBuffer **out_buffer);
 
 /**
  * Creates an empty font state.

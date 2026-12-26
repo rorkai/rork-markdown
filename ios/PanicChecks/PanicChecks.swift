@@ -36,7 +36,8 @@ enum PanicChecks {
             + [replyLayoutCreate(), replyLayoutUpdate()]
             + [replyLayoutShowPlainText(), replyLayoutShowWaitingText()]
             + [replyLayoutUnit(), replyLayoutFree()]
-            + [layoutUnitContents(), layoutUnitIsEqual(), layoutUnitFree()]
+            + [layoutUnitContents(), layoutUnitIsEqual(), layoutUnitsExport()]
+            + [layoutUnitFree()]
             + [layoutStyleCreate(), layoutStyleFree()]
             + [unitTextCreate(), unitTextContents(), unitTextFree()]
             + [layoutUnitCardInsets()]
@@ -73,11 +74,6 @@ enum PanicChecks {
                 { parser, buffer in rmd_parser_reset(parser, 2, text, text.count, &buffer) }
             ),
             ("rmd_parser_snapshot", { parser, buffer in rmd_parser_snapshot(parser, &buffer) }),
-            (
-                "rmd_parser_export",
-                { parser, buffer in rmd_parser_export(parser, 0, 0, RMD_EXPORT_PLAIN_TEXT, &buffer)
-                }
-            ),
         ]
     }
 
@@ -869,6 +865,25 @@ enum PanicChecks {
             rmd_layout_unit_is_equal(unit, unit, &isEqual) == RMD_OK && isEqual,
             "did not find a unit equal to itself once the panic was over"
         )
+        _ = rmd_layout_unit_free(&unit)
+        return check.result
+    }
+
+    private static func layoutUnitsExport() -> PanicCheck {
+        var check = Expectations(export: "rmd_layout_units_export")
+        var unit = plainTextUnit()
+        let units = [unit]
+        var buffer = unwritten
+        let status = panicking(in: check.export) {
+            rmd_layout_units_export(units, 1, 0, 5, RMD_EXPORT_MARKDOWN, &buffer)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(buffer == nil, "left a buffer in its output")
+        check.expect(
+            rmd_layout_units_export(units, 1, 0, 5, RMD_EXPORT_MARKDOWN, &buffer) == RMD_OK,
+            "failed once the panic was over"
+        )
+        _ = rmd_buffer_free(&buffer)
         _ = rmd_layout_unit_free(&unit)
         return check.result
     }
