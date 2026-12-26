@@ -151,16 +151,6 @@ package final class CoreBlockLayout: UnitLayout {
     /// what the core typesets is one of them.
     package private(set) var openFormulasShownAsSource: [UInt32] = []
 
-    /// Whether ``glyphRuns(lines:)`` and ``rectangles(lines:scale:)`` hold everything that
-    /// ``draw(lines:in:for:)`` draws, where it draws it.
-    ///
-    /// It is false when a run draws an outline glyph from a font with color glyphs, such as the
-    /// lone regional indicator of a flag that is still streaming in, because Core Graphics puts
-    /// such a glyph on whole pixels by a rule of its own. That rule moved a lone regional
-    /// indicator a pixel away from its bitmap's place in most lines (iOS 27.2 simulator,
-    /// 2026-12-19).
-    package var isDrawableFromRuns: Bool { !unit.contents.has_outlines_of_color_fonts }
-
     /// The horizontal extent of the ink that ``glyphRuns(lines:)`` and
     /// ``rectangles(lines:scale:)`` draw for all lines, in the block's coordinates, or `nil` if
     /// none of its glyphs and rectangles has bounds.

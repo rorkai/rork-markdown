@@ -1,6 +1,6 @@
 # Text engine
 
-This document designs the text engine that replaced TextKit 2 in the iOS renderer, in the steps that [Migration](#migration) lists. The core lays out all text, as [The renderer today](#the-renderer-today) describes. The repository still holds a glyph rasterizer, an atlas and [shaders](#shaders) for Metal, but no surface draws with them.
+This document designs the text engine that replaced TextKit 2 in the iOS renderer, in the steps that [Migration](#migration) lists. The core lays out all text, as [The renderer today](#the-renderer-today) describes. The renderer draws it with Core Graphics, as [Drawing on iOS](#drawing-on-ios) describes.
 
 It is written for a reader who knows how text engines shape, break and draw text but does not know this repository. Each section states a decision and the alternatives it rejects. [TextEngineMeasurements.md](TextEngineMeasurements.md) owns the measurements. It lists each risk with the measurement that shows it and the bar it must meet, the budgets set before anything is measured, and the numbers measured so far. [Open decisions](#open-decisions) lists what those numbers still have to settle.
 
@@ -185,7 +185,7 @@ HarfRust shapes the two people of 🫱🏻‍🫲🏾 as two glyphs in one clust
 
 Neither the font's tables nor its file tell which faces Core Text enlarges. On the iOS 27.2 simulator a face that Core Text creates from the data of the installed file is enlarged too, while on macOS 27.0.1 one that it creates from that file's descriptors is not (2026-12-18). So the provider asks Core Text, and sets the instance's `enlarges_small_emoji` flag when a 12-point copy of the face advances 😀 at least 1.25 times its `hmtx` advance.
 
-Core Text draws an image at the drawn size and an outline at the point size, and at every size it moves both down by half of what the drawn size adds plus an eighth of the point size. At 12 points 😀 reaches from 3 points below the baseline to 12 above it, although its `sbix` image of one em starts at the baseline, and the outline of 🇦 draws 3 points below where its `glyf` table puts it. The core places ink this way, and an outline's ink lands within the eighth of a point that the drawn pixels resolve from 9 to 48 points (macOS 27.0.1, 2026-12-18). The ink that the core reports for an image also reaches the font's ascent and descent, as it does for every bitmap glyph. Core Text also draws the image right of the pen by 0.4 of the tracking, which the rasterizer gets from Core Text and the core's ink bounds leave out. Below 24 points it enlarges the ascent and descent of the `AppleColorEmoji` face as well, to 15 and 4.69 points at 12 points, but not those of the face that it picks after the system font. The core leaves that out, so a line that the `AppleColorEmoji` face sets by name is shorter than in TextKit 2.
+Core Text draws an image at the drawn size and an outline at the point size, and at every size it moves both down by half of what the drawn size adds plus an eighth of the point size. At 12 points 😀 reaches from 3 points below the baseline to 12 above it, although its `sbix` image of one em starts at the baseline, and the outline of 🇦 draws 3 points below where its `glyf` table puts it. The core places ink this way, and an outline's ink lands within the eighth of a point that the drawn pixels resolve from 9 to 48 points (macOS 27.0.1, 2026-12-18). The ink that the core reports for an image also reaches the font's ascent and descent, as it does for every bitmap glyph. Core Text also draws the image right of the pen, by half of the tracking in the font's `trak` table as thousandths of the drawn size, or by half a point when the table gives none (iOS 27.2 simulator, 2026-12-25). The core moves the ink of the image as far. Below 24 points, Core Text enlarges the ascent and descent of the `AppleColorEmoji` face as well, to 15 and 4.69 points at 12 points, but not those of the face that it picks after the system font. The core leaves that out, so a line that the `AppleColorEmoji` face sets by name is shorter than in TextKit 2.
 
 The feature settings and the matrix are part of the instance because the renderer relies on them. List markers use the monospaced-digit feature, which changes the width of every digit in the system font, as the [checks](TextEngineMeasurements.md#checks) record. The theme keeps the features and matrix of a host's own font.
 
@@ -369,7 +369,7 @@ Drawing the text with Metal, from an atlas of glyph images and off the main thre
 
 A tile draws a run of lines of one [unit](#units) and is at most 512 points tall. If the ink of one line or a wide formula is taller, the tiles split it into parts of 512 points. The view keeps tiles for the visible area and for half its height above and below it. It draws the tiles on screen in the same frame as the change that needs them, and the others in the main thread's spare time, the nearest first.
 
-A tile that draws lines of text keeps its picture when their block lays out again and the lines, their places and their colors come out the same. The tiles of a table draw again instead, and so do those of a formula that scrolls on a card of its own. In a long paragraph that streams, only the tiles that hold changed lines draw again. All tiles draw again when a trait changes that a color can depend on, such as the appearance, the contrast or the size class.
+A tile that draws lines of text keeps its picture when their block lays out again and the lines, their places and their colors come out the same. The tiles of a table draw again instead, and so do those of a formula that scrolls on a card of its own. In a long paragraph that streams, only the tiles that hold changed lines draw again, unless the new text changes how wide the paragraph draws. All tiles draw again when a trait changes that a color can depend on, such as the appearance, the contrast or the size class.
 
 Tiles, backgrounds, code cards and the views of renderers round every height from the same origin, which moves with the text at the top of the visible area. A change above the visible area therefore moves everything below it by the same number of whole pixels, and the text there keeps its pixels.
 
@@ -424,16 +424,6 @@ A view can fade in the words that a reply gains while it streams. The view notes
 Core Animation runs the fade, so nothing draws again and the main thread does nothing meanwhile. The layer of a tile gets a mask. The mask has layers for each word that fades, with an opacity that goes from 0 to 1, and opaque layers around those. In a new paragraph or table row, the layers around the words fade in with the first word, so that a background or a line of the row never shows before its text. After an update that lays a paragraph out again, the view works out anew which words of each tile still fade, also in a tile that keeps its picture. Their animations start at the times that the words got before, so each word goes on from where it was. A layer with a mask draws off screen first, so the view removes the mask once the last word has faded in. If everything in a tile starts to fade in at the same time, as in a new table row, the whole layer fades and needs no mask. The background of a card, an image and a view of the host fade the same way.
 
 Changing the alpha of the glyphs in the drawing was the alternative. It draws the tile again in every frame of the fade, on the main thread.
-
-### Shaders
-
-Xcode builds `.metal` sources only with the Metal Toolchain, which has been a separate download since Xcode 26 ([Apple](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components), read 2026-12-15). An app that adds the package must not need it. The shaders are therefore Metal Shading Language source in a Swift string, and `make shaders` compiles that source for iOS devices and for the simulator and writes both libraries into a Swift file as Base64. Only the tests of the glyph renderer load the library today, because no surface draws with Metal.
-
-On the phone, compiling the source took 62 ms on the first launch after an install and 0.5 ms once Metal's shader cache held the shaders, and building the pipelines took 24 ms more on that first launch (iOS 27.0.1, 2026-12-17). The compiled library removes that first compile.
-
-Compiling the source at run time was the alternative, and it costs those 62 ms on the first launch after an install. A resource bundle was the other way to carry the libraries. The check of the C ABI builds the library as a static library, which carries no resources, so a Swift file serves every build. A test fails if the source changed after `make shaders` last ran, so CI needs no Metal Toolchain to keep the libraries current.
-
-Metal Shading Language is a dialect of C++, so [AGENTS.md](../AGENTS.md) names the shader source as an exception to its rule against C and C++. A test draws glyphs with the shaders and compares every pixel with the rasterizer's bitmaps. It passes on the simulators of the hosted CI runner as it does on a local Mac (2026-12-16).
 
 ## Selection, hit testing and accessibility
 
@@ -687,15 +677,13 @@ The layout crate forbids unsafe code, like every crate except the FFI crate. If 
 
 ## Testing text quality
 
-Three kinds of tests check the text.
+Two kinds of tests check the text.
 
 Rust tests check the invariants of layout on any machine, with test fonts that the repository ships. Lines cover the text without gaps or overlaps, and no range splits a grapheme cluster. Caret positions are equivalent as [Geometry queries](#geometry-queries) defines, and layout time grows linearly with the text. The fuzz target streams random replies through layout as well as through the parser.
 
 Golden tests compare with TextKit on the CI simulator. For each sample in a corpus that covers the scripts and styles of [Engineering.md](Engineering.md#text-correctness), the test lays the text out with the core and with TextKit 2. It compares the range of every line across a sweep of widths and every Dynamic Type size, then each glyph's advance with Core Text's, then the pixels within the tolerances that [TextEngineMeasurements.md](TextEngineMeasurements.md#pixel-matrix) sets. Captures use `drawHierarchy(in:afterScreenUpdates:)` or draw into a Core Graphics context. A failing test uploads its images with the result bundle.
 
-Atlas tests delay the GPU's completion, draw from more than one queue, scroll cold through emoji and CJK, and run with an atlas far too small. One revisits an unchanged document after another document has reused its pages. They check the glyphs in the captured pixels, because a frame meter cannot see a wrong glyph.
-
-A run on an iPhone at 120 Hz, with `CADisableMinimumFrameDurationOnPhone` set, gates each step that changes drawing. It records frame counts and presented times as well as the matrix. The simulator cannot stand in for it, because it runs at 60 Hz and reports no presented times (2026-12-15).
+A run on an iPhone at 120 Hz, with `CADisableMinimumFrameDurationOnPhone` set, gates each step that changes drawing. It records frame counts as well as the matrix. The simulator cannot stand in for it, because it runs at 60 Hz (2026-12-15).
 
 Only the tests still use TextKit 2, in a small layout in the test target. The comparison of lines requires a number of matching units for each iOS version, which a run on the simulator counted, and a version without such numbers skips it until a run on that version records them. The comparisons of pixels and of geometry run on every version. A change in Apple's text can therefore fail them with nothing to fix on the library's side.
 
