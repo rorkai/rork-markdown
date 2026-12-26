@@ -7,9 +7,8 @@ import Foundation
 /// italic and struck text, code and links. It names no typeface and no color. An image is its
 /// alternative text, because an app would load the picture of an `<img>`.
 ///
-/// The excerpt covers one block of the reply. A block can be laid out in several units, and a card
-/// splits the lists and quotes around it. The excerpt joins the records of the units again, so that
-/// such a list stays one list.
+/// The excerpt covers one block of the reply. It joins the records of the block's units, so that a
+/// list that a card splits stays one list.
 struct HTMLExcerpt {
     /// The selected part of one laid-out unit.
     struct Unit {
@@ -35,27 +34,18 @@ struct HTMLExcerpt {
         var layout: any UnitLayout
     }
 
-    /// The records of all units, where each container comes once.
-    private var records: [UnitRecord] = []
+    /// The records of all units.
+    private var joined = JoinedRecords()
 
-    /// The addresses of the links, by the index of the link in ``records``.
-    private var addresses: [Int: String] = [:]
-
-    /// The offsets of what each record shows, in the text of all units with a line break between
-    /// them.
+    /// The offsets of what each of the ``joined`` records shows, in the text of all units with a line
+    /// break between them.
     private var ranges: [Range<Int>?] = []
 
     private var parts: [Part] = []
     private var length = 0
     private var selection = 0..<0
 
-    /// The positions of the first records in the containers that start above the excerpt, by the
-    /// index of the container.
-    private var firstPositions: [Int: Int] = [:]
-
-    /// The containers that the last record lies in, outermost first, with the index of each in the
-    /// block and in ``records``.
-    private var openContainers: [(record: Int, index: Int)] = []
+    private var records: [UnitRecord] { joined.records }
 
     /// Creates an excerpt from the first selected unit of a block.
     init(_ unit: Unit) {
@@ -63,66 +53,19 @@ struct HTMLExcerpt {
     }
 
     /// Adds the next selected unit of the same block.
-    ///
-    /// The records of the unit go into the containers that it shares with the unit above.
     mutating func append(_ unit: Unit) {
         let start = parts.isEmpty ? 0 : length + 1
         let selected = (start + unit.selection.lowerBound)..<(start + unit.selection.upperBound)
         selection = parts.isEmpty ? selected : selection.lowerBound..<selected.upperBound
         length = start + unit.layout.textLength
         parts.append(Part(start: start, layout: unit.layout))
-
-        let containers = unit.shown.containers
-        let unitRecords = unit.shown.cardContainers + unit.shown.records
-        let shared = zip(openContainers, containers).prefix { $0.record == Int($1.record) }.count
-        openContainers.removeSubrange(shared...)
-        let shownRanges = unit.ranges.map { range in
-            range.map { (start + $0.lowerBound)..<(start + $0.upperBound) }
-        }
-        for (depth, container) in openContainers.enumerated() {
-            records[container.index].size += unitRecords[depth].size - UInt32(shared - depth)
-            if let shown = shownRanges[depth] {
-                let first = ranges[container.index]?.lowerBound ?? shown.lowerBound
-                ranges[container.index] = first..<shown.upperBound
+        for (index, range) in zip(joined.append(unit.shown), unit.ranges) {
+            let shown = range.map { (start + $0.lowerBound)..<(start + $0.upperBound) }
+            if index == ranges.count {
+                ranges.append(shown)
+            } else if let shown {
+                ranges[index] = (ranges[index]?.lowerBound ?? shown.lowerBound)..<shown.upperBound
             }
-        }
-        for (offset, container) in containers[shared...].enumerated() {
-            firstPositions[records.count + offset] = Int(container.position)
-            openContainers.append((Int(container.record), records.count + offset))
-        }
-        for (offset, record) in unitRecords[shared...].enumerated() where record.kind == .link {
-            addresses[records.count + offset] = unit.shown.string(at: record.values[0])
-        }
-        let first = records.count + containers.count - shared
-        records += unitRecords[shared...]
-        ranges += shownRanges[shared...]
-        openContainers.removeAll { $0.index + Int(records[$0.index].size) < records.count }
-        openLastContainers(from: first, startingAt: unit.shown.firstRecord)
-    }
-
-    /// Finds the lists, items and quotes that the last record lies in and that a later unit can go
-    /// on with.
-    ///
-    /// A record can count more records than the unit holds, because a card splits it. The excerpt
-    /// counts those only when their unit comes.
-    ///
-    /// - Parameters:
-    ///   - first: The index in ``records`` of the first record of the last unit's own.
-    ///   - record: The index of that record in the block.
-    private mutating func openLastContainers(from first: Int, startingAt record: Int) {
-        var index = first
-        while index < records.count {
-            let next = index + records[index].step
-            guard next >= records.count else {
-                index = next
-                continue
-            }
-            records[index].size = UInt32(records.count - index)
-            guard [.list, .item, .quote].contains(records[index].kind) else {
-                return
-            }
-            openContainers.append((record + index - first, index))
-            index += 1
         }
     }
 
@@ -208,7 +151,7 @@ struct HTMLExcerpt {
                 + blocks.dropFirst(isText ? 1 : 0).map { html(of: $0) }.joined()
         case .row:
             let tag = record.flags & 1 != 0 ? "th" : "td"
-            return children(of: index).map { "<\(tag)>\(content(of: $0))</\(tag)>" }.joined()
+            return joined.children(of: index).map { "<\(tag)>\(content(of: $0))</\(tag)>" }.joined()
         default:
             return selectedChildren(of: index).map { html(of: $0) }.joined()
         }
@@ -235,8 +178,8 @@ struct HTMLExcerpt {
         case .quote: name = "blockquote"
         case .code: return ("<pre><code>", "</code></pre>")
         case .list where record.flags & 1 != 0:
-            let first = children(of: index).firstIndex(where: isSelected) ?? 0
-            let number = Int(record.values[0]) + firstPositions[index, default: 0] + first
+            let first = joined.children(of: index).firstIndex(where: isSelected) ?? 0
+            let number = joined.number(ofItemAt: first, in: index)
             return (number == 1 ? "<ol>" : "<ol start=\"\(number)\">", "</ol>")
         case .list: name = "ul"
         case .item: name = "li"
@@ -247,7 +190,8 @@ struct HTMLExcerpt {
         case .strikethrough: name = "s"
         case .codeSpan: return (Self.codeOpening, "</code>")
         case .link:
-            guard let address = addresses[index], Self.opensElsewhere(address) else {
+            let address = joined.unit(of: index).string(at: record.values[0])
+            guard Self.opensElsewhere(address) else {
                 return ("", "")
             }
             return ("<a href=\"\(Self.escaped(address, lineBreak: "&#10;"))\">", "</a>")
@@ -287,18 +231,7 @@ struct HTMLExcerpt {
     }
 
     private func selectedChildren(of index: Int) -> [Int] {
-        children(of: index).filter(isSelected)
-    }
-
-    private func children(of index: Int) -> [Int] {
-        let end = min(records.count, index + Int(records[index].size))
-        var children: [Int] = []
-        var child = index + 1
-        while child < end {
-            children.append(child)
-            child += records[child].step
-        }
-        return children
+        joined.children(of: index).filter(isSelected)
     }
 
     /// Returns text that stands for itself between tags and in an attribute.
