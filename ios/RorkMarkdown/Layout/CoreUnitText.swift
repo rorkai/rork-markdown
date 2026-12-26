@@ -323,6 +323,9 @@ extension CoreFontState {
         let runs = Self.runs(of: codeColors, from: firstCodeLine, adding: &colors)
         let isSimplified = simplification != .none
         let renderer = isSimplified ? nil : imageRenderer
+        let shownAsSource =
+            sourceFormulas.isEmpty
+            ? [] : records.lazy.map(\.start).filter(sourceFormulas.contains)
         var requests = TextRequests(
             state: self,
             style: style,
@@ -332,15 +335,15 @@ extension CoreFontState {
         var text: OpaquePointer?
         let status = withUnsafeMutablePointer(to: &requests) { requests in
             runs.withUnsafeBufferPointer { runs in
-                Array(sourceFormulas).withUnsafeBufferPointer { sourceFormulas in
+                shownAsSource.withUnsafeBufferPointer { shownAsSource in
                     var options = RmdUnitTextOptions(
                         width: width,
                         wrapping_width: wrappingWidth,
                         inset: inset,
                         code_colors: runs.baseAddress,
                         code_color_count: runs.count,
-                        source_formulas: sourceFormulas.baseAddress,
-                        source_formula_count: sourceFormulas.count,
+                        source_formulas: shownAsSource.baseAddress,
+                        source_formula_count: shownAsSource.count,
                         context: UnsafeMutableRawPointer(requests),
                         font: TextRequests.font,
                         formula_fonts: isSimplified ? nil : TextRequests.formulaFonts,

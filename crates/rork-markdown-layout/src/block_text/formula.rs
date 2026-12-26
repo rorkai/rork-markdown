@@ -125,7 +125,11 @@ impl Builder<'_> {
             closing,
             kind,
             is_closed: record.flags & IS_OPEN == 0,
-            shows_source: self.options.source_formulas.contains(&record.start),
+            shows_source: self
+                .options
+                .source_formulas
+                .binary_search(&record.start)
+                .is_ok(),
         });
         Some(())
     }

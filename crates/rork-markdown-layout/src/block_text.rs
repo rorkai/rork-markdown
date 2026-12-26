@@ -78,7 +78,8 @@ pub struct BlockTextOptions<'a> {
     pub inset: f64,
     /// The colors of parts of a code block, in the order of its text.
     pub code_colors: &'a [CodeColor],
-    /// The formulas that show their source, by their [identities](Formula::identity).
+    /// The formulas that show their source, by their [identities](Formula::identity) in ascending
+    /// order.
     pub source_formulas: &'a [u32],
     /// Whether the host shows images. Their alternative texts show otherwise, as in table cells.
     pub shows_images: bool,
@@ -142,8 +143,8 @@ pub struct Formula {
     pub source_font: u16,
     /// The source before the formula's text, such as `$`.
     pub opening: Vec<u16>,
-    /// The source after the formula's text. After an open formula, it is the start of a command
-    /// that has not arrived in full.
+    /// The source after the formula's text. After an open formula, it is what the parser holds
+    /// back, such as the start of a command or of the closing delimiter.
     pub closing: Vec<u16>,
     /// What kind of formula it is.
     pub kind: FormulaKind,

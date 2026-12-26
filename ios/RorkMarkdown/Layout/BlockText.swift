@@ -699,7 +699,7 @@ package struct BlockText {
         defer {
             locate(index, from: markerEnds[start]?.prefix(markerCount).last ?? start)
         }
-        guard record.depth < Self.maximumDepth else {
+        guard record.depth < Self.maximumDepth || record.kind == .row else {
             appendParagraph(context: context) { text in
                 text.append(
                     text.segmentText(of: index),

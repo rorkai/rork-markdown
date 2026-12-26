@@ -1421,7 +1421,8 @@ typedef struct {
    */
   size_t code_color_count;
   /**
-   * The formulas that show their source without the core reading them, by their identities.
+   * The formulas that show their source without the core reading them, by their identities in
+   * ascending order.
    */
   const uint32_t *source_formulas;
   /**
@@ -1755,8 +1756,8 @@ typedef struct {
    */
   size_t opening_length;
   /**
-   * The source after the text. After an open formula, it is the start of a command that has not
-   * arrived in full.
+   * The source after the text. After an open formula, it is what the parser holds back, such as
+   * the start of a command or of the closing delimiter.
    */
   const uint16_t *closing;
   /**
@@ -4018,10 +4019,11 @@ RmdStatus rmd_layout_style_free(RmdLayoutStyle **style);
  *
  * On `RMD_OK`, `*out_text` holds the text, which `rmd_unit_text_free` frees. The call otherwise
  * leaves it null. It returns `RMD_UNSUPPORTED` for a list, a quote and a whole table, whose text
- * the host builds, and `RMD_LAYOUT_FAILED` when `font` finds no font. It returns
- * `RMD_INVALID_ARGUMENT` when an argument or `font` is null, when an array is null with a nonzero
- * count, and when `cell` names a record that is not a cell of the unit. A panic leaves `*out_text`
- * null, and there is nothing to free.
+ * the host builds, and `RMD_LAYOUT_FAILED` when `font` does not find a font that the text needs. The
+ * source of a formula takes the font of the text around it when `font` does not find that of code.
+ * The call returns `RMD_INVALID_ARGUMENT` when an argument or `font` is null, when an array is null
+ * with a nonzero count, and when `cell` names a record that is not a cell of the unit. A panic
+ * leaves `*out_text` null, and there is nothing to free.
  *
  * # Safety
  *
