@@ -172,17 +172,33 @@ package struct BlockBackground: Equatable, Sendable {
     /// The width in points of the line along the box's edge, where 0 draws none.
     package var borderWidth: CGFloat
 
+    /// The edges of the box that have the line.
+    package var borderEdges: UIRectEdge
+
     /// Creates a background.
     package init(
         color: UIColor,
         cornerRadius: CGFloat,
         borderColor: UIColor = .clear,
-        borderWidth: CGFloat = 0
+        borderWidth: CGFloat = 0,
+        borderEdges: UIRectEdge = .all
     ) {
         self.color = color
         self.cornerRadius = cornerRadius
         self.borderColor = borderColor
         self.borderWidth = borderWidth
+        self.borderEdges = borderEdges
+    }
+
+    /// Whether the line runs along every edge of the box, and so around its corners.
+    var hasBorderOnEveryEdge: Bool {
+        borderEdges.isSuperset(of: [.top, .left, .bottom, .right])
+    }
+
+    /// Returns the width in points of the line along an edge of the box, or 0 for an edge without
+    /// one.
+    func borderWidth(on edge: UIRectEdge) -> CGFloat {
+        borderEdges.contains(edge) ? borderWidth : 0
     }
 
     /// Returns the background with a corner radius of at most half the width and half the height of

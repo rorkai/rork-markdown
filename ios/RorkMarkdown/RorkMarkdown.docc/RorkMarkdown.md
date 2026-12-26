@@ -93,8 +93,8 @@ smaller line height than that has no effect. SwiftUI does not let a view read `.
 and `.tint(_:)`, so these have no effect on the text. Set its colors in one of these ways instead.
 
 - A style changes one kind of block, such as a ``MarkdownHeadingStyle`` or a
-  ``MarkdownThematicBreakStyle``. It can set a font, a color, the space around the block and a
-  background box with a border.
+  ``MarkdownThematicBreakStyle``. It can set a font, a color, the space around the block, a
+  background box and a border, which can also be a line along one edge only.
 - A ``MarkdownCodeBlockStyle`` can also set the font, the color and the line of the row with the
   language, or hide the row.
 - A ``MarkdownTableStyle`` sets the look of the text, the background and the border of tables, and how

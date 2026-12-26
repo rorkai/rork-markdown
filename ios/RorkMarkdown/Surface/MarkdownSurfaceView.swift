@@ -3915,6 +3915,8 @@ final class BackgroundLayer: CALayer {
     /// The color and corners that the layer fills its box with.
     private(set) var background: BlockBackground?
 
+    private var edgeBorder: EdgeBorderLayer?
+
     override init() {
         super.init()
         cornerCurve = .continuous
@@ -3937,14 +3939,28 @@ final class BackgroundLayer: CALayer {
     func configure(_ background: BlockBackground, traits: UITraitCollection) {
         self.background = background
         cornerRadius = background.cornerRadius
-        borderWidth = background.borderWidth
+        edgeBorder?.removeFromSuperlayer()
+        edgeBorder = EdgeBorderLayer(of: background)
+        if let edgeBorder {
+            addSublayer(edgeBorder)
+        }
+        borderWidth = edgeBorder == nil ? background.borderWidth : 0
+        masksToBounds = edgeBorder != nil && background.cornerRadius > 0
+        setNeedsLayout()
         update(traits: traits)
+    }
+
+    /// Fills the box with the lines of a border on some of its edges.
+    override func layoutSublayers() {
+        super.layoutSublayers()
+        edgeBorder?.frame = bounds
     }
 
     /// Resolves the colors again with new traits.
     func update(traits: UITraitCollection) {
         backgroundColor = background?.color.resolvedColor(with: traits).cgColor
         borderColor = background?.borderColor.resolvedColor(with: traits).cgColor
+        edgeBorder?.fillColor = borderColor
     }
 
     /// Returns no action for any change, so a box follows its block without animating.

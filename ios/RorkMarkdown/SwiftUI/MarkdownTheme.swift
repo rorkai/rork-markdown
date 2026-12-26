@@ -261,27 +261,27 @@ struct MarkdownStyleInputs: Equatable {
         }
         style.headings = headings.map(textStyle)
         style.headingPadding = headings.map { $0.padding(in: layoutDirection) }
-        style.headingBackgrounds = headings.map(\.background)
+        style.headingBackgrounds = headings.map { $0.background(in: layoutDirection) }
         style.headingSpacing = headings.map { $0.spacingBelow.map { max(0, $0) } }
         style.code = textStyle(codeBlock.block)
         style.codeHeader = codeHeader(over: style.codeHeader)
         style.codeBlockPadding = codeBlock.block.padding(in: layoutDirection)
         style.codeBlockPadding.top += style.codeHeader?.height ?? 0
-        style.codeBlockBackground = codeBlock.block.background
+        style.codeBlockBackground = codeBlock.block.background(in: layoutDirection)
         style.codeBlockSpacing = codeBlock.block.spacingBelow.map { max(0, $0) }
         style.mathBlock = InlineStyle(
             font: mathBlock.font.map(uiFont),
             color: mathBlock.foregroundColor.map { UIColor($0) }
         )
         style.mathBlockPadding = mathBlock.padding(in: layoutDirection)
-        style.mathBlockBackground = mathBlock.background
+        style.mathBlockBackground = mathBlock.background(in: layoutDirection)
         style.mathBlockSpacing = mathBlock.spacingBelow.map { max(0, $0) }
         style.table = tableStyle()
         if let color = thematicBreak.foregroundColor {
             style.thematicBreakColor = UIColor(color)
         }
         style.thematicBreakPadding = thematicBreak.padding(in: layoutDirection)
-        style.thematicBreakBackground = thematicBreak.background
+        style.thematicBreakBackground = thematicBreak.background(in: layoutDirection)
         style.thematicBreakSpacing = thematicBreak.spacingBelow.map { max(0, $0) }
         for (index, (bulleted, ordered)) in zip(bulletedLists, orderedLists).enumerated() {
             bulleted.apply(to: &style.lists[level: index + 1, isOrdered: false])
@@ -451,8 +451,12 @@ extension MarkdownBlock {
         )
     }
 
-    var background: BlockBackground? {
-        let border = borderColor.flatMap { borderWidth > 0 ? UIColor($0) : nil }
+    /// Returns the box behind the text and the padding, with the leading and trailing lines of its
+    /// border on the sides that a layout direction gives them, or `nil` for a block that draws no
+    /// box.
+    func background(in direction: LayoutDirection) -> BlockBackground? {
+        let hasBorder = borderWidth > 0 && !borderEdges.isEmpty
+        let border = borderColor.flatMap { hasBorder ? UIColor($0) : nil }
         guard backgroundColor != nil || border != nil else {
             return nil
         }
@@ -460,7 +464,22 @@ extension MarkdownBlock {
             color: backgroundColor.map { UIColor($0) } ?? .clear,
             cornerRadius: max(0, cornerRadius),
             borderColor: border ?? .clear,
-            borderWidth: border == nil ? 0 : borderWidth
+            borderWidth: border == nil ? 0 : borderWidth,
+            borderEdges: borderEdges(in: direction)
+        )
+    }
+
+    private func borderEdges(in direction: LayoutDirection) -> UIRectEdge {
+        let isLeftToRight = direction == .leftToRight
+        return UIRectEdge(
+            borderEdges.map { edge in
+                switch edge {
+                case .top: .top
+                case .leading: isLeftToRight ? .left : .right
+                case .bottom: .bottom
+                case .trailing: isLeftToRight ? .right : .left
+                }
+            }
         )
     }
 }
