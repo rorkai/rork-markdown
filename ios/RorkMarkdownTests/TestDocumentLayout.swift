@@ -17,13 +17,6 @@ extension TestDocument {
     }
 }
 
-extension BlockText {
-    /// Builds the text of a unit.
-    init(unit: LayoutUnit, style: LayoutStyle, width: CGFloat) {
-        self.init(records: unit.records, style: style, width: width)
-    }
-}
-
 extension CoreBlockLayout {
     /// Lays out a unit or a table cell in a style that nothing else shares.
     convenience init(

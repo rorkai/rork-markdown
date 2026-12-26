@@ -50,7 +50,7 @@ package final class RecentBlockLayouts {
         let codeColors: CodeColors
 
         /// Where the card of a code block or a table inside lists and quotes lies.
-        let cardInsets: BlockText.CardInsets
+        let cardInsets: CardInsets
     }
 
     /// The blocks that were laid out under the same conditions.
@@ -85,7 +85,7 @@ package final class RecentBlockLayouts {
         func block(
             units: ArraySlice<LayoutUnit>,
             codeColors: CodeColors,
-            cardInsets: BlockText.CardInsets,
+            cardInsets: CardInsets,
             tableRoom: TableRoom?
         ) -> Block? {
             units.first.flatMap { blocks[$0.block] }?.first { block in

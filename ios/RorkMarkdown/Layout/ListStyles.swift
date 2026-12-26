@@ -1,3 +1,4 @@
+import CRorkMarkdown
 package import UIKit
 
 /// The look of a list at one level.
@@ -7,7 +8,7 @@ package struct ListLevelStyle: Equatable, Sendable {
     ///
     /// An item moves its text further when its marker and ``markerSpacing`` need the room. The
     /// numbers of an ordered list always need the room of the widest one with two digits, or with
-    /// as many digits as the last one has, as ``ListMarkers`` finds it.
+    /// as many digits as the last one has.
     package var indent: CGFloat?
 
     /// The space in points between a marker and the text of its item, which is at least one point.
@@ -38,65 +39,54 @@ package struct ListLevelStyle: Equatable, Sendable {
         self.taskBox = taskBox
     }
 
-    /// Returns the marker that a span of the list's text draws as a shape.
+    /// Returns the shape that draws a marker of the list's text.
     ///
-    /// The marker starts at the left edge of the tab or the character that holds it, or ends at the
-    /// right edge in a paragraph that runs right to left.
+    /// The shape starts at the left edge of the tab or the character that holds the marker, or ends
+    /// at the right edge in a paragraph that runs right to left.
     ///
     /// - Parameters:
-    ///   - span: The marker.
+    ///   - marker: The marker.
+    ///   - font: The font of the text beside the marker.
     ///   - character: The left and right edges of the tab or the character that holds the marker,
     ///     in the block's coordinates.
     ///   - baseline: The line's baseline, in the block's coordinates.
     ///   - line: The index of the marker's line.
     ///   - isRightToLeft: Whether the line's paragraph runs right to left.
-    /// - Returns: The marker, in the block's coordinates.
-    func marker(
-        _ span: ListMarkerSpan,
+    /// - Returns: The shape, in the block's coordinates.
+    func shape(
+        of marker: RmdListMarker,
+        font: UIFont,
         at character: ClosedRange<CGFloat>,
         baseline: CGFloat,
         line: Int,
         isRightToLeft: Bool
     ) -> ListMarker {
-        switch span.kind {
-        case let .taskBox(isChecked):
+        guard let bullet = Bullet(marker.kind) else {
             let frame = taskBox.frame(
                 onTab: character,
                 baseline: baseline,
-                font: span.font,
+                font: font,
                 isRightToLeft: isRightToLeft
             )
             return ListMarker(
                 frame: frame,
                 line: line,
-                rectangles: taskBox.rectangles(in: frame, isChecked: isChecked)
+                rectangles: taskBox.rectangles(
+                    in: frame,
+                    isChecked: marker.kind == RMD_LIST_MARKER_COMPLETED_TASK
+                )
             )
-        case let .bullet(bullet, bounds):
-            let frame = CGRect(
-                x: isRightToLeft
-                    ? character.upperBound - bounds.maxX : character.lowerBound + bounds.minX,
-                y: baseline - bounds.maxY,
-                width: bounds.width,
-                height: bounds.height
-            )
-            let shape = TextRectangle(kind: .bullet(bullet), frame: frame, color: markerColor)
-            return ListMarker(frame: frame, line: line, rectangles: frame.isEmpty ? [] : [shape])
         }
-    }
-
-    /// Returns the heights of the marker that ``marker(_:at:baseline:line:isRightToLeft:)`` gives
-    /// for a span.
-    ///
-    /// - Parameter span: The marker.
-    /// - Returns: How far the marker reaches above the baseline, its height, and whether its top
-    ///   then moves to the nearest whole point.
-    func heights(
-        of span: ListMarkerSpan
-    ) -> (ascent: CGFloat, height: CGFloat, isAligned: Bool) {
-        switch span.kind {
-        case .taskBox: (taskBox.ascent(besideTextIn: span.font), taskBox.side, true)
-        case let .bullet(_, bounds): (bounds.maxY, bounds.height, false)
-        }
+        let bounds = marker.bounds
+        let frame = CGRect(
+            x: isRightToLeft
+                ? character.upperBound - bounds.x - bounds.width : character.lowerBound + bounds.x,
+            y: baseline - bounds.y - bounds.height,
+            width: bounds.width,
+            height: bounds.height
+        )
+        let shape = TextRectangle(kind: .bullet(bullet), frame: frame, color: markerColor)
+        return ListMarker(frame: frame, line: line, rectangles: frame.isEmpty ? [] : [shape])
     }
 }
 

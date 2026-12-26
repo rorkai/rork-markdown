@@ -53,12 +53,7 @@ final class CoreUnitText: Sendable {
                         location: Int(box.offset),
                         identity: box.identity,
                         image: image,
-                        renderer: renderer,
-                        size: CGSize(
-                            width: CGFloat(box.width),
-                            height: CGFloat(box.height + box.depth)
-                        ),
-                        depth: CGFloat(box.depth)
+                        renderer: renderer
                     )
                 }
             } ?? []
@@ -98,10 +93,16 @@ final class CoreUnitText: Sendable {
         )
     }
 
+    /// A link and the range of its text.
+    struct Link {
+        var range: Range<Int>
+        var destination: String
+    }
+
     /// The links in the order of the text, whose addresses are strings of a unit.
-    func links(in unit: LayoutUnit) -> [UnitText.Link] {
+    func links(in unit: LayoutUnit) -> [Link] {
         Values(owner: self, base: contents.links, count: contents.link_count).map { link in
-            UnitText.Link(
+            Link(
                 range: Int(link.start)..<Int(link.end),
                 destination: unit.string(at: link.destination)
             )
@@ -127,7 +128,7 @@ final class CoreUnitText: Sendable {
                 opening: Self.string(delimiters.opening, delimiters.opening_length),
                 closing: Self.string(delimiters.closing, delimiters.closing_length),
                 isDisplay: formula.is_display,
-                isIsolated: !formula.is_display,
+                isIsolated: delimiters.is_isolated,
                 isClosed: formula.is_closed,
                 showsSource: formula.shows_source
             )
@@ -146,7 +147,84 @@ final class CoreUnitText: Sendable {
         String(decoding: UnsafeBufferPointer(start: characters, count: count), as: UTF16.self)
     }
 
-    /// The thematic breaks in the order of the text, one for each shape of the unit.
+    /// The bullets and the boxes of tasks in the order of the text.
+    var listMarkers: Values<RmdListMarker> {
+        Values(owner: self, base: contents.list_markers, count: contents.list_marker_count)
+    }
+
+    /// The boxes among ``listMarkers``, in the order of the text.
+    var taskBoxes: [TaskBoxSpan] {
+        listMarkers.compactMap { marker in
+            switch marker.kind {
+            case RMD_LIST_MARKER_TASK:
+                TaskBoxSpan(location: Int(marker.start), isChecked: false)
+            case RMD_LIST_MARKER_COMPLETED_TASK:
+                TaskBoxSpan(location: Int(marker.start), isChecked: true)
+            default: nil
+            }
+        }
+    }
+
+    /// The quotes whose rules the layout draws, where a quote comes after those inside it.
+    var quotes: Values<RmdQuote> {
+        Values(owner: self, base: contents.quotes, count: contents.quote_count)
+    }
+
+    /// The text of each quote, also of those beside a card, whose rules the unit does not draw.
+    var quotedText: [QuotedText] {
+        Values(owner: self, base: contents.quoted_text, count: contents.quoted_text_count).map {
+            QuotedText(range: Int($0.start)..<Int($0.end), isStart: $0.is_start)
+        }
+    }
+
+    /// The places where the text of another list item starts, in the order of the text.
+    var listItemStarts: [ListItemStart] {
+        Values(
+            owner: self,
+            base: contents.list_item_starts,
+            count: contents.list_item_start_count
+        ).map { start in
+            ListItemStart(
+                location: Int(start.offset),
+                level: start.level == 0 ? nil : Int(start.level)
+            )
+        }
+    }
+
+    /// Returns the UTF-16 offsets of what each record shows, for a text built with them.
+    ///
+    /// The range of a list starts with its first marker, and that of a block inside an item starts
+    /// after the item's marker. A range can start or end inside a grapheme cluster. It is empty for
+    /// a record that shows nothing.
+    ///
+    /// - Parameter records: The records that the text was built from. The row around a cell shows
+    ///   the whole text.
+    /// - Returns: One range for each record.
+    func recordRanges(of records: UnitRecords) -> [Range<Int>] {
+        let ranges = Values(
+            owner: self,
+            base: contents.record_ranges,
+            count: contents.record_range_count
+        ).map { Int($0.start)..<Int($0.end) }
+        guard let cell = records.cell, !ranges.isEmpty else {
+            return ranges
+        }
+        return [0..<contents.unit.text_length] + ranges[cell..<cell + records.count - 1]
+    }
+
+    /// The UTF-16 offsets of the paragraphs that hold only a thematic break.
+    var thematicBreakParagraphs: Set<Int> {
+        let characters = Values(
+            owner: self,
+            base: contents.unit.text,
+            count: contents.unit.text_length
+        )
+        return Set(
+            thematicBreaks.lazy.map { Int($0.offset) }.filter { characters[$0] == 0x200B }
+        )
+    }
+
+    /// The thematic breaks in the order of the text.
     var thematicBreaks: Values<RmdThematicBreak> {
         Values(
             owner: self,
@@ -155,9 +233,30 @@ final class CoreUnitText: Sendable {
         )
     }
 
-    /// The shapes in the order of the text.
-    var shapes: Values<RmdTextShape> {
-        Values(owner: self, base: contents.unit.shapes, count: contents.unit.shape_count)
+    /// A shape that the layout draws over a character of the text.
+    enum Shape {
+        case listMarker(RmdListMarker)
+
+        /// A rule whose top lies `ascent` points above the baseline, before it moves to a whole
+        /// point.
+        case thematicBreak(RmdThematicBreak, ascent: CGFloat)
+    }
+
+    /// The shapes in the order of the text, where a marker comes before a thematic break on the
+    /// same character.
+    var shapes: [Shape] {
+        var markers = Array(listMarkers)[...]
+        var thematicBreaks = Array(thematicBreaks)[...]
+        return Values(
+            owner: self,
+            base: contents.unit.shapes,
+            count: contents.unit.shape_count
+        ).compactMap { shape in
+            if markers.first?.start == shape.start {
+                return markers.popFirst().map(Shape.listMarker)
+            }
+            return thematicBreaks.popFirst().map { .thematicBreak($0, ascent: shape.ascent) }
+        }
     }
 }
 
@@ -168,8 +267,9 @@ private struct TextRequests {
     let records: UnitRecords
     let imageRenderer: ImageRenderer?
 
-    /// The images of the text, once the core has asked for the size of one.
-    private var paragraphImages: ParagraphImages?
+    /// The images of the paragraph or the heading that the core last asked about, with the
+    /// positions of its records.
+    private var paragraph: (records: Range<Int>, images: ParagraphImages)?
 
     /// The images that got a size, in the order of the text.
     private(set) var images: [MarkdownImage] = []
@@ -192,11 +292,15 @@ private struct TextRequests {
             return false
         }
         let style = requests.pointee.style
-        let face = style.style.faces.face(
+        let faces = style.style.faces
+        var face = faces.face(
             of: style.fonts[Int(font)],
             isBold: traits & RMD_FONT_TRAIT_BOLD != 0,
             isItalic: traits & RMD_FONT_TRAIT_ITALIC != 0
         )
+        if traits & RMD_FONT_TRAIT_MONOSPACED_DIGITS != 0 {
+            face = faces.withMonospacedDigits(face)
+        }
         guard let index = try? requests.pointee.state.instance(of: face) else {
             return false
         }
@@ -222,6 +326,20 @@ private struct TextRequests {
         }
         out.pointee = fonts
         return true
+    }
+
+    /// Finds where a font of the style draws its bullet.
+    static let bulletBounds: RmdBulletBoundsCallback = { context, font, out in
+        guard let requests = context?.assumingMemoryBound(to: Self.self), let out else {
+            return
+        }
+        let disc = Bullet.discBounds(in: requests.pointee.style.fonts[Int(font)])
+        out.pointee = RmdGlyphBounds(
+            x: disc.minX,
+            y: disc.minY,
+            width: disc.width,
+            height: disc.height
+        )
     }
 
     /// Asks the renderer for the size of an image.
@@ -254,19 +372,33 @@ private struct TextRequests {
         maximumWidth: CGFloat,
         lineHeight: CGFloat
     ) -> CGSize? {
-        let known = paragraphImages ?? ParagraphImages(under: 0, in: records)
-        paragraphImages = known
         let context = MarkdownImageContext(
             maximumWidth: maximumWidth,
             lineHeight: lineHeight,
             dynamicTypeSize: style.style.dynamicTypeSize
         )
-        guard let image = known[record], let size = imageRenderer?.size(of: image, in: context)
+        guard
+            let image = paragraphImages(around: record)[record],
+            let size = imageRenderer?.size(of: image, in: context)
         else {
             return nil
         }
         images.append(image)
         return size
+    }
+
+    /// Returns the images of the paragraph, the heading or the table cell that holds a record.
+    ///
+    /// The core asks for the images in the order of the text, so each paragraph is read once.
+    private mutating func paragraphImages(around record: Int) -> ParagraphImages {
+        if let paragraph, paragraph.records.contains(record) {
+            return paragraph.images
+        }
+        let start =
+            records[..<record].lastIndex { $0.kind == .paragraph || $0.kind == .heading } ?? 0
+        let images = ParagraphImages(under: start, in: records)
+        paragraph = (start..<start + Int(records[start].size), images)
+        return images
     }
 }
 
@@ -305,8 +437,11 @@ extension CoreFontState {
     ///   - imageRenderer: The renderer that gives the box of each image its size, or `nil` to show
     ///     the alternative text of every image.
     ///   - simplification: What the text gives up of its look so that the core takes it.
-    /// - Returns: The text, or `nil` for a unit whose text ``BlockText`` builds.
-    /// - Throws: ``Failure/status(_:)`` if the core refuses a font.
+    ///   - locatesRecords: Whether the text tells what each record shows, which only copying and the
+    ///     fade of new text need.
+    /// - Returns: The text.
+    /// - Throws: ``Failure/status(_:)`` if the core refuses a font, or a whole table, whose cells
+    ///   each have a text.
     func unitText(
         of records: UnitRecords,
         style: CoreLayoutStyle,
@@ -317,8 +452,9 @@ extension CoreFontState {
         firstCodeLine: Int = 0,
         sourceFormulas: Set<UInt32> = [],
         imageRenderer: ImageRenderer? = nil,
-        simplification: CoreBlockLayout.Simplification = .none
-    ) throws(Failure) -> CoreUnitText? {
+        simplification: CoreBlockLayout.Simplification = .none,
+        locatesRecords: Bool = false
+    ) throws(Failure) -> CoreUnitText {
         var colors = style.colors
         let runs = Self.runs(of: codeColors, from: firstCodeLine, adding: &colors)
         let isSimplified = simplification != .none
@@ -345,17 +481,16 @@ extension CoreFontState {
                         font: TextRequests.font,
                         formula_fonts: isSimplified ? nil : TextRequests.formulaFonts,
                         image_size: renderer == nil ? nil : TextRequests.imageSize,
+                        bullet_bounds: TextRequests.bulletBounds,
                         cell: records.cell.map(UInt32.init) ?? RMD_NO_INDEX,
-                        is_plain_text: simplification == .plainText
+                        is_plain_text: simplification == .plainText,
+                        locates_records: locatesRecords
                     )
                     return records.unit.withPointer { unit in
                         rmd_unit_text_create(state, style.pointer, unit, &options, &text)
                     }
                 }
             }
-        }
-        if status == RMD_UNSUPPORTED {
-            return nil
         }
         guard status == RMD_OK, let text else {
             throw .status(status)
@@ -366,6 +501,54 @@ extension CoreFontState {
             images: requests.images,
             renderer: renderer
         )
+    }
+
+    /// Returns how far the text of each list, item and quote around a card starts from the edge of
+    /// the reply where its lines start.
+    ///
+    /// - Parameters:
+    ///   - unit: A unit of the card.
+    ///   - style: The style.
+    ///   - width: The width of the reply in points.
+    /// - Returns: The distances in points, in the order of the unit's ``LayoutUnit/cardContainers``.
+    /// - Throws: ``Failure/status(_:)`` if the core refuses a font.
+    func cardInsets(
+        in unit: LayoutUnit,
+        style: CoreLayoutStyle,
+        width: CGFloat
+    ) throws(Failure) -> [CGFloat] {
+        var requests = TextRequests(
+            state: self,
+            style: style,
+            records: unit.records,
+            imageRenderer: nil
+        )
+        var status = RMD_OK
+        let capacity = unit.cardContainers.count
+        let insets = [Double](unsafeUninitializedCapacity: capacity) { insets, count in
+            withUnsafeMutablePointer(to: &requests) { requests in
+                var options = RmdUnitTextOptions()
+                options.width = width
+                options.context = UnsafeMutableRawPointer(requests)
+                options.font = TextRequests.font
+                options.bullet_bounds = TextRequests.bulletBounds
+                status = unit.withPointer { unit in
+                    rmd_layout_unit_card_insets(
+                        unit,
+                        state,
+                        style.pointer,
+                        &options,
+                        insets.baseAddress,
+                        capacity,
+                        &count
+                    )
+                }
+            }
+        }
+        guard status == RMD_OK else {
+            throw .status(status)
+        }
+        return insets.map { CGFloat($0) }
     }
 
     /// Returns the colors of the lines of a unit for the core, and adds the colors that the style

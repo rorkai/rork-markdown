@@ -34,7 +34,7 @@ package struct LayoutUnits: Sendable {
     /// The info string of a code block, or `nil` for another block or a code block without one.
     private(set) var codeInfoString: String?
 
-    /// The list items and quotes around a card, outermost first, which set where the card starts.
+    /// The list items and quotes around a card, outermost first.
     private(set) var cardContainers: [CardContainer] = []
 
     /// The number of units, which is at least 1.
@@ -65,11 +65,9 @@ package struct LayoutUnits: Sendable {
     /// index of its record names.
     func holdsItem(inQuote quote: Int) -> Bool {
         let inner = cardContainers.drop { container in
-            if case .quote(quote) = container { false } else { true }
+            container != .quote(record: quote)
         }
-        return inner.contains { container in
-            if case .item = container { true } else { false }
-        }
+        return inner.contains(.item)
     }
 
     /// Returns a unit by its index in document order.
@@ -194,46 +192,21 @@ package struct LayoutUnits: Sendable {
     }
 }
 
-/// A list item or a quote around a card, as far as it sets how far the card starts from the edge of
-/// the reply.
+/// A list item or a quote around a card.
 enum CardContainer: Equatable, Sendable {
     /// A quote with the index of its record in the block.
     case quote(record: Int)
 
-    /// An item with the numbers of its list, which are `nil` for a list without them.
-    case item(numbers: ListNumbers?, isTask: Bool)
+    case item
 
-    /// Returns the items and quotes around a unit of a card, outermost first, where each item
-    /// stands for its list too.
+    /// Returns the items and quotes around a unit of a card, outermost first.
     static func containers(around unit: LayoutUnit) -> [CardContainer] {
-        var numbers: ListNumbers?
-        return zip(unit.cardContainers, unit.containers).compactMap { record, container in
+        zip(unit.cardContainers, unit.containers).compactMap { record, container in
             switch record.kind {
-            case .quote:
-                return .quote(record: Int(container.record))
-            case .list:
-                numbers =
-                    record.isOrderedList
-                    ? ListNumbers(
-                        digits: Int(container.marker_digits),
-                        delimiter: record.markerDelimiter
-                    )
-                    : nil
-                return nil
-            case .item:
-                return .item(numbers: numbers, isTask: record.flags & 1 != 0)
-            default:
-                return nil
+            case .quote: .quote(record: Int(container.record))
+            case .item: .item
+            default: nil
             }
         }
     }
-}
-
-/// The numbers of an ordered list, as far as they set how far the list moves its text.
-struct ListNumbers: Equatable, Sendable {
-    /// The number of digits that the list keeps room for.
-    var digits: Int
-
-    /// The text that follows each number.
-    var delimiter: String
 }

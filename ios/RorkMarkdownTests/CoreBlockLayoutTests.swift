@@ -155,7 +155,7 @@ func lineDifferences(
     width: CGFloat,
     fonts: CoreFontState
 ) throws -> LineDifferences {
-    let textKit = TextKitLayout(unit: unit, style: style, width: width)
+    let textKit = try TextKitLayout(unit: unit, style: style, width: width)
     let core = try CoreBlockLayout(
         unit: unit,
         style: style,
@@ -191,7 +191,7 @@ func lineDifferences(
             Range(sequence) == textKitRange && textKitRange.contains(range.upperBound)
             && clusters.contains(range.upperBound)
             && sequenceWidth > width - textKit.lines[index].bounds.minX
-        let string = BlockText(unit: unit, style: style, width: width).string
+        let string = try UnitString(unit: unit, style: style, width: width).string
         let line = CTLineCreateWithAttributedString(
             string.attributedSubstring(from: NSRange(textKitRange))
         )
@@ -431,7 +431,7 @@ func emptyParagraphKeepsItsDirection() throws {
         .quote([.html(lines: ["<div>", "\u{05E9}\u{05DC}\u{05D5}\u{05DD}\u{2029}\u{2029}b"])])
     ])
     let style = TextSize.standard.style
-    let textKit = TextKitLayout(unit: document.units[0], style: style, width: 340)
+    let textKit = try TextKitLayout(unit: document.units[0], style: style, width: 340)
     let core = try CoreBlockLayout(
         unit: document.units[0],
         style: style,
@@ -503,7 +503,7 @@ func inkStaysClearAcrossParagraphs(kind: LineBlock) throws {
 func emptyParagraphsTakeLines(lines: [String], kind: LineBlock) throws {
     let style = TextSize.standard.style
     let document = kind.document(lines: lines)
-    let textKit = TextKitLayout(
+    let textKit = try TextKitLayout(
         unit: document.units[0],
         style: style,
         width: LayoutSample.width
@@ -542,7 +542,7 @@ func lineAfterFinalSeparatorTakesParagraphSpacing() throws {
         .quote([.paragraph([.text("x")]), .html(lines: ["<p>B\u{2029}"])])
     ])
     let style = TextSize.standard.style
-    let textKit = TextKitLayout(unit: document.units[0], style: style, width: 340)
+    let textKit = try TextKitLayout(unit: document.units[0], style: style, width: 340)
     let core = try CoreBlockLayout(
         unit: document.units[0],
         style: style,
@@ -721,7 +721,7 @@ func colorChangeKeepsLigature() throws {
 func zeroWidthSetsNoLimit() throws {
     let document = TestDocument.paragraph("A quick example here")
     let style = TextSize.standard.style
-    let textKit = TextKitLayout(unit: document.units[0], style: style, width: 0)
+    let textKit = try TextKitLayout(unit: document.units[0], style: style, width: 0)
     let core = try CoreBlockLayout(
         unit: document.units[0],
         style: style,
@@ -739,7 +739,7 @@ func zeroWidthSetsNoLimit() throws {
 func lineBreakBeforeParagraphTakesWholeLines(lineBreak: String, kind: LineBlock) throws {
     let style = TextSize.standard.style
     let document = kind.document(lines: [lineBreak, "text"])
-    let textKit = TextKitLayout(
+    let textKit = try TextKitLayout(
         unit: document.units[0],
         style: style,
         width: LayoutSample.width
@@ -766,7 +766,7 @@ func manyExactLinesKeepTheirHeight(count: Int, lineHeight: CGFloat) throws {
     style.body.lineHeight = .exact(points: lineHeight)
     let lines = Array(repeating: [TestInline.text("a"), .lineBreak], count: count).joined()
     let document = TestDocument([.paragraph(Array(lines.dropLast()))])
-    let textKit = TextKitLayout(
+    let textKit = try TextKitLayout(
         unit: document.units[0],
         style: style,
         width: LayoutSample.width

@@ -4,11 +4,10 @@ package import UIKit
 
 /// One block laid out by the core at a fixed width, ready to draw, to select in and to hit-test.
 ///
-/// The core builds the text of the block. For a list or a quote, the layout builds the text with
-/// ``BlockText`` and hands it to the core with the styles of its paragraphs in one call. The core
-/// lays out the paragraphs and stacks them as TextKit 2 does. A line keeps the space that its
-/// paragraph's line spacing adds below it, and a paragraph's spacing before it lies above its first
-/// line. The core picks the fonts of characters that the style's fonts cannot show.
+/// The core builds the text of the block, lays out its paragraphs and stacks them as TextKit 2
+/// does. A line keeps the space that its paragraph's line spacing adds below it, and a paragraph's
+/// spacing before it lies above its first line. The core picks the fonts of characters that the
+/// style's fonts cannot show.
 ///
 /// The core keeps the ink of each line clear of the ink of the lines above it. A line whose ink
 /// would reach into theirs grows by whole points above its glyphs. Only what box-drawing characters
@@ -252,8 +251,7 @@ package final class CoreBlockLayout: UnitLayout {
         imageRenderer: ImageRenderer? = nil,
         simplification: Simplification = .none
     ) throws(CoreFontState.Failure) {
-        let style =
-            simplification == .none ? style : CoreLayoutStyle(style.style.withSystemFonts())
+        let style = style.simplified(by: simplification)
         self.width = width
         self.simplification = simplification
         let kind = records.first?.kind
@@ -271,7 +269,7 @@ package final class CoreBlockLayout: UnitLayout {
             default: 0
             }
         let scrollsFormulas = self.wrapsLines && kind != .math && kind != .row
-        let coreText = try fonts.unitText(
+        let text = try fonts.unitText(
             of: records,
             style: style,
             width: width,
@@ -283,75 +281,20 @@ package final class CoreBlockLayout: UnitLayout {
             imageRenderer: imageRenderer,
             simplification: simplification
         )
-        if let coreText {
-            text = coreText.string
-            textLength = coreText.contents.unit.text_length
-            thematicBreakParagraphs = Set(coreText.thematicBreaks.map { Int($0.offset) })
-            tasks = []
-            headings = coreText.headings
-            listItemStarts = []
-            quotedText = []
-            leadingSpacing = coreText.styledParagraphs.first?.style.line_spacing ?? 0
-            let unit = try fonts.unitLayout(of: coreText, scrollsFormulas: scrollsFormulas)
-            blockDrawing.unit = unit
-            blockDrawing.paragraphs = try unit.paragraphs()
-            placeFormulas(coreText.formulas)
-            prepareDrawing(
-                runs: coreText.runs,
-                colors: coreText.colors,
-                shapes: coreShapes(of: coreText, font: style.thematicBreakFont),
-                links: coreText.links(in: records.unit),
-                attachments: coreText.attachments,
-                style: style.style,
-                fonts: fonts
-            )
-            return
-        }
-        let blockText = BlockText(
-            records: records,
-            style: style.style,
-            width: width,
-            inset: inset,
-            codeColors: codeColors,
-            firstCodeLine: firstCodeLine,
-            fonts: fonts,
-            imageRenderer: simplification == .none ? imageRenderer : nil
-        )
-        text = blockText.string.string
-        thematicBreakParagraphs = blockText.thematicBreakParagraphs
-        tasks = blockText.taskBoxes
-        headings = blockText.headings
-        listItemStarts = blockText.listItemStarts
-        quotedText = blockText.quotedText
-        textLength = blockText.string.length
-        let shapes = coreShapes(of: blockText)
-        let unitText = try UnitText(
-            of: blockText,
-            shapes: shapes.map(\.shape),
-            sourceFormulas: sourceFormulas,
-            simplification: simplification,
-            fonts: fonts
-        )
+        self.text = text.string
+        textLength = text.contents.unit.text_length
+        thematicBreakParagraphs = text.thematicBreakParagraphs
+        tasks = text.taskBoxes
+        headings = text.headings
+        listItemStarts = text.listItemStarts
+        quotedText = text.quotedText
         leadingSpacing =
-            blockText.leadingSpacing + (unitText.paragraphStyles.first?.style.lineSpacing ?? 0)
-        let unit = try fonts.unitLayout(
-            of: unitText,
-            width: wrappingWidth,
-            scrollsFormulas: scrollsFormulas
-        )
+            text.contents.leading_spacing + (text.styledParagraphs.first?.style.line_spacing ?? 0)
+        let unit = try fonts.unitLayout(of: text, scrollsFormulas: scrollsFormulas)
         blockDrawing.unit = unit
         blockDrawing.paragraphs = try unit.paragraphs()
-        placeFormulas(blockText.formulas.map { ($0.identity, LaidOutFormula($0)) })
-        prepareDrawing(
-            runs: unitText.runs,
-            colors: unitText.colors,
-            shapes: shapes,
-            links: unitText.links,
-            attachments: blockText.attachments,
-            quotes: blockText.quotes,
-            style: style.style,
-            fonts: fonts
-        )
+        placeFormulas(text.formulas)
+        prepareDrawing(of: text, links: text.links(in: records.unit), style: style, fonts: fonts)
     }
 
     /// Creates a layout without text, lines or height.
@@ -374,10 +317,8 @@ package final class CoreBlockLayout: UnitLayout {
         contentWidth = width
     }
 
-    private let simplification: Simplification
-
-    /// Whether the block gave up part of its look, as ``Simplification`` describes.
-    package var isSimplified: Bool { simplification != .none }
+    /// What the block gave up of its look.
+    package let simplification: Simplification
 
     /// The kind of the block at the root of the reply that the text comes from.
     private let rootKind: RecordKind?
@@ -425,62 +366,6 @@ package final class CoreBlockLayout: UnitLayout {
         }
         openFormulasShownAsSource = formulas.lazy.filter { !$0.formula.isClosed }.map(\.identity)
             .filter(shownAsSource.contains)
-    }
-
-    /// A shape that the layout draws over a character of the text, which the core keeps the lines
-    /// around clear of.
-    private struct CoreShape {
-        enum Kind {
-            case listMarker(ListMarkerSpan)
-            case thematicBreak(ThematicBreakSpan)
-        }
-
-        var kind: Kind
-        var shape: RmdTextShape
-    }
-
-    /// Returns the task boxes, the bullets and the thematic breaks in the order of the text.
-    private func coreShapes(of blockText: BlockText) -> [CoreShape] {
-        let style = blockText.style
-        let markers = blockText.listMarkers.map { marker in
-            let heights = marker.list.heights(of: marker)
-            return CoreShape(
-                kind: .listMarker(marker),
-                shape: RmdTextShape(
-                    ascent: heights.ascent,
-                    height: heights.height,
-                    start: UInt32(marker.range.lowerBound),
-                    end: UInt32(marker.range.upperBound),
-                    is_aligned: heights.isAligned
-                )
-            )
-        }
-        let rules = blockText.thematicBreaks.map { thematicBreak in
-            CoreShape(
-                kind: .thematicBreak(thematicBreak),
-                shape: RmdTextShape(
-                    ascent: style.ascent(of: thematicBreak),
-                    height: style.thematicBreakHeight,
-                    start: UInt32(thematicBreak.location),
-                    end: UInt32(thematicBreak.location + 1),
-                    is_aligned: true
-                )
-            )
-        }
-        return (markers + rules).sorted { $0.shape.start < $1.shape.start }
-    }
-
-    /// Returns the thematic breaks of a text that the core built, whose lines have a font.
-    private func coreShapes(of coreText: CoreUnitText, font: UIFont) -> [CoreShape] {
-        zip(coreText.thematicBreaks, coreText.shapes).map { thematicBreak, shape in
-            let span = ThematicBreakSpan(
-                location: Int(thematicBreak.offset),
-                inset: thematicBreak.inset,
-                trailingInset: thematicBreak.trailing_inset,
-                font: font
-            )
-            return CoreShape(kind: .thematicBreak(span), shape: shape)
-        }
     }
 
     /// Returns the UTF-16 offset in ``text`` of a line's first character.
@@ -563,26 +448,18 @@ package final class CoreBlockLayout: UnitLayout {
     /// Reads the lines and what the core placed on them, and adds what the layout draws itself.
     ///
     /// - Parameters:
-    ///   - runs: The runs that the core laid out, which name their colors by the indices in
-    ///     `colors`.
-    ///   - colors: The colors of the text and behind it.
-    ///   - shapes: The shapes that the core kept room for.
+    ///   - text: The text that the core laid out.
     ///   - links: The links in the order of the text.
-    ///   - attachments: The images that have boxes, in the order of the text.
-    ///   - quotes: The quotes whose rules the layout draws.
     ///   - style: The style of the block.
     ///   - fonts: The font state that laid out the paragraphs.
     private func prepareDrawing(
-        runs: some Sequence<RmdTextRun>,
-        colors: [UIColor],
-        shapes: [CoreShape],
-        links: [UnitText.Link],
-        attachments: [AttachmentSpan],
-        quotes: [QuoteSpan] = [],
-        style: LayoutStyle,
+        of text: CoreUnitText,
+        links: [CoreUnitText.Link],
+        style: CoreLayoutStyle,
         fonts: CoreFontState
     ) {
-        blockDrawing.textColors = runs.reduce(into: []) { textColors, run in
+        let colors = text.colors
+        blockDrawing.textColors = text.runs.reduce(into: []) { textColors, run in
             let color = colors[Int(run.color)]
             if let last = textColors.last, last.color === color {
                 textColors[textColors.count - 1].end = Int(run.end)
@@ -602,11 +479,11 @@ package final class CoreBlockLayout: UnitLayout {
         }
         height = unit.contents.height
         advance = unit.contents.advance
-        if !attachments.isEmpty {
-            images = placeImages(attachments)
+        if !text.attachments.isEmpty {
+            images = placeImages(text.attachments)
         }
-        placeQuoteRules(beside: quotes, style: style)
-        placeShapes(shapes, style: style)
+        placeQuoteRules(beside: text.quotes, style: style.style)
+        placeShapes(of: text, style: style)
         blockDrawing.colors = colors
         if !self.shapes.colors.isEmpty {
             var objects = ColorObjects()
@@ -674,24 +551,34 @@ package final class CoreBlockLayout: UnitLayout {
     ///
     /// The quote rules draw before the thematic breaks, so call it after
     /// ``placeQuoteRules(beside:style:)``.
-    private func placeShapes(_ coreShapes: [CoreShape], style: LayoutStyle) {
+    private func placeShapes(of text: CoreUnitText, style: CoreLayoutStyle) {
+        guard !unit.shapes.isEmpty else {
+            return
+        }
+        let shapes = text.shapes
         for extent in unit.shapes {
             let index = Int(extent.line)
             let line = unit.lines[index]
-            switch coreShapes[Int(extent.source)].kind {
+            switch shapes[Int(extent.source)] {
             case let .listMarker(marker):
+                let list = style.style.lists[
+                    level: Int(marker.level),
+                    isOrdered: marker.is_ordered
+                ]
                 blockDrawing.shapes.listMarkers.append(
-                    marker.list.marker(
-                        marker,
+                    list.shape(
+                        of: marker,
+                        font: style.fonts[Int(marker.font)],
                         at: extent.left...extent.right,
                         baseline: line.baseline,
                         line: index,
                         isRightToLeft: line.is_right_to_left
                     )
                 )
-            case let .thematicBreak(thematicBreak):
-                let rule = style.rule(
+            case let .thematicBreak(thematicBreak, ascent):
+                let rule = style.style.rule(
                     of: thematicBreak,
+                    ascent: ascent,
                     after: extent.left...extent.right,
                     baseline: line.baseline,
                     width: width,
@@ -899,13 +786,12 @@ package final class CoreBlockLayout: UnitLayout {
     ///
     /// A quote whose lines change direction gets a rule for each stretch of lines in one
     /// direction, on the side where those lines start.
-    private func placeQuoteRules(beside quotes: [QuoteSpan], style: LayoutStyle) {
+    private func placeQuoteRules(
+        beside quotes: CoreUnitText.Values<RmdQuote>,
+        style: LayoutStyle
+    ) {
         for quote in quotes {
-            guard
-                let indices = lineIndices(
-                    holding: quote.range.location..<NSMaxRange(quote.range)
-                )
-            else {
+            guard let indices = lineIndices(holding: Int(quote.start)..<Int(quote.end)) else {
                 continue
             }
             var start = indices.lowerBound
@@ -919,7 +805,7 @@ package final class CoreBlockLayout: UnitLayout {
                 }
                 let top = lines[start].bounds.minY
                 let bottom =
-                    quote.isOpen && end == indices.upperBound ? height : lines[end].bounds.maxY
+                    quote.is_open && end == indices.upperBound ? height : lines[end].bounds.maxY
                 let rule = CGRect(
                     x: isRightToLeft ? width - quote.inset - style.quoteRuleWidth : quote.inset,
                     y: top,
@@ -940,7 +826,7 @@ package final class CoreBlockLayout: UnitLayout {
     ///
     /// The core gives no place to a link on a line that the ink of other lines covers, because a
     /// point there finds the line whose ink lies there.
-    private func findLinks(_ links: [UnitText.Link]) -> [LinkArea] {
+    private func findLinks(_ links: [CoreUnitText.Link]) -> [LinkArea] {
         var extents = unit.links[...]
         return links.enumerated().map { index, link in
             let placed = extents.prefix { $0.source == index }

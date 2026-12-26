@@ -4,6 +4,17 @@ import UIKit
 
 @_spi(TextEngine) @testable import RorkMarkdown
 
+extension Bullet {
+    /// The width of the shape as a multiple of the disc's.
+    fileprivate var relativeWidth: CGFloat {
+        switch self {
+        case .disc: 1
+        case .circle: 1.1
+        case .square: CGFloat.pi.squareRoot() / 2
+        }
+    }
+}
+
 /// Lays out a reply in the style of an environment.
 @MainActor
 private func laidOutReply(

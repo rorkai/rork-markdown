@@ -1,3 +1,4 @@
+import CRorkMarkdown
 package import SwiftUI
 package import UIKit
 
@@ -451,9 +452,6 @@ package struct LayoutStyle: Equatable, Sendable {
     /// The faces that strong and emphasized text take in the style's fonts.
     package let faces = FontFaces()
 
-    /// The widths of the widest markers of ordered lists in the style's fonts.
-    package let listMarkers = ListMarkers()
-
     /// The fonts that formulas take beside text in the style's fonts.
     package let formulaFonts = FormulaFonts()
 
@@ -527,19 +525,21 @@ package struct LayoutStyle: Equatable, Sendable {
     /// Returns the rule that draws a thematic break, which spans its line between the break's
     /// insets.
     ///
-    /// The rule lies halfway between the ascent and the descent of the break's font, with its top
-    /// on a whole point. A list marker that reaches past the break's inset, as a wide one does in
-    /// a narrow block, comes before the rule on the line and shortens it.
+    /// The top of the rule lies on a whole point. A list marker that reaches past the break's inset,
+    /// as a wide one does in a narrow block, comes before the rule on the line and shortens it.
     ///
     /// - Parameters:
     ///   - thematicBreak: The break.
+    ///   - ascent: The distance in points from the baseline up to the top of the rule, which puts
+    ///     the rule halfway between the ascent and the descent of the break's font.
     ///   - character: The left and right edges of the character at the break's location.
     ///   - baseline: The height of the line's baseline in the block's coordinates.
     ///   - width: The width of the block in points.
     ///   - isRightToLeft: Whether the line's paragraph runs right to left.
     /// - Returns: The rule, in the block's coordinates.
     func rule(
-        of thematicBreak: ThematicBreakSpan,
+        of thematicBreak: RmdThematicBreak,
+        ascent: CGFloat,
         after character: ClosedRange<CGFloat>,
         baseline: CGFloat,
         width: CGFloat,
@@ -547,21 +547,14 @@ package struct LayoutStyle: Equatable, Sendable {
     ) -> TextRectangle {
         let markerEnd = isRightToLeft ? width - character.lowerBound : character.upperBound
         let inset = max(thematicBreak.inset, markerEnd)
-        let top = baseline - ascent(of: thematicBreak)
+        let top = baseline - ascent
         let frame = CGRect(
-            x: isRightToLeft ? thematicBreak.trailingInset : inset,
+            x: isRightToLeft ? thematicBreak.trailing_inset : inset,
             y: top.rounded(),
-            width: max(0, width - inset - thematicBreak.trailingInset),
+            width: max(0, width - inset - thematicBreak.trailing_inset),
             height: thematicBreakHeight
         )
         return TextRectangle(kind: .rule, frame: frame, color: thematicBreakColor)
-    }
-
-    /// Returns how far the rule of a thematic break reaches above the baseline, before its top
-    /// moves to a whole point.
-    func ascent(of thematicBreak: ThematicBreakSpan) -> CGFloat {
-        let font = thematicBreak.font
-        return (font.ascender + font.descender + thematicBreakHeight) / 2
     }
 
     /// Returns the style of a heading level, where levels outside 1 to 6 take the nearest one.

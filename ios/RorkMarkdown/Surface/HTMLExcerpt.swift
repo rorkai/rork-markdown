@@ -199,7 +199,7 @@ struct HTMLExcerpt {
             return Self.escaped(text(of: index), lineBreak: "\n")
         case .text, .replaced, .image, .inlineHTML, .inlineMath, .html, .math, .thematicBreak:
             return Self.escaped(text(of: index))
-        case _ where record.depth >= BlockText.maximumDepth:
+        case _ where record.depth >= RMD_MAXIMUM_TEXT_DEPTH:
             return Self.escaped(text(of: index))
         case .item:
             let blocks = selectedChildren(of: index)

@@ -1200,7 +1200,7 @@ func ligatureAcrossRunsOfOneFallbackFontIsDivided() async throws {
     document.update(text: "f`i`", isComplete: true)
     await document.layout.laidOut()
     let layout = try #require(document.layout.allUnits().first?.layout as? CoreBlockLayout)
-    #expect(!layout.isSimplified)
+    #expect(layout.simplification == .none)
     #expect(layout.glyphRuns(lines: 0..<1).reduce(0) { $0 + $1.glyphs.count } == 2)
 }
 
@@ -1297,7 +1297,7 @@ func styleChangeDividesArabicLettersAsInCoreText(text: String) async throws {
     await document.layout.laidOut()
     let layout = try #require(document.layout.allUnits().first).layout
     let glyphs = layout.glyphRuns(lines: 0..<1).flatMap(\.glyphs).sorted()
-    let string = BlockText(
+    let string = try UnitString(
         unit: TestDocument(markdown: text).units[0],
         style: style,
         width: LayoutSample.width

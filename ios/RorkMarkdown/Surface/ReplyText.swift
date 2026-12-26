@@ -468,9 +468,9 @@ extension ReplyLayout {
     /// The layout does not keep these places, so the call builds the text of the unit again.
     ///
     /// - Parameter unit: A laid-out unit.
-    /// - Returns: The unit with the UTF-16 offsets of what each of its records shows, as
-    ///   ``BlockText/recordRanges`` gives them, or `nil` when a new style or image renderer waits
-    ///   for the layout and gives another text.
+    /// - Returns: The unit with the UTF-16 offsets of what each of its records shows, or `nil` for a
+    ///   record that shows nothing. The result is `nil` when a new style or image renderer waits for
+    ///   the layout and gives another text.
     func locatedRecords(of unit: PlacedUnit) -> (shown: LayoutUnit, ranges: [Range<Int>?])? {
         guard let (shown, style) = shownUnit(unit.id) else {
             return nil
@@ -478,16 +478,11 @@ extension ReplyLayout {
         let row = unit.layout as? TableRowLayout
         let isRow = row != nil
         let records = isRow ? TableRow.cellRecords(of: shown) : [shown.records]
-        let texts = zip(records, row?.cellLayouts ?? [unit.layout]).map { records, layout in
-            let coreLayout = layout as? CoreBlockLayout
-            let isSimplified = coreLayout?.isSimplified ?? false
-            return BlockText(
-                records: records,
-                style: isSimplified ? style.withSystemFonts() : style,
-                width: width,
-                imageRenderer: isSimplified ? nil : imageRenderer,
-                locatesRecords: true
-            )
+        let texts = zip(records, row?.cellLayouts ?? [unit.layout]).compactMap { records, layout in
+            text(locating: records, in: layout, style: style)
+        }
+        guard texts.count == records.count else {
+            return nil
         }
         var text = ""
         var length = 0
@@ -497,15 +492,16 @@ extension ReplyLayout {
                 text += "\t"
                 length += 1
             }
-            let shown =
-                texts.count > 1
-                ? TableRowLayout.shownText(of: part.string.string) : part.string.string
+            let shown = texts.count > 1 ? TableRowLayout.shownText(of: part.string) : part.string
             let start = length
             text += shown
             length += shown.utf16.count
-            ranges += part.recordRanges.dropFirst(isRow ? 1 : 0).map { range in
-                range.map { (start + $0.lowerBound)..<(start + $0.upperBound) }?
-                    .clamped(to: start..<length)
+            let own = part.recordRanges(of: records[index])
+            ranges += own.dropFirst(isRow ? 1 : 0).map { range in
+                range.isEmpty
+                    ? nil
+                    : ((start + range.lowerBound)..<(start + range.upperBound))
+                        .clamped(to: start..<length)
             }
         }
         guard text.utf16.elementsEqual(unit.layout.text.utf16) else {
@@ -515,6 +511,26 @@ extension ReplyLayout {
             ranges.replaceSubrange(0..<2, with: [0..<length, 0..<length])
         }
         return (shown, ranges)
+    }
+
+    /// Builds the text of a layout again with the places of what its records show, or returns `nil`
+    /// if the core refuses the text now.
+    private func text(
+        locating records: UnitRecords,
+        in layout: any UnitLayout,
+        style: CoreLayoutStyle
+    ) -> CoreUnitText? {
+        let simplification = (layout as? CoreBlockLayout)?.simplification ?? .none
+        let fonts = simplification == .none ? CoreFontState.shared : try? CoreFontState()
+        return try? fonts?.unitText(
+            of: records,
+            style: style.simplified(by: simplification),
+            width: width,
+            wrappingWidth: width > 0 ? width : .infinity,
+            imageRenderer: imageRenderer,
+            simplification: simplification,
+            locatesRecords: true
+        )
     }
 
     /// Returns the position nearest to a point.
