@@ -8,7 +8,7 @@ package import UIKit
 /// strong runs and picking a face takes several microseconds.
 package final class FontFaces: Equatable, Sendable {
     private let picked = Mutex<[FaceRequest: UIFont]>([:])
-    private let monospacedDigits = Mutex<[UIFont: UIFont]>([:])
+    private let monospacedDigits = Mutex<[SharedFont: UIFont]>([:])
 
     /// Creates an empty set of faces.
     package init() {}
@@ -53,8 +53,9 @@ package final class FontFaces: Equatable, Sendable {
 
     /// Returns a font whose digits all have one width, as the numbers of ordered lists take it.
     package func withMonospacedDigits(_ font: UIFont) -> UIFont {
-        monospacedDigits.withLock { fonts in
-            if let known = fonts[font] {
+        let key = SharedFont(font)
+        return monospacedDigits.withLock { fonts in
+            if let known = fonts[key] {
                 return known
             }
             let descriptor = font.fontDescriptor.addingAttributes([
@@ -66,7 +67,7 @@ package final class FontFaces: Equatable, Sendable {
                 ]
             ])
             let monospaced = UIFont(descriptor: descriptor, size: font.pointSize)
-            fonts[font] = monospaced
+            fonts[key] = monospaced
             return monospaced
         }
     }
@@ -74,9 +75,17 @@ package final class FontFaces: Equatable, Sendable {
 
 /// A font with the inline elements that change its face.
 private struct FaceRequest: Hashable, Sendable {
-    var font: UIFont
-    var isBold: Bool
-    var isItalic: Bool
+    private let sharedFont: SharedFont
+    private let isBold: Bool
+    private let isItalic: Bool
+
+    init(font: UIFont, isBold: Bool, isItalic: Bool) {
+        sharedFont = SharedFont(font)
+        self.isBold = isBold
+        self.isItalic = isItalic
+    }
+
+    private var font: UIFont { sharedFont.font as UIFont }
 
     /// The tag of the weight axis of a variable font, `wght`.
     private static let weightAxis = NSNumber(value: 0x7767_6874)
