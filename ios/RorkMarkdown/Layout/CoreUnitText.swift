@@ -18,16 +18,50 @@ final class CoreUnitText: Sendable {
     /// The colors by the numbers that ``runs`` have for them.
     let colors: [UIColor]
 
+    /// The images that have boxes, in the order of the text.
+    let attachments: [AttachmentSpan]
+
     private nonisolated(unsafe) let pointer: OpaquePointer
 
     /// Takes ownership of a text from `rmd_unit_text_create`.
     ///
     /// - Throws: ``CoreFontState/Failure/status(_:)`` if the core does not give what it holds.
-    init(taking text: OpaquePointer, colors: [UIColor]) throws(CoreFontState.Failure) {
+    ///
+    /// - Parameters:
+    ///   - text: The text.
+    ///   - colors: The colors by the numbers that the text has for them.
+    ///   - images: The images that have boxes, in the order of the text.
+    ///   - renderer: The renderer that gave the boxes their sizes.
+    init(
+        taking text: OpaquePointer,
+        colors: [UIColor],
+        images: [MarkdownImage],
+        renderer: ImageRenderer?
+    ) throws(CoreFontState.Failure) {
         var contents = RmdUnitTextContents()
         let status = rmd_unit_text_contents(text, &contents)
         self.contents = contents
         self.colors = colors
+        attachments =
+            renderer.map { renderer in
+                let boxes = UnsafeBufferPointer(
+                    start: contents.unit.attachments,
+                    count: contents.unit.attachment_count
+                )
+                return zip(boxes, images).map { box, image in
+                    AttachmentSpan(
+                        location: Int(box.offset),
+                        identity: box.identity,
+                        image: image,
+                        renderer: renderer,
+                        size: CGSize(
+                            width: CGFloat(box.width),
+                            height: CGFloat(box.height + box.depth)
+                        ),
+                        depth: CGFloat(box.depth)
+                    )
+                }
+            } ?? []
         pointer = text
         guard status == RMD_OK else {
             throw .status(status)
@@ -64,6 +98,54 @@ final class CoreUnitText: Sendable {
         )
     }
 
+    /// The links in the order of the text, whose addresses are strings of a unit.
+    func links(in unit: LayoutUnit) -> [UnitText.Link] {
+        Values(owner: self, base: contents.links, count: contents.link_count).map { link in
+            UnitText.Link(
+                range: Int(link.start)..<Int(link.end),
+                destination: unit.string(at: link.destination)
+            )
+        }
+    }
+
+    /// The formulas in the order of the text, each with the offset of its opening delimiter in the
+    /// reply's source.
+    var formulas: [(identity: UInt32, formula: LaidOutFormula)] {
+        let delimiters = Values(
+            owner: self,
+            base: contents.delimiters,
+            count: contents.delimiter_count
+        )
+        let formulas = Values(
+            owner: self,
+            base: contents.unit.formulas,
+            count: contents.unit.formula_count
+        )
+        return zip(formulas, delimiters).map { formula, delimiters in
+            let laidOut = LaidOutFormula(
+                range: Int(formula.start)..<Int(formula.end),
+                opening: Self.string(delimiters.opening, delimiters.opening_length),
+                closing: Self.string(delimiters.closing, delimiters.closing_length),
+                isDisplay: formula.is_display,
+                isIsolated: !formula.is_display,
+                isClosed: formula.is_closed,
+                showsSource: formula.shows_source
+            )
+            return (formula.identity, laidOut)
+        }
+    }
+
+    /// The headings in the order of the text.
+    var headings: [HeadingSpan] {
+        Values(owner: self, base: contents.headings, count: contents.heading_count).map {
+            HeadingSpan(range: Int($0.start)..<Int($0.end), level: Int($0.level))
+        }
+    }
+
+    private static func string(_ characters: UnsafePointer<UInt16>?, _ count: Int) -> String {
+        String(decoding: UnsafeBufferPointer(start: characters, count: count), as: UTF16.self)
+    }
+
     /// The thematic breaks in the order of the text, one for each shape of the unit.
     var thematicBreaks: Values<RmdThematicBreak> {
         Values(
@@ -79,64 +161,196 @@ final class CoreUnitText: Sendable {
     }
 }
 
-extension CoreFontState {
-    /// Where the core finds the fonts of a style during a call.
-    private struct StyleFonts {
-        let state: CoreFontState
-        let fonts: [UIFont]
+/// What the core asks while it builds a text, behind the context of `rmd_unit_text_create`.
+private struct TextRequests {
+    let state: CoreFontState
+    let style: CoreLayoutStyle
+    let records: UnitRecords
+    let imageRenderer: ImageRenderer?
+
+    /// The images of the text, once the core has asked for the size of one.
+    private var paragraphImages: ParagraphImages?
+
+    /// The images that got a size, in the order of the text.
+    private(set) var images: [MarkdownImage] = []
+
+    init(
+        state: CoreFontState,
+        style: CoreLayoutStyle,
+        records: UnitRecords,
+        imageRenderer: ImageRenderer?
+    ) {
+        self.state = state
+        self.style = style
+        self.records = records
+        self.imageRenderer = imageRenderer
     }
 
-    /// Builds the text of a unit in the look of a style.
+    /// Finds a face of a font of the style in the font state.
+    static let font: RmdStyleFontCallback = { context, font, traits, out in
+        guard let requests = context?.assumingMemoryBound(to: Self.self), let out else {
+            return false
+        }
+        let style = requests.pointee.style
+        let face = style.style.faces.face(
+            of: style.fonts[Int(font)],
+            isBold: traits & RMD_FONT_TRAIT_BOLD != 0,
+            isItalic: traits & RMD_FONT_TRAIT_ITALIC != 0
+        )
+        guard let index = try? requests.pointee.state.instance(of: face) else {
+            return false
+        }
+        out.pointee = index
+        return true
+    }
+
+    /// Finds the fonts of formulas beside text in a font of the style.
+    static let formulaFonts: RmdFormulaFontsCallback = { context, font, out in
+        guard let requests = context?.assumingMemoryBound(to: Self.self), let out else {
+            return false
+        }
+        let state = requests.pointee.state
+        let style = requests.pointee.style
+        guard
+            let faces = style.style.formulaFonts.faces(
+                beside: style.fonts[Int(font)],
+                of: style.style.faces
+            ),
+            let fonts = try? RmdFormulaFonts(faces, in: state)
+        else {
+            return false
+        }
+        out.pointee = fonts
+        return true
+    }
+
+    /// Asks the renderer for the size of an image.
+    static let imageSize: RmdImageSizeCallback = {
+        context,
+        record,
+        maximumWidth,
+        lineHeight,
+        width,
+        height in
+        guard let requests = context?.assumingMemoryBound(to: Self.self), let width, let height
+        else {
+            return false
+        }
+        let size = requests.pointee.size(
+            ofImageAt: Int(record),
+            maximumWidth: maximumWidth,
+            lineHeight: lineHeight
+        )
+        guard let size else {
+            return false
+        }
+        width.pointee = size.width
+        height.pointee = size.height
+        return true
+    }
+
+    private mutating func size(
+        ofImageAt record: Int,
+        maximumWidth: CGFloat,
+        lineHeight: CGFloat
+    ) -> CGSize? {
+        let known = paragraphImages ?? ParagraphImages(under: 0, in: records)
+        paragraphImages = known
+        let context = MarkdownImageContext(
+            maximumWidth: maximumWidth,
+            lineHeight: lineHeight,
+            dynamicTypeSize: style.style.dynamicTypeSize
+        )
+        guard let image = known[record], let size = imageRenderer?.size(of: image, in: context)
+        else {
+            return nil
+        }
+        images.append(image)
+        return size
+    }
+}
+
+extension RmdFormulaFonts {
+    fileprivate init(
+        _ faces: FormulaFonts.Faces,
+        in state: CoreFontState
+    ) throws(CoreFontState.Failure) {
+        self.init(
+            math: try state.instance(of: faces.math),
+            text: RmdTextFonts(
+                regular: try state.instance(of: faces.regular),
+                bold: try state.instance(of: faces.bold),
+                italic: try state.instance(of: faces.italic),
+                bold_italic: try state.instance(of: faces.boldItalic),
+                sans_serif: try state.instance(of: faces.sansSerif),
+                monospace: try state.instance(of: faces.monospaced)
+            )
+        )
+    }
+}
+
+extension CoreFontState {
+    /// Builds the text of a unit or of a table cell in the look of a style.
     ///
     /// - Parameters:
-    ///   - unit: The unit.
+    ///   - records: The records of the unit or of the cell.
     ///   - style: The style.
     ///   - width: The width in points of the block.
     ///   - wrappingWidth: The width in points that lines break to fit, or infinity for none.
     ///   - inset: The space in points between the left edge of the reply and the block's padding.
     ///   - codeColors: The colors of the lines of a code block.
     ///   - firstCodeLine: The index in the whole code block of the unit's first line.
-    ///   - isPlainText: Whether the text gives up its look so that the core takes it.
+    ///   - sourceFormulas: The formulas that show their source without the core reading them, by
+    ///     the offsets of their opening delimiters in the reply's source.
+    ///   - imageRenderer: The renderer that gives the box of each image its size, or `nil` to show
+    ///     the alternative text of every image.
+    ///   - simplification: What the text gives up of its look so that the core takes it.
     /// - Returns: The text, or `nil` for a unit whose text ``BlockText`` builds.
     /// - Throws: ``Failure/status(_:)`` if the core refuses a font.
     func unitText(
-        of unit: LayoutUnit,
+        of records: UnitRecords,
         style: CoreLayoutStyle,
         width: CGFloat,
         wrappingWidth: CGFloat,
-        inset: CGFloat,
-        codeColors: CodeColors,
-        firstCodeLine: Int,
-        isPlainText: Bool
+        inset: CGFloat = 0,
+        codeColors: CodeColors = CodeColors(),
+        firstCodeLine: Int = 0,
+        sourceFormulas: Set<UInt32> = [],
+        imageRenderer: ImageRenderer? = nil,
+        simplification: CoreBlockLayout.Simplification = .none
     ) throws(Failure) -> CoreUnitText? {
         var colors = style.colors
         let runs = Self.runs(of: codeColors, from: firstCodeLine, adding: &colors)
+        let isSimplified = simplification != .none
+        let renderer = isSimplified ? nil : imageRenderer
+        var requests = TextRequests(
+            state: self,
+            style: style,
+            records: records,
+            imageRenderer: renderer
+        )
         var text: OpaquePointer?
-        let status = withUnsafePointer(to: StyleFonts(state: self, fonts: style.fonts)) { fonts in
+        let status = withUnsafeMutablePointer(to: &requests) { requests in
             runs.withUnsafeBufferPointer { runs in
-                var options = RmdUnitTextOptions(
-                    width: width,
-                    wrapping_width: wrappingWidth,
-                    inset: inset,
-                    code_colors: runs.baseAddress,
-                    code_color_count: runs.count,
-                    context: UnsafeMutableRawPointer(mutating: fonts),
-                    font: { context, font, out in
-                        guard let context, let out else {
-                            return false
-                        }
-                        let fonts = context.assumingMemoryBound(to: StyleFonts.self).pointee
-                        guard let index = try? fonts.state.instance(of: fonts.fonts[Int(font)])
-                        else {
-                            return false
-                        }
-                        out.pointee = index
-                        return true
-                    },
-                    is_plain_text: isPlainText
-                )
-                return unit.withPointer { unit in
-                    rmd_unit_text_create(state, style.pointer, unit, &options, &text)
+                Array(sourceFormulas).withUnsafeBufferPointer { sourceFormulas in
+                    var options = RmdUnitTextOptions(
+                        width: width,
+                        wrapping_width: wrappingWidth,
+                        inset: inset,
+                        code_colors: runs.baseAddress,
+                        code_color_count: runs.count,
+                        source_formulas: sourceFormulas.baseAddress,
+                        source_formula_count: sourceFormulas.count,
+                        context: UnsafeMutableRawPointer(requests),
+                        font: TextRequests.font,
+                        formula_fonts: isSimplified ? nil : TextRequests.formulaFonts,
+                        image_size: renderer == nil ? nil : TextRequests.imageSize,
+                        cell: records.cell.map(UInt32.init) ?? RMD_NO_INDEX,
+                        is_plain_text: simplification == .plainText
+                    )
+                    return records.unit.withPointer { unit in
+                        rmd_unit_text_create(state, style.pointer, unit, &options, &text)
+                    }
                 }
             }
         }
@@ -146,7 +360,12 @@ extension CoreFontState {
         guard status == RMD_OK, let text else {
             throw .status(status)
         }
-        return try CoreUnitText(taking: text, colors: colors)
+        return try CoreUnitText(
+            taking: text,
+            colors: colors,
+            images: requests.images,
+            renderer: renderer
+        )
     }
 
     /// Returns the colors of the lines of a unit for the core, and adds the colors that the style
@@ -160,7 +379,7 @@ extension CoreFontState {
         guard lines.contains(where: { !$0.isEmpty }) else {
             return []
         }
-        var numbers = TextColors(colors)
+        var numbers = NumberedValues(colors)
         var known: [Color: UInt32] = [:]
         var runs: [RmdCodeColor] = []
         for (line, parts) in lines.enumerated() {
@@ -177,7 +396,7 @@ extension CoreFontState {
                 )
             }
         }
-        colors = numbers.colors
+        colors = numbers.values
         return runs
     }
 }

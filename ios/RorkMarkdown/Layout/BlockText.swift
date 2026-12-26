@@ -647,6 +647,10 @@ package struct BlockText {
         /// Whether the text is that of a table cell, in which `<br>` is the only way to break a
         /// line.
         var isInCell = false
+
+        /// Whether the text is the alternative text of an image, which holds no boxes of other
+        /// images.
+        var isAlternativeText = false
         var destination: String?
     }
 
@@ -1172,8 +1176,7 @@ package struct BlockText {
             paragraph.isLeftToRight = true
         }
         let content = segmentText(of: index)
-        var source = Self.lines(of: content).drop { $0.allSatisfy(\.isWhitespace) }
-            .joined(separator: "\n")
+        var source = Self.lines(of: content).drop(while: Self.isBlank).joined(separator: "\n")
         if isIsolated, !source.isEmpty {
             source = "\u{2066}" + source + (record.isOpenFormula ? "" : "\u{2069}")
         }
@@ -1244,7 +1247,7 @@ package struct BlockText {
             if gap.contains(where: \.isNewline) {
                 opening += "\n"
             }
-            for line in Self.lines(of: content).prefix(while: { $0.allSatisfy(\.isWhitespace) }) {
+            for line in Self.lines(of: content).prefix(while: Self.isBlank) {
                 opening += line + "\n"
             }
             if closesOnItsOwnLine, !closing.isEmpty {
@@ -1578,7 +1581,8 @@ package struct BlockText {
                 appendInlines(of: child, inline: nested, style: text)
             case .inlineHTML where inline.isInCell && Self.isLineBreak(record, in: records.unit):
                 append("\n", attributes: runAttributes(inline, text))
-            case .image where imageRenderer != nil && !inline.isInCell:
+            case .image
+            where imageRenderer != nil && !inline.isInCell && !inline.isAlternativeText:
                 appendImage(at: child, inline: inline, style: text)
             case .image, .inlineHTML:
                 appendInlines(of: child, inline: nested, style: text)
@@ -1661,6 +1665,8 @@ package struct BlockText {
             dynamicTypeSize: style.dynamicTypeSize
         )
         guard let size = imageRenderer.size(of: image, in: context) else {
+            var inline = inline
+            inline.isAlternativeText = true
             appendInlines(of: index, inline: inline, style: text)
             return
         }
@@ -1724,7 +1730,7 @@ package struct BlockText {
     private mutating func append(_ text: String, attributes: [NSAttributedString.Key: Any]) {
         var text = text
         if text.unicodeScalars.contains(where: Self.breaksLine) {
-            text = text.replacingOccurrences(of: "\r\n", with: "\u{2028}")
+            text = text.replacingOccurrences(of: "\r\n", with: "\u{2028}", options: .literal)
             text = String(
                 String.UnicodeScalarView(
                     text.unicodeScalars.map { Self.breaksLine($0) ? "\u{2028}" : $0 }
@@ -1760,6 +1766,10 @@ package struct BlockText {
             lines.append(String(line))
         }
         return lines
+    }
+
+    private static func isBlank(_ line: String) -> Bool {
+        line.unicodeScalars.allSatisfy(\.properties.isWhitespace)
     }
 
     static func breaksLine(_ scalar: Unicode.Scalar) -> Bool {

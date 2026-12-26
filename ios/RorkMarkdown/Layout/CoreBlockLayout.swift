@@ -4,9 +4,8 @@ package import UIKit
 
 /// One block laid out by the core at a fixed width, ready to draw, to select in and to hit-test.
 ///
-/// The core builds the text of a code block, of raw HTML and of a thematic break. For any other
-/// block, the layout builds the text with ``BlockText`` and hands it to the core with the styles of
-/// its paragraphs in one call. The core lays out the paragraphs and stacks them as TextKit 2
+/// The core builds the text of the block. For a list or a quote, the layout builds the text with
+/// ``BlockText`` and hands it to the core with the styles of its paragraphs in one call. The core lays out the paragraphs and stacks them as TextKit 2
 /// does. A line keeps the space that its paragraph's line spacing adds below it, and a paragraph's
 /// spacing before it lies above its first line. The core picks the fonts of characters that the
 /// style's fonts cannot show.
@@ -271,35 +270,38 @@ package final class CoreBlockLayout: UnitLayout {
             case .math: style.style.mathBlockPadding.right
             default: 0
             }
-        let coreText =
-            records.isCell
-            ? nil
-            : try fonts.unitText(
-                of: records.unit,
-                style: style,
-                width: width,
-                wrappingWidth: wrappingWidth,
-                inset: inset,
-                codeColors: codeColors,
-                firstCodeLine: firstCodeLine,
-                isPlainText: simplification == .plainText
-            )
+        let scrollsFormulas = self.wrapsLines && kind != .math && kind != .row
+        let coreText = try fonts.unitText(
+            of: records,
+            style: style,
+            width: width,
+            wrappingWidth: wrappingWidth,
+            inset: inset,
+            codeColors: codeColors,
+            firstCodeLine: firstCodeLine,
+            sourceFormulas: sourceFormulas,
+            imageRenderer: imageRenderer,
+            simplification: simplification
+        )
         if let coreText {
             text = coreText.string
             textLength = coreText.contents.unit.text_length
             thematicBreakParagraphs = Set(coreText.thematicBreaks.map { Int($0.offset) })
             tasks = []
-            headings = []
+            headings = coreText.headings
             listItemStarts = []
             quotedText = []
             leadingSpacing = coreText.styledParagraphs.first?.style.line_spacing ?? 0
-            let unit = try fonts.unitLayout(of: coreText, scrollsFormulas: false)
+            let unit = try fonts.unitLayout(of: coreText, scrollsFormulas: scrollsFormulas)
             blockDrawing.unit = unit
             blockDrawing.paragraphs = try unit.paragraphs()
+            placeFormulas(coreText.formulas)
             prepareDrawing(
                 runs: coreText.runs,
                 colors: coreText.colors,
                 shapes: coreShapes(of: coreText, font: style.thematicBreakFont),
+                links: coreText.links(in: records.unit),
+                attachments: coreText.attachments,
                 style: style.style,
                 fonts: fonts
             )
@@ -335,17 +337,18 @@ package final class CoreBlockLayout: UnitLayout {
         let unit = try fonts.unitLayout(
             of: unitText,
             width: wrappingWidth,
-            scrollsFormulas: self.wrapsLines && kind != .math && kind != .row
+            scrollsFormulas: scrollsFormulas
         )
         blockDrawing.unit = unit
         blockDrawing.paragraphs = try unit.paragraphs()
-        placeFormulas(blockText.formulas)
+        placeFormulas(blockText.formulas.map { ($0.identity, LaidOutFormula($0)) })
         prepareDrawing(
             runs: unitText.runs,
             colors: unitText.colors,
             shapes: shapes,
-            blockText: blockText,
             links: unitText.links,
+            attachments: blockText.attachments,
+            quotes: blockText.quotes,
             style: style.style,
             fonts: fonts
         )
@@ -406,21 +409,21 @@ package final class CoreBlockLayout: UnitLayout {
         }
     }
 
-    /// Keeps the formulas of the text, and which of them show their source.
-    private func placeFormulas(_ spans: [FormulaSpan]) {
-        let shownAsSource = Set(unit.sourceFormulas)
-        formulas = spans.map { span in
-            LaidOutFormula(
-                range: span.range.lowerBound..<span.range.upperBound,
-                opening: span.delimiters.opening,
-                closing: span.delimiters.closing,
-                isDisplay: span.isDisplay,
-                isIsolated: span.isIsolated,
-                isClosed: span.isClosed,
-                showsSource: shownAsSource.contains(span.identity)
-            )
+    /// Keeps the formulas of the text with whether they show their source.
+    ///
+    /// - Parameter formulas: The formulas in the order of the text, each with the offset of its
+    ///   opening delimiter in the reply's source.
+    private func placeFormulas(_ formulas: [(identity: UInt32, formula: LaidOutFormula)]) {
+        guard !formulas.isEmpty else {
+            return
         }
-        openFormulasShownAsSource = spans.lazy.filter { !$0.isClosed }.map(\.identity)
+        let shownAsSource = Set(unit.sourceFormulas)
+        self.formulas = formulas.map { identity, formula in
+            var formula = formula
+            formula.showsSource = shownAsSource.contains(identity)
+            return formula
+        }
+        openFormulasShownAsSource = formulas.lazy.filter { !$0.formula.isClosed }.map(\.identity)
             .filter(shownAsSource.contains)
     }
 
@@ -564,17 +567,18 @@ package final class CoreBlockLayout: UnitLayout {
     ///     `colors`.
     ///   - colors: The colors of the text and behind it.
     ///   - shapes: The shapes that the core kept room for.
-    ///   - blockText: The text of a block that can hold images, quotes, links and formulas, or
-    ///     `nil` for a text that the core built.
     ///   - links: The links in the order of the text.
+    ///   - attachments: The images that have boxes, in the order of the text.
+    ///   - quotes: The quotes whose rules the layout draws.
     ///   - style: The style of the block.
     ///   - fonts: The font state that laid out the paragraphs.
     private func prepareDrawing(
         runs: some Sequence<RmdTextRun>,
         colors: [UIColor],
         shapes: [CoreShape],
-        blockText: BlockText? = nil,
-        links: [UnitText.Link] = [],
+        links: [UnitText.Link],
+        attachments: [AttachmentSpan],
+        quotes: [QuoteSpan] = [],
         style: LayoutStyle,
         fonts: CoreFontState
     ) {
@@ -598,10 +602,10 @@ package final class CoreBlockLayout: UnitLayout {
         }
         height = unit.contents.height
         advance = unit.contents.advance
-        if let blockText, !blockText.attachments.isEmpty {
-            images = placeImages(blockText.attachments)
+        if !attachments.isEmpty {
+            images = placeImages(attachments)
         }
-        placeQuoteRules(beside: blockText?.quotes ?? [], style: style)
+        placeQuoteRules(beside: quotes, style: style)
         placeShapes(shapes, style: style)
         blockDrawing.colors = colors
         if !self.shapes.colors.isEmpty {

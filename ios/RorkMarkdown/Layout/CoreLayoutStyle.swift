@@ -1,5 +1,5 @@
 import CRorkMarkdown
-package import UIKit
+import UIKit
 
 /// A style with the core's copy of it, which every layout in the style shares.
 ///
@@ -11,14 +11,14 @@ package final class CoreLayoutStyle: Sendable {
     /// The style.
     package let style: LayoutStyle
 
-    /// The fonts by the numbers that the core has for them.
+    /// The fonts by the numbers that the core has for them, where equal fonts are one.
     let fonts: [UIFont]
 
     /// The colors by the numbers that the core has for them, where equal colors are one.
     let colors: [UIColor]
 
     /// The font of the line that holds a thematic break of its own.
-    var thematicBreakFont: UIFont { fonts[2] }
+    let thematicBreakFont: UIFont
 
     /// The core's copy.
     nonisolated(unsafe) let pointer: OpaquePointer
@@ -26,25 +26,50 @@ package final class CoreLayoutStyle: Sendable {
     /// Gives a style to the core.
     package init(_ style: LayoutStyle) {
         self.style = style
-        let texts = [style.body, style.code, style.thematicBreakLine]
-        fonts = texts.map(\.font)
-        var colors = TextColors()
-        let core = texts.enumerated().map { number, text in
-            RmdTextStyle(text, font: UInt32(number), color: colors.number(of: text.color))
+        let thematicBreakLine = style.thematicBreakLine
+        thematicBreakFont = thematicBreakLine.font
+        var fonts = NumberedValues<UIFont>()
+        var colors = NumberedValues<UIColor>()
+        func core(_ text: TextStyle) -> RmdTextStyle {
+            RmdTextStyle(
+                text,
+                font: fonts.number(of: text.font),
+                color: colors.number(of: text.color)
+            )
         }
+        let headings = (1...6).map { core(style.heading(level: $0)) }
+        let headingPadding = (1...6).map { level in
+            RmdPadding(style.blockPadding.value(kind: .heading, headingLevel: level))
+        }
+        var tableHeader = style.tableText
+        tableHeader.color = style.table.headerColor ?? tableHeader.color
+        tableHeader.font = style.table.headerFont ?? tableHeader.font
         var values = RmdLayoutStyleValues(
-            body: core[0],
-            code: core[1],
-            thematic_break: core[2],
+            body: core(style.body),
+            code: core(style.code),
+            thematic_break: core(thematicBreakLine),
+            headings: Self.six(headings),
+            table: core(style.tableText),
+            table_header: core(tableHeader),
+            heading_padding: Self.six(headingPadding),
             code_padding: RmdPadding(style.codeBlockPadding),
             formula_padding: RmdPadding(style.mathBlockPadding),
             thematic_break_padding: RmdPadding(style.thematicBreakPadding),
             code_tab_interval: BlockText.codeTabInterval(of: style.code.font),
             tab_interval: style.tabInterval,
             thematic_break_height: style.thematicBreakHeight,
-            formula_color: style.mathBlock.color.map { colors.number(of: $0) } ?? RMD_NO_INDEX
+            code_span_font: fonts.number(of: style.codeSpan.font),
+            code_span_color: colors.number(of: style.codeSpan.color),
+            code_span_background: colors.number(of: style.codeSpan.background),
+            link_color: colors.number(of: style.link.color),
+            inline_formula_color: colors.number(of: style.inlineMath.color),
+            formula_font: fonts.number(of: style.mathBlock.font),
+            formula_color: colors.number(of: style.mathBlock.color),
+            is_link_underlined: style.link.isUnderlined,
+            is_table_header_bold: style.table.headerFont == nil
         )
-        self.colors = colors.colors
+        self.fonts = fonts.values
+        self.colors = colors.values
         var pointer: OpaquePointer?
         guard rmd_layout_style_create(&values, &pointer) == RMD_OK, let pointer else {
             preconditionFailure("The core refused the values of a style.")
@@ -56,30 +81,45 @@ package final class CoreLayoutStyle: Sendable {
         var pointer: OpaquePointer? = pointer
         _ = rmd_layout_style_free(&pointer)
     }
+
+    /// Returns the values of the six levels of headings as a C array.
+    private static func six<Value>(
+        _ values: [Value]
+    ) -> (Value, Value, Value, Value, Value, Value) {
+        (values[0], values[1], values[2], values[3], values[4], values[5])
+    }
 }
 
-/// Colors by the numbers that the core names them by, where equal colors have one number.
-struct TextColors {
-    private(set) var colors: [UIColor] = []
-    private var numbers: [UIColor: UInt32] = [:]
+/// Fonts or colors by the numbers that the core names them by, where equal ones have one number.
+struct NumberedValues<Value: Hashable> {
+    private(set) var values: [Value] = []
+    private var numbers: [Value: UInt32] = [:]
 
-    /// Starts with colors that differ from each other, whose numbers are their indices.
-    init(_ colors: [UIColor] = []) {
-        self.colors = colors
-        for (number, color) in colors.enumerated() {
-            numbers[color] = UInt32(number)
+    /// Starts with values that differ from each other, whose numbers are their indices.
+    init(_ values: [Value] = []) {
+        self.values = values
+        for (number, value) in values.enumerated() {
+            numbers[value] = UInt32(number)
         }
     }
 
-    /// Returns the number of a color, which is a new one unless an equal color has one.
-    mutating func number(of color: UIColor) -> UInt32 {
-        let next = UInt32(colors.count)
-        let number = numbers[color, default: next]
+    /// Returns the number of a value, which is a new one unless an equal value has one.
+    mutating func number(of value: Value) -> UInt32 {
+        let next = UInt32(values.count)
+        let number = numbers[value, default: next]
         if number == next {
-            colors.append(color)
-            numbers[color] = number
+            values.append(value)
+            numbers[value] = number
         }
         return number
+    }
+
+    /// Returns the number of a value that a style can leave out, or `RMD_NO_INDEX` without one.
+    mutating func number(of value: Value?) -> UInt32 {
+        guard let value else {
+            return RMD_NO_INDEX
+        }
+        return number(of: value)
     }
 }
 
