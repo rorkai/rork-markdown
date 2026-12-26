@@ -313,6 +313,7 @@ pub unsafe extern "C" fn rmd_unit_layout_create(
                     return Err(RMD_UNSUPPORTED);
                 }
                 panic_if_selected(Function::UnitLayoutCreate);
+                state.check(unit)?;
                 Ok(RmdUnitLayout::new(state.lay_out_text(unit)?))
             })
         };
@@ -520,7 +521,7 @@ pub(super) fn paragraphs<'a>(
 }
 
 impl RmdFontState {
-    /// Lays out the text of a unit or of a table cell.
+    /// Lays out the text of a unit or of a table cell that [`Self::check`] accepts.
     ///
     /// The layout takes the bounds of the glyphs that the state keeps and gives them back, so two
     /// layouts at a time do not wait for each other, and the state keeps the larger set.

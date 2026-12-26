@@ -681,18 +681,29 @@ impl From<&CellText> for RmdCellText {
 }
 
 impl RmdFontState {
-    /// Returns the text of each cell of a row as a unit of its own whose lines do not wrap.
-    pub(super) fn cell_texts<'a>(
-        &self,
-        unit: &UnitText<'a>,
-    ) -> Result<Vec<UnitText<'a>>, RmdStatus> {
+    /// Returns an error when a unit names an offset or a font that does not exist.
+    pub(super) fn check(&self, unit: &UnitText<'_>) -> Result<(), RmdStatus> {
         let font_count = self
             .fonts
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .len();
-        let cells = unit.is_valid(font_count).then(|| unit.cells()).flatten();
-        cells.ok_or(RMD_INVALID_ARGUMENT)
+        if unit.is_valid(font_count) {
+            Ok(())
+        } else {
+            Err(RMD_INVALID_ARGUMENT)
+        }
+    }
+
+    /// Returns the text of each cell of a row as a unit of its own whose lines do not wrap.
+    ///
+    /// The row passes [`Self::check`] here, so its cells need no check of their own.
+    pub(super) fn cell_texts<'a>(
+        &self,
+        unit: &UnitText<'a>,
+    ) -> Result<Vec<UnitText<'a>>, RmdStatus> {
+        self.check(unit)?;
+        unit.cells().ok_or(RMD_INVALID_ARGUMENT)
     }
 
     /// Lays out the paragraphs of a unit one by one. `formulas` hold the offsets of its formulas.
@@ -703,9 +714,6 @@ impl RmdFontState {
     ) -> Result<TypesetParagraphs, RmdStatus> {
         let provider = self.provider();
         let mut fonts = self.layout_fonts(provider.as_deref());
-        if !unit.is_valid(fonts.fonts().len()) {
-            return Err(RMD_INVALID_ARGUMENT);
-        }
         let paragraphs =
             unit_text::paragraphs(unit.text, &unit.styles, formulas).ok_or(RMD_INVALID_ARGUMENT)?;
         let changes = unit_text::look_changes(&unit.runs);

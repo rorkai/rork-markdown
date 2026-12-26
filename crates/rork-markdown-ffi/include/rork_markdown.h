@@ -4650,7 +4650,8 @@ RmdStatus rmd_table_row_free(RmdTableRow **row);
  *
  * With a `least_wrapping_width` above 0, the columns can be too narrow for the row. When text
  * would wrap in a column narrower than that, or a part of a formula that no line can break is
- * wider than its column, the call returns `RMD_OK` and leaves `*out_layout` null.
+ * wider than its column, the call returns `RMD_OK` and leaves `*out_layout` null. It stops at the
+ * first such cell and reports no error of the cells after it.
  *
  * The caller owns the layout and releases it with `rmd_unit_layout_free`. The call fails as
  * `rmd_table_row_create` does. It also returns `RMD_INVALID_ARGUMENT` when `placement` is null,

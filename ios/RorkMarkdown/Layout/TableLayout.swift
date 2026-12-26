@@ -387,7 +387,7 @@ package struct TableLayout {
             return true
         }
         var row = row(at: index)
-        let hasRoom = row.fits(measured.columns)
+        let hasRoom = row.fits(measured.columns, measures: measures(ofRow: index))
         measuredRows[index] = row
         return hasRoom
     }
@@ -402,6 +402,11 @@ package struct TableLayout {
             )
     }
 
+    /// Returns the widths of the cells of a row, or `nil` when they are not known.
+    private func measures(ofRow index: Int) -> TableRowMeasures? {
+        index < measured.currentRowCount ? measured.rows[index] : nil
+    }
+
     /// Lays out one row.
     ///
     /// - Parameters:
@@ -411,7 +416,7 @@ package struct TableLayout {
     package func row(_ index: Int, minimumHeight: CGFloat = 0) -> TableRowLayout {
         row(at: index).layout(
             in: measured.columns,
-            measures: index < measured.currentRowCount ? measured.rows[index] : nil,
+            measures: measures(ofRow: index),
             minimumHeight: minimumHeight
         )
     }

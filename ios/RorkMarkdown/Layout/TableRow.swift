@@ -19,7 +19,7 @@ package struct TableRow {
     private enum Placement {
         case placed(CoreBlockLayout)
 
-        /// A column is too narrow for its cell, as ``fits(_:)`` describes.
+        /// A column is too narrow for its cell, as ``fits(_:measures:)`` describes.
         case tooNarrow
     }
 
@@ -30,7 +30,7 @@ package struct TableRow {
     /// The row on lines that do not wrap, once it is measured.
     private var unwrapped: Unwrapped?
 
-    /// The row in the columns that ``fits(_:)`` last found wide enough.
+    /// The row in the columns that ``fits(_:measures:)`` last found wide enough.
     private var placed: CoreBlockLayout?
 
     /// Creates a row.
@@ -212,14 +212,17 @@ package struct TableRow {
     /// The row keeps its lines in these columns for ``layout(in:measures:minimumHeight:)``, which
     /// then takes the same columns.
     ///
+    /// - Parameters:
+    ///   - columns: The table's columns, at least one for each cell.
+    ///   - measures: The same as in ``layout(in:measures:minimumHeight:)``.
     /// - Returns: `false` if text wraps in a column narrower than 2 em, or if a part of a formula
     ///   that no line can break is wider than its column.
-    mutating func fits(_ columns: TableColumns) -> Bool {
+    mutating func fits(_ columns: TableColumns, measures: TableRowMeasures?) -> Bool {
         guard placed == nil else {
             return true
         }
         let leastWidth = 2 * style.style.tableText.font.pointSize
-        switch place(in: columns, measures: nil, leastWrappingWidth: leastWidth) {
+        switch place(in: columns, measures: measures, leastWrappingWidth: leastWidth) {
         case let .placed(layout):
             placed = layout
             return true
