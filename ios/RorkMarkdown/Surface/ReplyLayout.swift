@@ -347,7 +347,10 @@ package final class ReplyLayout {
     /// Placement and estimates read the spacing, paddings and line heights that it keeps apart from
     /// ``style``, because a call to a method of the style copies the whole style.
     private final class StyleReference {
-        let style: LayoutStyle
+        /// The style with the core's copy of it.
+        let core: CoreLayoutStyle
+
+        var style: LayoutStyle { core.style }
 
         /// The space in points below each kind of block.
         let spacingBelow: BlockValues<CGFloat>
@@ -358,7 +361,7 @@ package final class ReplyLayout {
         private let quotedTableEstimator: HeightEstimator
 
         init(_ style: LayoutStyle) {
-            self.style = style
+            core = CoreLayoutStyle(style)
             spacingBelow = style.spacingBelow
             blockPadding = style.blockPadding
             estimator = HeightEstimator(style)
@@ -3522,7 +3525,7 @@ package final class ReplyLayout {
         let result = Self.layout(
             work,
             width: width,
-            style: style,
+            style: styleReference.core,
             maximumUnitLength: Self.largestSynchronousUnit
         ) { _ in hasTime() }
         guard result.isComplete else {
@@ -3724,7 +3727,7 @@ package final class ReplyLayout {
         let generation = layoutGeneration
         firstScreenGeneration = generation
         let width = width
-        let style = style
+        let style = styleReference.core
         schedule { [weak self] in
             Task {
                 let results = await BackgroundRelease.shared.pausing {
@@ -3886,7 +3889,7 @@ package final class ReplyLayout {
                 measuring: tableMeasuring(at: index, filling: visible.upperBound - top)
             ),
             width: width,
-            style: unitsStyle.style,
+            style: unitsStyle.core,
             maximumUnitLength: Self.largestSynchronousUnit,
             frameRowCount: frameRowCounts[key] ?? 0,
             after: previous?.layout
@@ -4085,7 +4088,7 @@ package final class ReplyLayout {
                 measuring: tableMeasuring(at: index, filling: space)
             ),
             width: width,
-            style: unitsStyle.style,
+            style: unitsStyle.core,
             maximumUnitLength: Self.largestSynchronousUnit,
             frameRowCount: frameRowCounts[key] ?? 0,
             unitBelow: keepsUnits ? entries[index].units[0].layout : nil
@@ -4191,7 +4194,7 @@ package final class ReplyLayout {
         let result = Self.layout(
             work(at: index, fromUnit: 0, sharesUnits: true, measuring: .none),
             width: width,
-            style: style,
+            style: styleReference.core,
             maximumUnitLength: Self.largestSynchronousUnit,
             while: shouldContinue
         )
@@ -4332,7 +4335,7 @@ package final class ReplyLayout {
         isRunningJobWithWork = !work.isEmpty
         let generation = layoutGeneration
         let width = width
-        let style = style
+        let style = styleReference.core
         job = Task { [weak self] in
             let results = await BackgroundRelease.shared.pausing {
                 await Self.layout(work, width: width, style: style)
@@ -4684,7 +4687,7 @@ package final class ReplyLayout {
     private nonisolated static func layout(
         _ work: [Work],
         width: CGFloat,
-        style: LayoutStyle
+        style: CoreLayoutStyle
     ) async -> sending [LaidOutBlock] {
         var results: [LaidOutBlock] = []
         for block in work {
@@ -4701,7 +4704,7 @@ package final class ReplyLayout {
     private nonisolated static func layout(
         _ work: [(work: Work, height: CGFloat)],
         width: CGFloat,
-        style: LayoutStyle
+        style: CoreLayoutStyle
     ) async -> sending [LaidOutBlock] {
         work.map { item in
             layout(item.work, width: width, style: style) { $0 < item.height }
@@ -4727,7 +4730,7 @@ package final class ReplyLayout {
     private nonisolated static func layout(
         _ work: Work,
         width: CGFloat,
-        style: LayoutStyle,
+        style: CoreLayoutStyle,
         maximumUnitLength: Int = .max,
         frameRowCount: Int = 0,
         after unitAbove: (any UnitLayout)? = nil,
@@ -4788,7 +4791,7 @@ package final class ReplyLayout {
     private nonisolated static func layoutBackward(
         _ work: Work,
         width: CGFloat,
-        style: LayoutStyle,
+        style: CoreLayoutStyle,
         maximumUnitLength: Int,
         frameRowCount: Int,
         unitBelow: (any UnitLayout)?,
@@ -4838,14 +4841,17 @@ package final class ReplyLayout {
     private nonisolated static func tableLayout(
         of work: Work,
         width: CGFloat,
-        style: LayoutStyle,
+        style: CoreLayoutStyle,
         showingEnd: Bool,
         while shouldContinue: () -> Bool = { true }
     ) -> TableLayout? {
         guard let table = work.table else {
             return nil
         }
-        let style = work.cardInsets.quoteRules.isEmpty ? style : style.quotingTables()
+        let coreStyle =
+            work.cardInsets.quoteRules.isEmpty
+            ? style : CoreLayoutStyle(style.style.quotingTables())
+        let style = coreStyle.style
         var shown: [Int]?
         if case .rows(let height) = work.tableMeasuring {
             let padding = style.table.cellPadding
@@ -4868,7 +4874,7 @@ package final class ReplyLayout {
             coreLayout(
                 of: cell,
                 width: width ?? 0,
-                style: style,
+                style: coreStyle,
                 sourceFormulas: formulas,
                 wrapsLines: width != nil
             )
@@ -4941,7 +4947,7 @@ package final class ReplyLayout {
     private nonisolated static func coreLayout(
         of records: UnitRecords,
         width: CGFloat,
-        style: LayoutStyle,
+        style: CoreLayoutStyle,
         inset: CGFloat = 0,
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0,
@@ -4982,7 +4988,7 @@ package final class ReplyLayout {
         of work: Work,
         table: TableLayout?,
         width: CGFloat,
-        style: LayoutStyle
+        style: CoreLayoutStyle
     ) -> LaidOutUnit {
         let unit = work.unit(index)
         if let table {

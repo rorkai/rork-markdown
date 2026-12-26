@@ -368,7 +368,7 @@ package final class CoreFontState: Sendable {
         let language: String?
     }
 
-    private nonisolated(unsafe) let state: OpaquePointer
+    nonisolated(unsafe) let state: OpaquePointer
 
     /// The fonts that the core holds.
     ///
@@ -1166,6 +1166,48 @@ package final class CoreFontState: Sendable {
         return try CoreUnitLayout(taking: layout)
     }
 
+    /// Lays out the text of a unit that the core built with this state.
+    ///
+    /// - Parameters:
+    ///   - text: The text.
+    ///   - scrollsFormulas: Whether a part of a formula that is wider than its line scrolls on a
+    ///     card of its own.
+    /// - Returns: The lines and what lies on them.
+    /// - Throws: ``Failure/status(_:)`` if the core refuses the text.
+    func unitLayout(
+        of text: CoreUnitText,
+        scrollsFormulas: Bool
+    ) throws(Failure) -> CoreUnitLayout {
+        var layout: OpaquePointer?
+        let status = withExtendedLifetime(text) {
+            var unit = text.contents.unit
+            unit.context = Unmanaged.passUnretained(self).toOpaque()
+            unit.sized_font = Self.sizedFont
+            unit.splits_ligature = Self.splitsLigature
+            unit.scrolls_formulas = scrollsFormulas
+            return rmd_unit_layout_create(state, &unit, &layout)
+        }
+        guard status == RMD_OK, let layout else {
+            throw .status(status)
+        }
+        return try CoreUnitLayout(taking: layout)
+    }
+
+    /// Calls ``splitsLigature(in:at:font:)`` of the state that the context is.
+    private static let splitsLigature: RmdSplitsLigatureCallback = {
+        context,
+        font,
+        text,
+        length,
+        change in
+        guard let context, let text else {
+            return false
+        }
+        let state = Unmanaged<CoreFontState>.fromOpaque(context).takeUnretainedValue()
+        let characters = UnsafeBufferPointer(start: text, count: length)
+        return state.splitsLigature(in: characters, at: change, font: font)
+    }
+
     /// Calls the core with the arrays of a unit's text, whose pointers stay valid until it returns.
     private func layOut(
         _ text: UnitText,
@@ -1199,14 +1241,7 @@ package final class CoreFontState: Sendable {
                 right_padding: text.padding.right,
                 context: Unmanaged.passUnretained(self).toOpaque(),
                 sized_font: Self.sizedFont,
-                splits_ligature: { context, font, text, length, change in
-                    guard let context, let text else {
-                        return false
-                    }
-                    let state = Unmanaged<CoreFontState>.fromOpaque(context).takeUnretainedValue()
-                    let characters = UnsafeBufferPointer(start: text, count: length)
-                    return state.splitsLigature(in: characters, at: change, font: font)
-                },
+                splits_ligature: Self.splitsLigature,
                 scrolls_formulas: scrollsFormulas,
                 is_plain_text: text.isPlainText
             )
