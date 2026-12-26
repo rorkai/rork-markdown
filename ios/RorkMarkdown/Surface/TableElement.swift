@@ -311,6 +311,18 @@ package class TablePartElement: CardContentElement {
         return range.map { (SpokenText(row.layout), $0) }
     }
 
+    /// The text of the cell, or `nil` for a link beside other text, which the cell holds too.
+    override var textRange: ReplyTextRange? {
+        guard part.link == nil, let row else {
+            return nil
+        }
+        let range = row.layout.textRange(ofColumn: part.column)
+        return (
+            ReplyTextPosition(unit: row.unit.id, offset: range.lowerBound),
+            ReplyTextPosition(unit: row.unit.id, offset: range.upperBound)
+        )
+    }
+
     override var cards: [CardID] { areas.compactMap(\.card?.id) }
 
     override var areas: [Area] {

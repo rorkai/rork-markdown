@@ -9,12 +9,16 @@ extension View {
     ///
     /// Selection is on by default. A long press or a double tap selects a word and shows the edit
     /// menu, and the reader drags the handles to select more of the same view's text. Entries of
-    /// your app join that menu with ``SwiftUICore/View/markdownEditMenu(_:)``. The copied
-    /// text joins the blocks with empty lines, and list markers and numbers stay in it. The
-    /// pasteboard holds it as HTML too, so an app that pastes formatted text keeps headings, lists,
-    /// tables and bold text. A link keeps its address when it opens a web page, a mail or a phone
-    /// call. In both forms an image is its alternative text, and the box of a task is the character
-    /// ☑ or ☐.
+    /// your app join that menu with ``SwiftUICore/View/markdownEditMenu(_:)``.
+    ///
+    /// VoiceOver cannot select text in the view. It offers Copy, or the entries of your app's menu,
+    /// as actions of the text that it reads, and it has none of them where selection is off.
+    ///
+    /// The copied text joins the blocks with empty lines, and list markers and numbers stay in it.
+    /// The pasteboard holds it as HTML too, so an app that pastes formatted text keeps headings,
+    /// lists, tables and bold text. A link keeps its address when it opens a web page, a mail or a
+    /// phone call. In both forms an image is its alternative text, and the box of a task is the
+    /// character ☑ or ☐.
     ///
     /// Words from inside one paragraph, heading or table cell keep only their own formatting, so
     /// that they paste into a line. Text without any formatting is copied as plain text only.

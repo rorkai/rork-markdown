@@ -1,9 +1,10 @@
 public import SwiftUI
 public import UIKit
 
-/// The part of a Markdown view's text that the reader selected.
+/// The part of a Markdown view's text that an entry of the edit menu works on.
 ///
-/// The value keeps the text that was on the screen when the menu opened, also while a reply goes on
+/// It is the text that the reader selected, or the paragraph that VoiceOver reads. The value keeps
+/// the text that was on the screen when the view asked for the menu, also while a reply goes on
 /// growing.
 public struct MarkdownSelection: Equatable, Sendable {
     /// Where the Markdown comes from.
@@ -87,6 +88,13 @@ extension View {
     ///
     /// The suggested actions hold the entries of the system, such as Copy, Look Up and Translate. They
     /// also hold commands that the view cannot carry out, such as Cut, which the system hides.
+    ///
+    /// VoiceOver cannot select text in the view, so it offers the entries as actions of the text that
+    /// it reads. The view also calls the closure for them, although no menu opens. The selection is
+    /// then the whole paragraph, heading or table cell, or the whole block of code or HTML.
+    /// Paragraphs that follow each other in a list item or a quote come together. Copy is the only
+    /// suggested action. VoiceOver gets the entries of the type `UIAction` that have a title and are
+    /// neither hidden nor disabled, also those in a submenu.
     ///
     /// The system shows its own menu when the selection holds no text, such as a thematic break
     /// alone. If several of these modifiers apply to a Markdown view, the closest one sets the menu.

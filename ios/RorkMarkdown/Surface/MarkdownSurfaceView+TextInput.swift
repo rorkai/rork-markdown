@@ -314,7 +314,16 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     /// it copies the text that the reader then sees.
     package override func copy(_ sender: Any?) {
         showLatestLayoutNow()
-        if let provider = copiedSelection() {
+        if let selection {
+            copyText(from: selection.start, to: selection.end)
+        }
+    }
+
+    /// Copies the text between two positions to the general pasteboard, as HTML and as plain text.
+    ///
+    /// The pasteboard stays as it is when there is no text between them.
+    func copyText(from start: ReplyTextPosition, to end: ReplyTextPosition) {
+        if let provider = copiedText(from: start, to: end) {
             UIPasteboard.general.setItemProviders(
                 [provider],
                 localOnly: false,
@@ -324,19 +333,28 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     }
 
     /// Returns the selected text as HTML and as plain text, or `nil` when there is none.
+    package func copiedSelection() -> NSItemProvider? {
+        selection.flatMap { copiedText(from: $0.start, to: $0.end) }
+    }
+
+    /// Returns the text between two positions as HTML and as plain text, or `nil` when there is
+    /// none.
     ///
     /// The HTML comes first, so that an app that pastes formatted text finds it before the plain
     /// text. Text without any formatting has no HTML and takes on the look of the text around it.
-    package func copiedSelection() -> NSItemProvider? {
-        guard let reply, let selection else {
+    private func copiedText(
+        from start: ReplyTextPosition,
+        to end: ReplyTextPosition
+    ) -> NSItemProvider? {
+        guard let reply else {
             return nil
         }
-        let text = reply.copiedText(from: selection.start, to: selection.end)
+        let text = reply.copiedText(from: start, to: end)
         guard !text.isEmpty else {
             return nil
         }
         let provider = NSItemProvider()
-        if let html = reply.copiedHTML(from: selection.start, to: selection.end) {
+        if let html = reply.copiedHTML(from: start, to: end) {
             provider.registerDataRepresentation(for: .html) { completion in
                 completion(Data(html.utf8), nil)
                 return nil
@@ -358,19 +376,23 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
             return nil
         }
         showLatestLayoutNow()
-        return markdownSelection().flatMap { editMenu.provider($0, suggestedActions) }
+        return selection.flatMap { markdownSelection(from: $0.start, to: $0.end) }
+            .flatMap { editMenu.provider($0, suggestedActions) }
     }
 
-    /// Returns the selected text for the app's menu, or `nil` when there is none.
-    private func markdownSelection() -> MarkdownSelection? {
-        guard let reply, let selection else {
+    /// Returns the text between two positions for the app's menu, or `nil` when there is none.
+    func markdownSelection(
+        from start: ReplyTextPosition,
+        to end: ReplyTextPosition
+    ) -> MarkdownSelection? {
+        guard let reply else {
             return nil
         }
-        let text = reply.copiedText(from: selection.start, to: selection.end)
+        let text = reply.copiedText(from: start, to: end)
         guard !text.isEmpty else {
             return nil
         }
-        return reply.markdownExcerpt(from: selection.start, to: selection.end)
+        return reply.markdownExcerpt(from: start, to: end)
             .map { MarkdownSelection(text: text, excerpt: $0) }
             ?? MarkdownSelection(text: text, markdown: text)
     }
