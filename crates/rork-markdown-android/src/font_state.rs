@@ -12,7 +12,7 @@ use rork_markdown_layout::fallback::BaseCoverage;
 use rork_markdown_layout::font::Font;
 use rork_markdown_layout::font_state::{self, FontFallback, Host, ParagraphText};
 use rork_markdown_layout::language::Languages;
-use rork_markdown_layout::shape::FontInstance;
+use rork_markdown_layout::shape::{FeatureSetting, FontInstance};
 use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun};
 
 use crate::callbacks::{self, FontRequest};
@@ -47,9 +47,10 @@ pub fn functions() -> [NativeMethod; 5] {
 }
 
 /// The font state of a Kotlin `FontState`, with the fonts of the system that it holds.
-struct FontState {
-    state: Arc<font_state::FontState>,
-    fonts: Arc<SystemFonts>,
+#[derive(Clone)]
+pub struct FontState {
+    pub state: Arc<font_state::FontState>,
+    pub fonts: Arc<SystemFonts>,
 }
 
 impl FontState {
@@ -101,26 +102,28 @@ impl FontState {
 
 /// What a font was picked for.
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct Style {
+pub struct FontStyle {
     /// The name of the family, such as `sans-serif`.
-    family: Arc<str>,
+    pub family: Arc<str>,
     /// The weight from 1 to 1000, where 400 is regular and 700 is bold.
-    weight: u16,
-    italic: bool,
+    pub weight: u16,
+    pub italic: bool,
+    /// Whether all digits have one width.
+    pub has_monospaced_digits: bool,
     /// The size in pixels, as the bits of an `f32`.
-    size: u32,
+    pub size: u32,
 }
 
 /// A font of the system in one size.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct AddedFont {
-    style: Style,
+    style: FontStyle,
     /// The font as the Kotlin class `SystemFont` writes it.
     description: Arc<[u8]>,
 }
 
 /// The fonts of the system in a font state, which adds those that a text needs.
-struct SystemFonts {
+pub struct SystemFonts {
     /// The state, which holds this value as its fallback and would never be freed otherwise.
     state: Weak<font_state::FontState>,
     /// The languages of the device, as BCP 47 tags with commas between them.
@@ -146,12 +149,18 @@ struct FontFile {
 }
 
 impl SystemFonts {
+    /// Returns the index of the font that a style has for Latin letters, or `None` when the layout
+    /// cannot read it.
+    pub fn font(&self, style: FontStyle) -> Option<u16> {
+        self.pick(style, None, "a")
+    }
+
     /// Returns the index of the font that Android picks for the start of `text`, or `None` when the
     /// layout cannot read it.
     ///
     /// Such a text then shows the sign for a missing glyph for as long as the state lives. Every app
     /// may read the fonts of the system, and one glyph is no reason to end the whole layout.
-    fn pick(&self, style: Style, language: Option<&str>, text: &str) -> Option<u16> {
+    fn pick(&self, style: FontStyle, language: Option<&str>, text: &str) -> Option<u16> {
         let languages = language.map(|language| format!("{language},{}", self.languages));
         let request = FontRequest {
             family: &style.family,
@@ -172,8 +181,13 @@ impl SystemFonts {
         }
         let description = Description::read(&font.description)?;
         let size = f32::from_bits(font.style.size);
+        let digits = FeatureSetting {
+            tag: *b"tnum",
+            value: 1,
+        };
         let instance = FontInstance {
             languages: self.shaping_languages.clone(),
+            features: Vec::from_iter(font.style.has_monospaced_digits.then_some(digits)),
             ..FontInstance::with_point_size(added.open(&description)?, size)
         };
         let index = state.add_font(instance)?;
@@ -350,13 +364,14 @@ unsafe extern "system" fn add_font(
     // that nothing frees during the call.
     unsafe {
         call(environment, |environment| {
-            let style = Style {
+            let style = FontStyle {
                 family: string(environment, family)?.into(),
                 weight: u16::try_from(weight.clamp(1, 1000)).unwrap_or(400),
                 italic: italic != 0,
+                has_monospaced_digits: false,
                 size: size.to_bits(),
             };
-            let index = share::<FontState>(state).fonts.pick(style, None, "a");
+            let index = share::<FontState>(state).fonts.font(style);
             index.map(i32::from).ok_or_else(|| {
                 Failure::IllegalState("The core cannot read the font of the system.".to_owned())
             })

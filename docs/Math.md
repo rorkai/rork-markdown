@@ -24,7 +24,7 @@ It is written for a reader who knows TeX and how math fonts work but does not kn
 
 ## What readers see today
 
-On iOS, a document typesets its formulas by default, and they select, copy and read aloud as this design describes. A formula shows its source where the core cannot typeset it, such as a display formula with a `\tag` that starts a list item. The web and Android do not draw math yet. A caller of the parser turns it on through `Parser::with_math` in Rust or the flags of `rmd_parser_create` in C.
+On iOS, a document typesets its formulas by default, and they select, copy and read aloud as this design describes. A formula shows its source where the core cannot typeset it, such as a display formula with a `\tag` that starts a list item. The web and Android do not draw math yet, and the view on Android shows the source of a formula. A caller of the parser turns math on through `Parser::with_math` in Rust or the flags of `rmd_parser_create` in C.
 
 With math off, a formula reads as ordinary Markdown, so `\(x\)` shows as (x), and `$a*b*c$` shows b in emphasis.
 
@@ -514,7 +514,7 @@ Math needs a new kind of input to the engine and new items in the display list. 
 
 ## Drawing
 
-iOS draws a formula with no path of its own. Core Graphics draws its glyphs from the system's STIX Two Math and its rules like the rectangles of other text, as [TextEngine.md](TextEngine.md#drawing-on-ios) describes. Core Graphics moves each glyph down to a whole pixel and draws a rule at its exact place, so iOS moves the bar of a radical down as far as its sign. Android draws the same display list once its renderer exists, with the bundled font.
+iOS draws a formula with no path of its own. Core Graphics draws its glyphs from the system's STIX Two Math and its rules like the rectangles of other text, as [TextEngine.md](TextEngine.md#drawing-on-ios) describes. Core Graphics moves each glyph down to a whole pixel and draws a rule at its exact place, so iOS moves the bar of a radical down as far as its sign. Android draws the same display list once the library bundles the font.
 
 A display formula with a `\tag` that starts a list item shows its source on iOS, because a tag needs the edge of a line that the formula has to itself. A display formula starts a list item 9 times among 12,392, in 3 of the 31,482 replies (2026-12-22). A formula that passes a limit of the core shows its source too, in the font of code. Such a source wraps like the text around it, so none of it runs past the edge.
 
@@ -704,7 +704,7 @@ On iOS, formulas of the first tier typeset, select, copy and read aloud, and mat
 
 - The second tier of the commands.
 - The web, once the web build exists.
-- Android, once its renderer exists.
+- Android, whose renderer draws only text so far.
 
 ## Alternatives
 

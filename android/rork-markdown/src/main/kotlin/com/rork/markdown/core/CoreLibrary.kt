@@ -1,5 +1,9 @@
 package com.rork.markdown.core
 
+import com.rork.markdown.MarkdownDocument
+import com.rork.markdown.drawing.DocumentPlaces
+import com.rork.markdown.drawing.DrawingPlayer
+import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
 import com.rork.markdown.text.SystemFont
 
@@ -10,8 +14,9 @@ import com.rork.markdown.text.SystemFont
  * `UnsatisfiedLinkError` when there is none. The library registers its functions with this object
  * while it loads, so their names and types match those in `crates/rork-markdown-android`.
  *
- * A parser and a font state are addresses of Rust objects. Only [CoreParser] and [FontState] call
- * the functions that take them, because an address that was freed crashes the process.
+ * A parser, a font state and a document are addresses of Rust objects. Only [CoreParser],
+ * [FontState] and [MarkdownDocument] call the functions that take them, because an address that was
+ * freed crashes the process.
  */
 internal object CoreLibrary {
     init {
@@ -31,8 +36,8 @@ internal object CoreLibrary {
     /**
      * Asks the NDK for a font, as [SystemFont] does on Android 10 and 11.
      *
-     * Only the libraries for Android have this function and those of a font state. The one that the
-     * unit tests load has neither.
+     * Only the libraries for Android have this function and those of a font state and a document. The
+     * one that the unit tests load has none of them.
      */
     external fun systemFont(
         family: ByteArray,
@@ -63,4 +68,29 @@ internal object CoreLibrary {
     ): ByteArray
 
     external fun fontStateFree(state: Long)
+
+    external fun documentCreate(): Long
+
+    /**
+     * Reads more of a text as UTF-8.
+     *
+     * Returns where text starts that stays hidden, because it can still turn out to be a formula, in
+     * UTF-16 code units from the start of the whole text, or -1 when no text waits.
+     */
+    external fun documentAppend(document: Long, text: ByteArray): Int
+
+    external fun documentFinish(document: Long)
+
+    external fun documentShowWaitingText(document: Long)
+
+    /** Returns the height in pixels of a document in a [DocumentStyle] at a width in pixels. */
+    external fun documentLayout(document: Long, fonts: Long, style: FloatArray, width: Int): Int
+
+    /** Returns the places of the fragments and what lies behind them, as [DocumentPlaces] reads it. */
+    external fun documentPlaces(document: Long): ByteArray
+
+    /** Returns what a fragment draws, as [DrawingPlayer] reads it. */
+    external fun documentDrawing(document: Long, serial: Long, top: Int): ByteArray
+
+    external fun documentFree(document: Long)
 }

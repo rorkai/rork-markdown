@@ -13,4 +13,5 @@ kotlin-test-junit4 = { module = "org.jetbrains.kotlin:kotlin-test-junit" }
 kotlin-test-junit5 = { module = "org.jetbrains.kotlin:kotlin-test-junit5" }
 
 [plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }

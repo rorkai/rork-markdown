@@ -1,11 +1,13 @@
 package com.rork.markdown.text
 
+import android.graphics.fonts.Font
 import android.os.LocaleList
 import com.rork.markdown.core.CoreLibrary
 import com.rork.markdown.core.CoreObject
 import java.io.ByteArrayOutputStream
 import java.lang.ref.Reference
 import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The fonts of the system that the core lays out text in, and what the layouts share.
@@ -26,6 +28,7 @@ internal class FontState(languages: LocaleList) {
             CoreLibrary.fontStateCreate(languages.toLanguageTags().encodeToByteArray()),
             CoreLibrary::fontStateFree,
         )
+    private val fonts = ConcurrentHashMap<Int, SizedFont>()
 
     /**
      * Returns the index of a font, which stays the same for the same arguments.
@@ -43,10 +46,11 @@ internal class FontState(languages: LocaleList) {
      *
      * @throws IllegalArgumentException The state has no font at the index.
      */
-    fun font(index: Int): SizedFont {
-        val font = ByteBuffer.wrap(call { CoreLibrary.fontStateFont(it, index) })
-        return SizedFont(font.getFloat(), SystemFont.read(font))
-    }
+    fun font(index: Int): SizedFont =
+        fonts.getOrPut(index) {
+            val font = ByteBuffer.wrap(call { CoreLibrary.fontStateFont(it, index) })
+            SizedFont(font.getFloat(), SystemFont.read(font))
+        }
 
     /**
      * Lays out one paragraph.
@@ -83,16 +87,31 @@ internal class FontState(languages: LocaleList) {
         }
     }
 
-    private inline fun <T> call(work: (Long) -> T): T =
+    /** Calls the core with the address of the state, which it keeps until the call returns. */
+    inline fun <T> call(work: (Long) -> T): T =
         try {
             work(state.requireAddress())
         } finally {
             Reference.reachabilityFence(this)
         }
+
+    companion object {
+        private var latest: Pair<LocaleList, FontState>? = null
+
+        /** Returns the state that all views share, which a new list of languages replaces. */
+        @Synchronized
+        fun shared(languages: LocaleList): FontState {
+            latest?.let { (known, state) -> if (known == languages) return state }
+            return FontState(languages).also { latest = languages to it }
+        }
+    }
 }
 
 /** A font of the system in a size in pixels. */
-internal class SizedFont(val size: Float, val font: SystemFont)
+internal class SizedFont(val size: Float, val font: SystemFont) {
+    /** The font to draw glyphs with. */
+    val opened: Font by lazy(font::open)
+}
 
 /**
  * A part of a paragraph in one font and one style.
