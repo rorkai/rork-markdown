@@ -92,21 +92,21 @@ impl GlyphInkCache {
         ink
     }
 
-    /// Returns the outline of a glyph when its ink reaches below the baseline.
+    /// Returns the outline of a glyph whose origin lies some points below the baseline, or `None`
+    /// when its ink does not reach below the baseline.
     pub(super) fn outline_below_baseline(
         &mut self,
         index: u16,
         font: &FontInstance,
         glyph: u16,
+        down: f64,
     ) -> Option<Arc<Outline>> {
+        self.ink(index, font, glyph)
+            .filter(|ink| ink.bottom < down)?;
         if let Some(outline) = self.font(index).outlines.get(&glyph) {
             return outline.clone();
         }
-        let outline = self
-            .ink(index, font, glyph)
-            .filter(|ink| ink.bottom < 0.0)
-            .and_then(|_| Outline::of(font, glyph))
-            .map(Arc::new);
+        let outline = Outline::of(font, glyph).map(Arc::new);
         self.font(index).outlines.insert(glyph, outline.clone());
         outline
     }
