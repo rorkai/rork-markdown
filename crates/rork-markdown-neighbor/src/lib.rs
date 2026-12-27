@@ -1,4 +1,4 @@
-//! A second Rust library for the link check in `ios/LinkCheck`.
+//! A second Rust library for the link check in `ios/Checks/LinkCheck`.
 //!
 //! It stands in for any other Rust library an app links. It ships as a plain static library, so
 //! its copy of the Rust standard library and runtime keeps its global symbols. The core's

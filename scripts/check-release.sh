@@ -26,7 +26,7 @@ printf '{"object":[{"original":"https://github.com/rorkai/rork-markdown","mirror
   "$work/rork-markdown.git" > "$work/home/Library/org.swift.swiftpm/configuration/mirrors.json"
 url="https://github.com/rorkai/rork-markdown/releases/download/$version/CRorkMarkdown.xcframework.zip"
 cp "$archive" "$work/home/Library/Caches/org.swift.swiftpm/artifacts/${url//[^A-Za-z0-9]/_}"
-cp -R ios/ReleaseCheck "$work/app"
+cp -R ios/Checks/ReleaseCheck "$work/app"
 sed -i '' "s/version = 0\.0\.0;/version = $version;/" "$work/app/ReleaseCheck.xcodeproj/project.pbxproj"
 
 for platform in 'iOS' 'iOS Simulator'; do

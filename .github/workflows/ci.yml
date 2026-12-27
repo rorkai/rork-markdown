@@ -47,8 +47,8 @@ jobs:
       - name: Restore the Swift checks
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ios/CheckSwift/.build
-          key: check-swift-xcode-27.2-${{ hashFiles('ios/CheckSwift/Package.swift', 'ios/CheckSwift/Package.resolved', 'ios/CheckSwift/Sources/**', 'ios/CheckSwift/Tests/**') }}
+          path: ios/Tools/CheckSwift/.build
+          key: check-swift-xcode-27.2-${{ hashFiles('ios/Tools/CheckSwift/Package.swift', 'ios/Tools/CheckSwift/Package.resolved', 'ios/Tools/CheckSwift/Sources/**', 'ios/Tools/CheckSwift/Tests/**') }}
           restore-keys: check-swift-xcode-27.2-
       - name: Show the Xcode version
         run: xcodebuild -version

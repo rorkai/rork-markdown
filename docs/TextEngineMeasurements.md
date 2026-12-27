@@ -24,7 +24,7 @@ If a measurement misses a budget, the design changes.
 
 ## Comparison with TextKit 2
 
-The tests lay out the same samples with the core and with TextKit 2. The samples hold headings, paragraphs, lists, quotes and code, but no table, HTML or display formula. They add Chinese text with quotation marks, scripts without spaces between words and the 16 samples of the text-correctness corpus in `ios/RorkMarkdownTests/Fixtures/TextCorrectness.json`. The corpus includes mixed direction, stacked marks and every script that [Engineering.md](Engineering.md#text-correctness) names.
+The tests lay out the same samples with the core and with TextKit 2. The samples hold headings, paragraphs, lists, quotes and code, but no table, HTML or display formula. They add Chinese text with quotation marks, scripts without spaces between words and the 16 samples of the text-correctness corpus in `ios/Tests/RorkMarkdownTests/Fixtures/TextCorrectness.json`. The corpus includes mixed direction, stacked marks and every script that [Engineering.md](Engineering.md#text-correctness) names.
 
 ### Lines
 

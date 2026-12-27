@@ -11,8 +11,8 @@ on:
     paths:
       - Makefile
       - Package.swift
-      - ios/CRorkMarkdown/**
-      - ios/ReleaseCheck/**
+      - ios/Sources/CRorkMarkdown/**
+      - ios/Checks/ReleaseCheck/**
       - scripts/**
       - .github/workflows/release.yml
 

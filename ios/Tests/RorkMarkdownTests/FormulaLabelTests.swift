@@ -152,6 +152,7 @@ func everyCharacterHasNames() throws {
         .deletingLastPathComponent()
         .deletingLastPathComponent()
         .deletingLastPathComponent()
+        .deletingLastPathComponent()
         .appending(path: "crates/rork-markdown-math/symbols.txt")
     let characters = try String(contentsOf: file, encoding: .utf8)
         .split(separator: "\n")

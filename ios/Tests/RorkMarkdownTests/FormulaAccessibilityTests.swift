@@ -20,6 +20,7 @@ private struct MathExample: CustomTestStringConvertible, Sendable {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
+            .deletingLastPathComponent()
             .appending(path: "crates/rork-markdown-math/tests/examples.txt")
         guard let text = try? String(contentsOf: file, encoding: .utf8) else {
             return []
