@@ -685,6 +685,45 @@ func firstScreenInsideUnfinishedBlock() async throws {
 }
 
 @MainActor
+@Test("Text that arrives while the first screen is laid out shows after an older job ends")
+func textThatArrivesDuringTheFirstScreenShows() async throws {
+    let start = String(repeating: "A paragraph above the list.\n\n", count: 120) + "- One"
+    let stream = StreamedDocument(start + " more\n- Two more", endsReply: false)
+    let jobs = HeldJobs()
+    let frames = Frames()
+    let reply = ReplyLayout(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        schedule: jobs.schedule,
+        nextFrame: frames.schedule
+    )
+    reply.visibleHeight = 600
+    reply.waitForBlocks(of: start)
+    reply.apply(stream.reveal(upTo: start.utf16.count), startsOver: true)
+    try #require(reply.waitsForFirstScreen && jobs.heldCount == 2)
+    jobs.startNext()
+    await frames.held()
+    jobs.startNext()
+    frames.run()
+
+    reply.apply(stream.reveal(upTo: (start + " more\n- Two").utf16.count), startsOver: false)
+    ensureLayoutAsAView(reply, in: (reply.height - 600)..<reply.height)
+    try #require(reply.waitsForFirstScreen && jobs.heldCount == 1)
+    jobs.startNext()
+    frames.run()
+    await reply.nextChange()
+    reply.apply(stream.reveal(upTo: stream.length + 5), startsOver: false)
+    jobs.startNext()
+    await reply.nextChange()
+    await frames.held()
+    jobs.isHolding = false
+    jobs.startNext()
+    frames.run()
+    await reply.laidOut()
+    #expect(reply.allUnits().suffix(2).map(\.layout.text) == ["•\tOne more", "•\tTwo more"])
+}
+
+@MainActor
 @Test(
     "A full replacement shows its own plain text when the old text had the same offset and length"
 )
