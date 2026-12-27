@@ -300,10 +300,28 @@ fn an_underline_breaks_around_descenders_and_a_strikethrough_does_not() -> Resul
 
 #[test]
 fn an_underline_breaks_around_the_descenders_of_every_run_of_a_formula() -> Result {
-    let glyph = |id: u16, point_size: f32, x: f32| MathGlyph {
+    assert_breaks_around_the_last_glyph_of_a_formula(4, 0.0)
+}
+
+#[test]
+fn an_underline_breaks_around_a_subscript_without_descenders() -> Result {
+    assert_breaks_around_the_last_glyph_of_a_formula(3, 2.0)
+}
+
+/// Asserts that the underline of a formula breaks around its last glyph, which lies `y` points
+/// below the baseline in a smaller font, whichever of the two fonts comes first.
+fn assert_breaks_around_the_last_glyph_of_a_formula(id: u16, y: f32) -> Result {
+    let first = MathGlyph {
+        id: 3,
+        point_size: 10.0,
+        advance: 5.0,
+        ..MathGlyph::default()
+    };
+    let last = MathGlyph {
         id,
-        point_size,
-        x,
+        point_size: 9.0,
+        x: 5.0,
+        y,
         advance: 5.0,
         ..MathGlyph::default()
     };
@@ -311,7 +329,7 @@ fn an_underline_breaks_around_the_descenders_of_every_run_of_a_formula() -> Resu
         width: 10.0,
         height: 5.0,
         depth: 3.0,
-        glyphs: vec![glyph(3, 10.0, 0.0), glyph(4, 9.0, 5.0)],
+        glyphs: vec![first, last],
         rules: Vec::new(),
         pieces: vec![FormulaPiece {
             glyphs: 0..2,

@@ -308,7 +308,7 @@ impl Collector<'_> {
             let mut look: Option<TextRun> = None;
             let mut look_start = 0;
             for glyph in group.glyphs_of(run) {
-                let down = offsets.next().unwrap_or(0.0);
+                let down = f64::from(offsets.next().unwrap_or(0.0));
                 let offset = start + u32::from(glyph.cluster);
                 if look.is_none_or(|look| offset >= look.end || offset < look_start) {
                     let index = text.runs.partition_point(|run| run.end <= offset);
@@ -361,13 +361,10 @@ impl Collector<'_> {
                 if is_underline
                     && !run.has_color_glyphs
                     && !is_crossed
-                    && let Some(outline) = cache.outline_below_baseline(run.font, font, glyph.id)
+                    && let Some(outline) =
+                        cache.outline_below_baseline(run.font, font, glyph.id, down)
                 {
-                    self.found.glyphs.push(CrossingGlyph {
-                        outline,
-                        x,
-                        down: f64::from(down),
-                    });
+                    self.found.glyphs.push(CrossingGlyph { outline, x, down });
                     if let Some(segment) = self.found.segments.last_mut() {
                         segment.glyphs.end = self.found.glyphs.len();
                     }
