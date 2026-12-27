@@ -147,7 +147,7 @@ const RUN: TextRun = TextRun {
 };
 
 #[test]
-fn a_replaced_font_joins_the_runs_of_its_font_and_changes_no_attribute() {
+fn a_replaced_font_joins_the_runs_of_its_font_and_changes_no_other_attribute() {
     let runs = [
         TextRun { end: 4, ..RUN },
         TextRun {

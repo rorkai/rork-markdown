@@ -511,7 +511,7 @@ enum CoreBenchmark {
     private struct LayoutReport: Encodable {
         var document: String
         var bytes: Int
-        var elements: Int
+        var units: Int
         var firstScreenMilliseconds: Double
         var wholeMilliseconds: Double
     }
@@ -544,7 +544,7 @@ enum CoreBenchmark {
                 LayoutReport(
                     document: name,
                     bytes: text.utf8.count,
-                    elements: times[0].elements,
+                    units: times[0].elements,
                     firstScreenMilliseconds: median(times.map(\.firstScreen)) / 1e6,
                     wholeMilliseconds: median(times.map(\.whole)) / 1e6
                 )

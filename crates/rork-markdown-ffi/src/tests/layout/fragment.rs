@@ -102,34 +102,36 @@ pub(super) fn create(
     state: Option<&RmdFontState>,
     input: Option<&RmdLayoutInput>,
 ) -> (RmdStatus, *mut RmdLayoutFragment) {
-    let mut layout = MaybeUninit::new(ptr::dangling_mut());
+    let mut fragment = MaybeUninit::new(ptr::dangling_mut());
     // SAFETY: The input's arrays hold as many readable values as their counts say, unless they are
     // null.
-    let status = unsafe { rmd_layout_fragment_create(state, input, Some(&mut layout)) };
+    let status = unsafe { rmd_layout_fragment_create(state, input, Some(&mut fragment)) };
     // SAFETY: `rmd_layout_fragment_create` writes its output before anything else.
-    (status, unsafe { layout.assume_init() })
+    (status, unsafe { fragment.assume_init() })
 }
 
-pub(super) fn contents(layout: *mut RmdLayoutFragment) -> (RmdStatus, RmdLayoutFragmentContents) {
+pub(super) fn contents(fragment: *mut RmdLayoutFragment) -> (RmdStatus, RmdLayoutFragmentContents) {
     let mut contents = MaybeUninit::uninit();
-    // SAFETY: The layout is null or came from `rmd_layout_fragment_create` and has not been freed.
-    let status = unsafe { rmd_layout_fragment_contents(layout.as_ref(), Some(&mut contents)) };
+    // SAFETY: The fragment is null or came from `rmd_layout_fragment_create` and has not been
+    // freed.
+    let status = unsafe { rmd_layout_fragment_contents(fragment.as_ref(), Some(&mut contents)) };
     // SAFETY: `rmd_layout_fragment_contents` writes its output before anything else.
     (status, unsafe { contents.assume_init() })
 }
 
 /// Returns the offset and the length of a paragraph's text and the number of its line groups.
 pub(super) fn paragraph(
-    layout: *mut RmdLayoutFragment,
+    fragment: *mut RmdLayoutFragment,
     index: usize,
 ) -> (RmdStatus, Option<(u32, u32, usize)>) {
     let mut paragraph = MaybeUninit::uninit();
     let status =
-        // SAFETY: The layout is null or came from `rmd_layout_fragment_create` and has not been freed.
-        unsafe { rmd_layout_fragment_paragraph(layout.as_ref(), index, Some(&mut paragraph)) };
+        // SAFETY: The fragment is null or came from `rmd_layout_fragment_create` and has not been
+        // freed.
+        unsafe { rmd_layout_fragment_paragraph(fragment.as_ref(), index, Some(&mut paragraph)) };
     // SAFETY: `rmd_layout_fragment_paragraph` writes its output before anything else.
     let paragraph = unsafe { paragraph.assume_init() };
-    // SAFETY: The display list is null or belongs to the layout.
+    // SAFETY: The display list is null or belongs to the fragment.
     let display_list = unsafe { paragraph.display_list.as_ref() };
     let found = display_list.map(|display_list| {
         let mut count = MaybeUninit::uninit();
@@ -145,17 +147,17 @@ pub(super) fn paragraph(
 
 /// Returns the left and right edges of the strikethroughs and underlines, and their number.
 fn decorations(
-    layout: *mut RmdLayoutFragment,
+    fragment: *mut RmdLayoutFragment,
     scale: f64,
     capacity: usize,
 ) -> (RmdStatus, Vec<(f64, f64)>, usize) {
     let mut rectangles = Vec::with_capacity(capacity);
     let mut count = MaybeUninit::new(usize::MAX);
-    // SAFETY: The layout is null or came from `rmd_layout_fragment_create` and has not been freed,
-    // and the vector has room for `capacity` values.
+    // SAFETY: The fragment is null or came from `rmd_layout_fragment_create` and has not been
+    // freed, and the vector has room for `capacity` values.
     let status = unsafe {
         rmd_layout_fragment_decorations(
-            layout.as_ref(),
+            fragment.as_ref(),
             0,
             usize::MAX,
             scale,
@@ -175,22 +177,22 @@ fn decorations(
     (status, edges, count)
 }
 
-pub(super) fn free(mut layout: *mut RmdLayoutFragment) {
-    // SAFETY: The layout came from `rmd_layout_fragment_create`, and nothing reads it any more.
-    let status = unsafe { rmd_layout_fragment_free(Some(&mut layout)) };
-    assert_eq!((status, layout), (RMD_OK, ptr::null_mut()));
+pub(super) fn free(mut fragment: *mut RmdLayoutFragment) {
+    // SAFETY: The fragment came from `rmd_layout_fragment_create`, and nothing reads it any more.
+    let status = unsafe { rmd_layout_fragment_free(Some(&mut fragment)) };
+    assert_eq!((status, fragment), (RMD_OK, ptr::null_mut()));
 }
 
 #[test]
 fn a_layout_fragment_outlives_its_font_state_and_its_text() {
     let _exclusive = exclusive();
     let input = TestInput::new();
-    let (status, layout) = input.layout(&[PLAIN, LINK]);
+    let (status, fragment) = input.layout(&[PLAIN, LINK]);
     assert_eq!(status, RMD_OK);
     drop(input);
-    let (status, contents) = contents(layout);
+    let (status, contents) = contents(fragment);
     assert_eq!(status, RMD_OK);
-    // SAFETY: The layout has not been freed, and it holds `line_count` lines.
+    // SAFETY: The fragment has not been freed, and it holds `line_count` lines.
     let lines = unsafe { std::slice::from_raw_parts(contents.lines, contents.line_count) };
     let places: Vec<_> = lines
         .iter()
@@ -217,23 +219,26 @@ fn a_layout_fragment_outlives_its_font_state_and_its_text() {
     assert!(contents.shapes.is_null() && contents.backgrounds.is_null());
     assert!(contents.byte_count >= size_of_val(lines));
     assert_eq!(contents.paragraph_count, 2);
-    assert_eq!(paragraph(layout, 0), (RMD_OK, Some((0, 3, 1))));
-    assert_eq!(paragraph(layout, 1), (RMD_OK, Some((3, 2, 1))));
-    assert_eq!(decorations(layout, 2.0, 0), (RMD_OK, Vec::new(), 1));
-    assert_eq!(decorations(layout, 2.0, 1), (RMD_OK, vec![(0.0, 10.0)], 1));
-    free(layout);
+    assert_eq!(paragraph(fragment, 0), (RMD_OK, Some((0, 3, 1))));
+    assert_eq!(paragraph(fragment, 1), (RMD_OK, Some((3, 2, 1))));
+    assert_eq!(decorations(fragment, 2.0, 0), (RMD_OK, Vec::new(), 1));
+    assert_eq!(
+        decorations(fragment, 2.0, 1),
+        (RMD_OK, vec![(0.0, 10.0)], 1)
+    );
+    free(fragment);
 }
 
 #[test]
 fn an_input_without_paragraphs_has_no_lines() {
     let _exclusive = exclusive();
     let fonts = Fonts::new();
-    let (status, layout) = create(fonts.state(), Some(&EMPTY));
+    let (status, fragment) = create(fonts.state(), Some(&EMPTY));
     assert_eq!(status, RMD_OK);
-    let (status, contents) = contents(layout);
+    let (status, contents) = contents(fragment);
     assert_eq!((status, contents.line_count), (RMD_OK, 0));
     assert!(contents.lines.is_null() && !contents.is_decorated);
-    free(layout);
+    free(fragment);
 }
 
 #[test]
@@ -399,10 +404,10 @@ fn overlapping_shapes_keep_their_extents_and_a_formula_without_fonts_shows_its_s
         formula_count: 1,
         ..input.input(&runs)
     };
-    let (status, layout) = create(input.fonts.state(), Some(&input_with_shapes));
+    let (status, fragment) = create(input.fonts.state(), Some(&input_with_shapes));
     assert_eq!(status, RMD_OK);
-    let (_, contents) = contents(layout);
-    // SAFETY: The layout has not been freed, and it holds `shape_count` extents.
+    let (_, contents) = contents(fragment);
+    // SAFETY: The fragment has not been freed, and it holds `shape_count` extents.
     let extents = unsafe { std::slice::from_raw_parts(contents.shapes, contents.shape_count) };
     let places: Vec<_> = extents
         .iter()
@@ -417,38 +422,38 @@ fn overlapping_shapes_keep_their_extents_and_a_formula_without_fonts_shows_its_s
         std::slice::from_raw_parts(contents.source_formulas, contents.source_formula_count)
     };
     assert_eq!(formulas, [7]);
-    free(layout);
+    free(fragment);
 }
 
 #[test]
 fn the_other_fragment_exports_reject_an_invalid_argument_and_empty_their_outputs() {
     let _exclusive = exclusive();
     let input = TestInput::new();
-    let (_, layout) = input.layout(&[PLAIN, LINK]);
+    let (_, fragment) = input.layout(&[PLAIN, LINK]);
     let (status, empty) = contents(ptr::null_mut());
     assert_eq!(status, RMD_INVALID_ARGUMENT);
     assert!(empty.lines.is_null() && empty.line_count == 0);
     assert_eq!(paragraph(ptr::null_mut(), 0), (RMD_INVALID_ARGUMENT, None));
-    assert_eq!(paragraph(layout, 2), (RMD_INVALID_ARGUMENT, None));
+    assert_eq!(paragraph(fragment, 2), (RMD_INVALID_ARGUMENT, None));
     let rejected = (RMD_INVALID_ARGUMENT, Vec::new(), 0);
     assert_eq!(decorations(ptr::null_mut(), 1.0, 1), rejected);
     for scale in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-        assert_eq!(decorations(layout, scale, 1), rejected);
+        assert_eq!(decorations(fragment, scale, 1), rejected);
     }
-    // SAFETY: The layout has not been freed, and each output can be null.
+    // SAFETY: The fragment has not been freed, and each output can be null.
     unsafe {
-        let layout = layout.as_ref();
+        let fragment = fragment.as_ref();
         assert_eq!(
-            rmd_layout_fragment_contents(layout, None),
+            rmd_layout_fragment_contents(fragment, None),
             RMD_INVALID_ARGUMENT
         );
         assert_eq!(
-            rmd_layout_fragment_paragraph(layout, 0, None),
+            rmd_layout_fragment_paragraph(fragment, 0, None),
             RMD_INVALID_ARGUMENT
         );
         let mut count = MaybeUninit::new(usize::MAX);
         let status = rmd_layout_fragment_decorations(
-            layout,
+            fragment,
             0,
             1,
             1.0,
@@ -460,7 +465,7 @@ fn the_other_fragment_exports_reject_an_invalid_argument_and_empty_their_outputs
         assert_eq!(rmd_layout_fragment_free(None), RMD_INVALID_ARGUMENT);
         assert_eq!(rmd_layout_fragment_free(Some(&mut ptr::null_mut())), RMD_OK);
     }
-    free(layout);
+    free(fragment);
 }
 
 #[cfg(feature = "panic-injection")]
@@ -471,21 +476,21 @@ fn an_injected_panic_in_a_fragment_export_empties_its_outputs() {
     let runs = [PLAIN, LINK];
     let outcome = inject(Function::LayoutFragmentCreate, || input.layout(&runs));
     assert_eq!(outcome, (RMD_PANIC, ptr::null_mut()));
-    let (status, mut layout) = input.layout(&runs);
+    let (status, mut fragment) = input.layout(&runs);
     assert_eq!(status, RMD_OK);
-    let (status, empty) = inject(Function::LayoutFragmentContents, || contents(layout));
+    let (status, empty) = inject(Function::LayoutFragmentContents, || contents(fragment));
     assert_eq!((status, empty.line_count), (RMD_PANIC, 0));
-    let outcome = inject(Function::LayoutFragmentParagraph, || paragraph(layout, 0));
+    let outcome = inject(Function::LayoutFragmentParagraph, || paragraph(fragment, 0));
     assert_eq!(outcome, (RMD_PANIC, None));
     let outcome = inject(Function::LayoutFragmentDecorations, || {
-        decorations(layout, 1.0, 1)
+        decorations(fragment, 1.0, 1)
     });
     assert_eq!(outcome, (RMD_PANIC, Vec::new(), 0));
-    // SAFETY: The layout came from `rmd_layout_fragment_create`, and nothing reads it any more.
+    // SAFETY: The fragment came from `rmd_layout_fragment_create`, and nothing reads it any more.
     let status = inject(Function::LayoutFragmentFree, || unsafe {
-        rmd_layout_fragment_free(Some(&mut layout))
+        rmd_layout_fragment_free(Some(&mut fragment))
     });
-    assert_eq!((status, layout), (RMD_PANIC, ptr::null_mut()));
+    assert_eq!((status, fragment), (RMD_PANIC, ptr::null_mut()));
 }
 
 #[test]
@@ -496,16 +501,16 @@ fn a_source_gives_the_outlines_that_the_tables_lack() {
         copy_outline: Some(copy_outline),
         ..source.source()
     });
-    let (status, layout) = input.layout(&[PLAIN, RmdTextRun { end: 5, ..PLAIN }]);
+    let (status, fragment) = input.layout(&[PLAIN, RmdTextRun { end: 5, ..PLAIN }]);
     assert_eq!(status, RMD_OK);
-    let (_, contents) = contents(layout);
+    let (_, contents) = contents(fragment);
     assert_eq!(contents.glyph_width.to_bits(), 1.25_f64.to_bits());
     assert_eq!((contents.drawn.start, contents.drawn.end), (1.0, 7.25));
-    free(layout);
-    let (_, layout) = input.layout(&[PLAIN, LINK]);
-    let (_, underlines, count) = decorations(layout, 2.0, 8);
+    free(fragment);
+    let (_, fragment) = input.layout(&[PLAIN, LINK]);
+    let (_, underlines, count) = decorations(fragment, 2.0, 8);
     assert_eq!((underlines.first(), count), (Some(&(0.0, 0.5)), 3));
-    free(layout);
+    free(fragment);
     drop(input);
     assert_eq!(source.contexts_released(), 1);
 }

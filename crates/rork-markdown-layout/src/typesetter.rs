@@ -5200,7 +5200,7 @@ impl Typesetter {
             let inline_box = &inline_boxes[found];
             let (range, width) = (inline_box.range.clone(), inline_box.width);
             let mut extent = (inline_box.height, inline_box.depth);
-            let piece_layout = &input.layout.pieces[inline_box.place];
+            let piece = &input.layout.pieces[inline_box.place];
             let rows = (!input.layout.rows.is_empty())
                 .then(|| place_rows(&input.layout.rows, width, line, self.objects.centered));
             if let Some(rows) = &rows {
@@ -5210,12 +5210,12 @@ impl Typesetter {
             let first_rule = self.staged_rules.len();
             let run_end = self.clipped_end(range.start, range.end);
             self.formula_glyphs.clear();
-            self.formula_glyphs.extend(piece_layout.glyphs.clone());
+            self.formula_glyphs.extend(piece.glyphs.clone());
             if rows.is_some() {
                 self.formula_glyphs
-                    .extend(piece_layout.glyphs.end..input.layout.glyphs.len());
+                    .extend(piece.glyphs.end..input.layout.glyphs.len());
             }
-            let origin = f64::from(piece_layout.left);
+            let origin = f64::from(piece.left);
             let offset = |part: Option<&PlacedPart>| {
                 part.map_or((left - origin, 0.0), |part| {
                     (left - origin + part.x, part.y)
@@ -5229,9 +5229,9 @@ impl Typesetter {
             let clusters = (range.start..run_end, range.end);
             self.stage_formula_glyphs(fonts, input, (level, trailing), clusters, place);
             let rules = if rows.is_some() {
-                piece_layout.rules.start..input.layout.rules.len()
+                piece.rules.start..input.layout.rules.len()
             } else {
-                piece_layout.rules.clone()
+                piece.rules.clone()
             };
             for index in rules {
                 let (x, y) = offset(rows.as_ref().and_then(|rows| rows.part_of_rule(index)));

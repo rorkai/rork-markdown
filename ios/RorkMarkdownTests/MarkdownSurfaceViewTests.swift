@@ -15,9 +15,9 @@ func dragOnTextScrolls() {
 
 @Test("A fragment of a code block scrolled past its end draws no columns")
 func fragmentScrolledPastItsEndDrawsNoColumns() {
-    let element = CGRect(x: 0, y: 0, width: 320, height: 640)
-    #expect(MarkdownSurfaceView.cardColumns(of: element, near: 15_000..<15_320).isEmpty)
-    #expect(MarkdownSurfaceView.cardColumns(of: element, near: 0..<320).map(\.index) == [0])
+    let fragment = CGRect(x: 0, y: 0, width: 320, height: 640)
+    #expect(MarkdownSurfaceView.cardColumns(of: fragment, near: 15_000..<15_320).isEmpty)
+    #expect(MarkdownSurfaceView.cardColumns(of: fragment, near: 0..<320).map(\.index) == [0])
 }
 
 @MainActor

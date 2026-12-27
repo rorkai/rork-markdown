@@ -129,14 +129,14 @@ fn place(
     row: *mut RmdTableRow,
     placement: Option<&RmdRowPlacement>,
 ) -> (RmdStatus, *mut RmdLayoutFragment) {
-    let mut layout = MaybeUninit::new(ptr::dangling_mut());
+    let mut fragment = MaybeUninit::new(ptr::dangling_mut());
     // SAFETY: The arrays hold as many readable values as their counts say, unless they are null. The
     // row is null or came from `rmd_table_row_create` and has not been freed.
     let status = unsafe {
-        rmd_layout_fragment_create_row(state, input, row.as_ref(), placement, Some(&mut layout))
+        rmd_layout_fragment_create_row(state, input, row.as_ref(), placement, Some(&mut fragment))
     };
     // SAFETY: `rmd_layout_fragment_create_row` writes its output before anything else.
-    (status, unsafe { layout.assume_init() })
+    (status, unsafe { fragment.assume_init() })
 }
 
 /// Returns the widths of the text, the word and the piece of each cell.
@@ -157,10 +157,10 @@ pub(in crate::tests) fn free_row(mut row: *mut RmdTableRow) {
 }
 
 /// Returns the left edge, the baseline and the first offset of each line, and the height.
-fn lines(layout: *mut RmdLayoutFragment) -> (Vec<(f64, f64, u32)>, f64) {
-    let (status, contents) = contents(layout);
+fn lines(fragment: *mut RmdLayoutFragment) -> (Vec<(f64, f64, u32)>, f64) {
+    let (status, contents) = contents(fragment);
     assert_eq!(status, RMD_OK);
-    // SAFETY: The layout has not been freed, and it holds `line_count` lines.
+    // SAFETY: The fragment has not been freed, and it holds `line_count` lines.
     let lines = unsafe { std::slice::from_raw_parts(contents.lines, contents.line_count) };
     let lines = lines
         .iter()
@@ -188,21 +188,21 @@ fn a_row_lies_in_its_columns_with_and_without_its_measured_cells() {
             (&PLACES, (wide_lines.clone(), 15.0)),
             (&narrow, (narrow_lines.clone(), 25.0)),
         ] {
-            let (status, layout) = test.place(known, &placement(places));
+            let (status, fragment) = test.place(known, &placement(places));
             assert_eq!(status, RMD_OK);
-            assert_eq!(lines(layout), expected);
-            assert_eq!(paragraph(layout, 0), (RMD_OK, Some((0, 5, 1))));
-            assert_eq!(paragraph(layout, 1), (RMD_OK, Some((6, 1, 1))));
-            assert_eq!(paragraph(layout, 2), (RMD_OK, Some((8, 0, 1))));
-            free(layout);
+            assert_eq!(lines(fragment), expected);
+            assert_eq!(paragraph(fragment, 0), (RMD_OK, Some((0, 5, 1))));
+            assert_eq!(paragraph(fragment, 1), (RMD_OK, Some((6, 1, 1))));
+            assert_eq!(paragraph(fragment, 2), (RMD_OK, Some((8, 0, 1))));
+            free(fragment);
         }
         let estimate = |least_wrapping_width| RmdRowPlacement {
             least_wrapping_width,
             ..placement(&narrow)
         };
-        let (status, layout) = test.place(known, &estimate(10.0));
-        assert_eq!((status, lines(layout).1), (RMD_OK, 25.0));
-        free(layout);
+        let (status, fragment) = test.place(known, &estimate(10.0));
+        assert_eq!((status, lines(fragment).1), (RMD_OK, 25.0));
+        free(fragment);
         let too_narrow = test.place(known, &estimate(10.5));
         assert_eq!(too_narrow, (RMD_OK, ptr::null_mut()));
     }
@@ -228,12 +228,12 @@ fn a_layout_of_a_row_outlives_the_measured_row_and_the_font_state() {
     let _exclusive = exclusive();
     let test = TestRow::new();
     let row = test.measure();
-    let (_, layout) = test.place(row, &placement(&PLACES));
+    let (_, fragment) = test.place(row, &placement(&PLACES));
     free_row(row);
     drop(test);
-    assert_eq!(lines(layout).0.len(), 3);
-    assert_eq!(paragraph(layout, 1), (RMD_OK, Some((6, 1, 1))));
-    free(layout);
+    assert_eq!(lines(fragment).0.len(), 3);
+    assert_eq!(paragraph(fragment, 1), (RMD_OK, Some((6, 1, 1))));
+    free(fragment);
 }
 
 #[test]

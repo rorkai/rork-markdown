@@ -213,7 +213,7 @@ struct Scenario {
 
         /// Whether the run starts right after creating its documents, so they lay out off the
         /// main thread while it measures.
-        var laysOutWhileMeasuring: Bool {
+        var performsLayoutWhileMeasuring: Bool {
             self == .scrollTranscriptCold || self == .scrollUpTranscript
         }
     }

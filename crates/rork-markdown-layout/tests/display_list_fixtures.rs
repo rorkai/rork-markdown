@@ -1196,7 +1196,7 @@ fn describe(transcript: &mut String, group: &LineGroup<'_>) {
             describe_run(transcript, group, &run);
         }
         for inline_box in group.inline_boxes_of(&line) {
-            describe_piece(transcript, &inline_box);
+            describe_inline_box(transcript, &inline_box);
         }
     }
     for rectangle in group.rectangles() {
@@ -1258,7 +1258,7 @@ fn describe_run(transcript: &mut String, group: &LineGroup<'_>, run: &Run) {
     }
 }
 
-fn describe_piece(transcript: &mut String, inline_box: &InlineBox) {
+fn describe_inline_box(transcript: &mut String, inline_box: &InlineBox) {
     let _ = write!(
         transcript,
         "  piece object={} object-text={}..{} text={}..{} level={} edges={}..{} height={} depth={} runs={}..{} rectangles={}..{} strokes={}..{}",

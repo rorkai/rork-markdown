@@ -903,16 +903,16 @@ package final class CoreFontState: Sendable {
             return 0
         }
         var glyphs = (1..<count).map { CGGlyph($0) }
-        var elements = [Int32](repeating: 0, count: glyphs.count)
+        var units = [Int32](repeating: 0, count: glyphs.count)
         var advances = [CGSize](repeating: .zero, count: glyphs.count)
-        guard graphics.getGlyphAdvances(glyphs: &glyphs, count: glyphs.count, advances: &elements)
+        guard graphics.getGlyphAdvances(glyphs: &glyphs, count: glyphs.count, advances: &units)
         else {
             return 0
         }
         CTFontGetAdvancesForGlyphs(font, .horizontal, &glyphs, &advances, glyphs.count)
-        let differences = zip(elements, advances)
-            .filter { elements, _ in elements != 0 }
-            .map { elements, advance in advance.width / scale - CGFloat(elements) }
+        let differences = zip(units, advances)
+            .filter { units, _ in units != 0 }
+            .map { units, advance in advance.width / scale - CGFloat(units) }
         guard
             let nearest = differences.min(by: {
                 abs($0 - $0.rounded()) < abs($1 - $1.rounded())
@@ -943,14 +943,14 @@ package final class CoreFontState: Sendable {
         let graphics = CTFontCopyGraphicsFont(copy, nil)
         var characters = Array("\u{1F600}".utf16)
         var glyphs = [CGGlyph](repeating: 0, count: characters.count)
-        var elements: Int32 = 0
+        var units: Int32 = 0
         guard CTFontGetGlyphsForCharacters(copy, &characters, &glyphs, characters.count),
-            graphics.getGlyphAdvances(glyphs: &glyphs, count: 1, advances: &elements),
-            elements > 0
+            graphics.getGlyphAdvances(glyphs: &glyphs, count: 1, advances: &units),
+            units > 0
         else {
             return false
         }
-        let plain = Double(elements) * 12 / Double(graphics.unitsPerEm)
+        let plain = Double(units) * 12 / Double(graphics.unitsPerEm)
         return CTFontGetAdvancesForGlyphs(copy, .horizontal, &glyphs, nil, 1) >= 1.25 * plain
     }
 
@@ -1264,8 +1264,8 @@ package final class CoreFontState: Sendable {
         return state.splitsLigature(in: characters, at: change, font: font)
     }
 
-    /// Returns whether Core Text starts a glyph at a change of look inside a glyph of the core,
-    /// because it splits a ligature there.
+    /// Returns whether Core Text starts a glyph at a change of attributes inside a glyph of the
+    /// core, because it splits a ligature there.
     ///
     /// Core Text gives all the letters around the glyph the font that the core drew it in, because
     /// fallback depends on the text before them. It splits a ligature alike for any attribute that

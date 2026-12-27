@@ -91,7 +91,7 @@ pub struct RmdTextStyle {
     pub color: u32,
 }
 
-/// The look of quotes.
+/// The style of quotes.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct RmdQuoteStyle {
@@ -103,7 +103,7 @@ pub struct RmdQuoteStyle {
     pub paragraph_spacing: f64,
 }
 
-/// The look of the lists of one kind at one level.
+/// The style of the lists of one kind at one level.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct RmdListStyle {
@@ -158,11 +158,11 @@ pub struct RmdLayoutStyleValues {
     pub table: RmdTextStyle,
     /// The text in the header rows of tables.
     pub table_header: RmdTextStyle,
-    /// The look of quotes.
+    /// The style of quotes.
     pub quote: RmdQuoteStyle,
-    /// The looks of lists without numbers at levels 1 to 10, the last of which deeper ones have.
+    /// The styles of lists without numbers at levels 1 to 10, the last of which deeper ones have.
     pub bulleted_lists: [RmdListStyle; 10],
-    /// The looks of ordered lists at levels 1 to 10, the last of which deeper ones have.
+    /// The styles of ordered lists at levels 1 to 10, the last of which deeper ones have.
     pub ordered_lists: [RmdListStyle; 10],
     /// The space around headings of levels 1 to 6.
     pub heading_padding: [RmdPadding; 6],

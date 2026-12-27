@@ -276,10 +276,10 @@ impl Run {
                 Quoted(reference.text().as_bytes())
             ));
         }
-        let elements = self.parser.text().encode_utf16().count();
-        if self.parser.len_utf16() != elements {
+        let units = self.parser.text().encode_utf16().count();
+        if self.parser.len_utf16() != units {
             return Err(format!(
-                "the parser counts {} UTF-16 units in a text of {elements}",
+                "the parser counts {} UTF-16 units in a text of {units}",
                 self.parser.len_utf16()
             ));
         }

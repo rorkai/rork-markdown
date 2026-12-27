@@ -282,7 +282,7 @@ impl LayoutFragment {
         self.decorations.rectangles(&lines, scale)
     }
 
-    /// Returns about how many bytes of memory the layout's lists take.
+    /// Returns about how many bytes of memory the fragment's lists take.
     #[must_use]
     pub fn byte_count(&self) -> usize {
         size_of_val(self.lines.as_slice())
@@ -314,12 +314,12 @@ pub fn layout<G: LineGroups + ?Sized>(
     cache: &mut GlyphInkCache,
 ) -> LayoutFragment {
     let stack = Stack::new(input.paragraphs, input.runs);
-    let mut layout = stack.measure(&[]);
-    let mut text = Text::new(input, layout.lines.len());
-    let mut decorations = Decorations::find(&mut text, &layout.lines, cache);
-    place(&mut text, &mut layout, &decorations);
-    if paint_reaches_ink(&layout.lines) {
-        let painted: Vec<_> = layout
+    let mut fragment = stack.measure(&[]);
+    let mut text = Text::new(input, fragment.lines.len());
+    let mut decorations = Decorations::find(&mut text, &fragment.lines, cache);
+    place(&mut text, &mut fragment, &decorations);
+    if paint_reaches_ink(&fragment.lines) {
+        let painted: Vec<_> = fragment
             .lines
             .iter()
             .map(|line| {
@@ -327,36 +327,36 @@ pub fn layout<G: LineGroups + ?Sized>(
                 Some((top - line.baseline, bottom - line.baseline))
             })
             .collect();
-        layout = stack.measure(&painted);
-        place(&mut text, &mut layout, &decorations);
+        fragment = stack.measure(&painted);
+        place(&mut text, &mut fragment, &decorations);
     }
-    held_heights(&mut layout.lines);
-    layout.links = links(&mut text, &layout.lines);
+    held_heights(&mut fragment.lines);
+    fragment.links = links(&mut text, &fragment.lines);
     let mut measure = InkMeasure::new(input, cache);
-    let mut backgrounds = layout.backgrounds.as_slice();
-    for (index, line) in layout.lines.iter_mut().enumerate() {
+    let mut backgrounds = fragment.backgrounds.as_slice();
+    for (index, line) in fragment.lines.iter_mut().enumerate() {
         let own_count = backgrounds.partition_point(|rectangle| rectangle.line <= index);
         let (own, later) = backgrounds.split_at(own_count);
         backgrounds = later;
         let start = text.paragraph_start(line.paragraph);
         let rules = measure.add_line(index, line, start, own, decorations.extent(index));
-        layout.formula_rules.extend(rules);
+        fragment.formula_rules.extend(rules);
     }
-    layout.glyph_ink = measure.finish();
-    decorations.set_baselines(&layout.lines);
-    layout.decorations = decorations;
-    layout
+    fragment.glyph_ink = measure.finish();
+    decorations.set_baselines(&fragment.lines);
+    fragment.decorations = decorations;
+    fragment
 }
 
 /// Places the backgrounds and the shapes on the lines and finds the heights that each line paints.
 fn place<G: LineGroups + ?Sized>(
     text: &mut Text<'_, G>,
-    layout: &mut LayoutFragment,
+    fragment: &mut LayoutFragment,
     decorations: &Decorations,
 ) {
-    let lines = &mut layout.lines;
-    layout.backgrounds = backgrounds(text, lines);
-    layout.shapes = shapes(text, lines);
+    let lines = &mut fragment.lines;
+    fragment.backgrounds = backgrounds(text, lines);
+    fragment.shapes = shapes(text, lines);
     let mut painted: Vec<Option<(f64, f64)>> = (0..lines.len())
         .map(|index| decorations.heights(index, lines[index].baseline))
         .collect();
@@ -364,13 +364,13 @@ fn place<G: LineGroups + ?Sized>(
         let span = painted[line].get_or_insert((top, bottom));
         *span = (span.0.min(top), span.1.max(bottom));
     };
-    for rectangle in &layout.backgrounds {
+    for rectangle in &fragment.backgrounds {
         add(
             rectangle.line,
             (rectangle.y, rectangle.y + rectangle.height),
         );
     }
-    for extent in &layout.shapes {
+    for extent in &fragment.shapes {
         let run = usize::try_from(extent.source).ok();
         if let Some(shape) = run.and_then(|run| text.runs.get(run)?.shape) {
             add(extent.line, shape.heights(lines[extent.line].baseline));

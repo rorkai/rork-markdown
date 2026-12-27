@@ -371,7 +371,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             message.renderers = renderers
             message.imageRenderer = imageRenderer
         }
-        guard scenario.kind.laysOutWhileMeasuring else {
+        guard scenario.kind.performsLayoutWhileMeasuring else {
             let layoutStart = CACurrentMediaTime()
             for (item, message) in next.enumerated() {
                 _ = document(of: message, at: item)
@@ -579,7 +579,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         case .streamMath, .streamMathLimits:
             let text =
                 scenario.kind == .streamMath
-                ? BenchmarkDocuments.makeMathLayout() : BenchmarkDocuments.mathAtLimits()
+                ? BenchmarkDocuments.mathText() : BenchmarkDocuments.mathAtLimits()
             return earlier() + [
                 Message(markdown: text, mathDelimiters: mathDelimiters, streams: true)
             ]
@@ -1055,7 +1055,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                     inWarmUp: !isWarmedUp
                 )
             } else {
-                jumps.lostElements += 1
+                jumps.lostUnits += 1
             }
         }
         reference = placeAtTopOfScreen()
@@ -1431,7 +1431,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         var totalPoints: CGFloat = 0
 
         /// The comparisons that found the fragment no longer laid out.
-        var lostElements = 0
+        var lostUnits = 0
 
         /// Counts a comparison.
         ///

@@ -484,10 +484,11 @@ extension DocumentLayout {
     /// The layout does not keep these places, so the call builds the text of the fragment again.
     ///
     /// - Parameter fragment: A laid-out fragment.
-    /// - Returns: The fragment with the UTF-16 offsets of what each of its records shows, or `nil`
-    ///   for a record that shows nothing. The result is `nil` when the fragment is not laid out. It
-    ///   is also `nil` when a new image renderer waits for the layout, the fragment shows no box of
-    ///   an earlier one, and the text leaves out an image whose address has not arrived.
+    /// - Returns: The fragment's element with the UTF-16 offsets of what each of its records shows,
+    ///   or `nil` for a record that shows nothing. The result is `nil` when the fragment is not
+    ///   laid out. It is also `nil` when a new image renderer waits for the layout, the fragment
+    ///   shows no box of an earlier one, and the text leaves out an image whose address has not
+    ///   arrived.
     func locatedRecords(of fragment: PlacedFragment) -> (shown: TextElement, ranges: [Range<Int>?])?
     {
         guard let (shown, style) = shownFragment(fragment.id) else {

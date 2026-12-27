@@ -116,12 +116,12 @@ func documentThatNoLongerFitsStartsATurnNearItsPlace() async throws {
 /// The list animates the scroll, so the line that is at the top afterwards starts above the screen.
 @MainActor
 @Test("A list that the app scrolls in a turn starts where it was", arguments: [false, true])
-func listThatTheAppScrollsStartsATurnWhereItWas(laysOutFirst: Bool) async throws {
+func listThatTheAppScrollsStartsATurnWhereItWas(performsLayoutFirst: Bool) async throws {
     let list = try await ListOfDocuments()
     _ = try await list.showDocument(inRow: 5)
     list.view.contentOffset.y = list.end - 400
     list.startTurn {
-        if laysOutFirst {
+        if performsLayoutFirst {
             list.view.layoutIfNeeded()
         }
         list.view.contentOffset.y -= 300

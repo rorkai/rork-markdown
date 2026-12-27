@@ -44,15 +44,17 @@ impl TextWidths {
         let mut extents = Vec::new();
         for (index, line) in lines.iter().enumerate() {
             widths.text = widths.text.max(line.reach).max(line.left + line.width);
-            let mut piece_starts = Vec::new();
+            let mut inline_box_starts = Vec::new();
             for (group, part) in parts(text.line_groups(line.paragraph), line) {
-                for piece in group
+                for inline_box in group
                     .inline_boxes_of(&part)
-                    .filter(|piece| !piece.is_attachment)
+                    .filter(|inline_box| !inline_box.is_attachment)
                 {
-                    widths.piece = widths.piece.max(f64::from(piece.right - piece.left));
-                    if piece.text_start > piece.object_text_start {
-                        piece_starts.push(piece.text_start);
+                    widths.piece = widths
+                        .piece
+                        .max(f64::from(inline_box.right - inline_box.left));
+                    if inline_box.text_start > inline_box.object_text_start {
+                        inline_box_starts.push(inline_box.text_start);
                     }
                 }
             }
@@ -60,7 +62,7 @@ impl TextWidths {
             if words.peek().is_none_or(|word| word.start >= characters.end) {
                 continue;
             }
-            piece_starts.sort_unstable();
+            inline_box_starts.sort_unstable();
             let start = text.paragraph_start(line.paragraph);
             let mut clusters = text.clusters(index, line).iter().peekable();
             while let Some(word) = words.next_if(|word| word.start < characters.end) {
@@ -74,7 +76,7 @@ impl TextWidths {
                     .is_some()
                 {}
                 while let Some(cluster) = clusters.next_if(|cluster| cluster.text.start < to) {
-                    if piece_starts.binary_search(&cluster.text.start).is_ok() {
+                    if inline_box_starts.binary_search(&cluster.text.start).is_ok() {
                         widths.word = widths.word.max(joined_width(&mut extents));
                     }
                     let (left, right) = (f64::from(cluster.start), f64::from(cluster.end));

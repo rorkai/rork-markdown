@@ -15,7 +15,7 @@ const DRAWING_SHIFT: f64 = 0.5;
 #[derive(Debug)]
 pub struct RowCell<'a, G: ?Sized> {
     /// What [`layout`](super::layout) gave for the text of the cell alone.
-    pub layout: &'a LayoutFragment,
+    pub fragment: &'a LayoutFragment,
     /// The paragraphs of that text.
     pub paragraphs: &'a [Paragraph<'a, G>],
     /// The offsets of the cell in the text of the row.
@@ -54,19 +54,22 @@ pub struct RowMetrics {
 /// text of the line without the white space at its end. White space can reach past the column, and
 /// the backgrounds and the links end at its edges.
 ///
-/// Every other list of the layout goes on from cell to cell too. The paragraphs of a cell count from
-/// the last one of the cell before.
+/// Every other list of the fragment goes on from cell to cell too. The paragraphs of a cell count
+/// from the last one of the cell before.
 #[must_use]
 pub fn layout_row<G: LineGroups + ?Sized>(
     cells: &[RowCell<'_, G>],
     metrics: &RowMetrics,
 ) -> LayoutFragment {
     let baseline_of = |cell: &RowCell<'_, G>| {
-        let first = cell.layout.lines.first();
+        let first = cell.fragment.lines.first();
         first.map_or(0.0, |line| line.baseline)
     };
     let baseline = cells.iter().map(baseline_of).fold(0.0, f64::max);
-    let ink: Vec<(f64, f64)> = cells.iter().map(|cell| ink_heights(cell.layout)).collect();
+    let ink: Vec<(f64, f64)> = cells
+        .iter()
+        .map(|cell| ink_heights(cell.fragment))
+        .collect();
     let tops: Vec<f64> = cells
         .iter()
         .map(|cell| metrics.top_padding + baseline - baseline_of(cell))
@@ -82,7 +85,7 @@ pub fn layout_row<G: LineGroups + ?Sized>(
     let mut bottom = 0.0_f64;
     for ((cell, top), ink) in cells.iter().zip(tops).zip(ink) {
         let top = top + room;
-        let below = (cell.layout.height + metrics.bottom_padding)
+        let below = (cell.fragment.height + metrics.bottom_padding)
             .max(ink.1 + DRAWING_SHIFT + metrics.border_width);
         bottom = bottom.max(top + below);
         let lines = line_places(cell, metrics.is_right_to_left);
@@ -105,11 +108,11 @@ impl LayoutFragment {
         first_paragraph: usize,
     ) {
         let first_line = self.lines.len();
-        let layout = cell.layout;
+        let fragment = cell.fragment;
         let column = (cell.left, cell.left + cell.width);
         let within = |x: f64| x.max(column.0).min(column.1);
         let down = |(start, end): (f64, f64)| (start + top, end + top);
-        for (line, &x) in layout.lines.iter().zip(lefts) {
+        for (line, &x) in fragment.lines.iter().zip(lefts) {
             let drawn = line.drawn.map(|(left, right)| (left + x, right + x));
             if let Some((left, right)) = drawn {
                 self.glyph_ink.draw(left, right);
@@ -137,7 +140,7 @@ impl LayoutFragment {
             sign_baseline: rectangle.sign_baseline.map(|baseline| baseline + top),
             ..*rectangle
         };
-        for background in &layout.backgrounds {
+        for background in &fragment.backgrounds {
             let placed = placed(background);
             let left = within(placed.x);
             let right = within(placed.x + placed.width).max(left);
@@ -149,8 +152,8 @@ impl LayoutFragment {
             });
         }
         self.formula_rules
-            .extend(layout.formula_rules.iter().map(placed));
-        self.links.extend(layout.links.iter().map(|link| {
+            .extend(fragment.formula_rules.iter().map(placed));
+        self.links.extend(fragment.links.iter().map(|link| {
             let x = lefts[link.line];
             let left = within(link.left + x);
             TextExtent {
@@ -162,32 +165,32 @@ impl LayoutFragment {
         }));
         self.glyph_ink.join(&GlyphInk {
             drawn: None,
-            ..layout.glyph_ink
+            ..fragment.glyph_ink
         });
         self.decorations
-            .add_moved(&layout.decorations, first_line, lefts, top);
+            .add_moved(&fragment.decorations, first_line, lefts, top);
     }
 }
 
 /// Returns the top and the bottom of what the lines of a cell draw, where the boxes of the lines
 /// count when no line has ink.
-fn ink_heights(layout: &LayoutFragment) -> (f64, f64) {
+fn ink_heights(fragment: &LayoutFragment) -> (f64, f64) {
     let hull = |spans: &mut dyn Iterator<Item = (f64, f64)>| {
         spans.reduce(|hull, span| (hull.0.min(span.0), hull.1.max(span.1)))
     };
     let boxes = || {
-        let first = layout.lines.first()?;
-        let bottoms = layout.lines.iter().map(Line::bottom);
+        let first = fragment.lines.first()?;
+        let bottoms = fragment.lines.iter().map(Line::bottom);
         Some((first.top, bottoms.fold(first.top, f64::max)))
     };
-    let ink = hull(&mut layout.lines.iter().filter_map(|line| line.ink)).or_else(boxes);
-    let painted = layout.lines.iter().filter_map(|line| line.painted);
+    let ink = hull(&mut fragment.lines.iter().filter_map(|line| line.ink)).or_else(boxes);
+    let painted = fragment.lines.iter().filter_map(|line| line.painted);
     hull(&mut ink.into_iter().chain(painted)).unwrap_or_default()
 }
 
 /// Returns the left edge in the row that the display list of each line of a cell takes.
 fn line_places<G: LineGroups + ?Sized>(cell: &RowCell<'_, G>, is_right_to_left: bool) -> Vec<f64> {
-    let lines = &cell.layout.lines;
+    let lines = &cell.fragment.lines;
     let alignment = match cell.alignment {
         CellAlignment::Start if is_right_to_left => CellAlignment::Right,
         CellAlignment::Start => CellAlignment::Left,

@@ -147,7 +147,7 @@ pub(super) fn take_patch((status, buffer): (RmdStatus, *mut RmdBuffer)) {
 }
 
 #[test]
-fn an_element_outlives_its_layout_and_lends_what_it_holds() {
+fn an_element_outlives_its_document_content_and_gives_what_it_holds() {
     let _exclusive = exclusive();
     let mut host = Host::new();
     let mut content = TestContent::new();
@@ -313,7 +313,7 @@ fn a_null_or_wrong_argument_returns_invalid_and_empties_the_outputs() {
 
 #[cfg(feature = "panic-injection")]
 #[test]
-fn an_injected_panic_empties_the_layout_and_poisons_only_the_parser() {
+fn an_injected_panic_empties_the_content_and_poisons_only_the_parser() {
     let _exclusive = exclusive();
     let mut host = Host::new();
     let mut content = TestContent::new();

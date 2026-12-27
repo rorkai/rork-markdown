@@ -105,7 +105,7 @@ struct RecentBlock<T> {
     appearance: u64,
     source_formulas: Arc<Vec<u32>>,
     card_insets: CardInsets,
-    table_room: Option<AvailableTableWidth>,
+    available_table_width: Option<AvailableTableWidth>,
     fragments: Vec<Fragment<T>>,
     table: Option<MeasuredTable>,
 }
@@ -126,7 +126,7 @@ impl<T: Clone> RecentLayouts<T> {
                 && (Arc::ptr_eq(&block.style, &request.style) || block.style == request.style)
                 && block.source_formulas == request.source_formulas
                 && block.card_insets == request.card_insets
-                && block.table_room == request.table_room()
+                && block.available_table_width == request.available_table_width()
                 && block.fragments.len() == elements.len()
                 && block
                     .fragments
@@ -155,7 +155,7 @@ impl<T: Clone> RecentLayouts<T> {
             appearance,
             source_formulas: Arc::clone(&request.source_formulas),
             card_insets: request.card_insets.clone(),
-            table_room: request.table_room(),
+            available_table_width: request.available_table_width(),
             fragments: result.fragments.clone(),
             table: result.table.clone(),
         });

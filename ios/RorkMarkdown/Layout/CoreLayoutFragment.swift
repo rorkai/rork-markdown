@@ -32,14 +32,14 @@ final class CoreLayoutFragment: Sendable {
         pointer = nil
     }
 
-    /// Takes ownership of a layout from `rmd_layout_fragment_create`.
+    /// Takes ownership of a fragment from `rmd_layout_fragment_create`.
     ///
     /// - Throws: ``CoreFontState/Failure/status(_:)`` if the core does not give what it holds.
-    init(taking layout: OpaquePointer) throws(CoreFontState.Failure) {
+    init(taking fragment: OpaquePointer) throws(CoreFontState.Failure) {
         var contents = RmdLayoutFragmentContents()
-        let status = rmd_layout_fragment_contents(layout, &contents)
+        let status = rmd_layout_fragment_contents(fragment, &contents)
         self.contents = contents
-        pointer = layout
+        pointer = fragment
         guard status == RMD_OK else {
             throw .status(status)
         }

@@ -179,8 +179,8 @@ fn plain(end: u32) -> TextRun {
 }
 
 /// Returns the top, the height and the baseline of each line.
-fn boxes(layout: &LayoutFragment) -> Vec<(f64, f64, f64)> {
-    layout
+fn boxes(fragment: &LayoutFragment) -> Vec<(f64, f64, f64)> {
+    fragment
         .lines
         .iter()
         .map(|line| (line.top, line.height, line.baseline))
@@ -203,13 +203,13 @@ fn paragraphs_stack_with_the_spacing_of_their_style() -> Result {
         paragraph_spacing: 4.0,
         ..ParagraphStyle::default()
     };
-    let layout = fragment("a\u{2028}a\na", &[plain(5)], &style)?;
+    let fragment = fragment("a\u{2028}a\na", &[plain(5)], &style)?;
     assert_eq!(
-        boxes(&layout),
+        boxes(&fragment),
         [(0.0, 12.0, 8.0), (12.0, 16.0, 20.0), (31.0, 16.0, 39.0)]
     );
-    assert_eq!((layout.height, layout.advance), (47.0, 45.0));
-    let starts: Vec<_> = layout.lines.iter().map(|line| line.text_start).collect();
+    assert_eq!((fragment.height, fragment.advance), (47.0, 45.0));
+    let starts: Vec<_> = fragment.lines.iter().map(|line| line.text_start).collect();
     assert_eq!(starts, [0, 2, 4]);
     Ok(())
 }
@@ -220,9 +220,9 @@ fn an_empty_paragraph_holds_the_line_spacing_at_its_bottom() -> Result {
         line_spacing: 2.0,
         ..ParagraphStyle::default()
     };
-    let layout = fragment("a\n\na", &[plain(4)], &style)?;
+    let fragment = fragment("a\n\na", &[plain(4)], &style)?;
     assert_eq!(
-        boxes(&layout),
+        boxes(&fragment),
         [(0.0, 10.0, 8.0), (10.0, 14.0, 18.0), (24.0, 12.0, 32.0)]
     );
     Ok(())
@@ -234,26 +234,26 @@ fn the_empty_line_after_the_last_separator_lies_below_the_paragraph_spacing() ->
         paragraph_spacing: 4.0,
         ..ParagraphStyle::default()
     };
-    let layout = fragment("a\na\n", &[plain(4)], &style)?;
+    let fragment = fragment("a\na\n", &[plain(4)], &style)?;
     assert_eq!(
-        boxes(&layout),
+        boxes(&fragment),
         [(0.0, 14.0, 8.0), (14.0, 14.0, 22.0), (28.0, 14.0, 36.0)]
     );
-    assert_eq!(layout.lines[2].paragraph, 1);
-    assert_eq!(layout.lines[2].text_start, 4);
+    assert_eq!(fragment.lines[2].paragraph, 1);
+    assert_eq!(fragment.lines[2].text_start, 4);
     Ok(())
 }
 
 #[test]
 fn a_line_grows_by_whole_points_where_its_ink_reaches_into_an_earlier_paragraph() -> Result {
     let style = ParagraphStyle::default();
-    let layout = fragment("p\nT", &[plain(3)], &style)?;
-    assert_eq!(layout.lines[0].ink, Some((3.0, 11.0)));
-    assert_eq!(boxes(&layout), [(0.0, 10.0, 8.0), (10.0, 15.0, 23.0)]);
-    assert_eq!(layout.lines[1].ink, Some((11.0, 23.0)));
-    assert_eq!(layout.lines[0].held, (0.0, 11.0));
-    assert_eq!(layout.lines[1].held, (11.0, 25.0));
-    assert_eq!(layout.clear_ink, Some((3.0, 23.0)));
+    let fragment = fragment("p\nT", &[plain(3)], &style)?;
+    assert_eq!(fragment.lines[0].ink, Some((3.0, 11.0)));
+    assert_eq!(boxes(&fragment), [(0.0, 10.0, 8.0), (10.0, 15.0, 23.0)]);
+    assert_eq!(fragment.lines[1].ink, Some((11.0, 23.0)));
+    assert_eq!(fragment.lines[0].held, (0.0, 11.0));
+    assert_eq!(fragment.lines[1].held, (11.0, 25.0));
+    assert_eq!(fragment.clear_ink, Some((3.0, 23.0)));
     Ok(())
 }
 
@@ -264,14 +264,14 @@ fn a_line_grows_where_its_background_reaches_into_the_ink_above() -> Result {
         background: Some(7),
         ..plain(3)
     };
-    let layout = fragment("p\na", &[plain(2), mark], &style)?;
-    assert_eq!(boxes(&layout), [(0.0, 10.0, 8.0), (10.0, 11.0, 19.0)]);
+    let fragment = fragment("p\na", &[plain(2), mark], &style)?;
+    assert_eq!(boxes(&fragment), [(0.0, 10.0, 8.0), (10.0, 11.0, 19.0)]);
     assert_eq!(
-        edges(&layout.backgrounds),
+        edges(&fragment.backgrounds),
         [(RectangleKind::Background, [0.0, 11.0, 5.0, 21.0])]
     );
-    assert_eq!(layout.backgrounds[0].color, 7);
-    assert_eq!(layout.lines[1].painted, Some((11.0, 21.0)));
+    assert_eq!(fragment.backgrounds[0].color, 7);
+    assert_eq!(fragment.lines[1].painted, Some((11.0, 21.0)));
     Ok(())
 }
 
@@ -282,9 +282,9 @@ fn an_underline_breaks_around_descenders_and_a_strikethrough_does_not() -> Resul
         is_underlined: true,
         ..plain(3)
     };
-    let layout = fragment("apa", &[run], &ParagraphStyle::default())?;
-    assert!(layout.is_decorated());
-    let drawn = edges(&layout.decorations(0..1, 1.0));
+    let fragment = fragment("apa", &[run], &ParagraphStyle::default())?;
+    assert!(fragment.is_decorated());
+    let drawn = edges(&fragment.decorations(0..1, 1.0));
     let [struck, first, second] = drawn.as_slice() else {
         return Err(format!("{drawn:?} are not a strikethrough and an underline in two").into());
     };
@@ -301,9 +301,9 @@ fn decorations_of_some_lines_leave_out_the_others() -> Result {
         is_struck: true,
         ..plain(6)
     };
-    let layout = fragment("a\na\na\n", &[run], &ParagraphStyle::default())?;
+    let fragment = fragment("a\na\na\n", &[run], &ParagraphStyle::default())?;
     let lines = |lines| {
-        let drawn = layout.decorations(lines, 1.0);
+        let drawn = fragment.decorations(lines, 1.0);
         drawn.iter().map(|it| it.line).collect::<Vec<_>>()
     };
     assert_eq!(lines(0..4), [0, 1, 2]);
@@ -322,8 +322,8 @@ fn a_strikethrough_narrower_than_its_thickness_draws() -> Result {
         is_struck: true,
         ..plain(1)
     };
-    let layout = fragment_in(font, "a", &[run], &ParagraphStyle::default())?;
-    let drawn = edges(&layout.decorations(0..1, 1.0));
+    let fragment = fragment_in(font, "a", &[run], &ParagraphStyle::default())?;
+    let drawn = edges(&fragment.decorations(0..1, 1.0));
     let [(RectangleKind::Strikethrough, [left, _, right, _])] = drawn.as_slice() else {
         return Err(format!("{drawn:?} is not one strikethrough").into());
     };
@@ -340,9 +340,9 @@ fn a_font_that_draws_upside_down_has_ink() -> Result {
         },
         ..font()?
     };
-    let layout = fragment_in(font, "p", &[plain(1)], &ParagraphStyle::default())?;
-    assert_eq!(layout.glyph_ink.drawn, Some((1.0, 2.0)));
-    let ink = layout.lines[0].ink.map(|(top, bottom)| bottom - top);
+    let fragment = fragment_in(font, "p", &[plain(1)], &ParagraphStyle::default())?;
+    assert_eq!(fragment.glyph_ink.drawn, Some((1.0, 2.0)));
+    let ink = fragment.lines[0].ink.map(|(top, bottom)| bottom - top);
     assert_eq!(ink, Some(8.0));
     Ok(())
 }
@@ -356,9 +356,9 @@ fn a_glyph_that_draws_a_document_has_the_ink_of_its_fonts_bounding_box() -> Resu
     svg.extend(u16::try_from(document.len())?.to_be_bytes());
     svg.extend(document);
     let font = font_with(Some((*b"SVG ", svg)))?;
-    let layout = fragment_in(font, " a", &[plain(2)], &ParagraphStyle::default())?;
-    assert_eq!(layout.glyph_ink.drawn, Some((0.0, 12.0)));
-    let ink = layout.lines[0].ink.map(|(top, bottom)| bottom - top);
+    let fragment = fragment_in(font, " a", &[plain(2)], &ParagraphStyle::default())?;
+    assert_eq!(fragment.glyph_ink.drawn, Some((0.0, 12.0)));
+    let ink = fragment.lines[0].ink.map(|(top, bottom)| bottom - top);
     assert_eq!(ink, Some(15.0));
     Ok(())
 }
@@ -377,8 +377,8 @@ fn a_background_lies_behind_upside_down_text_without_metrics() -> Result {
         background: Some(0),
         ..plain(1)
     };
-    let layout = fragment_in(font, "a", &[run], &ParagraphStyle::default())?;
-    let heights: Vec<_> = layout.backgrounds.iter().map(|it| it.height).collect();
+    let fragment = fragment_in(font, "a", &[run], &ParagraphStyle::default())?;
+    let heights: Vec<_> = fragment.backgrounds.iter().map(|it| it.height).collect();
     assert_eq!(heights, [10.0]);
     Ok(())
 }
@@ -389,7 +389,7 @@ fn a_link_lies_on_each_of_its_lines_without_the_line_break() -> Result {
         link: Some(3),
         ..plain(4)
     };
-    let layout = fragment(
+    let fragment = fragment(
         "aa\u{2028}a a",
         &[plain(1), link, plain(6)],
         &ParagraphStyle::default(),
@@ -400,7 +400,7 @@ fn a_link_lies_on_each_of_its_lines_without_the_line_break() -> Result {
         left,
         right,
     };
-    assert_eq!(layout.links, [extent(0, 5.0, 10.0), extent(1, 0.0, 5.0)]);
+    assert_eq!(fragment.links, [extent(0, 5.0, 10.0), extent(1, 0.0, 5.0)]);
     Ok(())
 }
 
@@ -414,7 +414,7 @@ fn the_lines_around_a_shape_stay_clear_of_it() -> Result {
         }),
         ..plain(3)
     };
-    let layout = fragment(
+    let fragment = fragment(
         "p\n\u{2022}a",
         &[plain(2), bullet, plain(4)],
         &ParagraphStyle::default(),
@@ -425,18 +425,18 @@ fn the_lines_around_a_shape_stay_clear_of_it() -> Result {
         left: 0.0,
         right: 5.0,
     };
-    assert_eq!(layout.shapes, [extent]);
-    assert_eq!(boxes(&layout), [(0.0, 10.0, 8.0), (10.0, 11.0, 19.0)]);
-    assert_eq!(layout.lines[1].painted, Some((11.0, 15.0)));
+    assert_eq!(fragment.shapes, [extent]);
+    assert_eq!(boxes(&fragment), [(0.0, 10.0, 8.0), (10.0, 11.0, 19.0)]);
+    assert_eq!(fragment.lines[1].painted, Some((11.0, 15.0)));
     Ok(())
 }
 
 #[test]
 fn a_fragment_without_text_has_no_lines() -> Result {
-    let layout = fragment("", &[], &ParagraphStyle::default())?;
-    assert_eq!(layout.lines.len(), 0);
-    assert_eq!((layout.height, layout.advance), (0.0, 0.0));
-    assert_eq!(layout.glyph_ink.drawn, None);
+    let fragment = fragment("", &[], &ParagraphStyle::default())?;
+    assert_eq!(fragment.lines.len(), 0);
+    assert_eq!((fragment.height, fragment.advance), (0.0, 0.0));
+    assert_eq!(fragment.glyph_ink.drawn, None);
     Ok(())
 }
 
@@ -449,8 +449,8 @@ fn a_first_word_counts_with_the_text_before_it_on_its_line() -> Result {
         let style = ParagraphStyle::default();
         let words = measured.ranges(&text, &analysis);
         with_fragment(font()?, &text, &[plain(17)], &style, |input| {
-            let layout = layout(input, &mut GlyphInkCache::default());
-            TextWidths::measure(input, &layout.lines, &words, measured)
+            let fragment = layout(input, &mut GlyphInkCache::default());
+            TextWidths::measure(input, &fragment.lines, &words, measured)
         })
     };
     let first = widths(MeasuredWords::First)?;
@@ -478,9 +478,9 @@ fn row(is_right_to_left: bool, second: CellAlignment) -> Result<LayoutFragment> 
     with_fragment(font()?, "a\u{2028}p", &[plain(3)], &style, |first| {
         with_fragment(font()?, "T ", &[run], &style, |other| {
             let mut cache = GlyphInkCache::default();
-            let layouts = [layout(first, &mut cache), layout(other, &mut cache)];
-            let cell = |layout, paragraphs, range, alignment, left| RowCell {
-                layout,
+            let fragments = [layout(first, &mut cache), layout(other, &mut cache)];
+            let cell = |fragment, paragraphs, range, alignment, left| RowCell {
+                fragment,
                 paragraphs,
                 range,
                 alignment,
@@ -489,8 +489,8 @@ fn row(is_right_to_left: bool, second: CellAlignment) -> Result<LayoutFragment> 
             };
             let start = CellAlignment::Start;
             let cells = [
-                cell(&layouts[0], first.paragraphs, 0..3, start, 10.0),
-                cell(&layouts[1], other.paragraphs, 4..6, second, 60.0),
+                cell(&fragments[0], first.paragraphs, 0..3, start, 10.0),
+                cell(&fragments[1], other.paragraphs, 4..6, second, 60.0),
             ];
             layout_row(&cells, &metrics)
         })

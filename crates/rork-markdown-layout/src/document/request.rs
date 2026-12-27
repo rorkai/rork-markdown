@@ -212,7 +212,7 @@ impl BlockRequest<'_> {
     }
 
     /// Returns the room of a table, or `None` for another block.
-    pub(super) fn table_room(&self) -> Option<AvailableTableWidth> {
+    pub(super) fn available_table_width(&self) -> Option<AvailableTableWidth> {
         self.table.as_ref().map(|table| table.room)
     }
 

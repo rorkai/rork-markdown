@@ -106,7 +106,8 @@ package struct LayoutFragmentID: Hashable, Sendable {
     let block: UInt64
     fileprivate let version: UInt64
 
-    /// The fragment's index among the fragments of its block.
+    /// The index of the fragment's element among the elements of its part of the block, laid out or
+    /// not.
     package let index: Int
 
     /// The name of the fragment right after this one in the same part of its block.
@@ -2849,10 +2850,10 @@ package final class DocumentLayout {
         return (entry.fragments[position].shown, (entry.fragmentsStyle ?? styleReference).core)
     }
 
-    /// Returns the first fragment of the part of a block that holds a fragment, whether it is laid
+    /// Returns the first element of the part of a block that holds a fragment, whether it is laid
     /// out or not.
     ///
-    /// Only this fragment holds the header row of a table and the language of a code block.
+    /// Only this element holds the header row of a table and the language of a code block.
     ///
     /// - Parameter id: The fragment's id.
     /// - Returns: `nil` if the document removed or replaced the fragment's block.

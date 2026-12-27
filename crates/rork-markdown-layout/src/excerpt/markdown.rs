@@ -179,7 +179,7 @@ impl<'a> MarkdownWriter<'a> {
 
     /// Returns the code unit of the source before an offset, or `None` when the element of a record
     /// does not hold it.
-    fn element_before(&self, offset: u32, index: usize) -> Option<u16> {
+    fn code_unit_before(&self, offset: u32, index: usize) -> Option<u16> {
         let before = offset.checked_sub(1)?..offset;
         self.joined.source(index, before).first().copied()
     }
@@ -250,7 +250,7 @@ impl<'a> MarkdownWriter<'a> {
         };
         while end > record.start
             && matches!(
-                self.element_before(end, last),
+                self.code_unit_before(end, last),
                 Some(LINE_FEED | CARRIAGE_RETURN)
             )
         {
@@ -489,7 +489,7 @@ impl MarkdownWriter<'_> {
             line_break.clear();
             let is_escaped = record.start > above
                 && record.start >= self.range.start
-                && self.element_before(record.start, child) == Some(BACKSLASH);
+                && self.code_unit_before(record.start, child) == Some(BACKSLASH);
             if is_escaped && (place == Place::Table || !is_in_code) {
                 text.push('\\');
             }

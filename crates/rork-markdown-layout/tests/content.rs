@@ -402,7 +402,7 @@ fn waiting_text_shows_until_the_parser_knows_what_it_is() {
 }
 
 #[test]
-fn a_layout_finds_what_differs_in_the_document_of_another_parser() {
+fn content_finds_what_differs_in_the_document_of_another_parser() {
     let mut host = Host::of("One\n\nTwo\n\nThree\n\n");
     let mut other = Parser::new();
     let _ = other.push(b"One\n\n2\n\n");

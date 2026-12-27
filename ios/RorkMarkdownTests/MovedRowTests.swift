@@ -254,7 +254,7 @@ func shorterScrollViewLaysOutTheTextItJumpsTo() async throws {
     let distant = try await DistantCell(adjustsScroll: false)
     let jobs = HeldJobs()
     let document = TestDocument((0..<200).map { .paragraph([.text("Line \($0)")]) })
-    let layout = unlaidOut(document, jobs: jobs)
+    let layout = makePendingLayout(document, jobs: jobs)
     layout.synchronousBudget = .zero
     distant.surface.layout = layout
     distant.surface.frame.size.height = layout.height

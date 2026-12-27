@@ -1,6 +1,6 @@
 //! Tests of the exports that build the text of a block with the attributes of a style.
 
-use super::fragment::{contents as layout_contents, create, free as free_layout};
+use super::fragment::{contents as fragment_contents, create, free as free_fragment};
 use super::*;
 use crate::tests::content::{TestContent, free as free_element, take_patch};
 
@@ -250,7 +250,7 @@ fn free(mut text: *mut RmdAttributedText) {
 }
 
 #[test]
-fn a_block_of_code_lends_its_text_to_the_layout_fragment() {
+fn a_block_of_code_gives_its_text_to_the_layout_fragment() {
     let _exclusive = exclusive();
     let block = Block::new("```\nab\n\ta\n```\n");
     let colors = [RmdCodeColor {
@@ -287,16 +287,16 @@ fn a_block_of_code_lends_its_text_to_the_layout_fragment() {
     // SAFETY: The tab stops belong to the text too.
     let stops = unsafe { borrowed(style.tab_stops, style.tab_stop_count) };
     assert_eq!((stops.len(), stops[0].location), (64, 22.0));
-    let (status, layout) = create(block.fonts.state(), Some(&input));
+    let (status, fragment) = create(block.fonts.state(), Some(&input));
     assert_eq!(status, RMD_OK);
     free(text);
-    let (status, contents) = layout_contents(layout);
+    let (status, contents) = fragment_contents(fragment);
     assert_eq!((status, contents.line_count), (RMD_OK, 2));
-    free_layout(layout);
+    free_fragment(fragment);
 }
 
 #[test]
-fn a_row_lends_the_places_of_its_cells() {
+fn a_row_gives_the_places_of_its_cells() {
     let _exclusive = exclusive();
     let table = Block::new("| ab | |\n| --- | :-: |\n");
     let (status, text) = table.text(&OPTIONS);
@@ -345,7 +345,7 @@ fn a_thematic_break_comes_with_the_shape_that_keeps_room_for_it() {
 }
 
 #[test]
-fn a_heading_lends_its_links_formulas_and_images() {
+fn a_heading_gives_its_links_formulas_and_images() {
     let _exclusive = exclusive();
     let block = Block::new("## **a** [b](c) \\(x\\) ![d](e)\n");
     let mut requests: Vec<(&str, u32, u32)> = Vec::new();
@@ -431,14 +431,14 @@ fn without_callbacks_a_formula_shows_its_source_and_an_image_its_alternative_tex
     let characters = String::from_utf16_lossy(characters);
     assert_eq!(characters, "\u{2066}x\u{2069} d");
     assert_eq!(formulas[0].fonts, RMD_NO_INDEX);
-    let (status, layout) = create(block.fonts.state(), Some(input));
+    let (status, fragment) = create(block.fonts.state(), Some(input));
     assert_eq!(status, RMD_OK);
-    free_layout(layout);
+    free_fragment(fragment);
     free(text);
 }
 
 #[test]
-fn a_list_lends_its_markers_with_the_shapes_that_keep_room_for_them() {
+fn a_list_gives_its_markers_with_the_shapes_that_keep_room_for_them() {
     let _exclusive = exclusive();
     let block = Block::new("- > a\n");
     let mut requests: Vec<(&str, u32, u32)> = Vec::new();
@@ -493,9 +493,9 @@ fn a_list_lends_its_markers_with_the_shapes_that_keep_room_for_them() {
         .map(|range| (range.start, range.end))
         .collect();
     assert_eq!(ranges, [(0, 3), (0, 3), (2, 3), (2, 3), (2, 3)]);
-    let (status, layout) = create(block.fonts.state(), Some(&held.input));
+    let (status, fragment) = create(block.fonts.state(), Some(&held.input));
     assert_eq!(status, RMD_OK);
-    free_layout(layout);
+    free_fragment(fragment);
     free(text);
 }
 

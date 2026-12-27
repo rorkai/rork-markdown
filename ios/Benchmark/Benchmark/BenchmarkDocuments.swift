@@ -94,17 +94,17 @@ enum BenchmarkDocuments {
     ///
     /// Its formulas, list items and paragraphs are about as many and as long as those of the
     /// Claude attempt with the most formulas in s1K, one of the datasets of `docs/Math.md`.
-    static func makeMathLayout() -> String {
+    static func mathText() -> String {
         String(decoding: resource("math-document", extension: "txt"), as: UTF8.self)
     }
 
     /// The Markdown source of eight documents with 150 formulas each.
     ///
-    /// Each is the text of ``makeMathLayout()`` with the letters of its formulas moved along the
-    /// alphabet by another distance, because the replies of a chat rarely repeat a formula and the
-    /// library lays out a repeated one only once.
+    /// Each is the text of ``mathText()`` with the letters of its formulas moved along the alphabet
+    /// by another distance, because the replies of a chat rarely repeat a formula and the library
+    /// lays out a repeated one only once.
     static func mathChat() -> [String] {
-        let document = Array(makeMathLayout().utf8)
+        let document = Array(mathText().utf8)
         let distances: Range<UInt8> = 0..<8
         return distances.map { distance in
             var shifted = document

@@ -4,13 +4,15 @@ use std::ops::Range;
 
 use rork_markdown_core::TextCounts;
 
-use super::elements::{ChangedElements, ElementCounts, Elements, LINES_PER_ELEMENT, TextElement};
+use super::elements::{
+    ChangedElements, ElementCounts, LINES_PER_ELEMENT, TextElement, TextElements,
+};
 use super::{ChangedPart, DocumentContentChange, PLAIN_TEXT_PART, PartChange, narrow};
 
 /// The parts of the text that comes after the blocks.
 #[derive(Clone, Debug, Default)]
 pub(super) struct PlainText {
-    parts: Vec<Elements>,
+    parts: Vec<TextElements>,
     /// The offset of the text in the source, in UTF-16 code units.
     start: u32,
     /// The length of the text in bytes.
@@ -24,7 +26,7 @@ impl PlainText {
         self.parts.len()
     }
 
-    pub(super) fn part(&self, index: usize) -> Option<(u64, &Elements)> {
+    pub(super) fn part(&self, index: usize) -> Option<(u64, &TextElements)> {
         self.parts
             .get(index)
             .map(|elements| (PLAIN_TEXT_PART | index as u64, elements))
@@ -77,7 +79,7 @@ impl PlainText {
             let part_change = if let Some(part) = self.parts.get_mut(index) {
                 part.follow_plain_text(element).map(ChangedElements::change)
             } else {
-                self.parts.push(Elements::plain_text(element));
+                self.parts.push(TextElements::plain_text(element));
                 Some(PartChange::New)
             };
             if let Some(part_change) = part_change {

@@ -36,7 +36,7 @@ use rork_markdown_core::{
 };
 
 pub use elements::{
-    Container, CutContainer, ElementCounts, Elements, LINES_PER_ELEMENT, TextElement,
+    Container, CutContainer, ElementCounts, LINES_PER_ELEMENT, TextElement, TextElements,
 };
 pub use part::PartContent;
 
@@ -172,7 +172,7 @@ pub struct DocumentContentChange {
 pub struct DocumentContent {
     generation: u64,
     revision: u64,
-    parts: Vec<(u64, Elements)>,
+    parts: Vec<(u64, TextElements)>,
     /// The ids of the blocks and the index of the first part of each.
     blocks: Vec<(u64, usize)>,
     plain_text: PlainText,
@@ -200,7 +200,7 @@ impl DocumentContent {
     /// The first part of a block has the id of its block, and [`PART_BLOCK_BITS`] says where the id
     /// of another part holds its position. The id of plain text has the bit [`PLAIN_TEXT_PART`].
     #[must_use]
-    pub fn part(&self, index: usize) -> Option<(u64, &Elements)> {
+    pub fn part(&self, index: usize) -> Option<(u64, &TextElements)> {
         match index.checked_sub(self.parts.len()) {
             None => self.parts.get(index).map(|(id, elements)| (*id, elements)),
             Some(index) => self.plain_text.part(index),
@@ -300,7 +300,7 @@ impl DocumentContent {
             .blocks
             .get(first)
             .map_or(self.parts.len(), |&(_, part)| part);
-        let mut earlier: HashMap<u64, Vec<Elements>> = HashMap::new();
+        let mut earlier: HashMap<u64, Vec<TextElements>> = HashMap::new();
         for (id, elements) in self.parts.drain(first_part..) {
             earlier.entry(block_id(id)).or_default().push(elements);
         }
@@ -365,11 +365,11 @@ fn block_id(part: u64) -> u64 {
 /// it.
 fn update_block(
     block: &Block<'_>,
-    mut parts: Vec<Elements>,
+    mut parts: Vec<TextElements>,
     hint: usize,
     index: usize,
     change: &mut DocumentContentChange,
-) -> Vec<Elements> {
+) -> Vec<TextElements> {
     let hint = first_changed_record(block, &parts, hint);
     let new_parts = split(block, &parts, hint)
         .map_or_else(|| vec![None], |parts| parts.into_iter().map(Some).collect());
@@ -382,11 +382,11 @@ fn update_block(
     for (position, part) in new_parts.into_iter().enumerate() {
         let part_change = match parts.get_mut(position) {
             None => {
-                parts.push(Elements::new(block, part));
+                parts.push(TextElements::new(block, part));
                 Some((PartChange::New, 0))
             }
             Some(elements) if content(part.as_ref()) != content(elements.part()) => {
-                *elements = Elements::new(block, part);
+                *elements = TextElements::new(block, part);
                 Some((PartChange::Replaced, 0))
             }
             Some(elements) => part::first_change(part.as_ref(), elements.part(), hint)
@@ -411,7 +411,7 @@ fn update_block(
 /// attributes can change, as those of a list do that turns loose. The elements of the block's root
 /// notice such a change of the root. The parts of a block hold copies of the lists, items and
 /// quotes around them, so the first of these that looks different lowers the hint.
-fn first_changed_record(block: &Block<'_>, earlier: &[Elements], hint: usize) -> usize {
+fn first_changed_record(block: &Block<'_>, earlier: &[TextElements], hint: usize) -> usize {
     let held = earlier.partition_point(|elements| part_start(elements) < hint);
     let Some(elements) = held.checked_sub(1).map(|held| &earlier[held]) else {
         return hint;
@@ -430,12 +430,12 @@ fn first_changed_record(block: &Block<'_>, earlier: &[Elements], hint: usize) ->
         .map_or(hint, |(record, _)| record)
 }
 
-fn part_start(elements: &Elements) -> usize {
+fn part_start(elements: &TextElements) -> usize {
     elements.part().map_or(0, |part| part.records.start)
 }
 
 /// Splits a block at the cards inside it, and looks only at the part of it that can have changed.
-fn split(block: &Block<'_>, earlier: &[Elements], hint: usize) -> Option<Vec<Part>> {
+fn split(block: &Block<'_>, earlier: &[TextElements], hint: usize) -> Option<Vec<Part>> {
     let unchanged = hint.checked_sub(1);
     let kept = earlier
         .partition_point(|elements| part_start(elements) < hint)

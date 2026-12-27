@@ -17,7 +17,7 @@ const TAB: u16 = 0x09;
 pub struct CellText {
     /// The offsets of the text, which are equal for a cell without text beside other cells.
     pub range: Range<u32>,
-    /// The look of the line of a cell without text.
+    /// The attributes of the line of a cell without text.
     pub run: TextRun,
     /// Where the lines lie in the column.
     pub alignment: CellAlignment,

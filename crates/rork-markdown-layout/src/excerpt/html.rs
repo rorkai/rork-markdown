@@ -445,8 +445,9 @@ impl HtmlWriter<'_> {
 
 /// Moves the characters that finish a grapheme cluster to the text that the cluster starts in.
 ///
-/// A link can end between a letter and its accent, and the document then shows both in the look of
-/// the letter. No character before U+0300 goes on with a cluster, so most text needs no search.
+/// A link can end between a letter and its accent, and the document then shows both with the
+/// attributes of the letter. No character before U+0300 goes on with a cluster, so most text needs
+/// no search.
 fn join_clusters(texts: &mut [(usize, String)]) {
     let can_go_on = |text: &str| text.starts_with(|first| first >= '\u{300}');
     if !texts.iter().skip(1).any(|(_, text)| can_go_on(text)) {

@@ -7027,7 +7027,7 @@ fn the_empty_line_after_a_last_paragraph_without_text_is_14_points_high()
 }
 
 #[test]
-fn the_empty_line_takes_the_font_before_the_line_end_only_when_all_conditions_hold()
+fn the_empty_line_takes_the_font_before_the_line_end_only_after_some_characters()
 -> Result<(), Box<dyn std::error::Error>> {
     let boxes = |text: &str, split: u32| split_line_boxes(text, split, &width(30.0));
     let font_before = [(0.0, 10.0, 8.0), (10.0, 10.0, 18.0)];

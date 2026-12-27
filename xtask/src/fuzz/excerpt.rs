@@ -547,8 +547,8 @@ impl<'a> Reader<'a> {
                 let text = String::from_utf16_lossy(text);
                 let mut cluster = 0;
                 for end in grapheme_cluster_ends(&text) {
-                    let elements = text[cluster..end].encode_utf16().count();
-                    let next = start + u32::try_from(elements).unwrap_or(0);
+                    let units = text[cluster..end].encode_utf16().count();
+                    let next = start + u32::try_from(units).unwrap_or(0);
                     places.push(start..next);
                     (start, cluster) = (next, end);
                 }

@@ -6,9 +6,9 @@
 //! [`paragraphs`] cuts the text, [`typesetter_text`] replaces the characters that the typesetter
 //! would read in another way, and [`fonts`] finds the fonts of a paragraph.
 //!
-//! A font can join letters of different looks in one glyph. [`split_glyphs`] finds such glyphs in
-//! the lines, and [`divide`] keeps the typesetter from joining the letters. [`text_runs`] then
-//! gives the runs that [`fragment::layout`](crate::fragment::layout) takes.
+//! A font can join letters with different attributes in one glyph. [`split_glyphs`] finds such
+//! glyphs in the lines, and [`divide`] keeps the typesetter from joining the letters. [`text_runs`]
+//! then gives the runs that [`fragment::layout`](crate::fragment::layout) takes.
 //!
 //! Offsets count UTF-16 code units, from the start of the element's text unless their docs say
 //! otherwise.

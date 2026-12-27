@@ -552,13 +552,13 @@ impl ChangedElements {
 /// does a display formula that is too long to typeset. Every other block is one element. There is
 /// always at least one element.
 #[derive(Clone, Debug)]
-pub struct Elements {
+pub struct TextElements {
     shared: Shared,
     part: Option<Part>,
     items: Vec<Arc<TextElement>>,
 }
 
-impl Elements {
+impl TextElements {
     pub(super) fn new(block: &Block<'_>, part: Option<Part>) -> Self {
         let mut elements = Self {
             shared: Shared::default(),

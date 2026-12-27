@@ -1,4 +1,4 @@
-//! The look of a document, as far as the text of its elements depends on it.
+//! The style of a document, as far as the text of its elements depends on it.
 //!
 //! The host names each font and each color of a [`LayoutStyle`] by a number of its own, so one
 //! style serves every font state, and a color can change with the color scheme without another
@@ -24,15 +24,15 @@ pub struct LayoutStyle {
     pub table_header: TextStyle,
     /// Whether header rows take the bold face of their font.
     pub is_table_header_bold: bool,
-    /// The look of code spans.
+    /// The style of code spans.
     pub code_span: CodeSpanStyle,
-    /// The look of links.
+    /// The style of links.
     pub link: LinkStyle,
-    /// The look of quotes.
+    /// The style of quotes.
     pub quote: QuoteStyle,
-    /// The looks of lists without numbers at levels 1 to 10, the last of which deeper ones have.
+    /// The styles of lists without numbers at levels 1 to 10, the last of which deeper ones have.
     pub bulleted_lists: [ListStyle; LIST_LEVELS],
-    /// The looks of ordered lists at levels 1 to 10, the last of which deeper ones have.
+    /// The styles of ordered lists at levels 1 to 10, the last of which deeper ones have.
     pub ordered_lists: [ListStyle; LIST_LEVELS],
     /// The host's number of the color of the characters that stand for bullets, which draw nothing
     /// because the host draws each bullet as a shape.
@@ -75,10 +75,10 @@ pub struct TextStyle {
     pub line_height: LineHeight,
 }
 
-/// The number of levels of lists that have a look of their own.
+/// The number of levels of lists that have a style of their own.
 pub const LIST_LEVELS: usize = 10;
 
-/// The look of the lists of one kind at one level.
+/// The style of the lists of one kind at one level.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ListStyle {
     /// The least distance that a list moves its text from the text around it, or `None` for the
@@ -101,7 +101,7 @@ pub struct ListStyle {
     pub task_box_size: f64,
 }
 
-/// The look of quotes.
+/// The style of quotes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct QuoteStyle {
     /// The text in quotes, in which a heading keeps its own font.
@@ -230,7 +230,7 @@ impl StyleFont {
 }
 
 impl LayoutStyle {
-    /// Returns the look of a list at a level, which is 1 for a list in no other list.
+    /// Returns the style of a list at a level, which is 1 for a list in no other list.
     pub(crate) fn list(&self, level: u32, is_ordered: bool) -> &ListStyle {
         let lists = if is_ordered {
             &self.ordered_lists

@@ -638,15 +638,15 @@ enum PanicChecks {
         guard state != nil else {
             return check.failing("could not create a font state before the check")
         }
-        var layout = unwritten
-        let status = panicking(in: check.export) { layoutFragment(state, into: &layout) }
+        var fragment = unwritten
+        let status = panicking(in: check.export) { layoutFragment(state, into: &fragment) }
         check.expect(status, RMD_PANIC)
-        check.expect(layout == nil, "left a layout fragment in its output")
+        check.expect(fragment == nil, "left a layout fragment in its output")
         check.expect(
-            layoutFragment(state, into: &layout) == RMD_OK,
+            layoutFragment(state, into: &fragment) == RMD_OK,
             "failed with the same font state once the panic was over"
         )
-        _ = rmd_layout_fragment_free(&layout)
+        _ = rmd_layout_fragment_free(&fragment)
         _ = rmd_font_state_free(&state)
         return check.result
     }
@@ -689,215 +689,217 @@ enum PanicChecks {
         guard state != nil else {
             return check.failing("could not create a font state before the check")
         }
-        func placeRow(into layout: inout OpaquePointer?) -> RmdStatus {
+        func placeRow(into fragment: inout OpaquePointer?) -> RmdStatus {
             withUnsafePointer(to: RmdCellPlacement(left: 0, width: 200, text_width: .infinity)) {
                 var placement = RmdRowPlacement()
                 placement.cells = $0
                 placement.cell_count = 1
                 return withRow {
-                    rmd_layout_fragment_create_row(state, &$0, nil, &placement, &layout)
+                    rmd_layout_fragment_create_row(state, &$0, nil, &placement, &fragment)
                 }
             }
         }
-        var layout = unwritten
-        let status = panicking(in: check.export) { placeRow(into: &layout) }
+        var fragment = unwritten
+        let status = panicking(in: check.export) { placeRow(into: &fragment) }
         check.expect(status, RMD_PANIC)
-        check.expect(layout == nil, "left a layout fragment in its output")
+        check.expect(fragment == nil, "left a layout fragment in its output")
         check.expect(
-            placeRow(into: &layout) == RMD_OK && layout != nil,
+            placeRow(into: &fragment) == RMD_OK && fragment != nil,
             "failed with the same font state once the panic was over"
         )
-        _ = rmd_layout_fragment_free(&layout)
+        _ = rmd_layout_fragment_free(&fragment)
         _ = rmd_font_state_free(&state)
         return check.result
     }
 
     private static func layoutFragmentContents() -> PanicCheck {
         var check = Expectations(export: "rmd_layout_fragment_contents")
-        var layout = makeFragment()
-        guard layout != nil else {
+        var fragment = makeFragment()
+        guard fragment != nil else {
             return check.failing("could not lay out an element before the check")
         }
         var contents = RmdLayoutFragmentContents()
         contents.line_count = 99
-        let status = panicking(in: check.export) { rmd_layout_fragment_contents(layout, &contents) }
+        let status = panicking(in: check.export) {
+            rmd_layout_fragment_contents(fragment, &contents)
+        }
         check.expect(status, RMD_PANIC)
         check.expect(contents.line_count == 0, "left \(contents.line_count) lines in its output")
         check.expect(
-            rmd_layout_fragment_contents(layout, &contents) == RMD_OK && contents.line_count == 1,
+            rmd_layout_fragment_contents(fragment, &contents) == RMD_OK && contents.line_count == 1,
             "gave \(contents.line_count) lines once the panic was over"
         )
-        _ = rmd_layout_fragment_free(&layout)
+        _ = rmd_layout_fragment_free(&fragment)
         return check.result
     }
 
     private static func layoutFragmentParagraph() -> PanicCheck {
         var check = Expectations(export: "rmd_layout_fragment_paragraph")
-        var layout = makeFragment()
-        guard layout != nil else {
+        var fragment = makeFragment()
+        guard fragment != nil else {
             return check.failing("could not lay out an element before the check")
         }
         var paragraph = RmdFragmentParagraph()
         paragraph.display_list = unwritten
         let status = panicking(in: check.export) {
-            rmd_layout_fragment_paragraph(layout, 0, &paragraph)
+            rmd_layout_fragment_paragraph(fragment, 0, &paragraph)
         }
         check.expect(status, RMD_PANIC)
         check.expect(paragraph.display_list == nil, "left a display list in its output")
         check.expect(
-            rmd_layout_fragment_paragraph(layout, 0, &paragraph) == RMD_OK
+            rmd_layout_fragment_paragraph(fragment, 0, &paragraph) == RMD_OK
                 && paragraph.text_length == UInt32(paragraphText.utf16.count),
             "gave \(paragraph.text_length) code units once the panic was over"
         )
-        _ = rmd_layout_fragment_free(&layout)
+        _ = rmd_layout_fragment_free(&fragment)
         return check.result
     }
 
     private static func layoutFragmentDecorations() -> PanicCheck {
         var check = Expectations(export: "rmd_layout_fragment_decorations")
-        var layout = makeFragment()
-        guard layout != nil else {
+        var fragment = makeFragment()
+        guard fragment != nil else {
             return check.failing("could not lay out an element before the check")
         }
         var count = 99
         let status = panicking(in: check.export) {
-            rmd_layout_fragment_decorations(layout, 0, 1, 2, nil, 0, &count)
+            rmd_layout_fragment_decorations(fragment, 0, 1, 2, nil, 0, &count)
         }
         check.expect(status, RMD_PANIC)
         check.expect(count == 0, "left the count \(count) in its output")
         check.expect(
-            rmd_layout_fragment_decorations(layout, 0, 1, 2, nil, 0, &count) == RMD_OK
+            rmd_layout_fragment_decorations(fragment, 0, 1, 2, nil, 0, &count) == RMD_OK
                 && count == 1,
             "gave \(count) strikethroughs once the panic was over"
         )
-        _ = rmd_layout_fragment_free(&layout)
+        _ = rmd_layout_fragment_free(&fragment)
         return check.result
     }
 
     private static func layoutFragmentFree() -> PanicCheck {
         var check = Expectations(export: "rmd_layout_fragment_free")
-        var layout = makeFragment()
-        guard layout != nil else {
+        var fragment = makeFragment()
+        guard fragment != nil else {
             return check.failing("could not lay out an element before the check")
         }
-        let status = panicking(in: check.export) { rmd_layout_fragment_free(&layout) }
+        let status = panicking(in: check.export) { rmd_layout_fragment_free(&fragment) }
         check.expect(status, RMD_PANIC)
-        check.expect(layout == nil, "left the caller's layout fragment pointer set")
-        check.expect(rmd_layout_fragment_free(&layout) == RMD_OK, "failed on a cleared pointer")
+        check.expect(fragment == nil, "left the caller's layout fragment pointer set")
+        check.expect(rmd_layout_fragment_free(&fragment) == RMD_OK, "failed on a cleared pointer")
         return check.result
     }
 
     private static func documentContentCreate() -> PanicCheck {
         var check = Expectations(export: "rmd_document_content_create")
-        var layout = unwritten
-        let status = panicking(in: check.export) { rmd_document_content_create(&layout) }
+        var content = unwritten
+        let status = panicking(in: check.export) { rmd_document_content_create(&content) }
         check.expect(status, RMD_PANIC)
-        check.expect(layout == nil, "left document content in its output")
+        check.expect(content == nil, "left document content in its output")
         check.expect(
-            rmd_document_content_create(&layout) == RMD_OK,
+            rmd_document_content_create(&content) == RMD_OK,
             "failed once the panic was over"
         )
-        _ = rmd_document_content_free(&layout)
+        _ = rmd_document_content_free(&content)
         return check.result
     }
 
     private static func documentContentUpdate() -> PanicCheck {
         var check = Expectations(export: "rmd_document_content_update")
         var parser: OpaquePointer?
-        var layout: OpaquePointer?
+        var content: OpaquePointer?
         guard rmd_parser_create(0, &parser) == RMD_OK,
-            rmd_document_content_create(&layout) == RMD_OK
+            rmd_document_content_create(&content) == RMD_OK
         else {
             return check.failing("could not create a parser and document content before the check")
         }
         var change = RmdDocumentContentChange()
         change.part_count = 99
         let status = panicking(in: check.export) {
-            rmd_document_content_update(layout, parser, &change)
+            rmd_document_content_update(content, parser, &change)
         }
         check.expect(status, RMD_PANIC)
         check.expect(change.part_count == 0, "left \(change.part_count) parts in its output")
         check.expect(
-            rmd_document_content_update(layout, parser, &change) == RMD_POISONED,
+            rmd_document_content_update(content, parser, &change) == RMD_POISONED,
             "did not poison the parser"
         )
         check.expect(
             lastError(of: parser)?.contains(check.export) == true,
             "left a last error that does not name the export"
         )
-        _ = rmd_document_content_free(&layout)
+        _ = rmd_document_content_free(&content)
         _ = rmd_parser_free(&parser)
         return check.result
     }
 
     private static func documentContentShowPlainText() -> PanicCheck {
-        documentLayoutCall(named: "rmd_document_content_show_plain_text") { layout, change in
-            rmd_document_content_show_plain_text(layout, text, text.count, &change)
+        documentContentCall(named: "rmd_document_content_show_plain_text") { content, change in
+            rmd_document_content_show_plain_text(content, text, text.count, &change)
         }
     }
 
     private static func documentContentShowWaitingText() -> PanicCheck {
-        documentLayoutCall(named: "rmd_document_content_show_waiting_text") { layout, change in
-            rmd_document_content_show_waiting_text(layout, &change)
+        documentContentCall(named: "rmd_document_content_show_waiting_text") { content, change in
+            rmd_document_content_show_waiting_text(content, &change)
         }
     }
 
-    /// Checks a call that changes a layout and empties it when it panics.
-    private static func documentLayoutCall(
+    /// Checks a call that changes document content and empties it when it panics.
+    private static func documentContentCall(
         named export: String,
         _ call: (OpaquePointer?, inout RmdDocumentContentChange) -> RmdStatus
     ) -> PanicCheck {
         var check = Expectations(export: export)
-        var layout = plainTextLayout()
-        guard layout != nil else {
+        var content = plainTextContent()
+        guard content != nil else {
             return check.failing("could not lay out plain text before the check")
         }
         var change = RmdDocumentContentChange()
         change.part_count = 99
-        let status = panicking(in: export) { call(layout, &change) }
+        let status = panicking(in: export) { call(content, &change) }
         check.expect(status, RMD_PANIC)
         check.expect(change.part_count == 0, "left \(change.part_count) parts in its output")
         var element = unwritten
         check.expect(
-            rmd_document_content_element(layout, 0, 0, &element) == RMD_INVALID_ARGUMENT,
-            "left a part in the layout"
+            rmd_document_content_element(content, 0, 0, &element) == RMD_INVALID_ARGUMENT,
+            "left a part in the content"
         )
-        check.expect(call(layout, &change) == RMD_OK, "failed once the panic was over")
-        _ = rmd_document_content_free(&layout)
+        check.expect(call(content, &change) == RMD_OK, "failed once the panic was over")
+        _ = rmd_document_content_free(&content)
         return check.result
     }
 
     private static func documentContentElement() -> PanicCheck {
         var check = Expectations(export: "rmd_document_content_element")
-        var layout = plainTextLayout()
-        guard layout != nil else {
+        var content = plainTextContent()
+        guard content != nil else {
             return check.failing("could not lay out plain text before the check")
         }
         var element = unwritten
         let status = panicking(in: check.export) {
-            rmd_document_content_element(layout, 0, 0, &element)
+            rmd_document_content_element(content, 0, 0, &element)
         }
         check.expect(status, RMD_PANIC)
         check.expect(element == nil, "left an element in its output")
         check.expect(
-            rmd_document_content_element(layout, 0, 0, &element) == RMD_OK,
+            rmd_document_content_element(content, 0, 0, &element) == RMD_OK,
             "failed once the panic was over"
         )
         _ = rmd_text_element_free(&element)
-        _ = rmd_document_content_free(&layout)
+        _ = rmd_document_content_free(&content)
         return check.result
     }
 
     private static func documentContentFree() -> PanicCheck {
         var check = Expectations(export: "rmd_document_content_free")
-        var layout = plainTextLayout()
-        guard layout != nil else {
+        var content = plainTextContent()
+        guard content != nil else {
             return check.failing("could not lay out plain text before the check")
         }
-        let status = panicking(in: check.export) { rmd_document_content_free(&layout) }
+        let status = panicking(in: check.export) { rmd_document_content_free(&content) }
         check.expect(status, RMD_PANIC)
-        check.expect(layout == nil, "left the caller's document content pointer set")
-        check.expect(rmd_document_content_free(&layout) == RMD_OK, "failed on a cleared pointer")
+        check.expect(content == nil, "left the caller's document content pointer set")
+        check.expect(rmd_document_content_free(&content) == RMD_OK, "failed on a cleared pointer")
         return check.result
     }
 
@@ -972,24 +974,24 @@ enum PanicChecks {
         return check.result
     }
 
-    /// Returns a layout that holds the text of the checks as plain text.
-    private static func plainTextLayout() -> OpaquePointer? {
-        var layout: OpaquePointer?
+    /// Returns document content that holds the text of the checks as plain text.
+    private static func plainTextContent() -> OpaquePointer? {
+        var content: OpaquePointer?
         var change = RmdDocumentContentChange()
-        guard rmd_document_content_create(&layout) == RMD_OK,
-            rmd_document_content_show_plain_text(layout, text, text.count, &change) == RMD_OK
+        guard rmd_document_content_create(&content) == RMD_OK,
+            rmd_document_content_show_plain_text(content, text, text.count, &change) == RMD_OK
         else {
             return nil
         }
-        return layout
+        return content
     }
 
     /// Returns the first element of the text of the checks.
     private static func plainTextElement() -> OpaquePointer? {
-        var layout = plainTextLayout()
+        var content = plainTextContent()
         var element: OpaquePointer?
-        _ = rmd_document_content_element(layout, 0, 0, &element)
-        _ = rmd_document_content_free(&layout)
+        _ = rmd_document_content_element(content, 0, 0, &element)
+        _ = rmd_document_content_free(&content)
         return element
     }
 
@@ -1100,15 +1102,15 @@ enum PanicChecks {
         let markdown: [UInt8] = Array("---\n".utf8)
         var parser: OpaquePointer?
         var patch: OpaquePointer?
-        var layout: OpaquePointer?
+        var content: OpaquePointer?
         var change = RmdDocumentContentChange()
         var element: OpaquePointer?
         _ = rmd_parser_create(0, &parser)
         _ = rmd_parser_append(parser, markdown, markdown.count, &patch)
-        _ = rmd_document_content_create(&layout)
-        _ = rmd_document_content_update(layout, parser, &change)
-        _ = rmd_document_content_element(layout, 0, 0, &element)
-        _ = rmd_document_content_free(&layout)
+        _ = rmd_document_content_create(&content)
+        _ = rmd_document_content_update(content, parser, &change)
+        _ = rmd_document_content_element(content, 0, 0, &element)
+        _ = rmd_document_content_free(&content)
         _ = rmd_buffer_free(&patch)
         _ = rmd_parser_free(&parser)
         return element
@@ -1286,15 +1288,15 @@ enum PanicChecks {
     private static func makeFragment() -> OpaquePointer? {
         var state = fontState()
         defer { _ = rmd_font_state_free(&state) }
-        var layout: OpaquePointer?
-        return layoutFragment(state, into: &layout) == RMD_OK ? layout : nil
+        var fragment: OpaquePointer?
+        return layoutFragment(state, into: &fragment) == RMD_OK ? fragment : nil
     }
 
     private static func layoutFragment(
         _ state: OpaquePointer?,
-        into layout: inout OpaquePointer?
+        into fragment: inout OpaquePointer?
     ) -> RmdStatus {
-        withLayoutInput { rmd_layout_fragment_create(state, &$0, &layout) }
+        withLayoutInput { rmd_layout_fragment_create(state, &$0, &fragment) }
     }
 
     /// Returns a table row whose only cell holds the struck paragraph, and whose font state is freed

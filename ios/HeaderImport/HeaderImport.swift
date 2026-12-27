@@ -397,7 +397,7 @@ func callEveryTableRowExport(state: OpaquePointer?, input: UnsafePointer<RmdLayo
     }
     let places = [RmdCellPlacement(left: 0, width: 100, text_width: .infinity)]
     var row: OpaquePointer?
-    var layout: OpaquePointer?
+    var fragment: OpaquePointer?
     var input = input.pointee
     return texts.withUnsafeBufferPointer { texts in
         places.withUnsafeBufferPointer { places in
@@ -414,8 +414,8 @@ func callEveryTableRowExport(state: OpaquePointer?, input: UnsafePointer<RmdLayo
             )
             return [
                 rmd_table_row_create(state, &input, &row),
-                rmd_layout_fragment_create_row(state, &input, row, &placement, &layout),
-                rmd_layout_fragment_free(&layout),
+                rmd_layout_fragment_create_row(state, &input, row, &placement, &fragment),
+                rmd_layout_fragment_free(&fragment),
                 rmd_table_row_free(&row),
             ]
         }
@@ -698,17 +698,17 @@ private func isInsideContainers(_ contents: RmdAttributedTextContents) -> Bool {
 }
 
 func callEveryDocumentExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatus] {
-    var layout: OpaquePointer?
+    var content: OpaquePointer?
     var element: OpaquePointer?
     var change = RmdDocumentContentChange()
     var contents = RmdTextElementContents()
     var isEqual: Bool = false
     var excerpt: OpaquePointer?
     var statuses: [RmdStatus] = [
-        rmd_document_content_create(&layout),
-        rmd_document_content_update(layout, parser, &change),
-        rmd_document_content_show_waiting_text(layout, &change),
-        rmd_document_content_show_plain_text(layout, text, text.count, &change),
+        rmd_document_content_create(&content),
+        rmd_document_content_update(content, parser, &change),
+        rmd_document_content_show_waiting_text(content, &change),
+        rmd_document_content_show_plain_text(content, text, text.count, &change),
     ]
     let part: RmdChangedPart? = change.part_count > 0 ? change.parts?.pointee : nil
     let removed: UInt64? = change.removed_count > 0 ? change.removed?.pointee : nil
@@ -716,7 +716,7 @@ func callEveryDocumentExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatu
     let block: UInt64 = (part?.id ?? 0) & (1 << RMD_PART_BLOCK_BITS - 1)
     statuses += [
         rmd_document_content_element(
-            layout,
+            content,
             part?.index ?? 0,
             Int(part?.first_element ?? 0),
             &element
@@ -751,7 +751,7 @@ func callEveryDocumentExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatu
         isKnown && isEqual && isPlainText && !showsWaitingText && block < UInt64(numbers.count)
             ? RMD_OK : RMD_INVALID_ARGUMENT,
         rmd_text_element_free(&element),
-        rmd_document_content_free(&layout),
+        rmd_document_content_free(&content),
     ]
     return statuses
 }

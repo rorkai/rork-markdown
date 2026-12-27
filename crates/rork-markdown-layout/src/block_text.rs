@@ -1004,7 +1004,7 @@ impl BlockText {
     }
 }
 
-/// Goes on with a look up to an offset, unless the text there has a run already.
+/// Gives the text up to an offset the attributes of `run`, unless the text there has a run already.
 fn add_run(runs: &mut Vec<TextRun>, end: u32, run: &TextRun) {
     let start = runs.last().map_or(0, |last| last.end);
     if end <= start {
