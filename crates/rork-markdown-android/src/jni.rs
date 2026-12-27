@@ -83,7 +83,10 @@ pub struct Functions {
     after_get_byte_array_region: [Unused; 2],
     get_int_array_region:
         unsafe extern "system" fn(*mut RawEnvironment, Reference, i32, i32, *mut i32),
-    after_get_int_array_region: [Unused; 4],
+    after_get_int_array_region: [Unused; 1],
+    get_float_array_region:
+        unsafe extern "system" fn(*mut RawEnvironment, Reference, i32, i32, *mut f32),
+    after_get_float_array_region: [Unused; 2],
     set_byte_array_region:
         unsafe extern "system" fn(*mut RawEnvironment, Reference, i32, i32, *const u8),
     after_set_byte_array_region: [Unused; 6],
@@ -114,6 +117,7 @@ const _: () = {
     assert!(offset_of!(Functions, new_byte_array) == 176 * place);
     assert!(offset_of!(Functions, get_byte_array_region) == 200 * place);
     assert!(offset_of!(Functions, get_int_array_region) == 203 * place);
+    assert!(offset_of!(Functions, get_float_array_region) == 205 * place);
     assert!(offset_of!(Functions, set_byte_array_region) == 208 * place);
     assert!(offset_of!(Functions, register_natives) == 215 * place);
     assert!(offset_of!(Functions, exception_check) == 228 * place);
@@ -341,6 +345,21 @@ impl Environment {
         };
         self.check()?;
         Ok(integers)
+    }
+
+    /// Copies a whole array of floating-point numbers.
+    pub fn floats(&self, array: Reference) -> Result<Vec<f32>, Failure> {
+        // SAFETY: Kotlin declares the array as one of floating-point numbers that is not null, and
+        // `floats` has room for as many as it holds.
+        let floats = unsafe {
+            let length = (self.functions().get_array_length)(self.0, array);
+            let mut floats = vec![0.0; usize::try_from(length).unwrap_or(0)];
+            let copy = self.functions().get_float_array_region;
+            copy(self.0, array, 0, length, floats.as_mut_ptr());
+            floats
+        };
+        self.check()?;
+        Ok(floats)
     }
 
     /// Returns a new byte array for Kotlin, or fails after the virtual machine threw an

@@ -14,6 +14,12 @@ compile_error!("A panic becomes an exception only when panics unwind.");
 #[cfg(target_os = "android")]
 mod callbacks;
 #[cfg(target_os = "android")]
+mod document;
+#[cfg(target_os = "android")]
+mod drawing;
+#[cfg(target_os = "android")]
+mod elements;
+#[cfg(target_os = "android")]
 mod font_file;
 #[cfg(target_os = "android")]
 mod font_state;
@@ -25,6 +31,8 @@ mod jni;
 #[cfg(target_os = "android")]
 mod ndk;
 mod parser;
+#[cfg(target_os = "android")]
+mod style;
 #[cfg(target_os = "android")]
 mod system_font;
 
@@ -57,6 +65,7 @@ unsafe extern "system" fn JNI_OnLoad(machine: *mut VirtualMachine, _reserved: *m
         {
             environment.register(CORE_LIBRARY, &system_font::functions())?;
             environment.register(CORE_LIBRARY, &font_state::functions())?;
+            environment.register(CORE_LIBRARY, &document::functions())?;
             // SAFETY: The environment belongs to `machine`.
             unsafe { callbacks::Callbacks::register(machine, &environment) }?;
         }
@@ -134,7 +143,9 @@ fn discard(payload: Box<dyn Any + Send>) {
 }
 
 /// Gives an object to Kotlin, as the address that [`borrow`] and [`free`] take.
-fn give<T>(value: T) -> i64 {
+///
+/// Another thread can free it, because the garbage collector of Kotlin does so.
+fn give<T: Send>(value: T) -> i64 {
     let address = Box::into_raw(Box::new(value)).expose_provenance();
     (address as u64).cast_signed()
 }

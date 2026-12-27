@@ -1,0 +1,82 @@
+package com.rork.markdown.drawing
+
+import android.annotation.TargetApi
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.os.Build
+import com.rork.markdown.text.FontState
+import com.rork.markdown.text.SystemFont
+import java.nio.ByteBuffer
+
+/**
+ * Draws what the core wrote for a part of a document.
+ *
+ * The type `Drawing` in `crates/rork-markdown-android/src/drawing.rs` describes the bytes.
+ */
+@TargetApi(Build.VERSION_CODES.S)
+internal class DrawingPlayer(private val fonts: FontState, private val colors: DocumentColors) {
+    private val glyphPaint =
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG)
+    private val shapePaint =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+    /** Draws everything from the position of the buffer to its end. */
+    fun draw(drawing: ByteBuffer, canvas: Canvas) {
+        while (drawing.hasRemaining()) {
+            when (val kind = drawing.getInt()) {
+                GLYPHS -> drawGlyphs(drawing, canvas)
+                RECTANGLE -> drawRectangle(drawing, canvas)
+                LINE -> drawLine(drawing, canvas)
+                else -> error("The core drew something of the unknown kind $kind.")
+            }
+        }
+    }
+
+    private fun drawGlyphs(drawing: ByteBuffer, canvas: Canvas) {
+        glyphPaint.color = colors[drawing.getInt()]
+        val font = fonts.font(drawing.getInt())
+        val count = drawing.getInt()
+        val ids = IntArray(count) { drawing.getInt() }
+        val places = FloatArray(2 * count) { drawing.getFloat() }
+        glyphPaint.textSize = font.size
+        glyphPaint.isFakeBoldText = font.font.isMadeBolder
+        glyphPaint.textSkewX = if (font.font.isSlanted) SystemFont.SLANT else 0f
+        canvas.drawGlyphs(ids, 0, places, 0, count, font.opened, glyphPaint)
+    }
+
+    private fun drawRectangle(drawing: ByteBuffer, canvas: Canvas) {
+        shapePaint.color = colors[drawing.getInt()]
+        val radius = drawing.getFloat()
+        val lineWidth = drawing.getFloat()
+        shapePaint.style = if (lineWidth == 0f) Paint.Style.FILL else Paint.Style.STROKE
+        shapePaint.strokeWidth = lineWidth
+        val left = drawing.getFloat()
+        val top = drawing.getFloat()
+        val right = drawing.getFloat()
+        val bottom = drawing.getFloat()
+        canvas.drawRoundRect(left, top, right, bottom, radius, radius, shapePaint)
+    }
+
+    private fun drawLine(drawing: ByteBuffer, canvas: Canvas) {
+        shapePaint.color = colors[drawing.getInt()]
+        shapePaint.style = Paint.Style.STROKE
+        shapePaint.strokeWidth = drawing.getFloat()
+        val path = Path()
+        repeat(drawing.getInt()) { index ->
+            val x = drawing.getFloat()
+            val y = drawing.getFloat()
+            if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        canvas.drawPath(path, shapePaint)
+    }
+
+    private companion object {
+        const val GLYPHS = 0
+        const val RECTANGLE = 1
+        const val LINE = 2
+    }
+}

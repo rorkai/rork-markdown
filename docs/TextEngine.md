@@ -19,6 +19,7 @@ This table gives the decision of each section.
 | [Streaming](#streaming) | An append lays out its paragraph whole, because real paragraphs are too short for an incremental layout to pay for its code. |
 | [Threading](#threading) | The core owns no threads. A job's results commit on the main actor as one value, for each paragraph whose input is still current. |
 | [Drawing on iOS](#drawing-on-ios) | Core Graphics draws the text into tiles on the main thread, near the visible area. Ordinary layers in the scroll content hold the tiles, so a scroll moves them without drawing them again. |
+| [Drawing on Android](#drawing-on-android) | A render node for each fragment keeps its glyphs, and the system draws the nodes. |
 | [Selection](#selection-hit-testing-and-accessibility) | The system's selection and `UITextInput`, on geometry from the core. |
 | [Math](#math) | Formulas lay out in the core as pieces that the line breaker never splits, with the engine's own analysis off inside them, as the requests in Math.md ask. |
 | [Embedding in a host](#embedding-in-a-host) | Documents and their geometry, which the `Markdown` view is built on. |
@@ -93,7 +94,7 @@ The width is the width in points that the text lays out in. The platform also gi
 
 The layout of each paragraph is a display list.
 
-A display list is a sequence of line groups. A line group holds at most 32 lines and 4,096 glyphs in flat, typed arrays, which Swift and Kotlin read where they lie, and a longer line continues into the next line group. A line group never changes once it is built, and it is reference counted, so two display lists can share one. Nothing shares them yet, because each layout of a paragraph builds all of its line groups, as [Streaming](#streaming) describes.
+A display list is a sequence of line groups. A line group holds at most 32 lines and 4,096 glyphs in flat, typed arrays, which the renderer reads where they lie, and a longer line continues into the next line group. A line group never changes once it is built, and it is reference counted, so two display lists can share one. Nothing shares them yet, because each layout of a paragraph builds all of its line groups, as [Streaming](#streaming) describes.
 
 | Array | One entry for each | Fields | Bytes |
 | --- | --- | --- | --- |
@@ -157,7 +158,7 @@ A thin Swift layer draws display lists with Core Graphics, as [Drawing on iOS](#
 
 ### Android
 
-Android uses the same layout crate with a font provider of its own and a native drawing layer, which this document does not design. The core keeps that layer possible. It reaches Apple's APIs only through callbacks, such as the font provider and the break iterator, and the display list and the geometry contain no Apple types.
+Android uses the same layout crate with a font provider and a drawing layer of its own, which [Drawing on Android](#drawing-on-android) describes. The core reaches Apple's APIs only through callbacks, such as the font provider and the break iterator, and the display list and the geometry contain no Apple types.
 
 On Android the provider asks the system which font it draws a grapheme cluster with, and the core reads the tables from that font's file. The provider has no cascade list to give, because Android already takes the whole cluster into account, with its variation selectors. When a family has no bold or no italic face, Android thickens or slants the glyphs of another one as it draws them. That moves no glyph, so the core does not need to know, and the renderer does the same as it draws.
 
@@ -422,6 +423,18 @@ A view can fade in the words that a document gains while it streams. The view no
 Core Animation runs the fade, so nothing draws again and the main thread does nothing meanwhile. The layer of a tile gets a mask. The mask has layers for each word that fades, with an opacity that goes from 0 to 1, and opaque layers around those. In a new paragraph or table row, the layers around the words fade in with the first word, so that a background or a line of the row never shows before its text. After an update that lays a paragraph out again, the view works out anew which words of each tile still fade, also in a tile that keeps its picture. Their animations start at the times that the words got before, so each word goes on from where it was. A layer with a mask draws off screen first, so the view removes the mask once the last word has faded in. If everything in a tile starts to fade in at the same time, as in a new table row, the whole layer fades and needs no mask. The background of a card, an image and a view of the host fade the same way.
 
 Changing the alpha of the glyphs in the drawing was the alternative. It draws the tile again in every frame of the fade, on the main thread.
+
+## Drawing on Android
+
+A `MarkdownView` draws single glyphs, which the `Canvas` of Android can do from version 12 on. On Android 10 and 11 the view takes the room that the text needs and stays empty for now.
+
+The Android crate turns the lines of a [fragment](#text-elements-and-layout-fragments) into a list of glyphs, rectangles and lines, and Kotlin draws that list into a `RenderNode`. The view has one node for each fragment, and the system keeps what is in it. When the text grows, the view draws only the fragments that are new or changed, and a scroll draws none. The canvas of a bitmap cannot draw render nodes, so it gets the glyphs directly.
+
+A point of the layout is a pixel on Android. The view gives the core a style whose sizes already follow the density of the screen and the text size of the reader. Baselines, cards and rules lie on whole pixels.
+
+The list names each color by its purpose, such as the text or the rule of a quote. Kotlin looks the color up in the theme when it draws, so the light and the dark theme share a layout.
+
+The view does not do everything yet. It lays out on the main thread, and it draws the fragments outside the screen too. A formula shows its TeX source and an image its alternative text. A table that is too wide gets narrower columns, because it does not scroll yet. TalkBack cannot read the text, and a reader cannot select it or open its links.
 
 ## Selection, hit testing and accessibility
 

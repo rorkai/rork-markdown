@@ -1,6 +1,6 @@
 # The Android library
 
-This folder holds the Gradle project of the Android library, which cannot show text yet. The Rust core that parses Markdown and lays out its text is in `crates/`, and the build compiles it for each processor.
+This folder holds the Gradle project of the Android library. The Rust core that parses Markdown and lays out its text is in `crates/`, and the build compiles it for each processor.
 
 | Place | What lies there |
 | --- | --- |
@@ -11,7 +11,8 @@ This folder holds the Gradle project of the Android library, which cannot show t
 Inside the library, the package `com.rork.markdown` holds only what an app uses. The packages below it are internal.
 
 - `core` calls the Rust core, which calls it back while it lays out text.
-- `text` finds the fonts and the line breaks of the system, and reads the text settings of the reader.
+- `text` finds the fonts and the line breaks of the system, and reads the text settings of the reader. It also has the sizes of a document's text.
+- `drawing` draws a document in the colors of the app's theme.
 - `patches` reads the changes that the parser sends while a text grows.
 
 Run these commands from the root of the repository.

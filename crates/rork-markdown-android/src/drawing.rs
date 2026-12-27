@@ -1,0 +1,469 @@
+//! What a part of a document draws, as numbers that the Kotlin class `Drawing` reads.
+
+use std::iter;
+
+use rork_markdown_layout::attributed_text::TextShape;
+use rork_markdown_layout::block_text::{BlockText, Bullet, TextMarker, TextMarkerKind};
+use rork_markdown_layout::font_state::{CheckedLineGroups, ElementLayout};
+use rork_markdown_layout::fragment::{Line, Rectangle, Shape, TextExtent};
+use rork_markdown_layout::geometry::LineGroups;
+
+use crate::style::{Color, Sizes};
+
+/// The number that starts the glyphs of one font and one color.
+const GLYPHS: u32 = 0;
+
+/// The number that starts a rectangle.
+const RECTANGLE: u32 = 1;
+
+/// The number that starts a line through several points.
+const LINE: u32 = 2;
+
+/// The id of a glyph that draws nothing.
+const NO_GLYPH: u16 = 0xFFFF;
+
+/// A rectangle by its edges in pixels.
+#[derive(Clone, Copy)]
+pub struct Frame {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+impl Frame {
+    /// Returns the frame with every edge on a whole pixel.
+    pub fn on_pixels(self) -> Self {
+        Self {
+            left: self.left.round(),
+            top: self.top.round(),
+            right: self.right.round(),
+            bottom: self.bottom.round(),
+        }
+    }
+
+    /// Returns the frame moved in on every side.
+    fn inset(self, distance: f64) -> Self {
+        Self {
+            left: self.left + distance,
+            top: self.top + distance,
+            right: self.right - distance,
+            bottom: self.bottom - distance,
+        }
+    }
+
+    fn width(&self) -> f64 {
+        self.right - self.left
+    }
+
+    fn height(&self) -> f64 {
+        self.bottom - self.top
+    }
+}
+
+/// What a part of a document draws, from the bottom to the top.
+///
+/// Every number has 32 bits and starts with its highest byte. Each thing starts with a number for
+/// its kind, which these numbers follow. Those marked with a star are floating-point numbers, and
+/// distances are in pixels from the top left corner of the part.
+///
+/// - For the glyphs of one font and one color, the kind is 0. The color, the index of the font in
+///   the font state and the number of glyphs come first, then the ids of the glyphs, and then the
+///   x* and the y* of each.
+/// - For a rectangle, the kind is 1. The color comes first, then the radius* of the corners, the
+///   width* of the outline, which is 0 for a filled rectangle, and the left*, top*, right* and
+///   bottom* edge.
+/// - For a line through several points, the kind is 2. The color comes first, then the width* of
+///   the line and the number of points, and then the x* and the y* of each.
+///
+/// A color is the number of a [`Color`].
+#[derive(Default)]
+pub struct Drawing(Vec<u8>);
+
+impl Drawing {
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    fn numbers(&mut self, numbers: &[u32]) {
+        for number in numbers {
+            self.0.extend(number.to_be_bytes());
+        }
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "Android draws with numbers of 32 bits."
+    )]
+    fn distances(&mut self, distances: &[f64]) {
+        for distance in distances {
+            self.0.extend((*distance as f32).to_be_bytes());
+        }
+    }
+
+    /// Adds a filled rectangle.
+    pub fn fill(&mut self, color: u32, radius: f64, frame: Frame) {
+        self.rectangle(color, radius, 0.0, frame);
+    }
+
+    /// Adds the outline of a rectangle, which lies inside it.
+    pub fn outline(&mut self, color: u32, radius: f64, width: f64, frame: Frame) {
+        self.rectangle(color, radius - width / 2.0, width, frame.inset(width / 2.0));
+    }
+
+    fn rectangle(&mut self, color: u32, radius: f64, width: f64, frame: Frame) {
+        let Frame {
+            left,
+            top,
+            right,
+            bottom,
+        } = frame;
+        self.numbers(&[RECTANGLE, color]);
+        self.distances(&[radius.max(0.0), width, left, top, right, bottom]);
+    }
+
+    fn line(&mut self, color: u32, width: f64, points: [(f64, f64); 3]) {
+        self.numbers(&[LINE, color]);
+        self.distances(&[width]);
+        self.numbers(&[3]);
+        for (x, y) in points {
+            self.distances(&[x, y]);
+        }
+    }
+
+    fn glyphs(&mut self, font: u16, color: u32, glyphs: &[Glyph]) {
+        if glyphs.is_empty() || color == Color::Hidden.number() {
+            return;
+        }
+        let count = u32::try_from(glyphs.len()).unwrap_or(0);
+        self.numbers(&[GLYPHS, color, font.into(), count]);
+        for glyph in glyphs {
+            self.numbers(&[glyph.id.into()]);
+        }
+        for glyph in glyphs {
+            self.distances(&[glyph.x, glyph.y]);
+        }
+    }
+}
+
+/// A glyph with its place.
+struct Glyph {
+    id: u16,
+    x: f64,
+    y: f64,
+}
+
+/// The shapes that a text draws in the place of some characters, in the order of the text.
+#[derive(Default)]
+pub struct TextShapes<'a> {
+    shapes: Vec<TextShape>,
+    kinds: Vec<ShapeKind<'a>>,
+}
+
+/// What a shape of a text shows.
+#[derive(Clone, Copy)]
+enum ShapeKind<'a> {
+    Marker(&'a TextMarker),
+    /// A thematic break, with its distance from the edge of the block where text starts and from
+    /// the other edge.
+    Rule {
+        inset: f64,
+        trailing_inset: f64,
+    },
+}
+
+impl<'a> TextShapes<'a> {
+    pub fn new(text: &'a BlockText, sizes: &Sizes) -> Self {
+        let markers = text.markers.iter().map(|marker| {
+            let shape = Shape {
+                ascent: marker.ascent,
+                height: marker.height,
+                is_aligned: matches!(marker.kind, TextMarkerKind::TaskBox { .. }),
+            };
+            (marker.range.clone(), shape, ShapeKind::Marker(marker))
+        });
+        let rules = text.thematic_breaks.iter().map(|rule| {
+            let shape = Shape {
+                ascent: rule.ascent,
+                height: sizes.rule,
+                is_aligned: true,
+            };
+            let kind = ShapeKind::Rule {
+                inset: rule.inset,
+                trailing_inset: rule.trailing_inset,
+            };
+            (rule.offset..rule.offset + 1, shape, kind)
+        });
+        let mut shapes: Vec<_> = markers.chain(rules).collect();
+        shapes.sort_by_key(|(range, ..)| range.start);
+        let (shapes, kinds) = shapes
+            .into_iter()
+            .map(|(range, shape, kind)| (TextShape { range, shape }, kind))
+            .unzip();
+        Self { shapes, kinds }
+    }
+
+    /// Returns the heights of the shapes, which the layout keeps clear.
+    pub fn heights(&self) -> &[TextShape] {
+        &self.shapes
+    }
+}
+
+/// Draws the text of an element.
+///
+/// `width` is the width of the block that holds the element.
+pub fn draw_text(
+    drawing: &mut Drawing,
+    text: &BlockText,
+    layout: &ElementLayout,
+    shapes: &TextShapes<'_>,
+    sizes: &Sizes,
+    width: f64,
+) {
+    let lines = &layout.fragment.lines;
+    for rectangle in &layout.fragment.backgrounds {
+        add_rectangle(drawing, rectangle, lines);
+    }
+    add_quote_rules(drawing, text, layout, sizes, width);
+    let paragraphs = layout.paragraphs.iter();
+    let groups: Vec<_> = paragraphs
+        .map(|paragraph| CheckedLineGroups::new(&paragraph.display_list))
+        .collect();
+    for line in lines {
+        let start = layout.paragraphs[line.paragraph].range.start;
+        add_glyphs(drawing, line, text, start, &groups[line.paragraph]);
+    }
+    for rectangle in layout.fragment.decorations(0..lines.len(), 1.0) {
+        add_rectangle(drawing, &rectangle, lines);
+    }
+    for extent in layout.shapes() {
+        let kind = shapes.kinds.get(extent.source as usize);
+        match (kind, lines.get(extent.line)) {
+            (Some(ShapeKind::Marker(marker)), Some(line)) => {
+                add_marker(drawing, marker, &extent, line, sizes);
+            }
+            (
+                Some(ShapeKind::Rule {
+                    inset,
+                    trailing_inset,
+                }),
+                Some(line),
+            ) => {
+                let marker_end = if line.is_right_to_left {
+                    width - extent.left
+                } else {
+                    extent.right
+                };
+                let start = inset.max(marker_end);
+                let (left, right) = if line.is_right_to_left {
+                    (*trailing_inset, start)
+                } else {
+                    (start, *trailing_inset)
+                };
+                let ascent = shapes.shapes[extent.source as usize].shape.ascent;
+                let top = (line.baseline - ascent).round();
+                let frame = Frame {
+                    left,
+                    top,
+                    right: (width - right).max(left),
+                    bottom: top + sizes.rule,
+                };
+                drawing.fill(Color::Rule.number(), 0.0, frame);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Adds what a line of text draws besides its glyphs.
+///
+/// Glyphs lie on whole pixels, so the rectangle moves with the baseline of its line.
+fn add_rectangle(drawing: &mut Drawing, rectangle: &Rectangle, lines: &[Line]) {
+    let baseline = lines.get(rectangle.line).map_or(0.0, |line| line.baseline);
+    let top = rectangle.y + baseline.round() - baseline;
+    let frame = Frame {
+        left: rectangle.x,
+        top,
+        right: rectangle.x + rectangle.width,
+        bottom: top + rectangle.height,
+    };
+    drawing.fill(rectangle.color, 0.0, frame.on_pixels());
+}
+
+/// Adds the glyphs of a line, those of one font and one color after another.
+///
+/// `groups` are those of the line's paragraph, which starts at the offset `start` of the text.
+fn add_glyphs(
+    drawing: &mut Drawing,
+    line: &Line,
+    text: &BlockText,
+    start: u32,
+    groups: &CheckedLineGroups<'_>,
+) {
+    let baseline = line.baseline.round();
+    let parts = iter::once((line.line_group, line.line))
+        .chain((1..line.part_count).map(|part| (line.line_group + part, 0)));
+    for (group, index) in parts {
+        let Some(group) = groups.group(group) else {
+            continue;
+        };
+        let Some(part) = group.line(index) else {
+            continue;
+        };
+        for run in group.runs_of(&part) {
+            let start = start + run.text_start;
+            let mut color = None;
+            let mut glyphs = Vec::new();
+            for (order, glyph) in (0..).zip(group.glyphs_of(&run)) {
+                if glyph.id == NO_GLYPH {
+                    continue;
+                }
+                let own_color = color_at(text, start + u32::from(glyph.cluster));
+                if color.is_some_and(|color| color != own_color) {
+                    drawing.glyphs(run.font, color.unwrap_or(own_color), &glyphs);
+                    glyphs.clear();
+                }
+                color = Some(own_color);
+                let down = run
+                    .has_vertical_offsets
+                    .then(|| group.vertical_offset(run.first_vertical_offset as usize + order))
+                    .flatten();
+                glyphs.push(Glyph {
+                    id: glyph.id,
+                    x: f64::from(run.x + glyph.x) + line.x_offset,
+                    y: baseline + f64::from(down.unwrap_or(0.0)),
+                });
+            }
+            if let Some(color) = color {
+                drawing.glyphs(run.font, color, &glyphs);
+            }
+        }
+    }
+}
+
+/// Returns the color of the character at an offset of a text.
+fn color_at(text: &BlockText, offset: u32) -> u32 {
+    let index = text.runs.partition_point(|run| run.end <= offset);
+    let run = text.runs.get(index).or(text.runs.last());
+    run.map_or(Color::Text.number(), |run| run.color)
+}
+
+/// Adds the rules of the quotes beside their lines.
+///
+/// A rule goes on to the bottom of the element when its quote does. It changes sides where the
+/// lines change their direction.
+fn add_quote_rules(
+    drawing: &mut Drawing,
+    text: &BlockText,
+    layout: &ElementLayout,
+    sizes: &Sizes,
+    width: f64,
+) {
+    let lines = &layout.fragment.lines;
+    for quote in &text.quotes {
+        let line_at = |offset: u32| lines.partition_point(|line| line.text_start <= offset);
+        let first = line_at(quote.range.start).saturating_sub(1);
+        let end = line_at(quote.range.end.saturating_sub(1)).max(first);
+        let quoted = lines.get(first..end).unwrap_or_default();
+        let mut parts = quoted
+            .chunk_by(|line, next| line.is_right_to_left == next.is_right_to_left)
+            .peekable();
+        while let Some(part) = parts.next() {
+            let (Some(top), Some(last)) = (part.first(), part.last()) else {
+                continue;
+            };
+            let left = if top.is_right_to_left {
+                width - quote.inset - sizes.quote_rule
+            } else {
+                quote.inset
+            };
+            let bottom = if quote.is_open && parts.peek().is_none() {
+                layout.fragment.height
+            } else {
+                last.top + last.height
+            };
+            let frame = Frame {
+                left,
+                top: top.top,
+                right: left + sizes.quote_rule,
+                bottom,
+            };
+            drawing.fill(Color::QuoteRule.number(), 0.0, frame.on_pixels());
+        }
+    }
+}
+
+/// Adds the bullet or the box of a list item in the place of its character.
+fn add_marker(
+    drawing: &mut Drawing,
+    marker: &TextMarker,
+    extent: &TextExtent,
+    line: &Line,
+    sizes: &Sizes,
+) {
+    let color = Color::Marker.number();
+    match marker.kind {
+        TextMarkerKind::TaskBox { is_checked, .. } => {
+            let side = marker.height;
+            let left = if line.is_right_to_left {
+                extent.right - side
+            } else {
+                extent.left
+            };
+            let top = line.baseline - marker.ascent;
+            let frame = Frame {
+                left,
+                top,
+                right: left + side,
+                bottom: top + side,
+            };
+            let frame = frame.on_pixels();
+            if is_checked {
+                drawing.fill(Color::TaskBox.number(), sizes.task_box_radius, frame);
+                add_check_mark(drawing, frame);
+            } else {
+                drawing.outline(color, sizes.task_box_radius, sizes.task_line, frame);
+            }
+        }
+        TextMarkerKind::Bullet { bullet, bounds } => {
+            let left = if line.is_right_to_left {
+                extent.right - bounds.x - bounds.width
+            } else {
+                extent.left + bounds.x
+            };
+            let bottom = line.baseline.round() - bounds.y;
+            let frame = Frame {
+                left,
+                top: bottom - bounds.height,
+                right: left + bounds.width,
+                bottom,
+            };
+            let radius = bounds.width / 2.0;
+            match bullet {
+                Bullet::Disc => drawing.fill(color, radius, frame),
+                Bullet::Circle => {
+                    drawing.outline(color, radius, circle_line(bounds.width), frame);
+                }
+                Bullet::Square => drawing.fill(color, 0.0, frame.on_pixels()),
+            }
+        }
+    }
+}
+
+/// Returns the width of the line of a circle that has as much color as the disc beside it, which
+/// is a tenth narrower.
+fn circle_line(width: f64) -> f64 {
+    const HOLE: f64 = 1.0 - 1.0 / (1.1 * 1.1);
+    width * (1.0 - HOLE.sqrt()) / 2.0
+}
+
+fn add_check_mark(drawing: &mut Drawing, frame: Frame) {
+    let point = |x: f64, y: f64| {
+        (
+            frame.left + frame.width() * x,
+            frame.top + frame.height() * y,
+        )
+    };
+    let points = [point(0.27, 0.5), point(0.44, 0.71), point(0.75, 0.3)];
+    drawing.line(Color::CheckMark.number(), frame.width() / 8.0, points);
+}
