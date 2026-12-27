@@ -44,7 +44,7 @@ linkers=$1
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$linkers/aarch64-linux-android$minimum-clang"
 export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="$linkers/armv7a-linux-androideabi$minimum-clang"
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$linkers/x86_64-linux-android$minimum-clang"
-CARGO_ENCODED_RUSTFLAGS=$flags cargo build --locked --release --package rork-markdown-android \
+LLD_VERSION=LLD CARGO_ENCODED_RUSTFLAGS=$flags cargo build --locked --release --package rork-markdown-android \
     --target aarch64-linux-android --target armv7-linux-androideabi --target x86_64-linux-android \
     --target-dir "$build"
 
