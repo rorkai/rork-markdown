@@ -564,6 +564,7 @@ dependencies = [
 name = "rork-markdown-layout"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "harfrust",
  "icu_normalizer",
  "icu_properties",

@@ -7,15 +7,13 @@
 
 use std::mem::{self, MaybeUninit};
 use std::ptr;
-use std::sync::Arc;
 
-use rork_markdown_layout::display_list::WritingDirection;
-use rork_markdown_layout::fragment::{RowCell, RowMetrics, TextWidths, layout_row};
-use rork_markdown_layout::table::{CellWidths, RowWidths, row_direction};
+use rork_markdown_layout::font_state::{CellPlacement, MeasuredRow, RowPlacement};
+use rork_markdown_layout::fragment::RowMetrics;
+use rork_markdown_layout::table::RowWidths;
 
-use super::attributed_text::{AttributedText, ParagraphLayout, RmdLayoutInput};
-use super::fragment::{TextLayout, line_groups, paragraphs};
-use super::{RmdFontState, RmdLayoutFragment, values};
+use super::attributed_text::RmdLayoutInput;
+use super::{RmdFontState, RmdLayoutFragment, status, values};
 use crate::{Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RmdStatus};
 use crate::{clear, guarded, panic_if_selected};
 
@@ -67,28 +65,13 @@ pub struct RmdRowPlacement {
 /// except the free call, may run on any thread at the same time as others.
 #[derive(Debug)]
 pub struct RmdTableRow {
-    cells: Box<[Arc<TextLayout>]>,
-    /// The direction that the first letter of the row gives it, or `None` for a row without
-    /// letters.
-    direction: Option<WritingDirection>,
+    row: MeasuredRow,
 }
 
 impl RmdTableRow {
     /// Returns the widths of the text in the cells.
     pub(crate) fn widths(&self) -> RowWidths {
-        let cells = self.cells.iter().enumerate().map(|(column, cell)| {
-            let TextWidths { text, word, piece } = cell.widths;
-            CellWidths {
-                column,
-                text: whole(text),
-                word: whole(word),
-                piece: whole(piece),
-            }
-        });
-        RowWidths {
-            cells: cells.collect(),
-            direction: self.direction,
-        }
+        self.row.widths()
     }
 }
 
@@ -123,14 +106,15 @@ pub unsafe extern "C" fn rmd_table_row_create(
         };
         // SAFETY: The caller guarantees what `read` asks for until the call returns.
         let row = unsafe {
-            input.read(|attributed_text| {
+            input.read(|text, host| {
                 panic_if_selected(Function::TableRowCreate);
-                state.measure_row(attributed_text)
+                let row = state.state.measure_row(text, host);
+                row.map_err(|error| status(&error))
             })
         };
         match row {
             Ok(row) => {
-                *out_row = Box::into_raw(Box::new(row));
+                *out_row = Box::into_raw(Box::new(RmdTableRow { row }));
                 RMD_OK
             }
             Err(status) => status,
@@ -220,14 +204,20 @@ pub unsafe extern "C" fn rmd_layout_fragment_create_row(
         // SAFETY: The caller guarantees that `cells` points to `cell_count` readable values unless
         // that is 0, and `values` checks the null pointer.
         let cells = unsafe { values(placement.cells, placement.cell_count) };
-        let Some(cells) = cells.filter(|cells| placement.is_valid(cells)) else {
+        let Some(cells) = cells else {
             return RMD_INVALID_ARGUMENT;
         };
+        let cells: Vec<CellPlacement> = cells.iter().map(CellPlacement::from).collect();
+        let placement = placement.with(&cells);
         // SAFETY: The caller guarantees what `read` asks for until the call returns.
         let fragment = unsafe {
-            input.read(|attributed_text| {
+            input.read(|text, host| {
                 panic_if_selected(Function::LayoutFragmentCreateRow);
-                state.layout_row(attributed_text, row, placement, cells)
+                let measured = row.map(|row| &row.row);
+                let layout = state.state.layout_row(text, measured, &placement, host);
+                layout
+                    .map(|row| row.map(RmdLayoutFragment::new))
+                    .map_err(|error| status(&error))
             })
         };
         match fragment {
@@ -242,153 +232,27 @@ pub unsafe extern "C" fn rmd_layout_fragment_create_row(
 }
 
 impl RmdRowPlacement {
-    fn is_valid(&self, cells: &[RmdCellPlacement]) -> bool {
-        let is_width = |width: f64| width.is_finite() && width >= 0.0;
-        self.top_padding.is_finite()
-            && self.bottom_padding.is_finite()
-            && is_width(self.border_width)
-            && is_width(self.least_wrapping_width)
-            && cells
-                .iter()
-                .all(|cell| cell.left.is_finite() && is_width(cell.width) && cell.text_width >= 0.0)
+    /// Returns the placement with its places.
+    fn with<'a>(&self, cells: &'a [CellPlacement]) -> RowPlacement<'a> {
+        RowPlacement {
+            cells,
+            metrics: RowMetrics {
+                top_padding: self.top_padding,
+                bottom_padding: self.bottom_padding,
+                border_width: self.border_width,
+                is_right_to_left: self.is_right_to_left,
+            },
+            least_wrapping_width: self.least_wrapping_width,
+        }
     }
 }
 
-impl RmdFontState {
-    /// Lays out the cells of a row on lines that do not wrap.
-    fn measure_row(&self, attributed_text: &AttributedText<'_>) -> Result<RmdTableRow, RmdStatus> {
-        let texts = self.cell_texts(attributed_text)?;
-        let cells = texts
-            .iter()
-            .map(|cell| Ok(Arc::new(self.layout_text(cell)?)));
-        Ok(RmdTableRow {
-            cells: cells.collect::<Result<_, RmdStatus>>()?,
-            direction: row_direction(texts.iter().map(|cell| cell.text)),
-        })
-    }
-
-    /// Lays out a row in the columns that `places` give, or returns `None` when they are too narrow
-    /// for it.
-    fn layout_row(
-        &self,
-        attributed_text: &AttributedText<'_>,
-        measured: Option<&RmdTableRow>,
-        placement: &RmdRowPlacement,
-        places: &[RmdCellPlacement],
-    ) -> Result<Option<RmdLayoutFragment>, RmdStatus> {
-        let texts = self.cell_texts(attributed_text)?;
-        if places.len() < texts.len() || measured.is_some_and(|row| row.cells.len() != texts.len())
-        {
-            return Err(RMD_INVALID_ARGUMENT);
+impl From<&RmdCellPlacement> for CellPlacement {
+    fn from(cell: &RmdCellPlacement) -> Self {
+        Self {
+            left: cell.left,
+            width: cell.width,
+            text_width: cell.text_width,
         }
-        let mut cells = Vec::with_capacity(texts.len());
-        for (column, (text, place)) in texts.into_iter().zip(places).enumerate() {
-            let known = measured.map(|row| Arc::clone(&row.cells[column]));
-            let least = placement.least_wrapping_width;
-            let Some(cell) = self.layout_cell(text, known, place, least)? else {
-                return Ok(None);
-            };
-            cells.push(cell);
-        }
-        Ok(Some(row_layout(attributed_text, &cells, placement, places)))
     }
-
-    /// Lays out a cell in its column, or returns `None` when the column is too narrow for it.
-    ///
-    /// `known` is the cell on lines that do not wrap. Without it, the cell lays out so only when it
-    /// may fit its column or can need a wider one.
-    fn layout_cell(
-        &self,
-        mut text: AttributedText<'_>,
-        known: Option<Arc<TextLayout>>,
-        place: &RmdCellPlacement,
-        least_wrapping_width: f64,
-    ) -> Result<Option<Arc<TextLayout>>, RmdStatus> {
-        let is_estimate = least_wrapping_width > 0.0;
-        let can_wrap = place.width >= least_wrapping_width;
-        let can_need_room = is_estimate && !(can_wrap && text.formulas.is_empty());
-        let unwrapped = match known {
-            None if can_need_room || place.text_width <= place.width => {
-                Some(Arc::new(self.layout_text(&text)?))
-            }
-            known => known,
-        };
-        if let Some(cell) = unwrapped {
-            let fits = cell.widths.text <= place.width;
-            if is_estimate && (cell.widths.piece > place.width || !fits && !can_wrap) {
-                return Ok(None);
-            }
-            if fits {
-                return Ok(Some(cell));
-            }
-        }
-        text.wrap(if place.width > 0.0 {
-            place.width
-        } else {
-            f64::INFINITY
-        });
-        Ok(Some(Arc::new(self.layout_text(&text)?)))
-    }
-}
-
-/// Joins the cells of a row that are laid out in their columns.
-fn row_layout(
-    attributed_text: &AttributedText<'_>,
-    cells: &[Arc<TextLayout>],
-    placement: &RmdRowPlacement,
-    places: &[RmdCellPlacement],
-) -> RmdLayoutFragment {
-    let groups: Vec<_> = cells
-        .iter()
-        .map(|cell| line_groups(&cell.paragraphs))
-        .collect();
-    let own_paragraphs: Vec<_> = cells
-        .iter()
-        .zip(&groups)
-        .map(|(cell, groups)| paragraphs(&cell.paragraphs, groups))
-        .collect();
-    let row_cells: Vec<_> = cells
-        .iter()
-        .zip(&own_paragraphs)
-        .zip(attributed_text.cells.iter().zip(places))
-        .map(|((cell, paragraphs), (text, place))| RowCell {
-            fragment: &cell.fragment,
-            paragraphs,
-            range: text.range.clone(),
-            alignment: text.alignment,
-            left: place.left,
-            width: place.width,
-        })
-        .collect();
-    let metrics = RowMetrics {
-        top_padding: placement.top_padding,
-        bottom_padding: placement.bottom_padding,
-        border_width: placement.border_width,
-        is_right_to_left: placement.is_right_to_left,
-    };
-    let fragment = layout_row(&row_cells, &metrics);
-    let mut row = TextLayout {
-        fragment,
-        ..TextLayout::default()
-    };
-    for (cell, text) in cells.iter().zip(&attributed_text.cells) {
-        let in_row = |offset: u32| (text.range.start + offset).min(text.range.end);
-        row.paragraphs
-            .extend(cell.paragraphs.iter().map(|paragraph| ParagraphLayout {
-                display_list: Arc::clone(&paragraph.display_list),
-                range: in_row(paragraph.range.start)..in_row(paragraph.range.end),
-            }));
-        row.formulas_shown_as_source
-            .extend_from_slice(&cell.formulas_shown_as_source);
-    }
-    RmdLayoutFragment::new(row)
-}
-
-/// Returns a width in whole points as the C ABI holds it, which is exact up to 16,777,216 points.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "No column is as wide as the widths that an f32 rounds."
-)]
-fn whole(width: f64) -> f32 {
-    width as f32
 }
