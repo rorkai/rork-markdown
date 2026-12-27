@@ -33,7 +33,7 @@ private func showsTextOnScreen(_ surface: MarkdownSurfaceView) -> Bool {
 
 /// Waits until the main run loop has gone to sleep a number of times, after all other observers.
 @MainActor
-private func mainRunLoopSleeps(times: Int) async {
+func mainRunLoopSleeps(times: Int) async {
     for _ in 0..<times {
         await withCheckedContinuation { continuation in
             let observer = CFRunLoopObserverCreateWithHandler(

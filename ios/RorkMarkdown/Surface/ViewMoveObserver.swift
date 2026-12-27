@@ -8,6 +8,10 @@ import UIKit
 /// the main run loop, the observer therefore compares the visible part of each Markdown view with
 /// that of its latest layout pass. It wakes no turn of its own, so it does nothing while the app is
 /// at rest.
+///
+/// The observer also tells a view when UIKit has ended an animation of its list to another width, or
+/// when a finger lands on the list meanwhile, because the reply waits for that with some of its
+/// heights.
 @MainActor
 final class ViewMoveObserver {
     /// The observer that the views on the main thread share.
@@ -50,13 +54,18 @@ final class ViewMoveObserver {
         views.remove(view)
     }
 
-    /// Lays out all views that moved in one commit.
+    /// Lays out all views that moved in one commit, together with those that waited for their list.
     private func layOutMovedViews() {
-        let moved = views.allObjects.filter { $0.needsLayoutAfterMove() }
-        guard !moved.isEmpty else {
+        let views = views.allObjects
+        let waiting = views.filter(\.canUpdateHeightsOffScreen)
+        let moved = views.filter { $0.needsLayoutAfterMove() }
+        guard !waiting.isEmpty || !moved.isEmpty else {
             return
         }
         CATransaction.begin()
+        for view in waiting {
+            view.updateHeightsOffScreen()
+        }
         for view in moved {
             view.setNeedsLayout()
         }
