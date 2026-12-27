@@ -325,6 +325,11 @@ func preparedTextWaitsUntilAViewShowsIt() async throws {
     texts.frames.startNext()
     #expect(texts.show(text).isLaidOut)
     let window = try makeWindow()
+    view.isHidden = true
+    window.putOnScreen(view)
+    texts.frames.startNext()
+    #expect(texts.show(text).isLaidOut)
+    view.isHidden = false
     window.putOnScreen(view)
     #expect(texts.show(text).isLaidOut)
     texts.frames.startNext()
