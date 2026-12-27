@@ -99,13 +99,14 @@ extension View {
     /// ```
     ///
     /// The action gets the task that the finger landed on, also if the text grew before the finger
-    /// lifted. It does not run if the text up to that box changed in the meantime. In a text that
-    /// still streams in, change the text that you add the stream to, or the next piece brings the old
-    /// box back.
+    /// lifted. It does not run if any of the text that was there at the touch changed in the meantime,
+    /// except for the boxes of other tasks. In a text that still streams in, change the text that you
+    /// add the stream to, or the next piece brings the old box back.
     ///
-    /// The area around a box that reacts is 44 points wide and ends where the text of the item starts.
-    /// It reaches at most 8 points past the edge of the view, so it is a little narrower in a list at
-    /// that edge. It is 44 points high where no text and no other box is closer.
+    /// The area around a box that reacts ends where the text of the item starts, and it is at least
+    /// 44 points wide. A box that is larger or farther from its text has a larger area. The area
+    /// reaches at most 8 points past the edge of the view, so it is a little narrower in a list at
+    /// that edge. It is at least 44 points high where no text and no other box is closer.
     ///
     /// If several of these modifiers apply to a Markdown view, the closest one sets the action.
     ///

@@ -23,8 +23,9 @@ pub enum RecordKind {
     /// A list. Flag bit 0 marks an ordered list and bit 1 a loose one. Value 0 is the start
     /// number of an ordered list and value 1 the ASCII code of its delimiter.
     List = 4,
-    /// A list item. Flag bit 0 marks a task and bit 1 a checked task. Value 0 is the place where
-    /// the marker of a task starts, such as `[ ]`.
+    /// A list item. Flag bit 0 marks a task and bit 1 a checked task. Value 0 is the offset in
+    /// UTF-16 code units from the start of the source where the marker of a task starts, such as
+    /// `[ ]`.
     Item = 5,
     /// A code block. Flag bit 0 marks a fenced block, and its string is the info string.
     Code = 6,
