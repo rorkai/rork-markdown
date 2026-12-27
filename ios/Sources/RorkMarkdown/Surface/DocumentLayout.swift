@@ -1757,7 +1757,10 @@ package final class DocumentLayout {
 
     /// The line that the reader reads on from at the anchor.
     private struct LineAtAnchor {
-        /// The anchor while the reader has not scrolled.
+        /// The anchor when the document found the line, moved with it since.
+        ///
+        /// The reader has scrolled once the anchor is a point or more away from here, so small
+        /// moves between several new widths add up.
         var anchor: CGFloat
         let key: Key
         let version: UInt64
@@ -1769,6 +1772,12 @@ package final class DocumentLayout {
 
         /// The distance from the anchor down to the line or the end, or `nil` without lines.
         let distance: CGFloat?
+
+        /// Returns whether two notes name the same line of the same element.
+        func isSameLine(as other: LineAtAnchor?) -> Bool {
+            (key, version, element) == (other?.key, other?.version, other?.element)
+                && start == other?.start
+        }
     }
 
     private enum AnchorLocation {
@@ -6165,7 +6174,7 @@ package final class DocumentLayout {
                 place: place
             )
             anchorBeforeNewLayout = awaitsFragment(of: moved) ? moved : nil
-            lineAtAnchor = LineAtAnchor(
+            let line = LineAtAnchor(
                 anchor: anchor,
                 key: key,
                 version: version,
@@ -6173,6 +6182,9 @@ package final class DocumentLayout {
                 start: place.lineStart,
                 distance: place.distanceToText
             )
+            if !line.isSameLine(as: lineAtAnchor) {
+                lineAtAnchor = line
+            }
         }
         if location?.isInText == true {
             pixelOrigin += shift

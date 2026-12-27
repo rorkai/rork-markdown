@@ -721,6 +721,45 @@ func readerInTheLastLineIsBackAfterASecondNewWidth() async throws {
     #expect(abs(moved) < 1, "The anchor moved by \(moved)")
 }
 
+/// A finger can move a list by less than a point between two frames of a turn.
+@MainActor
+@Test("Many small scrolls between new widths choose another line as one long scroll does")
+func smallScrollsBetweenNewWidthsAddUp() async throws {
+    let sentence = "A sentence that takes other lines at another width. "
+    let text = [TestBlock.paragraph([.text(String(repeating: sentence, count: 20))])]
+    let layout = makePendingLayout(TestDocument(text + text + text))
+    await layout.waitForLayout()
+    layout.didDraw()
+    let id = layout.allFragments()[1].id
+    func showAtAnchor(movedBy distance: CGFloat) {
+        let anchor = layout.anchor + distance
+        ensureLayoutAsAView(layout, in: anchor..<(anchor + 400))
+    }
+    showAtAnchor(movedBy: layout.allFragments()[1].top + 50)
+    layout.estimatesNewWidths = true
+    for width: CGFloat in Array(repeating: [260, 300], count: 40).joined() {
+        layout.setWidth(width)
+        showAtAnchor(movedBy: 0)
+        showAtAnchor(movedBy: 0.75)
+    }
+
+    let wide = try #require(layout.allFragments().first { $0.id == id })
+    let line = try #require(
+        wide.layout.lines.indices.first {
+            wide.top + wide.layout.lines[$0].bounds.minY > layout.anchor - 1
+        }
+    )
+    let start = wide.layout.start(ofLine: line)
+    let distance = wide.top + wide.layout.lines[line].bounds.minY - layout.anchor
+    layout.setWidth(150)
+    showAtAnchor(movedBy: 0)
+    let narrow = try #require(layout.allFragments().first { $0.id == id })
+    let lines = narrow.layout.lines
+    let newLine = try #require(lines.indices.last { narrow.layout.start(ofLine: $0) <= start })
+    let newDistance = narrow.top + lines[newLine].bounds.minY - layout.anchor
+    #expect(abs(newDistance - distance) < 1, "The line moved by \(newDistance - distance)")
+}
+
 /// A paragraph longer than a frame lays out keeps its earlier layout until a job has the new one.
 @MainActor
 @Test("A long paragraph above the reader's line takes its new height without moving the line")
