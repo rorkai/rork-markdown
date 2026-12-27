@@ -59,6 +59,10 @@ func endOfAReplyStaysInPlaceWhenATurnStarts() async throws {
     #expect(abs(distanceAtStart - distance) < lineHeight)
 }
 
+/// The start of the line may move only as far as its final place.
+///
+/// That can be a few points, because the row can keep an earlier height in the test runner, as
+/// `docs/Testing.md` says.
 @MainActor
 @Test("A reader who holds the end of a long reply starts a turn within a line of their place")
 func readerWhoHoldsTheEndStaysInPlaceWhenATurnStarts() async throws {
@@ -67,10 +71,13 @@ func readerWhoHoldsTheEndStaysInPlaceWhenATurnStarts() async throws {
     list.view.contentOffset.y = list.end
     list.view.scroll = .finger
     let distance = try #require(list.distanceOfFirstLineFromTop)
+    let finalDistance = try #require(list.finalDistanceOfFirstLineFromTop)
     list.startTurn()
     let distanceAtStart = try #require(list.distanceOfFirstLineFromTop)
     let lineHeight = UIFont.preferredFont(forTextStyle: .body).lineHeight
     #expect(abs(distanceAtStart - distance) < lineHeight)
+    let finalMove = try #require(list.finalDistanceOfFirstLineFromTop) - finalDistance
+    #expect(abs(distanceAtStart - distance - finalMove) < 1)
 }
 
 /// The first line starts a little below its place, because the cell has more room for the text while
@@ -368,6 +375,16 @@ private final class ListOfReplies {
     /// on screen.
     var distanceOfFirstLineFromTop: CGFloat? {
         startOfAnimations.map { $0.top + $0.reply.anchor - $0.visible.lowerBound }
+    }
+
+    /// The distance that ``distanceOfFirstLineFromTop`` measures, but where the animations end, or
+    /// `nil` if the reply is not on screen.
+    var finalDistanceOfFirstLineFromTop: CGFloat? {
+        let lastRow = view.numberOfItems(inSection: 0) - 1
+        guard let top = top(ofRow: lastRow), let reply = surface(ofRow: lastRow)?.reply else {
+            return nil
+        }
+        return top + reply.anchor - view.contentOffset.y
     }
 
     /// The last reply with the content offsets of its top and of the visible area where their

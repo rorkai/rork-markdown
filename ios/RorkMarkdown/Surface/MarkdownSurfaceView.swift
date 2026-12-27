@@ -710,6 +710,7 @@ package final class MarkdownSurfaceView: UIView {
             endGrowthFromNothing()
             readerPlace?.keepEndOnScreen(in: table)
         }
+        startTurnAtReaderPlace()
     }
 
     /// Compares the height of the row with the height that the content needs at the next frame, and
@@ -864,9 +865,46 @@ package final class MarkdownSurfaceView: UIView {
         }
         latestPassArea?.origin.y += distance
         areaBeforeResize?.origin.y += distance
+        moveStartOfAnimation(by: -distance)
+    }
+
+    /// Starts the turn of a collection view with the text at the reader's place where the turn ends.
+    ///
+    /// ``moveText(by:)`` corrects the start for the new width of the reply, but the text can move
+    /// again before the turn starts. A later layout pass can give the blocks above it their exact
+    /// heights. The row takes its new height in two steps, and SwiftUI animates only the position of
+    /// the view for the second one, not its size. The text would start up to 111 points from its
+    /// place (iOS 26.5 simulator, 2026-12-27).
+    ///
+    /// The view therefore adds up the distances from which UIKit is about to animate the list, the
+    /// row and the text, and takes the sum off the start. Every layout pass of the turn does that
+    /// again. The place can also be in the margin just above the text, which then keeps its distance.
+    /// The method does nothing for a reader at the end, whose last line stays in place instead.
+    private func startTurnAtReaderPlace() {
+        guard let list = scrollView as? UICollectionView, list.startsWidthAnimation,
+            let reply, let readerPlace, movesOffset, !keepsEndInPlace,
+            readerPlace.movesWithText(of: self) || 0..<reply.height ~= reply.anchor
+        else {
+            return
+        }
+        let layers = sequence(first: layer) { $0.superlayer }.prefix { $0 !== list.layer }
+        let distance = layers.reduce(
+            -list.layer.startOfNewMoves(of: "bounds.origin", \.cgPointValue.y)
+        ) {
+            $0 + $1.startOfNewMoves(of: "position", \.cgPointValue.y)
+                - $1.startOfNewMoves(of: "bounds.size", \.cgSizeValue.height) * $1.anchorPoint.y
+        }
+        if distance != 0 {
+            moveStartOfAnimation(by: -distance)
+        }
+    }
+
+    /// Makes the running animation move the view to its place from a start that is a distance further
+    /// down.
+    private func moveStartOfAnimation(by distance: CGFloat) {
         let center = center
         UIView.performWithoutAnimation {
-            self.center.y -= distance
+            self.center.y += distance
         }
         self.center = center
     }
