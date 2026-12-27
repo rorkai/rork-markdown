@@ -461,6 +461,8 @@ fn add_instance(
             0,
             false,
             metrics,
+            ptr::null(),
+            0,
             Some(&mut index),
         )
     };
@@ -648,14 +650,18 @@ fn a_font_that_cannot_be_added_releases_its_context_before_the_call_returns() {
         first: 0x61,
         last: 0x7A,
     }];
-    for (variations, features, character_set) in [
-        (ptr::null(), feature.as_ptr(), character_set.as_ptr()),
-        (variation.as_ptr(), ptr::null(), character_set.as_ptr()),
-        (variation.as_ptr(), feature.as_ptr(), ptr::null()),
+    let (axis, tag, letters) = (variation.as_ptr(), feature.as_ptr(), character_set.as_ptr());
+    let (language, not_utf8) = (b"e".as_ptr(), b"\xFF".as_ptr());
+    for (variations, features, character_set, languages) in [
+        (ptr::null(), tag, letters, language),
+        (axis, ptr::null(), letters, language),
+        (axis, tag, ptr::null(), language),
+        (axis, tag, letters, ptr::null()),
+        (axis, tag, letters, not_utf8),
     ] {
         let mut index = MaybeUninit::new(u16::MAX);
-        // SAFETY: Each list is null or holds one readable value, and the call rejects the null
-        // one without reading it.
+        // SAFETY: Each list and the languages are null or hold one readable value, and the call
+        // rejects a null one without reading it.
         let status = unsafe {
             rmd_font_state_add_font(
                 fonts.state(),
@@ -671,6 +677,8 @@ fn a_font_that_cannot_be_added_releases_its_context_before_the_call_returns() {
                 1,
                 false,
                 None,
+                languages,
+                1,
                 Some(&mut index),
             )
         };
@@ -693,6 +701,8 @@ fn a_font_that_cannot_be_added_releases_its_context_before_the_call_returns() {
             0,
             false,
             None,
+            ptr::null(),
+            0,
             None,
         )
     };
@@ -1772,6 +1782,8 @@ fn a_character_that_a_font_maps_outside_its_character_set_takes_a_fallback_font(
             first_half.len(),
             false,
             None,
+            ptr::null(),
+            0,
             Some(&mut index),
         )
     };

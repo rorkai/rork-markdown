@@ -270,6 +270,8 @@ fn add_at(
             0,
             false,
             None,
+            ptr::null(),
+            0,
             Some(&mut index),
         )
     };
@@ -341,6 +343,31 @@ fn an_inline_formula_lays_out_as_pieces_and_asks_for_each_size_once() {
     assert_eq!(host.asked(), [(1, script)]);
     assert_eq!(host.layout(text, Some(&formulas)), Ok(groups));
     assert_eq!(host.asked().len(), 1);
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "reads STIX Two from the disk, which Miri's isolation forbids"
+)]
+fn the_text_of_a_formula_takes_the_letter_forms_of_each_paragraphs_language() {
+    let _exclusive = exclusive();
+    let host = MathHost::new();
+    let text = r"\text{ş}";
+    let list = [display(text, 40)];
+    let formulas = host.formulas(&list, true);
+    let glyph = |language: &str| {
+        let style = RmdParagraphStyle {
+            language: language.as_ptr(),
+            language_len: language.len(),
+            ..STYLE
+        };
+        let groups = host.layout_with_style(text, Some(&formulas), &style);
+        groups.unwrap_or_default()[0].glyphs[0].id
+    };
+    let turkish = glyph("tr");
+    assert_ne!(glyph("ro"), turkish);
+    assert_eq!(glyph("tr"), turkish);
 }
 
 #[test]

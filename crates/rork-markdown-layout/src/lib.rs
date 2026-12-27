@@ -51,6 +51,7 @@ pub mod font;
 pub mod font_state;
 pub mod fragment;
 pub mod geometry;
+pub mod language;
 pub mod math;
 pub mod shape;
 pub mod style;

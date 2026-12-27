@@ -337,6 +337,7 @@ use crate::fallback::{
     covers_with_selectors, fits, is_variation_selector, maps, needs_no_glyph,
 };
 use crate::font::Font;
+use crate::language::Language;
 use crate::math::{FormulaLayout, FormulaRow, FormulaTag};
 use crate::shape::{
     self, FontInstance, FontMatrix, LineProperties, SegmentProperties, ShapedGlyph, SplitBase,
@@ -460,7 +461,11 @@ pub struct ParagraphStyle<'a> {
     /// [`fragment::layout`]: crate::fragment::layout
     pub paragraph_spacing: f64,
     /// The paragraph's language as a BCP 47 tag, such as `"en"` or `"zh-Hans"`, or `None` when it
-    /// is not known. Fallback gives it to the [`FallbackProvider`], and shaping does not use it.
+    /// is not known.
+    ///
+    /// Fallback gives it to the [`FallbackProvider`]. Shaping takes the letter forms of the language
+    /// for the text in its script, and otherwise those of [`FontInstance::languages`], as the
+    /// [`language`](crate::language) module describes.
     pub language: Option<&'a str>,
 }
 
@@ -731,6 +736,7 @@ pub struct Typesetter {
     lowest_ink: f64,
     edge_glyphs: Vec<ShapedGlyph>,
     hyphens: Vec<Option<Vec<ShapedGlyph>>>,
+    language: Option<Language>,
     portions: Vec<Portion>,
     reshaped: Vec<ShapedGlyph>,
     separators: Vec<Range<u32>>,
@@ -1165,6 +1171,7 @@ impl Typesetter {
         self.analyzer
             .analyze(analyzed, style.direction, &mut self.analysis)
             .map_err(|_| Error::TextTooLong)?;
+        self.language = style.language.and_then(Language::from_tag);
         let given = &*runs_ending_with_clusters(given, &self.analysis, length);
         self.set_tabs_and_indents(text, style);
         self.hold_objects_in_analysis(text);
@@ -1641,11 +1648,7 @@ impl Typesetter {
             };
             if style_end <= start {
                 style_start = start;
-                style_end = runs[run..]
-                    .iter()
-                    .take_while(|next| (next.font, next.style) == (style_run.font, style_run.style))
-                    .last()
-                    .map_or(length, |last| last.range.end);
+                style_end = end_of_first(&runs[run..], length, |run| (run.font, run.style));
             }
             if font_end <= start {
                 if start > 0 {
@@ -1656,11 +1659,7 @@ impl Typesetter {
                 }
                 font_start = start;
                 font = style_run.font;
-                font_end = runs[run..]
-                    .iter()
-                    .take_while(|next| next.font == style_run.font)
-                    .last()
-                    .map_or(length, |last| last.range.end);
+                font_end = end_of_first(&runs[run..], length, |run| run.font);
             }
             let object = self.objects.starting_at(start);
             let end = match object {
@@ -1691,6 +1690,9 @@ impl Typesetter {
                 level: object.map_or(level_run.level, |object| self.objects.held[object].level),
                 paragraph_direction: part.direction,
                 script: script_run.script,
+                language: fonts[usize::from(style_run.font)]
+                    .languages
+                    .for_script(self.language.as_ref(), script_run.script),
                 line_end_mark,
                 object,
                 base: None,
@@ -3882,10 +3884,14 @@ impl Typesetter {
             .partition_point(|item| item.range.end <= soft_hyphen)];
         let font = usize::from(item.font);
         if self.hyphens[font].is_none() {
+            let script = *b"Zyyy";
+            let language = fonts[font]
+                .languages
+                .for_script(self.language.as_ref(), script);
             let properties = SegmentProperties {
                 direction: WritingDirection::LeftToRight,
-                script: *b"Zyyy",
-                language: None,
+                script,
+                language: language.as_deref(),
                 font_run_start: 0,
                 style_run_start: 0,
                 font_run_follows_mark: false,
@@ -5918,6 +5924,7 @@ struct Item {
     level: u8,
     paragraph_direction: WritingDirection,
     script: [u8; 4],
+    language: Option<Arc<str>>,
     /// The offset of the mark that starts the item after characters that shaping hides, when the
     /// item is right-to-left in a right-to-left paragraph, where the end of the line that holds
     /// the mark decides whether it moves, with the offset of the last character that can decide
@@ -5995,7 +6002,7 @@ impl Item {
         SplitBase::of(instance, &text[bytes(&base)], &glyphs[drawn], direction)
     }
 
-    fn properties(&self) -> SegmentProperties<'static> {
+    fn properties(&self) -> SegmentProperties<'_> {
         SegmentProperties {
             direction: if is_right_to_left(self.level) {
                 WritingDirection::RightToLeft
@@ -6003,7 +6010,7 @@ impl Item {
                 WritingDirection::LeftToRight
             },
             script: self.script,
-            language: None,
+            language: self.language.as_deref(),
             font_run_start: index(self.font_run_start),
             style_run_start: index(self.style_run_start),
             font_run_follows_mark: self.font_run_follows_mark,
@@ -8525,6 +8532,19 @@ fn end_runs_with_clusters(runs: &mut Vec<StyleRun>, analysis: &Analysis, length:
         start = end;
         !run.range.is_empty()
     });
+}
+
+/// Returns the end of the last of the first `runs` that have an equal `attribute`, or `length` when
+/// there are no runs.
+fn end_of_first<T: PartialEq>(
+    runs: &[StyleRun],
+    length: u32,
+    attribute: impl Fn(&StyleRun) -> T,
+) -> u32 {
+    runs.chunk_by(|a, b| attribute(a) == attribute(b))
+        .next()
+        .and_then(<[StyleRun]>::last)
+        .map_or(length, |last| last.range.end)
 }
 
 fn check_runs(text: &str, runs: &[StyleRun], fonts: usize) -> Result<(), Error> {

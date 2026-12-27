@@ -1182,6 +1182,8 @@ enum PanicChecks {
             0,
             false,
             nil,
+            nil,
+            0,
             &index
         )
     }

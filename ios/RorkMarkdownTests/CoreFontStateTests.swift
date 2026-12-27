@@ -470,13 +470,15 @@ private func transformed(_ font: CTFont, _ matrix: CGAffineTransform) -> CTFont 
     )
 }
 
-/// Returns the glyphs that the core shapes a line of text into, with the distance in points of
-/// each from the start of the line and its height in points above the baseline.
+/// Returns the glyphs that the core shapes a line of text into for a reader with `languages`, with
+/// the distance in points of each from the start of the line and its height in points above the
+/// baseline.
 private func coreGlyphs(
     _ font: CTFont,
-    _ text: String
+    _ text: String,
+    languages: [String] = Locale.preferredLanguages
 ) throws -> [(id: CGGlyph, x: Double, y: Double)] {
-    let state = try CoreFontState()
+    let state = try CoreFontState(languages: languages)
     let instance = try state.add(font)
     let lineGroups = try state.displayList(
         for: text,
@@ -501,15 +503,18 @@ private func coreGlyphs(
     }
 }
 
-/// Returns the glyphs that Core Text shapes a line of text into, with the distance in points of
-/// each from the start of the line and its height in points above the baseline, both after the
-/// run's text matrix.
+/// Returns the glyphs that Core Text shapes a line of text in `language` into, with the distance in
+/// points of each from the start of the line and its height in points above the baseline, both
+/// after the run's text matrix.
 private func coreTextGlyphs(
     _ font: CTFont,
-    _ text: String
+    _ text: String,
+    language: String? = nil
 ) -> [(id: CGGlyph, x: Double, y: Double)] {
+    var attributes: [NSAttributedString.Key: Any] = [.font: font]
+    attributes[NSAttributedString.Key(kCTLanguageAttributeName as String)] = language
     let line = CTLineCreateWithAttributedString(
-        NSAttributedString(string: text, attributes: [.font: font])
+        NSAttributedString(string: text, attributes: attributes)
     )
     return (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).flatMap { run in
         let count = CTRunGetGlyphCount(run)
@@ -528,8 +533,15 @@ private func coreTextGlyphs(
 /// Expects the core to shape a line of text into the glyphs that Core Text gives, each within
 /// 0.01 points of where Core Text puts it.
 private func expectCoreShapesLikeCoreText(_ font: CTFont, _ text: String) throws {
-    let core = try coreGlyphs(font, text)
-    let coreText = coreTextGlyphs(font, text)
+    try expectSameGlyphs(coreGlyphs(font, text), coreTextGlyphs(font, text))
+}
+
+/// Expects the glyphs of the core to be those of Core Text, each within 0.01 points of where Core
+/// Text puts it.
+private func expectSameGlyphs(
+    _ core: [(id: CGGlyph, x: Double, y: Double)],
+    _ coreText: [(id: CGGlyph, x: Double, y: Double)]
+) {
     #expect(core.map(\.id) == coreText.map(\.id))
     let largestDifference =
         zip(core, coreText).map { max(abs($0.x - $1.x), abs($0.y - $1.y)) }.max() ?? 0
@@ -542,6 +554,48 @@ private func expectCoreShapesLikeCoreText(_ font: CTFont, _ text: String) throws
 )
 func providerShapesLikeCoreText(sample: ShapingSample) throws {
     try expectCoreShapesLikeCoreText(sample.font(), sample.text)
+}
+
+/// Core Text gets the language from an attribute of the text.
+///
+/// A process cannot change its preferred languages, and the attribute gives the system font the
+/// same forms. `other` is a language that is written in the same script with the general forms. An
+/// attribute in another script would leave the forms to the languages of the simulator.
+///
+/// `version` is the first version of iOS whose system fonts have forms for the language. The font
+/// for Devanagari has none for Marathi in iOS 26.
+@Test(
+    "The system font and the fonts it falls back to take the letter forms of the reader's language",
+    arguments: [
+        ("fi ş", ["tr"], other: "en", version: 26), ("ş ţ", ["ro"], other: "en", version: 26),
+        ("вгджзийклптцшщъьюб", ["en", "bg"], other: "ru", version: 26),
+        ("б", ["sr"], other: "ru", version: 26), ("शल", ["en", "mr"], other: "hi", version: 27),
+    ]
+)
+func systemFontTakesFormsOfLanguage(
+    text: String,
+    languages: [String],
+    other: String,
+    version: Int
+) throws {
+    let font = UIFont.systemFont(ofSize: 17)
+    let core = try coreGlyphs(font, text, languages: languages)
+    expectSameGlyphs(core, coreTextGlyphs(font, text, language: languages.last))
+    if ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= version {
+        #expect(core.map(\.id) != coreTextGlyphs(font, text, language: other).map(\.id))
+    }
+}
+
+@Test("A font takes the letter forms of the reader's language only where it is a fallback")
+func namedFontTakesNoFormsOfLanguage() throws {
+    let times = try #require(UIFont(name: "TimesNewRomanPS-BoldItalicMT", size: 17))
+    let general = coreTextGlyphs(times, "ţ")
+    let romanian = coreTextGlyphs(times, "ţ", language: "ro")
+    #expect(general.map(\.id) != romanian.map(\.id))
+    try expectSameGlyphs(coreGlyphs(times, "ţ", languages: ["ro"]), general)
+
+    let charter = try #require(UIFont(name: "Charter-BlackItalic", size: 17))
+    try expectSameGlyphs(coreGlyphs(charter, "ţ", languages: ["ro"]), romanian)
 }
 
 @Test(

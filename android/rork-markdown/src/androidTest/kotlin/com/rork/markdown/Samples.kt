@@ -37,6 +37,10 @@ internal class Sample(val language: String, val text: String) {
                 Sample("en", "👩‍👩‍👧 👍🏽 🇺🇦 1️⃣ ☺︎"),
                 Sample("en", "x² + ∑ → ≤ ∈ ℝ"),
                 Sample("vi", "Tiếng Việt ệ"),
+                Sample("tr", "fikir ışık"),
+                Sample("ro", "Ţară şi oraş"),
+                Sample("mr", "शाळा श्री"),
+                Sample("ur", "گفتگو کہ"),
             )
     }
 }

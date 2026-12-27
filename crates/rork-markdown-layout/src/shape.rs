@@ -41,6 +41,7 @@ use read_fonts::tables::gdef::ClassDef;
 use crate::analysis::ends_line;
 use crate::display_list::WritingDirection;
 use crate::font::Font;
+use crate::language::Languages;
 use crate::typesetter::{font_units, vertical_metrics};
 
 /// A font at one point size, with the feature settings and the matrix that shaping applies.
@@ -104,6 +105,17 @@ pub struct FontInstance {
     /// `hhea` table does not hold, and the iOS 27.2 simulator adds it below each line and leaves
     /// the ascent and descent unrounded (2026-12-19).
     pub metrics: Option<FontMetrics>,
+    /// The reader's languages that text in the instance takes the letter forms of, after the
+    /// language of its paragraph, as the [`language`](crate::language) module describes.
+    ///
+    /// The typesetter chooses among them. [`shape`] does not read them and takes only the language
+    /// of its [`SegmentProperties`].
+    ///
+    /// The platform tells them for each instance, because it can leave them out for some fonts.
+    /// Android gives them to every font. Core Text gives them to the system font and to the fonts
+    /// that it falls back to, and to no font that an app picks by its name (iOS 27.2 simulator,
+    /// 2026-12-27).
+    pub languages: Languages,
 }
 
 /// How far a font's lines reach above and below the baseline and the space the font asks for
@@ -166,8 +178,8 @@ pub(crate) struct DecorationMetrics {
 }
 
 impl FontInstance {
-    /// Returns the font at `point_size` points, with no tracking or feature settings, the identity
-    /// matrix and the metrics of the font's tables.
+    /// Returns the font at `point_size` points, with no tracking, feature settings or languages, the
+    /// identity matrix and the metrics of the font's tables.
     #[must_use]
     pub const fn with_point_size(font: Font, point_size: f32) -> Self {
         Self {
@@ -178,6 +190,7 @@ impl FontInstance {
             matrix: FontMatrix::IDENTITY,
             enlarges_small_emoji: false,
             metrics: None,
+            languages: Languages::NONE,
         }
     }
 

@@ -1026,7 +1026,7 @@ fn a_glyph_whose_image_core_text_cannot_draw_takes_the_ink_of_its_outline() -> R
             .map_err(|error| error.to_string())?;
         MathFont::try_from(font)
             .map_err(|error| error.to_string())?
-            .layout(&formula, 10.0, &[], TextFonts::default())
+            .layout(&formula, 10.0, &[], TextFonts::default(), None)
             .map_err(|error| error.to_string())
     };
     let outline = layout(tables(&font))?;
@@ -1535,7 +1535,7 @@ fn right_to_left_text_keeps_its_glyphs_in_the_order_of_its_styles() -> Result<()
     ] {
         let layout = fonts
             .math
-            .layout(&formula, POINT_SIZE, instances, text)
+            .layout(&formula, POINT_SIZE, instances, text, None)
             .map_err(|error| error.to_string())?;
         let order: Vec<(GlyphFont, f32)> = layout
             .glyphs
@@ -1580,7 +1580,7 @@ fn text_keeps_the_box_of_its_ink_whatever_metrics_the_host_gives_its_font() -> R
             let layout = |instances: &[FontInstance]| {
                 fonts
                     .math
-                    .layout(&formula, 18.0, instances, TextFonts::default())
+                    .layout(&formula, 18.0, instances, TextFonts::default(), None)
                     .map_err(|error| error.to_string())
             };
             let (expected, layout) = (layout(&plain)?, layout(&measured)?);
@@ -1624,7 +1624,7 @@ fn text_in_a_script_takes_the_tracking_of_its_size() -> Result<(), String> {
             let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
             let layout = fonts
                 .math
-                .layout(&formula, size, &instances, TextFonts::default())
+                .layout(&formula, size, &instances, TextFonts::default(), None)
                 .map_err(|error| error.to_string())?;
             layout
                 .glyphs

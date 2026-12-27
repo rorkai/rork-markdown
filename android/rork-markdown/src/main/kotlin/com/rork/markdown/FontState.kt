@@ -14,7 +14,8 @@ import java.nio.ByteBuffer
  * so an app needs only one.
  *
  * @param languages The languages of the device, in the order of preference. They decide which font
- *   shows a character that several languages write in their own ways.
+ *   shows a character that several languages write in their own ways, and which form of a letter a
+ *   font draws when some languages have a form of their own.
  */
 internal class FontState(languages: LocaleList) {
     private val state =
