@@ -7,8 +7,8 @@ package com.rork.markdown
  * `UnsatisfiedLinkError` when there is none. The library registers its functions with this object
  * while it loads, so their names and types match those in `crates/rork-markdown-android`.
  *
- * A parser is the address of a Rust object. Only [CoreParser] calls these functions, because an
- * address that was freed crashes the process.
+ * A parser and a font state are addresses of Rust objects. Only [CoreParser] and [FontState] call
+ * the functions that take them, because an address that was freed crashes the process.
  */
 internal object CoreLibrary {
     init {
@@ -28,7 +28,8 @@ internal object CoreLibrary {
     /**
      * Asks the NDK for a font, as [SystemFont] does on Android 10 and 11.
      *
-     * Only the libraries for Android have this function, not the one that the unit tests load.
+     * Only the libraries for Android have this function and those of a font state. The one that the
+     * unit tests load has neither.
      */
     external fun systemFont(
         family: ByteArray,
@@ -37,4 +38,26 @@ internal object CoreLibrary {
         languages: ByteArray,
         text: ByteArray,
     ): ByteArray
+
+    external fun fontStateCreate(languages: ByteArray): Long
+
+    external fun fontStateAddFont(
+        state: Long,
+        family: ByteArray,
+        weight: Int,
+        isItalic: Boolean,
+        size: Float,
+    ): Int
+
+    external fun fontStateFont(state: Long, index: Int): ByteArray
+
+    external fun fontStateLayOut(
+        state: Long,
+        text: ByteArray,
+        runs: IntArray,
+        width: Double,
+        language: ByteArray?,
+    ): ByteArray
+
+    external fun fontStateFree(state: Long)
 }

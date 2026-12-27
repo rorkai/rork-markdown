@@ -1,8 +1,31 @@
-//! The part of the Android NDK that picks fonts, as `font_matcher.h` and `font.h` declare it.
+//! The part of the Android NDK that picks fonts and reads their files, as `font_matcher.h`, `font.h`
+//! and `sys/mman.h` declare it.
 //!
 //! Every function is there from API level 29, the first that the library supports.
 
-use std::ffi::c_char;
+use std::ffi::{c_char, c_int, c_long, c_void};
+use std::ptr;
+
+/// The protection of memory that a program only reads.
+pub const PROT_READ: c_int = 1;
+
+/// The flag for a mapping whose changes no other program sees.
+pub const MAP_PRIVATE: c_int = 2;
+
+/// What [`mmap`] returns when it fails.
+pub const MAP_FAILED: *mut c_void = ptr::without_provenance_mut(usize::MAX);
+
+unsafe extern "C" {
+    pub fn mmap(
+        address: *mut c_void,
+        length: usize,
+        protection: c_int,
+        flags: c_int,
+        file: c_int,
+        offset: c_long,
+    ) -> *mut c_void;
+    pub fn munmap(address: *mut c_void, length: usize) -> c_int;
+}
 
 /// A font of the system.
 #[repr(C)]

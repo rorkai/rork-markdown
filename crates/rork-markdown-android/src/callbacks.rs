@@ -1,0 +1,93 @@
+//! The functions of the Kotlin object `CoreCallbacks`, which the core calls while it lays out text.
+
+use std::panic;
+use std::sync::OnceLock;
+
+use crate::Failure;
+use crate::jni::{Environment, StaticMethod, VirtualMachine};
+
+/// The functions, which [`Callbacks::register`] finds while the library loads.
+static CALLBACKS: OnceLock<Callbacks> = OnceLock::new();
+
+/// The style and the languages that Android picks a font for.
+pub struct FontRequest<'a> {
+    pub family: &'a str,
+    pub weight: u16,
+    pub italic: bool,
+    /// BCP 47 tags in the order of preference, with commas between them.
+    pub languages: &'a str,
+}
+
+/// The Kotlin functions and the virtual machine that runs them.
+pub struct Callbacks {
+    machine: *mut VirtualMachine,
+    pick_font: StaticMethod,
+    line_breaks: StaticMethod,
+}
+
+// SAFETY: JNI allows the virtual machine on every thread, and it lives as long as the process.
+unsafe impl Send for Callbacks {}
+// SAFETY: As above.
+unsafe impl Sync for Callbacks {}
+
+impl Callbacks {
+    /// Finds the functions, or returns `None` after the virtual machine threw, because Kotlin
+    /// declares one of them differently.
+    ///
+    /// # Safety
+    ///
+    /// `machine` is the virtual machine that `environment` belongs to.
+    pub unsafe fn register(machine: *mut VirtualMachine, environment: &Environment) -> Option<()> {
+        let class = c"com/rork/markdown/CoreCallbacks";
+        let callbacks = Self {
+            machine,
+            pick_font: environment.static_method(class, c"pickFont", c"([BIZ[B[B)[B")?,
+            line_breaks: environment.static_method(class, c"lineBreaks", c"([B)[I")?,
+        };
+        CALLBACKS.get_or_init(|| callbacks);
+        Some(())
+    }
+}
+
+/// Returns the font that Android picks for the start of `text`, in the form that the Kotlin class
+/// `SystemFont` writes, or `None` on a thread that the virtual machine does not know.
+pub fn pick_font(request: &FontRequest<'_>, text: &str) -> Option<Vec<u8>> {
+    call(|callbacks, environment| {
+        let arguments = [
+            environment.byte_array(request.family.as_bytes())?.into(),
+            i32::from(request.weight).into(),
+            request.italic.into(),
+            environment.byte_array(request.languages.as_bytes())?.into(),
+            environment.byte_array(text.as_bytes())?.into(),
+        ];
+        // SAFETY: The signature names the same types in the same order.
+        let font = unsafe { environment.call(&callbacks.pick_font, &arguments) }?;
+        environment.all_bytes(font)
+    })
+}
+
+/// Returns the offsets in UTF-16 code units where a line can start in `text`, or `None` on a thread
+/// that the virtual machine does not know.
+pub fn line_breaks(text: &str) -> Option<Vec<i32>> {
+    call(|callbacks, environment| {
+        let arguments = [environment.byte_array(text.as_bytes())?.into()];
+        // SAFETY: The function takes one byte array.
+        let breaks = unsafe { environment.call(&callbacks.line_breaks, &arguments) }?;
+        environment.integers(breaks)
+    })
+}
+
+/// Calls Kotlin on the thread of the layout.
+///
+/// The layout has no way to fail in the middle, so an exception of Kotlin unwinds it up to the call
+/// from Kotlin that started it. The exception then goes on there.
+fn call<T>(body: impl FnOnce(&Callbacks, &Environment) -> Result<T, Failure>) -> Option<T> {
+    let callbacks = CALLBACKS.get()?;
+    // SAFETY: The virtual machine lives as long as the process, and the environment is used only
+    // here.
+    let environment = unsafe { Environment::of(callbacks.machine) }?;
+    match environment.frame(|| body(callbacks, &environment)) {
+        Ok(value) => Some(value),
+        Err(failure) => panic::resume_unwind(Box::new(failure)),
+    }
+}

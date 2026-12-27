@@ -20,7 +20,7 @@ An app that adds the package by its URL never runs the script. A release therefo
 
 The AAR holds the core as `librork_markdown.so`, once each for arm64, 32-bit ARM and x86-64. Gradle runs `android/build-core.sh`, which builds the crate in `crates/rork-markdown-android` in Release and links it with the Android NDK. `android/gradle/libs.versions.toml` pins the NDK and the SDK's build tools. Gradle installs missing build tools, and `make check-android` installs a missing NDK. An app that adds the AAR needs neither Rust nor the NDK.
 
-The virtual machine calls `JNI_OnLoad` when it loads the library, and that function registers the others with the Kotlin object `CoreLibrary`. Nothing else is exported, so the Rust runtime of another library in the app never meets this one. R8, which shrinks and renames an app's code, must keep each registered function under its name, even one that the app never calls. Otherwise the library does not load. The AAR carries that rule from `consumer-rules.pro`.
+The virtual machine calls `JNI_OnLoad` when it loads the library, and that function registers the others with the Kotlin object `CoreLibrary`. Nothing else is exported, so the Rust runtime of another library in the app never meets this one. R8, which shrinks and renames an app's code, must keep each registered function under its name, even one that the app never calls. The same holds for the functions of `CoreCallbacks`, which the core looks up by name while the library loads. Otherwise the library does not load. The AAR carries both rules from `consumer-rules.pro`.
 
 The script sets the compiler flags itself, so flags from the environment do not apply. They do three things.
 

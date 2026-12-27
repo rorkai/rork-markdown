@@ -1,0 +1,40 @@
+package com.rork.markdown
+
+import android.os.LocaleList
+import java.util.Locale
+
+/**
+ * The functions that the Rust core calls while it lays out text.
+ *
+ * The core finds them by their names while the library loads, so `consumer-rules.pro` keeps them in
+ * an app that shrinks its code. They run on the thread that lays out. An exception ends the layout
+ * and goes on in the call that started it.
+ */
+internal object CoreCallbacks {
+    /**
+     * Returns the font that Android picks for the start of a text, as [SystemFont.toBytes] writes it.
+     *
+     * @param languages BCP 47 tags in the order of preference, with commas between them.
+     */
+    @JvmStatic
+    fun pickFont(
+        family: ByteArray,
+        weight: Int,
+        isItalic: Boolean,
+        languages: ByteArray,
+        text: ByteArray,
+    ): ByteArray {
+        val locales = languages.decodeToString().split(',').map(Locale::forLanguageTag).distinct()
+        return SystemFont.pick(
+            family.decodeToString(),
+            weight,
+            isItalic,
+            LocaleList(*locales.toTypedArray()),
+            text.decodeToString(),
+        ).toBytes()
+    }
+
+    /** Returns the offsets in UTF-16 code units where a line can start in a text. */
+    @JvmStatic
+    fun lineBreaks(text: ByteArray): IntArray = LineBreaks.find(text.decodeToString())
+}
