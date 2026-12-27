@@ -18,7 +18,7 @@ func readerAboveAReplyKeepsItAtANewWidth() async throws {
 @MainActor
 @Test(
     "A reader at the end of a collection view stays there when it gets another width",
-    arguments: ReplyLength.allCases
+    arguments: [ReplyLength.long, .short]
 )
 private func readerAtTheEndOfACollectionViewStaysAtANewWidth(length: ReplyLength) async throws {
     let list = try await ListOfReplies(length)
@@ -98,6 +98,19 @@ func replyThatFitsStaysAtTheTopWhenATurnStarts() async throws {
     let lostHeight = height - (try #require(list.cell(ofRow: 0)).bounds.height)
     try #require(lostHeight > 0)
     #expect(abs(try #require(list.distanceOfFirstLineFromTop) - distance) < lostHeight / 2)
+}
+
+/// The views scroll to the new end, so another line is at the top when the turn ends.
+@MainActor
+@Test("The first line of a list that no longer fits on the screen starts a turn near its place")
+func replyThatNoLongerFitsStartsATurnNearItsPlace() async throws {
+    let list = try await ListOfReplies(.fitsAtTheSmallerWidth, rows: 1)
+    try #require(list.end < 0)
+    let distance = try #require(list.distanceOfTextFromTop)
+    list.startTurn()
+    let scrolled = list.view.contentOffset.y
+    try #require(scrolled > 100)
+    #expect(abs(try #require(list.distanceOfTextFromTop) - distance) < scrolled / 4)
 }
 
 /// What ends the turn of a collection view for a reply before the animation is over.
@@ -214,9 +227,9 @@ func readerInsideAReplyKeepsTheirLineInATurn(scrollsMeanwhile: Bool) async throw
 
 /// How much text the replies of a list have.
 ///
-/// Every kind is taller than the list. The turn makes it shorter by more than the list's height,
-/// so the reader at the end is past the new end until a view scrolls.
-private enum ReplyLength: CaseIterable {
+/// ``long`` and ``short`` are taller than the list. A turn to the larger width makes them shorter by
+/// more than the list's height, so the reader at the end is past the new end until a view scrolls.
+private enum ReplyLength {
     /// So much that a reply first shows with an estimated height.
     case long
 
@@ -225,6 +238,10 @@ private enum ReplyLength: CaseIterable {
 
     /// As much as ``long``, but with a block of code at the end.
     case endsInCode
+
+    /// So little that all of it is on screen at the smaller width, but not at the larger one, where
+    /// the list is less tall.
+    case fitsAtTheSmallerWidth
 }
 
 /// How the reader scrolls a collection view.
@@ -321,18 +338,21 @@ private final class ListOfReplies {
     }
 
     private static func text(ofRow row: Int, _ length: ReplyLength) -> String {
+        let sentence = "The gauge was clean at the visit. "
+        let code = { "\n\n```\n" + String(repeating: "print(level)\n", count: $0) + "```" }
+        guard length != .fitsAtTheSmallerWidth else {
+            return sentence + code(15)
+        }
         guard !row.isMultiple(of: 2) else {
             return "Question \(row) about the gauge at the lake?"
         }
-        let sentence = "The gauge was clean at the visit. "
         guard length != .short else {
             return String(repeating: sentence, count: 8)
         }
         let sentences = String(repeating: sentence, count: 12)
         let text = (0..<8).map { "Paragraph \($0) of reply \(row). " + sentences }
             .joined(separator: "\n\n")
-        let code = "\n\n```\n" + String(repeating: "print(level)\n", count: 20) + "```"
-        return length == .endsInCode ? text + code : text
+        return length == .endsInCode ? text + code(20) : text
     }
 
     /// The largest content offset at which the collection view rests.
@@ -390,6 +410,12 @@ private final class ListOfReplies {
     /// on screen.
     var distanceOfFirstLineFromTop: CGFloat? {
         startOfAnimations.map { $0.top + $0.reply.anchor - $0.visible.lowerBound }
+    }
+
+    /// The distance from the upper edge of the collection view down to the top of the last reply,
+    /// where the animations of both begin, or `nil` if the reply is not on screen.
+    var distanceOfTextFromTop: CGFloat? {
+        startOfAnimations.map { $0.top - $0.visible.lowerBound }
     }
 
     /// The last reply with the content offsets of its top and of the visible area where their

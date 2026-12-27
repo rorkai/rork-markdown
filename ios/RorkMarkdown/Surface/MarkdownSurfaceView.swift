@@ -900,15 +900,17 @@ package final class MarkdownSurfaceView: UIView {
     /// one whenever the height of the content changes.
     ///
     /// The line can end lower than it was, because the list stops at the end of its content. The
-    /// method does nothing while the last line stays in place instead.
+    /// method does nothing if the reader follows the end, because the list then scrolls away from the
+    /// line.
     private func startTurnAtReaderPlace() {
-        guard startsTurnAtReaderPlace, let list = scrollView, let readerPlace else {
+        guard startsTurnAtReaderPlace, let list = scrollView, let reply, let readerPlace else {
             return
         }
-        let end = offsetOfReaderPlace(in: list) - list.contentOffset.y
+        let line = convert(CGPoint(x: 0, y: reply.anchor), to: list).y
         let layers = sequence(first: layer) { $0.superlayer }.prefix { $0 !== list.layer }
         let start = layers.reduce(
-            end - list.layer.startOfNewMoves(of: "bounds.origin", \.cgPointValue.y)
+            line - list.contentOffset.y
+                - list.layer.startOfNewMoves(of: "bounds.origin", \.cgPointValue.y)
         ) {
             $0 + $1.startOfNewMoves(of: "position", \.cgPointValue.y)
                 - $1.startOfNewMoves(of: "bounds.size", \.cgSizeValue.height) * $1.anchorPoint.y
@@ -918,15 +920,15 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Whether UIKit is about to animate a collection view to a new width and the view keeps the line
-    /// at the reader's place where it is.
+    /// Whether UIKit is about to animate a collection view to a new width, and the view holds the line
+    /// at the reader's place and does not scroll to the end.
     private var startsTurnAtReaderPlace: Bool {
         guard let list = scrollView as? UICollectionView, list.startsWidthAnimation,
-            let readerPlace
+            let readerPlace, readerPlace.viewAtEarlierWidth === self, movesOffset
         else {
             return false
         }
-        return readerPlace.viewAtEarlierWidth === self && movesOffset && !keepsEndInPlace
+        return !readerPlace.returnsToEnd(of: list, hasSelection: hasSelection(in: list))
     }
 
     /// Makes the running animation move the view to its place from a start that is a distance further
@@ -4516,7 +4518,7 @@ private final class ReaderPlace {
         let earlierOffset =
             scrollView.contentOffset.y
             + scrollView.layer.startOfNewMoves(of: "bounds.origin", \.cgPointValue.y)
-        distanceAtEarlierWidth = viewWithText == nil ? 0 : offset - earlierOffset
+        distanceAtEarlierWidth = takesNextChange ? 0 : offset - earlierOffset
         if let wasAtEnd, takesNextChange || wasAtEnd && scrollView is UITableView {
             followsEnd = wasAtEnd
             takesNextChange = false
