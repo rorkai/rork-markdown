@@ -92,60 +92,6 @@ func cellsKeepRoomForTheirText() async throws {
     #expect(narrow.columns.widths.allSatisfy { $0 > 20 })
 }
 
-@Test(
-    "A table whose text fits beside its padding does not wrap it or get wider than its reply",
-    arguments: [
-        ([110, 150], 12, 310), ([100, 100, 100], 10 / 3, 320), ([100, 100, 100], 4 / 3, 308),
-        ([64, 64], 0, 311.5), ([64, 64], 1 / 3, 311.5),
-    ] as [(texts: [CGFloat], padding: CGFloat, width: CGFloat)],
-    [false, true]
-)
-func fittingTableStaysInsideItsReply(
-    sample: (texts: [CGFloat], padding: CGFloat, width: CGFloat),
-    isRightToLeft: Bool
-) {
-    let measures = sample.texts.map { TableCellMeasures(text: $0, word: $0) }
-    let columns = TableColumns(
-        fitting: [TableRowMeasures(cells: measures, isRightToLeft: isRightToLeft)],
-        room: TableRoom(width: sample.width),
-        pointSize: 53,
-        padding: BlockPadding(top: 8, left: sample.padding, bottom: 8, right: sample.padding)
-    )
-    #expect(columns.extent.lowerBound >= 0)
-    #expect(columns.extent.upperBound <= sample.width)
-    #expect(zip(columns.widths, sample.texts).allSatisfy { $0 >= $1 - 0.01 })
-}
-
-@Test(
-    "Columns at fractions of a point keep their text off each other and off the line at the edge",
-    arguments: [
-        ([900, 900], 1, 17, 311), ([900, 900], 0, 17, 311), ([900, 900], 11 / 3, 24, 908 / 3),
-        ([58], 1, 17, 311.5),
-    ] as [(texts: [CGFloat], padding: CGFloat, pointSize: CGFloat, width: CGFloat)],
-    [false, true]
-)
-func columnsAtFractionsStayApart(
-    sample: (texts: [CGFloat], padding: CGFloat, pointSize: CGFloat, width: CGFloat),
-    isRightToLeft: Bool
-) {
-    let cells = sample.texts.map { TableCellMeasures(text: $0, word: 40) }
-    let padding = BlockPadding(top: 1, left: sample.padding, bottom: 1, right: sample.padding)
-    let columns = TableColumns(
-        fitting: [TableRowMeasures(cells: cells, isRightToLeft: isRightToLeft)],
-        room: TableRoom(width: sample.width),
-        pointSize: sample.pointSize,
-        padding: padding
-    )
-    #expect(!columns.scrolls)
-    var left = columns.extent.lowerBound + padding.left
-    let indices = Array(columns.widths.indices)
-    for column in isRightToLeft ? indices.reversed() : indices {
-        #expect(columns.textEdge(ofColumn: column) >= left)
-        left = columns.textEdge(ofColumn: column) + columns.widths[column]
-    }
-    #expect(left <= columns.extent.upperBound - padding.right + 0.01)
-}
-
 @MainActor
 @Test("The lines of a table do not overlap, so that a translucent color looks the same everywhere")
 func linesOfATableMeetWithoutOverlap() async throws {

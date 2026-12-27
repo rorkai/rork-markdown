@@ -39,9 +39,6 @@ func callEveryExport(text: [UInt8], generation: UInt64) -> [RmdStatus] {
     )
     let width: Double = 370
     var height: Double = 0
-    let cells = [RmdCellWidths(column: 0, text: 30, word: 30, piece: 0)]
-    let metrics = RmdTableMetrics(width: 370, point_size: 17, cell_padding: 24)
-    var columnWidths: [Float] = [0]
     return [
         version == RMD_ABI_VERSION ? RMD_OK : RMD_UNSUPPORTED,
         rmd_parser_create(flags, &parser),
@@ -53,7 +50,6 @@ func callEveryExport(text: [UInt8], generation: UInt64) -> [RmdStatus] {
         rmd_parser_last_error(parser, &message, messageCapacity, &length),
         rmd_text_counts(text, textCount, &counts),
         rmd_estimated_height(textMetrics, counts, width, height, &height),
-        rmd_table_column_widths(cells, cells.count, columnWidths.count, metrics, &columnWidths),
         rmd_buffer_free(&buffer),
         rmd_parser_free(&parser),
     ]
@@ -400,8 +396,6 @@ func callEveryTableRowExport(state: OpaquePointer?, unit: UnsafePointer<RmdUnit>
     let places = [RmdCellPlacement(left: 0, width: 100, text_width: .infinity)]
     var row: OpaquePointer?
     var layout: OpaquePointer?
-    var widths = [RmdCellWidths()]
-    var count = 0
     var unit = unit.pointee
     return texts.withUnsafeBufferPointer { texts in
         places.withUnsafeBufferPointer { places in
@@ -418,13 +412,55 @@ func callEveryTableRowExport(state: OpaquePointer?, unit: UnsafePointer<RmdUnit>
             )
             return [
                 rmd_table_row_create(state, &unit, &row),
-                rmd_table_row_widths(row, &widths, widths.count, &count),
                 rmd_unit_layout_create_row(state, &unit, row, &placement, &layout),
                 rmd_unit_layout_free(&layout),
                 rmd_table_row_free(&row),
             ]
         }
     }
+}
+
+func callEveryTableExport(units: [OpaquePointer?], shownRows: [Int]) -> [RmdStatus] {
+    let measureCells: RmdMeasureCellsCallback = { _, _, _ in nil }
+    let shouldContinue: RmdShouldContinueCallback = { _ in true }
+    var measures: OpaquePointer?
+    var contents = RmdTableContents()
+    var widths = [RmdCellWidths(column: 0, text: 30, word: 30, piece: 0)]
+    var count = 0
+    var statuses = shownRows.withUnsafeBufferPointer { shownRows in
+        var options = RmdTableOptions(
+            earlier: measures,
+            unchanged_row_count: 0,
+            left: 0,
+            right: 370,
+            direction: RMD_WRITING_DIRECTION_NATURAL,
+            point_size: 17,
+            left_padding: 12,
+            right_padding: 12,
+            shown_rows: shownRows.baseAddress,
+            shown_row_count: shownRows.count,
+            longest_row: 0,
+            context: nil,
+            measure_cells: measureCells,
+            should_continue: shouldContinue,
+            can_estimate: true
+        )
+        return [
+            rmd_table_measures_create(units, units.count, &options, &measures),
+            rmd_table_measures_contents(measures, &contents),
+            rmd_table_measures_row(measures, 0, &widths, widths.count, &count),
+        ]
+    }
+    let column: RmdColumn? = contents.columns?.pointee
+    let edges: [Double] = [contents.left, contents.right, column?.left ?? 0, column?.width ?? 0]
+    let counts: [Int] = [contents.column_count, contents.largest_frame_row_count, count]
+    let isPlain = !contents.scrolls && !contents.is_estimate && !contents.is_right_to_left
+    let isKnown = isPlain && edges.allSatisfy(\.isFinite) && counts.allSatisfy { $0 >= 0 }
+    statuses += [
+        isKnown ? RMD_OK : RMD_INVALID_ARGUMENT,
+        rmd_table_measures_free(&measures),
+    ]
+    return statuses
 }
 
 func mathExpressionKinds() -> [RmdMathExpressionKind] {

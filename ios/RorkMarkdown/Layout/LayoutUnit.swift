@@ -41,7 +41,7 @@ package final class LayoutUnit: Sendable {
 
     /// Calls a function of the core with several units, which stay alive until the call returns.
     static func withPointers<Result>(
-        to units: [LayoutUnit],
+        to units: some Collection<LayoutUnit>,
         _ body: ([OpaquePointer?]) -> Result
     ) -> Result {
         withExtendedLifetime(units) { body(units.map(\.pointer)) }

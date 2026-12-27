@@ -2,19 +2,20 @@
 //!
 //! The columns of a table are as wide as the text of their cells asks for, so a host lays out a row
 //! in two steps. `rmd_table_row_create` lays out the cells on lines that do not wrap, and
-//! `rmd_table_column_widths` takes the widths of their text. `rmd_unit_layout_create_row` then puts
-//! the cells in the columns, and lays out again only those whose lines wrap.
+//! `rmd_table_measures_create` takes the widths of their text. `rmd_unit_layout_create_row` then
+//! puts the cells in the columns, and lays out again only those whose lines wrap.
 
 use std::mem::{self, MaybeUninit};
 use std::ptr;
 use std::sync::Arc;
 
+use rork_markdown_layout::display_list::WritingDirection;
+use rork_markdown_layout::table::{CellWidths, RowWidths, row_direction};
 use rork_markdown_layout::unit::{RowCell, RowMetrics, TextWidths, lay_out_row};
 
-use super::unit::{TextLayout, line_groups, narrow, paragraphs};
+use super::unit::{TextLayout, line_groups, paragraphs};
 use super::unit_text::{ParagraphLayout, RmdUnit, UnitText};
-use super::{RmdFontState, RmdUnitLayout, outputs, values, write};
-use crate::table::RmdCellWidths;
+use super::{RmdFontState, RmdUnitLayout, values};
 use crate::{Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RmdStatus};
 use crate::{clear, guarded, panic_if_selected};
 
@@ -27,7 +28,7 @@ pub struct RmdCellPlacement {
     /// The width of the column's text, at which the lines of the cell wrap. In a column without
     /// width they do not wrap.
     pub width: f64,
-    /// The width of the cell's text that `rmd_table_row_widths` gave, or infinity when the caller
+    /// The width of the cell's text that `rmd_table_measures_row` gave, or infinity when the caller
     /// does not know it.
     ///
     /// A cell that fits its column by this width lays out without wrapping first. With an
@@ -67,6 +68,28 @@ pub struct RmdRowPlacement {
 #[derive(Debug)]
 pub struct RmdTableRow {
     cells: Box<[Arc<TextLayout>]>,
+    /// The direction that the first letter of the row gives it, or `None` for a row without
+    /// letters.
+    direction: Option<WritingDirection>,
+}
+
+impl RmdTableRow {
+    /// Returns the widths of the text in the cells.
+    pub(crate) fn widths(&self) -> RowWidths {
+        let cells = self.cells.iter().enumerate().map(|(column, cell)| {
+            let TextWidths { text, word, piece } = cell.widths;
+            CellWidths {
+                column,
+                text: whole(text),
+                word: whole(word),
+                piece: whole(piece),
+            }
+        });
+        RowWidths {
+            cells: cells.collect(),
+            direction: self.direction,
+        }
+    }
 }
 
 /// Lays out the cells of a table row on lines that do not wrap.
@@ -112,52 +135,6 @@ pub unsafe extern "C" fn rmd_table_row_create(
             }
             Err(status) => status,
         }
-    })
-}
-
-/// Gives the widths of the text in the cells of a row, which `rmd_table_column_widths` takes.
-///
-/// The call writes up to `capacity` widths to `out_widths` and sets `*out_count` to the number of
-/// cells, which can exceed `capacity`. `out_widths` may be null when `capacity` is 0. The column of
-/// a cell is its index in the row.
-///
-/// The call returns `RMD_INVALID_ARGUMENT` when `row` or `out_count` is null, and when `out_widths`
-/// is null with a nonzero capacity. A panic leaves `*out_count` at 0.
-///
-/// # Safety
-///
-/// `row` is null or a row from `rmd_table_row_create` that is not being freed. `out_widths` points
-/// to `capacity` writable values unless `capacity` is 0, and they may be uninitialized. `out_count`
-/// is null or points to aligned storage for a `size_t`, which may be uninitialized. The outputs do
-/// not overlap, and nothing else reads or writes them during the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_table_row_widths(
-    row: Option<&RmdTableRow>,
-    out_widths: *mut RmdCellWidths,
-    capacity: usize,
-    out_count: Option<&mut MaybeUninit<usize>>,
-) -> RmdStatus {
-    guarded(RMD_PANIC, || {
-        let out_count = clear(out_count, 0);
-        // SAFETY: The caller guarantees that `out_widths` points to `capacity` writable values that
-        // nothing else uses during the call, unless `capacity` is 0, and `outputs` checks the null
-        // pointer.
-        let out_widths = unsafe { outputs(out_widths, capacity) };
-        let (Some(row), Some(out_widths), Some(out_count)) = (row, out_widths, out_count) else {
-            return RMD_INVALID_ARGUMENT;
-        };
-        panic_if_selected(Function::TableRowWidths);
-        let widths = row.cells.iter().enumerate().map(|(column, cell)| {
-            let TextWidths { text, word, piece } = cell.widths;
-            RmdCellWidths {
-                column: narrow(column),
-                text: whole(text),
-                word: whole(word),
-                piece: whole(piece),
-            }
-        });
-        *out_count = write(widths, out_widths);
-        RMD_OK
     })
 }
 
@@ -279,12 +256,13 @@ impl RmdRowPlacement {
 impl RmdFontState {
     /// Lays out the cells of a row on lines that do not wrap.
     fn measure_row(&self, unit: &UnitText<'_>) -> Result<RmdTableRow, RmdStatus> {
-        let cells = self.cell_texts(unit)?;
-        let cells = cells
+        let texts = self.cell_texts(unit)?;
+        let cells = texts
             .iter()
             .map(|cell| Ok(Arc::new(self.lay_out_text(cell)?)));
         Ok(RmdTableRow {
             cells: cells.collect::<Result<_, RmdStatus>>()?,
+            direction: row_direction(texts.iter().map(|cell| cell.text)),
         })
     }
 

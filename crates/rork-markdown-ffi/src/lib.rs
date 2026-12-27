@@ -132,7 +132,7 @@ pub use layout::{
     rmd_display_list_selection_rects, rmd_font_state_add_font, rmd_font_state_create,
     rmd_font_state_free, rmd_font_state_set_break_iterator, rmd_font_state_set_fallback_provider,
     rmd_grapheme_cluster_ends, rmd_layout_style_create, rmd_layout_style_free,
-    rmd_layout_unit_card_insets, rmd_table_row_create, rmd_table_row_free, rmd_table_row_widths,
+    rmd_layout_unit_card_insets, rmd_table_row_create, rmd_table_row_free,
     rmd_unit_layout_contents, rmd_unit_layout_create, rmd_unit_layout_create_row,
     rmd_unit_layout_decorations, rmd_unit_layout_free, rmd_unit_layout_paragraph,
     rmd_unit_text_contents, rmd_unit_text_create, rmd_unit_text_free,
@@ -155,7 +155,11 @@ pub use reply::{
     rmd_reply_layout_show_waiting_text, rmd_reply_layout_unit, rmd_reply_layout_update,
 };
 
-pub use table::{RmdCellWidths, RmdTableMetrics, rmd_table_column_widths};
+pub use table::{
+    RmdCellWidths, RmdColumn, RmdMeasureCellsCallback, RmdShouldContinueCallback, RmdTableContents,
+    RmdTableMeasures, RmdTableOptions, rmd_table_measures_contents, rmd_table_measures_create,
+    rmd_table_measures_free, rmd_table_measures_row,
+};
 
 #[cfg(feature = "panic-injection")]
 use injection::panic_if_selected;
@@ -200,7 +204,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 34_u32;
+pub const RMD_ABI_VERSION: u32 = 35_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -331,10 +335,12 @@ enum Function {
     FormulaAccessibilityFree,
     TextCounts,
     EstimatedHeight,
-    TableColumnWidths,
     TableRowCreate,
-    TableRowWidths,
     TableRowFree,
+    TableMeasuresCreate,
+    TableMeasuresContents,
+    TableMeasuresRow,
+    TableMeasuresFree,
 }
 
 /// Returns the version of this C ABI.
@@ -1025,10 +1031,12 @@ impl Function {
             Self::FormulaAccessibilityFree => "rmd_formula_accessibility_free",
             Self::TextCounts => "rmd_text_counts",
             Self::EstimatedHeight => "rmd_estimated_height",
-            Self::TableColumnWidths => "rmd_table_column_widths",
             Self::TableRowCreate => "rmd_table_row_create",
-            Self::TableRowWidths => "rmd_table_row_widths",
             Self::TableRowFree => "rmd_table_row_free",
+            Self::TableMeasuresCreate => "rmd_table_measures_create",
+            Self::TableMeasuresContents => "rmd_table_measures_contents",
+            Self::TableMeasuresRow => "rmd_table_measures_row",
+            Self::TableMeasuresFree => "rmd_table_measures_free",
         }
     }
 }

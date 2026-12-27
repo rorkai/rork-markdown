@@ -44,6 +44,9 @@
 //! The rules and their lengths come from comparisons on tables of real replies, which
 //! `docs/TextEngineMeasurements.md` describes.
 
+mod columns;
+mod measures;
+
 use std::fmt;
 use std::iter;
 use std::mem;
@@ -55,6 +58,9 @@ use icu_properties::props::LineBreak;
 use crate::analysis::Analysis;
 use crate::shape::narrow;
 use crate::typesetter::is_tab_whitespace;
+
+pub use columns::{CellMetrics, ColumnPlace, TableColumns, TableRoom};
+pub use measures::{MeasureCells, RowWidths, TableMeasures, TableOptions, row_direction};
 
 /// The widths of columns that show their whole text grow in steps of this many points, so that a
 /// column does not move the ones after it with every letter that arrives.

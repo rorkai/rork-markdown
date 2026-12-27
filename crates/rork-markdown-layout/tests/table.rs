@@ -1,8 +1,16 @@
-//! Sets the widths of table columns and finds the words that they depend on.
+//! Sets the widths of table columns, places them and finds the words and the rows that they depend
+//! on.
 
+use std::sync::Arc;
+
+use rork_markdown_core::{MathDelimiters, Parser};
 use rork_markdown_layout::analysis::{Analysis, Analyzer};
+use rork_markdown_layout::display_list::WritingDirection;
+use rork_markdown_layout::reply::ReplyLayout;
 use rork_markdown_layout::table::{
-    CellWidths, Error, MeasuredWords, TableMetrics, column_widths, word_ranges,
+    CellMetrics, CellWidths, Error, MeasureCells, MeasuredWords, RowWidths, TableColumns,
+    TableMeasures, TableMetrics, TableOptions, TableRoom, column_widths, row_direction,
+    word_ranges,
 };
 
 const PHONE: TableMetrics = TableMetrics {
@@ -449,4 +457,167 @@ fn measured_words_count_utf16_code_units() {
     let every = MeasuredWords::Every.ranges(text, &analysis);
     assert_eq!(every, [1..6, 7..9, 10..11, 11..12]);
     assert_eq!(MeasuredWords::First.ranges(text, &analysis), every[..1]);
+}
+
+/// Fits columns to one row, in a table that takes its side from its own direction.
+fn columns(
+    row: &[(f32, f32)],
+    is_right_to_left: bool,
+    (point_size, padding): (f64, f64),
+    width: f64,
+) -> TableColumns {
+    let metrics = CellMetrics {
+        point_size,
+        left_padding: padding,
+        right_padding: padding,
+    };
+    let room = TableRoom {
+        left: 0.0,
+        right: width,
+        direction: None,
+    };
+    let cells = cells(row.len(), row);
+    TableColumns::new(&cells, row.len(), is_right_to_left, &metrics, &room)
+}
+
+#[test]
+fn a_table_whose_text_fits_beside_its_padding_does_not_wrap_it_or_get_wider_than_its_text() {
+    let samples: [(&[f32], f64, f64); 5] = [
+        (&[110.0, 150.0], 12.0, 310.0),
+        (&[100.0, 100.0, 100.0], 10.0 / 3.0, 320.0),
+        (&[100.0, 100.0, 100.0], 4.0 / 3.0, 308.0),
+        (&[64.0, 64.0], 0.0, 311.5),
+        (&[64.0, 64.0], 1.0 / 3.0, 311.5),
+    ];
+    for (texts, padding, width) in samples {
+        let row: Vec<_> = texts.iter().map(|&text| (text, text)).collect();
+        for is_right_to_left in [false, true] {
+            let table = columns(&row, is_right_to_left, (53.0, padding), width);
+            assert!(table.left >= 0.0 && table.right <= width, "{table:?}");
+            for (column, &text) in table.columns.iter().zip(texts) {
+                assert!(column.width >= f64::from(text) - 0.01, "{table:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn columns_at_fractions_of_a_point_keep_their_text_apart_and_off_the_line_at_the_edge() {
+    let samples: [(&[f32], f64, f64, f64); 4] = [
+        (&[900.0, 900.0], 1.0, 17.0, 311.0),
+        (&[900.0, 900.0], 0.0, 17.0, 311.0),
+        (&[900.0, 900.0], 11.0 / 3.0, 24.0, 908.0 / 3.0),
+        (&[58.0], 1.0, 17.0, 311.5),
+    ];
+    for (texts, padding, point_size, width) in samples {
+        let row: Vec<_> = texts.iter().map(|&text| (text, 40.0)).collect();
+        for is_right_to_left in [false, true] {
+            let table = columns(&row, is_right_to_left, (point_size, padding), width);
+            assert!(!table.scrolls);
+            let mut places = table.columns.to_vec();
+            if is_right_to_left {
+                places.reverse();
+            }
+            let mut left = table.left + padding;
+            for column in places {
+                assert!(column.left >= left, "{table:?}");
+                left = column.left + column.width;
+            }
+            assert!(left <= table.right - padding + 0.01, "{table:?}");
+        }
+    }
+}
+
+#[test]
+fn the_first_letter_outside_isolates_gives_a_row_its_direction() {
+    let direction = |cells: [&str; 2]| {
+        let cells = cells.map(|cell| cell.encode_utf16().collect::<Vec<_>>());
+        row_direction(cells.iter().map(Vec::as_slice))
+    };
+    assert_eq!(direction(["12", "…"]), None);
+    assert_eq!(
+        direction(["1 \u{2067}\u{5D0}\u{2069}", "a \u{5D0}"]),
+        Some(WritingDirection::LeftToRight)
+    );
+    assert_eq!(
+        direction(["\u{1F1F8}\u{1F1E6} \u{627}", "a"]),
+        Some(WritingDirection::RightToLeft)
+    );
+}
+
+/// Gives every row of two cells the same widths and remembers the rows that were measured whole.
+#[derive(Default)]
+struct Rows(Vec<usize>);
+
+impl Rows {
+    fn cells() -> Vec<CellWidths> {
+        cells(2, &[(100.0, 10.0), (50.0, 10.0)])
+    }
+}
+
+impl MeasureCells for Rows {
+    fn row(&mut self, row: usize) -> Option<RowWidths> {
+        self.0.push(row);
+        Some(RowWidths {
+            cells: Self::cells(),
+            direction: None,
+        })
+    }
+
+    fn cell(&mut self, _: usize, column: usize) -> Option<CellWidths> {
+        Self::cells().into_iter().nth(column)
+    }
+
+    fn should_continue(&mut self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_table_measures_the_rows_that_changed_and_those_that_an_estimate_passed_over() {
+    let markdown = format!("|a|b|\n|-|-|\n{}", "|c|d|\n".repeat(200));
+    let mut parser = Parser::with_math(MathDelimiters::ALL);
+    let _ = parser.push(markdown.as_bytes());
+    let mut layout = ReplyLayout::new();
+    layout.update(&mut parser);
+    let units = layout
+        .part(0)
+        .map_or_default(|(_, units)| units.units().to_vec());
+    let units: Vec<_> = units.iter().map(Arc::as_ref).collect();
+    let measure = |rows: usize, earlier: Option<&Arc<TableMeasures>>, unchanged, is_frame: bool| {
+        let options = TableOptions {
+            earlier,
+            unchanged_rows: unchanged,
+            room: TableRoom {
+                left: 0.0,
+                right: 370.0,
+                direction: None,
+            },
+            metrics: CellMetrics {
+                point_size: 17.0,
+                left_padding: 12.0,
+                right_padding: 12.0,
+            },
+            longest_row: is_frame.then_some(100),
+            shown_rows: is_frame.then_some(&[100][..]),
+        };
+        let mut measured = Rows::default();
+        let table = TableMeasures::new(&units[..rows], &options, &mut measured);
+        (table, measured.0)
+    };
+
+    let (first, rows) = measure(10, None, 0, false);
+    assert_eq!(rows, (0..10).collect::<Vec<_>>());
+    let (estimate, rows) = measure(201, first.as_ref(), 8, true);
+    assert_eq!(rows, [100]);
+    let estimated = estimate.as_deref().map(|table| {
+        let rows = [7, 8, 9, 100].map(|row| table.cells(row).is_some());
+        (table.is_estimate(), rows)
+    });
+    assert_eq!(estimated, Some((true, [true, false, false, false])));
+    let (kept, rows) = measure(201, estimate.as_ref(), 5, true);
+    assert!(rows.is_empty() && kept.as_deref().is_some_and(TableMeasures::is_estimate));
+    let (whole, rows) = measure(201, kept.as_ref(), 201, false);
+    assert_eq!(rows, (5..201).collect::<Vec<_>>());
+    assert!(whole.is_some_and(|table| !table.is_estimate() && table.cells(200).is_some()));
 }
