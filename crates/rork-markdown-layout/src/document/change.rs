@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use rork_markdown_core::TextCounts;
 
-use super::block::Block;
-use super::elements::Elements;
+use super::block::{Block, ChangedElements};
+use super::elements::{CodeExcerpt, Elements};
 use super::{DocumentLayout, DocumentLayoutChange, Host, InkOverflow, TextElement};
 use crate::reply::{
     ChangedPart, PART_BLOCK_BITS, PLAIN_TEXT_PART, PartChange,
@@ -43,6 +43,9 @@ impl<T> DocumentLayout<T> {
     ///
     /// If `starts_over` is `true`, the change comes from another text whose every part is new, and
     /// the document drops the blocks that it has. `is_complete` tells whether the text is final now.
+    ///
+    /// The first blocks after [`wait_for_blocks`](Self::wait_for_blocks) need a job for the visible
+    /// area, which [`take_first_screen_job`](Self::take_first_screen_job) gives.
     pub fn apply(
         &mut self,
         content: &DocumentContent,
@@ -72,7 +75,7 @@ impl<T> DocumentLayout<T> {
         let earlier_height = self.height;
         if starts_over {
             self.forget_blocks();
-            self.generation += 1;
+            self.start_generation();
         }
         let mut first_moved = self.remove_parts(&change.removed);
         first_moved = first_moved.min(self.insert_parts(&updates, host));
@@ -87,8 +90,11 @@ impl<T> DocumentLayout<T> {
         }
         if let Some(height) = awaited_height {
             self.keep_height(height);
+            self.first_layout.arrived_with_estimates = !self.blocks.is_empty();
         }
         self.report(anchor, host);
+        self.first_screen.is_due =
+            awaited_height.is_some() && self.first_layout.arrived_with_estimates;
         self.take_change()
     }
 
@@ -106,7 +112,7 @@ impl<T> DocumentLayout<T> {
     ) -> DocumentLayoutChange {
         let anchor = self.locate_anchor(None);
         self.forget_blocks();
-        self.generation += 1;
+        self.start_generation();
         self.text.awaited = Some(text);
         self.text.awaits_edit = false;
         self.restack(0);
@@ -152,15 +158,15 @@ impl<T> DocumentLayout<T> {
     /// alone reach leaves every estimate alone. Markers beside a card take no room of their own.
     fn keep_height(&mut self, target: f64) {
         let blocks = self.blocks.iter().filter(|block| !block.is_marker());
-        let estimated = blocks.fold(0.0, |sum, block| sum + block.estimate);
+        let estimated = blocks.fold(0.0, |sum, block| sum + block.estimate());
         let fixed = self.height - estimated;
         if estimated <= 0.0 || target <= fixed {
             return;
         }
         let scale = (target - fixed) / estimated;
         for block in &mut self.blocks {
-            if block.estimate > 0.0 {
-                block.estimate *= scale;
+            if block.estimate() > 0.0 {
+                block.set_estimate(block.estimate() * scale);
             }
         }
         self.restack(0);
@@ -174,6 +180,7 @@ impl<T> DocumentLayout<T> {
         };
         for id in ids {
             self.indexes.remove(id);
+            self.queue.remove(*id);
         }
         let earlier = self.blocks.split_off(first);
         for block in earlier {
@@ -211,7 +218,7 @@ impl<T> DocumentLayout<T> {
                     let mut block = Block::new(part.id, self.next_version, elements);
                     self.next_version += 1;
                     block.part_above = above.map(|(id, _)| id);
-                    block.pending = Some(0);
+                    self.queue.set(part.id, 0);
                     self.block_count += usize::from(!block.is_plain_text());
                     let kept_count = part.index.saturating_sub(self.blocks.len());
                     self.blocks.extend(below.by_ref().take(kept_count));
@@ -237,7 +244,8 @@ impl<T> DocumentLayout<T> {
     /// fragments. Its earlier text would otherwise still show beside the new card for a frame.
     ///
     /// A view of the app keeps the start of its code, because a stream changes code only at its end.
-    /// After an edit, the block gets a new view.
+    /// After an edit of the code, the block gets a new view. A block in a list item whose box was
+    /// checked has the same code as before, so it keeps its view.
     fn update_parts(
         &mut self,
         updates: &[PartUpdate<'_>],
@@ -251,7 +259,10 @@ impl<T> DocumentLayout<T> {
             if index >= self.blocks.len() {
                 continue;
             }
-            let framed_ink = self.frames_ink(&self.blocks[index]);
+            let block = &self.blocks[index];
+            let framed_ink = self.frames_ink(block);
+            let edited_code = (is_edit && block.view.is_some())
+                .then(|| CodeExcerpt::of_every_line(&block.elements));
             match update.part.change {
                 PartChange::New => {
                     let above = self.blocks[index].part_above;
@@ -266,7 +277,7 @@ impl<T> DocumentLayout<T> {
                 }
                 PartChange::Units { from, record } => self.update_part(update, from, record, host),
             }
-            if is_edit && self.blocks[index].view.is_some() {
+            if edited_code.is_some_and(|code| !code.matches(&self.blocks[index].elements)) {
                 self.blocks[index].is_closed = false;
                 if self.remove_view(index, host) {
                     first_moved = first_moved.min(index);
@@ -301,8 +312,12 @@ impl<T> DocumentLayout<T> {
             .flatten();
         block.replace_elements(first, update.elements, same_count);
         block.revision += 1;
+        block.changed_elements = (same_count > 0).then(|| ChangedElements {
+            revision: block.revision,
+            range: first..first + update.elements.len(),
+        });
         if !block.is_in_view() {
-            block.wait_from(first);
+            self.queue.add(block.id, first);
         }
         self.drop_outdated_colors(index, highlighted.as_ref());
         let block = &self.blocks[index];
@@ -325,10 +340,12 @@ impl<T> DocumentLayout<T> {
         self.events.extend(views);
         self.dropped.blocks.append(&mut self.blocks);
         self.ink_overflow = InkOverflow::default();
-        self.source_formulas.clear();
+        self.source_formulas = Arc::default();
         self.indexes.clear();
+        self.queue.clear();
         self.block_count = 0;
-        self.first_layout.has_fragments = false;
+        self.first_layout.forget_fragments();
+        self.first_layout.arrived_with_estimates = false;
     }
 
     /// Records the indexes of the blocks from one on.

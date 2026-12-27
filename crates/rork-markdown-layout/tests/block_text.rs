@@ -868,10 +868,13 @@ fn a_task_holds_the_place_of_its_box_with_a_tab() -> Result {
         ("\ta".into(), vec![(2, 10, 0)])
     );
     assert_eq!(indents(&items[0]), [(3.0, 19.0, vec![19.0])]);
-    for (item, is_checked) in items.iter().zip([true, false]) {
+    for (item, (is_checked, source_start)) in items.iter().zip([(true, 2), (false, 10)]) {
         let marker = TextMarker {
             range: 0..1,
-            kind: TextMarkerKind::TaskBox { is_checked },
+            kind: TextMarkerKind::TaskBox {
+                is_checked,
+                source_start,
+            },
             level: 1,
             is_ordered: false,
             font: 0,

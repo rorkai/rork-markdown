@@ -251,6 +251,10 @@ package struct UnitRecord: Equatable, Sendable {
     /// The number of records from this one to the next one that lies beside it or above it.
     var step: Int { max(1, Int(size)) }
 
+    /// The UTF-16 offset in the source where the marker of a task starts, such as `[ ]`, or `nil`
+    /// for a record that is no task.
+    var taskMarkerStart: Int? { kind == .item && flags & 1 != 0 ? Int(values[0]) : nil }
+
     /// Whether the record is the text from a single `$` on that may still turn out to be a formula
     /// or a price.
     var isWaitingFormula: Bool { kind == .inlineMath && flags & 2 != 0 }

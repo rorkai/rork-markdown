@@ -331,7 +331,7 @@ impl<T> DocumentLayout<T> {
         block.view = None;
         if was_shown {
             self.estimate_whole_block(index, host);
-            self.blocks[index].invalidate(0);
+            self.invalidate(index, 0);
         }
         was_shown
     }
@@ -347,7 +347,7 @@ impl<T> DocumentLayout<T> {
         };
         view.height = None;
         self.estimate_whole_block(index, host);
-        self.blocks[index].invalidate(0);
+        self.invalidate(index, 0);
         true
     }
 
@@ -372,10 +372,9 @@ impl<T> DocumentLayout<T> {
     /// Lets go of the fragments of a block once its view shows, or before a part of a list or a quote
     /// turns from text into markers or a card, or back.
     pub(super) fn drop_fragments(&mut self, index: usize, host: &mut dyn Host) {
-        let block = &mut self.blocks[index];
-        block.pending = None;
+        self.queue.remove(self.blocks[index].id);
         self.clear_fragments(index);
-        self.blocks[index].estimate = 0.0;
+        self.blocks[index].set_estimate(0.0);
         let view = self.blocks[index].view.as_ref();
         if view.is_some_and(CodeView::is_live) {
             self.estimate_whole_block(index, host);
@@ -385,7 +384,7 @@ impl<T> DocumentLayout<T> {
     /// Returns the code that the view of a closed block shows.
     pub(super) fn closed_code(block: &Block<T>) -> Option<CodeExcerpt> {
         let view = block.view.as_ref().filter(|view| !view.is_live());
-        view.map(|_| CodeExcerpt::new(&block.elements, 0..usize::MAX))
+        view.map(|_| CodeExcerpt::of_every_line(&block.elements))
     }
 
     /// Records how many lines the latest call of the code highlighter for a block received, or
@@ -403,7 +402,7 @@ impl<T> DocumentLayout<T> {
     pub fn code_colors_changed(&mut self, block: u64, line: usize, has_colors: bool) {
         if let Some(index) = self.index(block) {
             self.blocks[index].has_code_colors = has_colors;
-            self.blocks[index].invalidate(line / LINES_PER_ELEMENT);
+            self.invalidate(index, line / LINES_PER_ELEMENT);
         }
     }
 
@@ -426,7 +425,7 @@ impl<T> DocumentLayout<T> {
         self.events
             .push(CodeEvent::ColorsDropped { block: block.id });
         if std::mem::take(&mut block.has_code_colors) {
-            block.invalidate(0);
+            self.invalidate(index, 0);
         }
     }
 }

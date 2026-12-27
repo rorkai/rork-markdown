@@ -109,7 +109,7 @@ impl<T> DocumentLayout<T> {
         self.ink_overflow.include(metrics, shift);
         for formula in &metrics.open_formulas {
             if let Err(place) = self.source_formulas.binary_search(formula) {
-                self.source_formulas.insert(place, *formula);
+                Arc::make_mut(&mut self.source_formulas).insert(place, *formula);
             }
         }
     }
@@ -462,7 +462,8 @@ impl<T> DocumentLayout<T> {
     /// Estimates the height of every element of a block, and gives it to the block.
     pub(super) fn estimate_whole_block(&mut self, index: usize, host: &mut dyn Host) {
         let elements = 0..self.blocks[index].elements.len();
-        self.blocks[index].estimate = self.estimate(index, elements, self.width, host);
+        let estimate = self.estimate(index, elements, self.width, host);
+        self.blocks[index].set_estimate(estimate);
     }
 
     /// Returns the width that the text of a block wraps at in an estimate, for a width of the

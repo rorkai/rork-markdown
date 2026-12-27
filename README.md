@@ -117,6 +117,15 @@ Markdown(message.text)
     }
 ```
 
+A tap on the box of a task runs an action if the app sets one. The view shows what its text says, so the action changes the text.
+
+```swift
+Markdown(note.text)
+    .markdownTaskAction { task in
+        task.toggle(in: &note.text)
+    }
+```
+
 ## Documentation
 
 - [Overview](ios/RorkMarkdown/RorkMarkdown.docc/RorkMarkdown.md) says what the view shows, what it leaves out and how to change its look. Its Topics are the list of the public API.

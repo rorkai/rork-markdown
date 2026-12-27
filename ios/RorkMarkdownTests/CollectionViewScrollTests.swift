@@ -823,8 +823,8 @@ func readerAtTheEndFollowsRowsAtANewWidth() async throws {
     list.grow([3: -60])
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
 
+    await list.change { _ in }
     let offset = list.view.contentOffset.y
-    await Task.yield()
     list.grow([3: 100])
     #expect(list.view.contentOffset.y == offset)
 }
