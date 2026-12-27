@@ -28,7 +28,7 @@ use containers::{FirstLine, Marker, OuterMarker};
 use inline::{Inline, ParagraphLooks};
 
 pub(crate) use formula::{IS_OPEN, delimiters, visible_lines};
-pub(crate) use inline::{children, descendants, is_break, size};
+pub(crate) use inline::{breaks_line, children, descendants, is_break, size, waits_for_address};
 
 pub use containers::card_insets;
 pub use markers::{Bounds, Bullet, Delimiter, MarkerWidths, MeasuredLine};
@@ -1077,7 +1077,7 @@ pub(crate) fn source(unit: &LayoutUnit, range: Range<u32>) -> &[u16] {
 /// Splits a text at each CRLF, LF or lone CR.
 ///
 /// A line ending at the very end starts no new line, and a text without any is one line.
-fn lines(text: &[u16]) -> impl Iterator<Item = &[u16]> {
+pub(crate) fn lines(text: &[u16]) -> impl Iterator<Item = &[u16]> {
     let mut rest = Some(text);
     std::iter::from_fn(move || {
         let text = rest?;
