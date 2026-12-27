@@ -1,4 +1,4 @@
-package com.rork.markdown
+package com.rork.markdown.text
 
 import android.graphics.text.LineBreaker
 import android.text.Layout

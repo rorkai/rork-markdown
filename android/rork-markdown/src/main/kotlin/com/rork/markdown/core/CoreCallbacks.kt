@@ -1,6 +1,8 @@
-package com.rork.markdown
+package com.rork.markdown.core
 
 import android.os.LocaleList
+import com.rork.markdown.text.LineBreaks
+import com.rork.markdown.text.SystemFont
 import java.util.Locale
 
 /**

@@ -115,6 +115,7 @@ The Swift package follows the [Swift API Design Guidelines](https://www.swift.or
 The Android library follows the [Kotlin coding conventions](https://kotlinlang.org/docs/coding-conventions.html) and Kotlin's [guidelines for library authors](https://kotlinlang.org/docs/api-guidelines-introduction.html). A type that Android code works with, such as a view or a listener, also follows the [Android API guidelines](https://source.android.com/docs/setup/contribute/api-guidelines).
 
 - Explicit API mode is on, so every public declaration states its visibility, and its type wherever the mode requires one.
+- The package `com.rork.markdown` holds only what an app uses. Everything else is internal and lies in the packages below it, which [android/README.md](../android/README.md) lists.
 - Public API holds no `data class`, because a new constructor property changes its constructor and its `copy` function and breaks binary compatibility. A public class that callers compare by value implements `equals`, `hashCode` and `toString` itself, unless it is a value class, whose equality the compiler provides.
 - A value that is cheap to read is a property, and an `is` prefix names a Boolean property. A function that does work is named for that work, such as `create` or `compute`, never `get`.
 - A constructor or a function with default arguments that Java code can call is annotated `@JvmOverloads`, so Java callers can leave out the trailing arguments too. Where Kotlin rejects the annotation, as on an interface or abstract function, the function has no default arguments.

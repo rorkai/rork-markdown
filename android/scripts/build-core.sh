@@ -9,7 +9,7 @@ ndk=$1
 minimum=$2
 build=$3
 libraries=$4
-root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 cd "$root"
 . scripts/machine-paths.sh
 

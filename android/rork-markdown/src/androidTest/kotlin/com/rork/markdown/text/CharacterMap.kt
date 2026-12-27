@@ -1,4 +1,4 @@
-package com.rork.markdown
+package com.rork.markdown.text
 
 import java.nio.ByteBuffer
 

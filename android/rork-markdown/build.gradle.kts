@@ -136,7 +136,7 @@ androidComponents {
     val buildCore =
         tasks.register<BuildCore>("buildCore") {
             sources.from(coreFiles, repository.file("scripts/machine-paths.sh"))
-            script = repository.file("android/build-core.sh")
+            script = repository.file("android/scripts/build-core.sh")
             ndkVersion = libs.versions.ndk
             minimumApiLevel = android.defaultConfig.minSdk
             ndk = sdkComponents.ndkDirectory

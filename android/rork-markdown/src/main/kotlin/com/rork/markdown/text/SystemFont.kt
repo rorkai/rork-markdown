@@ -1,4 +1,4 @@
-package com.rork.markdown
+package com.rork.markdown.text
 
 import android.annotation.TargetApi
 import android.graphics.Paint
@@ -10,6 +10,7 @@ import android.graphics.text.PositionedGlyphs
 import android.graphics.text.TextRunShaper
 import android.os.Build
 import android.os.LocaleList
+import com.rork.markdown.core.CoreLibrary
 import java.io.File
 import java.nio.ByteBuffer
 

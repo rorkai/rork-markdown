@@ -1,4 +1,4 @@
-package com.rork.markdown
+package com.rork.markdown.text
 
 import android.annotation.TargetApi
 import android.graphics.fonts.Font
