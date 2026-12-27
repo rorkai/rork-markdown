@@ -1703,21 +1703,24 @@ package final class DocumentLayout {
         /// starts above the anchor.
         ///
         /// It is `nil` if the fragment has no lines, as an image has none.
-        private let distanceToText: CGFloat?
+        let distanceToText: CGFloat?
 
         /// Notes the place of the anchor.
         ///
         /// - Parameters:
         ///   - y: The distance of the anchor below the top of the fragment.
         ///   - layout: The layout of the fragment at the earlier width.
-        ///   - lineStart: The offset in the text where the line started at the width before that one,
-        ///     or `nil` to look for the line.
-        init(at y: CGFloat, in layout: any LayoutFragment, lineStart: Int?) {
+        ///   - line: The line at the width before that one, or `nil` to look for the line.
+        init(at y: CGFloat, in layout: any LayoutFragment, line: LineAtAnchor?) {
             distanceAbove = max(0, -y)
             part = layout.height > 0 ? min(max(y / layout.height, 0), 1) : 0
-            let line = layout.lines.firstIndex { $0.bounds.minY > y - 1 }
-            self.lineStart = lineStart ?? line.map(layout.start(ofLine:))
-            distanceToText = Self.textTop(from: self.lineStart, in: layout).map { $0 - y }
+            if let line {
+                lineStart = line.start
+            } else {
+                let first = layout.lines.firstIndex { $0.bounds.minY > y - 1 }
+                lineStart = first.map(layout.start(ofLine:))
+            }
+            distanceToText = Self.textTop(from: lineStart, in: layout).map { $0 - y }
         }
 
         /// Returns the distance of the text that the reader reads on from below the top of a
@@ -1760,8 +1763,12 @@ package final class DocumentLayout {
         let version: UInt64
         let element: Int
 
-        /// The offset in the text of the element where the line starts.
-        let start: Int
+        /// The offset in the text of the element where the line starts, or `nil` for the end of the
+        /// element.
+        let start: Int?
+
+        /// The distance from the anchor down to the line or the end, or `nil` without lines.
+        let distance: CGFloat?
     }
 
     private enum AnchorLocation {
@@ -5944,11 +5951,10 @@ package final class DocumentLayout {
     private func locateAnchorBeforeNewLayout() -> AnchorLocation? {
         if let line = lineAtAnchor, abs(line.anchor - anchor) < 1, let index = positions[line.key],
             entries[index].version == line.version,
-            let location = anchorLocation(
-                byElement: line.element,
-                ofEntryAt: index,
-                lineStart: line.start
-            )
+            let location = anchorLocation(byElement: line.element, ofEntryAt: index, line: line),
+            case let .beforeNewLayout(_, _, _, _, place) = location,
+            let distance = line.distance, let newDistance = place.distanceToText,
+            abs(newDistance - distance) < 1
         {
             return location
         }
@@ -5972,14 +5978,14 @@ package final class DocumentLayout {
     /// - Parameters:
     ///   - element: The index of the element in the block's plan.
     ///   - index: The index of the block's entry.
-    ///   - lineStart: The offset in the element's text where the reader's line starts, or `nil` to look
-    ///     for the first line at the anchor or below it.
+    ///   - line: The reader's line in the element, or `nil` to look for the first line at the
+    ///     anchor or below it.
     /// - Returns: The place, or `nil` if the element has no layout or the latest records of its block
     ///   don't have it.
     private func anchorLocation(
         byElement element: Int,
         ofEntryAt index: Int,
-        lineStart: Int? = nil
+        line: LineAtAnchor? = nil
     ) -> AnchorLocation? {
         let entry = entries[index]
         guard element < entry.plan.count,
@@ -5995,7 +6001,7 @@ package final class DocumentLayout {
             place: PlaceInFragment(
                 at: anchor - entry.top - fragment.offset,
                 in: fragment.layout,
-                lineStart: lineStart
+                line: line
             )
         )
     }
@@ -6159,15 +6165,14 @@ package final class DocumentLayout {
                 place: place
             )
             anchorBeforeNewLayout = awaitsFragment(of: moved) ? moved : nil
-            lineAtAnchor = place.lineStart.map {
-                LineAtAnchor(
-                    anchor: anchor,
-                    key: key,
-                    version: version,
-                    element: element,
-                    start: $0
-                )
-            }
+            lineAtAnchor = LineAtAnchor(
+                anchor: anchor,
+                key: key,
+                version: version,
+                element: element,
+                start: place.lineStart,
+                distance: place.distanceToText
+            )
         }
         if location?.isInText == true {
             pixelOrigin += shift

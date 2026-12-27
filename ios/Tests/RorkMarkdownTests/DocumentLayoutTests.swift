@@ -690,6 +690,37 @@ func newWidthKeepsALineBelowLowInk() async throws {
     #expect(abs(moved) < 1, "The line moved by \(moved)")
 }
 
+/// The words after the formula get a shorter line of their own at the smaller width.
+@MainActor
+@Test("A reader in the last line of a paragraph is back at their place after a second new width")
+func readerInTheLastLineIsBackAfterASecondNewWidth() async throws {
+    let words = String(repeating: "Words that fill the lines above it. ", count: 9)
+    let paragraph = words + "\\\nHere $\\dfrac{\\dfrac{a}{b}}{\\dfrac{c}{d}}$ and a few words more"
+    let document = TestDocument(
+        markdown: [paragraph, paragraph, paragraph].joined(separator: "\n\n"),
+        mathDelimiters: .dollar
+    )
+    let layout = makePendingLayout(document)
+    await layout.waitForLayout()
+    layout.didDraw()
+    let wide = layout.allFragments()[1]
+    let lastLine = try #require(wide.layout.lines.last).bounds
+    let anchor = wide.top + lastLine.minY + 10
+    ensureLayoutAsAView(layout, in: anchor..<(anchor + 400))
+    layout.estimatesNewWidths = true
+
+    layout.setWidth(150)
+    layout.ensureLayout(in: layout.anchor..<(layout.anchor + 400), followsAnchor: true)
+    await layout.waitForLayout()
+    let narrow = try #require(layout.allFragments().first { $0.id == wide.id })
+    try #require(narrow.layout.lines.last!.bounds.height < lastLine.height - 20)
+    layout.setWidth(LayoutSample.width)
+    layout.ensureLayout(in: layout.anchor..<(layout.anchor + 400), followsAnchor: true)
+    await layout.waitForLayout()
+    let moved = layout.anchor - anchor
+    #expect(abs(moved) < 1, "The anchor moved by \(moved)")
+}
+
 /// A paragraph longer than a frame lays out keeps its earlier layout until a job has the new one.
 @MainActor
 @Test("A long paragraph above the reader's line takes its new height without moving the line")
