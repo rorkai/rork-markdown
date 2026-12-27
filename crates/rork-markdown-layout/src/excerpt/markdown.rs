@@ -6,7 +6,7 @@ use std::ops::Range;
 use rork_markdown_core::{Record, RecordKind};
 
 use crate::block_text::{IS_OPEN, is_break};
-use crate::reply::{SHOWS_WAITING_TEXT, WAITS};
+use crate::content::{SHOWS_WAITING_TEXT, WAITS};
 
 use super::escape::{
     code_span, escaped, escaped_lines, escaping, escaping_block_start, fenced, indent, list_item,

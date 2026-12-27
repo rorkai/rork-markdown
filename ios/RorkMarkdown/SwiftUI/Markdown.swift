@@ -162,12 +162,12 @@ public struct Markdown: View {
         environment: EnvironmentValues
     ) async {
         let style = SharedLayoutStyle.of(MarkdownTheme(MarkdownStyleInputs(environment)))
-        let layout = ReplyLayout(width: width, style: style.style, pause: { _ in })
+        let layout = DocumentLayout(width: width, style: style.style, pause: { _ in })
         layout.recentCodeColors = .shared
         layout.highlightsLongCode = false
         layout.codeHighlighter = environment.markdownCodeHighlighter
         layout.setImageRenderer(environment.imageRenderer)
-        let prepared = await ReplyDocument.prepare(
+        let prepared = await DocumentStorage.prepare(
             text,
             mathDelimiters: environment.markdownMathDelimiters,
             in: layout,
@@ -226,9 +226,9 @@ private struct MarkdownSurface: UIViewRepresentable {
     func updateUIView(_ view: MarkdownSurfaceView, context: Context) {
         view.keepsVisibleContentInPlace = !context.environment.markdownDisablesScrollAdjustment
         let document = context.coordinator.update(content, environment: context.environment)
-        view.setsReplyWidth = !context.coordinator.showsHostDocument
-        if view.reply !== document.layout {
-            view.reply = document.layout
+        view.setsDocumentWidth = !context.coordinator.showsHostDocument
+        if view.layout !== document.layout {
+            view.layout = document.layout
         }
         view.setRendererEnvironment(Self.rendererEnvironment(from: context.environment))
         view.allowsTextSelection = context.environment.markdownAllowsTextSelection
@@ -270,7 +270,7 @@ private struct MarkdownSurface: UIViewRepresentable {
 /// The document of a ``Markdown`` view and the style it was laid out with.
 @MainActor
 private final class MarkdownSurfaceCoordinator {
-    private(set) var document: ReplyDocument?
+    private(set) var document: DocumentStorage?
     private var inputs: MarkdownStyleInputs?
     private var style: SharedLayoutStyle?
     private var mathDelimiters = MarkdownMathDelimiters()
@@ -300,13 +300,13 @@ private final class MarkdownSurfaceCoordinator {
     }
 
     /// Shows new content and returns the document that holds it.
-    func update(_ content: MarkdownContent, environment: EnvironmentValues) -> ReplyDocument {
+    func update(_ content: MarkdownContent, environment: EnvironmentValues) -> DocumentStorage {
         openURL = environment.openURL
-        let document: ReplyDocument
+        let document: DocumentStorage
         switch content {
         case .document(let hostDocument):
             self.hostDocument = hostDocument
-            document = hostDocument.reply
+            document = hostDocument.storage
             self.document = document
             inputs = nil
             style = nil
@@ -330,13 +330,13 @@ private final class MarkdownSurfaceCoordinator {
         text: String,
         isComplete: Bool,
         environment: EnvironmentValues
-    ) -> ReplyDocument {
+    ) -> DocumentStorage {
         let inputs = MarkdownStyleInputs(environment)
         if environment.markdownMathDelimiters != mathDelimiters {
             mathDelimiters = environment.markdownMathDelimiters
             self.document = nil
         }
-        let document: ReplyDocument
+        let document: DocumentStorage
         if let current = self.document, inputs == self.inputs {
             document = current
         } else {
@@ -351,7 +351,7 @@ private final class MarkdownSurfaceCoordinator {
                 document = current
             } else {
                 let style = SharedLayoutStyle.of(theme)
-                document = ReplyDocument(
+                document = DocumentStorage(
                     width: 0,
                     style: style.style,
                     mathDelimiters: mathDelimiters

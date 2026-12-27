@@ -8,8 +8,8 @@ use rork_markdown_core::{Record, RecordKind};
 
 use super::{CellMetrics, CellWidths, TableColumns, TableRoom};
 use crate::block_text::{children, descendants, is_break, size};
+use crate::content::{FirstLetter, LayoutUnit};
 use crate::display_list::WritingDirection;
-use crate::reply::{FirstLetter, LayoutUnit};
 use crate::shape::narrow;
 
 /// The most cells that a layout measures when it can estimate the columns instead, and the most

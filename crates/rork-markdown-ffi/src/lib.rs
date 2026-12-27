@@ -4,10 +4,11 @@
 //! the patches that the parser returns. Every patch and every export comes back in a buffer that
 //! owns its bytes until the host frees it.
 //!
-//! A host that shows the text also creates a layout and updates it with the parser after each
-//! append. The layout splits the document into parts, one for most blocks and one for each piece of
-//! a long list or quote, and each part into units that are laid out on their own. An update says
-//! which parts and units changed, and the host takes those units and reads their records and text.
+//! A host that shows the text also creates the content of the document and updates it with the
+//! parser after each append. The content splits the document into parts, one for most blocks and
+//! several for a long list or quote, and each part into units that are laid out on their own. An
+//! update says which parts and units changed, and the host takes those units and reads their
+//! records and text.
 //!
 //! A host lays out each paragraph into a display list, with the fonts that it adds to a font
 //! state, and draws the display list's line groups, whose bytes `docs/DisplayList.md` specifies.
@@ -15,9 +16,10 @@
 //! for. It measures the cells of a table and takes the widths of the table's columns.
 //!
 //! Every symbol starts with the prefix rmd. A function that acts on an object is named
-//! `rmd_<object>_<verb>`, such as `rmd_parser_append`. A host creates a parser, a layout, a font
-//! state, a display list or a formula's accessibility with its `_create` function. It frees it,
-//! like the buffers that a parser returns and the units of a layout, with its `_free` function.
+//! `rmd_<object>_<verb>`, such as `rmd_parser_append`. A host creates a parser, the content of a
+//! document, a font state, a display list or a formula's accessibility with its `_create` function.
+//! It frees it, like the buffers that a parser returns and the units of a document, with its
+//! `_free` function.
 //!
 //! An export borrows its pointer inputs only while it runs and keeps no pointer to them. The free
 //! functions are the exception, because they take ownership of the object that their argument
@@ -27,8 +29,8 @@
 //! belongs to the host, and the call's documentation names the function that frees it. The bytes
 //! that `rmd_buffer_bytes` and `rmd_display_list_line_group_bytes` return stay their object's, and
 //! so do the nodes, tokens and text that a formula's accessibility lends and the records and text
-//! that a unit lends. They are valid until the host frees the object. What an update of a layout
-//! lends is valid for as long as `RmdReplyChange` says.
+//! that a unit lends. They are valid until the host frees the object. What an update of the content
+//! lends is valid for as long as `RmdDocumentContentChange` says.
 //!
 //! Every export except `rmd_abi_version` returns a status code. Before an export does anything
 //! else, it sets each output pointer and length to null or zero, so an output the call did not
@@ -39,22 +41,22 @@
 //! A parser allows one buffer out at a time, so a call that would return a second one returns
 //! `RMD_BUSY` until the host frees the first. Each export catches a panic inside itself and returns
 //! `RMD_PANIC` with empty outputs, so a panic never unwinds into the caller. A panic in a call that
-//! takes a parser poisons that parser, and a panic in a call that changes a layout empties that
-//! layout.
+//! takes a parser poisons that parser, and a panic in a call that changes the content of a document
+//! empties that content.
 //!
-//! A parser and a layout are not thread-safe, so the host calls each of them from one thread at a
-//! time. A unit of a layout and a formula's accessibility never change once they are created, so
-//! several threads may read one at once. Several threads may also call into one font state or
-//! display list at once. A panic in such a call leaves the object usable, because a layout that
-//! panics drops the scratch memory it used. A free function is the exception, and the host calls it
-//! only once every other call with the object has returned.
+//! A parser and the content of a document are not thread-safe, so the host calls each of them from
+//! one thread at a time. A unit of a document and a formula's accessibility never change once they
+//! are created, so several threads may read one at once. Several threads may also call into one
+//! font state or display list at once. A panic in such a call leaves the object usable, because a
+//! layout that panics drops the scratch memory it used. A free function is the exception, and the
+//! host calls it only once every other call with the object has returned.
 //!
 //! With the `panic-injection` feature, an export panics while the `RMD_INJECT_PANIC` environment
 //! variable holds its name, such as `rmd_parser_append`. The panic comes where the export's own
 //! work begins, after it has cleared its outputs and checked its arguments. `rmd_parser_create`,
-//! `rmd_reply_layout_create` and `rmd_font_state_create` panic after they allocate their object,
-//! and each free function panics after it has taken the caller's pointer and before it drops what
-//! it pointed to. A build without the feature holds no injection code.
+//! `rmd_document_content_create` and `rmd_font_state_create` panic after they allocate their
+//! object, and each free function panics after it has taken the caller's pointer and before it
+//! drops what it pointed to. A build without the feature holds no injection code.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -67,11 +69,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use rork_markdown_core::{MathDelimiters, Parser, TextCounts, TextMetrics};
 
 mod accessibility;
+mod content;
 mod excerpt;
 #[cfg(feature = "panic-injection")]
 mod injection;
 mod layout;
-mod reply;
 mod table;
 
 pub use accessibility::{
@@ -137,7 +139,7 @@ pub use layout::{
 
 pub use excerpt::{RMD_EXPORT_HTML, RMD_EXPORT_MARKDOWN, RmdExportFormat, rmd_layout_units_export};
 
-pub use reply::{
+pub use content::{
     RMD_LINES_PER_UNIT, RMD_PART_BLOCK_BITS, RMD_PART_CARD, RMD_PART_MARKER, RMD_PART_NEW,
     RMD_PART_REPLACED, RMD_PART_TEXT, RMD_PART_UNITS_CHANGED, RMD_PLAIN_TEXT_PART, RMD_RECORD_CELL,
     RMD_RECORD_CODE, RMD_RECORD_CODE_SPAN, RMD_RECORD_EMPHASIS, RMD_RECORD_HEADING,
@@ -145,11 +147,12 @@ pub use reply::{
     RMD_RECORD_ITEM, RMD_RECORD_LINK, RMD_RECORD_LIST, RMD_RECORD_MATH, RMD_RECORD_PARAGRAPH,
     RMD_RECORD_QUOTE, RMD_RECORD_REPLACED, RMD_RECORD_ROW, RMD_RECORD_SHOWS_WAITING_TEXT,
     RMD_RECORD_STRIKETHROUGH, RMD_RECORD_STRONG, RMD_RECORD_TABLE, RMD_RECORD_TEXT,
-    RMD_RECORD_THEMATIC_BREAK, RmdChangedPart, RmdContainer, RmdCutContainer, RmdLayoutUnit,
-    RmdLayoutUnitContents, RmdPartChange, RmdPartContent, RmdRecord, RmdRecordKind, RmdReplyChange,
-    RmdReplyLayout, rmd_layout_unit_contents, rmd_layout_unit_free, rmd_layout_unit_is_equal,
-    rmd_reply_layout_create, rmd_reply_layout_free, rmd_reply_layout_show_plain_text,
-    rmd_reply_layout_show_waiting_text, rmd_reply_layout_unit, rmd_reply_layout_update,
+    RMD_RECORD_THEMATIC_BREAK, RmdChangedPart, RmdContainer, RmdCutContainer, RmdDocumentContent,
+    RmdDocumentContentChange, RmdLayoutUnit, RmdLayoutUnitContents, RmdPartChange, RmdPartContent,
+    RmdRecord, RmdRecordKind, rmd_document_content_create, rmd_document_content_element,
+    rmd_document_content_free, rmd_document_content_show_plain_text,
+    rmd_document_content_show_waiting_text, rmd_document_content_update, rmd_layout_unit_contents,
+    rmd_layout_unit_free, rmd_layout_unit_is_equal,
 };
 
 pub use table::{
@@ -201,7 +204,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 35_u32;
+pub const RMD_ABI_VERSION: u32 = 36_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -314,12 +317,12 @@ enum Function {
     UnitLayoutParagraph,
     UnitLayoutDecorations,
     UnitLayoutFree,
-    ReplyLayoutCreate,
-    ReplyLayoutUpdate,
-    ReplyLayoutShowPlainText,
-    ReplyLayoutShowWaitingText,
-    ReplyLayoutUnit,
-    ReplyLayoutFree,
+    DocumentContentCreate,
+    DocumentContentUpdate,
+    DocumentContentShowPlainText,
+    DocumentContentShowWaitingText,
+    DocumentContentElement,
+    DocumentContentFree,
     LayoutUnitContents,
     LayoutUnitCardInsets,
     LayoutUnitIsEqual,
@@ -880,7 +883,7 @@ impl State {
         if self.parser.is_finished() {
             return Outcome::Failure(
                 RMD_INVALID_ARGUMENT,
-                "rmd_parser_append was called after rmd_parser_finish. Start a new reply with rmd_parser_reset."
+                "rmd_parser_append was called after rmd_parser_finish. Start a new document with rmd_parser_reset."
                     .to_owned(),
             );
         }
@@ -918,7 +921,7 @@ impl State {
             None => Outcome::Failure(
                 RMD_SNAPSHOT_SERVED,
                 format!(
-                    "rmd_parser_snapshot already served revision {}. Show the reply as plain text.",
+                    "rmd_parser_snapshot already served revision {}. Show the document as plain text.",
                     self.parser.revision()
                 ),
             ),
@@ -1010,12 +1013,12 @@ impl Function {
             Self::UnitLayoutParagraph => "rmd_unit_layout_paragraph",
             Self::UnitLayoutDecorations => "rmd_unit_layout_decorations",
             Self::UnitLayoutFree => "rmd_unit_layout_free",
-            Self::ReplyLayoutCreate => "rmd_reply_layout_create",
-            Self::ReplyLayoutUpdate => "rmd_reply_layout_update",
-            Self::ReplyLayoutShowPlainText => "rmd_reply_layout_show_plain_text",
-            Self::ReplyLayoutShowWaitingText => "rmd_reply_layout_show_waiting_text",
-            Self::ReplyLayoutUnit => "rmd_reply_layout_unit",
-            Self::ReplyLayoutFree => "rmd_reply_layout_free",
+            Self::DocumentContentCreate => "rmd_document_content_create",
+            Self::DocumentContentUpdate => "rmd_document_content_update",
+            Self::DocumentContentShowPlainText => "rmd_document_content_show_plain_text",
+            Self::DocumentContentShowWaitingText => "rmd_document_content_show_waiting_text",
+            Self::DocumentContentElement => "rmd_document_content_element",
+            Self::DocumentContentFree => "rmd_document_content_free",
             Self::LayoutUnitContents => "rmd_layout_unit_contents",
             Self::LayoutUnitCardInsets => "rmd_layout_unit_card_insets",
             Self::LayoutUnitIsEqual => "rmd_layout_unit_is_equal",

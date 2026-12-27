@@ -37,9 +37,9 @@ func tilesOfVeryTallInkStayBounded() async throws {
     let units = hosted.document.layout.allUnits()
     try #require(units.count == 2 && units[1].layout is CoreBlockLayout)
     let ink = try #require(units[1].layout.verticalInkExtent)
-    try #require(ink.upperBound - ink.lowerBound > 8 * ReplyLayout.maximumTileHeight)
+    try #require(ink.upperBound - ink.lowerBound > 8 * DocumentLayout.maximumTileHeight)
     try #require(!hosted.tiles.isEmpty)
-    #expect(hosted.tiles.allSatisfy { $0.bounds.height <= ReplyLayout.maximumTileHeight })
+    #expect(hosted.tiles.allSatisfy { $0.bounds.height <= DocumentLayout.maximumTileHeight })
 }
 
 @MainActor
@@ -55,16 +55,16 @@ func tilesBelowAChangeMoveTogether() async throws {
     }
     let short = TestDocument([.paragraph([.text("An opening.")])] + paragraphs)
     let long = TestDocument([.heading(1, [.text("An opening.")])] + paragraphs)
-    let reply = ReplyLayout(width: LayoutSample.width, style: style)
-    reply.show(short)
-    await reply.laidOut()
+    let layout = DocumentLayout(width: LayoutSample.width, style: style)
+    layout.show(short)
+    await layout.laidOut()
     let scrollView = UIScrollView(frame: window.bounds)
     window.addSubview(scrollView)
     window.isHidden = false
     let surface = MarkdownSurfaceView(frame: scrollView.bounds)
-    surface.reply = reply
+    surface.layout = layout
     scrollView.addSubview(surface)
-    surface.frame.size.height = reply.height
+    surface.frame.size.height = layout.height
     scrollView.contentSize = surface.frame.size
     scrollView.contentOffset.y = scrollView.bounds.height / 2
     surface.layoutIfNeeded()
@@ -75,11 +75,11 @@ func tilesBelowAChangeMoveTogether() async throws {
             .sorted()
     }
     let before = pixelTops()
-    reply.update(from: short, to: long)
-    await reply.laidOut()
-    surface.frame.size.height = reply.height
+    layout.update(from: short, to: long)
+    await layout.laidOut()
+    surface.frame.size.height = layout.height
     surface.layoutIfNeeded()
-    let origin = reply.pixelOrigin * scale
+    let origin = layout.pixelOrigin * scale
     try #require(abs(origin - origin.rounded()) >= 0.25, "\(origin)")
     let after = pixelTops()
     try #require(before.count > 2 && before.count <= after.count)

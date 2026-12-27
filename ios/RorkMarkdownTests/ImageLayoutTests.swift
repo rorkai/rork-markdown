@@ -96,7 +96,7 @@ func imageBoxesWrap() throws {
     arguments: [false, true]
 )
 func formulaBesideAnImageIsTypeset(drawsImages: Bool) async throws {
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style
     )

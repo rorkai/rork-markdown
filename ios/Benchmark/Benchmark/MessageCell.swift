@@ -13,7 +13,7 @@ final class MessageCell: UICollectionViewCell {
         super.init(frame: frame)
         surface.frame = contentView.bounds
         surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        surface.setsReplyWidth = false
+        surface.setsDocumentWidth = false
         contentView.addSubview(surface)
     }
 
@@ -24,6 +24,6 @@ final class MessageCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        surface.reply = nil
+        surface.layout = nil
     }
 }

@@ -6,10 +6,11 @@ use std::ptr;
 use std::sync::Arc;
 
 use rork_markdown_core::{Record, RecordKind};
-use rork_markdown_layout::display_list::WritingDirection;
-use rork_markdown_layout::reply::{
-    self, Container, CutContainer, LayoutUnit, PartChange, PartContent, ReplyChange, ReplyLayout,
+use rork_markdown_layout::content::{
+    self, Container, CutContainer, DocumentContent, DocumentContentChange, LayoutUnit, PartChange,
+    PartContent,
 };
+use rork_markdown_layout::display_list::WritingDirection;
 
 use crate::layout::{
     RMD_NO_INDEX, RMD_WRITING_DIRECTION_LEFT_TO_RIGHT, RMD_WRITING_DIRECTION_NATURAL,
@@ -118,7 +119,7 @@ const _: () = {
 };
 
 /// The flag of an inline formula whose closing `$` can still arrive and whose text shows meanwhile,
-/// after `rmd_reply_layout_show_waiting_text`.
+/// after `rmd_document_content_show_waiting_text`.
 pub const RMD_RECORD_SHOWS_WAITING_TEXT: u16 = 1_u16 << 15;
 
 /// The number of lines of code, HTML or a long display formula in each unit but the last one.
@@ -134,10 +135,10 @@ pub const RMD_PART_BLOCK_BITS: u32 = 40_u32;
 pub const RMD_PLAIN_TEXT_PART: u64 = 1_u64 << 63;
 
 const _: () = {
-    assert!(RMD_RECORD_SHOWS_WAITING_TEXT == reply::SHOWS_WAITING_TEXT);
-    assert!(RMD_LINES_PER_UNIT as usize == reply::LINES_PER_UNIT);
-    assert!(RMD_PART_BLOCK_BITS == reply::PART_BLOCK_BITS);
-    assert!(RMD_PLAIN_TEXT_PART == reply::PLAIN_TEXT_PART);
+    assert!(RMD_RECORD_SHOWS_WAITING_TEXT == content::SHOWS_WAITING_TEXT);
+    assert!(RMD_LINES_PER_UNIT as usize == content::LINES_PER_UNIT);
+    assert!(RMD_PART_BLOCK_BITS == content::PART_BLOCK_BITS);
+    assert!(RMD_PLAIN_TEXT_PART == content::PLAIN_TEXT_PART);
 };
 
 /// One node of a unit's tree, as `docs/PatchFormat.md` describes a record.
@@ -268,12 +269,12 @@ pub struct RmdChangedPart {
 
 /// What changed in the parts of a document.
 ///
-/// The pointers stay valid until the layout is freed or a call follows the parser or shows text
+/// The pointers stay valid until the content is freed or a call follows the parser or shows text
 /// again, even one that changes nothing. Reading units keeps them valid. Each pointer is null when
 /// its count is 0.
 #[derive(Debug)]
 #[repr(C)]
-pub struct RmdReplyChange {
+pub struct RmdDocumentContentChange {
     /// The parts that changed, from top to bottom. The other parts keep their order.
     pub parts: *const RmdChangedPart,
     /// The number of `parts`.
@@ -290,13 +291,13 @@ pub struct RmdReplyChange {
 
 /// The parts of a document that stack from top to bottom, each split into units.
 ///
-/// Create one with `rmd_reply_layout_create` and free it with `rmd_reply_layout_free`. A list or a
-/// quote with code blocks or tables inside gives a part for each of its pieces, and every other
-/// block is one part. Text that the parser does not read comes after the blocks, as parts of whole
-/// lines. The host never reads the fields.
+/// Create one with `rmd_document_content_create` and free it with `rmd_document_content_free`. A
+/// list or a quote with code blocks or tables inside gives several parts, and every other block is
+/// one part. Text that the parser does not read comes after the blocks, as parts of whole lines.
+/// The host never reads the fields.
 #[derive(Debug, Default)]
-pub struct RmdReplyLayout {
-    reply: ReplyLayout,
+pub struct RmdDocumentContent {
+    content: DocumentContent,
     parts: Vec<RmdChangedPart>,
     removed: Vec<u64>,
 }
@@ -304,9 +305,9 @@ pub struct RmdReplyLayout {
 /// One part of a block that lays out on its own, with its own copy of the records, the strings and
 /// the text that it reads.
 ///
-/// `rmd_reply_layout_unit` gives one, and `rmd_layout_unit_free` frees it. It never changes, and it
-/// stays valid after its layout changes or is freed. Several threads can read it at once. The host
-/// never reads the fields.
+/// `rmd_document_content_element` gives one, and `rmd_layout_unit_free` frees it. It never changes,
+/// and it stays valid after its content changes or is freed. Several threads can read it at once.
+/// The host never reads the fields.
 #[derive(Debug)]
 pub struct RmdLayoutUnit {
     unit: Arc<LayoutUnit>,
@@ -389,26 +390,26 @@ pub struct RmdLayoutUnitContents {
     pub has_images: bool,
 }
 
-/// Creates the layout of an empty document.
+/// Creates the content of an empty document.
 ///
-/// On `RMD_OK`, `*out_layout` holds a layout that the caller owns and frees with
-/// `rmd_reply_layout_free`. A null `out_layout` returns `RMD_INVALID_ARGUMENT`. A panic leaves
-/// `*out_layout` null, and there is nothing to free.
+/// On `RMD_OK`, `*out_content` holds the content, which the caller owns and frees with
+/// `rmd_document_content_free`. A null `out_content` returns `RMD_INVALID_ARGUMENT`. A panic leaves
+/// `*out_content` null, and there is nothing to free.
 ///
 /// # Safety
 ///
-/// `out_layout` is null or points to aligned storage for a pointer, which may be uninitialized.
+/// `out_content` is null or points to aligned storage for a pointer, which may be uninitialized.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_reply_layout_create(
-    out_layout: Option<&mut MaybeUninit<*mut RmdReplyLayout>>,
+pub unsafe extern "C" fn rmd_document_content_create(
+    out_content: Option<&mut MaybeUninit<*mut RmdDocumentContent>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let Some(out_layout) = clear(out_layout, ptr::null_mut()) else {
+        let Some(out_content) = clear(out_content, ptr::null_mut()) else {
             return RMD_INVALID_ARGUMENT;
         };
-        let layout = Box::new(RmdReplyLayout::default());
-        panic_if_selected(Function::ReplyLayoutCreate);
-        *out_layout = Box::into_raw(layout);
+        let content = Box::new(RmdDocumentContent::default());
+        panic_if_selected(Function::DocumentContentCreate);
+        *out_content = Box::into_raw(content);
         RMD_OK
     })
 }
@@ -416,42 +417,42 @@ pub unsafe extern "C" fn rmd_reply_layout_create(
 /// Follows the blocks that a parser found and returns what changed in the parts of the document.
 ///
 /// The host calls it after the calls that change the parser. One call can follow several of them.
-/// The work grows with the end of the document that changed, as long as the layout follows the same
-/// parser. A layout can move on to a new parser of the same generation that no layout has followed
-/// yet. It then reads the whole document and finds what differs.
+/// The work grows with the end of the document that changed, as long as the content follows the
+/// same parser. Content can move on to a new parser of the same generation that no other content
+/// has followed yet. It then reads the whole document and finds what differs.
 ///
-/// On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says. A
+/// On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdDocumentContentChange` says. A
 /// null argument returns `RMD_INVALID_ARGUMENT`, and a parser that an earlier panic poisoned
 /// returns `RMD_POISONED`. The call reads the parser only while it runs. A panic poisons the parser
-/// and leaves the layout empty, without telling which parts are gone.
+/// and leaves the content empty, without telling which parts are gone.
 ///
 /// # Safety
 ///
-/// `layout` is null or a layout from `rmd_reply_layout_create`, and `parser` is null or a parser
-/// from `rmd_parser_create`. No other thread is using either. `out_change` is null or points to
-/// aligned storage for the change, which may be uninitialized.
+/// `content` is null or content from `rmd_document_content_create`, and `parser` is null or a
+/// parser from `rmd_parser_create`. No other thread is using either. `out_change` is null or points
+/// to aligned storage for the change, which may be uninitialized.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_reply_layout_update(
-    layout: Option<&mut RmdReplyLayout>,
+pub unsafe extern "C" fn rmd_document_content_update(
+    content: Option<&mut RmdDocumentContent>,
     parser: Option<&mut RmdParser>,
-    out_change: Option<&mut MaybeUninit<RmdReplyChange>>,
+    out_change: Option<&mut MaybeUninit<RmdDocumentContentChange>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let out_change = clear(out_change, RmdReplyChange::empty());
-        let (Some(layout), Some(parser), Some(out_change)) = (layout, parser, out_change) else {
+        let out_change = clear(out_change, RmdDocumentContentChange::empty());
+        let (Some(content), Some(parser), Some(out_change)) = (content, parser, out_change) else {
             return RMD_INVALID_ARGUMENT;
         };
-        let change = parser.call(Function::ReplyLayoutUpdate, |state| {
-            layout.reply.update(&mut state.parser)
+        let change = parser.call(Function::DocumentContentUpdate, |state| {
+            content.content.update(&mut state.parser)
         });
         match change {
             Ok(change) => {
-                *out_change = layout.lend(&change);
+                *out_change = content.lend(&change);
                 RMD_OK
             }
             Err(status) => {
                 if status == RMD_PANIC {
-                    *layout = RmdReplyLayout::default();
+                    *content = RmdDocumentContent::default();
                 }
                 status
             }
@@ -463,27 +464,27 @@ pub unsafe extern "C" fn rmd_reply_layout_update(
 ///
 /// `bytes` holds the UTF-8 text of the document so far. When the document grows, the host passes
 /// all of it again, and the call splits only the last part again. If the text does not start with
-/// the text of the last call, it needs a new layout.
+/// the text of the last call, it needs new content.
 ///
-/// On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says.
+/// On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdDocumentContentChange` says.
 /// `bytes` may be null when `len` is 0. Another null argument returns `RMD_INVALID_ARGUMENT`. The
-/// call keeps no pointer to `bytes`. A panic leaves the layout empty.
+/// call keeps no pointer to `bytes`. A panic leaves the content empty.
 ///
 /// # Safety
 ///
-/// `layout` is null or a layout from `rmd_reply_layout_create` that no other thread is using.
+/// `content` is null or content from `rmd_document_content_create` that no other thread is using.
 /// `bytes` points to `len` readable bytes unless `len` is 0. `out_change` is null or points to
 /// aligned storage for the change, which may be uninitialized.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_reply_layout_show_plain_text(
-    layout: Option<&mut RmdReplyLayout>,
+pub unsafe extern "C" fn rmd_document_content_show_plain_text(
+    content: Option<&mut RmdDocumentContent>,
     bytes: *const u8,
     len: usize,
-    out_change: Option<&mut MaybeUninit<RmdReplyChange>>,
+    out_change: Option<&mut MaybeUninit<RmdDocumentContentChange>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let out_change = clear(out_change, RmdReplyChange::empty());
-        let (Some(layout), Some(out_change)) = (layout, out_change) else {
+        let out_change = clear(out_change, RmdDocumentContentChange::empty());
+        let (Some(content), Some(out_change)) = (content, out_change) else {
             return RMD_INVALID_ARGUMENT;
         };
         // SAFETY: The caller guarantees that `bytes` points to `len` readable bytes unless `len`
@@ -491,9 +492,11 @@ pub unsafe extern "C" fn rmd_reply_layout_show_plain_text(
         let Some(bytes) = (unsafe { input(bytes, len) }) else {
             return RMD_INVALID_ARGUMENT;
         };
-        layout.change(Function::ReplyLayoutShowPlainText, out_change, |reply| {
-            reply.show_plain_text(&String::from_utf8_lossy(bytes))
-        })
+        content.change(
+            Function::DocumentContentShowPlainText,
+            out_change,
+            |content| content.show_plain_text(&String::from_utf8_lossy(bytes)),
+        )
     })
 }
 
@@ -503,27 +506,27 @@ pub unsafe extern "C" fn rmd_reply_layout_show_plain_text(
 /// The text starts at the `waiting_start` of the last change. A call while no text waits changes
 /// nothing.
 ///
-/// On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says. A
-/// null argument returns `RMD_INVALID_ARGUMENT`. A panic leaves the layout empty.
+/// On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdDocumentContentChange` says. A
+/// null argument returns `RMD_INVALID_ARGUMENT`. A panic leaves the content empty.
 ///
 /// # Safety
 ///
-/// `layout` is null or a layout from `rmd_reply_layout_create` that no other thread is using.
+/// `content` is null or content from `rmd_document_content_create` that no other thread is using.
 /// `out_change` is null or points to aligned storage for the change, which may be uninitialized.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_reply_layout_show_waiting_text(
-    layout: Option<&mut RmdReplyLayout>,
-    out_change: Option<&mut MaybeUninit<RmdReplyChange>>,
+pub unsafe extern "C" fn rmd_document_content_show_waiting_text(
+    content: Option<&mut RmdDocumentContent>,
+    out_change: Option<&mut MaybeUninit<RmdDocumentContentChange>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let out_change = clear(out_change, RmdReplyChange::empty());
-        let (Some(layout), Some(out_change)) = (layout, out_change) else {
+        let out_change = clear(out_change, RmdDocumentContentChange::empty());
+        let (Some(content), Some(out_change)) = (content, out_change) else {
             return RMD_INVALID_ARGUMENT;
         };
-        layout.change(
-            Function::ReplyLayoutShowWaitingText,
+        content.change(
+            Function::DocumentContentShowWaitingText,
             out_change,
-            ReplyLayout::show_waiting_text,
+            DocumentContent::show_waiting_text,
         )
     })
 }
@@ -536,56 +539,57 @@ pub unsafe extern "C" fn rmd_reply_layout_show_waiting_text(
 ///
 /// # Safety
 ///
-/// `layout` is null or a layout from `rmd_reply_layout_create` that no other thread is changing.
-/// `out_unit` is null or points to aligned storage for a pointer, which may be uninitialized.
+/// `content` is null or content from `rmd_document_content_create` that no other thread is
+/// changing. `out_unit` is null or points to aligned storage for a pointer, which may be
+/// uninitialized.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_reply_layout_unit(
-    layout: Option<&RmdReplyLayout>,
+pub unsafe extern "C" fn rmd_document_content_element(
+    content: Option<&RmdDocumentContent>,
     part: usize,
     unit: usize,
     out_unit: Option<&mut MaybeUninit<*mut RmdLayoutUnit>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
         let out_unit = clear(out_unit, ptr::null_mut());
-        let (Some(layout), Some(out_unit)) = (layout, out_unit) else {
+        let (Some(content), Some(out_unit)) = (content, out_unit) else {
             return RMD_INVALID_ARGUMENT;
         };
-        let part = layout.reply.part(part);
+        let part = content.content.part(part);
         let Some(unit) = part.and_then(|(_, units)| units.units().get(unit)) else {
             return RMD_INVALID_ARGUMENT;
         };
-        panic_if_selected(Function::ReplyLayoutUnit);
+        panic_if_selected(Function::DocumentContentElement);
         let unit = Arc::clone(unit);
         *out_unit = Box::into_raw(Box::new(RmdLayoutUnit { unit }));
         RMD_OK
     })
 }
 
-/// Frees a layout and sets the caller's pointer to null.
+/// Frees the content of a document and sets the caller's pointer to null.
 ///
-/// The units that the caller took from it stay valid. A null `layout` returns
+/// The units that the caller took from it stay valid. A null `content` returns
 /// `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing and returns `RMD_OK`. If
 /// freeing it panics, the call returns `RMD_PANIC` and the pointer is null anyway.
 ///
 /// # Safety
 ///
-/// `layout` is null or points to a null pointer or to a layout from `rmd_reply_layout_create` that
-/// nothing else frees or uses.
+/// `content` is null or points to a null pointer or to content from `rmd_document_content_create`
+/// that nothing else frees or uses.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_reply_layout_free(
-    layout: Option<&mut *mut RmdReplyLayout>,
+pub unsafe extern "C" fn rmd_document_content_free(
+    content: Option<&mut *mut RmdDocumentContent>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let Some(slot) = layout else {
+        let Some(slot) = content else {
             return RMD_INVALID_ARGUMENT;
         };
         let raw = mem::replace(slot, ptr::null_mut());
         if !raw.is_null() {
             // SAFETY: The caller guarantees that `raw` came from `Box::into_raw` in this library
             // and that nothing else frees or uses it. The caller's pointer is already null.
-            let layout = unsafe { Box::from_raw(raw) };
-            panic_if_selected(Function::ReplyLayoutFree);
-            drop(layout);
+            let content = unsafe { Box::from_raw(raw) };
+            panic_if_selected(Function::DocumentContentFree);
+            drop(content);
         }
         RMD_OK
     })
@@ -599,8 +603,9 @@ pub unsafe extern "C" fn rmd_reply_layout_free(
 ///
 /// # Safety
 ///
-/// `unit` is null or a unit from `rmd_reply_layout_unit` that has not been freed. `out_contents` is
-/// null or points to aligned storage for the contents, which may be uninitialized.
+/// `unit` is null or a unit from `rmd_document_content_element` that has not been freed.
+/// `out_contents` is null or points to aligned storage for the contents, which may be
+/// uninitialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_layout_unit_contents(
     unit: Option<&RmdLayoutUnit>,
@@ -625,8 +630,8 @@ pub unsafe extern "C" fn rmd_layout_unit_contents(
 ///
 /// # Safety
 ///
-/// `first` and `second` are null or units from `rmd_reply_layout_unit` that have not been freed.
-/// `out_is_equal` is null or points to storage for a `bool`, which may be uninitialized.
+/// `first` and `second` are null or units from `rmd_document_content_element` that have not been
+/// freed. `out_is_equal` is null or points to storage for a `bool`, which may be uninitialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_layout_unit_is_equal(
     first: Option<&RmdLayoutUnit>,
@@ -652,8 +657,8 @@ pub unsafe extern "C" fn rmd_layout_unit_is_equal(
 ///
 /// # Safety
 ///
-/// `unit` is null or points to a null pointer or to a unit from `rmd_reply_layout_unit` that the
-/// caller owns and that nothing still reads.
+/// `unit` is null or points to a null pointer or to a unit from `rmd_document_content_element` that
+/// the caller owns and that nothing still reads.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_layout_unit_free(unit: Option<&mut *mut RmdLayoutUnit>) -> RmdStatus {
     guarded(RMD_PANIC, || {
@@ -673,17 +678,17 @@ pub unsafe extern "C" fn rmd_layout_unit_free(unit: Option<&mut *mut RmdLayoutUn
     })
 }
 
-impl RmdReplyLayout {
-    /// Changes the document and lends what changed, or empties the layout if the work panics.
+impl RmdDocumentContent {
+    /// Changes the document and lends what changed, or empties the content if the work panics.
     fn change(
         &mut self,
         function: Function,
-        out_change: &mut RmdReplyChange,
-        work: impl FnOnce(&mut ReplyLayout) -> ReplyChange,
+        out_change: &mut RmdDocumentContentChange,
+        work: impl FnOnce(&mut DocumentContent) -> DocumentContentChange,
     ) -> RmdStatus {
         let change = panic::catch_unwind(AssertUnwindSafe(|| {
             panic_if_selected(function);
-            work(&mut self.reply)
+            work(&mut self.content)
         }));
         match change {
             Ok(change) => {
@@ -699,10 +704,10 @@ impl RmdReplyLayout {
     }
 
     /// Keeps a change until the next one, and returns pointers to it.
-    fn lend(&mut self, change: &ReplyChange) -> RmdReplyChange {
+    fn lend(&mut self, change: &DocumentContentChange) -> RmdDocumentContentChange {
         self.parts.clear();
         for part in &change.parts {
-            let units = self.reply.part(part.index);
+            let units = self.content.part(part.index);
             let (kind, first_unit, first_record) = match part.change {
                 PartChange::New => (RMD_PART_NEW, 0, 0),
                 PartChange::Replaced => (RMD_PART_REPLACED, 0, 0),
@@ -721,17 +726,17 @@ impl RmdReplyLayout {
             });
         }
         self.removed.clone_from(&change.removed);
-        RmdReplyChange {
+        RmdDocumentContentChange {
             parts: pointer(&self.parts),
             part_count: self.parts.len(),
             removed: pointer(&self.removed),
             removed_count: self.removed.len(),
-            waiting_start: self.reply.hidden_wait().unwrap_or(RMD_NO_INDEX),
+            waiting_start: self.content.hidden_wait().unwrap_or(RMD_NO_INDEX),
         }
     }
 }
 
-impl RmdReplyChange {
+impl RmdDocumentContentChange {
     const fn empty() -> Self {
         Self {
             parts: ptr::null(),

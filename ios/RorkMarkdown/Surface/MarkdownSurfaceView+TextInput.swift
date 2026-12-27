@@ -11,16 +11,16 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         }
         set {
             defer { updateSelectionDisplay() }
-            guard let reply, let range = newValue as? SurfaceTextRange,
+            guard let layout, let range = newValue as? SurfaceTextRange,
                 let start = range.startPosition.position, let end = range.endPosition.position
             else {
                 selection = nil
                 return
             }
-            if reply.compare(start, end) == .orderedDescending {
-                selection = reply.characterAlignedRange(from: end, to: start)
+            if layout.compare(start, end) == .orderedDescending {
+                selection = layout.characterAlignedRange(from: end, to: start)
             } else {
-                selection = reply.characterAlignedRange(from: start, to: end)
+                selection = layout.characterAlignedRange(from: start, to: end)
             }
         }
     }
@@ -38,17 +38,17 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 
     /// The position before the first character of the laid-out text.
     package var beginningOfDocument: UITextPosition {
-        SurfaceTextPosition(reply?.textStart)
+        SurfaceTextPosition(layout?.textStart)
     }
 
     /// The position after the last character of the laid-out text.
     package var endOfDocument: UITextPosition {
-        SurfaceTextPosition(reply?.textEnd)
+        SurfaceTextPosition(layout?.textEnd)
     }
 
     /// Whether the document has laid-out text.
     package var hasText: Bool {
-        reply?.firstUnit != nil
+        layout?.firstUnit != nil
     }
 
     /// Always `false`, which keeps the keyboard hidden while the view is the first responder.
@@ -76,10 +76,10 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 
     /// Returns the text of a range, with a line break between two units.
     package func text(in range: UITextRange) -> String? {
-        guard let reply, let bounds = positions(of: range) else {
+        guard let layout, let bounds = positions(of: range) else {
             return nil
         }
-        return reply.text(from: bounds.start, to: bounds.end)
+        return layout.text(from: bounds.start, to: bounds.end)
     }
 
     /// Does nothing, because the text cannot be edited.
@@ -102,11 +102,11 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         from fromPosition: UITextPosition,
         to toPosition: UITextPosition
     ) -> UITextRange? {
-        guard let reply, let start = position(fromPosition), let end = position(toPosition)
+        guard let layout, let start = position(fromPosition), let end = position(toPosition)
         else {
             return nil
         }
-        if reply.compare(start, end) == .orderedDescending {
+        if layout.compare(start, end) == .orderedDescending {
             return SurfaceTextRange(start: end, end: start)
         }
         return SurfaceTextRange(start: start, end: end)
@@ -114,8 +114,8 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 
     /// Returns the position a number of UTF-16 code units away, or `nil` outside the text.
     package func position(from position: UITextPosition, offset: Int) -> UITextPosition? {
-        guard let reply, let start = self.position(position),
-            let moved = reply.position(start, movedBy: offset)
+        guard let layout, let start = self.position(position),
+            let moved = layout.position(start, movedBy: offset)
         else {
             return nil
         }
@@ -134,8 +134,8 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         case .right:
             return self.position(position, movedByCharacters: offset)
         case .up, .down:
-            guard let reply, let start = self.position(position),
-                let moved = reply.position(
+            guard let layout, let start = self.position(position),
+                let moved = layout.position(
                     start,
                     movedByLines: direction == .up ? -offset : offset,
                     scrolledBy: cardOffsets
@@ -154,19 +154,19 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         _ position: UITextPosition,
         to other: UITextPosition
     ) -> ComparisonResult {
-        guard let reply, let first = self.position(position), let second = self.position(other)
+        guard let layout, let first = self.position(position), let second = self.position(other)
         else {
             return .orderedSame
         }
-        return reply.compare(first, second) ?? .orderedSame
+        return layout.compare(first, second) ?? .orderedSame
     }
 
     /// Returns the number of UTF-16 code units between two positions.
     package func offset(from: UITextPosition, to toPosition: UITextPosition) -> Int {
-        guard let reply, let start = position(from), let end = position(toPosition) else {
+        guard let layout, let start = position(from), let end = position(toPosition) else {
             return 0
         }
-        return reply.distance(from: start, to: end)
+        return layout.distance(from: start, to: end)
     }
 
     /// Returns the start or the end of a range.
@@ -191,12 +191,12 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         in direction: UITextLayoutDirection
     ) -> UITextRange? {
         let backward = direction == .left || direction == .up
-        guard let reply, let start = self.position(position),
-            let moved = reply.position(start, movedByCharacters: backward ? -1 : 1),
+        guard let layout, let start = self.position(position),
+            let moved = layout.position(start, movedByCharacters: backward ? -1 : 1),
             let range =
                 backward
-                ? reply.characterAlignedRange(from: moved, to: start)
-                : reply.characterAlignedRange(from: start, to: moved)
+                ? layout.characterAlignedRange(from: moved, to: start)
+                : layout.characterAlignedRange(from: start, to: moved)
         else {
             return nil
         }
@@ -207,8 +207,8 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         _ position: UITextPosition,
         movedByCharacters count: Int
     ) -> UITextPosition? {
-        guard let reply, let start = self.position(position),
-            let moved = reply.position(start, movedByCharacters: count)
+        guard let layout, let start = self.position(position),
+            let moved = layout.position(start, movedByCharacters: count)
         else {
             return nil
         }
@@ -220,10 +220,10 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         for position: UITextPosition,
         in direction: UITextStorageDirection
     ) -> NSWritingDirection {
-        guard let reply, let start = self.position(position) else {
+        guard let layout, let start = self.position(position) else {
             return .natural
         }
-        return reply.isRightToLeft(at: start) ? .rightToLeft : .leftToRight
+        return layout.isRightToLeft(at: start) ? .rightToLeft : .leftToRight
     }
 
     /// Does nothing, because the text cannot be edited.
@@ -234,16 +234,16 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 
     /// Returns the part of a range on its first line.
     package func firstRect(for range: UITextRange) -> CGRect {
-        guard let reply, let bounds = positions(of: range) else {
+        guard let layout, let bounds = positions(of: range) else {
             return .null
         }
-        let rects = reply.selectionRects(
+        let rects = layout.selectionRects(
             from: bounds.start,
             to: bounds.end,
             scrolledBy: cardOffsets
         )
         guard let first = rects.first else {
-            return reply.caretRect(at: bounds.start, scrolledBy: cardOffsets) ?? .null
+            return layout.caretRect(at: bounds.start, scrolledBy: cardOffsets) ?? .null
         }
         return rects.lazy.map(\.rect).prefix { $0.minY == first.rect.minY }
             .reduce(first.rect) { $0.union($1) }
@@ -251,10 +251,10 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 
     /// Returns the caret at a position, as tall as its line.
     package func caretRect(for position: UITextPosition) -> CGRect {
-        guard let reply, let start = self.position(position) else {
+        guard let layout, let start = self.position(position) else {
             return .null
         }
-        return reply.caretRect(at: start, scrolledBy: cardOffsets) ?? .null
+        return layout.caretRect(at: start, scrolledBy: cardOffsets) ?? .null
     }
 
     /// Returns the rectangles that a selection of a range covers.
@@ -262,11 +262,11 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     /// The rectangles cover only the lines near the visible part of the view, which
     /// ``selectionArea`` records, and the ends of the range.
     package func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
-        guard let reply, let bounds = positions(of: range) else {
+        guard let layout, let bounds = positions(of: range) else {
             return []
         }
         selectionArea = selectionAreaNearScreen()
-        let rects = reply.selectionRects(
+        let rects = layout.selectionRects(
             from: bounds.start,
             to: bounds.end,
             in: selectionArea,
@@ -283,7 +283,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 
     /// Returns the position nearest to a point.
     package func closestPosition(to point: CGPoint) -> UITextPosition? {
-        reply?.closestPosition(to: point, scrolledBy: cardOffsets).map(SurfaceTextPosition.init)
+        layout?.closestPosition(to: point, scrolledBy: cardOffsets).map(SurfaceTextPosition.init)
     }
 
     /// Returns the position in a range nearest to a point.
@@ -302,7 +302,8 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 
     /// Returns the range of the character under a point.
     package func characterRange(at point: CGPoint) -> UITextRange? {
-        guard let reply, let character = reply.character(at: point, scrolledBy: cardOffsets) else {
+        guard let layout, let character = layout.character(at: point, scrolledBy: cardOffsets)
+        else {
             return nil
         }
         return SurfaceTextRange(start: character.start, end: character.end)
@@ -322,7 +323,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     /// Copies the text between two positions to the general pasteboard, as HTML and as plain text.
     ///
     /// The pasteboard stays as it is when there is no text between them.
-    func copyText(from start: ReplyTextPosition, to end: ReplyTextPosition) {
+    func copyText(from start: DocumentTextPosition, to end: DocumentTextPosition) {
         if let provider = copiedText(from: start, to: end) {
             UIPasteboard.general.setItemProviders(
                 [provider],
@@ -343,18 +344,18 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     /// The HTML comes first, so that an app that pastes formatted text finds it before the plain
     /// text. Text without any formatting has no HTML and takes on the look of the text around it.
     private func copiedText(
-        from start: ReplyTextPosition,
-        to end: ReplyTextPosition
+        from start: DocumentTextPosition,
+        to end: DocumentTextPosition
     ) -> NSItemProvider? {
-        guard let reply else {
+        guard let layout else {
             return nil
         }
-        let text = reply.copiedText(from: start, to: end)
+        let text = layout.copiedText(from: start, to: end)
         guard !text.isEmpty else {
             return nil
         }
         let provider = NSItemProvider()
-        if let html = reply.excerpt(from: start, to: end)?.html() {
+        if let html = layout.excerpt(from: start, to: end)?.html() {
             provider.registerDataRepresentation(for: .html) { completion in
                 completion(Data(html.utf8), nil)
                 return nil
@@ -382,17 +383,17 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 
     /// Returns the text between two positions for the app's menu, or `nil` when there is none.
     func markdownSelection(
-        from start: ReplyTextPosition,
-        to end: ReplyTextPosition
+        from start: DocumentTextPosition,
+        to end: DocumentTextPosition
     ) -> MarkdownSelection? {
-        guard let reply else {
+        guard let layout else {
             return nil
         }
-        let text = reply.copiedText(from: start, to: end)
+        let text = layout.copiedText(from: start, to: end)
         guard !text.isEmpty else {
             return nil
         }
-        return reply.excerpt(from: start, to: end)
+        return layout.excerpt(from: start, to: end)
             .map { MarkdownSelection(text: text, excerpt: $0) }
             ?? MarkdownSelection(text: text, markdown: text)
     }
@@ -401,10 +402,10 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     /// superclass.
     package override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if action == #selector(copy(_:)) {
-            guard let reply, let selection else {
+            guard let layout, let selection else {
                 return false
             }
-            return reply.hasTextToCopy(from: selection.start, to: selection.end)
+            return layout.hasTextToCopy(from: selection.start, to: selection.end)
         }
         return super.canPerformAction(action, withSender: sender)
     }
@@ -440,8 +441,8 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         guard let selection else {
             return
         }
-        guard let reply, selectionKeepsItsText(),
-            let aligned = reply.characterAlignedRange(from: selection.start, to: selection.end)
+        guard let layout, selectionKeepsItsText(),
+            let aligned = layout.characterAlignedRange(from: selection.start, to: selection.end)
         else {
             clearSelection()
             return
@@ -466,7 +467,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
             return
         }
         waitsToUpdateHandles = true
-        let nextFrame = reply?.nextFrame ?? { NextFrame.main.schedule($0) }
+        let nextFrame = layout?.nextFrame ?? { NextFrame.main.schedule($0) }
         nextFrame { [weak self] in
             guard let self else {
                 return
@@ -487,13 +488,13 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         interactions.lazy.compactMap { $0 as? UITextSelectionDisplayInteraction }.first
     }
 
-    private func position(_ position: UITextPosition) -> ReplyTextPosition? {
+    private func position(_ position: UITextPosition) -> DocumentTextPosition? {
         (position as? SurfaceTextPosition)?.position
     }
 
     private func positions(
         of range: UITextRange
-    ) -> (start: ReplyTextPosition, end: ReplyTextPosition)? {
+    ) -> (start: DocumentTextPosition, end: DocumentTextPosition)? {
         guard let start = position(range.start), let end = position(range.end) else {
             return nil
         }
@@ -504,9 +505,9 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 /// A position in the text of a ``MarkdownSurfaceView``.
 final class SurfaceTextPosition: UITextPosition {
     /// The position, or `nil` in a document without laid-out text.
-    let position: ReplyTextPosition?
+    let position: DocumentTextPosition?
 
-    init(_ position: ReplyTextPosition?) {
+    init(_ position: DocumentTextPosition?) {
         self.position = position
     }
 }
@@ -516,7 +517,7 @@ final class SurfaceTextRange: UITextRange {
     let startPosition: SurfaceTextPosition
     let endPosition: SurfaceTextPosition
 
-    init(start: ReplyTextPosition, end: ReplyTextPosition) {
+    init(start: DocumentTextPosition, end: DocumentTextPosition) {
         startPosition = SurfaceTextPosition(start)
         endPosition = SurfaceTextPosition(end)
     }
@@ -536,11 +537,11 @@ final class SurfaceTextRange: UITextRange {
 
 /// A rectangle that a selection covers in a ``MarkdownSurfaceView``.
 final class SurfaceSelectionRect: UITextSelectionRect {
-    private let part: ReplySelectionRect
+    private let part: DocumentSelectionRect
     private let isStart: Bool
     private let isEnd: Bool
 
-    init(_ part: ReplySelectionRect, containsStart: Bool, containsEnd: Bool) {
+    init(_ part: DocumentSelectionRect, containsStart: Bool, containsEnd: Bool) {
         self.part = part
         isStart = containsStart
         isEnd = containsEnd

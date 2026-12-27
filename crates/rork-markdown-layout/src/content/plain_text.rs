@@ -5,7 +5,7 @@ use std::ops::Range;
 use rork_markdown_core::TextCounts;
 
 use super::units::{ChangedUnits, LINES_PER_UNIT, LayoutUnit, UnitCounts, Units};
-use super::{ChangedPart, PLAIN_TEXT_PART, PartChange, ReplyChange, narrow};
+use super::{ChangedPart, DocumentContentChange, PLAIN_TEXT_PART, PartChange, narrow};
 
 /// The parts of the text that comes after the blocks.
 #[derive(Clone, Debug, Default)]
@@ -41,7 +41,7 @@ impl PlainText {
         start: u32,
         grows: bool,
         blocks: usize,
-        change: &mut ReplyChange,
+        change: &mut DocumentContentChange,
     ) {
         let goes_on = grows && start == self.start && text.len() >= self.length;
         if goes_on && text.len() == self.length {

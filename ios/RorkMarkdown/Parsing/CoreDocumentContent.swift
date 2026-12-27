@@ -3,27 +3,27 @@ import CRorkMarkdown
 /// The parts of a document that stack from top to bottom, each split into units, as the core
 /// follows them while the document grows.
 ///
-/// The layout is not thread-safe, so one owner calls it from one actor at a time, as it calls the
-/// ``CoreParser`` that the layout follows.
-package final class CoreReplyLayout {
-    private var layout: OpaquePointer?
+/// The content is not thread-safe, so one owner calls it from one actor at a time, as it calls the
+/// ``CoreParser`` that the content follows.
+package final class CoreDocumentContent {
+    private var content: OpaquePointer?
 
-    /// Creates the layout of an empty document.
+    /// Creates the content of an empty document.
     ///
     /// - Throws: ``CoreParser/Failure`` if the core was built for another version of the C ABI or
-    ///   cannot create a layout.
+    ///   cannot create the content.
     package init() throws(CoreParser.Failure) {
         guard rmd_abi_version() == RMD_ABI_VERSION else {
             throw CoreParser.Failure(status: RMD_UNSUPPORTED, message: "")
         }
-        let status = rmd_reply_layout_create(&layout)
-        guard status == RMD_OK, layout != nil else {
+        let status = rmd_document_content_create(&content)
+        guard status == RMD_OK, content != nil else {
             throw CoreParser.Failure(status: status, message: "")
         }
     }
 
     deinit {
-        _ = rmd_reply_layout_free(&layout)
+        _ = rmd_document_content_free(&content)
     }
 
     /// Follows the blocks that a parser found.
@@ -31,14 +31,14 @@ package final class CoreReplyLayout {
     /// One call can follow several calls of the parser. The work grows with the end of the document
     /// that changed.
     ///
-    /// - Parameter parser: The parser of the document. A layout can move on to a new parser of the
-    ///   same generation that no layout has followed yet, and then compares the whole document with
-    ///   the one that it had.
+    /// - Parameter parser: The parser of the document. Content can move on to a new parser of the
+    ///   same generation that no other content has followed yet, and then compares the whole
+    ///   document with the one that it had.
     /// - Returns: What changed since the last call.
-    /// - Throws: ``CoreParser/Failure`` if the core fails. The document needs a new layout then.
-    package func update(to parser: CoreParser) throws(CoreParser.Failure) -> ReplyChange {
+    /// - Throws: ``CoreParser/Failure`` if the core fails. The document needs new content then.
+    package func update(to parser: CoreParser) throws(CoreParser.Failure) -> DocumentContentChange {
         try parser.withPointer { parser throws(CoreParser.Failure) in
-            try change { rmd_reply_layout_update($0, parser, &$1) }
+            try change { rmd_document_content_update($0, parser, &$1) }
         }
     }
 
@@ -48,12 +48,12 @@ package final class CoreReplyLayout {
     ///   last call. The call splits only the last part again.
     /// - Returns: What changed since the last call.
     /// - Throws: ``CoreParser/Failure`` if the core fails.
-    package func showPlainText(_ text: String) throws(CoreParser.Failure) -> ReplyChange {
+    package func showPlainText(_ text: String) throws(CoreParser.Failure) -> DocumentContentChange {
         var text = text
         let result = text.withUTF8 { bytes in
-            Result { () throws(CoreParser.Failure) -> ReplyChange in
+            Result { () throws(CoreParser.Failure) -> DocumentContentChange in
                 try change {
-                    rmd_reply_layout_show_plain_text($0, bytes.baseAddress, bytes.count, &$1)
+                    rmd_document_content_show_plain_text($0, bytes.baseAddress, bytes.count, &$1)
                 }
             }
         }
@@ -65,24 +65,24 @@ package final class CoreReplyLayout {
     ///
     /// - Returns: What changed, which is nothing when no text waits.
     /// - Throws: ``CoreParser/Failure`` if the core fails.
-    func showWaitingText() throws(CoreParser.Failure) -> ReplyChange {
-        try change { rmd_reply_layout_show_waiting_text($0, &$1) }
+    func showWaitingText() throws(CoreParser.Failure) -> DocumentContentChange {
+        try change { rmd_document_content_show_waiting_text($0, &$1) }
     }
 
     private func change(
-        _ export: (OpaquePointer?, inout RmdReplyChange) -> RmdStatus
-    ) throws(CoreParser.Failure) -> ReplyChange {
-        var change = RmdReplyChange()
-        let status = export(layout, &change)
+        _ export: (OpaquePointer?, inout RmdDocumentContentChange) -> RmdStatus
+    ) throws(CoreParser.Failure) -> DocumentContentChange {
+        var change = RmdDocumentContentChange()
+        let status = export(content, &change)
         guard status == RMD_OK else {
             throw CoreParser.Failure(status: status, message: "")
         }
-        var parts: [ReplyChange.Part] = []
+        var parts: [DocumentContentChange.Part] = []
         parts.reserveCapacity(change.part_count)
         for part in UnsafeBufferPointer(start: change.parts, count: change.part_count) {
             parts.append(try readPart(part))
         }
-        return ReplyChange(
+        return DocumentContentChange(
             parts: parts,
             removed: Array(
                 UnsafeBufferPointer(start: change.removed, count: change.removed_count)
@@ -94,25 +94,25 @@ package final class CoreReplyLayout {
     /// Takes the units of a part that changed, but not those at its end that stayed the same.
     private func readPart(
         _ part: RmdChangedPart
-    ) throws(CoreParser.Failure) -> ReplyChange.Part {
+    ) throws(CoreParser.Failure) -> DocumentContentChange.Part {
         let changed = Int(part.first_unit)..<(part.unit_count - Int(part.same_unit_count))
         var units: [LayoutUnit] = []
         units.reserveCapacity(changed.count)
         for index in changed {
             var unit: OpaquePointer?
-            let status = rmd_reply_layout_unit(layout, part.index, index, &unit)
+            let status = rmd_document_content_element(content, part.index, index, &unit)
             guard status == RMD_OK, let unit else {
                 throw CoreParser.Failure(status: status, message: "")
             }
             units.append(try LayoutUnit(taking: unit))
         }
-        let change: ReplyChange.Part.Change =
+        let change: DocumentContentChange.Part.Change =
             switch part.change {
             case RMD_PART_NEW: .new
             case RMD_PART_REPLACED: .replaced
             default: .units(from: Int(part.first_unit), record: Int(part.first_record))
             }
-        return ReplyChange.Part(
+        return DocumentContentChange.Part(
             id: part.id,
             index: part.index,
             change: change,
@@ -145,7 +145,7 @@ package enum PartID {
 }
 
 /// What changed in the parts of a document.
-package struct ReplyChange: Sendable {
+package struct DocumentContentChange: Sendable {
     /// A part of the document that changed.
     package struct Part: Sendable {
         /// How a part changed.

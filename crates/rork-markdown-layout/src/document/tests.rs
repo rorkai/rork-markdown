@@ -10,7 +10,7 @@ use super::{
     FragmentMetrics, Host, TextElement,
 };
 use crate::block_text::ImageRequest;
-use crate::reply::{ReplyChange as DocumentContentChange, ReplyLayout as DocumentContent};
+use crate::content::{DocumentContent, DocumentContentChange};
 
 const LINE_HEIGHT: f64 = 20.0;
 const SPACING: f64 = 10.0;

@@ -26,7 +26,7 @@ func geometryFollowsEachScrolledFormula() async throws {
         mathDelimiters: .all
     )
     let surface = hosted.surface
-    let reply = hosted.document.layout
+    let documentLayout = hosted.document.layout
     let offsets: [CGFloat] = [40, 110]
     func shownCards() -> [CardView] {
         surface.cards.sorted { $0.frame.minY < $1.frame.minY }
@@ -37,7 +37,7 @@ func geometryFollowsEachScrolledFormula() async throws {
     }
     func expectGeometryFollows(_ comment: Comment) throws {
         surface.layoutIfNeeded()
-        let unit = try #require(reply.allUnits().first)
+        let unit = try #require(documentLayout.allUnits().first)
         let layout = unit.layout
         let formulas = layout.formulas
         try #require(formulas.count == 2 && layout.formulaCards.count == 2, comment)
@@ -74,9 +74,9 @@ func geometryFollowsEachScrolledFormula() async throws {
             #expect(shown.map(\.minX) == [frame.minX], comment)
             #expect(shown.map(\.maxX) == [frame.maxX], comment)
         }
-        let start = try #require(reply.textStart)
-        let end = try #require(reply.textEnd)
-        let copy = reply.copiedText(from: start, to: end)
+        let start = try #require(documentLayout.textStart)
+        let end = try #require(documentLayout.textEnd)
+        let copy = documentLayout.copiedText(from: start, to: end)
         let copied = "\n$$\(sum)$$\nand multiply all of the others\n$$\(product)$$\nthen"
         #expect(copy.contains(copied), comment)
     }
@@ -86,12 +86,12 @@ func geometryFollowsEachScrolledFormula() async throws {
         text: start + " " + LayoutSamples.latin + "\n- $$\(sum)$$",
         isComplete: false
     )
-    await reply.laidOut()
-    try expectGeometryFollows("after the reply grew")
+    await documentLayout.laidOut()
+    try expectGeometryFollows("after the document grew")
 
     surface.frame.size.width -= 40
     surface.layoutIfNeeded()
-    await reply.laidOut()
+    await documentLayout.laidOut()
     try expectGeometryFollows("after a new width")
 }
 
@@ -159,7 +159,7 @@ func onlyAWideDisplayFormulaHasACard() async throws {
     var style = TextSize.standard.style
     style.mathBlockBackground = BlockBackground(color: .yellow, cornerRadius: 8)
     style.mathBlockPadding = BlockPadding(top: 6, left: 10, bottom: 6, right: 10)
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: style,
         mathDelimiters: .all
@@ -187,7 +187,7 @@ func onlyAWideDisplayFormulaHasACard() async throws {
 func displayFormulaKeepsItsRoundCornersInACard() async throws {
     var style = TextSize.standard.style
     style.mathBlockBackground = BlockBackground(color: .yellow, cornerRadius: 200)
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: style,
         mathDelimiters: .all
@@ -212,7 +212,7 @@ func wideMatrixKeepsItsRules() async throws {
     for (text, background) in [("> \(matrix)", nil), (matrix, nil), (matrix, UIColor.yellow)] {
         var style = TextSize.standard.style
         style.mathBlockBackground = background.map { BlockBackground(color: $0, cornerRadius: 8) }
-        let document = ReplyDocument(
+        let document = DocumentStorage(
             width: LayoutSample.width,
             style: style,
             mathDelimiters: .all
@@ -239,7 +239,7 @@ func selectionPastAWideFormulaCoversIt() async throws {
         ("One \(formula) and two", "left to right" as Comment),
         ("אחת \(formula) ועוד שתיים", "right to left"),
     ] {
-        let document = ReplyDocument(
+        let document = DocumentStorage(
             width: LayoutSample.width,
             style: TextSize.standard.style,
             mathDelimiters: .all

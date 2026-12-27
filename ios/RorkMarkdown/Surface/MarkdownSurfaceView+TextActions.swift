@@ -1,7 +1,7 @@
 import UIKit
 
 /// The text between two positions of a document.
-typealias ReplyTextRange = (start: ReplyTextPosition, end: ReplyTextPosition)
+typealias DocumentTextRange = (start: DocumentTextPosition, end: DocumentTextPosition)
 
 /// What the menu of selected text offers, as actions of the VoiceOver elements.
 ///
@@ -43,7 +43,7 @@ extension MarkdownSurfaceView {
     private func copyText(of element: CardContentElement?, thatRead text: String) {
         element?.takeLatestText()
         if let range = element?.textRange,
-            let latest = reply?.copiedText(from: range.start, to: range.end),
+            let latest = layout?.copiedText(from: range.start, to: range.end),
             latest.utf8.starts(with: text.utf8)
         {
             copyText(from: range.start, to: range.end)

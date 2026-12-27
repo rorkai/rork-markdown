@@ -229,7 +229,7 @@ func coreLinesKeepTheirInkApart(size: TextSize) throws {
                     width: LayoutSample.width,
                     fonts: fonts
                 )
-                top += above.map { ReplyLayout.distance(from: $0, to: layout) } ?? 0
+                top += above.map { DocumentLayout.distance(from: $0, to: layout) } ?? 0
                 above = layout
                 for index in layout.lines.indices {
                     guard let ink = lineInk(index, of: layout, size: size) else {

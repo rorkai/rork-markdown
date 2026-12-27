@@ -5,9 +5,9 @@ package import UIKit
 /// The text of the document puts one line break between two units. The position after the last
 /// character of a unit and the position before the first character of the next unit are then one
 /// step apart. Units that are not laid out have no text.
-package struct ReplyTextPosition: Hashable, Sendable {
+package struct DocumentTextPosition: Hashable, Sendable {
     /// The unit that holds the position.
-    package var unit: ReplyUnitID
+    package var unit: LayoutFragmentID
 
     /// The UTF-16 offset in the unit's ``UnitLayout/text``.
     package var offset: Int
@@ -17,7 +17,7 @@ package struct ReplyTextPosition: Hashable, Sendable {
     /// - Parameters:
     ///   - unit: The unit that holds the position.
     ///   - offset: The UTF-16 offset in the unit's text.
-    package init(unit: ReplyUnitID, offset: Int) {
+    package init(unit: LayoutFragmentID, offset: Int) {
         self.unit = unit
         self.offset = offset
     }
@@ -25,7 +25,7 @@ package struct ReplyTextPosition: Hashable, Sendable {
 
 /// The text of a unit in one of its layouts, which tells whether a later layout changed the text
 /// before a position.
-package struct ReplyUnitText: Sendable {
+package struct FragmentText: Sendable {
     /// The serial number of the layout, which no other layout of the document has.
     fileprivate let serial: UInt64
 
@@ -37,7 +37,7 @@ package struct ReplyUnitText: Sendable {
 }
 
 /// A rectangle that a selection covers in a document.
-package struct ReplySelectionRect: Equatable, Sendable {
+package struct DocumentSelectionRect: Equatable, Sendable {
     /// The rectangle in points from the top-left corner of the document.
     package var rect: CGRect
 
@@ -45,15 +45,15 @@ package struct ReplySelectionRect: Equatable, Sendable {
     package var isRightToLeft: Bool
 }
 
-extension ReplyLayout {
+extension DocumentLayout {
     /// The position before the first character of the laid-out units.
-    package var textStart: ReplyTextPosition? {
-        firstUnit.map { ReplyTextPosition(unit: $0.id, offset: 0) }
+    package var textStart: DocumentTextPosition? {
+        firstUnit.map { DocumentTextPosition(unit: $0.id, offset: 0) }
     }
 
     /// The position after the last character of the laid-out units.
-    package var textEnd: ReplyTextPosition? {
-        lastUnit.map { ReplyTextPosition(unit: $0.id, offset: $0.layout.textLength) }
+    package var textEnd: DocumentTextPosition? {
+        lastUnit.map { DocumentTextPosition(unit: $0.id, offset: $0.layout.textLength) }
     }
 
     /// Returns the unit of a position and the position's offset in the unit's current text.
@@ -61,7 +61,7 @@ extension ReplyLayout {
     /// - Parameter position: A position.
     /// - Returns: The unit and an offset no larger than the length of its text, or `nil` once the
     ///   document removed or replaced the unit's block.
-    package func resolve(_ position: ReplyTextPosition) -> (unit: PlacedUnit, offset: Int)? {
+    package func resolve(_ position: DocumentTextPosition) -> (unit: PlacedUnit, offset: Int)? {
         guard let unit = unit(position.unit) else {
             return nil
         }
@@ -72,9 +72,9 @@ extension ReplyLayout {
     ///
     /// - Parameter position: A position.
     /// - Returns: The text, or `nil` once the document removed or replaced the unit's block.
-    package func unitText(at position: ReplyTextPosition) -> ReplyUnitText? {
+    package func unitText(at position: DocumentTextPosition) -> FragmentText? {
         unit(position.unit).map {
-            ReplyUnitText(serial: $0.serial, text: $0.layout.text, length: $0.layout.textLength)
+            FragmentText(serial: $0.serial, text: $0.layout.text, length: $0.layout.textLength)
         }
     }
 
@@ -90,8 +90,8 @@ extension ReplyLayout {
     /// - Returns: `false` if the text before the position changed, or if the document removed or
     ///   replaced the unit's block.
     package func hasSameText(
-        before position: ReplyTextPosition,
-        as earlier: ReplyUnitText
+        before position: DocumentTextPosition,
+        as earlier: FragmentText
     ) -> Bool {
         guard let unit = unit(position.unit) else {
             return false
@@ -112,8 +112,8 @@ extension ReplyLayout {
     /// - Returns: The order, or `nil` once the document removed or replaced the block of either
     ///   position.
     package func compare(
-        _ first: ReplyTextPosition,
-        _ second: ReplyTextPosition
+        _ first: DocumentTextPosition,
+        _ second: DocumentTextPosition
     ) -> ComparisonResult? {
         guard let order = compare(first.unit, second.unit) else {
             return nil
@@ -136,9 +136,9 @@ extension ReplyLayout {
     /// - Returns: The position, or `nil` if it lies outside the text or the document removed or
     ///   replaced the block of `position`.
     package func position(
-        _ position: ReplyTextPosition,
+        _ position: DocumentTextPosition,
         movedBy distance: Int
-    ) -> ReplyTextPosition? {
+    ) -> DocumentTextPosition? {
         guard let start = resolve(position) else {
             return nil
         }
@@ -148,7 +148,7 @@ extension ReplyLayout {
         while true {
             let target = offset + remaining
             if target >= 0, target <= unit.layout.textLength {
-                return ReplyTextPosition(unit: unit.id, offset: target)
+                return DocumentTextPosition(unit: unit.id, offset: target)
             }
             if remaining > 0 {
                 guard let next = self.unit(after: unit.id) else {
@@ -180,9 +180,9 @@ extension ReplyLayout {
     /// - Returns: The position, or `nil` if it lies outside the text or the document removed or
     ///   replaced the block of `position`.
     package func position(
-        _ position: ReplyTextPosition,
+        _ position: DocumentTextPosition,
         movedByCharacters count: Int
-    ) -> ReplyTextPosition? {
+    ) -> DocumentTextPosition? {
         guard let start = resolve(position) else {
             return nil
         }
@@ -209,7 +209,7 @@ extension ReplyLayout {
                 offset = previous.layout.textLength
             }
         }
-        return ReplyTextPosition(unit: unit.id, offset: offset)
+        return DocumentTextPosition(unit: unit.id, offset: offset)
     }
 
     /// Returns the position a number of lines above or below another, nearest to the horizontal
@@ -229,10 +229,10 @@ extension ReplyLayout {
     /// - Returns: The position, or `nil` if no line lies that far away or the document removed or
     ///   replaced the block of `position`.
     package func position(
-        _ position: ReplyTextPosition,
+        _ position: DocumentTextPosition,
         movedByLines lines: Int,
         scrolledBy offsets: [CardID: CGFloat] = [:]
-    ) -> ReplyTextPosition? {
+    ) -> DocumentTextPosition? {
         guard let start = resolve(position) else {
             return nil
         }
@@ -263,7 +263,7 @@ extension ReplyLayout {
         {
             found = layout.characterRange(containing: found - 1).lowerBound
         }
-        return ReplyTextPosition(unit: unit.id, offset: found)
+        return DocumentTextPosition(unit: unit.id, offset: found)
     }
 
     /// Returns the unit and the index of the laid-out line above or below a line of a unit.
@@ -296,7 +296,7 @@ extension ReplyLayout {
     ///
     /// - Returns: The distance, which is negative if `end` comes before `start`, or 0 once the
     ///   document removed or replaced the block of either position.
-    package func distance(from start: ReplyTextPosition, to end: ReplyTextPosition) -> Int {
+    package func distance(from start: DocumentTextPosition, to end: DocumentTextPosition) -> Int {
         guard let order = compare(start, end), order != .orderedSame else {
             return 0
         }
@@ -314,7 +314,7 @@ extension ReplyLayout {
     /// Returns the text between two positions, with a line break between two units.
     ///
     /// - Returns: The text, which is empty if `end` does not come after `start`.
-    package func text(from start: ReplyTextPosition, to end: ReplyTextPosition) -> String {
+    package func text(from start: DocumentTextPosition, to end: DocumentTextPosition) -> String {
         var parts: [String] = []
         forEachUnit(from: start, to: end) { unit, range, _ in
             parts.append((unit.layout.text as NSString).substring(with: NSRange(range)))
@@ -327,7 +327,9 @@ extension ReplyLayout {
     /// of thematic breaks alone does not hold.
     ///
     /// The search stops at the first text it finds, so the text after it adds no cost.
-    package func hasTextToCopy(from start: ReplyTextPosition, to end: ReplyTextPosition) -> Bool {
+    package func hasTextToCopy(from start: DocumentTextPosition, to end: DocumentTextPosition)
+        -> Bool
+    {
         var hasText = false
         forEachUnit(from: start, to: end) { unit, range, _ in
             hasText = unit.layout.hasTextBesideThematicBreaks(in: range)
@@ -349,7 +351,9 @@ extension ReplyLayout {
     /// break.
     ///
     /// - Returns: The text, which is empty if `end` does not come after `start`.
-    package func copiedText(from start: ReplyTextPosition, to end: ReplyTextPosition) -> String {
+    package func copiedText(from start: DocumentTextPosition, to end: DocumentTextPosition)
+        -> String
+    {
         var parts: [(unit: PlacedUnit, range: Range<Int>, text: String)] = []
         forEachUnit(from: start, to: end) { unit, range, _ in
             if let text = unit.layout.copiedText(in: range) {
@@ -418,9 +422,9 @@ extension ReplyLayout {
     /// - Returns: `nil` if `end` does not come after `start`, and when ``locatedRecords(of:)`` finds
     ///   no records for a unit that the part cuts.
     func excerpt(
-        from start: ReplyTextPosition,
-        to end: ReplyTextPosition
-    ) -> ReplyExcerpt? {
+        from start: DocumentTextPosition,
+        to end: DocumentTextPosition
+    ) -> DocumentExcerpt? {
         var selected: [(unit: PlacedUnit, shown: LayoutUnit, range: Range<Int>)] = []
         forEachUnit(from: start, to: end) { unit, range, _ in
             if !range.isEmpty, let shown = shownUnit(unit.id)?.unit {
@@ -447,7 +451,7 @@ extension ReplyLayout {
             return nil
         }
         var units: [LayoutUnit] = []
-        var above: ReplyUnitID?
+        var above: LayoutFragmentID?
         for (unit, shown, _) in selected {
             let startsBlock = above?.isInSameBlock(as: unit.id) != true
             let needsFirst = [.table, .code].contains(shown.records.first?.kind)
@@ -457,7 +461,7 @@ extension ReplyLayout {
             units.append(shown)
             above = unit.id
         }
-        return ReplyExcerpt(units: units, range: UInt32(lower)..<UInt32(upper))
+        return DocumentExcerpt(units: units, range: UInt32(lower)..<UInt32(upper))
     }
 
     /// Returns the text of a unit with its places in the source, or `nil` when
@@ -539,18 +543,18 @@ extension ReplyLayout {
     package func closestPosition(
         to point: CGPoint,
         scrolledBy offsets: [CardID: CGFloat] = [:]
-    ) -> ReplyTextPosition? {
+    ) -> DocumentTextPosition? {
         guard let unit = unit(nearestTo: point) else {
             return nil
         }
         let local = local(point, in: unit, scrolledBy: offsets)
         guard let card = card(of: unit, at: local.y), !card.columns.contains(point.x) else {
-            return ReplyTextPosition(unit: unit.id, offset: unit.layout.offset(closestTo: local))
+            return DocumentTextPosition(unit: unit.id, offset: unit.layout.offset(closestTo: local))
         }
         let left = card.columns.lowerBound + offset(of: card.id, in: offsets)
         let shown = left...(left + (card.columns.upperBound - card.columns.lowerBound))
         let caret = Self.caret(atEdge: local, of: shown, in: unit.layout)
-        return ReplyTextPosition(unit: unit.id, offset: caret)
+        return DocumentTextPosition(unit: unit.id, offset: caret)
     }
 
     /// Returns the character under a point.
@@ -567,7 +571,7 @@ extension ReplyLayout {
     package func character(
         at point: CGPoint,
         scrolledBy offsets: [CardID: CGFloat] = [:]
-    ) -> (start: ReplyTextPosition, end: ReplyTextPosition)? {
+    ) -> (start: DocumentTextPosition, end: DocumentTextPosition)? {
         guard let unit = unit(nearestTo: point) else {
             return nil
         }
@@ -576,8 +580,8 @@ extension ReplyLayout {
             return nil
         }
         return (
-            ReplyTextPosition(unit: unit.id, offset: range.lowerBound),
-            ReplyTextPosition(unit: unit.id, offset: range.upperBound)
+            DocumentTextPosition(unit: unit.id, offset: range.lowerBound),
+            DocumentTextPosition(unit: unit.id, offset: range.upperBound)
         )
     }
 
@@ -590,9 +594,9 @@ extension ReplyLayout {
     /// - Returns: The start and the end of the formula, or `nil` without one and once the document
     ///   removed or replaced the unit's block.
     package func formula(
-        at position: ReplyTextPosition,
+        at position: DocumentTextPosition,
         isForward: Bool
-    ) -> (start: ReplyTextPosition, end: ReplyTextPosition)? {
+    ) -> (start: DocumentTextPosition, end: DocumentTextPosition)? {
         guard let (unit, offset) = resolve(position) else {
             return nil
         }
@@ -601,8 +605,8 @@ extension ReplyLayout {
             return nil
         }
         return (
-            ReplyTextPosition(unit: unit.id, offset: range.lowerBound),
-            ReplyTextPosition(unit: unit.id, offset: range.upperBound)
+            DocumentTextPosition(unit: unit.id, offset: range.lowerBound),
+            DocumentTextPosition(unit: unit.id, offset: range.upperBound)
         )
     }
 
@@ -616,10 +620,10 @@ extension ReplyLayout {
     /// - Returns: The start of a formula in a move forward and the end of one in a move backward,
     ///   which can be `position` itself, or `nil` if the move passes no formula.
     package func formulaEdge(
-        from position: ReplyTextPosition,
-        to limit: ReplyTextPosition?,
+        from position: DocumentTextPosition,
+        to limit: DocumentTextPosition?,
         isForward: Bool
-    ) -> ReplyTextPosition? {
+    ) -> DocumentTextPosition? {
         guard var (unit, offset) = resolve(position) else {
             return nil
         }
@@ -629,7 +633,7 @@ extension ReplyLayout {
                 isForward ? $0.range.lowerBound >= offset : $0.range.upperBound > offset
             }
             if isForward ? next < formulas.count : next > 0 {
-                let edge = ReplyTextPosition(
+                let edge = DocumentTextPosition(
                     unit: unit.id,
                     offset: isForward
                         ? formulas[next].range.lowerBound : formulas[next - 1].range.upperBound
@@ -655,9 +659,9 @@ extension ReplyLayout {
     /// - Returns: The range, or `nil` once the document removed or replaced the block of either
     ///   position.
     package func characterAlignedRange(
-        from start: ReplyTextPosition,
-        to end: ReplyTextPosition
-    ) -> (start: ReplyTextPosition, end: ReplyTextPosition)? {
+        from start: DocumentTextPosition,
+        to end: DocumentTextPosition
+    ) -> (start: DocumentTextPosition, end: DocumentTextPosition)? {
         guard let first = resolve(start), let last = resolve(end) else {
             return nil
         }
@@ -665,7 +669,7 @@ extension ReplyLayout {
         if startOffset < first.unit.layout.textLength {
             startOffset = first.unit.layout.characterRange(containing: startOffset).lowerBound
         }
-        let alignedStart = ReplyTextPosition(unit: first.unit.id, offset: startOffset)
+        let alignedStart = DocumentTextPosition(unit: first.unit.id, offset: startOffset)
         guard first.unit.id != last.unit.id || first.offset != last.offset else {
             return (alignedStart, alignedStart)
         }
@@ -673,7 +677,7 @@ extension ReplyLayout {
         if endOffset > 0 {
             endOffset = last.unit.layout.characterRange(containing: endOffset - 1).upperBound
         }
-        return (alignedStart, ReplyTextPosition(unit: last.unit.id, offset: endOffset))
+        return (alignedStart, DocumentTextPosition(unit: last.unit.id, offset: endOffset))
     }
 
     /// Returns the caret at a position.
@@ -687,7 +691,7 @@ extension ReplyLayout {
     /// - Returns: A rectangle in points from the top-left corner of the document, or `nil` once the
     ///   document removed or replaced the block of `position`.
     package func caretRect(
-        at position: ReplyTextPosition,
+        at position: DocumentTextPosition,
         scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> CGRect? {
         guard let resolved = resolve(position) else {
@@ -707,7 +711,7 @@ extension ReplyLayout {
     }
 
     /// Returns whether the paragraph that holds a position runs right to left.
-    package func isRightToLeft(at position: ReplyTextPosition) -> Bool {
+    package func isRightToLeft(at position: DocumentTextPosition) -> Bool {
         guard let resolved = resolve(position) else {
             return false
         }
@@ -727,11 +731,11 @@ extension ReplyLayout {
     /// - Returns: The rectangles in the order of the text, or none if `end` does not come after
     ///   `start`.
     package func selectionRects(
-        from start: ReplyTextPosition,
-        to end: ReplyTextPosition,
+        from start: DocumentTextPosition,
+        to end: DocumentTextPosition,
         scrolledBy offsets: [CardID: CGFloat] = [:]
-    ) -> [ReplySelectionRect] {
-        var rects: [ReplySelectionRect] = []
+    ) -> [DocumentSelectionRect] {
+        var rects: [DocumentSelectionRect] = []
         forEachUnit(from: start, to: end) { unit, range, _ in
             append(unit.layout.selectionRects(in: range), of: unit, scrolledBy: offsets, to: &rects)
             return true
@@ -762,17 +766,17 @@ extension ReplyLayout {
     /// - Returns: The rectangles in the order of the text, or an empty array when `end` does not
     ///   come after `start` or the document no longer holds them.
     package func selectionRects(
-        from start: ReplyTextPosition,
-        to end: ReplyTextPosition,
+        from start: DocumentTextPosition,
+        to end: DocumentTextPosition,
         in area: CGRect,
         scrolledBy offsets: [CardID: CGFloat] = [:]
-    ) -> [ReplySelectionRect] {
+    ) -> [DocumentSelectionRect] {
         guard compare(start, end) == .orderedAscending, let first = resolve(start),
             let last = resolve(end)
         else {
             return []
         }
-        var rects: [ReplySelectionRect] = []
+        var rects: [DocumentSelectionRect] = []
         var holdsStart = false
         var holdsEnd = false
         for unit in units(drawingIn: area) {
@@ -807,8 +811,8 @@ extension ReplyLayout {
 
     /// Returns a selection rectangle of no width at a caret, which marks an end of a selection
     /// without a highlight.
-    private func endRect(at caret: CGRect, isRightToLeft: Bool) -> ReplySelectionRect {
-        ReplySelectionRect(
+    private func endRect(at caret: CGRect, isRightToLeft: Bool) -> DocumentSelectionRect {
+        DocumentSelectionRect(
             rect: CGRect(x: caret.minX, y: caret.minY, width: 0, height: caret.height),
             isRightToLeft: isRightToLeft
         )
@@ -819,11 +823,11 @@ extension ReplyLayout {
         _ parts: [UnitSelectionRect],
         of unit: PlacedUnit,
         scrolledBy offsets: [CardID: CGFloat],
-        to rects: inout [ReplySelectionRect]
+        to rects: inout [DocumentSelectionRect]
     ) {
         for part in parts {
             rects.append(
-                ReplySelectionRect(
+                DocumentSelectionRect(
                     rect: visibleRect(
                         part.rect.offsetBy(dx: 0, dy: unit.top),
                         on: card(of: unit, formulaCard: part.formulaCard),
@@ -959,8 +963,8 @@ extension ReplyLayout {
     /// The closure returns whether to go on to the next unit. It does not run if `end` does not
     /// come after `start`.
     private func forEachUnit(
-        from start: ReplyTextPosition,
-        to end: ReplyTextPosition,
+        from start: DocumentTextPosition,
+        to end: DocumentTextPosition,
         _ body: (_ unit: PlacedUnit, _ range: Range<Int>, _ isLast: Bool) -> Bool
     ) {
         guard compare(start, end) == .orderedAscending, let first = resolve(start),

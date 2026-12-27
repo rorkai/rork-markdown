@@ -7,9 +7,9 @@ use rork_markdown_core::TextCounts;
 use super::block::{Block, ChangedElements};
 use super::elements::{CodeExcerpt, Elements};
 use super::{DocumentLayout, DocumentLayoutChange, Host, InkOverflow, TextElement};
-use crate::reply::{
-    ChangedPart, PART_BLOCK_BITS, PLAIN_TEXT_PART, PartChange,
-    ReplyChange as DocumentContentChange, ReplyLayout as DocumentContent,
+use crate::content::{
+    ChangedPart, DocumentContent, DocumentContentChange, PART_BLOCK_BITS, PLAIN_TEXT_PART,
+    PartChange,
 };
 
 /// A changed part with its elements from the first one that changed to the last one that did.

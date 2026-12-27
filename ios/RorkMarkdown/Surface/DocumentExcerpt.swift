@@ -4,7 +4,7 @@ import CRorkMarkdown
 ///
 /// The excerpt keeps the units that were on the screen when it was made. It gives the same text
 /// after the document changes, and any thread can write it.
-struct ReplyExcerpt: Sendable {
+struct DocumentExcerpt: Sendable {
     /// The units that hold the part, in document order.
     ///
     /// The first unit of a table or a code block always comes with the others of its block, because

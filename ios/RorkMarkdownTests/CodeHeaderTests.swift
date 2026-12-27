@@ -55,7 +55,7 @@ struct CodeHeaderTests {
         let started = try #require(await card(of: "```javascript\nl", isComplete: false))
         #expect(started.line == CGRect(x: 1, y: 36 - 1.0 / 3, width: 298, height: 1.0 / 3))
 
-        let document = ReplyDocument(width: 300, style: TextSize.standard.style)
+        let document = DocumentStorage(width: 300, style: TextSize.standard.style)
         document.update(text: "```javascript\n", isComplete: false)
         await document.layout.laidOut()
         document.update(text: "```javascript\nl", isComplete: false)
@@ -104,7 +104,7 @@ struct CodeHeaderTests {
         isComplete: Bool = true,
         style: LayoutStyle = TextSize.standard.style
     ) async throws -> (view: CardView, label: UILabel, line: CGRect?)? {
-        let document = ReplyDocument(width: 300, style: style)
+        let document = DocumentStorage(width: 300, style: style)
         document.update(text: text, isComplete: isComplete)
         await document.layout.laidOut()
         let bounds = CGRect(x: 0, y: 0, width: 300, height: 400)

@@ -2,7 +2,7 @@
 
 use super::unit::{contents as layout_contents, create, free as free_layout};
 use super::*;
-use crate::tests::reply::{Reply, free as free_unit, take_patch};
+use crate::tests::content::{TestContent, free as free_unit, take_patch};
 
 const PADDING: RmdPadding = RmdPadding {
     top: 1.0,
@@ -172,10 +172,10 @@ impl Block {
         let (status, style) = create_style(Some(&VALUES));
         assert_eq!(status, RMD_OK);
         let mut host = Host::with_flags(RMD_PARSER_MATH_ALL);
-        let mut reply = Reply::new();
+        let mut content = TestContent::new();
         take_patch(host.append(markdown.as_bytes()));
-        assert_eq!(reply.update(&mut host).0, RMD_OK);
-        let (status, unit) = reply.unit(part, 0);
+        assert_eq!(content.update(&mut host).0, RMD_OK);
+        let (status, unit) = content.unit(part, 0);
         assert_eq!(status, RMD_OK);
         Self { fonts, style, unit }
     }

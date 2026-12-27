@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 35u
+#define RMD_ABI_VERSION 36u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -62,7 +62,7 @@
 
 /**
  * The flag of an inline formula whose closing `$` can still arrive and whose text shows meanwhile,
- * after `rmd_reply_layout_show_waiting_text`.
+ * after `rmd_document_content_show_waiting_text`.
  */
 #define RMD_RECORD_SHOWS_WAITING_TEXT (1 << 15)
 
@@ -101,6 +101,16 @@ typedef struct RmdBuffer RmdBuffer;
  * takes a display list, except the free call, may run on any thread at the same time as others.
  */
 typedef struct RmdDisplayList RmdDisplayList;
+
+/**
+ * The parts of a document that stack from top to bottom, each split into units.
+ *
+ * Create one with `rmd_document_content_create` and free it with `rmd_document_content_free`. A
+ * list or a quote with code blocks or tables inside gives several parts, and every other block is
+ * one part. Text that the parser does not read comes after the blocks, as parts of whole lines.
+ * The host never reads the fields.
+ */
+typedef struct RmdDocumentContent RmdDocumentContent;
 
 /**
  * The fonts that display lists are laid out with, and the scratch memory that laying out reuses.
@@ -143,9 +153,9 @@ typedef struct RmdLayoutStyle RmdLayoutStyle;
  * One part of a block that lays out on its own, with its own copy of the records, the strings and
  * the text that it reads.
  *
- * `rmd_reply_layout_unit` gives one, and `rmd_layout_unit_free` frees it. It never changes, and it
- * stays valid after its layout changes or is freed. Several threads can read it at once. The host
- * never reads the fields.
+ * `rmd_document_content_element` gives one, and `rmd_layout_unit_free` frees it. It never changes,
+ * and it stays valid after its content changes or is freed. Several threads can read it at once.
+ * The host never reads the fields.
  */
 typedef struct RmdLayoutUnit RmdLayoutUnit;
 
@@ -156,16 +166,6 @@ typedef struct RmdLayoutUnit RmdLayoutUnit;
  * its fields.
  */
 typedef struct RmdParser RmdParser;
-
-/**
- * The parts of a document that stack from top to bottom, each split into units.
- *
- * Create one with `rmd_reply_layout_create` and free it with `rmd_reply_layout_free`. A list or a
- * quote with code blocks or tables inside gives a part for each of its pieces, and every other
- * block is one part. Text that the parser does not read comes after the blocks, as parts of whole
- * lines. The host never reads the fields.
- */
-typedef struct RmdReplyLayout RmdReplyLayout;
 
 /**
  * The widths of the text in a table's cells and the columns that fit them.
@@ -2610,7 +2610,7 @@ typedef struct {
 /**
  * What changed in the parts of a document.
  *
- * The pointers stay valid until the layout is freed or a call follows the parser or shows text
+ * The pointers stay valid until the content is freed or a call follows the parser or shows text
  * again, even one that changes nothing. Reading units keeps them valid. Each pointer is null when
  * its count is 0.
  */
@@ -2637,7 +2637,7 @@ typedef struct {
    * turn out to be a formula, or `RMD_NO_INDEX` when no text waits.
    */
   uint32_t waiting_start;
-} RmdReplyChange;
+} RmdDocumentContentChange;
 
 /**
  * The kind of a record, with the number that `docs/PatchFormat.md` gives it.
@@ -4001,8 +4001,8 @@ RmdStatus rmd_formula_accessibility_free(RmdFormulaAccessibility **accessibility
  * # Safety
  *
  * `units` points to `unit_count` pointers that nothing changes during the call, unless
- * `unit_count` is 0. Each of them is null or a unit from `rmd_reply_layout_unit` that has not been
- * freed. `out_buffer` is null or points to aligned storage for a pointer, which may be
+ * `unit_count` is 0. Each of them is null or a unit from `rmd_document_content_element` that has
+ * not been freed. `out_buffer` is null or points to aligned storage for a pointer, which may be
  * uninitialized and is not a part of `units`.
  */
 RmdStatus rmd_layout_units_export(const RmdLayoutUnit *const *units,
@@ -4932,62 +4932,62 @@ RmdStatus rmd_unit_layout_decorations(const RmdUnitLayout *layout,
 RmdStatus rmd_unit_layout_free(RmdUnitLayout **layout);
 
 /**
- * Creates the layout of an empty document.
+ * Creates the content of an empty document.
  *
- * On `RMD_OK`, `*out_layout` holds a layout that the caller owns and frees with
- * `rmd_reply_layout_free`. A null `out_layout` returns `RMD_INVALID_ARGUMENT`. A panic leaves
- * `*out_layout` null, and there is nothing to free.
+ * On `RMD_OK`, `*out_content` holds the content, which the caller owns and frees with
+ * `rmd_document_content_free`. A null `out_content` returns `RMD_INVALID_ARGUMENT`. A panic leaves
+ * `*out_content` null, and there is nothing to free.
  *
  * # Safety
  *
- * `out_layout` is null or points to aligned storage for a pointer, which may be uninitialized.
+ * `out_content` is null or points to aligned storage for a pointer, which may be uninitialized.
  */
-RmdStatus rmd_reply_layout_create(RmdReplyLayout **out_layout);
+RmdStatus rmd_document_content_create(RmdDocumentContent **out_content);
 
 /**
  * Follows the blocks that a parser found and returns what changed in the parts of the document.
  *
  * The host calls it after the calls that change the parser. One call can follow several of them.
- * The work grows with the end of the document that changed, as long as the layout follows the same
- * parser. A layout can move on to a new parser of the same generation that no layout has followed
- * yet. It then reads the whole document and finds what differs.
+ * The work grows with the end of the document that changed, as long as the content follows the
+ * same parser. Content can move on to a new parser of the same generation that no other content
+ * has followed yet. It then reads the whole document and finds what differs.
  *
- * On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says. A
+ * On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdDocumentContentChange` says. A
  * null argument returns `RMD_INVALID_ARGUMENT`, and a parser that an earlier panic poisoned
  * returns `RMD_POISONED`. The call reads the parser only while it runs. A panic poisons the parser
- * and leaves the layout empty, without telling which parts are gone.
+ * and leaves the content empty, without telling which parts are gone.
  *
  * # Safety
  *
- * `layout` is null or a layout from `rmd_reply_layout_create`, and `parser` is null or a parser
- * from `rmd_parser_create`. No other thread is using either. `out_change` is null or points to
- * aligned storage for the change, which may be uninitialized.
+ * `content` is null or content from `rmd_document_content_create`, and `parser` is null or a
+ * parser from `rmd_parser_create`. No other thread is using either. `out_change` is null or points
+ * to aligned storage for the change, which may be uninitialized.
  */
-RmdStatus rmd_reply_layout_update(RmdReplyLayout *layout,
-                                  RmdParser *parser,
-                                  RmdReplyChange *out_change);
+RmdStatus rmd_document_content_update(RmdDocumentContent *content,
+                                      RmdParser *parser,
+                                      RmdDocumentContentChange *out_change);
 
 /**
  * Shows a whole document as plain text in place of its blocks, after its parser failed.
  *
  * `bytes` holds the UTF-8 text of the document so far. When the document grows, the host passes
  * all of it again, and the call splits only the last part again. If the text does not start with
- * the text of the last call, it needs a new layout.
+ * the text of the last call, it needs new content.
  *
- * On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says.
+ * On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdDocumentContentChange` says.
  * `bytes` may be null when `len` is 0. Another null argument returns `RMD_INVALID_ARGUMENT`. The
- * call keeps no pointer to `bytes`. A panic leaves the layout empty.
+ * call keeps no pointer to `bytes`. A panic leaves the content empty.
  *
  * # Safety
  *
- * `layout` is null or a layout from `rmd_reply_layout_create` that no other thread is using.
+ * `content` is null or content from `rmd_document_content_create` that no other thread is using.
  * `bytes` points to `len` readable bytes unless `len` is 0. `out_change` is null or points to
  * aligned storage for the change, which may be uninitialized.
  */
-RmdStatus rmd_reply_layout_show_plain_text(RmdReplyLayout *layout,
-                                           const uint8_t *bytes,
-                                           size_t len,
-                                           RmdReplyChange *out_change);
+RmdStatus rmd_document_content_show_plain_text(RmdDocumentContent *content,
+                                               const uint8_t *bytes,
+                                               size_t len,
+                                               RmdDocumentContentChange *out_change);
 
 /**
  * Shows the text that waits, because it can still turn out to be a formula, until the parser knows
@@ -4996,15 +4996,16 @@ RmdStatus rmd_reply_layout_show_plain_text(RmdReplyLayout *layout,
  * The text starts at the `waiting_start` of the last change. A call while no text waits changes
  * nothing.
  *
- * On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says. A
- * null argument returns `RMD_INVALID_ARGUMENT`. A panic leaves the layout empty.
+ * On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdDocumentContentChange` says. A
+ * null argument returns `RMD_INVALID_ARGUMENT`. A panic leaves the content empty.
  *
  * # Safety
  *
- * `layout` is null or a layout from `rmd_reply_layout_create` that no other thread is using.
+ * `content` is null or content from `rmd_document_content_create` that no other thread is using.
  * `out_change` is null or points to aligned storage for the change, which may be uninitialized.
  */
-RmdStatus rmd_reply_layout_show_waiting_text(RmdReplyLayout *layout, RmdReplyChange *out_change);
+RmdStatus rmd_document_content_show_waiting_text(RmdDocumentContent *content,
+                                                 RmdDocumentContentChange *out_change);
 
 /**
  * Returns a unit of a part.
@@ -5015,27 +5016,28 @@ RmdStatus rmd_reply_layout_show_waiting_text(RmdReplyLayout *layout, RmdReplyCha
  *
  * # Safety
  *
- * `layout` is null or a layout from `rmd_reply_layout_create` that no other thread is changing.
- * `out_unit` is null or points to aligned storage for a pointer, which may be uninitialized.
+ * `content` is null or content from `rmd_document_content_create` that no other thread is
+ * changing. `out_unit` is null or points to aligned storage for a pointer, which may be
+ * uninitialized.
  */
-RmdStatus rmd_reply_layout_unit(const RmdReplyLayout *layout,
-                                size_t part,
-                                size_t unit,
-                                RmdLayoutUnit **out_unit);
+RmdStatus rmd_document_content_element(const RmdDocumentContent *content,
+                                       size_t part,
+                                       size_t unit,
+                                       RmdLayoutUnit **out_unit);
 
 /**
- * Frees a layout and sets the caller's pointer to null.
+ * Frees the content of a document and sets the caller's pointer to null.
  *
- * The units that the caller took from it stay valid. A null `layout` returns
+ * The units that the caller took from it stay valid. A null `content` returns
  * `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing and returns `RMD_OK`. If
  * freeing it panics, the call returns `RMD_PANIC` and the pointer is null anyway.
  *
  * # Safety
  *
- * `layout` is null or points to a null pointer or to a layout from `rmd_reply_layout_create` that
- * nothing else frees or uses.
+ * `content` is null or points to a null pointer or to content from `rmd_document_content_create`
+ * that nothing else frees or uses.
  */
-RmdStatus rmd_reply_layout_free(RmdReplyLayout **layout);
+RmdStatus rmd_document_content_free(RmdDocumentContent **content);
 
 /**
  * Returns what a unit holds.
@@ -5046,8 +5048,9 @@ RmdStatus rmd_reply_layout_free(RmdReplyLayout **layout);
  *
  * # Safety
  *
- * `unit` is null or a unit from `rmd_reply_layout_unit` that has not been freed. `out_contents` is
- * null or points to aligned storage for the contents, which may be uninitialized.
+ * `unit` is null or a unit from `rmd_document_content_element` that has not been freed.
+ * `out_contents` is null or points to aligned storage for the contents, which may be
+ * uninitialized.
  */
 RmdStatus rmd_layout_unit_contents(const RmdLayoutUnit *unit, RmdLayoutUnitContents *out_contents);
 
@@ -5060,8 +5063,8 @@ RmdStatus rmd_layout_unit_contents(const RmdLayoutUnit *unit, RmdLayoutUnitConte
  *
  * # Safety
  *
- * `first` and `second` are null or units from `rmd_reply_layout_unit` that have not been freed.
- * `out_is_equal` is null or points to storage for a `bool`, which may be uninitialized.
+ * `first` and `second` are null or units from `rmd_document_content_element` that have not been
+ * freed. `out_is_equal` is null or points to storage for a `bool`, which may be uninitialized.
  */
 RmdStatus rmd_layout_unit_is_equal(const RmdLayoutUnit *first,
                                    const RmdLayoutUnit *second,
@@ -5076,8 +5079,8 @@ RmdStatus rmd_layout_unit_is_equal(const RmdLayoutUnit *first,
  *
  * # Safety
  *
- * `unit` is null or points to a null pointer or to a unit from `rmd_reply_layout_unit` that the
- * caller owns and that nothing still reads.
+ * `unit` is null or points to a null pointer or to a unit from `rmd_document_content_element` that
+ * the caller owns and that nothing still reads.
  */
 RmdStatus rmd_layout_unit_free(RmdLayoutUnit **unit);
 
@@ -5108,12 +5111,12 @@ RmdStatus rmd_layout_unit_free(RmdLayoutUnit **unit);
  * # Safety
  *
  * `rows` points to `row_count` pointers unless `row_count` is 0. Each of them is null or a unit
- * from `rmd_reply_layout_unit` that is not being freed. `options` is null or points to readable
- * options whose `shown_rows` is null or points to `shown_row_count` readable values and whose
- * `earlier` is null or came from this function and is not being freed. Its callbacks keep the
- * promises of their types with its `context`. All of them stay unchanged until the call returns.
- * `out_measures` is null or points to aligned storage for a pointer, which may be uninitialized
- * and which nothing else reads or writes until the call returns.
+ * from `rmd_document_content_element` that is not being freed. `options` is null or points to
+ * readable options whose `shown_rows` is null or points to `shown_row_count` readable values and
+ * whose `earlier` is null or came from this function and is not being freed. Its callbacks keep
+ * the promises of their types with its `context`. All of them stay unchanged until the call
+ * returns. `out_measures` is null or points to aligned storage for a pointer, which may be
+ * uninitialized and which nothing else reads or writes until the call returns.
  */
 RmdStatus rmd_table_measures_create(const RmdLayoutUnit *const *rows,
                                     size_t row_count,

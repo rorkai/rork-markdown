@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use rork_markdown_core::{Record, RecordKind};
 
-use crate::reply::{LayoutUnit, is_line_break};
+use crate::content::{LayoutUnit, is_line_break};
 use crate::shape::narrow;
 use crate::style::{FontTraits, TextStyle};
 use crate::unit::TextRun;

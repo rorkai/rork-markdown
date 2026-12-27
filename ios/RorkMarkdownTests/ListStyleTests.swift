@@ -17,12 +17,12 @@ extension Bullet {
 
 /// Lays out a document in the style of an environment.
 @MainActor
-private func laidOutReply(
+private func makeLayout(
     of text: String,
     in environment: EnvironmentValues,
     width: CGFloat = LayoutSample.width
-) async -> ReplyLayout {
-    let document = ReplyDocument(
+) async -> DocumentLayout {
+    let document = DocumentStorage(
         width: width,
         style: MarkdownTheme(environment: environment).layoutStyle()
     )
@@ -38,8 +38,8 @@ private func units(
     in environment: EnvironmentValues,
     width: CGFloat = LayoutSample.width
 ) async -> [PlacedUnit] {
-    let reply = await laidOutReply(of: text, in: environment, width: width)
-    let units = reply.allUnits()
+    let layout = await makeLayout(of: text, in: environment, width: width)
+    let units = layout.allUnits()
     #expect(units.allSatisfy { $0.layout is CoreBlockLayout })
     return units
 }
@@ -304,13 +304,13 @@ func blockQuoteStylePlacesTheLine(
 func quoteInAListKeepsItsLineClear(text: String) async throws {
     var environment = EnvironmentValues()
     environment.dynamicTypeSize = .accessibility5
-    let reply = await laidOutReply(of: text, in: environment)
-    let unit = try #require(reply.allUnits().first { $0.layout.text.contains("word") }).layout
+    let layout = await makeLayout(of: text, in: environment)
+    let unit = try #require(layout.allUnits().first { $0.layout.text.contains("word") }).layout
     let line = try #require(unit.shapes.first { $0.kind == .rule }).frame
     let start = try unit.start(of: "word")
     #expect(line.maxX < start)
     if text.contains("10.") {
-        let layouts = reply.allUnits().map(\.layout)
+        let layouts = layout.allUnits().map(\.layout)
         let number = try #require(layouts.first { $0.text.contains("10.") }).start(of: "10.")
         let first = try #require(layouts.first { $0.text.contains("first") }).start(of: "first")
         #expect(line.maxX <= number)
@@ -319,8 +319,8 @@ func quoteInAListKeepsItsLineClear(text: String) async throws {
     let markers = unit.shapes.filter { $0.kind != .rule && $0.frame.minY >= line.minY }
     #expect(markers.count == (text.contains("[ ]") ? 1 : 0))
     #expect(markers.allSatisfy { line.maxX <= $0.frame.minX })
-    let area = CGRect(x: 0, y: 0, width: reply.width, height: reply.height)
-    for card in reply.cards(in: area) {
+    let area = CGRect(x: 0, y: 0, width: layout.width, height: layout.height)
+    for card in layout.cards(in: area) {
         #expect(abs(card.frame.minX - start) < 0.01)
     }
 }
@@ -358,13 +358,13 @@ func cardFollowsTheStylesAroundIt(text: String) async throws {
     environment.markdownBlockQuoteStyle = MarkdownBlockQuoteStyleBox(
         ChatQuoteStyle(width: 21, borderWidth: 5)
     )
-    let reply = await laidOutReply(of: text, in: environment)
-    let area = CGRect(x: 0, y: 0, width: reply.width, height: reply.height)
-    let card = try #require(reply.cards(in: area).first).frame
-    var rules = reply.backgrounds(in: area).filter { $0.background.cornerRadius == 0 }
+    let layout = await makeLayout(of: text, in: environment)
+    let area = CGRect(x: 0, y: 0, width: layout.width, height: layout.height)
+    let card = try #require(layout.cards(in: area).first).frame
+    var rules = layout.backgrounds(in: area).filter { $0.background.cornerRadius == 0 }
         .map { TextRectangle(kind: .rule, frame: $0.frame, color: $0.background.color) }
     #expect(rules.count == (text.contains(">") ? 1 : 0))
-    for unit in reply.allUnits() where unit.card == nil {
+    for unit in layout.allUnits() where unit.card == nil {
         if unit.layout.text.contains("Text") {
             let start = try unit.layout.start(of: "Text")
             #expect(abs(start - card.minX) < 0.01, "\(start) above or below \(card)")

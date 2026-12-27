@@ -6,18 +6,18 @@ private let momentum = #"\frac{m_1 v_1 + m_2 v_2 + m_3 v_3}{m_1 + m_2 + m_3}"#
 
 /// Lays out a document with every math delimiter on.
 @MainActor
-private func mathReply(
+private func makeMathLayout(
     _ text: String,
     width: CGFloat = LayoutSample.width,
     size: TextSize = .standard,
     font: UIFont? = nil,
     isComplete: Bool = true
-) async -> ReplyLayout {
+) async -> DocumentLayout {
     var style = size.style
     if let font {
         style.table.headerFont = font
     }
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: width,
         style: style,
         mathDelimiters: .all
@@ -28,8 +28,8 @@ private func mathReply(
 }
 
 @MainActor
-private func rows(of reply: ReplyLayout) -> [TableRowLayout] {
-    reply.allUnits().compactMap { $0.layout as? TableRowLayout }
+private func rows(of layout: DocumentLayout) -> [TableRowLayout] {
+    layout.allUnits().compactMap { $0.layout as? TableRowLayout }
 }
 
 /// Returns how many glyphs a row draws.
@@ -59,9 +59,9 @@ func columnsHoldTheirFormulas(size: TextSize) async throws {
         | $\(momentum)$ | The speed of all of them, because they stick to each other |
         | The bodies share one speed $v$ from then on, so $v = \(momentum)$ holds | $1$ |
         """
-    let whole = rows(of: await mathReply(text, width: 10_000, size: size))
+    let whole = rows(of: await makeMathLayout(text, width: 10_000, size: size))
     for width in [LayoutSample.width, 160] {
-        let table = rows(of: await mathReply(text, width: width, size: size))
+        let table = rows(of: await makeMathLayout(text, width: width, size: size))
         try #require(table.count == 3)
         let column = table[0].columns.widths[0]
         let formula = try #require(table[1].formulas.first)
@@ -83,9 +83,9 @@ func columnsHoldTheirFormulas(size: TextSize) async throws {
 )
 func headerFormulaWraps(separator: String) async throws {
     let sum = (1...12).map { "x_{\($0)}" }.joined(separator: separator)
-    let whole = rows(of: await mathReply("| $\(sum)$ |\n| --- |", width: 2_000))
+    let whole = rows(of: await makeMathLayout("| $\(sum)$ |\n| --- |", width: 2_000))
     let text = "| $\(sum)$ | What to know about this long sum of its twelve terms |\n| --- | --- |"
-    let wrapped = try #require(rows(of: await mathReply(text)).first)
+    let wrapped = try #require(rows(of: await makeMathLayout(text)).first)
     let wholeWidth = try #require(whole.first).columns.widths[0]
     #expect(!wrapped.columns.scrolls)
     #expect(wrapped.columns.widths[0] < wholeWidth)
@@ -102,8 +102,8 @@ func cellTypesetsAFormulaBesideASplitLigature() async throws {
     let font = try #require(UIFont(name: "HelveticaNeue", size: 17))
     var counts: [Int] = []
     for width: CGFloat in [176, 2_000] {
-        let reply = await mathReply("| \(text) |\n| --- |", width: width, font: font)
-        let row = try #require(rows(of: reply).first)
+        let layout = await makeMathLayout("| \(text) |\n| --- |", width: width, font: font)
+        let row = try #require(rows(of: layout).first)
         #expect(row.formulas.map(\.showsSource) == [false])
         counts.append(glyphCount(of: row))
     }
@@ -113,16 +113,16 @@ func cellTypesetsAFormulaBesideASplitLigature() async throws {
 @MainActor
 @Test("A cell typesets a formula beside an HTML tag")
 func cellTypesetsAFormulaBesideATag() async throws {
-    let reply = await mathReply("| <u>Area</u> $x^2$ |\n| --- |")
-    let row = try #require(rows(of: reply).first)
+    let layout = await makeMathLayout("| <u>Area</u> $x^2$ |\n| --- |")
+    let row = try #require(rows(of: layout).first)
     #expect(row.formulas.map(\.showsSource) == [false])
 }
 
 @MainActor
 @Test("An open formula in a cell keeps the line separator at its end")
 func openFormulaKeepsItsLineSeparator() async throws {
-    let reply = await mathReply("| a |\n| --- |\n| b<br>\\(x\u{2028}", isComplete: false)
-    let row = try #require(rows(of: reply).last)
+    let layout = await makeMathLayout("| a |\n| --- |\n| b<br>\\(x\u{2028}", isComplete: false)
+    let row = try #require(rows(of: layout).last)
     let formula = try #require(row.formulas.first)
     #expect(formula.range.upperBound == row.textLength)
 }
@@ -137,29 +137,29 @@ func rowWaitsForRoomForItsFormula() async throws {
     }
     let table = (["| Quantity | Notes |", "| --- | --- |"] + lines).joined(separator: "\n")
     let jobs = HeldJobs()
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         mathDelimiters: .all,
         schedule: jobs.schedule,
         largeTextLength: .max
     )
-    let reply = document.layout
-    reply.synchronousBudget = .zero
+    let layout = document.layout
+    layout.synchronousBudget = .zero
     document.update(text: table, isComplete: true)
-    reply.ensureLayout(in: 0..<300)
-    reply.ensureLayout(in: 0..<3_000)
-    #expect(reply.allUnits().last?.id.index == 11)
-    let estimated = try #require(rows(of: reply).last).columns.widths[0]
+    layout.ensureLayout(in: 0..<300)
+    layout.ensureLayout(in: 0..<3_000)
+    #expect(layout.allUnits().last?.id.index == 11)
+    let estimated = try #require(rows(of: layout).last).columns.widths[0]
     jobs.isHolding = false
     while jobs.isHoldingAJob {
         jobs.startNext()
     }
-    await reply.laidOut()
-    let shown = rows(of: reply)
+    await layout.laidOut()
+    let shown = rows(of: layout)
     try #require(shown.count == 301)
     #expect(shown[12].columns.widths[0] > estimated)
-    let whole = rows(of: await mathReply(table, width: 10_000))
+    let whole = rows(of: await makeMathLayout(table, width: 10_000))
     #expect(shown.map(glyphCount(of:)) == whole.map(glyphCount(of:)))
 }
 
@@ -171,8 +171,8 @@ func tableSelectionTakesInWholeFormulas() async throws {
         | --- | --- |
         | Mean $\\bar{x}$ | $a + b$ and $\\frac{1}{2}$ |
         """
-    let reply = await mathReply(text)
-    let unit = try #require(reply.allUnits().last)
+    let layout = await makeMathLayout(text)
+    let unit = try #require(layout.allUnits().last)
     let formulas = unit.layout.formulas
     let characters = unit.layout.text as NSString
     #expect(
@@ -181,23 +181,23 @@ func tableSelectionTakesInWholeFormulas() async throws {
     for formula in formulas {
         let middle = (formula.range.lowerBound + formula.range.upperBound) / 2
         let selected = try #require(
-            reply.characterAlignedRange(
-                from: ReplyTextPosition(unit: unit.id, offset: middle),
-                to: ReplyTextPosition(unit: unit.id, offset: middle + 1)
+            layout.characterAlignedRange(
+                from: DocumentTextPosition(unit: unit.id, offset: middle),
+                to: DocumentTextPosition(unit: unit.id, offset: middle + 1)
             )
         )
         #expect(selected.start.offset == formula.range.lowerBound)
         #expect(selected.end.offset == formula.range.upperBound)
         #expect(
-            reply.copiedText(from: selected.start, to: selected.end)
+            layout.copiedText(from: selected.start, to: selected.end)
                 == formula.source(in: characters)
         )
-        #expect(reply.position(selected.start, movedByCharacters: 1) == selected.end)
+        #expect(layout.position(selected.start, movedByCharacters: 1) == selected.end)
     }
-    let start = try #require(reply.textStart)
-    let end = try #require(reply.textEnd)
+    let start = try #require(layout.textStart)
+    let end = try #require(layout.textEnd)
     #expect(
-        reply.copiedText(from: start, to: end)
+        layout.copiedText(from: start, to: end)
             == "Name\tLaw\nMean $\\bar{x}$\t$a + b$ and $\\frac{1}{2}$"
     )
 }
@@ -207,8 +207,8 @@ func tableSelectionTakesInWholeFormulas() async throws {
 func deepFormulaInACellShowsItsSource() async throws {
     let start = "| 🧭 | B |\n| --- | --- |\n| $x$ | "
     let deep = "\\(" + String(repeating: "{", count: 200) + "x"
-    let reply = await mathReply(start + deep, isComplete: false)
-    let row = try #require(rows(of: reply).last)
+    let layout = await makeMathLayout(start + deep, isComplete: false)
+    let row = try #require(rows(of: layout).last)
     #expect(row.formulas.map(\.showsSource) == [false, true])
     #expect(row.openFormulasShownAsSource == [UInt32(start.utf16.count)])
 }

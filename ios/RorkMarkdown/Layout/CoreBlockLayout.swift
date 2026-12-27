@@ -1326,13 +1326,14 @@ package final class CoreBlockLayout: UnitLayout {
         }
     }
 
-    /// Returns the heights that a context draws, and ``ReplyLayout/lineReach`` more on either side.
+    /// Returns the heights that a context draws, and ``DocumentLayout/lineReach`` more on either
+    /// side.
     private static func heightsDrawn(in context: CGContext) -> Range<CGFloat> {
         let area = context.boundingBoxOfClipPath
         guard !area.isNull else {
             return 0..<0
         }
-        return area.minY - ReplyLayout.lineReach..<area.maxY + ReplyLayout.lineReach
+        return area.minY - DocumentLayout.lineReach..<area.maxY + DocumentLayout.lineReach
     }
 
     /// Returns the x coordinates that hold the origins of the glyphs that a context draws some of.

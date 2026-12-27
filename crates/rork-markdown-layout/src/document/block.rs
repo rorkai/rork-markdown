@@ -9,7 +9,7 @@ use super::elements::Elements;
 use super::estimate::EstimatedHeights;
 use super::view::CodeView;
 use super::{DocumentStyle, INK_TOLERANCE, TextElement};
-use crate::reply::PLAIN_TEXT_PART;
+use crate::content::PLAIN_TEXT_PART;
 use crate::table::{TableColumns, TableMeasures};
 
 /// The sizes of a laid-out element that decide where it and its neighbors go, in points.

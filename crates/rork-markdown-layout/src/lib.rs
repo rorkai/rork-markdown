@@ -39,6 +39,7 @@
 
 pub mod analysis;
 pub mod block_text;
+pub mod content;
 pub mod display_list;
 pub mod document;
 pub mod excerpt;
@@ -46,7 +47,6 @@ pub mod fallback;
 pub mod font;
 pub mod geometry;
 pub mod math;
-pub mod reply;
 pub mod shape;
 pub mod style;
 pub mod table;

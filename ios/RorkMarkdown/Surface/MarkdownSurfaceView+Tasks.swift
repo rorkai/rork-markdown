@@ -5,7 +5,7 @@ extension MarkdownSurfaceView: UIGestureRecognizerDelegate {
     /// Returns the box of a task that reacts to a touch at a point of the view, or `nil` if there is
     /// none.
     func reactingTaskBox(at point: CGPoint) -> PlacedTaskBox? {
-        taskResponder == nil ? nil : reply?.taskBox(at: point)
+        taskResponder == nil ? nil : layout?.taskBox(at: point)
     }
 
     /// Remembers the task that a finger lands on, for the tap that can follow.

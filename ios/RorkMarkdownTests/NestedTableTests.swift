@@ -3,12 +3,12 @@ import Testing
 import UIKit
 
 @MainActor
-private func laidOutReply(
+private func makeStorage(
     _ text: String,
     style: LayoutStyle = TextSize.standard.style,
     isComplete: Bool = true
-) async -> ReplyDocument {
-    let document = ReplyDocument(
+) async -> DocumentStorage {
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: style
     )
@@ -18,8 +18,8 @@ private func laidOutReply(
 }
 
 @MainActor
-private func cards(of reply: ReplyLayout) -> [PlacedCard] {
-    reply.cards(in: CGRect(x: 0, y: -1, width: reply.width, height: reply.height + 2))
+private func cards(of layout: DocumentLayout) -> [PlacedCard] {
+    layout.cards(in: CGRect(x: 0, y: -1, width: layout.width, height: layout.height + 2))
 }
 
 /// One part of a document as the reader sees it.
@@ -33,9 +33,9 @@ private struct Part: Equatable {
 }
 
 @MainActor
-private func parts(of reply: ReplyLayout) -> [Part] {
-    let cards = cards(of: reply)
-    return reply.allUnits().map { unit in
+private func parts(of layout: DocumentLayout) -> [Part] {
+    let cards = cards(of: layout)
+    return layout.allUnits().map { unit in
         Part(
             text: unit.layout.copiedText(in: 0..<unit.layout.textLength) ?? "",
             isMarker: unit.isMarker,
@@ -47,7 +47,7 @@ private func parts(of reply: ReplyLayout) -> [Part] {
     }
 }
 
-private let nestedReplies = [
+private let nestedTexts = [
     """
     Steps
 
@@ -95,10 +95,10 @@ private let nestedReplies = [
 @MainActor
 @Test(
     "A streamed list or quote shows its tables as the whole one does",
-    arguments: nestedReplies
+    arguments: nestedTexts
 )
 func streamedNestedTablesMatchWholeOnes(text: String) async {
-    let streamed = await laidOutReply("", isComplete: false)
+    let streamed = await makeStorage("", isComplete: false)
     var end = text.startIndex
     var step = 0
     while end < text.endIndex {
@@ -107,7 +107,7 @@ func streamedNestedTablesMatchWholeOnes(text: String) async {
         let shown = String(text[..<end])
         streamed.update(text: shown, isComplete: end == text.endIndex)
         await streamed.layout.laidOut()
-        let whole = await laidOutReply(shown, isComplete: end == text.endIndex)
+        let whole = await makeStorage(shown, isComplete: end == text.endIndex)
         #expect(parts(of: streamed.layout) == parts(of: whole.layout), "\(shown)")
     }
 }
@@ -122,13 +122,13 @@ func nestedTableStartsAtTheText(size: TextSize) async throws {
     let table = ["| A | B |", "| --- | --- |", "| a | \(notes) |"]
     for (first, indent) in [("1. Text", "   "), ("> Text", "> "), ("- One\n  - Text", "    ")] {
         let text = ([first, indent] + table.map { indent + $0 }).joined(separator: "\n")
-        let reply = await laidOutReply(text, style: size.style).layout
-        let card = try #require(cards(of: reply).first)
-        let above = try #require(reply.allUnits().first)
+        let layout = await makeStorage(text, style: size.style).layout
+        let card = try #require(cards(of: layout).first)
+        let above = try #require(layout.allUnits().first)
         let offset = (above.layout.text as NSString).range(of: "Text").location
         let start = above.layout.caretRect(at: offset).minX
         #expect(abs(card.frame.minX - start) <= 1, "\(text)")
-        #expect(card.frame.maxX > reply.width - 2 && card.frame.maxX <= reply.width)
+        #expect(card.frame.maxX > layout.width - 2 && card.frame.maxX <= layout.width)
         #expect(card.content.lowerBound == card.frame.minX)
         #expect(size == .largest || card.content.upperBound == card.frame.maxX)
     }
@@ -139,13 +139,13 @@ func nestedTableStartsAtTheText(size: TextSize) async throws {
 func narrowNestedTableLiesBesideItsText() async throws {
     let hebrew = "\u{5D0}\u{5D1}"
     for (text, header) in [("Text", hebrew), (hebrew, "Day")] {
-        let reply = await laidOutReply("- \(text)\n\n  | \(header) |\n  | --- |\n  | 1 |").layout
-        let card = try #require(cards(of: reply).first)
-        let above = try #require(reply.allUnits().first)
+        let layout = await makeStorage("- \(text)\n\n  | \(header) |\n  | --- |\n  | 1 |").layout
+        let card = try #require(cards(of: layout).first)
+        let above = try #require(layout.allUnits().first)
         let start = above.layout.caretRect(at: "•\t".utf16.count).minX
         let edge = text == "Text" ? card.frame.minX : card.frame.maxX
         #expect(abs(edge - start) <= 1)
-        #expect(card.frame.width < reply.width / 2)
+        #expect(card.frame.width < layout.width / 2)
     }
 }
 
@@ -155,14 +155,14 @@ func wideNestedTableScrollsWithinItsCard() async throws {
     let separator = "|" + String(repeating: " --- |", count: 8)
     let leftToRight = "|" + String(repeating: " Column |", count: 8)
     let rightToLeft = "|" + String(repeating: " \u{5D0}\u{5D1}\u{5D2}\u{5D3}\u{5D4} |", count: 8)
-    let reply = await laidOutReply("- Text\n\n  \(leftToRight)\n  \(separator)").layout
-    let card = try #require(cards(of: reply).first)
-    #expect(card.frame.minX > 0 && card.frame.maxX == reply.width)
+    let layout = await makeStorage("- Text\n\n  \(leftToRight)\n  \(separator)").layout
+    let card = try #require(cards(of: layout).first)
+    #expect(card.frame.minX > 0 && card.frame.maxX == layout.width)
     #expect(card.content.lowerBound == card.frame.minX)
-    #expect(card.content.upperBound > reply.width)
+    #expect(card.content.upperBound > layout.width)
 
     let mirroredText = "- \u{5D0}\u{5D1}\u{5D2}\n\n  \(rightToLeft)\n  \(separator)"
-    let mirrored = await laidOutReply(mirroredText).layout
+    let mirrored = await makeStorage(mirroredText).layout
     let mirroredCard = try #require(cards(of: mirrored).first)
     #expect(mirroredCard.frame.minX == 0)
     #expect(mirroredCard.frame.maxX == mirrored.width - card.frame.minX)
@@ -181,23 +181,23 @@ func wideNestedTableScrollsWithinItsCard() async throws {
     ]
 )
 func longPressBesideAScrolledCardFindsShownWord(text: String) async throws {
-    let reply = await laidOutReply(text).layout
-    let card = try #require(cards(of: reply).first)
+    let layout = await makeStorage(text).layout
+    let card = try #require(cards(of: layout).first)
     let isRightToLeft = card.content.lowerBound < card.frame.minX
     let hidden = card.content.upperBound - card.content.lowerBound - card.frame.width
     try #require(hidden > 200)
-    let line = try #require(reply.allUnits().first { $0.card == card.id })
+    let line = try #require(layout.allUnits().first { $0.card == card.id })
     let y = line.top + line.layout.height * 0.6
-    let beside = CGPoint(x: isRightToLeft ? reply.width : 0, y: y)
+    let beside = CGPoint(x: isRightToLeft ? layout.width : 0, y: y)
     let edge = CGPoint(x: isRightToLeft ? card.frame.maxX - 2 : card.frame.minX + 2, y: y)
     #expect(abs(beside.x - edge.x) > 10)
-    #expect(reply.closestPosition(to: beside) == reply.closestPosition(to: edge))
+    #expect(layout.closestPosition(to: beside) == layout.closestPosition(to: edge))
     let letters = line.layout.text.utf16.enumerated()
         .filter { Unicode.Scalar($1).map(CharacterSet.alphanumerics.contains) ?? false }
         .map(\.offset)
     for distance in stride(from: 0, through: hidden, by: 4) {
         let offsets = [card.id: isRightToLeft ? -distance : distance]
-        let caret = try #require(reply.closestPosition(to: beside, scrolledBy: offsets)).offset
+        let caret = try #require(layout.closestPosition(to: beside, scrolledBy: offsets)).offset
         let sides = [caret - 1, caret].filter { $0 >= 0 }
         var word = sides.filter(letters.contains)
         if word.isEmpty {
@@ -205,9 +205,9 @@ func longPressBesideAScrolledCardFindsShownWord(text: String) async throws {
         }
         let shows = word.contains { character in
             let ends = [character, character + 1].map {
-                ReplyTextPosition(unit: line.id, offset: $0)
+                DocumentTextPosition(unit: line.id, offset: $0)
             }
-            return reply.selectionRects(from: ends[0], to: ends[1], scrolledBy: offsets)
+            return layout.selectionRects(from: ends[0], to: ends[1], scrolledBy: offsets)
                 .contains { $0.rect.width > 0 }
         }
         #expect(shows)
@@ -220,12 +220,12 @@ func longPressBesideAScrolledCardFindsShownWord(text: String) async throws {
 )
 func touchBesideACardReachesTheLastBracket() async throws {
     let text = "> | Price (USD)\u{200B} |\n> | --- |\n> | 20 |"
-    let reply = await laidOutReply(text).layout
-    let card = try #require(cards(of: reply).first)
-    let header = try #require(reply.allUnits().first { $0.card == card.id })
+    let layout = await makeStorage(text).layout
+    let card = try #require(cards(of: layout).first)
+    let header = try #require(layout.allUnits().first { $0.card == card.id })
     let y = header.top + header.layout.height / 2
-    let caret = try #require(reply.closestPosition(to: CGPoint(x: reply.width, y: y))).offset
-    #expect(card.frame.maxX < reply.width)
+    let caret = try #require(layout.closestPosition(to: CGPoint(x: layout.width, y: y))).offset
+    #expect(card.frame.maxX < layout.width)
     #expect(caret >= "Price (USD)".utf16.count)
 }
 
@@ -235,7 +235,7 @@ func touchBesideACardReachesTheLastBracket() async throws {
 )
 func markerSitsBesideTheHeaderRow() async throws {
     let text = "1. | Day |\n   | --- |\n   | One |\n2. Text"
-    let units = await laidOutReply(text).layout.allUnits()
+    let units = await makeStorage(text).layout.allUnits()
     try #require(units.map(\.isMarker) == [true, false, false, false])
     let baselines = try units.prefix(2).map {
         try $0.top + #require($0.layout.lines.first).baseline
@@ -249,26 +249,26 @@ func highMarkerStaysBelowTheTextAbove() async throws {
     var style = TextSize.largest.style
     style.table.font = .systemFont(ofSize: 8)
     let text = "1. Text\n2. | Day |\n   | --- |\n   | One |"
-    let reply = await laidOutReply(text, style: style).layout
-    let units = reply.allUnits()
+    let layout = await makeStorage(text, style: style).layout
+    let units = layout.allUnits()
     let marker = try #require(units.first { $0.isMarker })
     let above = try #require(units.first)
-    let card = try #require(cards(of: reply).first)
+    let card = try #require(cards(of: layout).first)
     #expect(marker.top < card.frame.minY)
     #expect(marker.top >= above.top + above.layout.height)
     let edge = CGRect(x: 0, y: marker.top, width: 1, height: 1)
-    #expect(reply.units(in: edge).contains { $0.isMarker })
+    #expect(layout.units(in: edge).contains { $0.isMarker })
 
     style.table.cellPadding = .zero
     style.table.spacingBelow = 0
-    let short = await laidOutReply("1. | Day |\n   | --- |\n2. Text", style: style).layout
+    let short = await makeStorage("1. | Day |\n   | --- |\n2. Text", style: style).layout
     let shortUnits = short.allUnits()
     let shortMarker = try #require(shortUnits.first)
     let below = try #require(shortUnits.last)
     #expect(shortMarker.isMarker && below.layout.text.contains("Text"))
     #expect(below.top >= shortMarker.top + shortMarker.layout.height)
 
-    let quoted = await laidOutReply("> 1. | Day |\n>    | --- |", style: style).layout
+    let quoted = await makeStorage("> 1. | Day |\n>    | --- |", style: style).layout
     let quotedMarker = try #require(quoted.allUnits().first)
     let rule = try #require(quoted.backgrounds(in: CGRect(x: 0, y: 0, width: 9, height: 9)).first)
     #expect(quotedMarker.isMarker && rule.frame.minY == quotedMarker.top)
@@ -286,7 +286,7 @@ func estimateOfQuotedTableFollowsTheQuote() {
     tableStyle.table.font = style.quoteFont
     let quoted = "> " + table.replacing("\n", with: "\n> ")
     let heights = [(quoted, style), (table, tableStyle)].map { text, style in
-        let document = ReplyDocument(
+        let document = DocumentStorage(
             width: LayoutSample.width,
             style: style
         )
@@ -307,7 +307,7 @@ func estimateOfQuotedTableFollowsTheQuote() {
 func textDoesNotShowBesideItsTable(text: String, shown: [String]) async {
     let jobs = HeldJobs()
     jobs.isHolding = false
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         schedule: jobs.schedule
@@ -326,32 +326,32 @@ func textDoesNotShowBesideItsTable(text: String, shown: [String]) async {
 }
 
 @MainActor
-@Test("A reply takes a new width while the item that the reader sees turns into a table")
+@Test("A document takes a new width while the item that the reader sees turns into a table")
 func newWidthArrivesWhileAnItemTurnsIntoATable() async throws {
     let jobs = HeldJobs()
     jobs.isHolding = false
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         schedule: jobs.schedule
     )
-    let reply = document.layout
+    let layout = document.layout
     let text = "- First\n- Day | Rain\n"
     document.update(text: text, isComplete: false)
-    await reply.laidOut()
-    reply.didDraw()
-    reply.estimatesNewWidths = true
+    await layout.laidOut()
+    layout.didDraw()
+    layout.estimatesNewWidths = true
     jobs.isHolding = true
     document.update(text: text + "  --- | ---\n", isComplete: false)
-    let item = try #require(reply.allUnits().last)
-    reply.anchor = item.top + 1
+    let item = try #require(layout.allUnits().last)
+    layout.anchor = item.top + 1
 
-    reply.setWidth(LayoutSample.width / 2)
+    layout.setWidth(LayoutSample.width / 2)
     jobs.isHolding = false
     jobs.startNext()
-    await reply.laidOut()
-    #expect(parts(of: reply).map(\.text).last?.hasSuffix("Rain") == true)
-    #expect(reply.anchor > 0 && reply.anchor < reply.height)
+    await layout.laidOut()
+    #expect(parts(of: layout).map(\.text).last?.hasSuffix("Rain") == true)
+    #expect(layout.anchor > 0 && layout.anchor < layout.height)
 }
 
 @MainActor
@@ -359,7 +359,7 @@ func newWidthArrivesWhileAnItemTurnsIntoATable() async throws {
 func lateLayoutDoesNotShowBesideItsTable() async {
     let jobs = HeldJobs()
     jobs.isHolding = false
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         schedule: jobs.schedule
@@ -380,12 +380,12 @@ func lateLayoutDoesNotShowBesideItsTable() async {
 @Test("The first layout of a list does not show text that has turned into a table since")
 func lateFirstLayoutDoesNotShowBesideItsTable() async {
     let jobs = HeldJobs()
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         schedule: jobs.schedule
     )
-    let path = String(repeating: "a", count: ReplyLayout.largestSynchronousUnit)
+    let path = String(repeating: "a", count: DocumentLayout.largestSynchronousUnit)
     let text = "1. [First](https://example.com/\(path))\n2. Day | Rain\n"
     document.update(text: text, isComplete: false)
     jobs.startNext()
@@ -404,7 +404,7 @@ func lateFirstLayoutDoesNotShowBesideItsTable() async {
 @Test("A table whose first layout runs while text arrives below it shows after that layout")
 func tableShowsWhenTextArrivesDuringItsFirstLayout() async {
     let jobs = HeldJobs()
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         schedule: jobs.schedule
@@ -426,11 +426,11 @@ func tableShowsWhenTextArrivesDuringItsFirstLayout() async {
 )
 func headerRowDecidesTheSideOfItsMarker(first: String) async throws {
     let table = "| \(first) | \u{5D0}\u{5D1} |\n  | --- | --- |\n  | 2 | 3 |"
-    let reply = await laidOutReply("- \(table)").layout
-    let card = try #require(cards(of: reply).first)
-    let marker = try #require(reply.allUnits().first { $0.isMarker })
+    let layout = await makeStorage("- \(table)").layout
+    let card = try #require(cards(of: layout).first)
+    let marker = try #require(layout.allUnits().first { $0.isMarker })
     let bullet = try #require(marker.layout.frames(of: [0..<1]).joined().first)
-    #expect(card.frame.maxX < reply.width)
+    #expect(card.frame.maxX < layout.width)
     #expect(bullet.minX >= card.frame.maxX)
 }
 
@@ -450,7 +450,7 @@ func quotedTableLooksLikeTheQuote() async throws {
     var looks: [[CGFloat]] = []
     var colors: [Set<UIColor>] = []
     for (text, style) in [(table, large), (quoted, style), (quoted, large), (quoted, own)] {
-        let rows = await laidOutReply(text, style: style).layout.allUnits().compactMap {
+        let rows = await makeStorage(text, style: style).layout.allUnits().compactMap {
             $0.layout as? TableRowLayout
         }
         try #require(rows.count == 2)

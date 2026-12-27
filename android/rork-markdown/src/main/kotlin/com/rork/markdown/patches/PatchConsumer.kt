@@ -62,7 +62,7 @@ internal data class PatchDelivery(
 internal class PatchConsumer {
     private val units = StringBuilder()
 
-    private var model = ReplyModel()
+    private var model = DocumentModel()
 
     /** The source text of the document, which the next [append] or [reset] changes. */
     val source: CharSequence
@@ -113,7 +113,7 @@ internal class PatchConsumer {
         revision = 0u
         isAwaitingSnapshot = false
         showsPlainText = false
-        model = ReplyModel()
+        model = DocumentModel()
     }
 
     /**
@@ -185,7 +185,7 @@ internal class PatchConsumer {
             val body = PatchDecoder.body(patch, header)
             val text = SourceText(units)
             if (isFullReplacement) {
-                val replacement = ReplyModel()
+                val replacement = DocumentModel()
                 replacement.apply(body.operations, text)
                 model = replacement
             } else {
@@ -246,7 +246,7 @@ private class ModelBlock(
         get() = records.firstOrNull()?.end ?: 0L
 }
 
-/** A change that one operation made to a [ReplyModel], with what it takes to undo it. */
+/** A change that one operation made to a [DocumentModel], with what it takes to undo it. */
 private sealed interface Change {
     class InsertedBlock(val at: Int) : Change
 
@@ -268,7 +268,7 @@ private sealed interface Change {
 /**
  * The blocks of a document and its Plain text from here, with an index from each id to a position.
  */
-private class ReplyModel {
+private class DocumentModel {
     val blocks = ArrayList<ModelBlock>()
 
     var plainTextFrom: Long? = null

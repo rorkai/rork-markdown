@@ -24,14 +24,14 @@ func unitScrolledPastItsEndDrawsNoColumns() {
 @Test("A view adds the interaction that selects text at the frame after it joins a window")
 func textInteractionFollowsAtNextFrame() throws {
     let frames = Frames()
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         nextFrame: { frames.schedule($0) }
     )
     let window = try makeWindow()
     let surface = MarkdownSurfaceView(frame: window.bounds)
-    surface.reply = document.layout
+    surface.layout = document.layout
     surface.allowsTextSelection = true
     #expect(frames.scheduled == 0)
     window.addSubview(surface)
@@ -44,14 +44,14 @@ func textInteractionFollowsAtNextFrame() throws {
 @Test("A view on screen adds the interaction that selects text as soon as selection turns on")
 func textInteractionReturnsAtOnce() throws {
     let frames = Frames()
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         nextFrame: { frames.schedule($0) }
     )
     let window = try makeWindow()
     let surface = MarkdownSurfaceView(frame: window.bounds)
-    surface.reply = document.layout
+    surface.layout = document.layout
     surface.allowsTextSelection = true
     window.addSubview(surface)
     frames.run()
@@ -62,11 +62,11 @@ func textInteractionReturnsAtOnce() throws {
 }
 
 @MainActor
-@Test("A long reply builds a card for a code block at each frame while its first screen waits")
-func longReplyBuildsCodeCardsBeforeFirstScreen() async throws {
+@Test("A long document builds a card for a code block at each frame while its first screen waits")
+func longDocumentBuildsCodeCardsBeforeFirstScreen() async throws {
     let jobs = HeldJobs()
     let frames = Frames()
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         schedule: jobs.schedule,
@@ -77,7 +77,7 @@ func longReplyBuildsCodeCardsBeforeFirstScreen() async throws {
     let surface = MarkdownSurfaceView(frame: window.bounds)
     window.addSubview(surface)
     window.isHidden = false
-    surface.reply = document.layout
+    surface.layout = document.layout
     surface.layoutIfNeeded()
     document.update(
         text: String(repeating: "```swift\nlet a = 1\n```\n\n", count: 40),
@@ -104,7 +104,7 @@ func codeBlockTakesPooledCardOfViewThatLeft() async throws {
         let first = await surfaceShowingCode(in: window)
         let shown = try #require(codeCards(in: first).first)
         card = shown
-        first.reply = nil
+        first.layout = nil
         first.removeFromSuperview()
     }
     #expect(card?.isHidden == true)
@@ -124,14 +124,14 @@ func reloadedViewsKeepTheirCodeCards() async throws {
     for _ in 0..<8 {
         surfaces.append(await surfaceShowingCode(in: window))
     }
-    let replies = surfaces.compactMap(\.reply)
+    let layouts = surfaces.compactMap(\.layout)
     let before = surfaces.flatMap(codeCards(in:))
     #expect(before.count == 8)
     for surface in surfaces {
-        surface.reply = nil
+        surface.layout = nil
     }
-    for (surface, reply) in zip(surfaces, replies) {
-        surface.reply = reply
+    for (surface, layout) in zip(surfaces, layouts) {
+        surface.layout = layout
         surface.layoutIfNeeded()
     }
     let shown = surfaces.flatMap { codeCards(in: $0).filter { !$0.isHidden } }
@@ -162,22 +162,24 @@ func poolOfReleasedWindowBuildsNoSpareCard() throws {
 }
 
 @MainActor
-@Test("A view starts loading the copy symbols of its reply's code blocks when it gets the reply")
-func viewLoadsCopySymbolsWithItsReply() throws {
+@Test(
+    "A view starts loading the copy symbols of its document's code blocks when it gets the document"
+)
+func viewLoadsCopySymbolsWithItsDocument() throws {
     var style = TextSize.standard.style
     style.codeHeader?.font = .systemFont(ofSize: 91)
     let size = try #require(style.codeHeader?.symbolSize)
-    let document = ReplyDocument(width: LayoutSample.width, style: style)
+    let document = DocumentStorage(width: LayoutSample.width, style: style)
     let surface = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
     #expect(!CardView.hasSymbols(pointSize: size))
-    surface.reply = document.layout
+    surface.layout = document.layout
     #expect(CardView.hasSymbols(pointSize: size))
 }
 
 @MainActor
 @Test("A link whose address still arrives looks like a link but opens nothing and reads as text")
 func linkWithoutAddress() async throws {
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style
     )
@@ -191,7 +193,7 @@ func linkWithoutAddress() async throws {
 
     document.update(text: "[Docs](https://exam", isComplete: false)
     await document.layout.laidOut()
-    surface.reply = document.layout
+    surface.layout = document.layout
     #expect(labels(with: .staticText) == ["Docs"])
     #expect(labels(with: .link).isEmpty)
     #expect(document.layout.link(at: CGPoint(x: 5, y: 10)) == nil)
@@ -259,11 +261,11 @@ func activationPointIsOnTheLink() async throws {
     )
     var linksOnTwoLines = 0
     for count in 1...20 {
-        let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+        let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
         let words = String(repeating: "word ", count: count)
         document.update(text: words + "[one two](https://example.com)", isComplete: true)
         await document.layout.laidOut()
-        surface.reply = document.layout
+        surface.layout = document.layout
         let link = try #require(
             (surface.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }
                 .first { $0.accessibilityTraits.contains(.link) }
@@ -279,13 +281,13 @@ func activationPointIsOnTheLink() async throws {
 
 @MainActor
 private func surfaceShowingCode(in window: UIWindow) async -> MarkdownSurfaceView {
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
     await document.layout.laidOut()
     let surface = MarkdownSurfaceView(frame: window.bounds)
     surface.spareTimeQueue = SpareTimeQueue(now: { 0 })
     window.addSubview(surface)
-    surface.reply = document.layout
+    surface.layout = document.layout
     surface.layoutIfNeeded()
     return surface
 }
@@ -297,11 +299,11 @@ private func codeCards(in surface: MarkdownSurfaceView) -> [CardView] {
 
 @MainActor
 @Test(
-    "Tiles start and end on device pixels when the width of a reply ends between them"
+    "Tiles start and end on device pixels when the width of a document ends between them"
 )
 func tilesEndOnPixels() async throws {
     let width = LayoutSample.width + 0.2
-    let document = ReplyDocument(width: width, style: TextSize.standard.style)
+    let document = DocumentStorage(width: width, style: TextSize.standard.style)
     document.update(
         text: """
             ## Picnic list
@@ -317,12 +319,12 @@ func tilesEndOnPixels() async throws {
     )
     window.addSubview(surface)
     window.isHidden = false
-    surface.reply = document.layout
+    surface.layout = document.layout
     surface.layoutIfNeeded()
     let scale = surface.traitCollection.displayScale
     let isOnPixel = { (value: CGFloat) in abs(value * scale - (value * scale).rounded()) < 0.001 }
-    let reply = CGRect(x: 0, y: 0, width: 1, height: document.layout.height)
-    let units = document.layout.units(in: reply)
+    let documentBounds = CGRect(x: 0, y: 0, width: 1, height: document.layout.height)
+    let units = document.layout.units(in: documentBounds)
     #expect(units.contains { !isOnPixel($0.layout.drawingBounds.maxX) })
     let tiles = (surface.layer.sublayers ?? []).dropFirst().filter { !($0.delegate is UIView) }
     #expect(tiles.count == units.count)
@@ -339,7 +341,7 @@ private func showsWhatNewViewDraws(
     in window: UIWindow
 ) -> Bool {
     let newSurface = MarkdownSurfaceView(frame: window.bounds)
-    newSurface.reply = surface.reply
+    newSurface.layout = surface.layout
     window.addSubview(newSurface)
     newSurface.layoutIfNeeded()
     CATransaction.flush()
@@ -362,9 +364,9 @@ func tilesKeepPicturesOfUnchangedLines(opening: String, sentence: String) async 
     let text = opening + String(repeating: sentence, count: 30)
     let window = try makeWindow()
     window.isHidden = false
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     let surface = MarkdownSurfaceView(frame: window.bounds)
-    surface.reply = document.layout
+    surface.layout = document.layout
     window.addSubview(surface)
     var pictures: [AnyObject] = []
     var keptPictures = 0
@@ -391,9 +393,9 @@ func tilesFollowColorsThatChangeWithoutTraits() async throws {
     style.body.color = UIColor { _ in MainActor.assumeIsolated { theme } }
     let window = try makeWindow()
     window.isHidden = false
-    let document = ReplyDocument(width: LayoutSample.width, style: style)
+    let document = DocumentStorage(width: LayoutSample.width, style: style)
     let surface = MarkdownSurfaceView(frame: window.bounds)
-    surface.reply = document.layout
+    surface.layout = document.layout
     window.addSubview(surface)
     let text = String(repeating: "Several words that fill more than one tile. ", count: 35)
     for (length, color) in [(text.count - 8, UIColor.black), (text.count, .red)] {
@@ -407,17 +409,17 @@ func tilesFollowColorsThatChangeWithoutTraits() async throws {
 
 @MainActor
 @Test(
-    "Every view that shows a reply lays out again after the reply grows, until it stops showing it"
+    "Every view that shows a document lays out again after the document grows, until it stops showing it"
 )
-func everyViewOfAReplyFollowsItsChanges() async {
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+func everyViewOfADocumentFollowsItsChanges() async {
+    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "First step", isComplete: false)
     await document.layout.laidOut()
     let frame = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 200)
     let first = MarkdownSurfaceView(frame: frame)
     let second = MarkdownSurfaceView(frame: frame)
-    first.reply = document.layout
-    second.reply = document.layout
+    first.layout = document.layout
+    second.layout = document.layout
     first.layoutIfNeeded()
     second.layoutIfNeeded()
 
@@ -426,7 +428,7 @@ func everyViewOfAReplyFollowsItsChanges() async {
     #expect(first.layer.needsLayout())
     #expect(second.layer.needsLayout())
 
-    second.reply = nil
+    second.layout = nil
     first.layoutIfNeeded()
     second.layoutIfNeeded()
     document.update(text: "First step\n\nSecond step\n\nThird step", isComplete: false)
@@ -436,7 +438,7 @@ func everyViewOfAReplyFollowsItsChanges() async {
 }
 
 @MainActor
-@Test("A scroll moves the reply's anchor before the layout pass")
+@Test("A scroll moves the document's anchor before the layout pass")
 func scrollMovesTheAnchorBeforeTheLayoutPass() async throws {
     let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
     let hosted = try await HostedSurface(text: text)

@@ -15,7 +15,7 @@ private func surface(in view: UIView) -> MarkdownSurfaceView? {
 /// Returns the number of formulas that a view of Markdown text typesets.
 @MainActor
 private func formulaCount(in view: UIView) throws -> Int {
-    let unit = try #require(surface(in: view)?.reply?.allUnits().first)
+    let unit = try #require(surface(in: view)?.layout?.allUnits().first)
     return try #require(unit.layout as? CoreBlockLayout).formulas.count
 }
 

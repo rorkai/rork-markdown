@@ -6,7 +6,7 @@ use rork_markdown_core::{Record, RecordKind};
 
 use crate::analysis::grapheme_cluster_ends;
 use crate::block_text::{MAX_DEPTH, delimiters, is_break, size, visible_lines};
-use crate::reply::{SHOWS_WAITING_TEXT, WAITS};
+use crate::content::{SHOWS_WAITING_TEXT, WAITS};
 
 use super::joined::JoinedRecords;
 use super::with_line_feeds;

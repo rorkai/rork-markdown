@@ -127,14 +127,14 @@ final class CustomBlockHost {
     ///
     /// - Parameters:
     ///   - id: The id of the block.
-    ///   - reply: The document that holds the block.
+    ///   - layout: The document that holds the block.
     /// - Returns: `false` if the code that the view received changed, or if the new code
     ///   continues its last character, so that the view needs replacing.
-    func appendCode(ofBlock id: UInt64, in reply: ReplyLayout) -> Bool {
+    func appendCode(ofBlock id: UInt64, in layout: DocumentLayout) -> Bool {
         guard let renderer else {
             return true
         }
-        guard let code = reply.code(ofBlock: id, after: received) else {
+        guard let code = layout.code(ofBlock: id, after: received) else {
             return false
         }
         var scalars = String.UnicodeScalarView()

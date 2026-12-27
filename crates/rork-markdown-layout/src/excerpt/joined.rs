@@ -5,7 +5,7 @@ use std::ops::Range;
 use rork_markdown_core::{Record, RecordKind};
 
 use crate::block_text::{children, descendants, size, source};
-use crate::reply::LayoutUnit;
+use crate::content::LayoutUnit;
 
 /// The records of some units of one block, with each list, item and quote once.
 ///

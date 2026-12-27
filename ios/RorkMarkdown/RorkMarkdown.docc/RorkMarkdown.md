@@ -18,7 +18,7 @@ import SwiftUI
 /// A reply that collects the pieces of text as they arrive.
 @MainActor
 @Observable
-final class StreamingReply {
+final class StreamingDocument {
     private(set) var text = ""
     private(set) var isComplete = false
 
@@ -32,12 +32,12 @@ final class StreamingReply {
     }
 }
 
-struct StreamingReplyView: View {
-    let reply: StreamingReply
+struct StreamingDocumentView: View {
+    let document: StreamingDocument
 
     var body: some View {
         ScrollView {
-            Markdown(reply.text, isComplete: reply.isComplete)
+            Markdown(document.text, isComplete: document.isComplete)
                 .padding()
         }
         .defaultScrollAnchor(.bottom, for: .initialOffset)

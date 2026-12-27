@@ -59,31 +59,31 @@ final class Conversation {
         earlierMessages = []
         switch scenario {
         case .chat:
-            add(.reader, SampleReplies.gaugeQuestion)
-            add(.assistant, SampleReplies.gaugeAnswer)
+            add(.reader, SampleDocuments.gaugeQuestion)
+            add(.assistant, SampleDocuments.gaugeAnswer)
         case .styled:
-            add(.reader, SampleReplies.gaugeQuestion)
-            add(.assistant, SampleReplies.gaugeAnswer)
-            add(.reader, SampleReplies.gaugeChoiceQuestion)
-            add(.assistant, SampleReplies.gaugeChoiceAnswer)
+            add(.reader, SampleDocuments.gaugeQuestion)
+            add(.assistant, SampleDocuments.gaugeAnswer)
+            add(.reader, SampleDocuments.gaugeChoiceQuestion)
+            add(.assistant, SampleDocuments.gaugeChoiceAnswer)
         case .streaming:
-            add(.reader, SampleReplies.gaugeQuestion)
-            add(.assistant, SampleReplies.gaugeAnswer)
-            add(.reader, SampleReplies.hikeQuestion)
-            streamReply(SampleReplies.hikeAnswer)
+            add(.reader, SampleDocuments.gaugeQuestion)
+            add(.assistant, SampleDocuments.gaugeAnswer)
+            add(.reader, SampleDocuments.hikeQuestion)
+            streamDocument(SampleDocuments.hikeAnswer)
         case .long:
-            add(.reader, SampleReplies.manualQuestion)
-            add(.assistant, SampleReplies.longManual)
-            add(.reader, SampleReplies.summaryQuestion)
-            add(.assistant, SampleReplies.summaryAnswer)
+            add(.reader, SampleDocuments.manualQuestion)
+            add(.assistant, SampleDocuments.longManual)
+            add(.reader, SampleDocuments.summaryQuestion)
+            add(.assistant, SampleDocuments.summaryAnswer)
         case .rightToLeft:
-            add(.reader, SampleReplies.arabicQuestion)
-            add(.assistant, SampleReplies.arabicAnswer)
+            add(.reader, SampleDocuments.arabicQuestion)
+            add(.assistant, SampleDocuments.arabicAnswer)
         case .history:
             let exchanges = [
-                (SampleReplies.gaugeQuestion, SampleReplies.gaugeAnswer),
-                (SampleReplies.hikeQuestion, SampleReplies.hikeAnswer),
-                (SampleReplies.summaryQuestion, SampleReplies.summaryAnswer),
+                (SampleDocuments.gaugeQuestion, SampleDocuments.gaugeAnswer),
+                (SampleDocuments.hikeQuestion, SampleDocuments.hikeAnswer),
+                (SampleDocuments.summaryQuestion, SampleDocuments.summaryAnswer),
             ]
             for number in 1...60 {
                 let (question, answer) = exchanges[(number - 1) % exchanges.count]
@@ -93,23 +93,23 @@ final class Conversation {
             earlierMessages = Array(messages.dropLast(batchSize))
             messages.removeFirst(earlierMessages.count)
         case .code:
-            add(.reader, SampleReplies.codeQuestion)
-            streamReply(SampleReplies.codeAnswer)
+            add(.reader, SampleDocuments.codeQuestion)
+            streamDocument(SampleDocuments.codeAnswer)
         case .blocks:
-            add(.reader, SampleReplies.weekQuestion)
-            streamReply(SampleReplies.weekAnswer)
+            add(.reader, SampleDocuments.weekQuestion)
+            streamDocument(SampleDocuments.weekAnswer)
         case .tables:
-            add(.reader, SampleReplies.gaugeChoiceQuestion)
-            streamReply(SampleReplies.gaugeChoiceAnswer)
+            add(.reader, SampleDocuments.gaugeChoiceQuestion)
+            streamDocument(SampleDocuments.gaugeChoiceAnswer)
         case .math:
-            add(.reader, SampleReplies.readingsQuestion)
-            streamReply(SampleReplies.readingsAnswer)
+            add(.reader, SampleDocuments.readingsQuestion)
+            streamDocument(SampleDocuments.readingsAnswer)
         case .images:
-            add(.reader, SampleReplies.trailQuestion)
-            streamReply(SampleReplies.trailAnswer)
+            add(.reader, SampleDocuments.trailQuestion)
+            streamDocument(SampleDocuments.trailAnswer)
         case .readme:
-            add(.reader, SampleReplies.pendulumQuestion)
-            streamReply(SampleReplies.pendulumAnswer)
+            add(.reader, SampleDocuments.pendulumQuestion)
+            streamDocument(SampleDocuments.pendulumAnswer)
         }
     }
 
@@ -130,8 +130,8 @@ final class Conversation {
     }
 
     func askForHike() {
-        add(.reader, SampleReplies.hikeQuestion)
-        streamReply(SampleReplies.hikeAnswer)
+        add(.reader, SampleDocuments.hikeQuestion)
+        streamDocument(SampleDocuments.hikeAnswer)
     }
 
     func stopStreaming() {
@@ -151,15 +151,15 @@ final class Conversation {
     ///
     /// Each update adds to the text of the message, so that the tasks that the reader checked in the
     /// meantime stay checked.
-    private func streamReply(_ reply: String) {
+    private func streamDocument(_ text: String) {
         stopStreaming()
         add(.assistant, "", isWriting: true)
         let index = messages.count - 1
         let clock = ContinuousClock()
         stream = Task { [weak self, charactersPerUpdate, updateInterval] in
-            var end = reply.startIndex
+            var end = text.startIndex
             var deadline = clock.now
-            while end < reply.endIndex {
+            while end < text.endIndex {
                 deadline += updateInterval
                 try? await clock.sleep(until: deadline)
                 guard let self, !Task.isCancelled else {
@@ -167,9 +167,9 @@ final class Conversation {
                 }
                 let start = end
                 end =
-                    reply.index(start, offsetBy: charactersPerUpdate, limitedBy: reply.endIndex)
-                    ?? reply.endIndex
-                messages[index].text += reply[start..<end]
+                    text.index(start, offsetBy: charactersPerUpdate, limitedBy: text.endIndex)
+                    ?? text.endIndex
+                messages[index].text += text[start..<end]
             }
             self?.stopStreaming()
         }

@@ -39,7 +39,7 @@ func taskTogglesItsBox() throws {
 
 /// A document in a view whose boxes react, and the tasks that its action got.
 @MainActor
-private final class ReactingReply {
+private final class ReactingDocument {
     let hosted: HostedSurface
     private(set) var checked: [String] = []
 
@@ -65,7 +65,7 @@ private final class ReactingReply {
                 PlacedTaskBox(
                     box: $0,
                     unitTop: unit.top,
-                    replyWidth: hosted.document.layout.width
+                    documentWidth: hosted.document.layout.width
                 )
             }
         }
@@ -85,7 +85,7 @@ private final class ReactingReply {
 @MainActor
 @Test("A touch means the closest box, and no box where the reader sees something else")
 func touchesFindTheirBox() async throws {
-    let reply = try await ReactingReply(
+    let document = try await ReactingDocument(
         """
         Intro
 
@@ -101,33 +101,33 @@ func touchesFindTheirBox() async throws {
            ```
         """
     )
-    let boxes = reply.boxes
+    let boxes = document.boxes
     try #require(boxes.count == 5)
     let edge = boxes[0].box.textEdge
     let rows = boxes.map(\.frame.midY)
 
     #expect(
-        boxes.map { reply.task(at: $0.frame.midX, $0.frame.midY)?.prefix(5) }
+        boxes.map { document.task(at: $0.frame.midX, $0.frame.midY)?.prefix(5) }
             == ["one", "two", "three", "five", "six"]
     )
     #expect(edge < 36)
-    #expect(reply.task(at: -7.5, rows[1]) == "two")
-    #expect(reply.task(at: -8.5, rows[1]) == nil)
-    #expect(reply.task(at: edge - 1, rows[1]) == "two")
-    #expect(reply.task(at: edge + 1, rows[1]) == nil)
+    #expect(document.task(at: -7.5, rows[1]) == "two")
+    #expect(document.task(at: -8.5, rows[1]) == nil)
+    #expect(document.task(at: edge - 1, rows[1]) == "two")
+    #expect(document.task(at: edge + 1, rows[1]) == nil)
 
     let border = (rows[0] + rows[1]) / 2
-    #expect(reply.task(at: 20, border - 1) == "one")
-    #expect(reply.task(at: 20, border + 1) == "two")
-    #expect(reply.task(at: 25, rows[0] - 21) == nil)
-    #expect(reply.task(at: -5, rows[0] - 21) == "one")
-    #expect(reply.task(at: -5, rows[0] - 23) == nil)
-    #expect(reply.task(at: 20, rows[2] + 21)?.hasPrefix("three") == true)
-    #expect(reply.task(at: edge + 1, rows[2] + 21) == nil)
+    #expect(document.task(at: 20, border - 1) == "one")
+    #expect(document.task(at: 20, border + 1) == "two")
+    #expect(document.task(at: 25, rows[0] - 21) == nil)
+    #expect(document.task(at: -5, rows[0] - 21) == "one")
+    #expect(document.task(at: -5, rows[0] - 23) == nil)
+    #expect(document.task(at: 20, rows[2] + 21)?.hasPrefix("three") == true)
+    #expect(document.task(at: edge + 1, rows[2] + 21) == nil)
 
-    let card = try #require(reply.hosted.document.layout.cards(in: .infinite).first)
-    #expect(reply.task(at: card.frame.minX - 1, rows[4] + 21) == "six")
-    #expect(reply.task(at: card.frame.minX + 1, card.frame.minY + 1) == nil)
+    let card = try #require(document.hosted.document.layout.cards(in: .infinite).first)
+    #expect(document.task(at: card.frame.minX - 1, rows[4] + 21) == "six")
+    #expect(document.task(at: card.frame.minX + 1, card.frame.minY + 1) == nil)
 }
 
 @MainActor
@@ -136,34 +136,34 @@ func touchesFindTheirBox() async throws {
     arguments: ["-", "1."]
 )
 func touchesOnOuterMarkerMissTheBox(marker: String) async throws {
-    let reply = try await ReactingReply("\(marker) - [ ] Milk")
-    let box = try #require(reply.boxes.first)
-    let unit = try #require(reply.hosted.document.layout.allUnits().first)
+    let document = try await ReactingDocument("\(marker) - [ ] Milk")
+    let box = try #require(document.boxes.first)
+    let unit = try #require(document.hosted.document.layout.allUnits().first)
     let left = unit.layout.lines[0].bounds.minX
     #expect(left < box.frame.minX)
-    #expect(reply.task(at: left + 1, box.frame.midY) == nil)
-    #expect(reply.task(at: box.frame.minX + 1, box.frame.midY) == "Milk")
+    #expect(document.task(at: left + 1, box.frame.midY) == nil)
+    #expect(document.task(at: box.frame.minX + 1, box.frame.midY) == "Milk")
 }
 
 @MainActor
 @Test("A box right of its text takes touches at the right edge of the view and past it")
 func touchesFindTheBoxOfRightToLeftText() async throws {
-    let reply = try await ReactingReply(
+    let document = try await ReactingDocument(
         "- [ ] \u{05E9}\u{05DC}\u{05D5}\u{05DD}\n- [ ] \u{05DE}\u{05D4}"
     )
-    let surface = reply.hosted.surface
-    let box = try #require(reply.boxes.last)
+    let surface = document.hosted.surface
+    let box = try #require(document.boxes.last)
     let edge = box.box.textEdge
     #expect(edge > surface.bounds.maxX - 44)
-    #expect(reply.task(at: surface.bounds.maxX + 7.5, box.frame.midY) == "\u{05DE}\u{05D4}")
-    #expect(reply.task(at: surface.bounds.maxX + 8.5, box.frame.midY) == nil)
-    #expect(reply.task(at: edge - 1, box.frame.midY) == nil)
+    #expect(document.task(at: surface.bounds.maxX + 7.5, box.frame.midY) == "\u{05DE}\u{05D4}")
+    #expect(document.task(at: surface.bounds.maxX + 8.5, box.frame.midY) == nil)
+    #expect(document.task(at: edge - 1, box.frame.midY) == nil)
 
     let beside = CGPoint(x: surface.bounds.maxX + 5, y: box.frame.midY)
     #expect(surface.point(inside: beside, with: nil))
     surface.taskResponder = nil
     #expect(!surface.point(inside: beside, with: nil))
-    #expect(reply.task(at: box.frame.midX, box.frame.midY) == nil)
+    #expect(document.task(at: box.frame.midX, box.frame.midY) == nil)
 }
 
 @MainActor
@@ -171,14 +171,14 @@ func touchesFindTheBoxOfRightToLeftText() async throws {
 func touchesFindTheBoxBesideAWideTable() async throws {
     let cells =
         "| a long heading | another heading | a third heading | a fourth one | the last one |"
-    let reply = try await ReactingReply(
+    let document = try await ReactingDocument(
         "- [ ]\n  \(cells)\n  |---|---|---|---|---|\n  | 1 | 2 | 3 | 4 | 5 |\n- [ ] \u{05E9}\u{05DC}"
     )
-    let box = try #require(reply.boxes.first)
-    let card = try #require(reply.hosted.document.layout.cards(in: .infinite).first)
+    let box = try #require(document.boxes.first)
+    let card = try #require(document.hosted.document.layout.cards(in: .infinite).first)
     #expect(card.frame.maxX < box.frame.minX)
-    #expect(reply.task(at: box.frame.midX, box.frame.midY) != nil)
-    #expect(reply.task(at: card.frame.maxX - 1, box.frame.midY) == nil)
+    #expect(document.task(at: box.frame.midX, box.frame.midY) != nil)
+    #expect(document.task(at: card.frame.maxX - 1, box.frame.midY) == nil)
 }
 
 /// The event with which UIKit looks for the view under the pointer.
@@ -189,9 +189,9 @@ private final class HoverEvent: UIEvent {
 @MainActor
 @Test("The pointer finds a box and nothing else, and a touch on the box reaches the text")
 func pointerFindsBoxes() async throws {
-    let reply = try await ReactingReply("- [ ] one")
-    let surface = reply.hosted.surface
-    let box = try #require(reply.boxes.first)
+    let document = try await ReactingDocument("- [ ] one")
+    let surface = document.hosted.surface
+    let box = try #require(document.boxes.first)
     let onBox = CGPoint(x: box.frame.midX, y: box.frame.midY)
     let onText = CGPoint(x: box.box.textEdge + 5, y: box.frame.midY)
 
@@ -219,24 +219,24 @@ func pointerFindsBoxes() async throws {
     ]
 )
 func actionRunsForTheTouchedTask(newText: String, expected: String?) async throws {
-    let reply = try await ReactingReply("Intro\n\n- [ ] one\n- [ ] two")
-    let responder = try #require(reply.hosted.surface.taskResponder)
-    let box = try #require(reply.boxes.last)
+    let document = try await ReactingDocument("Intro\n\n- [ ] one\n- [ ] two")
+    let responder = try #require(document.hosted.surface.taskResponder)
+    let box = try #require(document.boxes.last)
     #expect(responder.task(markedAt: box.box.markerStart, isChecked: true) == nil)
     let touched = try #require(responder.task(markedAt: box.box.markerStart, isChecked: false))
-    reply.hosted.document.update(text: newText, isComplete: true)
+    document.hosted.document.update(text: newText, isComplete: true)
     #expect(responder.perform(touched) == (expected != nil))
-    #expect(reply.checked == [expected].compactMap(\.self))
+    #expect(document.checked == [expected].compactMap(\.self))
 }
 
 @MainActor
 @Test("VoiceOver finds a toggle for each task once the boxes react, and runs the action with it")
 func voiceOverTogglesTasks() async throws {
-    let reply = try await ReactingReply(
+    let document = try await ReactingDocument(
         "Intro\n\n- [ ] one [link](https://example.com)\n- [x] two\n- three"
     )
     let elements = try #require(
-        reply.hosted.surface.accessibilityElements as? [UIAccessibilityElement]
+        document.hosted.surface.accessibilityElements as? [UIAccessibilityElement]
     )
     var toggles: [String?] {
         elements.filter { $0.accessibilityTraits.contains(.toggleButton) }
@@ -244,30 +244,30 @@ func voiceOverTogglesTasks() async throws {
     }
     #expect(toggles == ["one link", "two"])
     #expect(elements.map { $0.accessibilityActivate() } == [false, true, true, true, false])
-    #expect(reply.checked == ["one [link](https://example.com)", "two"])
+    #expect(document.checked == ["one [link](https://example.com)", "two"])
 
-    reply.hosted.surface.taskResponder = nil
+    document.hosted.surface.taskResponder = nil
     #expect(toggles.isEmpty)
     #expect(elements.map { $0.accessibilityActivate() }.filter(\.self).count == 1)
-    #expect(reply.checked.count == 2)
+    #expect(document.checked.count == 2)
 }
 
 @MainActor
 @Test("A touch counts only while the whole text that the reader saw is still there")
 func actionSkipsATaskOfAnotherText() async throws {
-    let reply = try await ReactingReply("- [ ]\n  Pay\n- [ ] Call")
-    let responder = try #require(reply.hosted.surface.taskResponder)
-    let touched = try reply.boxes.map {
+    let document = try await ReactingDocument("- [ ]\n  Pay\n- [ ] Call")
+    let responder = try #require(document.hosted.surface.taskResponder)
+    let touched = try document.boxes.map {
         try #require(responder.task(markedAt: $0.box.markerStart, isChecked: false))
     }
     let texts = [
         "- [ ]\n  Buy\n- [ ] Call", "- [ ]\n  Pay rent\n- [ ] Call", "- [ ]\n  Pay\n- [ ] Cook",
     ]
     for text in texts {
-        reply.hosted.document.update(text: text, isComplete: true)
+        document.hosted.document.update(text: text, isComplete: true)
         #expect(touched.map(responder.perform) == [false, false])
     }
-    reply.hosted.document.update(text: "- [ ]\n  Pay\n- [x] Call home", isComplete: true)
+    document.hosted.document.update(text: "- [ ]\n  Pay\n- [x] Call home", isComplete: true)
     #expect(touched.map(responder.perform) == [true, false])
 }
 

@@ -695,25 +695,25 @@ private func isInsideContainers(_ contents: RmdUnitTextContents) -> Bool {
         && quote?.inset ?? 0 >= 0 && quoted?.is_start ?? true && quote?.is_open != true
 }
 
-func callEveryReplyExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatus] {
+func callEveryDocumentExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatus] {
     var layout: OpaquePointer?
     var unit: OpaquePointer?
-    var change = RmdReplyChange()
+    var change = RmdDocumentContentChange()
     var contents = RmdLayoutUnitContents()
     var isEqual: Bool = false
     var excerpt: OpaquePointer?
     var statuses: [RmdStatus] = [
-        rmd_reply_layout_create(&layout),
-        rmd_reply_layout_update(layout, parser, &change),
-        rmd_reply_layout_show_waiting_text(layout, &change),
-        rmd_reply_layout_show_plain_text(layout, text, text.count, &change),
+        rmd_document_content_create(&layout),
+        rmd_document_content_update(layout, parser, &change),
+        rmd_document_content_show_waiting_text(layout, &change),
+        rmd_document_content_show_plain_text(layout, text, text.count, &change),
     ]
     let part: RmdChangedPart? = change.part_count > 0 ? change.parts?.pointee : nil
     let removed: UInt64? = change.removed_count > 0 ? change.removed?.pointee : nil
     let isPlainText = (part?.id ?? removed ?? 0) & RMD_PLAIN_TEXT_PART != 0
     let block: UInt64 = (part?.id ?? 0) & (1 << RMD_PART_BLOCK_BITS - 1)
     statuses += [
-        rmd_reply_layout_unit(layout, part?.index ?? 0, Int(part?.first_unit ?? 0), &unit),
+        rmd_document_content_element(layout, part?.index ?? 0, Int(part?.first_unit ?? 0), &unit),
         rmd_layout_unit_contents(unit, &contents),
         rmd_layout_unit_is_equal(unit, unit, &isEqual),
     ]
@@ -744,7 +744,7 @@ func callEveryReplyExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatus] 
         isKnown && isEqual && isPlainText && !showsWaitingText && block < UInt64(numbers.count)
             ? RMD_OK : RMD_INVALID_ARGUMENT,
         rmd_layout_unit_free(&unit),
-        rmd_reply_layout_free(&layout),
+        rmd_document_content_free(&layout),
     ]
     return statuses
 }

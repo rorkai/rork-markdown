@@ -104,7 +104,7 @@ func actionsGetTheLatestText() async throws {
             MarkdownSelection(text: "One two three", markdown: "One **two** three"),
         ]
     )
-    hosted.surface.reply = nil
+    hosted.surface.layout = nil
     #expect(element.accessibilityCustomActions == nil)
 }
 

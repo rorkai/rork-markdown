@@ -103,7 +103,7 @@ Markdown(text, isComplete: isComplete)
 
 `Markdown` is a SwiftUI view. Pass it the whole text so far, and set `isComplete` once the text stops growing. For a document that is already whole, `Markdown(text)` is enough. In a `ScrollView`, a reader at the end follows the text as it grows.
 
-The text can come from a stream, such as the reply of a language model. [StreamingReply.swift](ios/Demo/Demo/StreamingReply.swift) in the demo app collects one.
+The text can come from a stream, such as the reply of a language model. [StreamingDocument.swift](ios/Demo/Demo/StreamingDocument.swift) in the demo app collects one.
 
 An app can add entries to the menu of selected text. An entry gets the selection as plain text and as Markdown.
 

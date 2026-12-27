@@ -3,8 +3,8 @@
 use std::cell::RefCell;
 use std::ffi::c_void;
 
+use super::content::{TestContent, free, take_patch};
 use super::layout::row::{TestRow, free_row};
-use super::reply::{Reply, free, take_patch};
 use super::*;
 
 /// What the callbacks give for the cells of a table.
@@ -33,10 +33,10 @@ unsafe extern "C" fn stop(_: *mut c_void) -> bool {
 /// and with options in a room of 200 points.
 fn with_table(body: impl FnOnce(&[*const RmdLayoutUnit], &mut RmdTableOptions, &Measured)) {
     let mut host = Host::with_flags(RMD_PARSER_MATH_ALL);
-    let mut reply = Reply::new();
+    let mut content = TestContent::new();
     take_patch(host.append(b"| ab cd | e | |\n| - | - | - |\n| ab cd | e | |\n"));
-    assert_eq!(reply.update(&mut host).0, RMD_OK);
-    let units = [reply.unit(0, 0), reply.unit(0, 1)].map(|(status, unit)| {
+    assert_eq!(content.update(&mut host).0, RMD_OK);
+    let units = [content.unit(0, 0), content.unit(0, 1)].map(|(status, unit)| {
         assert_eq!(status, RMD_OK);
         unit
     });

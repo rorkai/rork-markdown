@@ -7,9 +7,9 @@ import UIKit
 @MainActor
 private func mathDocument(
     style: LayoutStyle = TextSize.standard.style,
-    pause: @escaping ReplyLayout.HighlightPause = { _ in await suspendForever() }
-) -> ReplyDocument {
-    ReplyDocument(
+    pause: @escaping DocumentLayout.HighlightPause = { _ in await suspendForever() }
+) -> DocumentStorage {
+    DocumentStorage(
         width: LayoutSample.width,
         style: style,
         mathDelimiters: .all,
@@ -18,9 +18,9 @@ private func mathDocument(
 }
 
 @MainActor
-private func units(of document: ReplyDocument) -> [PlacedUnit] {
-    let reply = document.layout
-    return reply.units(in: CGRect(x: 0, y: -1, width: reply.width, height: reply.height + 2))
+private func units(of document: DocumentStorage) -> [PlacedUnit] {
+    let layout = document.layout
+    return layout.units(in: CGRect(x: 0, y: -1, width: layout.width, height: layout.height + 2))
 }
 
 /// Never returns, as a pause that no test ends.
@@ -42,12 +42,12 @@ func isTypeset(_ layout: CoreBlockLayout) -> Bool {
 func streamingFormulaMovesOnce() async throws {
     let start = "The roots are \\(r\\) and \\(s\\).\n\n$$\n"
     let formula = "x = \\frac{-b + \\sqrt{b^2 - 4ac}}{2a}\n"
-    let reply = start + formula + "$$\n\nMore text."
+    let text = start + formula + "$$\n\nMore text."
     let document = mathDocument()
     var above: Set<String> = []
     var edges: [CGFloat] = []
-    for length in start.count...reply.count {
-        document.update(text: String(reply.prefix(length)), isComplete: length == reply.count)
+    for length in start.count...text.count {
+        document.update(text: String(text.prefix(length)), isComplete: length == text.count)
         await document.layout.laidOut()
         let units = units(of: document)
         let text = try #require(units.first)

@@ -157,10 +157,10 @@ struct Scenario {
         /// and the whole document off it, five times each. It shows nothing.
         case coreLayout = "core-layout"
 
-        /// Writes where everything lies in the documents of `fixtures/replies` and
-        /// `fixtures/documents` to the folder that `-output` names, as ``ReplyGeometry`` describes.
-        /// It shows and measures nothing.
-        case replyGeometry = "reply-geometry"
+        /// Writes where everything lies in the documents of `fixtures/short-documents` and
+        /// `fixtures/documents` to the folder that `-output` names, as ``DocumentGeometry``
+        /// describes. It shows and measures nothing.
+        case documentGeometry = "document-geometry"
 
         /// Drags the code of the card with the most of it on screen sideways, again and again in
         /// alternating directions, in a conversation whose replies hold two code cards each.
@@ -187,7 +187,7 @@ struct Scenario {
 
         /// Whether the run shows its messages in a SwiftUI scroll view, through the core parser.
         var showsSwiftUI: Bool {
-            self == .streamLongSwiftUI || opensReply
+            self == .streamLongSwiftUI || opensDocument
         }
 
         /// Whether the run measures the core alone, without views.
@@ -202,7 +202,7 @@ struct Scenario {
         }
 
         /// Whether the run opens one finished document instead of streaming or scrolling.
-        var opensReply: Bool {
+        var opensDocument: Bool {
             self == .openLongSwiftUI || self == .openTablesSwiftUI || self == .openLongTableSwiftUI
         }
 
@@ -253,7 +253,7 @@ struct Scenario {
     /// host that only resizes its rows.
     var keepsReadingPlace = true
 
-    /// Returns the path of the folder that `reply-geometry` writes its files to, which `-output`
+    /// Returns the path of the folder that `document-geometry` writes its files to, which `-output`
     /// names, or `nil` without one.
     static func outputFolder(_ arguments: [String]) -> String? {
         value(of: "-output", in: arguments)

@@ -4,7 +4,7 @@
 /// An append that would end inside a UTF-8 sequence takes the rest of the sequence too. The sizes
 /// come from the crate's xorshift generator and seed, so `ios/StreamChecks` and the benchmark app
 /// stream a document in the same appends as the crate's programs.
-enum ReplyAppends {
+enum DocumentAppends {
     /// Returns the appends of a document's UTF-8 bytes, in order.
     static func split(_ text: [UInt8]) -> [[UInt8]] {
         var random = Random(seed: 0x2545_F491_4F6C_DD1D)

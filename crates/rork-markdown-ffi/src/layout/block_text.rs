@@ -29,7 +29,7 @@ use super::{
     RmdFontState, RmdFormulaFonts, RmdParagraphStyle, RmdStyledParagraphs, RmdTabStop,
     RmdTextAttachment, RmdTextFormula, RmdTextRun, RmdTextShape, RmdUnit, outputs, values, write,
 };
-use crate::reply::RmdLayoutUnit;
+use crate::content::RmdLayoutUnit;
 use crate::{
     Function, RMD_INVALID_ARGUMENT, RMD_LAYOUT_FAILED, RMD_OK, RMD_PANIC, RMD_UNSUPPORTED,
     RmdStatus, clear, guarded, panic_if_selected,

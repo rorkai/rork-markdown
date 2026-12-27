@@ -1,7 +1,7 @@
 import Foundation
 
 /// The invented messages that the demo shows.
-enum SampleReplies {
+enum SampleDocuments {
     static let gaugeQuestion = "How do I set up the rain gauge that came with my weather station?"
 
     static let gaugeAnswer = """

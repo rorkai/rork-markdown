@@ -67,7 +67,7 @@ private struct LoggingHighlighter: MarkdownCodeHighlighter {
 @Test("A block waits as long as its last highlighter call took before it calls again")
 func blockWaitsAfterEachCall() async throws {
     let log = HighlightLog()
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         pause: { log.record(.pause($0)) }
@@ -93,7 +93,7 @@ func blockWaitsAfterEachCall() async throws {
 @Test("Lines that end during a highlighter call reach the highlighter in one later call")
 func linesDuringACallWaitForOneLaterCall() async {
     let highlighter = RecordingHighlighter()
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.layout.codeHighlighter = CodeHighlighter(highlighter)
     document.update(text: "```swift\nlet a = 1\n", isComplete: false)
     document.update(text: "```swift\nlet a = 1\nlet b = 2\n", isComplete: false)
@@ -113,10 +113,10 @@ func linesDuringACallWaitForOneLaterCall() async {
 }
 
 @MainActor
-@Test("A reply that replaces a complete one colors its first line once the line ends")
-func replacementReplyColorsItsFirstLine() async {
+@Test("A document that replaces a complete one colors its first line once the line ends")
+func replacementDocumentColorsItsFirstLine() async {
     let highlighter = RecordingHighlighter()
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.layout.codeHighlighter = CodeHighlighter(highlighter)
     document.update(text: "Done.", isComplete: true)
     document.update(text: "```swift\nle", isComplete: false)
@@ -131,24 +131,24 @@ func replacementReplyColorsItsFirstLine() async {
 func replacementOfHighlightedLinesColorsAgain() async {
     let highlighter = RecordingHighlighter()
     let jobs = HeldJobs()
-    let reply = ReplyLayout(
+    let layout = DocumentLayout(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         schedule: jobs.schedule
     )
-    reply.codeHighlighter = CodeHighlighter(highlighter)
+    layout.codeHighlighter = CodeHighlighter(highlighter)
     let first = TestDocument([.code(info: "swift", lines: ["let a"])])
     let otherText = TestDocument([.code(info: "swift", lines: ["var b"])])
     let otherLanguage = TestDocument([.code(info: "python", lines: ["var b"])])
-    reply.show(first, isComplete: true)
+    layout.show(first, isComplete: true)
     while jobs.isHoldingAJob {
         jobs.startNext()
     }
     jobs.isHolding = false
-    reply.update(from: first, to: otherText, isComplete: true)
-    await reply.laidOut()
-    reply.update(from: otherText, to: otherLanguage, isComplete: true)
-    await reply.laidOut()
+    layout.update(from: first, to: otherText, isComplete: true)
+    await layout.laidOut()
+    layout.update(from: otherText, to: otherLanguage, isComplete: true)
+    await layout.laidOut()
     #expect(
         highlighter.receivedCode == [
             MarkdownCode(text: "let a", language: "swift"),
@@ -159,10 +159,10 @@ func replacementOfHighlightedLinesColorsAgain() async {
 }
 
 @MainActor
-@Test("A highlighter set together with a new reply receives only the new reply's code")
-func newHighlighterWithNewReplyGetsOnlyItsCode() async {
+@Test("A highlighter set together with a new document receives only the new document's code")
+func newHighlighterWithNewDocumentGetsOnlyItsCode() async {
     let highlighter = RecordingHighlighter()
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
     await document.layout.laidOut()
     document.layout.codeHighlighter = CodeHighlighter(highlighter)

@@ -17,7 +17,7 @@ mod markdown;
 
 use std::ops::Range;
 
-use crate::reply::{LayoutUnit, PLAIN_TEXT_PART};
+use crate::content::{LayoutUnit, PLAIN_TEXT_PART};
 
 use html::HtmlWriter;
 use joined::JoinedRecords;

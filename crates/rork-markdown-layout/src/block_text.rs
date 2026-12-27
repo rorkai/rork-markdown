@@ -16,8 +16,8 @@ use std::ops::Range;
 use rork_markdown_core::{Record, RecordKind};
 
 use crate::analysis::grapheme_cluster_ends;
+use crate::content::{FirstLetter, LayoutUnit, PartContent};
 use crate::display_list::WritingDirection;
-use crate::reply::{FirstLetter, LayoutUnit, PartContent};
 use crate::style::{FontTraits, LayoutStyle, Padding, StyleFont, TextStyle};
 use crate::typesetter::{DEFAULT_TAB_STOPS, ParagraphStyle, TabAlignment, TabStop};
 use crate::unit::TextRun;

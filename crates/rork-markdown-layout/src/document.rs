@@ -40,7 +40,7 @@
 //! use rork_markdown_layout::document::{
 //!     BlockValues, DocumentLayout, DocumentOptions, DocumentStyle, Host,
 //! };
-//! use rork_markdown_layout::reply::{LayoutUnit as TextElement, ReplyLayout as DocumentContent};
+//! use rork_markdown_layout::content::{DocumentContent, LayoutUnit as TextElement};
 //!
 //! struct App;
 //!
@@ -88,7 +88,7 @@
 //! assert_eq!(places[1].top, places[0].height + 11.0);
 //! ```
 //!
-//! [`DocumentContent`]: crate::reply::ReplyLayout
+//! [`DocumentContent`]: crate::content::DocumentContent
 
 mod anchor;
 mod block;
@@ -115,7 +115,7 @@ use std::sync::Arc;
 use rork_markdown_core::TextCounts;
 
 use crate::block_text::ImageRequest;
-use crate::reply::LayoutUnit as TextElement;
+use crate::content::LayoutUnit as TextElement;
 
 pub use block::{CardInsets, CardKind, Fragment, FragmentMetrics, MeasuredTable};
 pub use first::RecentLayouts;

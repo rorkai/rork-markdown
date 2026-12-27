@@ -64,7 +64,7 @@ public struct MarkdownTask: Equatable, Sendable {
     /// Returns the task with its place in text that starts like the task's own, or `nil` if the
     /// text differs up to the end of the marker.
     func located(in text: String) -> MarkdownTask? {
-        guard ReplyDocument.utf8(of: text, startsWith: textThroughMarker) else {
+        guard DocumentStorage.utf8(of: text, startsWith: textThroughMarker) else {
             return nil
         }
         let end = text.utf8.index(text.startIndex, offsetBy: textThroughMarker.utf8.count)
@@ -157,10 +157,10 @@ extension EnvironmentValues {
 /// that the view shows.
 @MainActor
 package struct TaskResponder {
-    private let document: ReplyDocument
+    private let document: DocumentStorage
     private let taskAction: MarkdownTaskAction
 
-    package init(document: ReplyDocument, taskAction: MarkdownTaskAction) {
+    package init(document: DocumentStorage, taskAction: MarkdownTaskAction) {
         self.document = document
         self.taskAction = taskAction
     }

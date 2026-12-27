@@ -5,17 +5,17 @@ use std::mem::{self, MaybeUninit};
 use std::ptr;
 use std::sync::Arc;
 
+use rork_markdown_layout::content::LayoutUnit;
 use rork_markdown_layout::display_list::WritingDirection;
-use rork_markdown_layout::reply::LayoutUnit;
 use rork_markdown_layout::table::{
     CellMetrics, CellWidths, MeasureCells, RowWidths, TableMeasures, TableOptions, TableRoom,
 };
 
+use crate::content::RmdLayoutUnit;
 use crate::layout::{
     RMD_NO_INDEX, RMD_WRITING_DIRECTION_LEFT_TO_RIGHT, RMD_WRITING_DIRECTION_NATURAL,
     RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdTableRow, RmdWritingDirection, outputs, values, write,
 };
-use crate::reply::RmdLayoutUnit;
 use crate::{
     Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RmdStatus, clear, guarded, panic_if_selected,
 };
@@ -175,12 +175,12 @@ pub struct RmdTableMeasures {
 /// # Safety
 ///
 /// `rows` points to `row_count` pointers unless `row_count` is 0. Each of them is null or a unit
-/// from `rmd_reply_layout_unit` that is not being freed. `options` is null or points to readable
-/// options whose `shown_rows` is null or points to `shown_row_count` readable values and whose
-/// `earlier` is null or came from this function and is not being freed. Its callbacks keep the
-/// promises of their types with its `context`. All of them stay unchanged until the call returns.
-/// `out_measures` is null or points to aligned storage for a pointer, which may be uninitialized
-/// and which nothing else reads or writes until the call returns.
+/// from `rmd_document_content_element` that is not being freed. `options` is null or points to
+/// readable options whose `shown_rows` is null or points to `shown_row_count` readable values and
+/// whose `earlier` is null or came from this function and is not being freed. Its callbacks keep
+/// the promises of their types with its `context`. All of them stay unchanged until the call
+/// returns. `out_measures` is null or points to aligned storage for a pointer, which may be
+/// uninitialized and which nothing else reads or writes until the call returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_table_measures_create(
     rows: *const *const RmdLayoutUnit,

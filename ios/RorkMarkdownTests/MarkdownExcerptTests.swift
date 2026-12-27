@@ -5,15 +5,15 @@ import UIKit
 /// A selection in a document and the Markdown of the selected part.
 struct MarkdownSample: CustomTestStringConvertible, Sendable {
     let testDescription: String
-    let reply: String
+    let text: String
 
     /// The selected part of the text that the document shows, or `nil` for all of it.
     var selection: String?
     let markdown: String
 
-    init(_ name: String, _ reply: String, selecting selection: String? = nil, gives: String) {
+    init(_ name: String, _ text: String, selecting selection: String? = nil, gives: String) {
         testDescription = name
-        self.reply = reply
+        self.text = text
         self.selection = selection
         markdown = gives
     }
@@ -326,7 +326,7 @@ private let samples = [
         gives: "# A $x$"
     ),
     MarkdownSample(
-        "text after an invisible character at the start of the reply",
+        "text after an invisible character at the start of the document",
         "\u{200B}\u{200B}**One**",
         selecting: "\u{200B}One",
         gives: "\u{200B}\u{200B}**One**"
@@ -336,28 +336,28 @@ private let samples = [
 @MainActor
 @Test("The Markdown of a selection gives its text with its formatting", arguments: samples)
 func markdownKeepsTheFormatting(sample: MarkdownSample) async throws {
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         mathDelimiters: .all
     )
     document.layout.setImageRenderer(ImageRenderer(BoxRenderer()))
-    document.update(text: sample.reply, isComplete: true)
-    let reply = document.layout
-    await reply.laidOut()
-    let start = try #require(reply.textStart)
-    let end = try #require(reply.textEnd)
-    let text = reply.text(from: start, to: end) as NSString
+    document.update(text: sample.text, isComplete: true)
+    let layout = document.layout
+    await layout.laidOut()
+    let start = try #require(layout.textStart)
+    let end = try #require(layout.textEnd)
+    let text = layout.text(from: start, to: end) as NSString
     let range = sample.selection.map { text.range(of: $0) } ?? NSRange(0..<text.length)
-    try #require(range.location != NSNotFound, "The reply shows \(text).")
-    let lower = try #require(reply.position(start, movedBy: range.location))
-    let upper = try #require(reply.position(lower, movedBy: range.length))
-    #expect(reply.excerpt(from: lower, to: upper)?.markdown() == sample.markdown)
+    try #require(range.location != NSNotFound, "The document shows \(text).")
+    let lower = try #require(layout.position(start, movedBy: range.location))
+    let upper = try #require(layout.position(lower, movedBy: range.length))
+    #expect(layout.excerpt(from: lower, to: upper)?.markdown() == sample.markdown)
 }
 
 @MainActor
 @Test(
-    "The Markdown of a streaming reply stays complete while its last part still arrives",
+    "The Markdown of a streaming document stays complete while its last part still arrives",
     arguments: [
         ("**See [the guide](https://example.com/gui", "**See [the guide](<>)**"),
         ("One **bold ", "One **bold**"),
@@ -368,14 +368,14 @@ func markdownKeepsTheFormatting(sample: MarkdownSample) async throws {
         ("See ![a cat](https://example.com/ca", "See"),
     ]
 )
-func markdownClosesUnfinishedText(reply: String, markdown: String) async throws {
-    let document = ReplyDocument(
+func markdownClosesUnfinishedText(text: String, markdown: String) async throws {
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         pause: { _ in await suspendForever() }
     )
     document.layout.setImageRenderer(ImageRenderer(BoxRenderer()))
-    document.update(text: reply, isComplete: false)
+    document.update(text: text, isComplete: false)
     await document.layout.laidOut()
     let start = try #require(document.layout.textStart)
     let end = try #require(document.layout.textEnd)
@@ -386,32 +386,32 @@ func markdownClosesUnfinishedText(reply: String, markdown: String) async throws 
 @MainActor
 @Test("The Markdown of the text after an open dollar sign holds only what the selection holds")
 func markdownCutsTheTextOfAWaitingFormula() async throws {
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         pause: { _ in }
     )
-    let reply = document.layout
+    let layout = document.layout
     document.update(text: "It costs $a + b", isComplete: false)
-    func end() async -> ReplyTextPosition? {
-        await reply.laidOut()
-        return reply.textEnd
+    func end() async -> DocumentTextPosition? {
+        await layout.laidOut()
+        return layout.textEnd
     }
     let hidden = await end()
     for _ in 0..<1_000 where await end() == hidden {
         await Task.yield()
     }
-    let start = try #require(reply.textStart)
+    let start = try #require(layout.textStart)
     let upper = try #require(await end())
-    let lower = try #require(reply.position(upper, movedBy: -1))
-    #expect(reply.excerpt(from: lower, to: upper)?.markdown() == "b")
-    #expect(reply.excerpt(from: start, to: upper)?.markdown() == "It costs $a + b")
+    let lower = try #require(layout.position(upper, movedBy: -1))
+    #expect(layout.excerpt(from: lower, to: upper)?.markdown() == "b")
+    #expect(layout.excerpt(from: start, to: upper)?.markdown() == "It costs $a + b")
 }
 
 @MainActor
-@Test("The Markdown of an excerpt stays the same while the reply goes on")
+@Test("The Markdown of an excerpt stays the same while the document goes on")
 func markdownKeepsTheTextOfItsMoment() async throws {
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "One **tw", isComplete: false)
     await document.layout.laidOut()
     let start = try #require(document.layout.textStart)
@@ -427,26 +427,26 @@ func markdownKeepsTheTextOfItsMoment() async throws {
 func markdownFitsTheTextOnTheScreen() async throws {
     let jobs = HeldJobs()
     jobs.isHolding = false
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         schedule: jobs.schedule
     )
-    let reply = document.layout
-    reply.setImageRenderer(ImageRenderer(BoxRenderer()))
+    let layout = document.layout
+    layout.setImageRenderer(ImageRenderer(BoxRenderer()))
     document.update(text: "A **bold** ![cat](/cat.png) here", isComplete: true)
-    await reply.laidOut()
-    let start = try #require(reply.textStart)
-    let end = try #require(reply.textEnd)
-    let upper = try #require(reply.position(end, movedBy: -1))
+    await layout.laidOut()
+    let start = try #require(layout.textStart)
+    let end = try #require(layout.textEnd)
+    let upper = try #require(layout.position(end, movedBy: -1))
     let markdown = "A **bold** ![cat](/cat.png) her"
     jobs.isHolding = true
 
-    reply.setStyle(TextSize.largest.style)
-    #expect(reply.excerpt(from: start, to: upper)?.markdown() == markdown)
-    #expect(reply.excerpt(from: start, to: upper)?.html() != nil)
+    layout.setStyle(TextSize.largest.style)
+    #expect(layout.excerpt(from: start, to: upper)?.markdown() == markdown)
+    #expect(layout.excerpt(from: start, to: upper)?.html() != nil)
 
-    reply.setImageRenderer(nil)
-    #expect(reply.excerpt(from: start, to: upper)?.markdown() == markdown)
-    #expect(reply.excerpt(from: start, to: upper)?.html() != nil)
+    layout.setImageRenderer(nil)
+    #expect(layout.excerpt(from: start, to: upper)?.markdown() == markdown)
+    #expect(layout.excerpt(from: start, to: upper)?.html() != nil)
 }

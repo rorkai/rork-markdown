@@ -55,26 +55,26 @@ private final class ViewsOfOneRow {
     }
 
     /// Creates a document whose first layout has all the time that it needs, or none.
-    func makeReply(hasTime: Bool, changing change: LayoutInput? = nil) -> ReplyLayout {
-        let reply = makeReply(changing: change) { _ in }
-        reply.recentBlockLayouts = blocks
-        reply.synchronousBudget = hasTime ? .seconds(60) : .zero
-        ReplyLayout.sharedFirstLayoutDeadline = nil
-        defer { ReplyLayout.sharedFirstLayoutDeadline = nil }
-        _ = reply.height(forProposedWidth: LayoutSample.width)
-        return reply
+    func makeDocument(hasTime: Bool, changing change: LayoutInput? = nil) -> DocumentLayout {
+        let layout = makeDocument(changing: change) { _ in }
+        layout.recentBlockLayouts = blocks
+        layout.synchronousBudget = hasTime ? .seconds(60) : .zero
+        DocumentLayout.sharedFirstLayoutDeadline = nil
+        defer { DocumentLayout.sharedFirstLayoutDeadline = nil }
+        _ = layout.height(forProposedWidth: LayoutSample.width)
+        return layout
     }
 
     /// Colors the code of the text, so that a new document has the colors before its first layout.
     func colorCode() async {
-        await makeReply(changing: .codeColors) { start in Task { start() } }.laidOut()
+        await makeDocument(changing: .codeColors) { start in Task { start() } }.laidOut()
     }
 
-    private func makeReply(
+    private func makeDocument(
         changing change: LayoutInput?,
-        schedule: @escaping ReplyLayout.JobScheduler
-    ) -> ReplyLayout {
-        let document = ReplyDocument(
+        schedule: @escaping DocumentLayout.JobScheduler
+    ) -> DocumentLayout {
+        let document = DocumentStorage(
             width: 0,
             style: change == .style ? TextSize.largest.style : style,
             schedule: schedule
@@ -93,18 +93,18 @@ private final class ViewsOfOneRow {
 }
 
 @MainActor
-private func texts(of reply: ReplyLayout) -> [String] {
-    reply.units(in: CGRect(x: 0, y: 0, width: reply.width, height: reply.height))
+private func texts(of layout: DocumentLayout) -> [String] {
+    layout.units(in: CGRect(x: 0, y: 0, width: layout.width, height: layout.height))
         .map(\.layout.text)
 }
 
 @MainActor
-@Test("A second view of a reply in one frame has the first one's height without time of its own")
+@Test("A second view of a document in one frame has the first one's height without time of its own")
 func secondViewHasTheHeightOfTheFirst() {
     let row = ViewsOfOneRow()
-    let estimated = row.makeReply(hasTime: false).height
-    let first = row.makeReply(hasTime: true)
-    let second = row.makeReply(hasTime: false)
+    let estimated = row.makeDocument(hasTime: false).height
+    let first = row.makeDocument(hasTime: true)
+    let second = row.makeDocument(hasTime: false)
     #expect(second.height == first.height)
     #expect(texts(of: second) == texts(of: first))
     #expect(!second.needsFirstLayout)
@@ -124,15 +124,15 @@ func secondViewHasTheHeightOfTheFirst() {
 private func secondViewTakesOnlyEqualBlocks(change: LayoutInput, lastText: String?) async {
     let row = ViewsOfOneRow()
     await row.colorCode()
-    _ = row.makeReply(hasTime: true)
-    #expect(texts(of: row.makeReply(hasTime: false, changing: change)).last == lastText)
+    _ = row.makeDocument(hasTime: true)
+    #expect(texts(of: row.makeDocument(hasTime: false, changing: change)).last == lastText)
 }
 
 @MainActor
 @Test("The next frame drops the blocks that the views of a row shared")
 func nextFrameDropsSharedBlocks() {
     let row = ViewsOfOneRow()
-    _ = row.makeReply(hasTime: true)
+    _ = row.makeDocument(hasTime: true)
     row.frames.startNext()
-    #expect(texts(of: row.makeReply(hasTime: false)).isEmpty)
+    #expect(texts(of: row.makeDocument(hasTime: false)).isEmpty)
 }

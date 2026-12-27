@@ -5,11 +5,11 @@ import UIKit
 
 /// Returns a document whose images a renderer draws, once it is laid out.
 @MainActor
-private func imageReply(
+private func imageDocument(
     _ text: String,
     renderer: some MarkdownImageRenderer
-) async -> ReplyDocument {
-    let document = ReplyDocument(
+) async -> DocumentStorage {
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style
     )
@@ -19,7 +19,7 @@ private func imageReply(
     return document
 }
 
-extension ReplyLayout {
+extension DocumentLayout {
     fileprivate var allImages: [PlacedImage] {
         images(in: CGRect(x: 0, y: 0, width: width, height: height))
     }
@@ -29,43 +29,43 @@ extension ReplyLayout {
 @Test("A renderer with other sizes moves the boxes and keeps the text at the anchor in place")
 func newRendererLaysOutImages() async throws {
     let text = "Before\n\n![a](a.png)\n\nBetween ![b](b.png)\n\nAfter"
-    let document = await imageReply(text, renderer: BoxRenderer())
-    let reply = document.layout
-    let units = reply.allUnits()
+    let document = await imageDocument(text, renderer: BoxRenderer())
+    let layout = document.layout
+    let units = layout.allUnits()
     let last = try #require(units.last)
-    reply.anchor = last.top + 3
+    layout.anchor = last.top + 3
     var shifts: [CGFloat] = []
-    reply.onChange = { shifts.append($0) }
+    layout.onChange = { shifts.append($0) }
 
-    reply.setImageRenderer(ImageRenderer(BoxRenderer()))
-    await reply.laidOut()
+    layout.setImageRenderer(ImageRenderer(BoxRenderer()))
+    await layout.laidOut()
     #expect(shifts.isEmpty)
-    #expect(reply.allUnits().map(\.serial) == units.map(\.serial))
+    #expect(layout.allUnits().map(\.serial) == units.map(\.serial))
 
     let size = CGSize(width: 80, height: 120)
-    reply.setImageRenderer(ImageRenderer(BoxRenderer(size: size)))
-    #expect(reply.allImages.map(\.frame.height) == [60, 60])
-    await reply.laidOut()
+    layout.setImageRenderer(ImageRenderer(BoxRenderer(size: size)))
+    #expect(layout.allImages.map(\.frame.height) == [60, 60])
+    await layout.laidOut()
 
-    let moved = reply.allUnits()
-    #expect(reply.allImages.map(\.frame.size) == [size, size])
+    let moved = layout.allUnits()
+    #expect(layout.allImages.map(\.frame.size) == [size, size])
     #expect(moved.last?.serial == last.serial)
     #expect(moved.first?.serial == units.first?.serial)
     #expect(moved.last?.top == last.top + 120)
     #expect(shifts.reduce(0, +) == 120)
 
-    reply.setImageRenderer(nil)
-    await reply.laidOut()
-    #expect(reply.allImages.isEmpty)
-    #expect(reply.allUnits().map(\.layout.text) == ["Before", "a", "Between b", "After"])
+    layout.setImageRenderer(nil)
+    await layout.laidOut()
+    #expect(layout.allImages.isEmpty)
+    #expect(layout.allUnits().map(\.layout.text) == ["Before", "a", "Between b", "After"])
 }
 
 @MainActor
-@Test("The height of a reply counts the images that are not laid out yet")
+@Test("The height of a document counts the images that are not laid out yet")
 func estimatesCountImages() async {
     let size = CGSize(width: 300, height: 200)
     let text = Array(repeating: "![a](a.png)", count: 20).joined(separator: "\n\n")
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         schedule: { _ in }
@@ -73,7 +73,7 @@ func estimatesCountImages() async {
     document.update(text: text, isComplete: true)
     document.layout.setImageRenderer(ImageRenderer(BoxRenderer(size: size)))
     let estimate = document.layout.height
-    let exact = await imageReply(text, renderer: BoxRenderer(size: size)).layout.height
+    let exact = await imageDocument(text, renderer: BoxRenderer(size: size)).layout.height
     #expect(abs(estimate - exact) < exact / 20)
 }
 
@@ -89,37 +89,37 @@ func newRendererDrawsShortenedList() {
             )
         ])
     }
-    let reply = ReplyLayout(
+    let layout = DocumentLayout(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         schedule: { _ in }
     )
-    reply.synchronousBudget = .zero
+    layout.synchronousBudget = .zero
     let long = list(itemCount: 400)
-    reply.show(long)
-    reply.ensureLayout(in: 0..<300)
-    reply.anchor = 6_000
-    reply.ensureLayout(in: 6_000..<6_300)
-    reply.update(from: long, to: list(itemCount: 10))
-    reply.setImageRenderer(ImageRenderer(BoxRenderer()))
-    reply.anchor = 0
-    reply.ensureLayout(in: 0..<300)
-    #expect(!reply.allImages.isEmpty)
+    layout.show(long)
+    layout.ensureLayout(in: 0..<300)
+    layout.anchor = 6_000
+    layout.ensureLayout(in: 6_000..<6_300)
+    layout.update(from: long, to: list(itemCount: 10))
+    layout.setImageRenderer(ImageRenderer(BoxRenderer()))
+    layout.anchor = 0
+    layout.ensureLayout(in: 0..<300)
+    #expect(!layout.allImages.isEmpty)
 }
 
 @MainActor
 @Test("A copied image is its alternative text")
 func copiedImageIsItsAlternativeText() async throws {
     let source = "A ![red cat](a.png) sleeps.\n\n![](b.png)\n\n| ![x](c.png) |\n| --- |"
-    let reply = await imageReply(source, renderer: BoxRenderer()).layout
-    let start = try #require(reply.textStart)
-    let end = try #require(reply.textEnd)
-    #expect(reply.copiedText(from: start, to: end) == "A red cat sleeps.\n\n\n\nx")
+    let layout = await imageDocument(source, renderer: BoxRenderer()).layout
+    let start = try #require(layout.textStart)
+    let end = try #require(layout.textEnd)
+    #expect(layout.copiedText(from: start, to: end) == "A red cat sleeps.\n\n\n\nx")
     let image = (
-        ReplyTextPosition(unit: start.unit, offset: 2),
-        ReplyTextPosition(unit: start.unit, offset: 3)
+        DocumentTextPosition(unit: start.unit, offset: 2),
+        DocumentTextPosition(unit: start.unit, offset: 3)
     )
-    #expect(reply.copiedText(from: image.0, to: image.1) == "red cat")
+    #expect(layout.copiedText(from: image.0, to: image.1) == "red cat")
 }
 
 /// Shows an image from a cache in red, and a gray placeholder until the cache has it.
@@ -155,10 +155,10 @@ private func fillColors(in layer: CALayer) -> [CGColor] {
 }
 
 @MainActor
-@Test("An image from a cache shows in the pass that brings its reply back on screen")
+@Test("An image from a cache shows in the pass that brings its document back on screen")
 func cachedImageShowsAtOnce() async throws {
     let cache = CachedRenderer.Cache()
-    let document = await imageReply(
+    let document = await imageDocument(
         "![a](a.png) ![b](b.png)\n\nText",
         renderer: CachedRenderer(cache: cache)
     )
@@ -166,7 +166,7 @@ func cachedImageShowsAtOnce() async throws {
     let surface = MarkdownSurfaceView(frame: window.bounds)
     window.addSubview(surface)
     window.isHidden = false
-    surface.reply = document.layout
+    surface.layout = document.layout
     surface.layoutIfNeeded()
     let red = UIColor(Color.red).resolvedColor(with: surface.traitCollection).cgColor
     func redCount() -> Int {
@@ -177,9 +177,9 @@ func cachedImageShowsAtOnce() async throws {
     #expect(redCount() == 0)
 
     cache.images = ["a.png", "b.png"]
-    surface.reply = nil
+    surface.layout = nil
     surface.layoutIfNeeded()
-    surface.reply = document.layout
+    surface.layout = document.layout
     surface.layoutIfNeeded()
     #expect(redCount() == 2)
 }
@@ -190,7 +190,7 @@ func imagesOffScreenGetViewsInSpareTime() async throws {
     let queue = SpareTimeQueue(now: { 0 })
     let paragraphs = (0..<20).map { "![\($0)](\($0).png)" }
     let size = CGSize(width: 100, height: 200)
-    let document = await imageReply(
+    let document = await imageDocument(
         paragraphs.joined(separator: "\n\n"),
         renderer: BoxRenderer(size: size)
     )
@@ -203,7 +203,7 @@ func imagesOffScreenGetViewsInSpareTime() async throws {
         frame: CGRect(origin: .zero, size: scrollView.contentSize)
     )
     surface.spareTimeQueue = queue
-    surface.reply = document.layout
+    surface.layout = document.layout
     scrollView.addSubview(surface)
     func shownImages() -> [CGFloat] {
         surface.layoutIfNeeded()
@@ -237,7 +237,7 @@ private func imageViews(in view: UIView) -> [UIView] {
 @MainActor
 @Test("VoiceOver reaches an image after its sentence, or its link when it is in one")
 func voiceOverReachesImages() async throws {
-    let document = await imageReply(
+    let document = await imageDocument(
         """
         Tap ![Share](a.png) or [![Save](b.png)](https://example.com).
 
@@ -253,7 +253,7 @@ func voiceOverReachesImages() async throws {
     )
     let window = try makeWindow()
     let surface = MarkdownSurfaceView(frame: window.bounds)
-    surface.reply = document.layout
+    surface.layout = document.layout
     func labels() -> [String] {
         (surface.accessibilityElements ?? []).map {
             ($0 as? UIAccessibilityElement)?.accessibilityLabel ?? "view"
@@ -286,14 +286,14 @@ func voiceOverReachesImages() async throws {
 @MainActor
 @Test("The page is the parent of the controllers of image views while it shows them")
 func pageIsParentOfImageControllers() async throws {
-    let document = await imageReply("![a](a.png) ![b](b.png)", renderer: BoxRenderer())
+    let document = await imageDocument("![a](a.png) ![b](b.png)", renderer: BoxRenderer())
     let window = try makeWindow()
     let page = UIViewController()
     window.rootViewController = page
     window.isHidden = false
     let surface = MarkdownSurfaceView(frame: window.bounds)
     page.view.addSubview(surface)
-    surface.reply = document.layout
+    surface.layout = document.layout
     surface.layoutIfNeeded()
     #expect(page.children.count == 2)
 
@@ -310,7 +310,7 @@ func pageIsParentOfImageControllers() async throws {
     #expect(page.children.isEmpty)
     #expect(sidebar.children.count == 2)
 
-    surface.reply = nil
+    surface.layout = nil
     surface.layoutIfNeeded()
     #expect(sidebar.children.isEmpty)
 }
@@ -318,7 +318,7 @@ func pageIsParentOfImageControllers() async throws {
 @MainActor
 @Test("An image view's controller stays while something it presents is open")
 func presentedControllerKeepsItsPresenter() async throws {
-    let document = await imageReply("![a](a.png)", renderer: BoxRenderer())
+    let document = await imageDocument("![a](a.png)", renderer: BoxRenderer())
     let window = try makeWindow()
     let page = UIViewController()
     window.rootViewController = page
@@ -328,7 +328,7 @@ func presentedControllerKeepsItsPresenter() async throws {
     try autoreleasepool {
         let surface = MarkdownSurfaceView(frame: window.bounds)
         page.view.addSubview(surface)
-        surface.reply = document.layout
+        surface.layout = document.layout
         surface.layoutIfNeeded()
         presenter = page.children.first
         surface.removeFromSuperview()
@@ -346,7 +346,7 @@ func presentedControllerKeepsItsPresenter() async throws {
 @MainActor
 @Test("The controller of an image view in a navigation bar is not a page of the navigation stack")
 func navigationStackKeepsItsPages() async throws {
-    let document = await imageReply("![a](a.png)", renderer: BoxRenderer())
+    let document = await imageDocument("![a](a.png)", renderer: BoxRenderer())
     let window = try makeWindow()
     let page = UIViewController()
     let navigation = UINavigationController(rootViewController: page)
@@ -354,7 +354,7 @@ func navigationStackKeepsItsPages() async throws {
     window.isHidden = false
     let surface = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
     navigation.navigationBar.addSubview(surface)
-    surface.reply = document.layout
+    surface.layout = document.layout
     surface.layoutIfNeeded()
     #expect(imageViews(in: surface).count == 1)
     #expect(navigation.viewControllers == [page])
@@ -363,7 +363,7 @@ func navigationStackKeepsItsPages() async throws {
 @MainActor
 @Test("A linked image opens its link, and no selection starts on an image")
 func linkedImageOpensItsLink() async throws {
-    let document = await imageReply(
+    let document = await imageDocument(
         "[![Save](b.png)](https://example.com) and text",
         renderer: BoxRenderer()
     )
@@ -371,7 +371,7 @@ func linkedImageOpensItsLink() async throws {
     let surface = MarkdownSurfaceView(frame: window.bounds)
     window.addSubview(surface)
     window.isHidden = false
-    surface.reply = document.layout
+    surface.layout = document.layout
     surface.layoutIfNeeded()
     let box = try #require(document.layout.allImages.first).frame
     let center = CGPoint(x: box.midX, y: box.midY)

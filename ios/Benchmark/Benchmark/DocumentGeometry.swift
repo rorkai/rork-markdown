@@ -21,14 +21,14 @@ import UIKit
 ///
 /// `docs/Testing.md` lists the kinds of rows.
 @MainActor
-enum ReplyGeometry {
+enum DocumentGeometry {
     /// How a file lays out its document.
     private struct Setting {
         var width: CGFloat = 370
         var textSize = TextSize.standard
         var look = Look.standard
 
-        /// Whether the document arrives in the appends of ``ReplyAppends`` instead of whole.
+        /// Whether the document arrives in the appends of ``DocumentAppends`` instead of whole.
         var isStreamed = false
 
         var name: String {
@@ -66,8 +66,8 @@ enum ReplyGeometry {
         case custom
     }
 
-    /// The settings of the documents in `fixtures/replies`.
-    private static let replySettings =
+    /// The settings of the documents in `fixtures/short-documents`.
+    private static let shortDocumentSettings =
         [320, 370, 700].flatMap { width in
             TextSize.allCases.map { Setting(width: width, textSize: $0) }
         } + [Setting(look: .custom), Setting(isStreamed: true)]
@@ -80,7 +80,7 @@ enum ReplyGeometry {
     /// The bytes of the longest document whose file has carets, selections and glyphs in each
     /// setting.
     ///
-    /// A longer document of `fixtures/replies` has them only in the standard setting.
+    /// A longer document of `fixtures/short-documents` has them only in the standard setting.
     private static let detailedLength = 2_000
 
     private static let allHeights = -CGFloat.infinity..<CGFloat.infinity
@@ -100,12 +100,14 @@ enum ReplyGeometry {
         let folder = URL(filePath: path, directoryHint: .isDirectory)
         let images = ImageRenderer(BenchmarkImageRenderer())
         var count = 0
-        for (directory, settings) in [("replies", replySettings), ("documents", documentSettings)] {
+        for (directory, settings) in [
+            ("short-documents", shortDocumentSettings), ("documents", documentSettings),
+        ] {
             for name in names(in: directory) {
                 let text = resource(name, extension: "md", subdirectory: directory)
                 for setting in settings {
                     let isDetailed =
-                        directory == "replies"
+                        directory == "short-documents"
                         && (text.count <= detailedLength || setting.name == Setting().name)
                     let rows = await rows(
                         of: text,
@@ -143,7 +145,7 @@ enum ReplyGeometry {
     ) async -> String {
         let traits = UITraitCollection(preferredContentSizeCategory: setting.textSize.category)
         let standard = LayoutStyle.standard(for: traits)
-        let reply = ReplyDocument(
+        let storage = DocumentStorage(
             width: setting.width,
             style: setting.look == .custom ? customStyle(from: standard) : standard,
             pause: { duration in
@@ -151,26 +153,26 @@ enum ReplyGeometry {
             },
             largeTextLength: .max
         )
-        reply.layout.codeHighlighter = CodeHighlighter(BenchmarkHighlighter())
-        reply.layout.setImageRenderer(images)
+        storage.layout.codeHighlighter = CodeHighlighter(BenchmarkHighlighter())
+        storage.layout.setImageRenderer(images)
         var rows = Rows()
         if setting.isStreamed {
             var shown: [UInt8] = []
-            for bytes in ReplyAppends.split(text) {
+            for bytes in DocumentAppends.split(text) {
                 shown += bytes
-                reply.update(text: String(decoding: shown, as: UTF8.self), isComplete: false)
-                await reply.layout.laidOut()
+                storage.update(text: String(decoding: shown, as: UTF8.self), isComplete: false)
+                await storage.layout.laidOut()
                 rows.add(
                     "step",
                     "\(shown.count)",
-                    ("height", .number(reply.layout.height)),
-                    ("units", .count(reply.layout.allUnits().count))
+                    ("height", .number(storage.layout.height)),
+                    ("units", .count(storage.layout.allUnits().count))
                 )
             }
         }
-        reply.update(text: String(decoding: text, as: UTF8.self), isComplete: true)
-        await reply.layout.laidOut()
-        add(reply.layout, to: &rows, isDetailed: isDetailed)
+        storage.update(text: String(decoding: text, as: UTF8.self), isComplete: true)
+        await storage.layout.laidOut()
+        add(storage.layout, to: &rows, isDetailed: isDetailed)
         return rows.text
     }
 
@@ -189,16 +191,16 @@ enum ReplyGeometry {
         }
     }
 
-    private static func add(_ reply: ReplyLayout, to rows: inout Rows, isDetailed: Bool) {
-        let units = reply.allUnits()
-        let whole = CGRect(x: 0, y: 0, width: reply.width, height: reply.height)
-        let cards = reply.cards(in: whole)
+    private static func add(_ layout: DocumentLayout, to rows: inout Rows, isDetailed: Bool) {
+        let units = layout.allUnits()
+        let whole = CGRect(x: 0, y: 0, width: layout.width, height: layout.height)
+        let cards = layout.cards(in: whole)
         let kinds = Dictionary(cards.map { ($0.id, $0.kind) }, uniquingKeysWith: { $1 })
         rows.add(
             "reply",
             "0",
-            ("width", .number(reply.width)),
-            ("height", .number(reply.height)),
+            ("width", .number(layout.width)),
+            ("height", .number(layout.height)),
             ("units", .count(units.count))
         )
         for card in cards {
@@ -214,7 +216,7 @@ enum ReplyGeometry {
                 ] + Rows.fields(of: card.background) + Rows.fields(of: frame)
             )
         }
-        let backgrounds = reply.backgrounds(in: whole).sorted {
+        let backgrounds = layout.backgrounds(in: whole).sorted {
             ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX)
         }
         for background in backgrounds {
@@ -532,7 +534,7 @@ enum ReplyGeometry {
             let encoder = JSONEncoder()
             encoder.outputFormatting = .withoutEscapingSlashes
             guard let data = try? encoder.encode(text) else {
-                preconditionFailure("A text of the reply cannot be encoded.")
+                preconditionFailure("A text of the document cannot be encoded.")
             }
             return String(decoding: data, as: UTF8.self)
         }

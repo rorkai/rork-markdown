@@ -35,7 +35,7 @@ STREAM_BUILD := .build/stream
 SIMULATOR_RUST_TARGET := aarch64-apple-ios-sim
 SIMULATOR_SWIFTC = xcrun --sdk iphonesimulator swiftc -target arm64-apple-ios26.0-simulator -O -swift-version 6 -package-name rork_markdown -enable-upcoming-feature ExistentialAny -enable-upcoming-feature InternalImportsByDefault -enable-upcoming-feature MemberImportVisibility
 DOCUMENTS = $(sort $(wildcard fixtures/documents/*.md))
-STREAM_DOCUMENTS = $(DOCUMENTS) $(sort $(wildcard fixtures/replies/*.md))
+STREAM_DOCUMENTS = $(DOCUMENTS) $(sort $(wildcard fixtures/short-documents/*.md))
 XCFRAMEWORK := .build/xcframework/CRorkMarkdown.xcframework
 SIMULATOR_SLICE := $(XCFRAMEWORK)/ios-arm64_x86_64-simulator
 NEIGHBOR_CRATE := rork-markdown-neighbor
@@ -128,9 +128,9 @@ DEMO_SCENARIO ?= chat
 SIMULATOR ?= $(NEWEST_IPHONE)
 BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
-GEOMETRY ?= .build/reply-geometry
+GEOMETRY ?= .build/document-geometry
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link install-ndk check-android check xcframework benchmark-build benchmark benchmark-core reply-geometry demo-build demo fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font math-references notices check-notices release-archive check-release
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link install-ndk check-android check xcframework benchmark-build benchmark benchmark-core document-geometry demo-build demo fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font math-references notices check-notices release-archive check-release
 
 setup:
 	mise install
@@ -176,11 +176,11 @@ benchmark: benchmark-build
 	xcrun simctl install $(SIMULATOR) $(BENCHMARK_APP)
 	xcrun simctl launch --console-pty --terminate-running-process $(SIMULATOR) com.example.RorkMarkdownBenchmark $(BENCHMARK_ARGUMENTS) | grep '^BENCHMARK'
 
-reply-geometry: benchmark-build
+document-geometry: benchmark-build
 	mkdir -p "$(GEOMETRY)"
 	xcrun simctl bootstatus $(SIMULATOR) -b
 	xcrun simctl install $(SIMULATOR) $(BENCHMARK_APP)
-	xcrun simctl launch --console-pty --terminate-running-process $(SIMULATOR) com.example.RorkMarkdownBenchmark -scenario reply-geometry -output "$$(cd "$(GEOMETRY)" && pwd)" $(BENCHMARK_ARGUMENTS) | grep '^Wrote'
+	xcrun simctl launch --console-pty --terminate-running-process $(SIMULATOR) com.example.RorkMarkdownBenchmark -scenario document-geometry -output "$$(cd "$(GEOMETRY)" && pwd)" $(BENCHMARK_ARGUMENTS) | grep '^Wrote'
 
 demo-build: xcframework
 	xcodebuild build -quiet -project $(DEMO_PROJECT) -scheme RorkMarkdownDemo -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DEMO_DATA)
@@ -337,7 +337,7 @@ check-panics:
 
 check-abi-build: xcframework
 	mkdir -p $(STREAM_BUILD)
-	$(SIMULATOR_SWIFTC) -warnings-as-errors -I $(SIMULATOR_SLICE)/Headers $(STREAM_CHECKS)/main.swift $(STREAM_CHECKS)/StreamTranscript.swift $(STREAM_CHECKS)/ReplyAppends.swift $(SIMULATOR_SLICE)/librork_markdown.a -o $(STREAM_BUILD)/stream-checks
+	$(SIMULATOR_SWIFTC) -warnings-as-errors -I $(SIMULATOR_SLICE)/Headers $(STREAM_CHECKS)/main.swift $(STREAM_CHECKS)/StreamTranscript.swift $(STREAM_CHECKS)/DocumentAppends.swift $(SIMULATOR_SLICE)/librork_markdown.a -o $(STREAM_BUILD)/stream-checks
 	$(CARGO) run --quiet --release --locked -p rork-markdown-benchmark --bin transcript -- $(STREAM_DOCUMENTS) > $(STREAM_BUILD)/rust.txt
 
 check-abi: check-abi-build

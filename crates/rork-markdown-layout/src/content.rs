@@ -1,24 +1,24 @@
 //! The parts of a document that lay out on their own, which follow the text as it streams.
 //!
-//! A [`ReplyLayout`] reads the blocks that a [`Parser`] found. It splits lists and quotes at the
-//! code blocks and tables inside them, and splits each piece into [`LayoutUnit`]s that hold copies
-//! of what they read. A host lays out the units and stacks them.
+//! A [`DocumentContent`] reads the blocks that a [`Parser`] found. It splits lists and quotes at
+//! the code blocks and tables inside them, and splits each piece into [`LayoutUnit`]s that hold
+//! copies of what they read. A host lays out the units and stacks them.
 //!
 //! # Example
 //!
 //! ```
 //! use rork_markdown_core::Parser;
-//! use rork_markdown_layout::reply::{PartChange, ReplyLayout};
+//! use rork_markdown_layout::content::{DocumentContent, PartChange};
 //!
 //! let mut parser = Parser::new();
-//! let mut reply = ReplyLayout::new();
+//! let mut content = DocumentContent::new();
 //! let _ = parser.push(b"- One\n- Two\n");
-//! let change = reply.update(&mut parser);
+//! let change = content.update(&mut parser);
 //! assert_eq!(change.parts[0].change, PartChange::New);
 //!
 //! let _ = parser.push(b"- Three\n");
-//! let change = reply.update(&mut parser);
-//! let (_, list) = reply.part(0).unwrap();
+//! let change = content.update(&mut parser);
+//! let (_, list) = content.part(0).unwrap();
 //! assert_eq!(list.units().len(), 3);
 //! assert!(matches!(change.parts[0].change, PartChange::Units { from: 1, .. }));
 //! ```
@@ -152,7 +152,7 @@ pub struct ChangedPart {
 
 /// What changed in the parts of a document.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ReplyChange {
+pub struct DocumentContentChange {
     /// The parts that changed, from top to bottom.
     pub parts: Vec<ChangedPart>,
     /// The ids of the parts that are gone.
@@ -163,11 +163,11 @@ pub struct ReplyChange {
 
 /// The parts of a document that stack from top to bottom, each split into units.
 ///
-/// A list or a quote with code blocks or tables inside gives a part for each of its pieces. Every
-/// other block is one part. Text that the parser does not read, because it gave up or failed, comes
-/// after the blocks as parts of whole lines.
+/// A list or a quote with code blocks or tables inside gives several parts. Every other block is
+/// one part. Text that the parser does not read, because it gave up or failed, comes after the
+/// blocks as parts of whole lines.
 #[derive(Clone, Debug, Default)]
-pub struct ReplyLayout {
+pub struct DocumentContent {
     generation: u64,
     revision: u64,
     parts: Vec<(u64, Units)>,
@@ -180,8 +180,8 @@ pub struct ReplyLayout {
     shown_wait: Option<u32>,
 }
 
-impl ReplyLayout {
-    /// Creates the layout of an empty document.
+impl DocumentContent {
+    /// Creates the content of an empty document.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -216,10 +216,10 @@ impl ReplyLayout {
     /// Follows the blocks that the parser found and returns what changed.
     ///
     /// The work grows with the end of the document that changed since the last call. If another
-    /// reader took a change from the parser, the layout reads the whole document again and finds
+    /// reader took a change from the parser, the content reads the whole document again and finds
     /// what differs. It does the same for a new parser of the same generation that takes the place
     /// of the one before, if nobody took a change from that parser yet.
-    pub fn update(&mut self, parser: &mut Parser) -> ReplyChange {
+    pub fn update(&mut self, parser: &mut Parser) -> DocumentContentChange {
         let news = parser.take_change();
         let restarts = parser.generation() != self.generation;
         if restarts {
@@ -234,7 +234,7 @@ impl ReplyLayout {
         self.revision = parser.revision();
         let document = parser.document();
         let source = parser.source();
-        let mut change = from.map_or_else(ReplyChange::default, |from| {
+        let mut change = from.map_or_else(DocumentContentChange::default, |from| {
             self.wait = wait_start(document);
             self.update_blocks(document, source, from)
         });
@@ -253,9 +253,9 @@ impl ReplyLayout {
     /// Shows a whole document as plain text in place of the blocks, after the parser failed.
     ///
     /// When the text grows, the next call takes the whole text again and splits only its last part.
-    /// If the text does not start with the text of the last call, it needs a new layout.
-    pub fn show_plain_text(&mut self, text: &str) -> ReplyChange {
-        let mut change = ReplyChange::default();
+    /// If the text does not start with the text of the last call, it needs new content.
+    pub fn show_plain_text(&mut self, text: &str) -> DocumentContentChange {
+        let mut change = DocumentContentChange::default();
         change
             .removed
             .extend(self.parts.drain(..).map(|(id, _)| id));
@@ -266,8 +266,8 @@ impl ReplyLayout {
     }
 
     /// Shows the text that waits for a closing `$`, until the parser knows what it is.
-    pub fn show_waiting_text(&mut self) -> ReplyChange {
-        let mut change = ReplyChange::default();
+    pub fn show_waiting_text(&mut self) -> DocumentContentChange {
+        let mut change = DocumentContentChange::default();
         let Some(wait) = self.hidden_wait() else {
             return change;
         };
@@ -291,7 +291,7 @@ impl ReplyLayout {
         document: &Document,
         source: &Source,
         from: RecordPosition,
-    ) -> ReplyChange {
+    ) -> DocumentContentChange {
         let blocks = &document.blocks;
         let first = from.block.min(self.blocks.len()).min(blocks.len());
         let hint = if first == from.block { from.record } else { 0 };
@@ -304,7 +304,7 @@ impl ReplyLayout {
             earlier.entry(block_id(id)).or_default().push(units);
         }
         self.blocks.truncate(first);
-        let mut change = ReplyChange::default();
+        let mut change = DocumentContentChange::default();
         for (position, block) in blocks.iter().enumerate().skip(first) {
             let block = self.block(block, document, source);
             let hint = if position == first { hint } else { 0 };
@@ -366,7 +366,7 @@ fn update_block(
     mut parts: Vec<Units>,
     hint: usize,
     index: usize,
-    change: &mut ReplyChange,
+    change: &mut DocumentContentChange,
 ) -> Vec<Units> {
     let hint = first_changed_record(block, &parts, hint);
     let pieces = split(block, &parts, hint).map_or_else(

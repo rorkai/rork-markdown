@@ -51,11 +51,11 @@ pub const SHAPES: [Shape; 7] = [
     },
     Shape {
         name: "table-1000",
-        generate: |scale| table_reply(1000 * scale),
+        generate: |scale| table_document(1000 * scale),
     },
     Shape {
         name: "paragraph",
-        generate: paragraph_reply,
+        generate: paragraph_document,
     },
 ];
 
@@ -63,7 +63,7 @@ pub const SHAPES: [Shape; 7] = [
 ///
 /// An append that would end inside a UTF-8 sequence takes the rest of the sequence too, because a
 /// model streams whole characters. The sizes come from a fixed seed, so every run splits a document
-/// the same way. `ios/StreamChecks/ReplyAppends.swift`, which the Swift checks and the benchmark
+/// the same way. `ios/StreamChecks/DocumentAppends.swift`, which the Swift checks and the benchmark
 /// app share, splits a document with the same generator, so a change here needs the same change
 /// there.
 #[must_use]
@@ -83,7 +83,7 @@ pub fn appends(text: &str) -> Vec<&str> {
 }
 
 /// The size in bytes that the long documents grow to, before they end at the next unit.
-const LONG_REPLY: usize = 318 * 1024;
+const LONG_DOCUMENT: usize = 318 * 1024;
 
 /// The size in bytes of the long paragraph, before it ends at the next sentence.
 const LONG_PARAGRAPH: usize = 64 * 1024;
@@ -273,7 +273,7 @@ fn mixed(scale: usize) -> String {
     let mut random = Random::new(0x9E37_79B9_7F4A_7C15);
     let mut text = String::new();
     let mut section = 1;
-    while text.len() < LONG_REPLY * scale {
+    while text.len() < LONG_DOCUMENT * scale {
         let _ = write!(text, "## Section {section}\n\n");
         section += 1;
         for _ in 0..random.between(1, 3) {
@@ -321,7 +321,7 @@ fn steps(scale: usize) -> String {
     let mut random = Random::new(0x1234_5678_9ABC_DEF1);
     let mut text = String::from("Follow these steps.\n\n");
     let mut number = 1;
-    while text.len() < LONG_REPLY * scale {
+    while text.len() < LONG_DOCUMENT * scale {
         let marker = format!("{number}. ");
         let indent = " ".repeat(marker.len());
         text += &marker;
@@ -344,7 +344,7 @@ fn math(scale: usize) -> String {
     let mut random = Random::new(0x2F69_3B1C_7D45_A8E3);
     let mut text = String::new();
     let mut section = 1;
-    while text.len() < LONG_REPLY * scale {
+    while text.len() < LONG_DOCUMENT * scale {
         let _ = write!(text, "## Section {section}\n\n");
         section += 1;
         for _ in 0..random.between(1, 3) {
@@ -386,13 +386,13 @@ fn code(lines: usize) -> String {
 }
 
 /// A document that holds one table of `rows` rows.
-fn table_reply(rows: usize) -> String {
+fn table_document(rows: usize) -> String {
     let mut random = Random::new(0x0BAD_F00D_1234_5678);
     format!("The results follow.\n\n{}", table(&mut random, rows))
 }
 
 /// A document that is one paragraph on a single line.
-fn paragraph_reply(scale: usize) -> String {
+fn paragraph_document(scale: usize) -> String {
     let mut random = Random::new(0x5DEE_CE66_D1CE_4E5B);
     let mut text = sentence(&mut random);
     while text.len() < LONG_PARAGRAPH * scale {

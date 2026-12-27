@@ -2,8 +2,8 @@
 
 use rork_markdown_core::{Record, RecordKind};
 
+use crate::content::{LayoutUnit, SHOWS_WAITING_TEXT, WAITS};
 use crate::display_list::WritingDirection;
-use crate::reply::{LayoutUnit, SHOWS_WAITING_TEXT, WAITS};
 use crate::style::{LineHeight, TextStyle};
 use crate::unit::TextRun;
 

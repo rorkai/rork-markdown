@@ -77,7 +77,7 @@ The demo app in `ios/Demo` shows the `Markdown` view in a chat, the way an app u
 
 The sample documents are invented, and their links point only to example.com.
 
-`StreamingReply.swift` is the example that the overview of the DocC documentation quotes and the README links to. It is a file of the app so that it always compiles. A change to it goes into the overview as well.
+`StreamingDocument.swift` is the example that the overview of the DocC documentation quotes and the README links to. It is a file of the app so that it always compiles. A change to it goes into the overview as well.
 
 ## Benchmarks
 
@@ -128,7 +128,7 @@ The documents are synthetic. Each scenario lays out its finished messages in the
 | `core-appends` | Streams each document in `fixtures/documents` through the core's C ABI as `make benchmark-core` does, and draws nothing |
 | `core-formulas` | Lays out formulas in the core against the budgets of [Math.md](Math.md#budgets), and draws nothing |
 | `core-layout` | Lays out each document in `fixtures/documents`, and draws nothing |
-| `reply-geometry` | Writes where everything in a set of documents lies to files, as [Geometry of documents](#geometry-of-documents) describes, and measures nothing |
+| `document-geometry` | Writes where everything in a set of documents lies to files, as [Geometry of documents](#geometry-of-documents) describes, and measures nothing |
 
 From its first drag on, `card-sideways` also counts its frames and those among them that left part of the code blank. The result also gives the footprint when the first drag started and at its peak.
 
@@ -191,18 +191,18 @@ The benchmark app's `core-appends` scenario streams the same documents on a phon
 
 ### Geometry of documents
 
-`make reply-geometry` writes where everything in a document lies, so that two versions of the layout can be compared. It runs the benchmark app on a simulator, on `SIMULATOR` or the newest iPhone, and writes one text file for each document and setting to the folder that `GEOMETRY` names. `cargo xtask compare-geometry <before> <after>` lists every row that differs, with the first words of its unit, then counts them by kind and file. It fails if there are any.
+`make document-geometry` writes where everything in a document lies, so that two versions of the layout can be compared. It runs the benchmark app on a simulator, on `SIMULATOR` or the newest iPhone, and writes one text file for each document and setting to the folder that `GEOMETRY` names. `cargo xtask compare-geometry <before> <after>` lists every row that differs, with the first words of its unit, then counts them by kind and file. It fails if there are any.
 
 ```sh
-make reply-geometry GEOMETRY=$HOME/geometry/before
+make document-geometry GEOMETRY=$HOME/geometry/before
 # Change the layout.
-make reply-geometry GEOMETRY=$HOME/geometry/after
+make document-geometry GEOMETRY=$HOME/geometry/after
 cargo xtask compare-geometry ~/geometry/before ~/geometry/after
 ```
 
 A change that should move nothing has no differences. `--tolerance 0.01` leaves out differences of at most 0.01 points. The files depend on the fonts of the iOS version, so make both on the same simulator. The repository keeps none of them.
 
-The documents in `fixtures/replies` are short and written by hand, and together they hold every kind of block. They run at 320, 370 and 700 points and at three text sizes, once in a custom look with uneven paddings, and once streamed. The documents in `fixtures/documents` are long and run in four of these settings.
+The documents in `fixtures/short-documents` are short and written by hand, and together they hold every kind of block. They run at 320, 370 and 700 points and at three text sizes, once in a custom look with uneven paddings, and once streamed. The documents in `fixtures/documents` are long and run in four of these settings.
 
 These are the rows of a file. Distances are in points from the top left of the unit, so a unit that changes its height leaves the rows below it alone.
 
@@ -231,7 +231,7 @@ In the build of 2026-12-19 the core took 2,477,459 bytes. Of those, 315,109 were
 
 ## The C ABI
 
-`make check-abi` proves that the C ABI delivers the units of a document to Swift intact. It links the Swift program in `ios/StreamChecks` with the simulator library of the core's xcframework, so the check runs the prelinked code that ships. On the simulator that `SIMULATOR` names, or on the newest iPhone simulator, the program streams each document in `fixtures/documents` and `fixtures/replies` through the C ABI. It reads the units that a change names and keeps the others, as an app does. The `transcript` program of `crates/rork-markdown-benchmark` streams the same documents through the core alone, and the check fails if the two transcripts differ by a byte.
+`make check-abi` proves that the C ABI delivers the units of a document to Swift intact. It links the Swift program in `ios/StreamChecks` with the simulator library of the core's xcframework, so the check runs the prelinked code that ships. On the simulator that `SIMULATOR` names, or on the newest iPhone simulator, the program streams each document in `fixtures/documents` and `fixtures/short-documents` through the C ABI. It reads the units that a change names and keeps the others, as an app does. The `transcript` program of `crates/rork-markdown-benchmark` streams the same documents through the core alone, and the check fails if the two transcripts differ by a byte.
 
 Both programs split a document into the same appends. After the finish, each program resets the document to generation 2 with the whole document and finishes it again. The transcript gives the parts that each call changed with a digest of their changed units, and every field of every unit after each finish. CI runs the check on iOS 26.5 and 27.2.
 

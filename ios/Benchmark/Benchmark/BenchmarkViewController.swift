@@ -52,7 +52,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
     /// The finished document that the run opens once it has measured for half a second, or `nil`
     /// when the run opens no document or has opened it.
-    private var replyToOpen: TextMessage?
+    private var documentToOpen: TextMessage?
 
     /// When the run opened its document, or `nil` before it did.
     private var openTime: CFTimeInterval?
@@ -186,7 +186,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         return layout
     }
 
-    private var replyWidth: CGFloat {
+    private var documentWidth: CGFloat {
         collectionView.bounds.width - 2 * Self.inset - narrowing
     }
 
@@ -206,7 +206,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         if let document = message.existingDocument {
             return document
         }
-        let document = message.document(width: replyWidth, theme: theme)
+        let document = message.document(width: documentWidth, theme: theme)
         document.layoutChangeHandler = { [weak self, weak message] change in
             guard let self, let message else {
                 return
@@ -288,7 +288,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
         let document = document(of: messages[indexPath.item], at: indexPath.item)
-        return CGSize(width: replyWidth, height: rowHeight(of: document))
+        return CGSize(width: documentWidth, height: rowHeight(of: document))
     }
 
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int)
@@ -307,7 +307,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         )
         if let cell = cell as? MessageCell {
             let document = document(of: messages[indexPath.item], at: indexPath.item)
-            cell.surface.reply = document.reply.layout
+            cell.surface.layout = document.storage.layout
             let item = indexPath.item
             cell.surface.onAnchorShift =
                 keepsReadingPlace
@@ -320,7 +320,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         _ collectionView: UICollectionView,
         prefetchItemsAt indexPaths: [IndexPath]
     ) {
-        let screen = CGRect(x: 0, y: 0, width: replyWidth, height: collectionView.bounds.height)
+        let screen = CGRect(x: 0, y: 0, width: documentWidth, height: collectionView.bounds.height)
         for indexPath in indexPaths {
             document(of: messages[indexPath.item], at: indexPath.item).layoutIfNeeded(for: screen)
         }
@@ -347,9 +347,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             }
             return
         }
-        if scenario.kind == .replyGeometry {
+        if scenario.kind == .documentGeometry {
             Task {
-                await ReplyGeometry.write(
+                await DocumentGeometry.write(
                     to: Scenario.outputFolder(ProcessInfo.processInfo.arguments)
                 )
                 runNext()
@@ -461,7 +461,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         self.transcript = transcript
         collectionView.isHidden = true
         followsEnd = true
-        startMeasuring(streams: !scenario.kind.opensReply)
+        startMeasuring(streams: !scenario.kind.opensDocument)
     }
 
     /// Sets the messages of a SwiftUI run, with the reply that it streams or opens.
@@ -471,30 +471,30 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             textMessages = [
                 TextMessage(id: 0, document: BenchmarkDocuments.transcript(messages: 1)[0])
             ]
-            replyToOpen = TextMessage(id: 1, document: BenchmarkDocuments.longReply())
+            documentToOpen = TextMessage(id: 1, document: BenchmarkDocuments.longDocument())
         case .openTablesSwiftUI:
             textMessages = [
                 TextMessage(id: 0, document: BenchmarkDocuments.transcript(messages: 1)[0])
             ]
-            replyToOpen = TextMessage(id: 1, text: BenchmarkDocuments.releaseNotes())
+            documentToOpen = TextMessage(id: 1, text: BenchmarkDocuments.releaseNotes())
         case .openLongTableSwiftUI:
             textMessages = [
                 TextMessage(id: 0, document: BenchmarkDocuments.transcript(messages: 1)[0])
             ]
-            replyToOpen = TextMessage(
+            documentToOpen = TextMessage(
                 id: 1,
-                document: BenchmarkDocuments.longTableReply(columns: scenario.tableColumns)
+                document: BenchmarkDocuments.longTableDocument(columns: scenario.tableColumns)
             )
         default:
-            let reply = BenchmarkDocuments.longReply()
+            let document = BenchmarkDocuments.longDocument()
             textMessages =
                 BenchmarkDocuments.transcript(messages: 20).enumerated().map {
                     TextMessage(id: $0.offset, document: $0.element)
                 } + [
                     TextMessage(
                         id: 20,
-                        document: reply,
-                        streamingFrom: max(0, reply.source.count - streamed)
+                        document: document,
+                        streamingFrom: max(0, document.source.count - streamed)
                     )
                 ]
         }
@@ -545,43 +545,43 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
         switch scenario.kind {
         case .streamLong:
-            let reply = BenchmarkDocuments.longReply()
+            let document = BenchmarkDocuments.longDocument()
             return earlier()
-                + [Message(reply, streamingFrom: max(0, reply.source.count - streamed))]
+                + [Message(document, streamingFrom: max(0, document.source.count - streamed))]
         case .streamLongSwiftUI, .openLongSwiftUI, .openTablesSwiftUI, .openLongTableSwiftUI,
-            .coreAppends, .coreFormulas, .coreLayout, .replyGeometry:
+            .coreAppends, .coreFormulas, .coreLayout, .documentGeometry:
             return []
         case .streamCode:
             return earlier() + [
                 Message(
-                    BenchmarkDocuments.codeReply(lines: scenario.codeLines),
+                    BenchmarkDocuments.codeDocument(lines: scenario.codeLines),
                     streamingFrom: 0,
                     highlighter: highlighter
                 )
             ]
         case .streamLongCode:
-            let reply = BenchmarkDocuments.longCodeReply()
+            let document = BenchmarkDocuments.longCodeDocument()
             return earlier() + [
                 Message(
-                    reply,
-                    streamingFrom: max(0, reply.source.count - streamed),
+                    document,
+                    streamingFrom: max(0, document.source.count - streamed),
                     highlighter: highlighter
                 )
             ]
         case .streamLongHTML:
-            let reply = BenchmarkDocuments.longHTMLReply()
+            let document = BenchmarkDocuments.longHTMLDocument()
             return earlier()
-                + [Message(reply, streamingFrom: max(0, reply.source.count - streamed))]
+                + [Message(document, streamingFrom: max(0, document.source.count - streamed))]
         case .streamScripts:
-            return earlier() + [Message(BenchmarkDocuments.scriptsReply(), streamingFrom: 0)]
+            return earlier() + [Message(BenchmarkDocuments.scriptsDocument(), streamingFrom: 0)]
         case .streamTable:
-            return earlier() + [Message(BenchmarkDocuments.tableReply(), streamingFrom: 0)]
+            return earlier() + [Message(BenchmarkDocuments.tableDocument(), streamingFrom: 0)]
         case .streamMath, .streamMathLimits:
-            let reply =
+            let text =
                 scenario.kind == .streamMath
-                ? BenchmarkDocuments.mathReply() : BenchmarkDocuments.mathAtLimits()
+                ? BenchmarkDocuments.makeMathLayout() : BenchmarkDocuments.mathAtLimits()
             return earlier() + [
-                Message(markdown: reply, mathDelimiters: mathDelimiters, streams: true)
+                Message(markdown: text, mathDelimiters: mathDelimiters, streams: true)
             ]
         case .scrollMath:
             return [
@@ -596,9 +596,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 Message(markdown: $0, mathDelimiters: mathDelimiters, streams: false)
             }
         case .streamLongTable:
-            let reply = BenchmarkDocuments.longTableReply(columns: scenario.tableColumns)
+            let document = BenchmarkDocuments.longTableDocument(columns: scenario.tableColumns)
             return earlier()
-                + [Message(reply, streamingFrom: max(0, reply.source.count - streamed))]
+                + [Message(document, streamingFrom: max(0, document.source.count - streamed))]
         case .scrollTranscript, .scrollTranscriptCold, .flingTranscript, .darkModeTranscript:
             return BenchmarkDocuments.transcript().map(Message.init)
         case .scrollUpTranscript:
@@ -606,10 +606,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         case .flingReversal:
             return BenchmarkDocuments.reversalTranscript().map(Message.init)
         case .scrollLong, .restyleLong, .resizeLong:
-            return [Message(BenchmarkDocuments.longReply())]
+            return [Message(BenchmarkDocuments.longDocument())]
         case .scrollLongTable:
             return [
-                Message(BenchmarkDocuments.longTableReply(columns: scenario.tableColumns))
+                Message(BenchmarkDocuments.longTableDocument(columns: scenario.tableColumns))
             ]
         case .scrollParagraph:
             return [Message(BenchmarkDocuments.longParagraph())]
@@ -626,11 +626,11 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         let scenario = scenarios[current]
         let elapsed = link.timestamp - startTime
         isWarmedUp = elapsed >= Self.warmUp
-        if scenario.kind.opensReply {
-            if let reply = replyToOpen, elapsed > 1.5 {
-                replyToOpen = nil
+        if scenario.kind.opensDocument {
+            if let document = documentToOpen, elapsed > 1.5 {
+                documentToOpen = nil
                 openTime = link.timestamp
-                textMessages.append(reply)
+                textMessages.append(document)
                 transcript?.rootView = SwiftUITranscript(messages: textMessages)
             } else if let openTime, link.timestamp - openTime > Self.secondsAfterOpening {
                 finish()
@@ -842,7 +842,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// makes the section that the run made longer short again.
     private func editSectionOnScreen() {
         guard let message = messages.first,
-            let reply = message.existingDocument?.reply.layout
+            let layout = message.existingDocument?.storage.layout
         else {
             return
         }
@@ -856,10 +856,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             .frame.minY ?? 0
         let visible = collectionView.bounds.offsetBy(dx: 0, dy: -rowTop)
         let target = visible.minY + visible.height / 4
-        let area = CGRect(x: 0, y: target, width: replyWidth, height: visible.maxY - target)
+        let area = CGRect(x: 0, y: target, width: documentWidth, height: visible.maxY - target)
         let prefix = "Section "
         guard
-            let unit = reply.units(in: area).first(where: {
+            let unit = layout.units(in: area).first(where: {
                 $0.top >= target && $0.layout.text.hasPrefix(prefix)
             }),
             let section = Int(unit.layout.text.dropFirst(prefix.count).prefix { $0.isNumber })
@@ -921,14 +921,14 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         let screen = collectionView.bounds
         let showsChange = collectionView.indexPathsForVisibleItems.allSatisfy { indexPath in
             guard indexPath.item < messages.count,
-                let reply = messages[indexPath.item].existingDocument?.reply.layout,
+                let layout = messages[indexPath.item].existingDocument?.storage.layout,
                 let row = collectionView.layoutAttributesForItem(at: indexPath)?.frame
             else {
                 return true
             }
             let top = max(0, screen.minY - row.minY)
             let bottom = max(top, min(row.height, screen.maxY - row.minY))
-            return reply.hasCurrentLayout(in: top..<bottom)
+            return layout.hasCurrentLayout(in: top..<bottom)
         }
         if showsChange {
             relayouts[relayouts.count - 1].visibleMilliseconds =
@@ -945,7 +945,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         if kind == .resizeLong {
             narrowing = step.isMultiple(of: 2) ? 0 : Scenario.resizeNarrowing
             for message in messages {
-                message.existingDocument?.width = replyWidth
+                message.existingDocument?.width = documentWidth
             }
             let context = UICollectionViewFlowLayoutInvalidationContext()
             context.invalidateFlowLayoutDelegateMetrics = true
@@ -1068,7 +1068,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         let top = collectionView.bounds.minY
         for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
             guard indexPath.item < messages.count,
-                let reply = messages[indexPath.item].existingDocument?.reply.layout,
+                let layout = messages[indexPath.item].existingDocument?.storage.layout,
                 let row = collectionView.layoutAttributesForItem(at: indexPath)?.frame,
                 row.maxY > top
             else {
@@ -1080,7 +1080,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 width: row.width,
                 height: collectionView.bounds.maxY - max(top, row.minY)
             )
-            if let unit = reply.units(in: area).first {
+            if let unit = layout.units(in: area).first {
                 return place(of: unit.id, in: indexPath.item)
             }
         }
@@ -1089,11 +1089,11 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
     /// Returns the place of a unit of a row's document, or `nil` if the document has no such
     /// laid-out unit.
-    private func place(of unit: ReplyUnitID, in item: Int) -> ScreenPlace? {
+    private func place(of unit: LayoutFragmentID, in item: Int) -> ScreenPlace? {
         guard item < messages.count,
-            let reply = messages[item].existingDocument?.reply.layout,
+            let layout = messages[item].existingDocument?.storage.layout,
             let row = collectionView.layoutAttributesForItem(at: IndexPath(item: item, section: 0)),
-            let placed = reply.allUnits().first(where: { $0.id == unit })
+            let placed = layout.allUnits().first(where: { $0.id == unit })
         else {
             return nil
         }
@@ -1397,7 +1397,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// Where a laid-out unit of a row was when a UI update committed.
     private struct ScreenPlace {
         var item: Int
-        var unit: ReplyUnitID
+        var unit: LayoutFragmentID
 
         /// The distance in points from the top of the row's document to the top of the unit.
         var unitTop: CGFloat

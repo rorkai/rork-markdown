@@ -7,8 +7,8 @@ use rork_markdown_core::{Record, RecordKind};
 
 use super::TextElement;
 use crate::block_text::{lines, segment_text, source};
+use crate::content::{LINES_PER_UNIT as LINES_PER_ELEMENT, PartContent};
 use crate::display_list::WritingDirection;
-use crate::reply::{LINES_PER_UNIT as LINES_PER_ELEMENT, PartContent};
 
 const LINE_FEED: u16 = 0x0A;
 const CARRIAGE_RETURN: u16 = 0x0D;

@@ -9,12 +9,12 @@ package struct PlacedUnit {
     package let serial: UInt64
 
     /// Names the unit across its layouts.
-    package let id: ReplyUnitID
+    package let id: LayoutFragmentID
 
     /// The unit's layout.
     package let layout: any UnitLayout
 
-    /// Runs of the layout's lines, each at most ``ReplyLayout/maximumTileHeight`` tall.
+    /// Runs of the layout's lines, each at most ``DocumentLayout/maximumTileHeight`` tall.
     ///
     /// A table row has a single run whatever its height, because the lines of its cells lie side by
     /// side.
@@ -101,7 +101,7 @@ package struct PlacedUnit {
 
 /// Names a unit of a document across the layouts of its block, until the document removes or
 /// replaces the block.
-package struct ReplyUnitID: Hashable, Sendable {
+package struct LayoutFragmentID: Hashable, Sendable {
     let block: UInt64
     fileprivate let version: UInt64
 
@@ -110,7 +110,7 @@ package struct ReplyUnitID: Hashable, Sendable {
 
     /// The name of the unit right after this one in the same part of its block.
     var next: Self {
-        ReplyUnitID(block: block, version: version, index: index + 1)
+        LayoutFragmentID(block: block, version: version, index: index + 1)
     }
 
     /// Returns whether two units belong to the same block, also when it splits at a card.
@@ -190,7 +190,7 @@ package struct PlacedTaskBox {
     package let unitTop: CGFloat
 
     /// The width of the document in points.
-    package let replyWidth: CGFloat
+    package let documentWidth: CGFloat
 
     /// The frame of the box, in points from the top-left corner of the document.
     package var frame: CGRect {
@@ -205,7 +205,7 @@ package struct PlacedTaskBox {
     package var touchArea: CGRect {
         let area = box.touchArea
         let left = max(area.minX, -Self.reachPastEdge)
-        let right = min(area.maxX, replyWidth + Self.reachPastEdge)
+        let right = min(area.maxX, documentWidth + Self.reachPastEdge)
         return CGRect(
             x: left,
             y: unitTop + area.minY,
@@ -359,7 +359,7 @@ package struct PlacedCard {
 /// Every change reports how far it moved the content at ``anchor``, so that a scroll view can keep
 /// the content the reader is looking at where it is.
 @MainActor
-package final class ReplyLayout {
+package final class DocumentLayout {
     /// The largest height in points of a run of lines that draws as one tile.
     package nonisolated static let maximumTileHeight: CGFloat = 512
 
@@ -636,7 +636,7 @@ package final class ReplyLayout {
     ///
     /// Their blocks and those in between keep their layouts at a new width until the new ones are
     /// ready, so the selection stays and a copy meanwhile has all of its text.
-    package var selectedUnits: (first: ReplyUnitID, last: ReplyUnitID)?
+    package var selectedUnits: (first: LayoutFragmentID, last: LayoutFragmentID)?
 
     /// Where the anchor is in a unit that has no layout at the document's width yet, or `nil`.
     ///
@@ -1122,7 +1122,8 @@ package final class ReplyLayout {
         }
 
         /// The earlier width of the document that the height of the block belongs to while the
-        /// block waits for ``ReplyLayout/updateHeightsOffScreen()``, or `nil` if it does not wait.
+        /// block waits for ``DocumentLayout/updateHeightsOffScreen()``, or `nil` if it does not
+        /// wait.
         ///
         /// A new ``estimate`` ends the wait.
         var earlierWidth: CGFloat?
@@ -1314,7 +1315,7 @@ package final class ReplyLayout {
                 let previous = units[position - 1]
                 units[position].offset =
                     previous.offset
-                    + ReplyLayout.distance(from: previous.layout, to: units[position].layout)
+                    + DocumentLayout.distance(from: previous.layout, to: units[position].layout)
             }
         }
 
@@ -1441,7 +1442,7 @@ package final class ReplyLayout {
             guard let ink = layout.verticalInkExtent else {
                 return
             }
-            let shift = layout.inkCanLeaveItsLine ? ReplyLayout.drawingShift : 0
+            let shift = layout.inkCanLeaveItsLine ? DocumentLayout.drawingShift : 0
             above = max(above, -ink.lowerBound)
             below = max(below, ink.upperBound + shift - layout.height)
             belowAdvance = max(belowAdvance, ink.upperBound - layout.advance)
@@ -1493,7 +1494,7 @@ package final class ReplyLayout {
         /// Whether the layout calls ``CoreBlockLayout/prepareForDrawing()`` on each unit.
         let preparesDrawing: Bool
 
-        /// The formulas that keep their source, as ``ReplyLayout/formulasShownAsSource`` holds
+        /// The formulas that keep their source, as ``DocumentLayout/formulasShownAsSource`` holds
         /// them.
         let sourceFormulas: Set<UInt32>
 
@@ -1832,7 +1833,8 @@ package final class ReplyLayout {
     ///   - startsOver: Whether the change comes from a new layout of the core, whose every part is
     ///     new. The document then drops the blocks that it has.
     ///   - isComplete: Whether the text after the change is final.
-    package func apply(_ change: ReplyChange, startsOver: Bool, isComplete: Bool = false) {
+    package func apply(_ change: DocumentContentChange, startsOver: Bool, isComplete: Bool = false)
+    {
         let awaitedHeight = awaitedText.map { estimateHeight(of: $0) }
         awaitedText = nil
         let isEdit = awaitsEdit && !startsOver
@@ -1902,7 +1904,7 @@ package final class ReplyLayout {
     /// text on the screen, as a table does once the line below its header row arrives, would then
     /// leave a gap for a frame. With an estimate, the frame that shows the change lays the part
     /// out.
-    private func estimateHeights(ofNewParts change: ReplyChange) {
+    private func estimateHeights(ofNewParts change: DocumentContentChange) {
         let indexes = change.parts.filter { $0.change == .new || $0.change == .replaced }
             .map(\.index)
         for index in indexes where entries[index].units.isEmpty && !entries[index].isCustom {
@@ -2605,11 +2607,11 @@ package final class ReplyLayout {
     /// Returns where the card of a block lies, in points from the left edge of the document.
     private func cardExtent(of entry: Entry) -> Range<CGFloat> {
         let content = content(of: entry)
-        let showsInkBesideReply =
+        let showsInkBesideDocument =
             entry.wideFormula != nil
             && styleReference(of: entry).style.mathBlockBackground == nil
         let columns = cardColumns(of: entry)
-        let left = showsInkBesideReply ? content.lowerBound : columns.lowerBound
+        let left = showsInkBesideDocument ? content.lowerBound : columns.lowerBound
         return content.clamped(to: left..<columns.upperBound)
     }
 
@@ -2802,7 +2804,7 @@ package final class ReplyLayout {
     /// - Parameter id: The unit's id.
     /// - Returns: The unit's latest layout, or `nil` if the document removed or replaced its block
     ///   or the unit is not laid out.
-    package func unit(_ id: ReplyUnitID) -> PlacedUnit? {
+    package func unit(_ id: LayoutFragmentID) -> PlacedUnit? {
         guard let index = entryIndex(of: id) else {
             return nil
         }
@@ -2818,7 +2820,7 @@ package final class ReplyLayout {
     /// - Parameter id: The unit's id.
     /// - Returns: `nil` if the document removed or replaced the unit's block or the unit is not
     ///   laid out.
-    func shownUnit(_ id: ReplyUnitID) -> (unit: LayoutUnit, style: CoreLayoutStyle)? {
+    func shownUnit(_ id: LayoutFragmentID) -> (unit: LayoutUnit, style: CoreLayoutStyle)? {
         guard let index = entryIndex(of: id) else {
             return nil
         }
@@ -2837,7 +2839,7 @@ package final class ReplyLayout {
     ///
     /// - Parameter id: The unit's id.
     /// - Returns: `nil` if the document removed or replaced the unit's block.
-    func firstUnit(besides id: ReplyUnitID) -> LayoutUnit? {
+    func firstUnit(besides id: LayoutFragmentID) -> LayoutUnit? {
         guard let index = entryIndex(of: id) else {
             return nil
         }
@@ -2855,15 +2857,15 @@ package final class ReplyLayout {
     ///   - id: The unit.
     /// - Returns: The text, or `nil` when the block is gone and while a block of code, math or HTML is
     ///   not laid out from its start to its end.
-    func wholeText(around paragraph: Range<Int>, in id: ReplyUnitID) -> ReplyTextRange? {
+    func wholeText(around paragraph: Range<Int>, in id: LayoutFragmentID) -> DocumentTextRange? {
         guard let index = entryIndex(of: id) else {
             return nil
         }
         let entry = entries[index]
         guard [.code, .math, .html].contains(entry.plan.rootKind) else {
             return (
-                ReplyTextPosition(unit: id, offset: paragraph.lowerBound),
-                ReplyTextPosition(unit: id, offset: paragraph.upperBound)
+                DocumentTextPosition(unit: id, offset: paragraph.lowerBound),
+                DocumentTextPosition(unit: id, offset: paragraph.upperBound)
             )
         }
         guard !entry.units.isEmpty, entry.firstUnitIndex == 0,
@@ -2874,8 +2876,8 @@ package final class ReplyLayout {
         let first = place(0, of: entry)
         let last = place(entry.units.count - 1, of: entry)
         return (
-            ReplyTextPosition(unit: first.id, offset: 0),
-            ReplyTextPosition(unit: last.id, offset: last.layout.textLength)
+            DocumentTextPosition(unit: first.id, offset: 0),
+            DocumentTextPosition(unit: last.id, offset: last.layout.textLength)
         )
     }
 
@@ -2926,7 +2928,7 @@ package final class ReplyLayout {
     /// - Parameter id: The unit's id.
     /// - Returns: The next laid-out unit, which can be in a later block, or `nil` if there is none
     ///   or the document removed or replaced the unit's block.
-    package func unit(after id: ReplyUnitID) -> PlacedUnit? {
+    package func unit(after id: LayoutFragmentID) -> PlacedUnit? {
         guard let index = entryIndex(of: id) else {
             return nil
         }
@@ -2942,7 +2944,7 @@ package final class ReplyLayout {
     /// - Parameter id: The unit's id.
     /// - Returns: The previous laid-out unit, which can be in an earlier block, or `nil` if there
     ///   is none or the document removed or replaced the unit's block.
-    package func unit(before id: ReplyUnitID) -> PlacedUnit? {
+    package func unit(before id: LayoutFragmentID) -> PlacedUnit? {
         guard let index = entryIndex(of: id) else {
             return nil
         }
@@ -2958,7 +2960,8 @@ package final class ReplyLayout {
     /// Returns the order of two units in the text.
     ///
     /// - Returns: The order, or `nil` if the document removed or replaced the block of either unit.
-    package func compare(_ first: ReplyUnitID, _ second: ReplyUnitID) -> ComparisonResult? {
+    package func compare(_ first: LayoutFragmentID, _ second: LayoutFragmentID) -> ComparisonResult?
+    {
         guard let firstIndex = entryIndex(of: first), let secondIndex = entryIndex(of: second)
         else {
             return nil
@@ -2971,7 +2974,7 @@ package final class ReplyLayout {
         return order > otherOrder ? .orderedDescending : .orderedSame
     }
 
-    private func entryIndex(of id: ReplyUnitID) -> Int? {
+    private func entryIndex(of id: LayoutFragmentID) -> Int? {
         guard let index = positions[Key(id: id.block)],
             entries[index].version == id.version
         else {
@@ -3044,7 +3047,7 @@ package final class ReplyLayout {
         )
         let closest = nearby.flatMap { unit in
             unit.layout.taskBoxes.map {
-                PlacedTaskBox(box: $0, unitTop: unit.top, replyWidth: width)
+                PlacedTaskBox(box: $0, unitTop: unit.top, documentWidth: width)
             }
         }
         .filter { $0.touchArea.contains(point) }
@@ -3087,7 +3090,7 @@ package final class ReplyLayout {
         let unit = entry.units[index]
         return PlacedUnit(
             serial: unit.serial,
-            id: ReplyUnitID(
+            id: LayoutFragmentID(
                 block: entry.key.id,
                 version: entry.version,
                 index: entry.firstUnitIndex + index
@@ -3122,7 +3125,7 @@ package final class ReplyLayout {
     ///
     /// A new part can go on with the text of a changed part above it in the same block, when a card
     /// split that part.
-    private func insertParts(of change: ReplyChange) -> Int {
+    private func insertParts(of change: DocumentContentChange) -> Int {
         var firstMoved = entries.count
         var above: (id: UInt64, index: Int)?
         for part in change.parts {
@@ -3161,7 +3164,7 @@ package final class ReplyLayout {
     /// A renderer's view keeps the start of its code, because a stream changes code only at its
     /// end. After an edit of the code, the block gets a new view. A block inside a list item whose
     /// box was checked has the same code as before, so it keeps its view.
-    private func updateParts(of change: ReplyChange, isEdit: Bool) -> Int {
+    private func updateParts(of change: DocumentContentChange, isEdit: Bool) -> Int {
         var firstMoved = entries.count
         var shorterParts: Set<Int> = []
         for part in change.parts {
@@ -3199,7 +3202,7 @@ package final class ReplyLayout {
         return firstMoved
     }
 
-    private func update(_ part: ReplyChange.Part, fromUnit unit: Int, record: Int) {
+    private func update(_ part: DocumentContentChange.Part, fromUnit unit: Int, record: Int) {
         let index = part.index
         let highlighted = entries[index].highlightedCode(from: record)
         let shownCode =
@@ -3603,7 +3606,7 @@ package final class ReplyLayout {
     ///   - id: The id of any row of the table.
     /// - Returns: The text of the cell, or `nil` if the row has no such cell or the document
     ///   removed or replaced the table.
-    func headerText(ofColumn column: Int, inTableWithRow id: ReplyUnitID) -> SpokenText? {
+    func headerText(ofColumn column: Int, inTableWithRow id: LayoutFragmentID) -> SpokenText? {
         guard let index = entryIndex(of: id),
             let header = entries[index].plan.sharedUnits(from: 0, to: 1).first
         else {
@@ -5891,7 +5894,7 @@ package final class ReplyLayout {
     }
 }
 
-extension ReplyLayout {
+extension DocumentLayout {
     /// Starts, keeps or drops the views of renderers for the code blocks that a change can
     /// close or alter.
     ///

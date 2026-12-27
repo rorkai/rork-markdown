@@ -22,7 +22,7 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     fileprivate private(set) weak var surface: MarkdownSurfaceView?
 
     /// The rows that are laid out, from top to bottom.
-    private var rows: [ReplyUnitID] = []
+    private var rows: [LayoutFragmentID] = []
 
     /// The ``PlacedUnit/serial`` of each of those rows.
     private var serials: [UInt64] = []
@@ -217,7 +217,7 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
         guard isHeader(part), let row = rows.first else {
             return nil
         }
-        return surface?.reply?.headerText(ofColumn: part.column, inTableWithRow: row)
+        return surface?.layout?.headerText(ofColumn: part.column, inTableWithRow: row)
     }
 
     /// Returns the link of a part in the latest layout of the document, or `nil` if the part has
@@ -232,7 +232,7 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     fileprivate func row(_ index: Int) -> (unit: PlacedUnit, layout: TableRowLayout)? {
         takeLatestRows()
         guard let first = rows.first?.index, rows.indices.contains(index - first),
-            let unit = surface?.reply?.unit(rows[index - first]),
+            let unit = surface?.layout?.unit(rows[index - first]),
             let layout = unit.layout as? TableRowLayout
         else {
             return nil
@@ -312,14 +312,14 @@ package class TablePartElement: CardContentElement {
     }
 
     /// The text of the cell, or `nil` for a link beside other text, which the cell holds too.
-    override var textRange: ReplyTextRange? {
+    override var textRange: DocumentTextRange? {
         guard part.link == nil, let row else {
             return nil
         }
         let range = row.layout.textRange(ofColumn: part.column)
         return (
-            ReplyTextPosition(unit: row.unit.id, offset: range.lowerBound),
-            ReplyTextPosition(unit: row.unit.id, offset: range.upperBound)
+            DocumentTextPosition(unit: row.unit.id, offset: range.lowerBound),
+            DocumentTextPosition(unit: row.unit.id, offset: range.upperBound)
         )
     }
 

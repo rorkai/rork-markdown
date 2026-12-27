@@ -7,9 +7,9 @@ use std::thread;
 use super::*;
 
 mod accessibility;
+mod content;
 mod excerpt;
 mod layout;
-mod reply;
 mod table;
 
 /// Keeps the tests from running at the same time.
@@ -189,7 +189,7 @@ fn the_exports_return_the_patches_of_the_core_parser() {
 #[test]
 fn each_math_option_turns_on_its_delimiter_and_an_unknown_bit_is_unsupported() {
     let _exclusive = exclusive();
-    let reply = b"$x$ and \\(y\\)\n\n$$\nz\n$$\n\n\\[w\\]\n\n```math\nv\n```\n";
+    let text = b"$x$ and \\(y\\)\n\n$$\nz\n$$\n\n\\[w\\]\n\n```math\nv\n```\n";
     let options = [
         (0, MathDelimiters::default()),
         (RMD_PARSER_MATH_DOLLAR, MathDelimiters::DOLLAR),
@@ -202,11 +202,11 @@ fn each_math_option_turns_on_its_delimiter_and_an_unknown_bit_is_unsupported() {
     for (flags, math) in options {
         let mut host = Host::with_flags(flags);
         let mut core = Parser::with_math(math);
-        let (status, buffer) = host.append(reply);
-        let patch = core.push(reply);
+        let (status, buffer) = host.append(text);
+        let patch = core.push(text);
         assert_eq!((status, take(buffer)), (status_of(patch.as_ref()), patch));
-        let (status, buffer) = host.reset(2, reply);
-        assert_eq!((status, take(buffer)), (RMD_OK, core.reset(2, reply).ok()));
+        let (status, buffer) = host.reset(2, text);
+        assert_eq!((status, take(buffer)), (RMD_OK, core.reset(2, text).ok()));
     }
     let mut parser = MaybeUninit::new(ptr::dangling_mut());
     // SAFETY: `parser` is aligned storage for a pointer.

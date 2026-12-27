@@ -405,7 +405,7 @@ package final class TableRowLayout: UnitLayout {
             }
         }
         drawShapes(.background)
-        let heights = area.minY - ReplyLayout.lineReach..<area.maxY + ReplyLayout.lineReach
+        let heights = area.minY - DocumentLayout.lineReach..<area.maxY + DocumentLayout.lineReach
         for cell in cells {
             let drawn = block.lineIndices(of: cell, drawingIn: heights, placedAt: 0)
                 .clamped(to: range)

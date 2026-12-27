@@ -4,16 +4,16 @@ import CRorkMarkdown
 /// `transcript` program of `crates/rork-markdown-benchmark` writes for the same document.
 ///
 /// The document streams with math on in the appends that the Rust program's `appends` function
-/// returns, and a layout follows the parser after each of them. After the finish, the document is
-/// reset to generation 2 with its whole text and finished again. A call that fails writes its
-/// status, which no Rust transcript holds, and ends the document.
+/// returns, and the document's content follows the parser after each of them. After the finish, the
+/// document is reset to generation 2 with its whole text and finished again. A call that fails
+/// writes its status, which no Rust transcript holds, and ends the document.
 enum StreamTranscript {
     static func stream(name: String, text: [UInt8]) -> String {
         let host = Host()
         host.transcript += "document \(name)\n"
         do {
             try host.create()
-            for (index, piece) in ReplyAppends.split(text).enumerated() {
+            for (index, piece) in DocumentAppends.split(text).enumerated() {
                 try host.parse { parser, buffer in
                     piece.withUnsafeBufferPointer { bytes in
                         rmd_parser_append(parser, bytes.baseAddress, bytes.count, &buffer)
@@ -40,7 +40,7 @@ private struct Failure: Error {
     let status: RmdStatus
 }
 
-/// The parser and the layout of one document, as a host app holds them.
+/// The parser and the content of one document, as a host app holds them.
 private final class Host {
     var transcript = ""
 
@@ -51,10 +51,10 @@ private final class Host {
     private var parts: [(id: UInt64, units: [String])] = []
 
     private var parser: OpaquePointer?
-    private var layout: OpaquePointer?
+    private var content: OpaquePointer?
 
     deinit {
-        _ = rmd_reply_layout_free(&layout)
+        _ = rmd_document_content_free(&content)
         _ = rmd_parser_free(&parser)
     }
 
@@ -62,7 +62,7 @@ private final class Host {
         let isSupported = rmd_abi_version() == RMD_ABI_VERSION
         try check("rmd_abi_version", isSupported ? RMD_OK : RMD_UNSUPPORTED)
         try check("rmd_parser_create", rmd_parser_create(RMD_PARSER_MATH_ALL, &parser))
-        try check("rmd_reply_layout_create", rmd_reply_layout_create(&layout))
+        try check("rmd_document_content_create", rmd_document_content_create(&content))
     }
 
     /// Calls an export that changes the parser, and frees the patch that it can return.
@@ -93,8 +93,11 @@ private final class Host {
 
     /// Follows the parser and writes what changed.
     func update() throws(Failure) {
-        var change = RmdReplyChange()
-        try check("rmd_reply_layout_update", rmd_reply_layout_update(layout, parser, &change))
+        var change = RmdDocumentContentChange()
+        try check(
+            "rmd_document_content_update",
+            rmd_document_content_update(content, parser, &change)
+        )
         let removed = Array(UnsafeBufferPointer(start: change.removed, count: change.removed_count))
         parts.removeAll { removed.contains($0.id) }
         for part in UnsafeBufferPointer(start: change.parts, count: change.part_count) {
@@ -144,7 +147,10 @@ private final class Host {
 
     private func describeUnit(_ index: Int, ofPart part: Int) throws(Failure) -> String {
         var unit: OpaquePointer?
-        try check("rmd_reply_layout_unit", rmd_reply_layout_unit(layout, part, index, &unit))
+        try check(
+            "rmd_document_content_element",
+            rmd_document_content_element(content, part, index, &unit)
+        )
         defer { _ = rmd_layout_unit_free(&unit) }
         var contents = RmdLayoutUnitContents()
         try check("rmd_layout_unit_contents", rmd_layout_unit_contents(unit, &contents))

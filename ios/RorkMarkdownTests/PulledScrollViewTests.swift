@@ -4,8 +4,10 @@ import UIKit
 @testable import RorkMarkdown
 
 @MainActor
-@Test("A reply that grows during a pull past the end moves with the bounce and is followed again")
-func replyIsFollowedAgainAfterAPullPastTheEnd() async throws {
+@Test(
+    "A document that grows during a pull past the end moves with the bounce and is followed again"
+)
+func documentIsFollowedAgainAfterAPullPastTheEnd() async throws {
     let chat = try await PulledChat()
     let end = chat.end
     chat.touchDown()
@@ -29,10 +31,10 @@ func replyIsFollowedAgainAfterAPullPastTheEnd() async throws {
 
 @MainActor
 @Test(
-    "A reader at the end returns there when the finger lifts after the reply outgrew the pull",
+    "A reader at the end returns there when the finger lifts after the document outgrew the pull",
     arguments: [0, 100] as [CGFloat]
 )
-func liftedFingerReturnsToTheEndOfAReplyThatOutgrewThePull(pull: CGFloat) async throws {
+func liftedFingerReturnsToTheEndOfADocumentThatOutgrewThePull(pull: CGFloat) async throws {
     let chat = try await PulledChat()
     let end = chat.end
     chat.touchDown()
@@ -90,7 +92,7 @@ func bounceOfAListEndsWhereItMoved() async throws {
 }
 
 @MainActor
-@Test("A bounce ends at the new end even if it moves on before the reply's view scrolls")
+@Test("A bounce ends at the new end even if it moves on before the document's view scrolls")
 func bounceThatMovesOnAfterTheListMovedEndsAtTheEnd() async throws {
     let chat = try await PulledChat()
     let end = chat.end
@@ -123,7 +125,7 @@ func flickAfterABounceThatMovedToTheEndGoesOn() async throws {
 }
 
 @MainActor
-@Test("A reader who drags above the end after a pull past it stays there while the reply grows")
+@Test("A reader who drags above the end after a pull past it stays there while the document grows")
 func readerWhoDragsAboveTheEndAfterAPullStaysThere() async throws {
     let chat = try await PulledChat()
     let end = chat.end
@@ -138,8 +140,8 @@ func readerWhoDragsAboveTheEndAfterAPullStaysThere() async throws {
 }
 
 @MainActor
-@Test("A reader who flicks up after the reply outgrew the pull leaves the end")
-func readerWhoFlicksUpAfterTheReplyOutgrewThePullLeavesTheEnd() async throws {
+@Test("A reader who flicks up after the document outgrew the pull leaves the end")
+func readerWhoFlicksUpAfterTheDocumentOutgrewThePullLeavesTheEnd() async throws {
     let chat = try await PulledChat()
     let end = chat.end
     chat.touchDown()
@@ -155,8 +157,8 @@ func readerWhoFlicksUpAfterTheReplyOutgrewThePullLeavesTheEnd() async throws {
 }
 
 @MainActor
-@Test("A reader at the end stays there when the app adds content below a finished reply")
-func readerAtTheEndSeesWhatTheAppAddsBelowAReply() async throws {
+@Test("A reader at the end stays there when the app adds content below a finished document")
+func readerAtTheEndSeesWhatTheAppAddsBelowADocument() async throws {
     let chat = try await PulledChat()
     await chat.stream(paragraphs: 40)
     let end = chat.end
@@ -166,7 +168,7 @@ func readerAtTheEndSeesWhatTheAppAddsBelowAReply() async throws {
 }
 
 @MainActor
-@Test("A reader above the end stays there when the app adds content below a finished reply")
+@Test("A reader above the end stays there when the app adds content below a finished document")
 func readerAboveTheEndStaysThereWhenTheAppAddsContent() async throws {
     let chat = try await PulledChat()
     await chat.stream(paragraphs: 40)
@@ -214,8 +216,8 @@ func contentBelowATextThatReplacedAnotherDoesNotScroll() async throws {
 }
 
 @MainActor
-@Test("An animated scroll that the app starts as it adds content below a reply goes on")
-func appScrollsAsItAddsContentBelowAReply() async throws {
+@Test("An animated scroll that the app starts as it adds content below a document goes on")
+func appScrollsAsItAddsContentBelowADocument() async throws {
     let chat = try await PulledChat()
     await chat.stream(paragraphs: 40)
     chat.addContentBelow(50, scrolls: false)
@@ -281,7 +283,7 @@ private struct PulledChat {
     let scrollView = PulledScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
     private let window: UIWindow
     private let touch = UITouch()
-    private let document = ReplyDocument(width: 320, style: TextSize.standard.style)
+    private let document = DocumentStorage(width: 320, style: TextSize.standard.style)
     private let surface = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: 320, height: 1))
 
     init() async throws {
@@ -289,7 +291,7 @@ private struct PulledChat {
         scrollView.contentInsetAdjustmentBehavior = .never
         surface.keepsVisibleContentInPlace = true
         surface.allowsTextSelection = true
-        surface.reply = document.layout
+        surface.layout = document.layout
         scrollView.addSubview(surface)
         window.addSubview(scrollView)
         window.isHidden = false
@@ -371,7 +373,7 @@ private struct PulledChat {
     /// Selects the first characters of the document.
     func selectText() throws {
         let start = try #require(document.layout.textStart)
-        surface.selection = (start, ReplyTextPosition(unit: start.unit, offset: 5))
+        surface.selection = (start, DocumentTextPosition(unit: start.unit, offset: 5))
     }
 
     func clearSelection() {

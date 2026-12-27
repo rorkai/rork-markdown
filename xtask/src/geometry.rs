@@ -1,4 +1,4 @@
-//! Compares two folders that the benchmark app's `reply-geometry` scenario wrote.
+//! Compares two folders that the benchmark app's `document-geometry` scenario wrote.
 //!
 //! Each file lists where everything in one document lies, one item in each row, as in `line 3/12
 //! end=20 x=0 y=20.25`. An item is found in the other file by its kind and place, so an item that

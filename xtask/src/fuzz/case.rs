@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rork_markdown_core::{MathDelimiters, Parser, Record};
-use rork_markdown_layout::reply::{LayoutUnit, PartChange, ReplyLayout};
+use rork_markdown_layout::content::{DocumentContent, LayoutUnit, PartChange};
 use rork_markdown_oracle::Consumer;
 
 use super::document::Page;
@@ -137,7 +137,7 @@ pub fn run(steps: &[Step], math: MathDelimiters) -> Result<(), Failure> {
         consumer: Consumer::new(),
         layout: Layout::default(),
         shown: 0,
-        reply: Vec::new(),
+        text: Vec::new(),
         step: 0,
     };
     PANIC.with_borrow_mut(Option::take);
@@ -164,7 +164,7 @@ struct Run {
     consumer: Consumer,
     layout: Layout,
     shown: usize,
-    reply: Vec<u8>,
+    text: Vec<u8>,
     step: usize,
 }
 
@@ -219,7 +219,7 @@ impl Run {
                     .parser
                     .reset(generation, bytes)
                     .map_err(|error| error.to_string())?;
-                self.reply.clone_from(bytes);
+                self.text.clone_from(bytes);
                 self.consumer.reset(generation, self.parser.text());
                 self.shown = self.parser.text().len();
                 apply(&mut self.consumer, &patch)
@@ -245,7 +245,7 @@ impl Run {
         let finished = self.parser.is_finished();
         let patch = self.parser.push(bytes);
         if !finished {
-            self.reply.extend_from_slice(bytes);
+            self.text.extend_from_slice(bytes);
             Ok(patch)
         } else if patch.is_some() {
             Err("a push after the finish returns a patch".into())
@@ -262,7 +262,7 @@ impl Run {
     /// must find the same content in it, as [`compares_with_comrak`] says.
     fn compare(&self) -> Result<(), String> {
         let mut reference = Parser::with_math(self.math);
-        let _ = reference.push(&self.reply);
+        let _ = reference.push(&self.text);
         let name = if self.parser.is_finished() {
             let _ = reference.finish();
             "a one-shot parse"
@@ -271,7 +271,7 @@ impl Run {
         };
         if self.parser.text() != reference.text() {
             return Err(format!(
-                "the parser decodes the reply into other text than {name}.\n  the parser: {}\n  {name}: {}",
+                "the parser decodes the document into other text than {name}.\n  the parser: {}\n  {name}: {}",
                 Quoted(self.parser.text().as_bytes()),
                 Quoted(reference.text().as_bytes())
             ));
@@ -316,7 +316,7 @@ impl Run {
 /// The layout of the document, with the parts that a host holds after it applied every change.
 #[derive(Default)]
 struct Layout {
-    reply: ReplyLayout,
+    content: DocumentContent,
     generation: u64,
     parts: Vec<Part>,
     page: Page,
@@ -334,12 +334,12 @@ impl Layout {
             self.generation = parser.generation();
             self.parts.clear();
         }
-        let mut whole = ReplyLayout::new();
+        let mut whole = DocumentContent::new();
         let _ = whole.update(&mut parser.clone());
-        let change = self.reply.update(parser);
+        let change = self.content.update(parser);
         self.parts.retain(|(id, _)| !change.removed.contains(id));
         for part in &change.parts {
-            let Some((id, units)) = self.reply.part(part.index) else {
+            let Some((id, units)) = self.content.part(part.index) else {
                 return Err(format!("the layout has no part {}", part.index));
             };
             let units = units.units();
@@ -380,24 +380,24 @@ impl Layout {
         let expected: Vec<Part> = expected.collect();
         if self.parts != expected {
             return Err(format!(
-                "a host holds other units than a layout of the whole reply.\n  the host: {:?}\n  the layout: {expected:?}",
+                "a host holds other units than a layout of the whole document.\n  the host: {:?}\n  the layout: {expected:?}",
                 self.parts
             ));
         }
         for (_, units) in &self.parts {
             units.iter().try_for_each(|unit| text::check(unit))?;
         }
-        if self.reply.hidden_wait() != whole.hidden_wait() {
-            return Err("the layout hides other text than one of the whole reply".into());
+        if self.content.hidden_wait() != whole.hidden_wait() {
+            return Err("the layout hides other text than one of the whole document".into());
         }
         let is_complete = parser.is_finished();
         self.page
-            .follow(&self.reply, &change, starts_over, is_complete)
+            .follow(&self.content, &change, starts_over, is_complete)
     }
 
     /// Compares the places of the blocks with those of the same text laid out whole.
     fn finish(&mut self, parser: &Parser) -> Result<(), String> {
-        let mut whole = ReplyLayout::new();
+        let mut whole = DocumentContent::new();
         let change = whole.update(&mut parser.clone());
         self.page.finish(&whole, &change)
     }

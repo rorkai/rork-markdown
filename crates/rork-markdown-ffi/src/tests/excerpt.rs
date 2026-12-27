@@ -1,6 +1,6 @@
 //! Tests of the export that writes a selection.
 
-use super::reply::{Reply, free, take_patch};
+use super::content::{TestContent, free, take_patch};
 use super::*;
 
 fn export(
@@ -18,12 +18,12 @@ fn export(
 /// Lays out a document, calls `body` with the first unit of its first part, and frees the unit.
 fn with_unit(text: &str, body: impl FnOnce(*const RmdLayoutUnit)) {
     let mut host = Host::with_flags(RMD_PARSER_MATH_ALL);
-    let mut reply = Reply::new();
+    let mut content = TestContent::new();
     take_patch(host.append(text.as_bytes()));
-    assert_eq!(reply.update(&mut host).0, RMD_OK);
-    let (status, unit) = reply.unit(0, 0);
+    assert_eq!(content.update(&mut host).0, RMD_OK);
+    let (status, unit) = content.unit(0, 0);
     assert_eq!(status, RMD_OK);
-    drop(reply);
+    drop(content);
     body(unit);
     free(unit);
 }

@@ -4,9 +4,9 @@ package import UIKit
 /// and the documents that ``Markdown/prepareForDisplay(_:width:environment:)`` laid out.
 ///
 /// SwiftUI can create two views for one row of a list in the same frame, one that measures the row
-/// and one that shows it. The first layouts of a frame share ``ReplyLayout/synchronousBudget``, so
-/// the first view can leave no time for the second. The second view takes the finished blocks from
-/// here instead of estimating their heights, so both views have the same height.
+/// and one that shows it. The first layouts of a frame share ``DocumentLayout/synchronousBudget``,
+/// so the first view can leave no time for the second. The second view takes the finished blocks
+/// from here instead of estimating their heights, so both views have the same height.
 ///
 /// A document finds only blocks that its own layout would give it, as ``Conditions`` and
 /// ``Blocks/block(units:codeColors:cardInsets:tableRoom:)`` describe. The next frame drops them
@@ -49,7 +49,7 @@ package final class RecentBlockLayouts {
 
     /// A block whose every unit is laid out.
     struct Block {
-        let units: [ReplyLayout.LaidOutUnit]
+        let units: [DocumentLayout.LaidOutUnit]
 
         /// The columns of a table, or `nil` for another block.
         let table: MeasuredTable?
@@ -141,7 +141,7 @@ package final class RecentBlockLayouts {
         fileprivate func release() {
             let layouts = blocks.values.joined().flatMap { $0.units.map(\.layout) }
             blocks = [:]
-            ReplyLayout.release(layouts)
+            DocumentLayout.release(layouts)
         }
     }
 
@@ -149,7 +149,7 @@ package final class RecentBlockLayouts {
     package struct PreparedText {
         let text: String
         let mathDelimiters: MarkdownMathDelimiters
-        let parsed: ReplyDocument.ParsedText
+        let parsed: DocumentStorage.ParsedText
         let blocks: Blocks
 
         /// The style of ``blocks``, which a view finds only while something holds it.
@@ -160,7 +160,7 @@ package final class RecentBlockLayouts {
             _ other: String,
             with mathDelimiters: MarkdownMathDelimiters
         ) -> Bool {
-            self.mathDelimiters == mathDelimiters && ReplyDocument.hasSameBytes(text, other)
+            self.mathDelimiters == mathDelimiters && DocumentStorage.hasSameBytes(text, other)
         }
     }
 
@@ -177,8 +177,8 @@ package final class RecentBlockLayouts {
     /// About how many bytes of memory the documents that wait for a view keep.
     package private(set) var byteCount = 0
 
-    private let nextFrame: ReplyLayout.FrameScheduler
-    private let wait: ReplyLayout.HighlightPause
+    private let nextFrame: DocumentLayout.FrameScheduler
+    private let wait: DocumentLayout.HighlightPause
     private var kept: [Blocks] = []
 
     /// The documents that wait for a view, from the oldest to the newest.
@@ -206,8 +206,8 @@ package final class RecentBlockLayouts {
     package init(
         byteLimit: Int,
         notificationCenter: NotificationCenter = .default,
-        wait: @escaping ReplyLayout.HighlightPause = { try? await Task.sleep(for: $0) },
-        nextFrame: @escaping ReplyLayout.FrameScheduler
+        wait: @escaping DocumentLayout.HighlightPause = { try? await Task.sleep(for: $0) },
+        nextFrame: @escaping DocumentLayout.FrameScheduler
     ) {
         self.byteLimit = byteLimit
         self.wait = wait

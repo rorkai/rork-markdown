@@ -19,7 +19,7 @@ public import CoreGraphics
 /// ```
 @_spi(TextEngine) @MainActor public final class MarkdownDocument {
     /// The parsed text and the layout that shows it.
-    package let reply: ReplyDocument
+    package let storage: DocumentStorage
 
     /// The theme and the layout style that the document lays out with.
     private var sharedStyle: SharedLayoutStyle
@@ -59,15 +59,15 @@ public import CoreGraphics
         imageRenderer: (any MarkdownImageRenderer)? = nil
     ) {
         sharedStyle = SharedLayoutStyle.of(theme)
-        reply = ReplyDocument(
+        storage = DocumentStorage(
             width: width,
             style: sharedStyle.style,
             mathDelimiters: mathDelimiters
         )
         self.imageRenderer = imageRenderer
-        reply.layout.setImageRenderer(imageRenderer.map { ImageRenderer($0) })
+        storage.layout.setImageRenderer(imageRenderer.map { ImageRenderer($0) })
         if !text.isEmpty {
-            reply.update(text: text, isComplete: false)
+            storage.update(text: text, isComplete: false)
         }
     }
 
@@ -81,10 +81,10 @@ public import CoreGraphics
     /// change keep their layouts. A finished document then keeps the end that ``finish()`` gave it
     /// until more text arrives.
     public var text: String {
-        get { reply.latestText }
+        get { storage.latestText }
         set {
             isFinished = false
-            reply.update(text: newValue, isComplete: false)
+            storage.update(text: newValue, isComplete: false)
         }
     }
 
@@ -96,7 +96,7 @@ public import CoreGraphics
     /// - Parameter text: The text to add. Calling this after ``finish()`` is a programming error.
     public func append(_ text: String) {
         precondition(!isFinished, "MarkdownDocument takes no text after finish().")
-        reply.append(text)
+        storage.append(text)
     }
 
     /// Ends the text, so the document shows what a parse of the whole text gives.
@@ -105,7 +105,7 @@ public import CoreGraphics
     /// the syntax means.
     public func finish() {
         isFinished = true
-        reply.update(text: reply.latestText, isComplete: true)
+        storage.update(text: storage.latestText, isComplete: true)
     }
 
     /// The fonts, colors and spacing of the text.
@@ -119,7 +119,7 @@ public import CoreGraphics
                 return
             }
             sharedStyle = SharedLayoutStyle.of(newValue)
-            reply.layout.setStyle(sharedStyle.style)
+            storage.layout.setStyle(sharedStyle.style)
         }
     }
 
@@ -130,7 +130,7 @@ public import CoreGraphics
     /// to the current one does nothing. Any other renderer lays the blocks with images out again.
     public var imageRenderer: (any MarkdownImageRenderer)? {
         didSet {
-            reply.layout.setImageRenderer(imageRenderer.map { ImageRenderer($0) })
+            storage.layout.setImageRenderer(imageRenderer.map { ImageRenderer($0) })
         }
     }
 
@@ -139,8 +139,8 @@ public import CoreGraphics
     /// A new width lays the whole text out again, and the height reports the new layout through
     /// ``layoutChangeHandler`` as it arrives.
     public var width: CGFloat {
-        get { reply.layout.width }
-        set { reply.layout.setWidth(newValue) }
+        get { storage.layout.width }
+        set { storage.layout.setWidth(newValue) }
     }
 
     /// The height of the laid-out text in points, with estimates for blocks that are not laid out.
@@ -148,7 +148,7 @@ public import CoreGraphics
     /// Round it up to whole pixels of the display before you give it to a row, as a ``Markdown``
     /// view rounds its own height.
     public var height: CGFloat {
-        reply.layout.height
+        storage.layout.height
     }
 
     /// Whether ``height`` can still change without a change to the text, the theme or the width.
@@ -159,7 +159,7 @@ public import CoreGraphics
     /// hidden for at most 400 milliseconds, and the height leaves it out. Each change of the height
     /// reports through ``layoutChangeHandler``.
     public var isHeightEstimated: Bool {
-        reply.isHeightEstimated
+        storage.isHeightEstimated
     }
 
     /// Lays out on the main actor the units in a rectangle of the document that still need it.
@@ -195,18 +195,18 @@ public import CoreGraphics
     /// - Parameter visibleRect: The rectangle in the document's coordinates that a row shows.
     public func layoutIfNeeded(for visibleRect: CGRect) {
         let visible = visibleRect.minY..<max(visibleRect.minY, visibleRect.maxY)
-        if reply.layout.needsLayout(in: visible) {
-            reply.layout.ensureLayout(in: visible)
+        if storage.layout.needsLayout(in: visible) {
+            storage.layout.ensureLayout(in: visible)
         }
     }
 
     /// Connects the layout's height changes to ``layoutChangeHandler``.
     private func observeHeight() {
         guard layoutChangeHandler != nil else {
-            reply.layout.onHeightChange = nil
+            storage.layout.onHeightChange = nil
             return
         }
-        reply.layout.onHeightChange = { [weak self] oldHeight in
+        storage.layout.onHeightChange = { [weak self] oldHeight in
             guard let self else {
                 return
             }

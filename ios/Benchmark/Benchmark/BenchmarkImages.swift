@@ -87,9 +87,9 @@ struct ImageViewTimes: Encodable {
     ///   - parent: The view that holds the views while they are measured.
     @MainActor
     init?(of document: MarkdownDocument, in parent: UIView) {
-        let reply = document.reply.layout
-        let area = CGRect(x: 0, y: 0, width: reply.width, height: reply.height)
-        var times = reply.images(in: area).map { image in
+        let layout = document.storage.layout
+        let area = CGRect(x: 0, y: 0, width: layout.width, height: layout.height)
+        var times = layout.images(in: area).map { image in
             let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
             let host = ImageHost(image, environment: nil)
             host.view.isHidden = true

@@ -21,7 +21,7 @@ enum LinkCheck {
     ///   empty array when every step worked.
     static func failures() -> [String] {
         var failures = roundTrip(42)
-        failures += streamReply()
+        failures += streamDocument()
         failures += layOutParagraph()
         failures += roundTrip(7)
         return failures
@@ -32,7 +32,7 @@ enum LinkCheck {
         return returned == value ? [] : ["the second library returned \(returned) for \(value)"]
     }
 
-    private static func streamReply() -> [String] {
+    private static func streamDocument() -> [String] {
         guard rmd_abi_version() == RMD_ABI_VERSION else {
             return ["the core reports ABI version \(rmd_abi_version()), not \(RMD_ABI_VERSION)"]
         }

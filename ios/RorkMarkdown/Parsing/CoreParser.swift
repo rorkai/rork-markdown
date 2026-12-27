@@ -2,8 +2,8 @@ import CRorkMarkdown
 
 /// The core parser of one document, called through its C ABI.
 ///
-/// A ``CoreReplyLayout`` reads the blocks that the parser finds. The parser is not thread-safe, so
-/// one owner calls it from one actor at a time.
+/// A ``CoreDocumentContent`` reads the blocks that the parser finds. The parser is not thread-safe,
+/// so one owner calls it from one actor at a time.
 package final class CoreParser {
     /// A call that the core refused or that failed inside the core.
     package struct Failure: Error, Equatable {

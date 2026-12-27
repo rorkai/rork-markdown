@@ -92,7 +92,7 @@ final class SpokenUnit {
     var hasTasks: Bool { !tasks.isEmpty }
 
     /// The name of the unit in the document.
-    private(set) var id: ReplyUnitID
+    private(set) var id: LayoutFragmentID
 
     /// The ``PlacedUnit/serial`` of the layout that the elements read.
     private var serial: UInt64
@@ -538,11 +538,11 @@ final class SpokenUnitElement: CardContentElement {
 
     /// The whole paragraph, heading, list item or quote that the part belongs to, or the whole block
     /// of code, math or HTML.
-    override var textRange: ReplyTextRange? {
+    override var textRange: DocumentTextRange? {
         guard let spoken, let paragraph else {
             return nil
         }
-        return surface?.reply?.wholeText(around: paragraph, in: spoken.id)
+        return surface?.layout?.wholeText(around: paragraph, in: spoken.id)
     }
 
     override var accessibilityLabel: String? {

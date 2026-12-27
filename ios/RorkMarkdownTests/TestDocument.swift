@@ -54,7 +54,7 @@ struct TestDocument: Sendable {
     let source: [UInt16]
 
     /// What shows the document in a layout without blocks.
-    let change: ReplyChange
+    let change: DocumentContentChange
 
     private let mathDelimiters: MarkdownMathDelimiters
     private let isComplete: Bool
@@ -89,7 +89,7 @@ struct TestDocument: Sendable {
         let stream = StreamedDocument(
             markdown,
             mathDelimiters: mathDelimiters,
-            endsReply: isComplete
+            endsDocument: isComplete
         )
         source = Array(markdown.utf16)
         change = stream.reveal(upTo: .max)
@@ -106,7 +106,7 @@ struct TestDocument: Sendable {
     ///
     /// The change leaves out the parts that only moved in the source, because a change to a
     /// streamed document never moves the text after it.
-    func change(since earlier: TestDocument) -> ReplyChange {
+    func change(since earlier: TestDocument) -> DocumentContentChange {
         let (before, now) = (earlier.unitsByPart, unitsByPart)
         let stream = earlier.stream()
         _ = stream.reveal(upTo: .max)
@@ -146,7 +146,7 @@ struct TestDocument: Sendable {
         StreamedDocument(
             String(decoding: source, as: UTF16.self),
             mathDelimiters: mathDelimiters,
-            endsReply: isComplete,
+            endsDocument: isComplete,
             after: earlier
         )
     }

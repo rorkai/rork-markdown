@@ -2,10 +2,11 @@
 import Testing
 import UIKit
 
-/// A selection in a document and the HTML that copying it gives after its ``ReplyExcerpt/opening``.
+/// A selection in a document and the HTML that copying it gives after its
+/// ``DocumentExcerpt/opening``.
 struct HTMLSample: CustomTestStringConvertible, Sendable {
     let testDescription: String
-    let reply: String
+    let text: String
 
     /// The selected part of the text that the document shows, or `nil` for all of it.
     var selection: String?
@@ -13,9 +14,9 @@ struct HTMLSample: CustomTestStringConvertible, Sendable {
     /// The HTML, or `nil` when the selection has no formatting.
     let html: String?
 
-    init(_ name: String, _ reply: String, selecting selection: String? = nil, gives: String?) {
+    init(_ name: String, _ text: String, selecting selection: String? = nil, gives: String?) {
         testDescription = name
-        self.reply = reply
+        self.text = text
         self.selection = selection
         html = gives
     }
@@ -195,30 +196,30 @@ private let samples = [
 @MainActor
 @Test("Copied HTML holds the selected text with tags for its structure", arguments: samples)
 func copiedHTMLHoldsTheSelectedText(sample: HTMLSample) async throws {
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         mathDelimiters: .all
     )
     document.layout.setImageRenderer(ImageRenderer(BoxRenderer()))
-    document.update(text: sample.reply, isComplete: true)
-    let reply = document.layout
-    await reply.laidOut()
-    let start = try #require(reply.textStart)
-    let end = try #require(reply.textEnd)
-    let text = reply.text(from: start, to: end) as NSString
+    document.update(text: sample.text, isComplete: true)
+    let layout = document.layout
+    await layout.laidOut()
+    let start = try #require(layout.textStart)
+    let end = try #require(layout.textEnd)
+    let text = layout.text(from: start, to: end) as NSString
     let range = sample.selection.map { text.range(of: $0) } ?? NSRange(0..<text.length)
-    try #require(range.location != NSNotFound, "The reply shows \(text).")
-    let lower = try #require(reply.position(start, movedBy: range.location))
-    let upper = try #require(reply.position(lower, movedBy: range.length))
-    let html = sample.html.map { ReplyExcerpt.opening + $0 }
-    #expect(reply.excerpt(from: lower, to: upper)?.html() == html)
+    try #require(range.location != NSNotFound, "The document shows \(text).")
+    let lower = try #require(layout.position(start, movedBy: range.location))
+    let upper = try #require(layout.position(lower, movedBy: range.length))
+    let html = sample.html.map { DocumentExcerpt.opening + $0 }
+    #expect(layout.excerpt(from: lower, to: upper)?.html() == html)
 }
 
 @MainActor
 @Test("Copied HTML gives the text on the screen while new text waits for its layout")
 func copiedHTMLFitsTheShownText() async throws {
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "**bold** te", isComplete: false)
     await document.layout.laidOut()
     let start = try #require(document.layout.textStart)
@@ -226,7 +227,7 @@ func copiedHTMLFitsTheShownText() async throws {
     document.update(text: "**bold** text that arrives", isComplete: false)
     #expect(document.layout.text(from: start, to: end) == "bold te")
     let html = document.layout.excerpt(from: start, to: end)?.html()
-    #expect(html == ReplyExcerpt.opening + "<strong>bold</strong> te")
+    #expect(html == DocumentExcerpt.opening + "<strong>bold</strong> te")
 }
 
 @MainActor
@@ -234,12 +235,12 @@ func copiedHTMLFitsTheShownText() async throws {
 func copiedHTMLKeepsTheTagsOfTextInARefusedFont() async throws {
     var style = TextSize.standard.style
     style.body.font = try refusedFont()
-    let document = ReplyDocument(width: LayoutSample.width, style: style)
+    let document = DocumentStorage(width: LayoutSample.width, style: style)
     document.layout.setImageRenderer(ImageRenderer(BoxRenderer()))
     document.update(text: "**bold** ![a cat](/cat.png)", isComplete: true)
     await document.layout.laidOut()
     let start = try #require(document.layout.textStart)
     let end = try #require(document.layout.textEnd)
     let html = document.layout.excerpt(from: start, to: end)?.html()
-    #expect(html == ReplyExcerpt.opening + "<strong>bold</strong> a cat")
+    #expect(html == DocumentExcerpt.opening + "<strong>bold</strong> a cat")
 }

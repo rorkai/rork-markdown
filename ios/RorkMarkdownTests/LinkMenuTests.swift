@@ -9,7 +9,7 @@ import UIKit
 @MainActor
 private func linkMenu(in view: UIView) throws -> LinkMenu {
     let surface = try #require(markdownSurface(in: view))
-    let link = try #require(surface.reply?.allUnits().first?.layout.links.first)
+    let link = try #require(surface.layout?.allUnits().first?.layout.links.first)
     let line = try #require(link.frames.first)
     let point = CGPoint(x: line.midX, y: line.midY)
     _ = surface.hitTest(point, with: nil)
@@ -60,13 +60,13 @@ private final class RightClickRecognizer: UIGestureRecognizer {
 @MainActor
 @Test("A right click on a link goes to the link's menu and not to the text interaction")
 func rightClickOnLinkOpensItsMenu() async throws {
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "[Example](https://example.com) and more", isComplete: true)
     await document.layout.laidOut()
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 100)
     )
-    surface.reply = document.layout
+    surface.layout = document.layout
     let recognizer = RightClickRecognizer()
     surface.addGestureRecognizer(recognizer)
     let link = try #require(document.layout.allUnits().first?.layout.links.first?.frames.first)

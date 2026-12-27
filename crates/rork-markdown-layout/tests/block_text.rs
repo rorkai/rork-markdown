@@ -11,8 +11,8 @@ use rork_markdown_layout::block_text::{
     Heading, Host, ImageRequest, ListItemStart, MarkerWidths, MeasuredLine, Quote, QuotedText,
     TextMarker, TextMarkerKind, ThematicBreak, card_insets,
 };
+use rork_markdown_layout::content::{DocumentContent, LayoutUnit};
 use rork_markdown_layout::display_list::WritingDirection;
-use rork_markdown_layout::reply::{LayoutUnit, ReplyLayout};
 use rork_markdown_layout::style::{
     CodeSpanStyle, FontTraits, LIST_LEVELS, LayoutStyle, LineHeight, LinkStyle, ListStyle, Padding,
     QuoteStyle, StyleFont, TextStyle,
@@ -136,9 +136,9 @@ static OPTIONS: LazyLock<BlockTextOptions<'_>> = LazyLock::new(|| BlockTextOptio
 fn units(markdown: &str) -> Vec<Arc<LayoutUnit>> {
     let mut parser = Parser::with_math(MathDelimiters::ALL);
     let _ = parser.push(markdown.as_bytes());
-    let mut layout = ReplyLayout::new();
-    layout.update(&mut parser);
-    layout
+    let mut content = DocumentContent::new();
+    content.update(&mut parser);
+    content
         .part(0)
         .map_or_default(|(_, units)| units.units().to_vec())
 }
@@ -1065,9 +1065,9 @@ fn the_line_breaks_that_a_cell_leaves_out_show_nothing_of_the_next_cell() -> Res
 fn a_card_starts_where_the_text_of_the_lists_and_quotes_around_it_starts() -> Result {
     let mut parser = Parser::new();
     let _ = parser.push(b"- > 1. a\n  >\n  >    ```\n  >    b\n  >    ```\n");
-    let mut layout = ReplyLayout::new();
-    layout.update(&mut parser);
-    let cards = (0..).map_while(|part| layout.part(part));
+    let mut content = DocumentContent::new();
+    content.update(&mut parser);
+    let cards = (0..).map_while(|part| content.part(part));
     let units: Vec<_> = cards
         .flat_map(|(_, units)| units.units().to_vec())
         .collect();

@@ -16,7 +16,7 @@ package final class LayoutUnit: Sendable {
 
     private nonisolated(unsafe) let pointer: OpaquePointer
 
-    /// Takes ownership of a unit from `rmd_reply_layout_unit`.
+    /// Takes ownership of a unit from `rmd_document_content_element`.
     ///
     /// - Throws: ``CoreParser/Failure`` if the core does not give what it holds.
     init(taking unit: OpaquePointer) throws(CoreParser.Failure) {

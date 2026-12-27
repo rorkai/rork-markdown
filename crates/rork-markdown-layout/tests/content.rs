@@ -4,16 +4,16 @@
 use std::sync::Arc;
 
 use rork_markdown_core::{MathDelimiters, Parser, RecordKind};
-use rork_markdown_layout::display_list::WritingDirection;
-use rork_markdown_layout::reply::{
-    CutContainer, LayoutUnit, PLAIN_TEXT_PART, PartChange, PartContent, ReplyChange, ReplyLayout,
-    SHOWS_WAITING_TEXT,
+use rork_markdown_layout::content::{
+    CutContainer, DocumentContent, DocumentContentChange, LayoutUnit, PLAIN_TEXT_PART, PartChange,
+    PartContent, SHOWS_WAITING_TEXT,
 };
+use rork_markdown_layout::display_list::WritingDirection;
 
 /// A document with the parts that a host holds of it.
 struct Host {
     parser: Parser,
-    layout: ReplyLayout,
+    content: DocumentContent,
     parts: Vec<(u64, Vec<Arc<LayoutUnit>>)>,
 }
 
@@ -21,7 +21,7 @@ impl Host {
     fn new() -> Self {
         Self {
             parser: Parser::with_math(MathDelimiters::ALL),
-            layout: ReplyLayout::new(),
+            content: DocumentContent::new(),
             parts: Vec::new(),
         }
     }
@@ -32,17 +32,17 @@ impl Host {
         host
     }
 
-    fn push(&mut self, text: &str) -> ReplyChange {
+    fn push(&mut self, text: &str) -> DocumentContentChange {
         let _ = self.parser.push(text.as_bytes());
-        let change = self.layout.update(&mut self.parser);
+        let change = self.content.update(&mut self.parser);
         self.apply(&change);
         change
     }
 
-    fn apply(&mut self, change: &ReplyChange) {
+    fn apply(&mut self, change: &DocumentContentChange) {
         self.parts.retain(|(id, _)| !change.removed.contains(id));
         for part in &change.parts {
-            let held = self.layout.part(part.index);
+            let held = self.content.part(part.index);
             assert_eq!(held.map(|(id, _)| id), Some(part.id));
             let units = held.map_or(&[][..], |(_, units)| units.units());
             match part.change {
@@ -77,7 +77,7 @@ impl Host {
     }
 }
 
-/// The parts that a new layout gives for a whole text.
+/// The parts that new content gives for a whole text.
 fn parts(text: &str) -> Vec<(u64, Vec<Arc<LayoutUnit>>)> {
     Host::of(text).parts
 }
@@ -97,9 +97,9 @@ fn text(unit: &LayoutUnit) -> String {
 }
 
 #[test]
-fn a_streamed_reply_gives_a_host_the_units_of_its_whole_text() {
+fn a_streamed_document_gives_a_host_the_elements_of_its_whole_text() {
     let code = |lines: usize| "let value = 1\n".repeat(lines);
-    let reply = [
+    let text = [
         "Before the list, $x$ costs $5 and\n\n",
         "7. One **bold**\n   ```\n   a\n   b\n   ```\n   below\n8. Two\n\n   > - Three\n   >\n",
         "   >   | a | b |\n   >   |---|---|\n   >   | c | d |\n\n9. Four\n10. Five\n\n",
@@ -110,14 +110,14 @@ fn a_streamed_reply_gives_a_host_the_units_of_its_whole_text() {
     .concat();
     for length in [1, 7] {
         let mut host = Host::new();
-        let characters: Vec<char> = reply.chars().collect();
+        let characters: Vec<char> = text.chars().collect();
         for chunk in characters.chunks(length) {
             host.push(&chunk.iter().collect::<String>());
         }
         let streamed: Vec<_> = host.parts.iter().map(without_ids).collect();
         assert_eq!(
             streamed,
-            parts(&reply).iter().map(without_ids).collect::<Vec<_>>()
+            parts(&text).iter().map(without_ids).collect::<Vec<_>>()
         );
     }
 }
@@ -173,7 +173,7 @@ fn a_replacement_names_the_first_line_that_says_something_else() {
     let mut parser = Parser::new();
     let _ = parser.push(b"```\nlet a\nvar b\nlet c\n```\n");
     let _ = parser.finish();
-    let change = host.layout.update(&mut parser);
+    let change = host.content.update(&mut parser);
     let changed = PartChange::Units { from: 0, record: 2 };
     assert_eq!(change.parts[0].change, changed);
 }
@@ -184,7 +184,7 @@ fn a_checked_task_changes_no_other_item() {
     let checked = "- [ ] One\n- [x] Two\n- [ ] Three\n- [ ] Four\n";
     let mut parser = Parser::with_math(MathDelimiters::ALL);
     let _ = parser.push(checked.as_bytes());
-    let change = host.layout.update(&mut parser);
+    let change = host.content.update(&mut parser);
     host.apply(&change);
     let changed = PartChange::Units { from: 1, record: 4 };
     assert_eq!(change.parts[0].change, changed);
@@ -208,7 +208,7 @@ fn a_part_that_loses_its_last_unit_changes_from_the_unit_before_it() {
     assert_eq!(host.parts[0].1.len(), 2);
     let mut parser = Parser::new();
     let _ = parser.push(format!("```\n{lines}").as_bytes());
-    let change = host.layout.update(&mut parser);
+    let change = host.content.update(&mut parser);
     let changed = PartChange::Units {
         from: 0,
         record: 33,
@@ -221,7 +221,7 @@ fn a_block_that_turns_into_a_list_changes_from_its_root() {
     let mut host = Host::of("Intro\n$$x\n- item\n");
     assert_eq!(host.parts[1].1[0].records[0].kind, RecordKind::Math);
     let _ = host.parser.finish();
-    let change = host.layout.update(&mut host.parser);
+    let change = host.content.update(&mut host.parser);
     let changed = PartChange::Units { from: 0, record: 0 };
     assert_eq!(change.parts[1].change, changed);
 }
@@ -359,13 +359,13 @@ fn text_that_the_parser_does_not_read_comes_after_the_blocks() {
 }
 
 #[test]
-fn a_reply_whose_parser_failed_shows_as_plain_text() {
+fn a_document_whose_parser_failed_shows_as_plain_text() {
     let mut host = Host::of("# Title\n\nText");
-    let change = host.layout.show_plain_text("# Title\n\nText and");
+    let change = host.content.show_plain_text("# Title\n\nText and");
     host.apply(&change);
     assert_eq!(host.parts.len(), 1);
     assert_eq!(text(&host.parts[0].1[0]), "# Title\n\nText and");
-    let change = host.layout.show_plain_text("");
+    let change = host.content.show_plain_text("");
     host.apply(&change);
     assert_eq!(host.parts, []);
 }
@@ -373,7 +373,7 @@ fn a_reply_whose_parser_failed_shows_as_plain_text() {
 #[test]
 fn waiting_text_shows_until_the_parser_knows_what_it_is() {
     let mut host = Host::of("It costs $5 and");
-    assert_eq!(host.layout.hidden_wait(), Some(9));
+    assert_eq!(host.content.hidden_wait(), Some(9));
     let shown = |host: &Host| {
         let records = host.parts[0].1[0].records.iter();
         records
@@ -381,22 +381,25 @@ fn waiting_text_shows_until_the_parser_knows_what_it_is() {
             .count()
     };
     assert_eq!(shown(&host), 0);
-    let change = host.layout.show_waiting_text();
+    let change = host.content.show_waiting_text();
     host.apply(&change);
-    assert_eq!((shown(&host), host.layout.hidden_wait()), (1, None));
+    assert_eq!((shown(&host), host.content.hidden_wait()), (1, None));
     host.push(" more");
-    assert_eq!((shown(&host), host.layout.hidden_wait()), (1, None));
-    assert_eq!(host.layout.show_waiting_text(), ReplyChange::default());
+    assert_eq!((shown(&host), host.content.hidden_wait()), (1, None));
+    assert_eq!(
+        host.content.show_waiting_text(),
+        DocumentContentChange::default()
+    );
     host.push("\n\n");
-    assert_eq!((shown(&host), host.layout.hidden_wait()), (0, None));
+    assert_eq!((shown(&host), host.content.hidden_wait()), (0, None));
 }
 
 #[test]
-fn a_layout_finds_what_differs_in_the_reply_of_another_parser() {
+fn a_layout_finds_what_differs_in_the_document_of_another_parser() {
     let mut host = Host::of("One\n\nTwo\n\nThree\n\n");
     let mut other = Parser::new();
     let _ = other.push(b"One\n\n2\n\n");
-    let change = host.layout.update(&mut other);
+    let change = host.content.update(&mut other);
     let changed: Vec<_> = change.parts.iter().map(|part| part.index).collect();
     assert_eq!((changed, change.removed.len()), (vec![1], 1));
 
@@ -404,7 +407,7 @@ fn a_layout_finds_what_differs_in_the_reply_of_another_parser() {
     let mut host = Host::of(&format!("{deep}One"));
     let mut other = Parser::with_math(MathDelimiters::ALL);
     let _ = other.push(format!("{deep}Two").as_bytes());
-    let change = host.layout.update(&mut other);
+    let change = host.content.update(&mut other);
     host.apply(&change);
     assert!(text(&host.parts.last().unwrap().1[0]).ends_with("Two"));
 }

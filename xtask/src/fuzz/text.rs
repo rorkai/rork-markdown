@@ -8,7 +8,7 @@ use rork_markdown_layout::block_text::{
     BlockText, BlockTextOptions, Bounds, CodeColor, Host, ImageRequest, MarkerWidths, MeasuredLine,
     card_insets,
 };
-use rork_markdown_layout::reply::LayoutUnit;
+use rork_markdown_layout::content::LayoutUnit;
 use rork_markdown_layout::style::{
     CodeSpanStyle, FontTraits, LIST_LEVELS, LayoutStyle, LineHeight, LinkStyle, ListStyle, Padding,
     QuoteStyle, StyleFont, TextStyle,
@@ -266,7 +266,7 @@ mod tests {
     use std::sync::Arc;
 
     use rork_markdown_core::{MathDelimiters, Parser};
-    use rork_markdown_layout::reply::ReplyLayout;
+    use rork_markdown_layout::content::DocumentContent;
     use rork_markdown_layout::unit::TextRun;
 
     use super::*;
@@ -285,9 +285,9 @@ mod tests {
     fn unit(markdown: &str) -> Option<Arc<LayoutUnit>> {
         let mut parser = Parser::with_math(MathDelimiters::ALL);
         let _ = parser.push(markdown.as_bytes());
-        let mut layout = ReplyLayout::new();
-        let _ = layout.update(&mut parser);
-        let (_, units) = layout.part(0)?;
+        let mut content = DocumentContent::new();
+        let _ = content.update(&mut parser);
+        let (_, units) = content.part(0)?;
         check(&units.units()[0]).ok()?;
         units.units().first().cloned()
     }

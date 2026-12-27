@@ -173,7 +173,7 @@ struct CodeLineStyle: Sendable {
     }
 }
 
-extension ReplyLayout {
+extension DocumentLayout {
     /// Returns the code of a block's lines joined by line feeds.
     @concurrent
     nonisolated static func joinCode(of units: [LayoutUnit], lineCount: Int) async -> String {

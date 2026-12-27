@@ -112,24 +112,24 @@ final class FormulaTokenizer: UITextInputStringTokenizer {
     /// word can lie past a formula.
     private func formulaEdge(
         from position: UITextPosition,
-        to limit: ReplyTextPosition?,
+        to limit: DocumentTextPosition?,
         isForward: Bool
-    ) -> ReplyTextPosition? {
+    ) -> DocumentTextPosition? {
         guard let position = (position as? SurfaceTextPosition)?.position else {
             return nil
         }
-        return surface?.reply?.formulaEdge(from: position, to: limit, isForward: isForward)
+        return surface?.layout?.formulaEdge(from: position, to: limit, isForward: isForward)
     }
 
     /// Returns the formula that a position lies in, or that starts or ends there in a direction.
     private func formula(
         at position: UITextPosition,
         isForward: Bool
-    ) -> (start: ReplyTextPosition, end: ReplyTextPosition)? {
+    ) -> (start: DocumentTextPosition, end: DocumentTextPosition)? {
         guard let position = (position as? SurfaceTextPosition)?.position else {
             return nil
         }
-        return surface?.reply?.formula(at: position, isForward: isForward)
+        return surface?.layout?.formula(at: position, isForward: isForward)
     }
 
     private static func isForward(_ direction: UITextDirection) -> Bool {

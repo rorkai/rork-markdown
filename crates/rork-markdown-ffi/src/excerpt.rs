@@ -3,11 +3,11 @@
 use std::mem::MaybeUninit;
 use std::ptr;
 
+use rork_markdown_layout::content::LayoutUnit;
 use rork_markdown_layout::excerpt;
-use rork_markdown_layout::reply::LayoutUnit;
 
+use crate::content::RmdLayoutUnit;
 use crate::layout::values;
-use crate::reply::RmdLayoutUnit;
 use crate::{
     Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RmdBuffer, RmdStatus, clear, guarded,
     panic_if_selected,
@@ -49,8 +49,8 @@ pub const RMD_EXPORT_HTML: RmdExportFormat = 1_u32;
 /// # Safety
 ///
 /// `units` points to `unit_count` pointers that nothing changes during the call, unless
-/// `unit_count` is 0. Each of them is null or a unit from `rmd_reply_layout_unit` that has not been
-/// freed. `out_buffer` is null or points to aligned storage for a pointer, which may be
+/// `unit_count` is 0. Each of them is null or a unit from `rmd_document_content_element` that has
+/// not been freed. `out_buffer` is null or points to aligned storage for a pointer, which may be
 /// uninitialized and is not a part of `units`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_layout_units_export(

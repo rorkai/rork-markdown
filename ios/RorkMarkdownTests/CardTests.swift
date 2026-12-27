@@ -106,15 +106,15 @@ func narrowerViewDuringADragKeepsTheOffset() async throws {
 }
 
 @MainActor
-@Test("A card gets narrower with its reply before its code is laid out again")
-func cardGetsNarrowerWithItsReply() async throws {
+@Test("A card gets narrower with its document before its code is laid out again")
+func cardGetsNarrowerWithItsDocument() async throws {
     let jobs = HeldJobs()
     jobs.isHolding = false
     let hosted = try await HostedSurface(text: wideCode, jobs: jobs)
     let card = try #require(firstCard(of: hosted))
     let width = card.frame.width
     jobs.isHolding = true
-    hosted.surface.setsReplyWidth = false
+    hosted.surface.setsDocumentWidth = false
     hosted.document.layout.setWidth(hosted.surface.bounds.width - 40)
     hosted.surface.setNeedsLayout()
     hosted.layOut()
@@ -132,7 +132,7 @@ func cardGetsNarrowerWithItsReply() async throws {
 
 @MainActor
 @Test(
-    "A table wider than the reply shows its first column, and stays in place while it grows",
+    "A table wider than the document shows its first column, and stays in place while it grows",
     arguments: [false, true]
 )
 func wideTableStaysInPlaceWhileItGrows(isRightToLeft: Bool) async throws {

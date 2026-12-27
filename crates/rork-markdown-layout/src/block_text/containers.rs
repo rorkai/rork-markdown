@@ -2,7 +2,7 @@
 
 use rork_markdown_core::{Record, RecordKind};
 
-use crate::reply::{LayoutUnit, PartContent, is_numbered};
+use crate::content::{LayoutUnit, PartContent, is_numbered};
 use crate::style::{FontTraits, LayoutStyle, ListStyle, TextStyle};
 use crate::unit::TextRun;
 

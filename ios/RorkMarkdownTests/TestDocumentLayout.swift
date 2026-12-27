@@ -67,10 +67,10 @@ extension CoreBlockLayout {
     }
 }
 
-extension ReplyLayout {
+extension DocumentLayout {
     /// Shows a document in a layout without blocks.
     func show(_ document: TestDocument, isComplete: Bool = false) {
-        precondition(height == 0, "The reply shows blocks already.")
+        precondition(height == 0, "The document shows blocks already.")
         apply(document.change, startsOver: false, isComplete: isComplete)
     }
 
@@ -97,6 +97,6 @@ extension ReplyLayout {
 
     /// Shows text that the core could not parse.
     func showPlainText(_ text: String) throws {
-        apply(try CoreReplyLayout().showPlainText(text), startsOver: true)
+        apply(try CoreDocumentContent().showPlainText(text), startsOver: true)
     }
 }

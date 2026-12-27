@@ -8,7 +8,7 @@ private func elements(of surface: MarkdownSurfaceView) -> [UIAccessibilityElemen
 }
 
 @MainActor
-@Test("The elements of text and code stay and read the latest text while the reply streams in")
+@Test("The elements of text and code stay and read the latest text while the document streams in")
 func elementsStayWhileTextStreamsIn() async throws {
     let start = """
         > ## Help
@@ -52,7 +52,7 @@ func elementsStayWhileTextStreamsIn() async throws {
     #expect(after[2].accessibilityActivate())
     #expect(opened == ["https://example.com/1"])
 
-    hosted.surface.reply = nil
+    hosted.surface.layout = nil
     #expect(after[0].accessibilityLabel == nil)
     #expect(!after[2].accessibilityActivate())
 }
@@ -160,7 +160,7 @@ func linkStaysWhenAnEarlierLinkArrives() async throws {
     "VoiceOver reads each item of a nested list on its own and says which tasks are done"
 )
 func voiceOverReadsTasksOneByOne() async {
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style
     )
@@ -183,7 +183,7 @@ func voiceOverReadsTasksOneByOne() async {
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
     )
-    surface.reply = document.layout
+    surface.layout = document.layout
     let elements = elements(of: surface)
     #expect(
         elements.map(\.accessibilityLabel) == [
@@ -207,7 +207,7 @@ func voiceOverReadsTasksOneByOne() async {
     "VoiceOver tells the level of a heading and where a quote starts, also inside an item"
 )
 func voiceOverReadsHeadingLevelsAndQuotes() async {
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style
     )
@@ -235,7 +235,7 @@ func voiceOverReadsHeadingLevelsAndQuotes() async {
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
     )
-    surface.reply = document.layout
+    surface.layout = document.layout
     let elements = elements(of: surface)
     #expect(
         elements.map(\.accessibilityLabel) == [
@@ -258,9 +258,9 @@ func voiceOverReadsHeadingLevelsAndQuotes() async {
 }
 
 @MainActor
-@Test("Tasks say whether they are done in the language of their reply, also tasks of one word")
-func tasksReadInTheLanguageOfTheReply() async {
-    let document = ReplyDocument(
+@Test("Tasks say whether they are done in the language of their document, also tasks of one word")
+func tasksReadInTheLanguageOfTheDocument() async {
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style
     )
@@ -276,20 +276,20 @@ func tasksReadInTheLanguageOfTheReply() async {
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
     )
-    surface.reply = document.layout
+    surface.layout = document.layout
     #expect(
         elements(of: surface).map(\.accessibilityValue) == [
             "отмечено", "не отмечено", "не отмечено",
         ]
     )
 
-    let next = ReplyDocument(
+    let next = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style
     )
     next.update(text: "- [x] Water\n- [ ] Gas stove\n- [ ] Sleeping bag and tent", isComplete: true)
     await next.layout.laidOut()
-    surface.reply = next.layout
+    surface.layout = next.layout
     #expect(
         elements(of: surface).map(\.accessibilityValue) == [
             "checked", "not checked", "not checked",

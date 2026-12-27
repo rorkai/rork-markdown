@@ -96,10 +96,10 @@ enum CoreBenchmark {
         let texts = documents.map { name in
             (name, resource(name, extension: "md", subdirectory: "documents"))
         }
-        _ = stream(ReplyAppends.split(texts[0].1), math: true)
+        _ = stream(DocumentAppends.split(texts[0].1), math: true)
         for math in [false, true] {
             for (name, text) in texts {
-                let appends = ReplyAppends.split(text)
+                let appends = DocumentAppends.split(text)
                 var streams: [StreamTimes] = []
                 var oneShots: [UInt64] = []
                 for _ in 0..<runs {
@@ -458,8 +458,8 @@ enum CoreBenchmark {
         while content.utf16.count > openLength {
             content.removeLast()
         }
-        let reply = Array(("$$\n" + content).utf8)
-        let appends = ReplyAppends.split(reply)
+        let document = Array(("$$\n" + content).utf8)
+        let appends = DocumentAppends.split(document)
         var appendTimes: [UInt64] = []
         for _ in 0..<runs {
             var parser = makeParser(math: true)
@@ -467,7 +467,7 @@ enum CoreBenchmark {
             for bytes in appends {
                 let time = append(bytes, to: parser)
                 end += bytes.count
-                if end > reply.count - 512 {
+                if end > document.count - 512 {
                     appendTimes.append(time)
                 }
             }
@@ -560,7 +560,7 @@ enum CoreBenchmark {
     /// screen of a long one. The whole document's time ends when its last result is in place on the
     /// main actor.
     private static func layOut(_ text: String, style: LayoutStyle) async -> LayoutTimes {
-        let screen = ReplyDocument(
+        let screen = DocumentStorage(
             width: layoutWidth,
             style: style,
             mathDelimiters: [],
@@ -573,7 +573,7 @@ enum CoreBenchmark {
         screen.layout.ensureLayout(in: 0..<firstScreenHeight)
         let firstScreen = now() - start
         let jobs = HeldJobs()
-        let whole = ReplyDocument(
+        let whole = DocumentStorage(
             width: layoutWidth,
             style: style,
             mathDelimiters: [],

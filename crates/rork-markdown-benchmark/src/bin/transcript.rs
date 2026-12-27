@@ -2,9 +2,9 @@
 //! `make check-abi` compares with the Swift program's.
 //!
 //! The arguments are the paths of the documents, which are read in the order given. Each document
-//! streams with math on in the appends that [`appends`] returns, and a layout follows the parser
-//! after each of them. After the finish, the document is reset to generation 2 with its whole text
-//! and finished again.
+//! streams with math on in the appends that [`appends`] returns, and the document's content follows
+//! the parser after each of them. After the finish, the document is reset to generation 2 with its
+//! whole text and finished again.
 //!
 //! The transcript gives what each call changed, with a digest of the units that changed, and every
 //! unit in full after each finish.
@@ -16,8 +16,10 @@ use std::process::ExitCode;
 
 use rork_markdown_benchmark::appends;
 use rork_markdown_core::{MathDelimiters, Parser, Record};
+use rork_markdown_layout::content::{
+    DocumentContent, DocumentContentChange, LayoutUnit, PartChange, PartContent,
+};
 use rork_markdown_layout::display_list::WritingDirection;
-use rork_markdown_layout::reply::{LayoutUnit, PartChange, PartContent, ReplyChange, ReplyLayout};
 
 fn main() -> ExitCode {
     let paths: Vec<String> = std::env::args().skip(1).collect();
@@ -44,41 +46,45 @@ fn main() -> ExitCode {
 fn stream(name: &str, text: &str, transcript: &mut String) {
     let _ = writeln!(transcript, "document {name}");
     let mut parser = Parser::with_math(MathDelimiters::ALL);
-    let mut layout = ReplyLayout::new();
+    let mut content = DocumentContent::new();
     for (index, piece) in appends(text).iter().enumerate() {
         let _ = parser.push(piece.as_bytes());
         let _ = writeln!(transcript, "append {}", index + 1);
-        let change = layout.update(&mut parser);
-        write_change(&change, &layout, transcript);
+        let change = content.update(&mut parser);
+        write_change(&change, &content, transcript);
     }
     let _ = parser.finish();
     transcript.push_str("finish\n");
-    let change = layout.update(&mut parser);
-    write_change(&change, &layout, transcript);
-    write_units(&layout, transcript);
+    let change = content.update(&mut parser);
+    write_change(&change, &content, transcript);
+    write_units(&content, transcript);
     let _ = parser.reset(2, text.as_bytes());
     transcript.push_str("reset 2\n");
-    let change = layout.update(&mut parser);
-    write_change(&change, &layout, transcript);
+    let change = content.update(&mut parser);
+    write_change(&change, &content, transcript);
     let _ = parser.finish();
     transcript.push_str("finish\n");
-    let change = layout.update(&mut parser);
-    write_change(&change, &layout, transcript);
-    write_units(&layout, transcript);
+    let change = content.update(&mut parser);
+    write_change(&change, &content, transcript);
+    write_units(&content, transcript);
 }
 
 /// Writes every unit of the document.
-fn write_units(layout: &ReplyLayout, transcript: &mut String) {
-    for (_, units) in (0..layout.part_count()).filter_map(|index| layout.part(index)) {
+fn write_units(content: &DocumentContent, transcript: &mut String) {
+    for (_, units) in (0..content.part_count()).filter_map(|index| content.part(index)) {
         for unit in units.units() {
             write_unit(unit, transcript);
         }
     }
 }
 
-fn write_change(change: &ReplyChange, layout: &ReplyLayout, transcript: &mut String) {
+fn write_change(
+    change: &DocumentContentChange,
+    content: &DocumentContent,
+    transcript: &mut String,
+) {
     for part in &change.parts {
-        let Some((id, units)) = layout.part(part.index) else {
+        let Some((id, units)) = content.part(part.index) else {
             let _ = writeln!(transcript, "part {} has no index", part.id);
             continue;
         };
@@ -104,7 +110,7 @@ fn write_change(change: &ReplyChange, layout: &ReplyLayout, transcript: &mut Str
     for id in &change.removed {
         let _ = writeln!(transcript, "removed {id}");
     }
-    if let Some(start) = layout.hidden_wait() {
+    if let Some(start) = content.hidden_wait() {
         let _ = writeln!(transcript, "waiting {start}");
     }
 }

@@ -34,9 +34,9 @@ enum PanicChecks {
             + [tableRowCreate(), tableRowFree(), unitLayoutCreateRow()]
             + [unitLayoutCreate(), unitLayoutContents()]
             + [unitLayoutParagraph(), unitLayoutDecorations(), unitLayoutFree()]
-            + [replyLayoutCreate(), replyLayoutUpdate()]
-            + [replyLayoutShowPlainText(), replyLayoutShowWaitingText()]
-            + [replyLayoutUnit(), replyLayoutFree()]
+            + [documentContentCreate(), documentContentUpdate()]
+            + [documentContentShowPlainText(), documentContentShowWaitingText()]
+            + [documentContentElement(), documentContentFree()]
             + [layoutUnitContents(), layoutUnitIsEqual(), layoutUnitsExport()]
             + [layoutUnitFree()]
             + [layoutStyleCreate(), layoutStyleFree()]
@@ -786,112 +786,117 @@ enum PanicChecks {
         return check.result
     }
 
-    private static func replyLayoutCreate() -> PanicCheck {
-        var check = Expectations(export: "rmd_reply_layout_create")
+    private static func documentContentCreate() -> PanicCheck {
+        var check = Expectations(export: "rmd_document_content_create")
         var layout = unwritten
-        let status = panicking(in: check.export) { rmd_reply_layout_create(&layout) }
+        let status = panicking(in: check.export) { rmd_document_content_create(&layout) }
         check.expect(status, RMD_PANIC)
-        check.expect(layout == nil, "left a reply layout in its output")
-        check.expect(rmd_reply_layout_create(&layout) == RMD_OK, "failed once the panic was over")
-        _ = rmd_reply_layout_free(&layout)
+        check.expect(layout == nil, "left document content in its output")
+        check.expect(
+            rmd_document_content_create(&layout) == RMD_OK,
+            "failed once the panic was over"
+        )
+        _ = rmd_document_content_free(&layout)
         return check.result
     }
 
-    private static func replyLayoutUpdate() -> PanicCheck {
-        var check = Expectations(export: "rmd_reply_layout_update")
+    private static func documentContentUpdate() -> PanicCheck {
+        var check = Expectations(export: "rmd_document_content_update")
         var parser: OpaquePointer?
         var layout: OpaquePointer?
         guard rmd_parser_create(0, &parser) == RMD_OK,
-            rmd_reply_layout_create(&layout) == RMD_OK
+            rmd_document_content_create(&layout) == RMD_OK
         else {
-            return check.failing("could not create a parser and a reply layout before the check")
+            return check.failing("could not create a parser and document content before the check")
         }
-        var change = RmdReplyChange()
+        var change = RmdDocumentContentChange()
         change.part_count = 99
         let status = panicking(in: check.export) {
-            rmd_reply_layout_update(layout, parser, &change)
+            rmd_document_content_update(layout, parser, &change)
         }
         check.expect(status, RMD_PANIC)
         check.expect(change.part_count == 0, "left \(change.part_count) parts in its output")
         check.expect(
-            rmd_reply_layout_update(layout, parser, &change) == RMD_POISONED,
+            rmd_document_content_update(layout, parser, &change) == RMD_POISONED,
             "did not poison the parser"
         )
         check.expect(
             lastError(of: parser)?.contains(check.export) == true,
             "left a last error that does not name the export"
         )
-        _ = rmd_reply_layout_free(&layout)
+        _ = rmd_document_content_free(&layout)
         _ = rmd_parser_free(&parser)
         return check.result
     }
 
-    private static func replyLayoutShowPlainText() -> PanicCheck {
-        replyLayoutCall(named: "rmd_reply_layout_show_plain_text") { layout, change in
-            rmd_reply_layout_show_plain_text(layout, text, text.count, &change)
+    private static func documentContentShowPlainText() -> PanicCheck {
+        documentLayoutCall(named: "rmd_document_content_show_plain_text") { layout, change in
+            rmd_document_content_show_plain_text(layout, text, text.count, &change)
         }
     }
 
-    private static func replyLayoutShowWaitingText() -> PanicCheck {
-        replyLayoutCall(named: "rmd_reply_layout_show_waiting_text") { layout, change in
-            rmd_reply_layout_show_waiting_text(layout, &change)
+    private static func documentContentShowWaitingText() -> PanicCheck {
+        documentLayoutCall(named: "rmd_document_content_show_waiting_text") { layout, change in
+            rmd_document_content_show_waiting_text(layout, &change)
         }
     }
 
     /// Checks a call that changes a layout and empties it when it panics.
-    private static func replyLayoutCall(
+    private static func documentLayoutCall(
         named export: String,
-        _ call: (OpaquePointer?, inout RmdReplyChange) -> RmdStatus
+        _ call: (OpaquePointer?, inout RmdDocumentContentChange) -> RmdStatus
     ) -> PanicCheck {
         var check = Expectations(export: export)
         var layout = plainTextLayout()
         guard layout != nil else {
             return check.failing("could not lay out plain text before the check")
         }
-        var change = RmdReplyChange()
+        var change = RmdDocumentContentChange()
         change.part_count = 99
         let status = panicking(in: export) { call(layout, &change) }
         check.expect(status, RMD_PANIC)
         check.expect(change.part_count == 0, "left \(change.part_count) parts in its output")
         var unit = unwritten
         check.expect(
-            rmd_reply_layout_unit(layout, 0, 0, &unit) == RMD_INVALID_ARGUMENT,
+            rmd_document_content_element(layout, 0, 0, &unit) == RMD_INVALID_ARGUMENT,
             "left a part in the layout"
         )
         check.expect(call(layout, &change) == RMD_OK, "failed once the panic was over")
-        _ = rmd_reply_layout_free(&layout)
+        _ = rmd_document_content_free(&layout)
         return check.result
     }
 
-    private static func replyLayoutUnit() -> PanicCheck {
-        var check = Expectations(export: "rmd_reply_layout_unit")
+    private static func documentContentElement() -> PanicCheck {
+        var check = Expectations(export: "rmd_document_content_element")
         var layout = plainTextLayout()
         guard layout != nil else {
             return check.failing("could not lay out plain text before the check")
         }
         var unit = unwritten
-        let status = panicking(in: check.export) { rmd_reply_layout_unit(layout, 0, 0, &unit) }
+        let status = panicking(in: check.export) {
+            rmd_document_content_element(layout, 0, 0, &unit)
+        }
         check.expect(status, RMD_PANIC)
         check.expect(unit == nil, "left a unit in its output")
         check.expect(
-            rmd_reply_layout_unit(layout, 0, 0, &unit) == RMD_OK,
+            rmd_document_content_element(layout, 0, 0, &unit) == RMD_OK,
             "failed once the panic was over"
         )
         _ = rmd_layout_unit_free(&unit)
-        _ = rmd_reply_layout_free(&layout)
+        _ = rmd_document_content_free(&layout)
         return check.result
     }
 
-    private static func replyLayoutFree() -> PanicCheck {
-        var check = Expectations(export: "rmd_reply_layout_free")
+    private static func documentContentFree() -> PanicCheck {
+        var check = Expectations(export: "rmd_document_content_free")
         var layout = plainTextLayout()
         guard layout != nil else {
             return check.failing("could not lay out plain text before the check")
         }
-        let status = panicking(in: check.export) { rmd_reply_layout_free(&layout) }
+        let status = panicking(in: check.export) { rmd_document_content_free(&layout) }
         check.expect(status, RMD_PANIC)
-        check.expect(layout == nil, "left the caller's reply layout pointer set")
-        check.expect(rmd_reply_layout_free(&layout) == RMD_OK, "failed on a cleared pointer")
+        check.expect(layout == nil, "left the caller's document content pointer set")
+        check.expect(rmd_document_content_free(&layout) == RMD_OK, "failed on a cleared pointer")
         return check.result
     }
 
@@ -969,9 +974,9 @@ enum PanicChecks {
     /// Returns a layout that holds the text of the checks as plain text.
     private static func plainTextLayout() -> OpaquePointer? {
         var layout: OpaquePointer?
-        var change = RmdReplyChange()
-        guard rmd_reply_layout_create(&layout) == RMD_OK,
-            rmd_reply_layout_show_plain_text(layout, text, text.count, &change) == RMD_OK
+        var change = RmdDocumentContentChange()
+        guard rmd_document_content_create(&layout) == RMD_OK,
+            rmd_document_content_show_plain_text(layout, text, text.count, &change) == RMD_OK
         else {
             return nil
         }
@@ -982,8 +987,8 @@ enum PanicChecks {
     private static func plainTextUnit() -> OpaquePointer? {
         var layout = plainTextLayout()
         var unit: OpaquePointer?
-        _ = rmd_reply_layout_unit(layout, 0, 0, &unit)
-        _ = rmd_reply_layout_free(&layout)
+        _ = rmd_document_content_element(layout, 0, 0, &unit)
+        _ = rmd_document_content_free(&layout)
         return unit
     }
 
@@ -1094,14 +1099,14 @@ enum PanicChecks {
         var parser: OpaquePointer?
         var patch: OpaquePointer?
         var layout: OpaquePointer?
-        var change = RmdReplyChange()
+        var change = RmdDocumentContentChange()
         var unit: OpaquePointer?
         _ = rmd_parser_create(0, &parser)
         _ = rmd_parser_append(parser, markdown, markdown.count, &patch)
-        _ = rmd_reply_layout_create(&layout)
-        _ = rmd_reply_layout_update(layout, parser, &change)
-        _ = rmd_reply_layout_unit(layout, 0, 0, &unit)
-        _ = rmd_reply_layout_free(&layout)
+        _ = rmd_document_content_create(&layout)
+        _ = rmd_document_content_update(layout, parser, &change)
+        _ = rmd_document_content_element(layout, 0, 0, &unit)
+        _ = rmd_document_content_free(&layout)
         _ = rmd_buffer_free(&patch)
         _ = rmd_parser_free(&parser)
         return unit

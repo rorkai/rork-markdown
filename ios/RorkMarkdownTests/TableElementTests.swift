@@ -76,7 +76,7 @@ func activationPointOfLinkCellIsOnTheLink() async throws {
 }
 
 @MainActor
-@Test("The elements of a table stay and read the latest text while the reply streams in")
+@Test("The elements of a table stay and read the latest text while the document streams in")
 func tableElementsStayWhileTextStreamsIn() async throws {
     let start = """
         | Gauge | Notes |
@@ -112,8 +112,8 @@ func tableElementsStayWhileTextStreamsIn() async throws {
 }
 
 @MainActor
-@Test("The elements of a table read and open nothing after the view has shown another reply")
-func tableElementsOfAnotherReplyAreEmpty() async throws {
+@Test("The elements of a table read and open nothing after the view has shown another document")
+func tableElementsOfAnotherDocumentAreEmpty() async throws {
     let hosted = try await HostedSurface(
         text: "| Gauge | Notes |\n| --- | --- |\n| Tipping | [Guide](https://example.com/1) |"
     )
@@ -128,13 +128,13 @@ func tableElementsOfAnotherReplyAreEmpty() async throws {
     }
     #expect(cells.map(\.accessibilityLabel) == ["Tipping", "Guide"])
 
-    hosted.surface.reply = other.document.layout
+    hosted.surface.layout = other.document.layout
     #expect(table.accessibilityElementCount() == 0)
     #expect(table.accessibilityRowCount() == 0)
     #expect(cells.map(\.accessibilityLabel) == [nil, nil])
     #expect(cells.allSatisfy { !$0.accessibilityActivate() })
 
-    hosted.surface.reply = hosted.document.layout
+    hosted.surface.layout = hosted.document.layout
     #expect(cells.map(\.accessibilityLabel) == [nil, nil])
     #expect(cells.allSatisfy { !$0.accessibilityActivate() })
     #expect(opened.isEmpty)
@@ -142,11 +142,11 @@ func tableElementsOfAnotherReplyAreEmpty() async throws {
 
 /// Shows a document of which only the last 100 points are laid out until its jobs run.
 @MainActor
-private func replyAtItsEnd(
+private func documentAtItsEnd(
     _ text: String
-) -> (reply: ReplyLayout, surface: MarkdownSurfaceView, jobs: HeldJobs) {
+) -> (layout: DocumentLayout, surface: MarkdownSurfaceView, jobs: HeldJobs) {
     let jobs = HeldJobs()
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         mathDelimiters: .all,
@@ -156,14 +156,14 @@ private func replyAtItsEnd(
         text: text,
         isComplete: true
     )
-    let reply = document.layout
-    reply.synchronousBudget = .zero
+    let layout = document.layout
+    layout.synchronousBudget = .zero
     let surface = MarkdownSurfaceView(
-        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: reply.height)
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: layout.height)
     )
-    surface.reply = reply
-    reply.ensureLayout(in: (reply.height - 100)..<reply.height)
-    return (reply, surface, jobs)
+    surface.layout = layout
+    layout.ensureLayout(in: (layout.height - 100)..<layout.height)
+    return (layout, surface, jobs)
 }
 
 @MainActor
@@ -174,7 +174,7 @@ func headersComeWithTheLastRows() async throws {
         + "| ![Force](https://example.com/force.png) $F$ | |"
     let rows = (1...40).map { "| Row \($0) | \($0) € | Dry | Slow | None | None |" }
     let text = ([header, "| --- | --: | --- | --- | --- | --- |"] + rows).joined(separator: "\n")
-    let (reply, surface, jobs) = replyAtItsEnd(text)
+    let (layout, surface, jobs) = documentAtItsEnd(text)
     let table = try #require(surface.accessibilityElements?.first as? TableElement)
     #expect(table.accessibilityDataTableCellElement(forRow: 40, column: 0) != nil)
     #expect(table.accessibilityDataTableCellElement(forRow: 0, column: 0) == nil)
@@ -189,7 +189,7 @@ func headersComeWithTheLastRows() async throws {
 
     jobs.isHolding = false
     jobs.startNext()
-    await reply.laidOut()
+    await layout.laidOut()
     for column in 0..<6 {
         let cell = table.accessibilityDataTableCellElement(forRow: 0, column: column)
         #expect(cell != nil && cell === headers[column])
@@ -198,12 +198,12 @@ func headersComeWithTheLastRows() async throws {
 }
 
 @MainActor
-@Test("The formulas of a reply without text take the language of table rows that show later")
+@Test("The formulas of a document without text take the language of table rows that show later")
 func laterRowsTellTheLanguage() async throws {
     let rows = (1...40).map { "| \($0) |" }
     let text =
         ["| Длина и ширина комнаты |", "| --- |"] + rows + ["", "| cm |", "| --- |", "| $x$ |"]
-    let (reply, surface, jobs) = replyAtItsEnd(text.joined(separator: "\n"))
+    let (layout, surface, jobs) = documentAtItsEnd(text.joined(separator: "\n"))
     func language() -> String? {
         let table = surface.accessibilityElements?.last as? TableElement
         let cell = table?.accessibilityDataTableCellElement(forRow: 1, column: 0)
@@ -212,7 +212,7 @@ func laterRowsTellTheLanguage() async throws {
     #expect(language() == "en")
     jobs.isHolding = false
     jobs.startNext()
-    await reply.laidOut()
+    await layout.laidOut()
     #expect(language() == "ru")
 }
 

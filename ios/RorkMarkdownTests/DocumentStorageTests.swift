@@ -4,7 +4,7 @@ import Testing
 import UIKit
 
 @MainActor
-private func shownText(of document: ReplyDocument) async -> [String] {
+private func shownText(of document: DocumentStorage) async -> [String] {
     await document.layout.laidOut()
     return document.layout.allUnits().map {
         $0.layout.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -12,28 +12,28 @@ private func shownText(of document: ReplyDocument) async -> [String] {
 }
 
 @MainActor
-@Test("A reply shows its latest text after it grows, changes, or grows again once complete")
-func replyShowsLatestText() async {
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+@Test("A document shows its latest text after it grows, changes, or grows again once complete")
+func documentShowsLatestText() async {
+    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "# Plan\n\nFirst st", isComplete: false)
     document.update(text: "# Plan\n\nFirst step\n\n- One", isComplete: false)
     let streamed = await shownText(of: document)
     #expect(streamed == ["Plan", "First step", "•\tOne"])
 
-    document.update(text: "Another reply", isComplete: false)
+    document.update(text: "Another document", isComplete: false)
     let replaced = await shownText(of: document)
-    #expect(replaced == ["Another reply"])
+    #expect(replaced == ["Another document"])
 
-    document.update(text: "Another reply", isComplete: true)
-    document.update(text: "Another reply\n\nWith more", isComplete: true)
+    document.update(text: "Another document", isComplete: true)
+    document.update(text: "Another document\n\nWith more", isComplete: true)
     let extended = await shownText(of: document)
-    #expect(extended == ["Another reply", "With more"])
+    #expect(extended == ["Another document", "With more"])
 }
 
 @MainActor
 @Test("The text of a numbered list stays in place when its tenth item streams in")
 func textStaysInPlaceWhenTheTenthItemStreamsIn() async throws {
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     let items = (1...10).map { "\($0). An item whose text is long enough to wrap onto two lines." }
     func places() async -> [CGRect] {
         await document.layout.laidOut()
@@ -66,7 +66,7 @@ func streamedWordsStayOnTheirLines(text: String) async throws {
     var style = TextSize.standard.style
     style.body.font = .systemFont(ofSize: 17)
     for width in stride(from: CGFloat(120), through: 360, by: 12) {
-        let document = ReplyDocument(
+        let document = DocumentStorage(
             width: width,
             style: style
         )
@@ -123,7 +123,7 @@ enum ChangeAfterEnd: CaseIterable {
         case .append, .longerText:
             finishedText + "\n\nOne more $y$"
         case .otherText:
-            "Another reply with $z$\n\n- One"
+            "Another document with $z$\n\n- One"
         case .checkedTask:
             finishedText.replacing("[ ]", with: "[x]")
         case .width, .textSize, .theme, .highlighter, .imageRenderer:
@@ -132,7 +132,7 @@ enum ChangeAfterEnd: CaseIterable {
     }
 
     @MainActor
-    func applySetting(to layout: ReplyLayout) {
+    func applySetting(to layout: DocumentLayout) {
         switch self {
         case .append, .longerText, .otherText, .checkedTask:
             break
@@ -154,27 +154,27 @@ enum ChangeAfterEnd: CaseIterable {
 
 @MainActor
 @Test(
-    "A reply that changes after its end shows what a new reply with the change does",
+    "A document that changes after its end shows what a new document with the change does",
     arguments: ChangeAfterEnd.allCases,
     [1, 40_960]
 )
-func finishedReplyTakesChanges(change: ChangeAfterEnd, largeTextLength: Int) async {
-    func makeReply() -> ReplyDocument {
-        ReplyDocument(
+func finishedDocumentTakesChanges(change: ChangeAfterEnd, largeTextLength: Int) async {
+    func makeDocument() -> DocumentStorage {
+        DocumentStorage(
             width: LayoutSample.width,
             style: TextSize.standard.style,
             largeTextLength: largeTextLength
         )
     }
-    func drawings(of reply: ReplyDocument) async -> [InkCanvas] {
-        await reply.layout.laidOut()
-        return reply.layout.allUnits().map(\.layout).map { layout in
+    func drawings(of storage: DocumentStorage) async -> [InkCanvas] {
+        await storage.layout.laidOut()
+        return storage.layout.allUnits().map(\.layout).map { layout in
             InkCanvas(width: layout.contentWidth, height: layout.height) { context in
                 layout.draw(lines: layout.lines.indices, in: context, for: .standard)
             }
         }
     }
-    let finished = makeReply()
+    let finished = makeDocument()
     finished.update(text: finishedText, isComplete: true)
     let before = await drawings(of: finished)
     change.applySetting(to: finished.layout)
@@ -184,7 +184,7 @@ func finishedReplyTakesChanges(change: ChangeAfterEnd, largeTextLength: Int) asy
         finished.update(text: change.text, isComplete: true)
     }
 
-    let new = makeReply()
+    let new = makeDocument()
     change.applySetting(to: new.layout)
     new.update(text: change.text, isComplete: change != .append)
 
@@ -202,7 +202,7 @@ func finishedReplyTakesChanges(change: ChangeAfterEnd, largeTextLength: Int) asy
     arguments: [1, 40_960]
 )
 func checkedTaskKeepsOtherLayouts(largeTextLength: Int) async {
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         largeTextLength: largeTextLength
@@ -230,7 +230,7 @@ func checkedTaskKeepsOtherLayouts(largeTextLength: Int) async {
 @MainActor
 @Test("Other text that arrives while a checked task is parsed shows no old text")
 func textAfterACheckedTaskShowsNoOldText() async {
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         largeTextLength: 1
@@ -248,7 +248,7 @@ func textAfterACheckedTaskShowsNoOldText() async {
 @Test("A list that a changed box turns into a paragraph takes no late layout of its first items")
 func lateLayoutOfAnEditedListIsDropped() async {
     let frames = Frames()
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         nextFrame: { frames.schedule($0) },
@@ -285,7 +285,7 @@ func waitingTextShowsAfterACheckedTask(pauseEndsFirst: Bool) async throws {
     let (ends, end) = AsyncStream.makeStream(of: Void.self)
     var pauseCount = 0
     var atFirstEnd: (() -> Void)?
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         pause: { _ in
@@ -321,17 +321,17 @@ func waitingTextShowsAfterACheckedTask(pauseEndsFirst: Bool) async throws {
 
 @MainActor
 @Test(
-    "A reply replaced by other text shows none of the old text before its first screen",
+    "A document replaced by other text shows none of the old text before its first screen",
     arguments: [
-        ("# Plan\n\nFirst step", "Another reply\n\nWith a second paragraph"),
+        ("# Plan\n\nFirst step", "Another document\n\nWith a second paragraph"),
         ("Your order 1042 has shipped.", "Your order 1043 has shipped."),
         ("- [ ] Buy milk", "- [x] Buy eggs"),
     ]
 )
-func replacedReplyShowsNoOldText(old: String, new: String) async {
+func replacedDocumentShowsNoOldText(old: String, new: String) async {
     let jobs = HeldJobs()
     jobs.isHolding = false
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         schedule: jobs.schedule
@@ -343,19 +343,19 @@ func replacedReplyShowsNoOldText(old: String, new: String) async {
     document.update(text: new, isComplete: true)
     #expect(document.layout.allUnits().isEmpty)
     document.layout.ensureLayout(in: 0..<800)
-    let newReply = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
-    newReply.update(text: new, isComplete: true)
-    await newReply.layout.laidOut()
+    let newDocument = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
+    newDocument.update(text: new, isComplete: true)
+    await newDocument.layout.laidOut()
     #expect(
         document.layout.allUnits().map(\.layout.text)
-            == newReply.layout.allUnits().map(\.layout.text)
+            == newDocument.layout.allUnits().map(\.layout.text)
     )
 }
 
 @MainActor
-@Test("A complete reply given the same text again keeps its layouts")
+@Test("A complete document given the same text again keeps its layouts")
 func sameCompleteTextKeepsLayouts() async {
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "# Plan\n\nFirst step", isComplete: true)
     await document.layout.laidOut()
     let serials = document.layout.allUnits().map(\.serial)
@@ -375,7 +375,7 @@ func sameCompleteTextKeepsLayouts() async {
     ]
 )
 func inlinesAcrossLinesShowOnlyTheirText(source: String, shown: String) async {
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: source, isComplete: true)
     #expect(await shownText(of: document) == [shown])
 }
@@ -387,10 +387,10 @@ private func paragraphs(_ count: Int) -> String {
 }
 
 @MainActor
-@Test("A long text parses off the main actor, and the reply keeps its height when blocks arrive")
+@Test("A long text parses off the main actor, and the document keeps its height when blocks arrive")
 func longTextKeepsItsHeightWhenBlocksArrive() async {
     let jobs = HeldJobs()
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         schedule: jobs.schedule,
@@ -420,7 +420,7 @@ func longTextKeepsItsHeightWhenBlocksArrive() async {
 )
 func longTextKeepsItsHeightWithAnyLineEnding(lineEnding: String) async {
     let jobs = HeldJobs()
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         schedule: jobs.schedule,
@@ -436,7 +436,7 @@ func longTextKeepsItsHeightWithAnyLineEnding(lineEnding: String) async {
 @Test("A long code block from a parse lays out its visible end where its estimate places it")
 func longCodeBlockLaysOutItsVisibleEnd() async throws {
     let jobs = HeldJobs()
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         schedule: jobs.schedule,
@@ -459,7 +459,7 @@ func longCodeBlockLaysOutItsVisibleEnd() async throws {
 @Test("A long text lays out the end of its scroll view in the job for its first screen")
 func longTextLaysOutScrollEndFirst() async {
     let jobs = HeldJobs()
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         schedule: jobs.schedule,
@@ -487,7 +487,7 @@ func longTextLaysOutScrollEndFirst() async {
 func scrollBeforeFirstFrameLaysOutInJob() async {
     let jobs = HeldJobs()
     let frames = Frames()
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         schedule: jobs.schedule,
@@ -515,7 +515,7 @@ func scrollBeforeFirstFrameLaysOutInJob() async {
 func newerFirstScreenStaysReady() async {
     let jobs = HeldJobs()
     let frames = Frames()
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         schedule: jobs.schedule,
@@ -540,9 +540,9 @@ func newerFirstScreenStaysReady() async {
 }
 
 @MainActor
-@Test("A reply is laid out only once the text that arrived during its parse is")
+@Test("A document is laid out only once the text that arrived during its parse is")
 func laidOutWaitsForTextAfterParse() async {
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         largeTextLength: 64
@@ -556,7 +556,7 @@ func laidOutWaitsForTextAfterParse() async {
 @MainActor
 @Test("Text that a change handler gives while a parse lands replaces the parsed text")
 func textFromChangeHandlerWinsOverParse() async {
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         largeTextLength: 64
@@ -568,15 +568,15 @@ func textFromChangeHandlerWinsOverParse() async {
             return
         }
         replaced = true
-        document.update(text: "Another reply", isComplete: true)
+        document.update(text: "Another document", isComplete: true)
     }
-    #expect(await shownText(of: document) == ["Another reply"])
+    #expect(await shownText(of: document) == ["Another document"])
 }
 
 @MainActor
 @Test("Text that a change handler gives while a checked task lands replaces the text after it")
 func textFromChangeHandlerWinsOverCheckedTask() async {
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         largeTextLength: 1
@@ -595,7 +595,7 @@ func textFromChangeHandlerWinsOverCheckedTask() async {
 @MainActor
 @Test("Text that arrives while a long text parses shows once the parse ends")
 func textDuringParseShowsAfterIt() async {
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         largeTextLength: 64
@@ -608,8 +608,8 @@ func textDuringParseShowsAfterIt() async {
     #expect(shown.count == 4)
 
     document.update(text: paragraphs(4), isComplete: true)
-    document.update(text: "Another reply", isComplete: true)
-    #expect(await shownText(of: document) == ["Another reply"])
+    document.update(text: "Another document", isComplete: true)
+    #expect(await shownText(of: document) == ["Another document"])
 }
 
 @MainActor
@@ -618,7 +618,7 @@ func textDuringParseShowsAfterIt() async {
 )
 func longTextLaysOutVisibleBlocksFirst() async {
     let jobs = HeldJobs()
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         schedule: jobs.schedule,
@@ -659,7 +659,7 @@ private func japaneseParagraph() throws -> String {
 func wideTextEstimatesMatchLayout() async throws {
     let lineBreaks = (1...8).map { "第\($0)行の短い詩です" }.joined(separator: "  \n")
     for text in [try japaneseParagraph(), lineBreaks] {
-        let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+        let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
         document.layout.synchronousBudget = .zero
         document.update(text: text, isComplete: true)
         let estimate = document.layout.height
@@ -683,7 +683,7 @@ func softLineBreakEstimatesMatchLayout() async throws {
         japanese.joined(separator: "\n"),
     ]
     for text in texts {
-        let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+        let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
         document.layout.synchronousBudget = .zero
         document.update(text: text, isComplete: true)
         let estimate = document.layout.height
@@ -700,7 +700,7 @@ func softLineBreakEstimatesMatchLayout() async throws {
 @Test("A long Japanese text waits for its parse at a height within a tenth of its layout")
 func longWideTextWaitsNearItsHeight() async throws {
     let text = Array(repeating: try japaneseParagraph(), count: 60).joined(separator: "\n\n")
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     try #require(text.utf8.count >= document.largeTextLength)
     document.update(text: text, isComplete: true)
     let waiting = document.layout.height

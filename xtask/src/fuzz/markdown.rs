@@ -209,15 +209,15 @@ pub fn case(random: &mut Random, corpus: &Corpus) -> Case {
     let math = math(random);
     let chunks = Chunks::pick(random);
     let mut steps = Vec::new();
-    let replies = if random.one_in(6) { 2 } else { 1 };
-    for index in 0..replies {
-        let reply = reply(random, corpus);
-        let mut rest = reply.as_slice();
+    let documents = if random.one_in(6) { 2 } else { 1 };
+    for index in 0..documents {
+        let text = text(random, corpus);
+        let mut rest = text.as_slice();
         if index > 0 {
             if random.one_in(2) {
                 steps.push(Step::Finish);
             }
-            let (first, later) = reply.split_at(random.below(reply.len() + 1));
+            let (first, later) = text.split_at(random.below(text.len() + 1));
             steps.push(Step::Reset(first.to_vec()));
             rest = later;
         }
@@ -312,22 +312,22 @@ fn split(random: &mut Random, chunks: Chunks, mut bytes: &[u8], steps: &mut Vec<
 }
 
 /// Returns a document from one of the sources, mutated a few times.
-fn reply(random: &mut Random, corpus: &Corpus) -> Vec<u8> {
+fn text(random: &mut Random, corpus: &Corpus) -> Vec<u8> {
     if random.one_in(6) {
         return styled(random);
     }
-    let mut reply = match random.below(10) {
+    let mut text = match random.below(10) {
         4..=6 if !corpus.examples.is_empty() => examples(random, &corpus.examples),
         7 | 8 if !corpus.documents.is_empty() => window(random, &corpus.documents),
         9 => nesting(random),
         _ => lines(random),
     };
     for _ in 0..random.below(4) {
-        mutate(random, &mut reply);
+        mutate(random, &mut text);
     }
     if random.one_in(8) {
         let ending: &[u8] = if random.one_in(2) { b"\r\n" } else { b"\r" };
-        reply = reply
+        text = text
             .iter()
             .flat_map(|&byte| {
                 if byte == b'\n' {
@@ -338,57 +338,57 @@ fn reply(random: &mut Random, corpus: &Corpus) -> Vec<u8> {
             })
             .collect();
     }
-    reply.truncate(LONGEST);
-    reply
+    text.truncate(LONGEST);
+    text
 }
 
 /// Returns lines built from container markers, block leaders, words and line ends.
 fn lines(random: &mut Random) -> Vec<u8> {
-    let mut reply = Vec::new();
+    let mut text = Vec::new();
     for _ in 0..random.between(1, 24) {
         if random.one_in(5) {
-            reply.extend_from_slice(random.pick(&BLANKS).as_bytes());
+            text.extend_from_slice(random.pick(&BLANKS).as_bytes());
             continue;
         }
         for _ in 0..random.below(4) {
-            reply.extend_from_slice(random.pick(&CONTAINERS).as_bytes());
+            text.extend_from_slice(random.pick(&CONTAINERS).as_bytes());
         }
         if random.one_in(2) {
-            reply.extend_from_slice(random.pick(&LEADERS).as_bytes());
+            text.extend_from_slice(random.pick(&LEADERS).as_bytes());
         }
         for _ in 0..random.below(6) {
-            reply.extend_from_slice(random.pick(&WORDS).as_bytes());
+            text.extend_from_slice(random.pick(&WORDS).as_bytes());
             if random.one_in(2) {
-                reply.push(b' ');
+                text.push(b' ');
             }
         }
-        reply.extend_from_slice(random.pick(&ENDINGS).as_bytes());
+        text.extend_from_slice(random.pick(&ENDINGS).as_bytes());
     }
-    reply
+    text
 }
 
 /// Returns words among runs that may open and close styles, which comrak reads as well.
 fn styled(random: &mut Random) -> Vec<u8> {
-    let mut reply = Vec::new();
+    let mut text = Vec::new();
     for _ in 0..random.between(2, 24) {
-        reply.extend_from_slice(random.pick(&STYLED).as_bytes());
+        text.extend_from_slice(random.pick(&STYLED).as_bytes());
         if random.one_in(3) {
-            reply.push(b' ');
+            text.push(b' ');
         }
     }
-    reply
+    text
 }
 
 /// Returns one to four examples, one after the other.
 fn examples(random: &mut Random, examples: &[String]) -> Vec<u8> {
-    let mut reply = Vec::new();
+    let mut text = Vec::new();
     for _ in 0..random.between(1, 4) {
-        reply.extend_from_slice(random.pick(examples).as_bytes());
+        text.extend_from_slice(random.pick(examples).as_bytes());
         if random.one_in(3) {
-            reply.push(b'\n');
+            text.push(b'\n');
         }
     }
-    reply
+    text
 }
 
 /// Returns up to 2 KB of a document from any byte on, which may cut a UTF-8 sequence.
@@ -401,20 +401,20 @@ fn window(random: &mut Random, documents: &[Vec<u8>]) -> Vec<u8> {
 
 /// Returns lines that nest quotes and lists around 63 levels deep, the most that records allow.
 fn nesting(random: &mut Random) -> Vec<u8> {
-    let mut reply = Vec::new();
+    let mut text = Vec::new();
     for _ in 0..random.between(1, 3) {
         for _ in 0..random.between(20, 72) {
-            reply.extend_from_slice(random.pick(&["> ", ">", "- ", "1. "]).as_bytes());
+            text.extend_from_slice(random.pick(&["> ", ">", "- ", "1. "]).as_bytes());
         }
-        reply.extend_from_slice(b"text\n");
+        text.extend_from_slice(b"text\n");
     }
-    reply
+    text
 }
 
 /// Inserts, deletes, repeats or overwrites a few bytes somewhere in the document.
-fn mutate(random: &mut Random, reply: &mut Vec<u8>) {
-    let at = random.below(reply.len() + 1);
-    let end = (at + random.between(1, 16)).min(reply.len());
+fn mutate(random: &mut Random, text: &mut Vec<u8>) {
+    let at = random.below(text.len() + 1);
+    let end = (at + random.between(1, 16)).min(text.len());
     match random.below(5) {
         0 => {
             let tokens: &[&str] = match random.below(4) {
@@ -424,21 +424,21 @@ fn mutate(random: &mut Random, reply: &mut Vec<u8>) {
                 _ => &ENDINGS,
             };
             let token = random.pick(tokens).as_bytes();
-            reply.splice(at..at, token.iter().copied());
+            text.splice(at..at, token.iter().copied());
         }
         1 => {
-            reply.drain(at..end);
+            text.drain(at..end);
         }
         2 => {
-            let copy = reply[at..end].to_vec();
-            reply.splice(at..at, copy);
+            let copy = text[at..end].to_vec();
+            text.splice(at..at, copy);
         }
         3 => {
             let bytes = random.pick(&MALFORMED);
-            reply.splice(at..at, bytes.iter().copied());
+            text.splice(at..at, bytes.iter().copied());
         }
         _ => {
-            if let Some(byte) = reply.get_mut(at) {
+            if let Some(byte) = text.get_mut(at) {
                 *byte = *random.pick(SYNTAX);
             }
         }
