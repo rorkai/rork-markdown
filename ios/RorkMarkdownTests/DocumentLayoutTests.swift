@@ -598,24 +598,56 @@ func drawnDocumentEstimatesItsHeightAtANewWidth() async throws {
     #expect(fragmentAtPlace() == fragment.id)
 }
 
+/// Where the anchor is in a paragraph with several lines, or above it.
+private enum AnchorPlace: CaseIterable {
+    case aboveParagraph
+    case inMiddleLine
+    case inLastLine
+
+    /// Returns the distance of the place below the top of the paragraph.
+    func distance(in paragraph: any LayoutFragment) -> CGFloat {
+        let lines = paragraph.lines
+        return switch self {
+        case .aboveParagraph: -4
+        case .inMiddleLine: lines[lines.count / 2].bounds.midY
+        case .inLastLine: lines[lines.count - 1].bounds.midY
+        }
+    }
+}
+
+/// The reader reads on from the first line that starts below the anchor, or from the text after the
+/// paragraph if none does.
 @MainActor
-@Test("A new width keeps the anchor at the same part of a paragraph once its height is exact")
-func newWidthKeepsThePartOfAParagraphAtTheAnchor() async throws {
+@Test(
+    "A new width keeps the line below the anchor in place once its paragraph has its exact height",
+    arguments: AnchorPlace.allCases
+)
+private func newWidthKeepsTheLineBelowTheAnchor(place: AnchorPlace) async throws {
+    let sentence = "A sentence that takes other lines at another width. "
+    let text = [TestBlock.paragraph([.text(String(repeating: sentence, count: 20))])]
     let jobs = HeldJobs()
     jobs.isHolding = false
-    let layout = makePendingLayout(paragraphAboveItems(), jobs: jobs)
+    let layout = makePendingLayout(TestDocument(text + text + text), jobs: jobs)
     await layout.waitForLayout()
     layout.didDraw()
-    let wide = try #require(layout.allFragments().first)
-    let place = wide.top + wide.layout.height * 0.75
-    ensureLayoutAsAView(layout, in: place..<(place + 400))
+    let wide = layout.allFragments()[1]
+    let distance = place.distance(in: wide.layout)
+    let line = wide.layout.lines.firstIndex { $0.bounds.minY >= distance }
+    let lineStart = line.map { wide.layout.offset(closestTo: 0, onLine: $0) }
+    func textTop(in paragraph: any LayoutFragment) -> CGFloat {
+        lineStart.map { paragraph.caretRect(at: $0).minY } ?? paragraph.height
+    }
+    let anchor = wide.top + distance
+    ensureLayoutAsAView(layout, in: anchor..<(anchor + 400))
     jobs.isHolding = true
     layout.estimatesNewWidths = true
 
     layout.setWidth(150)
     layout.ensureLayout(in: layout.anchor..<(layout.anchor + 400), followsAnchor: true)
-    let narrow = try #require(layout.allFragments().first)
-    #expect(abs(layout.anchor - narrow.top - narrow.layout.height * 0.75) < 1)
+    let narrow = try #require(layout.allFragments().first { $0.id == wide.id })
+    try #require(narrow.layout.height > wide.layout.height * 1.5)
+    let newDistance = narrow.top + textTop(in: narrow.layout) - layout.anchor
+    #expect(abs(newDistance - (textTop(in: wide.layout) - distance)) < 1)
 }
 
 @MainActor

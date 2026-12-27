@@ -4,131 +4,309 @@ import UIKit
 
 @testable import RorkMarkdown
 
+/// The tests that turn a collection view.
+///
+/// They run one at a time, because all views of the process share the time for first layouts and the
+/// documents that are laid out ahead.
+@Suite(.serialized)
 @MainActor
-@Test("A reader just above a document still sees it after a collection view gets another width")
-func readerAboveADocumentKeepsItAtANewWidth() async throws {
-    let list = try await ListOfDocuments()
-    try await list.scroll(toRow: 1, distanceFromTop: -4)
-    list.turn()
+struct CollectionViewWidthTests {
+    @Test("A reader just above a document still sees it after a collection view gets another width")
+    func readerAboveADocumentKeepsItAtANewWidth() async throws {
+        let list = try await ListOfDocuments()
+        try await list.scroll(toRow: 1, distanceFromTop: -4)
+        list.turn()
 
-    let top = try #require(list.top(ofRow: 1))
-    #expect(abs(top - list.view.contentOffset.y - 4) < 1)
-}
-
-@MainActor
-@Test(
-    "A reader at the end of a collection view stays there when it gets another width",
-    arguments: [DocumentLength.long, .short]
-)
-private func readerAtTheEndOfACollectionViewStaysAtANewWidth(length: DocumentLength) async throws {
-    let list = try await ListOfDocuments(length)
-    try await list.scroll(toRow: 5, distanceFromTop: 0)
-    list.view.contentOffset.y = list.end
-    list.turn()
-    #expect(abs(list.view.contentOffset.y - list.end) < 1)
-}
-
-@MainActor
-@Test("A long document gives its row the new height only after a collection view has turned")
-func rowTakesItsNewHeightAfterATurn() async throws {
-    let list = try await ListOfDocuments()
-    let layout = try await list.showDocument(inRow: 1)
-    let height = layout.height
-    var rowHeight: CGFloat?
-    await list.turnWithAnimation {
-        rowHeight = list.cell(ofRow: 1)?.bounds.height
+        let top = try #require(list.top(ofRow: 1))
+        #expect(abs(top - list.view.contentOffset.y - 4) < 1)
     }
-    try #require(!layout.keepsHeightsOffScreen)
-    await layout.waitForLayout()
 
-    #expect(try #require(rowHeight) - layout.height > (height - layout.height) / 3)
-    #expect(list.cell(ofRow: 1)?.takesANewHeightAtOnce == true)
-    #expect(!layout.isHeightEstimated)
-}
+    @Test(
+        "A reader at the end of a collection view stays there when it gets another width",
+        arguments: [DocumentLength.long, .short]
+    )
+    private func readerAtTheEndOfACollectionViewStaysAtANewWidth(length: DocumentLength)
+        async throws
+    {
+        let list = try await ListOfDocuments(length)
+        try await list.scroll(toRow: 5, distanceFromTop: 0)
+        await list.scrollToEnd()
+        list.turn()
+        #expect(abs(list.view.contentOffset.y - list.end) < 1)
+    }
 
-@MainActor
-@Test("The end of a long document starts a turn within a line of its place for a reader there")
-func endOfADocumentStaysInPlaceWhenATurnStarts() async throws {
-    let list = try await ListOfDocuments()
-    _ = try await list.showDocument(inRow: 5)
-    list.view.contentOffset.y = list.end
-    let distance = try #require(list.distanceOfLastLineFromBottom)
-    list.startTurn()
-    let distanceAtStart = try #require(list.distanceOfLastLineFromBottom)
-    let lineHeight = UIFont.preferredFont(forTextStyle: .body).lineHeight
-    #expect(abs(distanceAtStart - distance) < lineHeight)
-}
-
-@MainActor
-@Test("A reader who holds the end of a long document starts a turn at their place")
-func readerWhoHoldsTheEndStaysInPlaceWhenATurnStarts() async throws {
-    let list = try await ListOfDocuments()
-    _ = try await list.showDocument(inRow: 5)
-    list.view.contentOffset.y = list.end
-    list.view.scroll = .finger
-    let distance = try #require(list.distanceOfFirstLineFromTop)
-    list.startTurn()
-    #expect(abs(try #require(list.distanceOfFirstLineFromTop) - distance) < 1)
-}
-
-/// The code below the line gets no taller at the smaller width, so it does not fill the taller list.
-@MainActor
-@Test("A line that moves down in a turn starts at its place")
-func lineThatMovesDownInATurnStartsAtItsPlace() async throws {
-    let list = try await ListOfDocuments(.endsInCode, isWide: true)
-    let layout = try await list.showDocument(inRow: 5)
-    list.view.contentOffset.y = list.end - 20
-    let distance = try #require(list.distanceOfFirstLineFromTop)
-    list.startTurn()
-    let finalDistance = try #require(list.top(ofRow: 5)) + layout.anchor - list.view.contentOffset.y
-    try #require(finalDistance > 40)
-    #expect(abs(try #require(list.distanceOfFirstLineFromTop) - distance) < 1)
-}
-
-/// The first line starts a little below its place, because the cell has more room for the text while
-/// it still has its earlier height.
-@MainActor
-@Test("The first line of a document that fits on the screen starts a turn near its place")
-func documentThatFitsStaysAtTheTopWhenATurnStarts() async throws {
-    let list = try await ListOfDocuments(.short, rows: 1)
-    try await list.waitForExactHeights()
-    let height = try #require(list.cell(ofRow: 0)).bounds.height
-    try #require(height < list.view.bounds.height)
-    let distance = try #require(list.distanceOfFirstLineFromTop)
-    list.startTurn()
-    let lostHeight = height - (try #require(list.cell(ofRow: 0)).bounds.height)
-    try #require(lostHeight > 0)
-    #expect(abs(try #require(list.distanceOfFirstLineFromTop) - distance) < lostHeight / 2)
-}
-
-/// The views scroll to the new end, so another line is at the top when the turn ends.
-@MainActor
-@Test("The first line of a list that no longer fits on the screen starts a turn near its place")
-func documentThatNoLongerFitsStartsATurnNearItsPlace() async throws {
-    let list = try await ListOfDocuments(.fitsAtTheSmallerWidth, rows: 1)
-    try await list.waitForExactHeights()
-    try #require(list.end < 0)
-    let distance = try #require(list.distanceOfTextFromTop)
-    list.startTurn()
-    let scrolled = list.view.contentOffset.y
-    try #require(scrolled > 100)
-    #expect(abs(try #require(list.distanceOfTextFromTop) - distance) < scrolled / 4)
-}
-
-/// The list animates the scroll, so the line that is at the top afterwards starts above the screen.
-@MainActor
-@Test("A list that the app scrolls in a turn starts where it was", arguments: [false, true])
-func listThatTheAppScrollsStartsATurnWhereItWas(performsLayoutFirst: Bool) async throws {
-    let list = try await ListOfDocuments()
-    _ = try await list.showDocument(inRow: 5)
-    list.view.contentOffset.y = list.end - 400
-    list.startTurn {
-        if performsLayoutFirst {
-            list.view.layoutIfNeeded()
+    @Test("A long document gives its row the new height only after a collection view has turned")
+    func rowTakesItsNewHeightAfterATurn() async throws {
+        let list = try await ListOfDocuments()
+        let layout = try await list.showDocument(inRow: 1)
+        let height = layout.height
+        var rowHeight: CGFloat?
+        await list.turnWithAnimation {
+            rowHeight = list.cell(ofRow: 1)?.bounds.height
         }
-        list.view.contentOffset.y -= 300
+        try #require(!layout.keepsHeightsOffScreen)
+        await layout.waitForLayout()
+
+        #expect(try #require(rowHeight) - layout.height > (height - layout.height) / 3)
+        #expect(list.cell(ofRow: 1)?.takesANewHeightAtOnce == true)
+        #expect(!layout.isHeightEstimated)
     }
-    #expect(try #require(list.distanceOfFirstLineFromTop) < -100)
+
+    @Test("The end of a long document starts a turn within a line of its place for a reader there")
+    func endOfADocumentStaysInPlaceWhenATurnStarts() async throws {
+        let list = try await ListOfDocuments()
+        _ = try await list.showDocument(inRow: 5)
+        await list.scrollToEnd()
+        let distance = try #require(list.distanceOfLastLineFromBottom)
+        list.startTurn()
+        let distanceAtStart = try #require(list.distanceOfLastLineFromBottom)
+        let lineHeight = UIFont.preferredFont(forTextStyle: .body).lineHeight
+        #expect(abs(distanceAtStart - distance) < lineHeight)
+    }
+
+    @Test("A reader who holds the end of a long document starts a turn at their place")
+    func readerWhoHoldsTheEndStaysInPlaceWhenATurnStarts() async throws {
+        let list = try await ListOfDocuments()
+        _ = try await list.showDocument(inRow: 5)
+        await list.scrollToEnd()
+        list.view.scroll = .finger
+        let distance = try #require(list.distanceOfFirstLineFromTop)
+        list.startTurn()
+        #expect(abs(try #require(list.distanceOfFirstLineFromTop) - distance) < 1)
+    }
+
+    /// The code below the line gets no taller at the smaller width, so it does not fill the taller list.
+    @Test("A line that moves down in a turn starts at its place")
+    func lineThatMovesDownInATurnStartsAtItsPlace() async throws {
+        let list = try await ListOfDocuments(.endsInCode, isWide: true)
+        let layout = try await list.showDocument(inRow: 5)
+        await list.scrollToEnd(distance: 20)
+        let distance = try #require(list.distanceOfFirstLineFromTop)
+        list.startTurn()
+        let finalDistance =
+            try #require(list.top(ofRow: 5)) + layout.anchor - list.view.contentOffset.y
+        try #require(finalDistance > 40)
+        #expect(abs(try #require(list.distanceOfFirstLineFromTop) - distance) < 1)
+    }
+
+    /// The first line starts a little below its place, because the cell has more room for the text while
+    /// it still has its earlier height.
+    @Test("The first line of a document that fits on the screen starts a turn near its place")
+    func documentThatFitsStaysAtTheTopWhenATurnStarts() async throws {
+        let list = try await ListOfDocuments(.short, rows: 1)
+        try await list.waitForExactHeights()
+        let height = try #require(list.cell(ofRow: 0)).bounds.height
+        try #require(height < list.view.bounds.height)
+        let distance = try #require(list.distanceOfFirstLineFromTop)
+        list.startTurn()
+        let lostHeight = height - (try #require(list.cell(ofRow: 0)).bounds.height)
+        try #require(lostHeight > 0)
+        #expect(abs(try #require(list.distanceOfFirstLineFromTop) - distance) < lostHeight / 2)
+    }
+
+    /// The views scroll to the new end, so another line is at the top when the turn ends.
+    @Test("The first line of a list that no longer fits on the screen starts a turn near its place")
+    func documentThatNoLongerFitsStartsATurnNearItsPlace() async throws {
+        let list = try await ListOfDocuments(.fitsAtTheSmallerWidth, rows: 1)
+        try await list.waitForExactHeights()
+        try #require(list.end < 0)
+        let distance = try #require(list.distanceOfTextFromTop)
+        list.startTurn()
+        let scrolled = list.view.contentOffset.y
+        try #require(scrolled > 100)
+        #expect(abs(try #require(list.distanceOfTextFromTop) - distance) < scrolled / 4)
+    }
+
+    /// The list animates the scroll, so the line that is at the top afterwards starts above the screen.
+    @Test("A list that the app scrolls in a turn starts where it was", arguments: [false, true])
+    func listThatTheAppScrollsStartsATurnWhereItWas(performsLayoutFirst: Bool) async throws {
+        let list = try await ListOfDocuments()
+        _ = try await list.showDocument(inRow: 5)
+        await list.scrollToEnd(distance: 400)
+        list.startTurn {
+            if performsLayoutFirst {
+                list.view.layoutIfNeeded()
+            }
+            list.view.contentOffset.y -= 300
+        }
+        #expect(try #require(list.distanceOfFirstLineFromTop) < -100)
+    }
+
+    /// The status bar is gone in landscape, so the line ends the turn higher by the height of the bar.
+    ///
+    /// At the last place, the content at its old heights is too short for the taller list, so UIKit
+    /// first moves the offset up to the end and later back.
+    @Test(
+        "The first line below the status bar starts a turn at its place",
+        arguments: [(false, 700), (true, 700), (true, 860)] as [(Bool, CGFloat)]
+    )
+    func lineBelowTheBarStartsATurnAtItsPlace(isWide: Bool, place: CGFloat) async throws {
+        let barHeight: CGFloat = 60
+        let list = try await ListOfDocuments(isWide: isWide, barHeight: barHeight)
+        try await list.scroll(toRow: 1, distanceFromTop: place)
+        let line = try #require(list.firstLineBelowBar(inRow: 1))
+        let distance = try #require(list.distanceFromTop(of: line)).atEnd
+        list.startTurn()
+        let distances = try #require(list.distanceFromTop(of: line))
+        #expect(abs(distances.atStart - distance) < 1)
+        #expect(abs(distances.atEnd - distance + (isWide ? -barHeight : barHeight)) < 1)
+    }
+
+    /// Both turns have just begun, so their animations together put the line where it was.
+    @Test("A line is back at its place when the collection view turns back during a turn")
+    func lineIsBackAtItsPlaceAfterASecondTurn() async throws {
+        let list = try await ListOfDocuments(barHeight: 60)
+        try await list.scroll(toRow: 1, distanceFromTop: 700)
+        let line = try #require(list.firstLineBelowBar(inRow: 1))
+        let distance = try #require(list.distanceFromTop(of: line)).atEnd
+        list.startTurn()
+        list.startTurn()
+        let distances = try #require(list.distanceFromTop(of: line))
+        #expect(abs(distances.atStart - distance) < 1)
+        #expect(abs(distances.atEnd - distance) < 1)
+    }
+
+    @Test("The documents of a collection view do not cover each other when a turn starts")
+    func documentsStartATurnApart() async throws {
+        let list = try await ListOfDocuments(isWide: true)
+        let height = try await list.showDocument(inRow: 1).height
+        try await list.scroll(toRow: 1, distanceFromTop: height - 250)
+        list.startTurn()
+        let texts = list.textsAtStart
+        try #require(texts.count > 1)
+        for (text, next) in zip(texts, texts.dropFirst()) {
+            #expect(text.upperBound < next.lowerBound)
+        }
+    }
+
+    /// The end of the document is outside its cell until the cell takes the new height.
+    ///
+    /// The cell takes it only if it stays on the screen.
+    @Test("The row of a reader at the end of a document stays on the screen in a turn")
+    func rowStaysOnScreenInATurn() async throws {
+        let list = try await ListOfDocuments(isWide: true)
+        let height = try await list.showDocument(inRow: 1).height
+        try await list.scroll(toRow: 1, distanceFromTop: height - 60)
+        await list.turnWithAnimation()
+        #expect(list.cell(ofRow: 1) != nil)
+    }
+
+    @Test("A long document takes its new height if a turn ends early", arguments: EarlyEnd.allCases)
+    private func documentTakesItsNewHeightIfATurnEndsEarly(end: EarlyEnd) async throws {
+        let list = try await ListOfDocuments()
+        let layout = try await list.showDocument(inRow: 1)
+        list.startTurn()
+        try #require(layout.keepsHeightsOffScreen)
+        switch end {
+        case .animationIsRemoved:
+            list.view.layer.removeAllAnimations()
+        case .viewLeavesTheWindow:
+            list.view.removeFromSuperview()
+        case .cellGetsAnotherDocument:
+            try #require(try list.showOtherDocument(inRow: 1) === layout)
+        }
+        await mainRunLoopSleeps(times: 2)
+        try #require(!layout.keepsHeightsOffScreen || end == .cellGetsAnotherDocument)
+        await layout.waitForLayout()
+        #expect(layout.width > 320)
+        #expect(!layout.isHeightEstimated)
+    }
+
+    @Test(
+        "A long document keeps its height in a turn that begins while the reader scrolls",
+        arguments: Scroll.allCases
+    )
+    private func documentKeepsItsHeightInATurnDuringAScroll(scroll: Scroll) async throws {
+        let list = try await ListOfDocuments()
+        let layout = try await list.showDocument(inRow: 1)
+        list.view.scroll = scroll
+        list.startTurn()
+        #expect(layout.keepsHeightsOffScreen)
+    }
+
+    @Test("A long document has its earlier height again after a second turn during the first")
+    func documentHasItsEarlierHeightAfterASecondTurn() async throws {
+        let list = try await ListOfDocuments()
+        let layout = try await list.showDocument(inRow: 1)
+        let height = layout.height
+        list.startTurn()
+        list.startTurn()
+        #expect(abs(layout.height - height) < height / 10)
+        list.view.layer.removeAllAnimations()
+        await mainRunLoopSleeps(times: 2)
+        try #require(!layout.keepsHeightsOffScreen)
+        await layout.waitForLayout()
+        #expect(abs(layout.height - height) < 1)
+    }
+
+    @Test(
+        "A long document takes its new height at once if the list does not animate to a larger width"
+    )
+    func documentTakesItsNewHeightAtOnce() async throws {
+        let list = try await ListOfDocuments()
+        let layout = try await list.showDocument(inRow: 1)
+        list.turn()
+        #expect(!layout.keepsHeightsOffScreen)
+        list.startTurn()
+        #expect(!layout.keepsHeightsOffScreen)
+    }
+
+    @Test("A long document takes its new height at once if the app sets the content offset")
+    func documentTakesItsNewHeightAtOnceForAnAppThatScrolls() async throws {
+        let list = try await ListOfDocuments(adjustsScroll: false)
+        let layout = try await list.showDocument(inRow: 1)
+        list.startTurn()
+        #expect(!layout.keepsHeightsOffScreen)
+    }
+
+    /// The paragraph has six lines at the new width, so a sixth of its height is one line.
+    @Test("A reader inside a long document keeps their line when the app scrolls during a turn")
+    func readerInsideADocumentKeepsTheirLineIfTheAppScrollsInATurn() async throws {
+        let list = try await ListOfDocuments()
+        let height = try await list.showDocument(inRow: 1).height
+        try await list.scroll(toRow: 1, distanceFromTop: height - 500)
+        var place = try #require(list.placeInText(ofRow: 1))
+        await list.turnWithAnimation {
+            list.view.contentOffset.y += 20
+            place = list.placeInText(ofRow: 1) ?? place
+        }
+        await list.settle()
+        let newPlace = try #require(list.placeInText(ofRow: 1))
+        #expect(newPlace.paragraph == place.paragraph)
+        #expect(abs(newPlace.part - place.part) < 1.0 / 6)
+    }
+
+    @Test(
+        "The first line on the screen is at the same place after a collection view has turned",
+        arguments: [300, 700, 1_100, 1_500]
+    )
+    func firstLineIsAtItsPlaceAfterATurn(place: CGFloat) async throws {
+        let list = try await ListOfDocuments()
+        try await list.scroll(toRow: 1, distanceFromTop: place)
+        let line = try #require(list.firstLineBelowBar(inRow: 1))
+        let distance = try #require(list.distanceFromTop(of: line)).atEnd
+        await list.turnWithAnimation()
+        await list.settle()
+        #expect(abs(try #require(list.distanceFromTop(of: line)).atEnd - distance) < 1)
+    }
+
+    /// The rows above take new heights in the turn, so UIKit moves the offset as if the reader's document
+    /// moved with them.
+    @Test(
+        "A reader just above a document keeps its first line in place when a collection view turns",
+        arguments: [-60, -50, -40, -15]
+    )
+    func readerAboveADocumentKeepsItsFirstLineInATurn(place: CGFloat) async throws {
+        let barHeight: CGFloat = 60
+        let list = try await ListOfDocuments(isWide: true, barHeight: barHeight)
+        try await list.scroll(toRow: 3, distanceFromTop: place)
+        let line = try #require(list.firstLineBelowBar(inRow: 3))
+        let distance = try #require(list.distanceFromTop(of: line)).atEnd
+        await list.turnWithAnimation()
+        await list.settle()
+        let newDistance = try #require(list.distanceFromTop(of: line)).atEnd
+        #expect(abs(newDistance - distance - barHeight) < 1)
+    }
 }
 
 /// What ends the turn of a collection view for a document before the animation is over.
@@ -141,106 +319,6 @@ private enum EarlyEnd: CaseIterable {
 
     /// The cell shows another document.
     case cellGetsAnotherDocument
-
-    /// The reader puts a finger on the collection view and lifts it again.
-    case fingerLands
-}
-
-@MainActor
-@Test("A long document takes its new height if a turn ends early", arguments: EarlyEnd.allCases)
-private func documentTakesItsNewHeightIfATurnEndsEarly(end: EarlyEnd) async throws {
-    let list = try await ListOfDocuments()
-    let layout = try await list.showDocument(inRow: 1)
-    list.startTurn()
-    try #require(layout.keepsHeightsOffScreen)
-    switch end {
-    case .animationIsRemoved:
-        list.view.layer.removeAllAnimations()
-    case .viewLeavesTheWindow:
-        list.view.removeFromSuperview()
-    case .cellGetsAnotherDocument:
-        try #require(try list.showOtherDocument(inRow: 1) === layout)
-    case .fingerLands:
-        list.view.scroll = .finger
-    }
-    await mainRunLoopSleeps(times: 2)
-    try #require(!layout.keepsHeightsOffScreen || end == .cellGetsAnotherDocument)
-    list.view.scroll = nil
-    await layout.waitForLayout()
-    #expect(layout.width > 320)
-    #expect(!layout.isHeightEstimated)
-}
-
-@MainActor
-@Test(
-    "A long document takes its new height at once if the reader scrolls when a turn begins",
-    arguments: Scroll.allCases
-)
-private func documentTakesItsNewHeightAtOnceInAScroll(scroll: Scroll) async throws {
-    let list = try await ListOfDocuments()
-    let layout = try await list.showDocument(inRow: 1)
-    list.view.scroll = scroll
-    list.startTurn()
-    #expect(!layout.keepsHeightsOffScreen)
-}
-
-@MainActor
-@Test("A long document has its earlier height again after a second turn during the first")
-func documentHasItsEarlierHeightAfterASecondTurn() async throws {
-    let list = try await ListOfDocuments()
-    let layout = try await list.showDocument(inRow: 1)
-    let height = layout.height
-    list.startTurn()
-    list.startTurn()
-    #expect(abs(layout.height - height) < height / 10)
-    list.view.layer.removeAllAnimations()
-    await mainRunLoopSleeps(times: 2)
-    try #require(!layout.keepsHeightsOffScreen)
-    await layout.waitForLayout()
-    #expect(abs(layout.height - height) < 1)
-}
-
-@MainActor
-@Test("A long document takes its new height at once if the list does not animate to a larger width")
-func documentTakesItsNewHeightAtOnce() async throws {
-    let list = try await ListOfDocuments()
-    let layout = try await list.showDocument(inRow: 1)
-    list.turn()
-    #expect(!layout.keepsHeightsOffScreen)
-    list.startTurn()
-    #expect(!layout.keepsHeightsOffScreen)
-}
-
-@MainActor
-@Test("A long document takes its new height at once if the app sets the content offset")
-func documentTakesItsNewHeightAtOnceForAnAppThatScrolls() async throws {
-    let list = try await ListOfDocuments(adjustsScroll: false)
-    let layout = try await list.showDocument(inRow: 1)
-    list.startTurn()
-    #expect(!layout.keepsHeightsOffScreen)
-}
-
-/// The paragraph has six lines at the new width, so a sixth of its height is one line.
-@MainActor
-@Test(
-    "A reader inside a long document keeps their line when a collection view turns",
-    arguments: [false, true]
-)
-func readerInsideADocumentKeepsTheirLineInATurn(scrollsMeanwhile: Bool) async throws {
-    let list = try await ListOfDocuments()
-    let height = try await list.showDocument(inRow: 1).height
-    try await list.scroll(toRow: 1, distanceFromTop: height - 500)
-    var place = try #require(list.placeInText(ofRow: 1))
-    await list.turnWithAnimation {
-        if scrollsMeanwhile {
-            list.view.contentOffset.y += 20
-            place = list.placeInText(ofRow: 1) ?? place
-        }
-    }
-    await list.settle()
-    let newPlace = try #require(list.placeInText(ofRow: 1))
-    #expect(newPlace.paragraph == place.paragraph)
-    #expect(abs(newPlace.part - place.part) < 1.0 / 6)
 }
 
 /// How much text the documents of a list have.
@@ -271,15 +349,6 @@ private enum Scroll: CaseIterable {
     case deceleration
 }
 
-/// A collection view that says how the reader scrolls it, because a test cannot make a touch.
-private final class ScrolledCollectionView: UICollectionView {
-    /// How the reader scrolls the collection view, or `nil` if it is at rest.
-    var scroll: Scroll?
-
-    override var isTracking: Bool { scroll == .finger }
-    override var isDecelerating: Bool { scroll == .deceleration }
-}
-
 /// A cell that looks the same under the status bar as below it.
 ///
 /// `ShowingAConversationInACollectionView.md` says why a list without content insets needs it.
@@ -293,73 +362,82 @@ private final class MessageCell: UICollectionViewListCell {
 
     override func invalidateIntrinsicContentSize() {
         takesANewHeightAtOnce = takesANewHeightAtOnce || !UIView.areAnimationsEnabled
+        (superview as? ScrolledCollectionView)?.requestCount += 1
         super.invalidateIntrinsicContentSize()
     }
 }
 
-/// A collection view whose rows size themselves, with a short question above each tall document.
-///
-/// A test turns it only once, because `docs/Testing.md` says that its cells follow only the first
-/// two changes of their height in the test runner.
+/// The documents of one collection view.
 @MainActor
-private final class ListOfDocuments {
-    /// The margin above and below the document of each row.
-    private static let margin: CGFloat = 60
+private struct Documents {
+    /// The margin above and below each document.
+    static let margin: CGFloat = 60
 
-    let view: ScrolledCollectionView
+    /// The margin at both sides of each document.
+    ///
+    /// The default one depends on the version of iOS.
+    static let sideMargin: CGFloat = 16
+
+    private static var count = 0
+
+    /// A number that the documents of no other collection view have.
+    private let number: Int
+    private let length: DocumentLength
     private let adjustsScroll: Bool
-    private let window: UIWindow
-    private let source: UICollectionViewDiffableDataSource<Int, Int>
 
-    init(
-        _ length: DocumentLength = .long,
-        rows: Int = 6,
-        isWide: Bool = false,
-        adjustsScroll: Bool = true
-    ) async throws {
+    init(_ length: DocumentLength, adjustsScroll: Bool) {
+        Self.count += 1
+        number = Self.count
+        self.length = length
         self.adjustsScroll = adjustsScroll
-        window = try makeWindow()
-        view = ScrolledCollectionView(
-            frame: CGRect(x: 0, y: 0, width: isWide ? 640 : 320, height: isWide ? 320 : 640),
-            collectionViewLayout: UICollectionViewCompositionalLayout.list(
-                using: UICollectionLayoutListConfiguration(appearance: .plain)
-            )
-        )
-        view.contentInsetAdjustmentBehavior = .never
-        let cell = UICollectionView.CellRegistration<MessageCell, Int> { cell, _, row in
-            cell.contentConfiguration = Self.content(
-                ofRow: row,
-                length,
-                adjustsScroll: adjustsScroll
-            )
-        }
-        source = UICollectionViewDiffableDataSource(collectionView: view) {
-            $0.dequeueConfiguredReusableCell(using: cell, for: $1, item: $2)
-        }
-        window.addSubview(view)
-        window.isHidden = false
-        var snapshot = NSDiffableDataSourceSnapshot<Int, Int>()
-        snapshot.appendSections([0])
-        snapshot.appendItems(Array(0..<rows))
-        await source.apply(snapshot, animatingDifferences: false)
-        await settle()
     }
 
-    private static func content(
-        ofRow row: Int,
-        _ length: DocumentLength,
-        adjustsScroll: Bool
-    ) -> some UIContentConfiguration {
+    /// Lays the documents out, so that each row has its exact height as soon as it appears.
+    ///
+    /// Without that, a long document can first show with an estimated height.
+    ///
+    /// - Parameters:
+    ///   - rows: The number of rows.
+    ///   - listWidth: The width of the collection view.
+    func prepare(rows: Int, listWidth: CGFloat) async {
+        var environment = EnvironmentValues()
+        environment.font = font
+        environment.dynamicTypeSize = .large
+        environment.legibilityWeight = .regular
+        for row in 0..<rows {
+            await Markdown.prepareForDisplay(
+                text(ofRow: row),
+                width: listWidth - 2 * Self.sideMargin,
+                environment: environment
+            )
+        }
+    }
+
+    /// Returns what the cell of a row shows.
+    func content(ofRow row: Int) -> some UIContentConfiguration {
         UIHostingConfiguration {
-            Markdown(text(ofRow: row, length))
-                .font(length == .short ? .system(size: 60) : .body)
+            Markdown(text(ofRow: row))
+                .font(font)
                 .markdownScrollAdjustmentDisabled(!adjustsScroll)
                 .dynamicTypeSize(.large)
         }
-        .margins(.vertical, margin)
+        .margins(.vertical, Self.margin)
+        .margins(.horizontal, Self.sideMargin)
     }
 
-    private static func text(ofRow row: Int, _ length: DocumentLength) -> String {
+    private var font: Font {
+        length == .short ? .system(size: 60) : .body
+    }
+
+    /// Returns the text of a row, with as many line breaks at the end as ``number`` says.
+    ///
+    /// The line breaks do not show. Tests run at the same time, and only one view takes the layout
+    /// that is prepared for a text, so no two collection views have the same one.
+    private func text(ofRow row: Int) -> String {
+        visibleText(ofRow: row) + String(repeating: "\n", count: number)
+    }
+
+    private func visibleText(ofRow row: Int) -> String {
         let sentence = "The gauge was clean at the visit. "
         let code = { "\n\n```\n" + String(repeating: "print(level)\n", count: $0) + "```" }
         guard length != .fitsAtTheSmallerWidth else {
@@ -375,6 +453,120 @@ private final class ListOfDocuments {
         let text = (0..<8).map { "Paragraph \($0) of document \(row). " + sentences }
             .joined(separator: "\n\n")
         return length == .endsInCode ? text + code(20) : text
+    }
+}
+
+/// A collection view that says how the reader scrolls it, because a test cannot make a touch.
+private final class ScrolledCollectionView: UICollectionView {
+    /// How the reader scrolls the collection view, or `nil` if it is at rest.
+    var scroll: Scroll?
+
+    /// How often a cell asked the collection view to measure it again.
+    var requestCount = 0
+
+    private let rows: Int
+    private var source: UICollectionViewDiffableDataSource<Int, Int>?
+
+    override var isTracking: Bool { scroll == .finger }
+    override var isDecelerating: Bool { scroll == .deceleration }
+
+    /// Creates a collection view that has no rows until ``addRows()``.
+    ///
+    /// Each row has a cell registration of its own. A cell that showed another document before does
+    /// not take one that is laid out ahead.
+    ///
+    /// - Parameters:
+    ///   - documents: The documents of the rows.
+    ///   - rows: The number of rows, each with one document.
+    ///   - isWide: Whether the collection view is in landscape.
+    ///   - barHeight: The height of the bar that covers the top of the collection view in portrait.
+    init(_ documents: Documents, rows: Int, isWide: Bool, barHeight: CGFloat) {
+        self.rows = rows
+        super.init(
+            frame: CGRect(x: 0, y: 0, width: isWide ? 640 : 320, height: isWide ? 320 : 640),
+            collectionViewLayout: UICollectionViewCompositionalLayout.list(
+                using: UICollectionLayoutListConfiguration(appearance: .plain)
+            )
+        )
+        contentInsetAdjustmentBehavior = .never
+        contentInset.top = isWide ? 0 : barHeight
+        let cells = (0..<rows).map { _ in
+            UICollectionView.CellRegistration<MessageCell, Int> { cell, _, row in
+                cell.contentConfiguration = documents.content(ofRow: row)
+            }
+        }
+        source = UICollectionViewDiffableDataSource(collectionView: self) {
+            $0.dequeueConfiguredReusableCell(using: cells[$2], for: $1, item: $2)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("ScrolledCollectionView is created in code only.")
+    }
+
+    /// Shows the rows.
+    func addRows() {
+        var snapshot = NSDiffableDataSourceSnapshot<Int, Int>()
+        snapshot.appendSections([0])
+        snapshot.appendItems(Array(0..<rows))
+        source?.apply(snapshot, animatingDifferences: false)
+    }
+}
+
+/// A collection view whose rows size themselves, with a short question above each tall document.
+///
+/// A test turns it only once, because in the test runner a collection view measures its cells again
+/// only twice.
+@MainActor
+private final class ListOfDocuments {
+    /// A line in the document of a row.
+    struct Line {
+        let row: Int
+        let fragment: LayoutFragmentID
+
+        /// The offset in the fragment's text where the line starts.
+        let start: Int
+    }
+
+    private(set) var view: ScrolledCollectionView
+    private let documents: Documents
+    private let rows: Int
+    private let isWide: Bool
+    private let barHeight: CGFloat
+    private let window: UIWindow
+
+    /// Creates a collection view on screen.
+    ///
+    /// - Parameters:
+    ///   - length: How much text the documents have.
+    ///   - rows: The number of rows, each with one document.
+    ///   - isWide: Whether the collection view starts in landscape.
+    ///   - barHeight: The height of the bar that covers the top of the collection view in portrait.
+    ///   - adjustsScroll: Whether the views keep the reader's place.
+    /// - Throws: An error that fails the test if the test runner has no window scene.
+    init(
+        _ length: DocumentLength = .long,
+        rows: Int = 6,
+        isWide: Bool = false,
+        barHeight: CGFloat = 0,
+        adjustsScroll: Bool = true
+    ) async throws {
+        documents = Documents(length, adjustsScroll: adjustsScroll)
+        self.rows = rows
+        self.isWide = isWide
+        self.barHeight = barHeight
+        window = try makeWindow()
+        view = ScrolledCollectionView(documents, rows: rows, isWide: isWide, barHeight: barHeight)
+        window.isHidden = false
+        await showRows()
+    }
+
+    private func showRows() async {
+        window.addSubview(view)
+        await documents.prepare(rows: rows, listWidth: view.bounds.width)
+        view.addRows()
+        await settle()
     }
 
     /// The largest content offset at which the collection view rests.
@@ -407,11 +599,7 @@ private final class ListOfDocuments {
     /// - Returns: The layout of the document that the cell shows then.
     func showOtherDocument(inRow row: Int) throws -> DocumentLayout {
         let shownCell = try #require(cell(ofRow: row))
-        shownCell.contentConfiguration = Self.content(
-            ofRow: row + 2,
-            .long,
-            adjustsScroll: adjustsScroll
-        )
+        shownCell.contentConfiguration = documents.content(ofRow: row + 2)
         window.layoutIfNeeded()
         return try #require(surface(ofRow: row)?.layout)
     }
@@ -445,24 +633,76 @@ private final class ListOfDocuments {
     private var startOfAnimations:
         (layout: DocumentLayout, top: CGFloat, visible: ClosedRange<CGFloat>)?
     {
-        let lastRow = view.numberOfItems(inSection: 0) - 1
-        guard let surface = surface(ofRow: lastRow), let layout = surface.layout else {
+        guard let surface = surface(ofRow: view.numberOfItems(inSection: 0) - 1),
+            let layout = surface.layout
+        else {
             return nil
         }
+        return (layout, topAtStart(of: surface), visibleAreaAtStart)
+    }
+
+    /// The content offsets of the texts on screen where their animations begin, from top to bottom.
+    var textsAtStart: [ClosedRange<CGFloat>] {
+        shownSurfaces
+            .map { surface in
+                let top = topAtStart(of: surface)
+                return top...(top + (surface.layout?.height ?? 0))
+            }
+            .sorted { $0.lowerBound < $1.lowerBound }
+    }
+
+    /// The content offsets of the visible area where its animations begin.
+    private var visibleAreaAtStart: ClosedRange<CGFloat> {
+        let offset =
+            view.bounds.minY + view.layer.startOfAnimations(of: "bounds.origin", \.cgPointValue.y)
+        let height =
+            view.bounds.height
+            + view.layer.startOfAnimations(of: "bounds.size", \.cgSizeValue.height)
+        return offset...(offset + height)
+    }
+
+    /// Returns the content offset of the top of a document where its animations begin.
+    private func topAtStart(of surface: MarkdownSurfaceView) -> CGFloat {
         let layers = sequence(first: surface.layer) { $0.superlayer }.prefix { $0 !== view.layer }
-        let top = layers.reduce(CGFloat(0)) { top, layer in
+        return layers.reduce(CGFloat(0)) { top, layer in
             let height =
                 layer.bounds.height
                 + layer.startOfAnimations(of: "bounds.size", \.cgSizeValue.height)
             return top + layer.position.y - height * layer.anchorPoint.y
                 + layer.startOfAnimations(of: "position", \.cgPointValue.y)
         }
-        let offset =
-            view.bounds.minY + view.layer.startOfAnimations(of: "bounds.origin", \.cgPointValue.y)
-        let height =
-            view.bounds.height
-            + view.layer.startOfAnimations(of: "bounds.size", \.cgSizeValue.height)
-        return (layout, top, offset...(offset + height))
+    }
+
+    /// Returns the first line of a row's document that starts below the bar at the top, or `nil` if
+    /// the document is not on screen.
+    func firstLineBelowBar(inRow row: Int) -> Line? {
+        guard let layout = surface(ofRow: row)?.layout, let top = top(ofRow: row) else {
+            return nil
+        }
+        let place = view.contentOffset.y + view.contentInset.top - top
+        for fragment in layout.fragments(in: CGRect(x: 0, y: place, width: 1, height: 200)) {
+            let lines = fragment.layout.lines
+            if let line = lines.firstIndex(where: { fragment.top + $0.bounds.minY >= place }) {
+                let start = fragment.layout.offset(closestTo: 0, onLine: line)
+                return Line(row: row, fragment: fragment.id, start: start)
+            }
+        }
+        return nil
+    }
+
+    /// Returns the distances from the upper edge of the collection view down to a line, where the
+    /// animations of both begin and where they end, or `nil` if the line is not laid out.
+    func distanceFromTop(of line: Line) -> (atStart: CGFloat, atEnd: CGFloat)? {
+        guard let surface = surface(ofRow: line.row), let top = top(ofRow: line.row),
+            let fragment = surface.layout?.allFragments().first(where: { $0.id == line.fragment })
+        else {
+            return nil
+        }
+        let distance = fragment.top + fragment.layout.caretRect(at: line.start).minY
+        return (
+            topAtStart(of: surface) + distance - visibleAreaAtStart.lowerBound,
+            top + distance - view.contentOffset.y
+        )
     }
 
     /// Returns the first paragraph of a row's document on screen and the part of its height that is
@@ -477,13 +717,17 @@ private final class ListOfDocuments {
         }
     }
 
-    /// Swaps the width and the height of the collection view, as turning the phone does.
+    /// Swaps the width and the height of the collection view and shows or hides the bar, as turning
+    /// the phone does.
     func turn() {
         view.frame.size = CGSize(width: view.frame.height, height: view.frame.width)
+        view.contentInset.top = view.frame.width > view.frame.height ? 0 : barHeight
         window.layoutIfNeeded()
     }
 
-    /// Starts a turn with an animation that ends only when a test removes it.
+    /// Starts a turn with an animation that ends only when a test removes it, and commits it.
+    ///
+    /// The views replace UIKit's animations of the rows in the commit.
     ///
     /// - Parameter change: Runs in the animation after the list has its new size.
     func startTurn(change: @escaping @MainActor () -> Void = {}) {
@@ -491,6 +735,7 @@ private final class ListOfDocuments {
             self.turn()
             change()
         }
+        CATransaction.flush()
     }
 
     /// Turns the collection view with an animation, and returns once it has ended and every view has
@@ -509,12 +754,71 @@ private final class ListOfDocuments {
         await mainRunLoopSleeps(times: 2)
     }
 
-    /// Scrolls to a distance below the top of a row's document.
+    /// Scrolls to a distance below the top of a row's document, which has its exact height then.
+    ///
+    /// UIKit measures the cells of a collection view again at most twice between two commits of the
+    /// app. The test runner has no app, so the collection view does it only twice in its life (iOS
+    /// 26.5 and 27.2 simulators, 2026-12-26). The turn needs both, so the method starts over with a
+    /// new collection view if a cell has asked before.
     func scroll(toRow row: Int, distanceFromTop distance: CGFloat) async throws {
-        view.scrollToItem(at: IndexPath(item: row, section: 0), at: .top, animated: false)
-        await settle()
+        for _ in 0..<20 where cell(ofRow: row).map(hasExactHeight) != true || view.requestCount > 0
+        {
+            if view.requestCount > 0 {
+                view.removeFromSuperview()
+                view = ScrolledCollectionView(
+                    documents,
+                    rows: rows,
+                    isWide: isWide,
+                    barHeight: barHeight
+                )
+                await showRows()
+            }
+            await documents.prepare(rows: rows, listWidth: view.bounds.width)
+            view.scrollToItem(at: IndexPath(item: row, section: 0), at: .top, animated: false)
+            await settle()
+        }
+        try #require(cell(ofRow: row).map(hasExactHeight) == true)
         view.contentOffset.y = try #require(top(ofRow: row)) + distance
-        await settle()
+        await rest()
+    }
+
+    /// Scrolls to a distance above the end of the content.
+    func scrollToEnd(distance: CGFloat = 0) async {
+        for _ in 0..<20 where abs(view.contentOffset.y - end + distance) > 0.01 {
+            view.contentOffset.y = end - distance
+            await rest()
+        }
+    }
+
+    /// Waits until the collection view has nothing left to lay out or to animate.
+    ///
+    /// A cell that follows a new height animates it, and that animation would run on in a turn.
+    private func rest() async {
+        var calmPasses = 0
+        while calmPasses < 3 {
+            let place = view.contentOffset
+            let size = view.contentSize
+            await settle()
+            CATransaction.flush()
+            await mainRunLoopSleeps(times: 1)
+            let hadAnimations = removeAnimations()
+            let isCalm = !hadAnimations && place == view.contentOffset && size == view.contentSize
+            calmPasses = isCalm ? calmPasses + 1 : 0
+        }
+    }
+
+    /// Ends the animations of the content offset, the cells, and everything in the cells.
+    ///
+    /// - Returns: Whether there were any.
+    private func removeAnimations() -> Bool {
+        var layers = [view.layer]
+        var hadAnimations = false
+        while let layer = layers.popLast() {
+            hadAnimations = hadAnimations || layer.animationKeys() != nil
+            layer.removeAllAnimations()
+            layers += layer.sublayers ?? []
+        }
+        return hadAnimations
     }
 
     /// Lays the window out before and after the documents on screen have their layouts.
@@ -547,11 +851,12 @@ private final class ListOfDocuments {
     }
 
     private var rowsHaveExactHeights: Bool {
-        view.visibleCells.allSatisfy { cell in
-            let height = surfaces(in: cell).reduce(2 * Self.margin) {
-                $0 + ($1.layout?.height ?? 0)
-            }
-            return abs(cell.bounds.height - height) < 1
-        }
+        view.visibleCells.allSatisfy(hasExactHeight)
+    }
+
+    private func hasExactHeight(_ cell: UICollectionViewCell) -> Bool {
+        let layouts = surfaces(in: cell).compactMap(\.layout)
+        let height = layouts.reduce(2 * Documents.margin) { $0 + $1.height }
+        return layouts.allSatisfy { !$0.isHeightEstimated } && abs(cell.bounds.height - height) < 1
     }
 }

@@ -10,28 +10,61 @@ extension UIScrollView {
     ///
     /// UIKit's animations are additive and run from a distance to 0, so the distance is negative.
     var animatesToLargerWidth: Bool {
-        widthAnimations.contains { $0.distance < 0 }
+        widthAnimations.contains { ($0.fromValue as? NSValue)?.cgSizeValue.width ?? 0 < 0 }
     }
 
     /// Whether UIKit is about to animate the scroll view to another width.
     var startsWidthAnimation: Bool {
-        widthAnimations.contains { $0.animation.isNew }
+        widthAnimations.contains(where: \.isNew)
     }
 
     /// UIKit's first animation of the scroll view to another width, or `nil` if none runs.
     fileprivate var widthAnimation: CABasicAnimation? {
-        widthAnimations.first?.animation
+        widthAnimations.first
     }
 
-    /// UIKit's animations of the scroll view to other widths, with the distances that they start
-    /// from.
+    /// UIKit's animations of the scroll view to other widths.
     ///
     /// There is more than one if the width changes again before the first animation has ended.
-    private var widthAnimations: [(animation: CABasicAnimation, distance: CGFloat)] {
-        layer.additiveAnimations(of: "bounds.size").compactMap { animation in
-            let distance = (animation.fromValue as? NSValue)?.cgSizeValue.width ?? 0
-            return distance == 0 ? nil : (animation, distance)
+    fileprivate var widthAnimations: [CABasicAnimation] {
+        layer.additiveAnimations(of: "bounds.size").filter {
+            ($0.fromValue as? NSValue)?.cgSizeValue.width ?? 0 != 0
         }
+    }
+}
+
+/// Moves the content of a collection view as one piece while UIKit animates the view to another
+/// width.
+extension UICollectionView {
+    /// Removes the vertical part of UIKit's new animations of the rows and of the content offset.
+    ///
+    /// That includes the rows that leave the screen in the turn, which `visibleCells` leaves out.
+    func endVerticalMovesOfRows() {
+        for case let row as UICollectionReusableView in subviews {
+            row.layer.endVerticalMoves(of: ["position", "bounds.size"])
+        }
+        layer.endVerticalMoves(of: ["bounds.origin"])
+    }
+
+    /// Animates the content to its place with the timing of the new width.
+    ///
+    /// A second call before the commit replaces the animation of the first one. The animation of an
+    /// earlier turn goes on until it ends, as UIKit's own do.
+    ///
+    /// - Parameter distance: The distance that the content moves down.
+    func slideContent(by distance: CGFloat) {
+        let key = layer.keyForNewSlide
+        guard distance != 0,
+            let animation = widthAnimations.first(where: \.isNew)?.copy() as? CABasicAnimation
+        else {
+            layer.removeAnimation(forKey: key)
+            return
+        }
+        animation.keyPath = "bounds.origin"
+        animation.fromValue = NSValue(cgPoint: CGPoint(x: 0, y: distance))
+        animation.toValue = NSValue(cgPoint: .zero)
+        animation.delegate = nil
+        layer.add(animation, forKey: key)
     }
 }
 
@@ -129,6 +162,48 @@ extension CALayer {
     private func additiveAnimation(of keyPath: String, forKey key: String) -> CABasicAnimation? {
         let animation = animation(forKey: key) as? CABasicAnimation
         return animation?.isAdditive == true && animation?.keyPath == keyPath ? animation : nil
+    }
+
+    /// The start of the keys of the animations that slide the content of a collection view.
+    private static let slideKey = "slides-content-"
+
+    /// The key for the slide of the turn that begins in this commit.
+    fileprivate var keyForNewSlide: String {
+        var number = 0
+        while let slide = animation(forKey: Self.slideKey + String(number)), slide.beginTime != 0 {
+            number += 1
+        }
+        return Self.slideKey + String(number)
+    }
+
+    /// Removes the vertical part of the new additive animations of some properties, so that only the
+    /// horizontal part runs.
+    ///
+    /// - Parameter keyPaths: The properties, which are points or sizes.
+    func endVerticalMoves(of keyPaths: Set<String>) {
+        for key in animationKeys() ?? [] where !key.hasPrefix(Self.slideKey) {
+            guard let animation = animation(forKey: key) as? CABasicAnimation, animation.isAdditive,
+                animation.isNew, let keyPath = animation.keyPath, keyPaths.contains(keyPath),
+                let distance = animation.fromValue as? NSValue
+            else {
+                continue
+            }
+            let isSize = keyPath == "bounds.size"
+            let vertical = isSize ? distance.cgSizeValue.height : distance.cgPointValue.y
+            guard vertical != 0 else {
+                continue
+            }
+            removeAnimation(forKey: key)
+            let horizontal = isSize ? distance.cgSizeValue.width : distance.cgPointValue.x
+            guard horizontal != 0, let copy = animation.copy() as? CABasicAnimation else {
+                continue
+            }
+            copy.fromValue =
+                isSize
+                ? NSValue(cgSize: CGSize(width: horizontal, height: 0))
+                : NSValue(cgPoint: CGPoint(x: horizontal, y: 0))
+            add(copy, forKey: key)
+        }
     }
 
     /// Adds up the distances from which the new additive animations of a property start.
