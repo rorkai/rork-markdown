@@ -220,7 +220,10 @@ func formulaColorIsThatOfItsTextOrTheStyle() async throws {
 }
 
 @MainActor
-@Test("A single dollar sign hides the text after it until a pause ends or a formula closes")
+@Test(
+    "A single dollar sign hides the text after it until a pause ends or a formula closes",
+    .timeLimit(.minutes(1))
+)
 func waitingTextShowsAfterThePause() async throws {
     let (ends, end) = AsyncStream.makeStream(of: Void.self)
     var pauses: [Duration] = []
@@ -241,9 +244,7 @@ func waitingTextShowsAfterThePause() async throws {
     #expect(document.isHeightEstimated)
 
     end.yield()
-    for _ in 0..<1_000 where await text() == ["The sum "] {
-        await Task.yield()
-    }
+    await document.layout.waitForChanges { await text() != ["The sum "] }
     #expect(await text() == ["The sum $a + b + c"])
     #expect(!document.isHeightEstimated)
     #expect(pauses == [.milliseconds(400)])

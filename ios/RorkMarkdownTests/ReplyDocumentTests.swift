@@ -245,7 +245,10 @@ func textAfterACheckedTaskShowsNoOldText() async {
 }
 
 @MainActor
-@Test("A list that a changed box turns into a paragraph takes no late layout of its first items")
+@Test(
+    "A list that a changed box turns into a paragraph takes no late layout of its first items",
+    .timeLimit(.minutes(1))
+)
 func lateLayoutOfAnEditedListIsDropped() async {
     let frames = Frames()
     let document = ReplyDocument(
@@ -260,46 +263,59 @@ func lateLayoutOfAnEditedListIsDropped() async {
     await frames.held()
     let edited = text.replacing("[x]", with: "[ ]")
     document.update(text: edited, isComplete: true)
-    while document.text != edited {
-        await Task.yield()
-    }
+    await document.layout.waitForChanges { document.text == edited }
     frames.run()
     let shown = await shownText(of: document)
     #expect(shown.first == "[ ]: /url")
     #expect(shown.count == 101)
 }
 
+/// Checks both orders in which the time of the text and the parse of the task can end.
+///
+/// A pause that has ended reaches the main actor by way of another thread, so a short parse that
+/// starts after it can end first. To keep the parse behind the pause, the task is checked in the turn
+/// in which the pause returns.
 @MainActor
-@Test("Text after a dollar sign shows even if its time ends while a checked task is parsed")
-func waitingTextShowsAfterACheckedTask() async {
-    var pauses: [CheckedContinuation<Void, Never>] = []
+@Test(
+    "Text after a dollar sign shows if its time ends while a checked task is parsed or after that",
+    .timeLimit(.minutes(1)),
+    arguments: [true, false]
+)
+func waitingTextShowsAfterACheckedTask(endsDuringParse: Bool) async {
+    let text = "- [ ] Pay\n\nIt costs $5 and"
+    let checked = text.replacing("[ ]", with: "[x]")
+    let (ends, end) = AsyncStream.makeStream(of: Void.self)
+    var pauseCount = 0
+    var atFirstEnd: (() -> Void)?
     let document = ReplyDocument(
         width: LayoutSample.width,
         style: TextSize.standard.style,
-        pause: { _ in await withCheckedContinuation { pauses.append($0) } },
+        pause: { _ in
+            pauseCount += 1
+            for await _ in ends {
+                break
+            }
+            atFirstEnd?()
+            atFirstEnd = nil
+        },
         largeTextLength: 1
     )
-    func endPause() async {
-        for _ in 0..<10_000 where pauses.isEmpty {
-            await Task.yield()
-        }
-        #expect(!pauses.isEmpty)
-        pauses.popLast()?.resume()
-    }
-    let text = "- [ ] Pay\n\nIt costs $5 and"
     document.update(text: text, isComplete: false)
     let start = await shownText(of: document)
     #expect(start.last == "It costs")
 
-    document.update(text: text.replacing("[ ]", with: "[x]"), isComplete: false)
-    await endPause()
-    await endPause()
-    var shown = await shownText(of: document)
-    for _ in 0..<1_000 where shown == start {
-        await Task.yield()
-        shown = await shownText(of: document)
+    if endsDuringParse {
+        atFirstEnd = { document.update(text: checked, isComplete: false) }
+        end.yield()
+    } else {
+        document.update(text: checked, isComplete: false)
+        await document.layout.laidOut()
     }
-    #expect(shown.last == "It costs $5 and")
+    end.yield()
+    await document.layout.waitForChanges { await shownText(of: document) != start }
+    #expect(await shownText(of: document).last == "It costs $5 and")
+    #expect(document.text == checked)
+    #expect(pauseCount == (endsDuringParse ? 2 : 1))
 }
 
 @MainActor

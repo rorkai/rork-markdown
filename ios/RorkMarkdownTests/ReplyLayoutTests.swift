@@ -83,6 +83,25 @@ final class Frames {
     }
 }
 
+extension ReplyLayout {
+    /// Returns once a condition holds, and checks it at once and after each change that the reply
+    /// reports.
+    ///
+    /// A test that counts turns of the main actor instead can fail on a busy machine, because work on
+    /// another thread can take any number of them.
+    func waitForChanges(until condition: () async -> Bool) async {
+        let (changes, change) = AsyncStream.makeStream(of: Void.self)
+        onChange = { _ in change.yield() }
+        defer { onChange = nil }
+        guard await !condition() else {
+            return
+        }
+        for await _ in changes where await condition() {
+            return
+        }
+    }
+}
+
 /// Holds the start of each layout job until the test lets it run.
 @MainActor
 final class HeldJobs {
