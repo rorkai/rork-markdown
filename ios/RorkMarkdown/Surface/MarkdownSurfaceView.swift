@@ -868,7 +868,7 @@ package final class MarkdownSurfaceView: UIView {
         moveStartOfAnimation(by: -distance)
     }
 
-    /// Starts the turn of a collection view with the text at the reader's place where the turn ends.
+    /// Starts the turn of a collection view with the line at the reader's place where it was.
     ///
     /// ``moveText(by:)`` corrects the start for the new width of the reply, but the text can move
     /// again before the turn starts. A later layout pass can give the blocks above it their exact
@@ -877,26 +877,38 @@ package final class MarkdownSurfaceView: UIView {
     /// place (iOS 26.5 simulator, 2026-12-27).
     ///
     /// The view therefore adds up the distances from which UIKit is about to animate the list, the
-    /// row and the text, and takes the sum off the start. Every layout pass of the turn does that
-    /// again. The place can also be in the margin just above the text, which then keeps its distance.
-    /// The method does nothing for a reader at the end, whose last line stays in place instead.
+    /// row and the text, and moves the start to where the line was. Every layout pass of the turn
+    /// does that again. The row can take its last step after such a pass, so the view asks for another
+    /// one whenever the height of the content changes.
+    ///
+    /// The line can end lower than it was, because the list stops at the end of its content. The
+    /// method does nothing while the last line stays in place instead.
     private func startTurnAtReaderPlace() {
-        guard let list = scrollView as? UICollectionView, list.startsWidthAnimation,
-            let reply, let readerPlace, movesOffset, !keepsEndInPlace,
-            readerPlace.movesWithText(of: self) || 0..<reply.height ~= reply.anchor
-        else {
+        guard startsTurnAtReaderPlace, let list = scrollView, let readerPlace else {
             return
         }
+        let end = offsetOfReaderPlace(in: list) - list.contentOffset.y
         let layers = sequence(first: layer) { $0.superlayer }.prefix { $0 !== list.layer }
-        let distance = layers.reduce(
-            -list.layer.startOfNewMoves(of: "bounds.origin", \.cgPointValue.y)
+        let start = layers.reduce(
+            end - list.layer.startOfNewMoves(of: "bounds.origin", \.cgPointValue.y)
         ) {
             $0 + $1.startOfNewMoves(of: "position", \.cgPointValue.y)
                 - $1.startOfNewMoves(of: "bounds.size", \.cgSizeValue.height) * $1.anchorPoint.y
         }
-        if distance != 0 {
-            moveStartOfAnimation(by: -distance)
+        if start != readerPlace.distanceAtEarlierWidth {
+            moveStartOfAnimation(by: readerPlace.distanceAtEarlierWidth - start)
         }
+    }
+
+    /// Whether UIKit is about to animate a collection view to a new width and the view keeps the line
+    /// at the reader's place where it is.
+    private var startsTurnAtReaderPlace: Bool {
+        guard let list = scrollView as? UICollectionView, list.startsWidthAnimation,
+            let readerPlace
+        else {
+            return false
+        }
+        return readerPlace.viewAtEarlierWidth === self && movesOffset && !keepsEndInPlace
     }
 
     /// Makes the running animation move the view to its place from a start that is a distance further
@@ -1619,6 +1631,7 @@ package final class MarkdownSurfaceView: UIView {
                 if !isPrior, let self {
                     self.readerPlace?.awaitsContentSize = false
                     if self.pendingShift != nil || self.readerPlace?.movesWithText(of: self) == true
+                        || self.startsTurnAtReaderPlace
                     {
                         self.setNeedsLayout()
                     }
@@ -4281,6 +4294,16 @@ private final class ReaderPlace {
     /// The value of ``bottomInset`` before the latest new width.
     private var bottomInsetAtEarlierWidth: CGFloat?
 
+    /// The distance from the top of the scroll view down to the place before the latest new width.
+    ///
+    /// It is more than 0 after an earlier new width that made the content below the place too short
+    /// to scroll the place to the top.
+    private(set) var distanceAtEarlierWidth: CGFloat = 0
+
+    /// The Markdown view at the place before the latest new width, or the first one below it, or `nil`
+    /// if there was none on screen.
+    private(set) weak var viewAtEarlierWidth: MarkdownSurfaceView?
+
     /// Whether the content of a list or a table view did not fit on the screen before the latest new
     /// width, so that its end was at the bottom for a reader there.
     var filledScreenAtEarlierWidth: Bool {
@@ -4444,6 +4467,10 @@ private final class ReaderPlace {
             return
         }
         bottomInsetAtEarlierWidth = bottomInset
+        let earlierOffset =
+            scrollView.contentOffset.y
+            + scrollView.layer.startOfNewMoves(of: "bounds.origin", \.cgPointValue.y)
+        distanceAtEarlierWidth = viewWithText == nil ? 0 : offset - earlierOffset
         if let wasAtEnd, takesNextChange || wasAtEnd && scrollView is UITableView {
             followsEnd = wasAtEnd
             takesNextChange = false
@@ -4453,6 +4480,7 @@ private final class ReaderPlace {
         }
         let keepsText = followsEnd || !(scrollView is UITableView)
         let nearest = keepsText ? distances.min { $0.distance < $1.distance } : nil
+        viewAtEarlierWidth = nearest?.view
         if let nearest {
             offset = nearest.view.offsetOfReaderPlace(in: scrollView)
             viewWithText = followsEnd ? nil : nearest.view

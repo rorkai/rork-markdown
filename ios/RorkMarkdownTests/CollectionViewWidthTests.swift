@@ -59,25 +59,30 @@ func endOfAReplyStaysInPlaceWhenATurnStarts() async throws {
     #expect(abs(distanceAtStart - distance) < lineHeight)
 }
 
-/// The start of the line may move only as far as its final place.
-///
-/// That can be a few points, because the row can keep an earlier height in the test runner, as
-/// `docs/Testing.md` says.
 @MainActor
-@Test("A reader who holds the end of a long reply starts a turn within a line of their place")
+@Test("A reader who holds the end of a long reply starts a turn at their place")
 func readerWhoHoldsTheEndStaysInPlaceWhenATurnStarts() async throws {
     let list = try await ListOfReplies()
     _ = try await list.showReply(inRow: 5)
     list.view.contentOffset.y = list.end
     list.view.scroll = .finger
     let distance = try #require(list.distanceOfFirstLineFromTop)
-    let finalDistance = try #require(list.finalDistanceOfFirstLineFromTop)
     list.startTurn()
-    let distanceAtStart = try #require(list.distanceOfFirstLineFromTop)
-    let lineHeight = UIFont.preferredFont(forTextStyle: .body).lineHeight
-    #expect(abs(distanceAtStart - distance) < lineHeight)
-    let finalMove = try #require(list.finalDistanceOfFirstLineFromTop) - finalDistance
-    #expect(abs(distanceAtStart - distance - finalMove) < 1)
+    #expect(abs(try #require(list.distanceOfFirstLineFromTop) - distance) < 1)
+}
+
+/// The code below the line gets no taller at the smaller width, so it does not fill the taller list.
+@MainActor
+@Test("A line that moves down in a turn starts at its place")
+func lineThatMovesDownInATurnStartsAtItsPlace() async throws {
+    let list = try await ListOfReplies(.endsInCode, isWide: true)
+    let reply = try await list.showReply(inRow: 5)
+    list.view.contentOffset.y = list.end - 20
+    let distance = try #require(list.distanceOfFirstLineFromTop)
+    list.startTurn()
+    let finalDistance = try #require(list.top(ofRow: 5)) + reply.anchor - list.view.contentOffset.y
+    try #require(finalDistance > 40)
+    #expect(abs(try #require(list.distanceOfFirstLineFromTop) - distance) < 1)
 }
 
 /// The first line starts a little below its place, because the cell has more room for the text while
@@ -209,7 +214,7 @@ func readerInsideAReplyKeepsTheirLineInATurn(scrollsMeanwhile: Bool) async throw
 
 /// How much text the replies of a list have.
 ///
-/// Both kinds are taller than the list. The turn makes them shorter by more than the list's height,
+/// Every kind is taller than the list. The turn makes it shorter by more than the list's height,
 /// so the reader at the end is past the new end until a view scrolls.
 private enum ReplyLength: CaseIterable {
     /// So much that a reply first shows with an estimated height.
@@ -217,6 +222,9 @@ private enum ReplyLength: CaseIterable {
 
     /// So little, in a large font, that a reply has its exact height in its first frame.
     case short
+
+    /// As much as ``long``, but with a block of code at the end.
+    case endsInCode
 }
 
 /// How the reader scrolls a collection view.
@@ -265,11 +273,16 @@ private final class ListOfReplies {
     private let window: UIWindow
     private let source: UICollectionViewDiffableDataSource<Int, Int>
 
-    init(_ length: ReplyLength = .long, rows: Int = 6, adjustsScroll: Bool = true) async throws {
+    init(
+        _ length: ReplyLength = .long,
+        rows: Int = 6,
+        isWide: Bool = false,
+        adjustsScroll: Bool = true
+    ) async throws {
         self.adjustsScroll = adjustsScroll
         window = try makeWindow()
         view = ScrolledCollectionView(
-            frame: CGRect(x: 0, y: 0, width: 320, height: 640),
+            frame: CGRect(x: 0, y: 0, width: isWide ? 640 : 320, height: isWide ? 320 : 640),
             collectionViewLayout: UICollectionViewCompositionalLayout.list(
                 using: UICollectionLayoutListConfiguration(appearance: .plain)
             )
@@ -312,12 +325,14 @@ private final class ListOfReplies {
             return "Question \(row) about the gauge at the lake?"
         }
         let sentence = "The gauge was clean at the visit. "
-        guard length == .long else {
+        guard length != .short else {
             return String(repeating: sentence, count: 8)
         }
         let sentences = String(repeating: sentence, count: 12)
-        return (0..<8).map { "Paragraph \($0) of reply \(row). " + sentences }
+        let text = (0..<8).map { "Paragraph \($0) of reply \(row). " + sentences }
             .joined(separator: "\n\n")
+        let code = "\n\n```\n" + String(repeating: "print(level)\n", count: 20) + "```"
+        return length == .endsInCode ? text + code : text
     }
 
     /// The largest content offset at which the collection view rests.
@@ -375,16 +390,6 @@ private final class ListOfReplies {
     /// on screen.
     var distanceOfFirstLineFromTop: CGFloat? {
         startOfAnimations.map { $0.top + $0.reply.anchor - $0.visible.lowerBound }
-    }
-
-    /// The distance that ``distanceOfFirstLineFromTop`` measures, but where the animations end, or
-    /// `nil` if the reply is not on screen.
-    var finalDistanceOfFirstLineFromTop: CGFloat? {
-        let lastRow = view.numberOfItems(inSection: 0) - 1
-        guard let top = top(ofRow: lastRow), let reply = surface(ofRow: lastRow)?.reply else {
-            return nil
-        }
-        return top + reply.anchor - view.contentOffset.y
     }
 
     /// The last reply with the content offsets of its top and of the visible area where their
