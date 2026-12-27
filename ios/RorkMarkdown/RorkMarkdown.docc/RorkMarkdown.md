@@ -85,6 +85,24 @@ A Markdown view moves the scroll view around it so that the reader keeps followi
 growing document, or keeps the text in place that they read. If your app sets the content offset
 itself, turn this off with ``SwiftUICore/View/markdownScrollAdjustmentDisabled(_:)``.
 
+### Checking tasks
+
+The boxes of a task list only show which tasks are done, until your app passes an action to
+``SwiftUICore/View/markdownTaskAction(_:)``. The action runs when the reader taps a box, and
+VoiceOver then reads the task as a switch. The view shows what its text says, so check the task in
+your text and pass that text to the view.
+
+```swift
+Markdown(note.text)
+    .markdownTaskAction { task in
+        task.toggle(in: &note.text)
+    }
+```
+
+Everything else stays as it is, such as the selection and the place of the reader. While the text
+still streams in, change the text that you add each piece to. Otherwise the next piece brings the old
+box back.
+
 ### Changing the look
 
 The view takes its font and line height from the environment, so `.font(_:)` and `.lineHeight(_:)`
@@ -125,6 +143,7 @@ renderer to pick.
 - Once a document nests about 60 quotes or 30 lists in one another, the rest of it shows as plain
   text.
 - A document of 40 KB or more that opens at once has an estimated height until its layout is done.
+  ``Markdown/prepareForDisplay(_:width:environment:)`` lays it out before it opens.
 
 The library runs on iPhone and iPad. It builds for Mac Catalyst, but nothing tests it there, and it
 does not build for macOS, visionOS, tvOS or watchOS. It is in early development, and its API can
@@ -135,6 +154,7 @@ change.
 ### Showing Markdown
 
 - ``Markdown``
+- ``Markdown/prepareForDisplay(_:width:environment:)``
 - <doc:ShowingAConversation>
 - <doc:ShowingAConversationInACollectionView>
 - ``SwiftUICore/View/markdownScrollAdjustmentDisabled(_:)``
@@ -144,6 +164,11 @@ change.
 - ``SwiftUICore/View/markdownTextSelection(_:)``
 - ``SwiftUICore/View/markdownEditMenu(_:)``
 - ``MarkdownSelection``
+
+### Checking Tasks
+
+- ``SwiftUICore/View/markdownTaskAction(_:)``
+- ``MarkdownTask``
 
 ### Fading In New Text
 
@@ -219,6 +244,7 @@ change.
 
 - <doc:ShowingImages>
 - ``SwiftUICore/View/markdownImageRenderer(_:)``
+- ``SwiftUICore/EnvironmentValues/markdownImageRenderer``
 - ``MarkdownImageRenderer``
 - ``MarkdownImage``
 - ``MarkdownImageContext``

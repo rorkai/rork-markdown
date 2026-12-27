@@ -12,7 +12,8 @@ import SwiftUI
 /// button turns off the bottom anchor first, because iOS 26 applies the initial anchor again
 /// until the reader drags the scroll view.
 ///
-/// The menu of selected text can quote the text below the transcript and copy it as Markdown.
+/// The menu of selected text can quote the text below the transcript and copy it as Markdown. A tap
+/// on the box of a task checks it.
 struct ChatView: View {
     @State var conversation: Conversation
     @State private var opensAtEnd = true
@@ -33,6 +34,9 @@ struct ChatView: View {
                     }
                     ForEach(conversation.messages) { message in
                         MessageRow(message: message)
+                            .markdownTaskAction { task in
+                                conversation.toggle(task, in: message)
+                            }
                     }
                 }
                 .padding(.horizontal, 16)

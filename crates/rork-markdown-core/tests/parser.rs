@@ -584,13 +584,26 @@ fn a_task_marker_flags_its_item_until_an_underline_or_a_later_definition_takes_i
         [
             "block 1\n  list 0..3\n    item 0..3\n",
             "block 1\n  list 0..5\n    item 0..5\n",
-            "block 1\n  list 0..7\n    item 0..7 flags=3\n      paragraph 6..7\n        text 6..7 \"a\"\n",
+            "block 1\n  list 0..7\n    item 0..7 flags=3 values=2,0,0,0\n      paragraph 6..7\n        text 6..7 \"a\"\n",
             "block 1\n  list 0..13\n    item 0..13\n      heading 2..13 flags=1 values=2,0,0,0\n        text 2..7 \"[x] a\"\n",
         ]
     );
     let text = "- [x] a\n\n[x]: /u\n";
-    assert!(parsed(text, false).contains("item 0..7 flags=3\n"));
+    assert!(parsed(text, false).contains("item 0..7 flags=3 values=2,0,0,0\n"));
     assert!(parsed(text, true).contains("item 0..7\n      paragraph 2..7\n        link 2..5"));
+}
+
+#[test]
+fn a_task_says_where_its_marker_starts_in_the_source() {
+    let text = "\u{1f600}\r\n\r\n- a\r\n  1. [ ] b\r\n  2. [d]: /u\r\n     [X] c\r\n";
+    let blocks = parsed(text, true);
+    let place = |marker: &str| {
+        let start = text.find(marker).unwrap_or(text.len());
+        text[..start].encode_utf16().count()
+    };
+    let [open, done] = ["[ ]", "[X]"].map(place);
+    assert!(blocks.contains(&format!(" flags=1 values={open},0,0,0\n")));
+    assert!(blocks.contains(&format!(" flags=3 values={done},0,0,0\n")));
 }
 
 #[test]

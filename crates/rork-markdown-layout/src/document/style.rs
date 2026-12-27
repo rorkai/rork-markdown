@@ -19,6 +19,10 @@ pub struct DocumentStyle {
     pub table: TextMetrics,
     /// The rows of a table inside a quote, whose text can take the font of the quote.
     pub quoted_table: TextMetrics,
+    /// The space between the left edge of a cell of a table and its text.
+    pub cell_left_padding: f64,
+    /// The space between the text of a cell of a table and its right edge.
+    pub cell_right_padding: f64,
     /// The lines of a code block, which have no space between them.
     pub code: TextMetrics,
     /// The height that an image can have without making a line of letters higher.

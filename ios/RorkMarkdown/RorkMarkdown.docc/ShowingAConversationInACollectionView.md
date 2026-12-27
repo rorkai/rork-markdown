@@ -125,6 +125,69 @@ Put the modifiers of a Markdown view inside the `UIHostingConfiguration`. In a U
 view around the collection view can pass them on. If your view of an image or a code block opens a
 sheet, let the page present it, as <doc:ShowingImages> describes.
 
+### Lay out long texts before their rows appear
+
+A long text that scrolls into view has an estimated height in its first frame, and the row changes its
+height a moment later. If the reader scrolls fast, lay the text out while its row is still away from
+the screen. A collection view tells its `prefetchDataSource` which rows come next.
+
+```swift
+final class ArticlesViewController: UIViewController, UICollectionViewDataSourcePrefetching {
+    private var articles: [Article] = []
+    private var environment: EnvironmentValues?
+    private var preparations: [IndexPath: Task<Void, Never>] = [:]
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        prefetchItemsAt indexPaths: [IndexPath]
+    ) {
+        guard let environment else { return }
+        let width = collectionView.bounds.width - 32
+        for indexPath in indexPaths {
+            let text = articles[indexPath.item].text
+            preparations[indexPath] = Task {
+                await Markdown.prepareForDisplay(text, width: width, environment: environment)
+            }
+        }
+    }
+
+    func collectionView(
+        _: UICollectionView,
+        cancelPrefetchingForItemsAt indexPaths: [IndexPath]
+    ) {
+        for indexPath in indexPaths {
+            preparations.removeValue(forKey: indexPath)?.cancel()
+        }
+    }
+}
+```
+
+The width is that of the Markdown view, so take the margins of the row off. In a list, a
+`UIHostingConfiguration` has a margin of 16 points on each side.
+
+``Markdown/prepareForDisplay(_:width:environment:)`` also needs the environment of the row. Read it in
+a SwiftUI view with the same modifiers.
+
+```swift
+struct EnvironmentReader: UIViewRepresentable {
+    let onUpdate: (EnvironmentValues) -> Void
+
+    func makeUIView(context: Context) -> UIView { UIView() }
+
+    func updateUIView(_: UIView, context: Context) {
+        onUpdate(context.environment)
+    }
+}
+
+let reader = UIHostingController(
+    rootView: EnvironmentReader { [weak self] in self?.environment = $0 }
+        .font(.callout)
+)
+```
+
+Add the controller as a child and put its view behind the collection view. It draws nothing, and
+SwiftUI updates it when the reader changes the text size.
+
 ### Set the content offset yourself
 
 If your layout or your app sets the content offset, turn off the scrolling of the Markdown views

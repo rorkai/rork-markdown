@@ -167,7 +167,7 @@ public struct MarkdownImageContext: Hashable, Sendable {
 
 /// A renderer of the app for images, without its type.
 package final class ImageRenderer: Sendable {
-    private let renderer: any MarkdownImageRenderer
+    fileprivate let renderer: any MarkdownImageRenderer
     private let measure: @Sendable (MarkdownImage, MarkdownImageContext) -> CGSize?
 
     package init<Renderer: MarkdownImageRenderer>(_ renderer: Renderer) {
@@ -210,7 +210,18 @@ package final class ImageRenderer: Sendable {
 }
 
 extension EnvironmentValues {
-    @Entry var markdownImageRenderer: ImageRenderer?
+    /// The renderer that draws the images of Markdown views, or `nil` if images show their
+    /// alternative text.
+    ///
+    /// The modifier ``SwiftUICore/View/markdownImageRenderer(_:)`` sets it for the views inside a
+    /// view. Set it here to call ``Markdown/prepareForDisplay(_:width:environment:)`` for texts that
+    /// each have a renderer of their own.
+    public var markdownImageRenderer: (any MarkdownImageRenderer)? {
+        get { imageRenderer?.renderer }
+        set { imageRenderer = newValue.map { ImageRenderer($0) } }
+    }
+
+    @Entry var imageRenderer: ImageRenderer?
 }
 
 extension View {
@@ -221,6 +232,6 @@ extension View {
     /// - Parameter renderer: The renderer.
     /// - Returns: A view whose Markdown views draw their images with the renderer.
     public func markdownImageRenderer(_ renderer: some MarkdownImageRenderer) -> some View {
-        environment(\.markdownImageRenderer, ImageRenderer(renderer))
+        environment(\.imageRenderer, ImageRenderer(renderer))
     }
 }

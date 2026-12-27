@@ -1,5 +1,6 @@
 //! A block of a document with its fragments and its place.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use rork_markdown_core::RecordKind;
@@ -133,6 +134,14 @@ pub struct MeasuredTable {
     pub unchanged_rows: usize,
 }
 
+/// The elements that a change gave a block, when elements after them stayed the same.
+#[derive(Clone, Debug)]
+pub(super) struct ChangedElements {
+    /// The revision that the change made.
+    pub(super) revision: u64,
+    pub(super) range: Range<usize>,
+}
+
 /// A block of a document, or one part of a list or a quote that a card divides.
 #[derive(Debug)]
 pub(super) struct Block<T> {
@@ -148,7 +157,7 @@ pub(super) struct Block<T> {
     /// The revision that the fragments show, or `None` before the first layout.
     pub(super) shown_revision: Option<u64>,
     /// The first revision that the block can show, because some of its text before that is in other
-    /// parts of the same list or quote now.
+    /// parts of the same list or quote now, or because a job for the first screen has this one.
     pub(super) first_shown_revision: u64,
     /// The part whose text can go on in this one, because a change split this one off.
     pub(super) part_above: Option<u64>,
@@ -156,6 +165,8 @@ pub(super) struct Block<T> {
     pub(super) fragments_style: Option<Arc<DocumentStyle>>,
     pub(super) fragments_width: Option<f64>,
     pub(super) fragments_insets: CardInsets,
+    /// The elements of the last change, or `None` if it reached the end of the block.
+    pub(super) changed_elements: Option<ChangedElements>,
     /// The latest elements, which can be ahead of the fragments.
     pub(super) elements: Elements,
     pub(super) estimated_heights: EstimatedHeights,
@@ -169,12 +180,14 @@ pub(super) struct Block<T> {
     pub(super) is_partial: bool,
     /// The estimated height of the elements below the fragments, or of the whole block before it
     /// has any.
-    pub(super) estimate: f64,
+    estimate: f64,
+    /// The earlier width of the document that the height of the block belongs to while the block
+    /// waits for [`update_heights_off_screen`](super::DocumentLayout::update_heights_off_screen), or
+    /// `None` if it does not wait.
+    pub(super) earlier_width: Option<f64>,
     pub(super) top: f64,
     /// The distance from the top of the card to the end of the markers beside it, or 0 without them.
     pub(super) marker_height: f64,
-    /// The first element that waits for a layout.
-    pub(super) pending: Option<usize>,
     /// The number of lines that the latest call of the code highlighter received.
     pub(super) highlighted_lines: Option<usize>,
     /// Whether the block shows colors of the code highlighter.
@@ -196,6 +209,7 @@ impl<T> Block<T> {
             fragments_style: None,
             fragments_width: None,
             fragments_insets: CardInsets::default(),
+            changed_elements: None,
             elements,
             estimated_heights: EstimatedHeights::default(),
             fragments: Vec::new(),
@@ -204,9 +218,9 @@ impl<T> Block<T> {
             first_fragment: 0,
             is_partial: false,
             estimate: 0.0,
+            earlier_width: None,
             top: 0.0,
             marker_height: 0.0,
-            pending: None,
             highlighted_lines: None,
             has_code_colors: false,
             is_closed: false,
@@ -273,6 +287,24 @@ impl<T> Block<T> {
             .unwrap_or_else(|| self.fragments_height())
     }
 
+    /// Returns the estimated height of the elements below the fragments, or of the whole block before
+    /// it has any.
+    pub(super) const fn estimate(&self) -> f64 {
+        self.estimate
+    }
+
+    /// Gives the elements below the fragments another estimated height, after which the block no
+    /// longer keeps the height of an earlier width.
+    pub(super) const fn set_estimate(&mut self, estimate: f64) {
+        self.estimate = estimate;
+        self.earlier_width = None;
+    }
+
+    /// Returns whether the block keeps the height of an earlier width, and no job lays it out.
+    pub(super) const fn keeps_earlier_height(&self) -> bool {
+        self.earlier_width.is_some()
+    }
+
     /// Returns the height of the fragments and the estimated height of the elements below them.
     pub(super) fn fragments_height(&self) -> f64 {
         self.fragments.last().map_or(0.0, PlacedFragment::bottom) + self.estimate
@@ -300,24 +332,21 @@ impl<T> Block<T> {
         self.shown_revision == Some(self.revision)
     }
 
-    /// Asks for a layout from an element on, or from an earlier one that waits already.
-    pub(super) fn wait_from(&mut self, element: usize) {
-        self.pending = Some(self.pending.map_or(element, |first| first.min(element)));
-    }
-
-    /// Records that the elements from an index on need another layout, after something other than
-    /// their text changed.
-    pub(super) fn invalidate(&mut self, element: usize) {
+    /// Records that something other than the text of the elements from an index on changed.
+    ///
+    /// The block needs a layout from the returned element on. It is `None` for a block that a view of
+    /// the app shows.
+    pub(super) fn invalidate(&mut self, element: usize) -> Option<usize> {
         if self.is_in_view() {
-            return;
+            return None;
         }
+        self.revision += 1;
         let first = if self.first_fragment == 0 {
             element.min(self.fragments.len())
         } else {
             0
         };
-        self.revision += 1;
-        self.wait_from(first);
+        Some(first)
     }
 
     /// Replaces the elements from an index on, but not the last `same_count` of them.
@@ -408,7 +437,7 @@ pub enum CardKind {
 ///
 /// It grows by whole points where the ink of the lower one would reach more than
 /// [`INK_TOLERANCE`] into the ink of the upper one, unless both are rows of a table.
-fn distance(upper: &FragmentMetrics, lower: &FragmentMetrics) -> f64 {
+pub(super) fn distance(upper: &FragmentMetrics, lower: &FragmentMetrics) -> f64 {
     let distance = upper.advance + lower.leading_spacing;
     if !upper.can_overflow && !lower.can_overflow {
         return distance;
