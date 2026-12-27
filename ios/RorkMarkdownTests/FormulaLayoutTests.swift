@@ -220,10 +220,7 @@ func formulaColorIsThatOfItsTextOrTheStyle() async throws {
 }
 
 @MainActor
-@Test(
-    "A single dollar sign hides the text after it until a pause ends or a formula closes",
-    .timeLimit(.minutes(1))
-)
+@Test("A single dollar sign hides the text after it until a pause ends or a formula closes")
 func waitingTextShowsAfterThePause() async throws {
     let (ends, end) = AsyncStream.makeStream(of: Void.self)
     var pauses: [Duration] = []

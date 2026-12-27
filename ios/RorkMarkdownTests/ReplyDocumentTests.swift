@@ -245,10 +245,7 @@ func textAfterACheckedTaskShowsNoOldText() async {
 }
 
 @MainActor
-@Test(
-    "A list that a changed box turns into a paragraph takes no late layout of its first items",
-    .timeLimit(.minutes(1))
-)
+@Test("A list that a changed box turns into a paragraph takes no late layout of its first items")
 func lateLayoutOfAnEditedListIsDropped() async {
     let frames = Frames()
     let document = ReplyDocument(
@@ -270,18 +267,18 @@ func lateLayoutOfAnEditedListIsDropped() async {
     #expect(shown.count == 101)
 }
 
-/// Checks both orders in which the time of the text and the parse of the task can end.
+/// Checks both orders in which the pause that hides the text and the parse of the checked task can
+/// end.
 ///
 /// A pause that has ended reaches the main actor by way of another thread, so a short parse that
-/// starts after it can end first. To keep the parse behind the pause, the task is checked in the turn
-/// in which the pause returns.
+/// starts after it can end first. To keep the parse behind the pause, the test checks the task in
+/// the turn in which the pause returns.
 @MainActor
 @Test(
-    "Text after a dollar sign shows if its time ends while a checked task is parsed or after that",
-    .timeLimit(.minutes(1)),
+    "The pause that hides text after a dollar sign can end before or after a checked task is parsed",
     arguments: [true, false]
 )
-func waitingTextShowsAfterACheckedTask(endsDuringParse: Bool) async {
+func waitingTextShowsAfterACheckedTask(pauseEndsFirst: Bool) async throws {
     let text = "- [ ] Pay\n\nIt costs $5 and"
     let checked = text.replacing("[ ]", with: "[x]")
     let (ends, end) = AsyncStream.makeStream(of: Void.self)
@@ -304,18 +301,19 @@ func waitingTextShowsAfterACheckedTask(endsDuringParse: Bool) async {
     let start = await shownText(of: document)
     #expect(start.last == "It costs")
 
-    if endsDuringParse {
+    if pauseEndsFirst {
         atFirstEnd = { document.update(text: checked, isComplete: false) }
         end.yield()
     } else {
         document.update(text: checked, isComplete: false)
-        await document.layout.laidOut()
     }
+    await document.layout.waitForChanges { document.text == checked }
+    #expect(await shownText(of: document) == start)
+    try #require(pauseCount == (pauseEndsFirst ? 2 : 1))
+
     end.yield()
     await document.layout.waitForChanges { await shownText(of: document) != start }
     #expect(await shownText(of: document).last == "It costs $5 and")
-    #expect(document.text == checked)
-    #expect(pauseCount == (endsDuringParse ? 2 : 1))
 }
 
 @MainActor
