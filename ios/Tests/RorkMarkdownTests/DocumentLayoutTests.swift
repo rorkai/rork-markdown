@@ -173,9 +173,10 @@ func makePendingLayout(
 @MainActor
 private func makeLayoutAtOnce(
     _ document: TestDocument,
-    width: CGFloat = LayoutSample.width
+    width: CGFloat = LayoutSample.width,
+    style: LayoutStyle = TextSize.standard.style
 ) async -> DocumentLayout {
-    let layout = makePendingLayout(document, width: width)
+    let layout = makePendingLayout(document, width: width, style: style)
     await layout.waitForLayout()
     return layout
 }
@@ -689,6 +690,58 @@ func selectedTextIsCompleteWhileTheDocumentLaysOutAtANewWidth() async throws {
 
     layout.setWidth(150)
     #expect(layout.text(from: start, to: end) == text)
+}
+
+@MainActor
+@Test("A new width after a new style gives about the height of a document made with both")
+func newStyleAndWidthGiveTheHeightInBoth() async {
+    let style = TextSize.largest.style
+    let final = await makeLayoutAtOnce(longDocument(), width: 300, style: style)
+    let (layout, _) = await drawnLongDocument(jobs: HeldJobs())
+    layout.estimatesNewWidths = true
+    layout.setStyle(style)
+    layout.setWidth(300)
+    #expect(abs(layout.height - final.height) < final.height / 10)
+}
+
+@MainActor
+@Test(
+    "A document has its height again when its width comes back before the layout at another one",
+    arguments: [false, true]
+)
+func widthThatComesBackGivesTheHeightAgain(keepsHeightsOffScreen: Bool) async throws {
+    let (layout, _) = await drawnLongDocument(jobs: HeldJobs())
+    let height = layout.height
+    let start = try #require(layout.textStart)
+    let end = try #require(layout.textEnd)
+    layout.selectedFragments = (start.fragment, end.fragment)
+    layout.estimatesNewWidths = true
+    layout.setWidth(150)
+    layout.selectedFragments = nil
+    if keepsHeightsOffScreen {
+        layout.keepHeightsOffScreen()
+    }
+    layout.setWidth(LayoutSample.width)
+    layout.updateHeightsOffScreen()
+    #expect(abs(layout.height - height) < height / 100)
+}
+
+@MainActor
+@Test("Selected text that waits for its first layout takes a new height at a new width")
+func selectedTextWithoutALayoutTakesANewHeight() async throws {
+    let estimated = makePendingLayout(longDocument(), width: 150, jobs: HeldJobs()).height
+    let layout = makePendingLayout(longDocument(), jobs: HeldJobs())
+    layout.synchronousBudget = .zero
+    layout.ensureLayout(in: 0..<600)
+    let end = layout.height
+    layout.ensureLayout(in: (end - 600)..<end)
+    layout.didDraw()
+    let first = try #require(layout.textStart)
+    let last = try #require(layout.textEnd)
+    layout.selectedFragments = (first.fragment, last.fragment)
+    layout.estimatesNewWidths = true
+    layout.setWidth(150)
+    #expect(abs(layout.height - estimated) < estimated / 10)
 }
 
 @MainActor
@@ -1531,7 +1584,7 @@ private func startNextJob(_ jobs: HeldJobs) throws {
 
 /// Returns after the document reports its next change.
 @MainActor
-private func nextChange(of layout: DocumentLayout) async {
+func nextChange(of layout: DocumentLayout) async {
     await withCheckedContinuation { continuation in
         layout.onChange = { [weak layout] _ in
             layout?.onChange = nil

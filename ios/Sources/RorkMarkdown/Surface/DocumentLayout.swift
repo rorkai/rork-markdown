@@ -1133,11 +1133,11 @@ package final class DocumentLayout {
             }
         }
 
-        /// The earlier width of the document that the height of the block belongs to while the
-        /// block waits for ``DocumentLayout/updateHeightsOffScreen()``, or `nil` if it does not
-        /// wait.
+        /// The width of the document that the height of the block belongs to while the block waits
+        /// for ``DocumentLayout/updateHeightsOffScreen()``, or `nil` if it does not wait.
         ///
-        /// A new ``estimate`` ends the wait.
+        /// It is an earlier one, except for a block that a renderer's view showed until the latest
+        /// width. A new ``estimate`` ends the wait.
         var earlierWidth: CGFloat?
         var top: CGFloat = 0
 
@@ -2174,13 +2174,17 @@ package final class DocumentLayout {
         let estimates =
             hasBeenDrawn && estimatesNewWidths
             ? entries.indices.map { index in
-                shown?.contains(index) == false
+                shown?.contains(index) == false && !entries[index].isCustom
                     ? entries[index].fragmentsHeight
                     : estimateHeight(of: entries[index], atNewWidth: width)
             } : nil
-        let earlierWidths = entries.indices.map { index in
-            estimates != nil && shown?.contains(index) == false
-                ? entries[index].earlierWidth ?? self.width : nil
+        let widthsOffScreen: [CGFloat?] = entries.indices.map { index in
+            guard estimates != nil, shown?.contains(index) == false else {
+                return nil
+            }
+            let entry = entries[index]
+            return entry.isCustom
+                ? width : entry.earlierWidth ?? entry.fragmentsWidth ?? self.width
         }
         let dropsLayouts = !hasBeenDrawn || estimates != nil
         let anchorLocation = estimates == nil ? locateAnchor() : locateAnchorBeforeNewLayout()
@@ -2213,7 +2217,7 @@ package final class DocumentLayout {
             for index in entries.indices where !entries[index].isCustom {
                 if estimates != nil, keepsFragmentsAtNewWidth(entries[index]) {
                     measureFragments(at: index)
-                    entries[index].earlierWidth = earlierWidths[index]
+                    entries[index].earlierWidth = widthsOffScreen[index]
                     continue
                 }
                 dropped.append(contentsOf: entries[index].fragments)
@@ -2226,7 +2230,7 @@ package final class DocumentLayout {
                 entries[index].estimate =
                     estimates?[index]
                     ?? estimateHeight(of: entries[index], elements: 0..<entries[index].plan.count)
-                entries[index].earlierWidth = earlierWidths[index]
+                entries[index].earlierWidth = widthsOffScreen[index]
             }
             Self.release(consume dropped)
             if !hasBeenDrawn {
@@ -2275,17 +2279,41 @@ package final class DocumentLayout {
 
     /// Estimates the height of a block's fragments at another width.
     ///
-    /// The estimate is off by about as much at one width as at another. The height at the current
-    /// width therefore scales it, so that the text moves little when its exact height arrives. A
-    /// block that ``keepsFragmentsAtNewWidth(_:)`` keeps its height with its fragments.
+    /// The estimate is off by about as much at one width as at another. The height that the block
+    /// has therefore scales it, so that the text moves little when its exact height arrives. That
+    /// height can belong to an earlier width or style than those of the document. A block that
+    /// ``keepsFragmentsAtNewWidth(_:)`` keeps its height with its fragments. A block that a
+    /// renderer's view shows gets the plain estimate, for when the view goes.
     private func estimateHeight(of entry: Entry, atNewWidth newWidth: CGFloat) -> CGFloat {
-        let elements = 0..<entry.plan.count
-        let estimate = estimateHeight(of: entry, elements: elements, width: entry.earlierWidth)
-        guard estimate > 0, !keepsFragmentsAtNewWidth(entry) else {
+        guard !entry.isCustom else {
+            return estimateHeight(of: entry.plan, width: newWidth)
+        }
+        guard !keepsFragmentsAtNewWidth(entry) else {
             return entry.fragmentsHeight
         }
-        let newEstimate = estimateHeight(of: entry, elements: elements, width: newWidth)
-        return entry.fragmentsHeight * newEstimate / estimate
+        let estimate = estimateHeight(
+            of: entry,
+            elements: 0..<entry.plan.count,
+            width: entry.earlierWidth ?? entry.fragmentsWidth
+        )
+        guard estimate > 0 else {
+            return entry.fragmentsHeight
+        }
+        return entry.fragmentsHeight * estimateHeight(of: entry.plan, width: newWidth) / estimate
+    }
+
+    /// Estimates the height of a block in the latest style at a width of the document, as if it had
+    /// no fragments.
+    private func estimateHeight(of plan: TextElements, width: CGFloat) -> CGFloat {
+        let isTable = plan.rootKind == .table
+        let leading =
+            isTable ? cardInsets(of: plan, in: styleReference, atWidth: width).leading : 0
+        return styleReference.estimator(of: plan).height(
+            of: plan,
+            elements: 0..<plan.count,
+            width: width - leading,
+            imageRenderer: imageRenderer
+        )
     }
 
     /// Returns the height that a block gains at a new width, with the estimate for its fragments
@@ -2363,9 +2391,10 @@ package final class DocumentLayout {
     /// out.
     ///
     /// A block with a fragment too long for the main actor does, because nothing would show in its
-    /// place until the job ends. So does a selected block, because a copy reads its fragments.
+    /// place until the job ends. So does a selected block with fragments, because a copy reads
+    /// them.
     private func keepsFragmentsAtNewWidth(_ entry: Entry) -> Bool {
-        isSelected(entry)
+        !entry.fragments.isEmpty && isSelected(entry)
             || entry.fragments.contains { $0.shown.sourceLength > Self.largestSynchronousElement }
     }
 
@@ -2688,12 +2717,20 @@ package final class DocumentLayout {
 
     /// Returns where the card of a code block or a table lies in a style, which is across the whole
     /// width for a block at the root of the document.
+    ///
+    /// - Parameters:
+    ///   - plan: The elements of the block.
+    ///   - reference: The style.
+    ///   - width: The width of the document in points, or `nil` for the one that it has.
+    /// - Returns: The insets of the card.
     private func cardInsets(
         of plan: TextElements,
-        in reference: StyleReference
+        in reference: StyleReference,
+        atWidth width: CGFloat? = nil
     ) -> CardInsets {
         plan.cardContainers.isEmpty
-            ? CardInsets() : CardInsets(ofCardIn: plan[0], style: reference.core, width: width)
+            ? CardInsets()
+            : CardInsets(ofCardIn: plan[0], style: reference.core, width: width ?? self.width)
     }
 
     /// Returns the width that the card of a block fits.
