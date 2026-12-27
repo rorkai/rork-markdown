@@ -16,6 +16,25 @@ Rust writes the path of a source file into the library wherever its code can pan
 
 An app that adds the package by its URL never runs the script. A release therefore publishes the xcframework, and its manifest names that zip with a checksum.
 
+## The Android library
+
+The AAR holds the core as `librork_markdown.so`, once each for arm64, 32-bit ARM and x86-64. Gradle runs `android/build-core.sh`, which builds the crate in `crates/rork-markdown-android` in Release and links it with the Android NDK. `android/gradle/libs.versions.toml` pins the NDK and the SDK's build tools. Gradle installs missing build tools, and `make check-android` installs a missing NDK. An app that adds the AAR needs neither Rust nor the NDK.
+
+The virtual machine calls `JNI_OnLoad` when it loads the library, and that function registers the others with the Kotlin object `CoreLibrary`. Nothing else is exported, so the Rust runtime of another library in the app never meets this one. R8, which shrinks and renames an app's code, must keep each registered function under its name, even one that the app never calls. Otherwise the library does not load. The AAR carries that rule from `consumer-rules.pro`.
+
+The script sets the compiler flags itself, so flags from the environment do not apply. They do three things.
+
+- They leave out the symbol tables. A build ID stays, which tells the libraries of two builds apart.
+- They replace the paths of the machine that built the library, as those for the xcframework do.
+- They pack the list of addresses that Android corrects when it loads the library. That saves 183 KB in a library that also holds the layout and math (2026-12-26).
+
+`make check-android` runs `scripts/check-android-library.sh` on the release AAR. It prints the size and the SHA-256 of each library, and fails in each of these cases.
+
+- A library is missing, or the AAR has one for another processor.
+- A library exports anything beyond `JNI_OnLoad`, or needs a library of the system other than `libc`, `libdl` and `libm`.
+- A 64-bit library has a segment that is not aligned to 16 KB. Devices with memory pages of that size cannot load it, and Google Play asks for such pages in every update from February 2027 ([Android's documentation](https://developer.android.com/guide/practices/page-sizes), read 2026-12-26).
+- The library for arm64 is larger than 3.5 MB. A pull request that needs more raises the limit in the script and says why.
+
 ## Releasing
 
 A release is a tag such as `0.1.0`, or `0.1.0-beta.1` for a version that `from: "0.1.0"` does not pick up. `scripts/tag-release.sh` replaces the path of the binary target in `Package.swift` with the URL and the checksum of the zip, and writes the version into the line that installs the library in the README. It commits both changes on top of the released commit and tags it. Only the tag holds the commit. If it were on `main`, a later checkout of `main` would link an old core under newer Swift code. The README on `main` gets the version with a pull request after the release.

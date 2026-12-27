@@ -130,7 +130,7 @@ BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 GEOMETRY ?= .build/reply-geometry
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link check-android check xcframework benchmark-build benchmark benchmark-core reply-geometry demo-build demo fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font math-references notices check-notices release-archive check-release
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link install-ndk check-android check xcframework benchmark-build benchmark benchmark-core reply-geometry demo-build demo fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font math-references notices check-notices release-archive check-release
 
 setup:
 	mise install
@@ -371,9 +371,13 @@ check-link: check-link-build
 	@grep -q '^LINK-CHECK passed' $(LINK_CHECK_BUILD)/outcome.txt || { cat $(LINK_CHECK_BUILD)/outcome.txt $(LINK_CHECK_BUILD)/launch.txt >&2; reports=$$(find $(HOME)/Library/Logs/DiagnosticReports -name 'RorkMarkdownLinkCheck*' -newer $(LINK_CHECK_APP) 2>/dev/null); [ -z "$$reports" ] || head -n 60 "$$(ls -t $$reports | head -1)" >&2; xcrun simctl spawn $(SIMULATOR) log show --info --style compact --start "$$(cat $(LINK_CHECK_BUILD)/launched.txt)" --predicate '$(LINK_CHECK_LOG)' >&2 || true; echo "The app in $(LINK_CHECK_APP) did not pass. The outcome it wrote to $(LINK_CHECK_OUTCOME) in its data container during this launch and its output are above, followed by the start of its crash report if this build of the app crashed, and then by what the simulator logged about the app from its launch, including how it exited." >&2; exit 1; }
 	@cat $(LINK_CHECK_BUILD)/outcome.txt
 
-check-android:
+install-ndk:
+	mise exec -- android/install-ndk.sh
+
+check-android: install-ndk
 	$(CARGO) build -p $(FFI_CRATE) --locked $(addprefix --target ,$(ANDROID_RUST_TARGETS))
 	$(GRADLE) build
 	scripts/check-build-paths.sh $(ANDROID_AAR)
+	scripts/check-android-library.sh $(ANDROID_AAR)
 
 check: lint check-rust test-layout-release check-header-import check-panics check-android test-check-swift test check-abi check-link docs

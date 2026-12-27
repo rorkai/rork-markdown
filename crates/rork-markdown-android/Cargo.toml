@@ -1,0 +1,20 @@
+[package]
+name = "rork-markdown-android"
+description = "The library that the Android package loads to call the core from Kotlin."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "rork_markdown"
+crate-type = ["cdylib"]
+doctest = false
+
+[dependencies]
+rork-markdown-core = { path = "../rork-markdown-core" }
+
+[lints]
+workspace = true
