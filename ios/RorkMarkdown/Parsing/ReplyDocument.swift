@@ -251,7 +251,7 @@ package final class ReplyDocument {
     package func update(text: String, isComplete: Bool) {
         if let latest = textAfterParse {
             let isEdit = Self.isEdit(text, of: latest.text)
-            guard isParsingEdit, !isEdit, !Self.utf8(of: text, startsWith: latest.text) else {
+            guard isParsingEdit, !isEdit, !Self.utf8(of: text, startsWith: latest.text[...]) else {
                 textAfterParse = (text, isComplete || isEdit && latest.isComplete)
                 return
             }
@@ -262,7 +262,7 @@ package final class ReplyDocument {
         }
         let shownLength = self.text.utf8.count
         let length = text.utf8.count
-        let startsWithText = Self.utf8(of: text, startsWith: self.text)
+        let startsWithText = Self.utf8(of: text, startsWith: self.text[...])
         if startsWithText, length == shownLength, self.isComplete || !isComplete {
             return
         }
@@ -549,7 +549,7 @@ package final class ReplyDocument {
     ///
     /// Native strings compare their contiguous bytes at once, so the check takes a fraction of
     /// the time of a parse even for a long reply.
-    private static func utf8(of text: String, startsWith prefix: String) -> Bool {
+    nonisolated static func utf8(of text: String, startsWith prefix: Substring) -> Bool {
         let comparison = text.utf8.withContiguousStorageIfAvailable { textBytes in
             prefix.utf8.withContiguousStorageIfAvailable { prefixBytes in
                 prefixBytes.count <= textBytes.count

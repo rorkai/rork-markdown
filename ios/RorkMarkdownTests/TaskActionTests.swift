@@ -238,6 +238,20 @@ func voiceOverTogglesTasks() async throws {
 }
 
 @MainActor
+@Test("A line can grow under the finger only at the end of the text")
+func actionSkipsATaskWhoseLineEndedAndChanged() async throws {
+    let reply = try await ReactingReply("- [ ] Pay\n- [ ] Call")
+    let responder = try #require(reply.hosted.surface.taskResponder)
+    let touched = try reply.boxes.map {
+        try #require(responder.task(markedAt: $0.box.markerStart, isChecked: false))
+    }
+    reply.hosted.document.update(text: "- [ ] Pay rent\n- [ ] Call", isComplete: true)
+    #expect(touched.map(responder.perform) == [false, false])
+    reply.hosted.document.update(text: "- [ ] Pay\n- [ ] Call home", isComplete: true)
+    #expect(touched.map(responder.perform) == [true, true])
+}
+
+@MainActor
 @Test("The boxes of a Markdown view run the app's newest action")
 func actionIsTheNewestClosure() throws {
     let window = try makeWindow()
