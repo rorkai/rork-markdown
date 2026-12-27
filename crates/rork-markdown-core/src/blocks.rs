@@ -23,7 +23,7 @@
 use std::ops::Range;
 
 use crate::definition::Definitions;
-use crate::document::{Document, RecordKind};
+use crate::document::{Document, Record, RecordKind};
 use crate::html::{self, Start as HtmlStart};
 use crate::inline::{Inlines, Span, TEXT_LIMIT};
 use crate::leaf::{self, Begin, CODE_INDENT, Context, Pending, Verdict};
@@ -2674,8 +2674,11 @@ impl Paragraph {
             match decide(bytes, line, later, arrived) {
                 Decision::Wait => return,
                 Decision::Task(checked) if !(checked && references.holds("x")) => {
-                    let flags = 1 | u16::from(checked) << 1;
-                    model.change(item, |record| record.flags |= flags);
+                    let start = at(source, line.first);
+                    model.change(item, |record| {
+                        record.flags |= 1 | u16::from(checked) << 1;
+                        record.values[0] = start;
+                    });
                     self.task = Task::Marker {
                         item,
                         start: line.first,
@@ -2810,14 +2813,14 @@ impl Paragraph {
             self.reveal(model, source, references, Arrived::All);
         } else {
             if let Task::Marker { item, .. } = self.task {
-                model.change(item, |record| record.flags &= !3);
+                model.change(item, clear_task);
             }
             self.task = Task::No;
         }
     }
 
-    /// Turns a task list marker back into text, as a setext underline needs, and clears the
-    /// task flags of its item.
+    /// Turns a task list marker back into text, as a setext underline needs, and makes its item
+    /// one without a task.
     ///
     /// When the paragraph shows already, its record goes and opens again at the marker, so that
     /// the model reads its lines once more from there. The caller settles `references` once the
@@ -2826,7 +2829,7 @@ impl Paragraph {
         let Task::Marker { item, start } = std::mem::replace(&mut self.task, Task::No) else {
             return;
         };
-        model.change(item, |record| record.flags &= !3);
+        model.change(item, clear_task);
         if self.shown() {
             self.retract(model, source, references, item + 1);
             self.show(model, source, references, start);
@@ -2836,6 +2839,12 @@ impl Paragraph {
 
 /// The length of a task list marker, such as `[x]`.
 const MARKER: usize = 3;
+
+/// Takes the task flags and the place of the marker out of an item's record.
+fn clear_task(item: &mut Record) {
+    item.flags &= !3;
+    item.values[0] = 0;
+}
 
 /// Reads what the first line of a paragraph after its definitions says about a task list marker,
 /// where `later` says that a later line joins the paragraph.

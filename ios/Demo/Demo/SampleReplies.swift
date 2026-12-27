@@ -71,12 +71,12 @@ enum SampleReplies {
 
         ### What to pack
 
-        - A warm layer and a rain jacket, even on a sunny morning
-        - Lunch and two snacks each, because the lake hut sells only drinks
-        - A paper map of the park, since the phone signal drops on the ridge
-        - Sun cream, a hat and sunglasses for the open stretch after the fork
-        - A small first aid kit with plasters for blisters
-        - A bag for your rubbish, as there are no bins after the car park
+        - [ ] A warm layer and a rain jacket, even on a sunny morning
+        - [ ] Lunch and two snacks each, because the lake hut sells only drinks
+        - [ ] A paper map of the park, since the phone signal drops on the ridge
+        - [ ] Sun cream, a hat and sunglasses for the open stretch after the fork
+        - [ ] A small first aid kit with plasters for blisters
+        - [ ] A bag for your rubbish, as there are no bins after the car park
 
         ### Timing
 

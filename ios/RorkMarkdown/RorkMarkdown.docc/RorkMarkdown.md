@@ -85,6 +85,24 @@ A Markdown view moves the scroll view around it so that the reader keeps followi
 growing document, or keeps the text in place that they read. If your app sets the content offset
 itself, turn this off with ``SwiftUICore/View/markdownScrollAdjustmentDisabled(_:)``.
 
+### Checking tasks
+
+The boxes of a task list only show which tasks are done, until your app passes an action to
+``SwiftUICore/View/markdownTaskAction(_:)``. The action runs when the reader taps a box, and
+VoiceOver then reads the task as a switch. The view shows what its text says, so check the task in
+your text and pass that text to the view.
+
+```swift
+Markdown(note.text)
+    .markdownTaskAction { task in
+        task.toggle(in: &note.text)
+    }
+```
+
+Everything else stays as it is, such as the selection and the place of the reader. While the text
+still streams in, change the text that you add each piece to. Otherwise the next piece brings the old
+box back.
+
 ### Changing the look
 
 The view takes its font and line height from the environment, so `.font(_:)` and `.lineHeight(_:)`
@@ -146,6 +164,11 @@ change.
 - ``SwiftUICore/View/markdownTextSelection(_:)``
 - ``SwiftUICore/View/markdownEditMenu(_:)``
 - ``MarkdownSelection``
+
+### Checking Tasks
+
+- ``SwiftUICore/View/markdownTaskAction(_:)``
+- ``MarkdownTask``
 
 ### Fading In New Text
 

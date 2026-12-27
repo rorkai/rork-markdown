@@ -12,7 +12,8 @@ import UIKit
 /// A text that only checks or unchecks tasks, such as `- [ ] Milk` that becomes `- [x] Milk`, is
 /// parsed again too, but it does not replace the reply. The blocks that it does not change stay
 /// where they are, with the reader's selection in them. The view shows the old text until the new
-/// one is ready, also if the text is long.
+/// one is ready, also if the text is long. To let the reader check tasks, use
+/// ``SwiftUICore/View/markdownTaskAction(_:)``.
 ///
 /// ```swift
 /// Markdown(note.text, isComplete: note.isComplete)
@@ -231,6 +232,9 @@ private struct MarkdownSurface: UIViewRepresentable {
         view.setRendererEnvironment(Self.rendererEnvironment(from: context.environment))
         view.allowsTextSelection = context.environment.markdownAllowsTextSelection
         view.editMenu = context.environment.markdownEditMenu
+        view.taskResponder = context.environment.markdownTaskAction.map {
+            TaskResponder(document: document, taskAction: $0)
+        }
         view.showsLinkPreviews = context.environment.markdownLinkPreviewBehavior == .enabled
         view.fadesNewContent = context.environment.markdownContentTransition.fadesNewContent
     }

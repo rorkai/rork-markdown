@@ -419,6 +419,9 @@ pub struct RmdListMarker {
     pub kind: RmdListMarkerKind,
     /// The level of the item's list, which is 1 for a list in no other list.
     pub level: u32,
+    /// The offset in UTF-16 code units of the source where the marker of a task starts, such as
+    /// `[ ]`, or 0 for a bullet.
+    pub source_start: u32,
     /// The host's number of the font of the text beside the marker.
     pub font: u32,
     /// Whether the item's list numbers its items.
@@ -1138,12 +1141,17 @@ impl From<&Heading> for RmdTextHeading {
 
 impl From<&TextMarker> for RmdListMarker {
     fn from(marker: &TextMarker) -> Self {
-        let (kind, bounds) = match marker.kind {
-            TextMarkerKind::TaskBox { is_checked: false } => {
-                (RMD_LIST_MARKER_TASK, Bounds::default())
-            }
-            TextMarkerKind::TaskBox { is_checked: true } => {
-                (RMD_LIST_MARKER_COMPLETED_TASK, Bounds::default())
+        let (kind, bounds, source_start) = match marker.kind {
+            TextMarkerKind::TaskBox {
+                is_checked,
+                source_start,
+            } => {
+                let kind = if is_checked {
+                    RMD_LIST_MARKER_COMPLETED_TASK
+                } else {
+                    RMD_LIST_MARKER_TASK
+                };
+                (kind, Bounds::default(), source_start)
             }
             TextMarkerKind::Bullet { bullet, bounds } => {
                 let kind = match bullet {
@@ -1151,7 +1159,7 @@ impl From<&TextMarker> for RmdListMarker {
                     Bullet::Circle => RMD_LIST_MARKER_CIRCLE,
                     Bullet::Square => RMD_LIST_MARKER_SQUARE,
                 };
-                (kind, bounds)
+                (kind, bounds, 0)
             }
         };
         Self {
@@ -1165,6 +1173,7 @@ impl From<&TextMarker> for RmdListMarker {
             end: marker.range.end,
             kind,
             level: marker.level,
+            source_start,
             font: marker.font,
             is_ordered: marker.is_ordered,
         }

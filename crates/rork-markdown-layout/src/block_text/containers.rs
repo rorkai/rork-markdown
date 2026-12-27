@@ -46,7 +46,17 @@ pub(super) struct Marker {
 enum MarkerKind {
     Number(u64, Delimiter),
     Bullet(Bullet),
-    Task { is_checked: bool },
+    Task { is_checked: bool, source_start: u32 },
+}
+
+impl MarkerKind {
+    /// Returns the marker of an item that is a task.
+    fn task(item: &Record) -> Self {
+        Self::Task {
+            is_checked: item.flags & IS_CHECKED != 0,
+            source_start: item.values[0],
+        }
+    }
 }
 
 /// The marker of an enclosing list item that comes before the marker of a nested list's first item.
@@ -140,7 +150,7 @@ pub fn card_insets(
                 let is_ordered = numbers.is_some();
                 let list = style.list(level, is_ordered);
                 let marker = match numbers {
-                    _ if record.flags & IS_TASK != 0 => MarkerKind::Task { is_checked: false },
+                    _ if record.flags & IS_TASK != 0 => MarkerKind::task(record),
                     Some(ListNumbers { delimiter, .. }) => MarkerKind::Number(number, delimiter),
                     None => MarkerKind::Bullet(Bullet::of_level(level)),
                 };
@@ -205,11 +215,9 @@ impl Builder<'_> {
         let first_position = self.first_position(index);
         for (position, item) in (first_position..).zip(children(&unit.records, index)) {
             let start = self.next_paragraph_start();
-            let flags = unit.records[item].flags;
-            let kind = if flags & IS_TASK != 0 {
-                MarkerKind::Task {
-                    is_checked: flags & IS_CHECKED != 0,
-                }
+            let record = &unit.records[item];
+            let kind = if record.flags & IS_TASK != 0 {
+                MarkerKind::task(record)
             } else if is_ordered {
                 let number = u64::from(list.values[0]) + u64::from(position);
                 MarkerKind::Number(number, delimiter)
@@ -358,8 +366,14 @@ impl Builder<'_> {
                     bounds.height,
                 )
             }
-            MarkerKind::Task { is_checked } => (
-                TextMarkerKind::TaskBox { is_checked },
+            MarkerKind::Task {
+                is_checked,
+                source_start,
+            } => (
+                TextMarkerKind::TaskBox {
+                    is_checked,
+                    source_start,
+                },
                 f64::midpoint(text.x_height, look.task_box_size),
                 look.task_box_size,
             ),

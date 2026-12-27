@@ -174,6 +174,50 @@ package struct PlacedLink {
     }
 }
 
+/// The box of a task and where it sits in the reply.
+package struct PlacedTaskBox {
+    /// How far in points a touch area can reach past the left or right edge of the reply.
+    ///
+    /// Rows often have another view 8 points beside the text, such as an avatar. Such a view keeps
+    /// all of its touches.
+    package static let reachPastEdge: CGFloat = 8
+
+    /// The box, with its place in the coordinates of its unit.
+    package let box: TaskBox
+
+    /// The distance in points from the top of the reply to the top of the box's unit.
+    package let unitTop: CGFloat
+
+    /// The width of the reply in points.
+    package let replyWidth: CGFloat
+
+    /// The frame of the box, in points from the top-left corner of the reply.
+    package var frame: CGRect {
+        box.frame.offsetBy(dx: 0, dy: unitTop)
+    }
+
+    /// The area in which a touch can mean the box, in points from the top-left corner of the reply.
+    ///
+    /// It is the ``TaskBox/touchArea`` of the box, cut off where it reaches more than
+    /// ``reachPastEdge`` past the reply.
+    package var touchArea: CGRect {
+        let area = box.touchArea
+        let left = max(area.minX, -Self.reachPastEdge)
+        let right = min(area.maxX, replyWidth + Self.reachPastEdge)
+        return CGRect(
+            x: left,
+            y: unitTop + area.minY,
+            width: max(0, right - left),
+            height: area.height
+        )
+    }
+
+    /// Returns the distance from a point of the reply to the closest point of the box.
+    fileprivate func distance(to point: CGPoint) -> CGFloat {
+        box.distance(to: CGPoint(x: point.x, y: point.y - unitTop))
+    }
+}
+
 /// Names a card of a reply across its layouts.
 package struct CardID: Hashable, Sendable {
     /// The id of the block that lies on the card or holds it.
@@ -2978,6 +3022,55 @@ package final class ReplyLayout {
         return nil
     }
 
+    /// Finds the task box that a touch at a point means.
+    ///
+    /// It is the closest of the boxes whose ``TaskBox/touchArea`` holds the point. A point on text,
+    /// a card or the view of a renderer belongs to no box, because the reader sees something else
+    /// there.
+    ///
+    /// - Parameter point: The point in points from the top-left corner of the reply. It can lie left
+    ///   or right of the reply, as far as ``PlacedTaskBox/reachPastEdge``.
+    /// - Returns: The box, or `nil` when the touch means none.
+    package func taskBox(at point: CGPoint) -> PlacedTaskBox? {
+        let reach = TaskBox.shortestTouchSide / 2
+        let nearby = units(
+            in: CGRect(x: point.x, y: point.y - reach, width: 0, height: 2 * reach)
+        )
+        let closest = nearby.flatMap { unit in
+            unit.layout.taskBoxes.map {
+                PlacedTaskBox(box: $0, unitTop: unit.top, replyWidth: width)
+            }
+        }
+        .filter { $0.touchArea.contains(point) }
+        .min { $0.distance(to: point) < $1.distance(to: point) }
+        guard let closest else {
+            return nil
+        }
+        let place = CGRect(origin: point, size: .zero)
+        let isCovered =
+            nearby.contains {
+                $0.card == nil && $0.layout.hasText(at: CGPoint(x: point.x, y: point.y - $0.top))
+            }
+            || link(at: point) != nil
+            || cards(in: place).contains { $0.frame.contains(point) }
+            || customBlocks(in: place).contains { $0.frame.contains(point) }
+        return isCovered ? nil : closest
+    }
+
+    /// Returns whether the source has a task whose marker starts at an offset.
+    ///
+    /// - Parameter markerStart: The offset in UTF-16 code units.
+    /// - Returns: `true` if the parser found the task in the latest text, even if the task is not
+    ///   laid out yet.
+    func hasTask(markedAt markerStart: Int) -> Bool {
+        entries.contains { entry in
+            sourceRange(of: entry).contains(markerStart)
+                && entry.plan.units(from: 0).contains { unit in
+                    unit.records.contains { $0.taskMarkerStart == markerStart }
+                }
+        }
+    }
+
     /// Returns a unit and where it sits.
     ///
     /// - Parameters:
@@ -3060,12 +3153,16 @@ package final class ReplyLayout {
     /// layout. Its earlier text would otherwise still show beside the new card for a frame.
     ///
     /// A renderer's view keeps the start of its code, because a stream changes code only at its
-    /// end. After an edit, the block gets a new view.
+    /// end. After an edit of the code, the block gets a new view. A block inside a list item whose
+    /// box was checked has the same code as before, so it keeps its view.
     private func updateParts(of change: ReplyChange, isEdit: Bool) -> Int {
         var firstMoved = entries.count
         var shorterParts: Set<Int> = []
         for part in change.parts {
             let framedInk = framesInk(entries[part.index])
+            let customCode =
+                isEdit && entries[part.index].custom != nil
+                ? CodeExcerpt(of: entries[part.index].plan) : nil
             switch part.change {
             case .new:
                 if let above = entries[part.index].partAbove, let index = positions[above] {
@@ -3080,7 +3177,7 @@ package final class ReplyLayout {
             case let .units(from: unit, record: record):
                 update(part, fromUnit: unit, record: record)
             }
-            if isEdit, entries[part.index].custom != nil {
+            if let customCode, !customCode.isAll(of: entries[part.index].plan) {
                 entries[part.index].isClosed = false
                 if dropCustomBlock(at: part.index) {
                     firstMoved = min(firstMoved, part.index)
@@ -3126,9 +3223,7 @@ package final class ReplyLayout {
     /// block.
     private func shownCode(of entry: Entry) -> CodeExcerpt? {
         entry.custom.flatMap { custom in
-            custom.isLive
-                ? nil
-                : CodeExcerpt(of: entry.plan, lines: 0..<entry.plan.codeLineCounts.all)
+            custom.isLive ? nil : CodeExcerpt(of: entry.plan)
         }
     }
 

@@ -165,13 +165,12 @@ final class CoreUnitText: Sendable {
     /// The boxes among ``listMarkers``, in the order of the text.
     var taskBoxes: [TaskBoxSpan] {
         listMarkers.compactMap { marker in
-            switch marker.kind {
-            case RMD_LIST_MARKER_TASK:
-                TaskBoxSpan(location: Int(marker.start), isChecked: false)
-            case RMD_LIST_MARKER_COMPLETED_TASK:
-                TaskBoxSpan(location: Int(marker.start), isChecked: true)
-            default: nil
-            }
+            marker.isTask
+                ? TaskBoxSpan(
+                    location: Int(marker.start),
+                    isChecked: marker.kind == RMD_LIST_MARKER_COMPLETED_TASK,
+                    markerStart: Int(marker.source_start)
+                ) : nil
         }
     }
 

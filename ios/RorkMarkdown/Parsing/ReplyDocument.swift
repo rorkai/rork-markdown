@@ -251,7 +251,7 @@ package final class ReplyDocument {
     package func update(text: String, isComplete: Bool) {
         if let latest = textAfterParse {
             let isEdit = Self.isEdit(text, of: latest.text)
-            guard isParsingEdit, !isEdit, !Self.utf8(of: text, startsWith: latest.text) else {
+            guard isParsingEdit, !isEdit, !Self.utf8(of: text, startsWith: latest.text[...]) else {
                 textAfterParse = (text, isComplete || isEdit && latest.isComplete)
                 return
             }
@@ -262,7 +262,7 @@ package final class ReplyDocument {
         }
         let shownLength = self.text.utf8.count
         let length = text.utf8.count
-        let startsWithText = Self.utf8(of: text, startsWith: self.text)
+        let startsWithText = Self.utf8(of: text, startsWith: self.text[...])
         if startsWithText, length == shownLength, self.isComplete || !isComplete {
             return
         }
@@ -409,14 +409,20 @@ package final class ReplyDocument {
     ///   - previous: The text before it.
     /// - Returns: Whether the texts differ only in task boxes, or not at all.
     private static func isEdit(_ text: String, of previous: String) -> Bool {
-        guard text.utf8.count == previous.utf8.count else {
+        text.utf8.count == previous.utf8.count && isContinuation(text, of: previous)
+    }
+
+    /// Returns whether a text starts with the text before it, where only the characters in task
+    /// boxes can differ, as ``isEdit(_:of:)`` describes them.
+    private static func isContinuation(_ text: String, of previous: String) -> Bool {
+        guard text.utf8.count >= previous.utf8.count else {
             return false
         }
         var text = text
         var previous = previous
         return text.withUTF8 { text in
             previous.withUTF8 { previous in
-                text.indices.allSatisfy { index in
+                previous.indices.allSatisfy { index in
                     text[index] == previous[index]
                         || isInTaskBox(index, of: text) && isInTaskBox(index, of: previous)
                 }
@@ -436,6 +442,46 @@ package final class ReplyDocument {
     /// The newest text, including text that waits for a parse off the main actor to end.
     package var latestText: String {
         textAfterParse?.text ?? text
+    }
+
+    /// Returns the task whose marker starts at an offset of the text that the layout shows.
+    ///
+    /// - Parameter markerStart: The offset in UTF-16 code units of ``text``.
+    /// - Returns: The task, or `nil` if the text has no marker there.
+    func task(markedAt markerStart: Int) -> MarkdownTask? {
+        let units = text.utf16
+        guard
+            let start = units.index(
+                units.startIndex,
+                offsetBy: markerStart,
+                limitedBy: units.endIndex
+            ),
+            let end = units.index(start, offsetBy: 3, limitedBy: units.endIndex)
+        else {
+            return nil
+        }
+        return MarkdownTask(markerRange: start..<end, in: text)
+    }
+
+    /// Returns a task of an earlier text as the newest text has it.
+    ///
+    /// The earlier text still has to be there, with other boxes checked or more text after it at
+    /// most. Another text can have the same marker in the same place, such as the next message that
+    /// a view shows, and its task is not the one that the reader saw.
+    ///
+    /// - Parameter task: The task.
+    /// - Returns: The task with its place in ``latestText``, or `nil` if that text does not go on
+    ///   from the earlier one, has another box up to the end of the marker, or no longer has a task
+    ///   there.
+    func latest(_ task: MarkdownTask) -> MarkdownTask? {
+        let latestText = latestText
+        guard Self.isContinuation(latestText, of: task.text),
+            let latest = task.located(in: latestText),
+            layout.hasTask(markedAt: latest.markerRange.lowerBound.utf16Offset(in: latestText))
+        else {
+            return nil
+        }
+        return latest
     }
 
     /// Whether the height that the layout shows can still change without a change to the text, the
@@ -621,14 +667,14 @@ package final class ReplyDocument {
 
     /// Returns whether two texts have the same UTF-8 bytes.
     static func hasSameBytes(_ first: String, _ second: String) -> Bool {
-        first.utf8.count == second.utf8.count && utf8(of: first, startsWith: second)
+        first.utf8.count == second.utf8.count && utf8(of: first, startsWith: second[...])
     }
 
     /// Returns whether the UTF-8 bytes of a text start with the bytes of a prefix.
     ///
     /// Native strings compare their contiguous bytes at once, so the check takes a fraction of
     /// the time of a parse even for a long reply.
-    private static func utf8(of text: String, startsWith prefix: String) -> Bool {
+    nonisolated static func utf8(of text: String, startsWith prefix: Substring) -> Bool {
         let comparison = text.utf8.withContiguousStorageIfAvailable { textBytes in
             prefix.utf8.withContiguousStorageIfAvailable { prefixBytes in
                 prefixBytes.count <= textBytes.count

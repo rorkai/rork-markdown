@@ -118,7 +118,10 @@ pub enum PartChange {
     /// The part turned from text into the markers beside a card or into a card, or the other way
     /// round.
     Replaced,
-    /// The units from one on changed.
+    /// Units changed, and the first of them comes at an index.
+    ///
+    /// The units after it can be the same as before. [`ChangedPart::same_unit_count`] counts those
+    /// at the end of the part.
     Units {
         /// The index of the first unit that changed, or of the last unit that stayed if the part
         /// only lost units at its end.
