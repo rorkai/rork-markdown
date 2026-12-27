@@ -360,7 +360,7 @@ extension CALayer {
     }
 
     /// Returns the sum of the values from which the additive animations of a property start.
-    fileprivate func startOfAnimations(
+    func startOfAnimations(
         of keyPath: String,
         _ value: KeyPath<NSValue, CGFloat>
     ) -> CGFloat {

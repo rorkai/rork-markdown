@@ -634,6 +634,7 @@ package final class MarkdownSurfaceView: UIView {
         super.didMoveToWindow()
         if window == nil {
             removeHiddenCards()
+            reply?.updateHeightsOffScreen()
         } else {
             setParentOfHostingControllers(pageController)
             heightAfterLatestPass = nil
@@ -666,9 +667,10 @@ package final class MarkdownSurfaceView: UIView {
         }
         if setsReplyWidth, let reply, bounds.width > 0, reply.width != bounds.width {
             let anchor = reply.anchor
+            let height = reply.height
             reply.setWidth(bounds.width)
             if movesOffset, reply.estimatesNewWidths {
-                moveText(by: reply.anchor - anchor)
+                moveText(by: keepsEndInPlace ? reply.height - height : reply.anchor - anchor)
             }
         }
         performPendingScroll()
@@ -851,6 +853,10 @@ package final class MarkdownSurfaceView: UIView {
     /// old place. The view therefore starts the animation as far away from its place as the text
     /// moved. Without an animation, the call only moves the areas that the reader still sees.
     ///
+    /// The text on screen changes its height too, so only one line of it can stay in place. For a
+    /// reader at the end that is the last one, because the end stays at the bottom of the screen. If
+    /// all of the content fitted on the screen, it was at the top, and the first line stays in place.
+    ///
     /// - Parameter distance: The distance that the new width moved the text at the reader's place.
     private func moveText(by distance: CGFloat) {
         guard distance != 0 else {
@@ -863,6 +869,60 @@ package final class MarkdownSurfaceView: UIView {
             self.center.y -= distance
         }
         self.center = center
+    }
+
+    /// Makes the reply keep the heights of its blocks off screen while UIKit animates the enclosing
+    /// collection view to a larger width.
+    ///
+    /// Without that, a long reply takes its whole new height in the animation. If the content gets
+    /// shorter by more than a screen, the collection view drops the rows below the reader. It puts
+    /// them at their new places at once, while the offset still has thousands of points to go. Part
+    /// of the screen then stays blank for most of the animation (iOS 26.5 and 27.2 simulators,
+    /// 2026-12-26). At a smaller width, the content gets longer and the screen stays filled.
+    ///
+    /// The heights follow in ``updateHeightsOffScreen()`` once the animation has ended, or before that
+    /// if a finger lands on the list or the view leaves its window.
+    ///
+    /// The reply takes all its heights at once while a finger is on the list or the list slows down.
+    /// A block that comes on screen takes its new height, and the views don't keep the text under the
+    /// finger for so large a change (iOS 26.5 and 27.2 simulators, 2026-12-27). It also does if
+    /// ``keepsVisibleContentInPlace`` is off. The host then sets the content offset by the heights that
+    /// it finds during the animation.
+    package func keepHeightsOffScreenDuringWidthAnimation() {
+        if window != nil, keepsVisibleContentInPlace,
+            let list = scrollView as? UICollectionView, list.animatesToLargerWidth,
+            !list.isTracking, !list.isDecelerating
+        {
+            reply?.keepHeightsOffScreen()
+        }
+    }
+
+    /// Whether the reply still keeps heights off screen, although the animation has ended or a finger
+    /// has landed on the list.
+    var canUpdateHeightsOffScreen: Bool {
+        guard reply?.keepsHeightsOffScreen == true else {
+            return false
+        }
+        guard let scrollView else {
+            return true
+        }
+        return !scrollView.animatesWidth || scrollView.isTracking
+    }
+
+    /// Gives the blocks of the reply off screen the heights that they waited with, and the row its
+    /// new height without an animation.
+    ///
+    /// UIKit animates the new height of a row unless animations are off when the cell is first told
+    /// to measure its content again (iOS 27.2 simulator, 2026-12-26). SwiftUI tells the cell later,
+    /// so the view does it here.
+    func updateHeightsOffScreen() {
+        if let scrollView {
+            readerPlace?.startMovingWithVisibleText(in: scrollView)
+        }
+        UIView.performWithoutAnimation {
+            enclosingCell?.invalidateIntrinsicContentSize()
+            reply?.updateHeightsOffScreen()
+        }
     }
 
     /// Lays the view out again if a view around it moved it after its latest layout pass.
@@ -1099,6 +1159,18 @@ package final class MarkdownSurfaceView: UIView {
             return false
         }
         return readerPlace.movesOffset(of: scrollView, hasSelection: hasSelection(in: scrollView))
+    }
+
+    /// Whether the end of the text stays in place at a new width instead of the text at the reader's
+    /// place.
+    private var keepsEndInPlace: Bool {
+        guard let scrollView, let readerPlace, readerPlace.filledScreenAtEarlierWidth else {
+            return false
+        }
+        return readerPlace.returnsToEnd(
+            of: scrollView,
+            hasSelection: hasSelection(in: scrollView)
+        )
     }
 
     /// Returns whether the reader has selected text in one of the scroll view's Markdown views.
@@ -4176,6 +4248,12 @@ private final class ReaderPlace {
     /// The value of ``bottomInset`` before the latest new width.
     private var bottomInsetAtEarlierWidth: CGFloat?
 
+    /// Whether the content of a list or a table view did not fit on the screen before the latest new
+    /// width, so that its end was at the bottom for a reader there.
+    var filledScreenAtEarlierWidth: Bool {
+        bottomInsetAtEarlierWidth != nil
+    }
+
     /// The Markdown view whose text the place moves with, or `nil` if the place is an offset.
     ///
     /// After a collection view took a new width, its rows take their heights in several steps, and
@@ -4390,6 +4468,22 @@ private final class ReaderPlace {
     /// Returns whether the place moves with the text of a view.
     func movesWithText(of view: MarkdownSurfaceView) -> Bool {
         viewWithText === view
+    }
+
+    /// Makes the place move with the first text that the reader sees, unless they follow the end.
+    ///
+    /// Call this before a reply changes its height a lot. The collection view then moves the offset
+    /// too, so an offset alone would not tell the text at the place.
+    func startMovingWithVisibleText(in scrollView: UIScrollView) {
+        if !followsEnd, viewWithText == nil, let view = firstViewWithVisibleText(in: scrollView) {
+            startMovingWithText(of: view, in: scrollView)
+        }
+    }
+
+    private func startMovingWithText(of view: MarkdownSurfaceView, in scrollView: UIScrollView) {
+        viewWithText = view
+        rowCount = Self.rowCount(of: scrollView)
+        view.setAnchor(toOffset: offsetBeforeGrowth, in: scrollView)
     }
 
     /// Makes the place an offset again if it moved with the text of a view.
@@ -4914,9 +5008,7 @@ private final class ReaderPlace {
         if !followsEnd, viewWithText == nil, let view = firstViewWithVisibleText(in: scrollView),
             distance < 0 || resized.contains(where: { $0.enclosingCell !== view.enclosingCell })
         {
-            viewWithText = view
-            rowCount = Self.rowCount(of: scrollView)
-            view.setAnchor(toOffset: offsetBeforeGrowth, in: scrollView)
+            startMovingWithText(of: view, in: scrollView)
         }
         for view in resized {
             view.returnToReaderPlace()
@@ -5070,18 +5162,27 @@ private final class ReaderPlace {
         hasSelection: Bool
     ) -> CGFloat {
         let end = Self.end(of: scrollView, growth: growth)
-        if followsEnd, !hasSelection, !isTouched(scrollView) {
-            guard scrollView.isDecelerating else {
-                return end
-            }
-            if !isAboveEndAfterTouch {
-                return end + max(0, offset - lastEnd)
-            }
+        if returnsToEnd(of: scrollView, hasSelection: hasSelection) {
+            return scrollView.isDecelerating ? end + max(0, offset - lastEnd) : end
         }
         if scrollView.isTracking || scrollView.isDecelerating {
             return offset + shift
         }
         return max(-scrollView.adjustedContentInset.top, min(offset + shift, end))
+    }
+
+    /// Returns whether the next scroll of the views goes to the end of the content.
+    ///
+    /// A reader who follows the end can be above it, because the content grew under their finger. The
+    /// place then moves with the text until the scroll view is at rest.
+    ///
+    /// - Parameters:
+    ///   - scrollView: The scroll view.
+    ///   - hasSelection: Whether the reader has selected text, which ends following the end.
+    /// - Returns: `false` while a finger is on the scroll view.
+    func returnsToEnd(of scrollView: UIScrollView, hasSelection: Bool) -> Bool {
+        followsEnd && !hasSelection && !isTouched(scrollView)
+            && !(scrollView.isDecelerating && isAboveEndAfterTouch)
     }
 
     /// Returns how far the place moved by `shift` lies below ``target(in:shift:growth:hasSelection:)``,
