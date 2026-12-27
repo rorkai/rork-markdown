@@ -41,6 +41,11 @@ package struct TaskBox: Equatable, Sendable {
         )
     }
 
+    /// The place that the line keeps for the box, from the box to the text of the item.
+    fileprivate var place: Range<CGFloat> {
+        isRightToLeft ? textEdge..<max(textEdge, frame.maxX) : min(frame.minX, textEdge)..<textEdge
+    }
+
     /// Returns the distance from a point to the closest point of the box, which is 0 inside it.
     package func distance(to point: CGPoint) -> CGFloat {
         let x = max(frame.minX - point.x, 0, point.x - frame.maxX)
@@ -64,17 +69,10 @@ extension UnitLayout {
     ///   `false` on the place that a line keeps for the box of a task.
     package func hasText(at point: CGPoint) -> Bool {
         lines.indices.contains { index in
-            var left = lines[index].bounds.minX
-            var right = lines[index].bounds.maxX
-            let heights = lines[index].bounds.minY..<lines[index].bounds.maxY
-            for box in taskBoxes where box.line == index {
-                if box.isRightToLeft {
-                    right = min(right, box.textEdge)
-                } else {
-                    left = max(left, box.textEdge)
-                }
-            }
-            return heights.contains(point.y) && left <= point.x && point.x < right
+            let bounds = lines[index].bounds
+            return bounds.minY <= point.y && point.y < bounds.maxY
+                && bounds.minX <= point.x && point.x < bounds.maxX
+                && !taskBoxes.contains { $0.line == index && $0.place.contains(point.x) }
         }
     }
 }

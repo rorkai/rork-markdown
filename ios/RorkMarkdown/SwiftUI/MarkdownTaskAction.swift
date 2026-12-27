@@ -16,15 +16,18 @@ public struct MarkdownTask: Equatable, Sendable {
 
     /// Creates a task from its place in a text, such as for a test of your action.
     ///
-    /// The result is `nil` if the range holds something other than `[ ]`, `[x]` or `[X]`. The
-    /// initializer does not parse the text, so it does not tell whether the marker starts a list
-    /// item.
+    /// The result is `nil` if the range holds something other than the characters `[ ]`, `[x]` or
+    /// `[X]`. The initializer does not parse the text, so it does not tell whether the marker starts a
+    /// list item.
     ///
     /// - Parameters:
     ///   - markerRange: The place of the marker.
     ///   - text: The text that holds the marker.
     public init?(markerRange: Range<String.Index>, in text: String) {
-        guard markerRange.upperBound <= text.endIndex else {
+        guard markerRange.upperBound <= text.endIndex,
+            markerRange.lowerBound.samePosition(in: text) != nil,
+            markerRange.upperBound.samePosition(in: text) != nil
+        else {
             return nil
         }
         switch Array(text.utf8[markerRange]) {
@@ -65,9 +68,6 @@ public struct MarkdownTask: Equatable, Sendable {
         return MarkdownTask(markerRange: text.utf8.index(end, offsetBy: -3)..<end, in: text)
     }
 
-    /// Returns whether two tasks have the same place after the same text and are both checked or both
-    /// not.
-    ///
     /// Returns whether a text starts like the text that the reader saw, up to the end of the line
     /// with the task.
     ///
@@ -82,6 +82,9 @@ public struct MarkdownTask: Equatable, Sendable {
         return text.utf8.starts(with: shown.utf8[..<line.endIndex])
     }
 
+    /// Returns whether two tasks have the same place after the same text and are both checked or both
+    /// not.
+    ///
     /// The comparison goes by the bytes of the text up to the end of the marker, and not by the text
     /// after it.
     public static func == (first: MarkdownTask, second: MarkdownTask) -> Bool {

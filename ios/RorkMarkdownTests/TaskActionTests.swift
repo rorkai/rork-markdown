@@ -30,6 +30,11 @@ func taskTogglesItsBox() throws {
     }
     #expect(MarkdownTask(markerRange: text.startIndex..<text.endIndex, in: text) == nil)
     #expect(MarkdownTask(markerRange: pay.markerRange, in: "- [ ]") == nil)
+
+    let accented = "- [ ]\u{301}"
+    let marker = accented.utf8.index(accented.startIndex, offsetBy: 2)
+    let end = accented.utf8.index(marker, offsetBy: 3)
+    #expect(MarkdownTask(markerRange: marker..<end, in: accented) == nil)
 }
 
 /// A reply in a view whose boxes react, and the tasks that its action got.
@@ -126,6 +131,21 @@ func touchesFindTheirBox() async throws {
 }
 
 @MainActor
+@Test(
+    "A bullet or a number beside the box of a nested task is not part of the box",
+    arguments: ["-", "1."]
+)
+func touchesOnOuterMarkerMissTheBox(marker: String) async throws {
+    let reply = try await ReactingReply("\(marker) - [ ] Milk")
+    let box = try #require(reply.boxes.first)
+    let unit = try #require(reply.hosted.document.layout.allUnits().first)
+    let left = unit.layout.lines[0].bounds.minX
+    #expect(left < box.frame.minX)
+    #expect(reply.task(at: left + 1, box.frame.midY) == nil)
+    #expect(reply.task(at: box.frame.minX + 1, box.frame.midY) == "Milk")
+}
+
+@MainActor
 @Test("A box right of its text takes touches at the right edge of the view and past it")
 func touchesFindTheBoxOfRightToLeftText() async throws {
     let reply = try await ReactingReply(
@@ -179,6 +199,7 @@ func pointerFindsBoxes() async throws {
         ("Intro\n\n- [ ] one\n- [x] two", nil),
         ("Longer intro\n\n- [ ] one\n- [ ] two", nil),
         ("Intro\n\n- [ ] one\n- [ ] two\n  ---", nil),
+        ("Intro\n\n- [ ] one\n- [ ] call", nil),
         ("Another text", nil),
     ]
 )
@@ -200,7 +221,6 @@ func voiceOverTogglesTasks() async throws {
         "Intro\n\n- [ ] one [link](https://example.com)\n- [x] two\n- three"
     )
     let elements = try #require(
-        ("Intro\n\n- [ ] one\n- [ ] call", nil),
         reply.hosted.surface.accessibilityElements as? [UIAccessibilityElement]
     )
     var toggles: [String?] {
