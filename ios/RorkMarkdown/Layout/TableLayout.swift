@@ -67,13 +67,14 @@ package struct TableLayout {
     ///
     /// With a `maximumRowLength`, a table with too much to measure gets an estimate of its columns
     /// instead, and ``fitsEveryRow`` is `false`. The core measures the rows at the top, the rows
-    /// that show and the cells with the longest text for it. An estimate in `earlier` stays, so that
-    /// new rows lie in line with those that show already.
+    /// that show and the cells with the longest text for it. An estimate in `earlier` stays while
+    /// the table has the same room and as many columns, so that new rows lie in line with those
+    /// that show already.
     ///
     /// The result is `nil` when the table waits for a later layout. It waits when an estimate would
     /// need a header row with too much source or too many cells for a frame, when it needs an
     /// estimate and `shown` is `nil`, and when `shouldContinue` returns `false`. A table that the
-    /// core cannot measure has no columns, and its rows take no room.
+    /// core cannot measure has no columns, and its rows no text.
     ///
     /// - Parameters:
     ///   - units: Every unit of the table, each of which holds one row.

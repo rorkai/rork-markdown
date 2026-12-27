@@ -31,7 +31,8 @@ pub struct RmdCellWidths {
     pub text: f32,
     /// The width of the widest word in a cell of the header row. In any other cell, the width of
     /// the text from its start to the end of its first word, so that white space before the word
-    /// counts too. The width is 0 for a cell without words.
+    /// counts too. The width is 0 for a cell without words. A cell measures the words that its
+    /// `RmdCellText` asks for with `measures_every_word`.
     pub word: f32,
     /// The width of the widest piece of a formula in the cell, or 0 for a cell without formulas. A
     /// piece is a part that no line can break, such as a fraction.
@@ -157,9 +158,9 @@ pub struct RmdTableMeasures {
 /// With a `longest_row`, a table with too much to measure gets an estimate of its columns instead.
 /// That is a table with a longer row to measure, with more than twice as much source in all of
 /// them, or with more than 256 cells to measure if each row had one for every column. An estimate
-/// in `earlier` stays, so that new rows lie in line with those that show already. Otherwise the
-/// estimate comes from the rows at the top, the rows that show and the cells with the longest text
-/// in each column.
+/// in `earlier` stays while the table has the same room and as many columns, so that new rows lie
+/// in line with those that show already. Otherwise the estimate comes from the rows at the top, the
+/// rows that show and the cells with the longest text in each column.
 ///
 /// On `RMD_OK`, `*out_measures` holds the measures, which the caller owns and frees with
 /// `rmd_table_measures_free`, or null when the table waits for a later layout. It waits when
