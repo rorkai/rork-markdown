@@ -900,8 +900,8 @@ package final class MarkdownSurfaceView: UIView {
     /// one whenever the height of the content changes.
     ///
     /// The line can end lower than it was, because the list stops at the end of its content. The
-    /// method does nothing if the reader follows the end, because the list then scrolls away from the
-    /// line.
+    /// method does nothing if the reader follows the end or the app scrolls in the turn, because the
+    /// list then moves away from the line.
     private func startTurnAtReaderPlace() {
         guard startsTurnAtReaderPlace, let list = scrollView, let reply, let readerPlace else {
             return
@@ -4349,7 +4349,7 @@ private final class ReaderPlace {
     private(set) var distanceAtEarlierWidth: CGFloat = 0
 
     /// The Markdown view at the place before the latest new width, or the first one below it, or `nil`
-    /// if there was none on screen.
+    /// if there was none on screen, or if the reader or the app has scrolled since.
     private(set) weak var viewAtEarlierWidth: MarkdownSurfaceView?
 
     /// Whether the content of a list or a table view did not fit on the screen before the latest new
@@ -5383,6 +5383,7 @@ private final class ReaderPlace {
     /// All checks allow for a point, because UIKit rounds the offset to whole pixels.
     private func take(from scrollView: UIScrollView) {
         offset = scrollView.contentOffset.y
+        viewAtEarlierWidth = nil
         let end = Self.end(of: scrollView, growth: 0)
         let isMovedByReader = isTouched(scrollView) || scrollView.isDecelerating
         if offset >= end - 1, isMovedByReader || offset <= end + 1 {

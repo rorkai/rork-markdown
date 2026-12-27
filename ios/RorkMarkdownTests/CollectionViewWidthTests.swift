@@ -113,6 +113,22 @@ func replyThatNoLongerFitsStartsATurnNearItsPlace() async throws {
     #expect(abs(try #require(list.distanceOfTextFromTop) - distance) < scrolled / 4)
 }
 
+/// The list animates the scroll, so the line that is at the top afterwards starts above the screen.
+@MainActor
+@Test("A list that the app scrolls in a turn starts where it was", arguments: [false, true])
+func listThatTheAppScrollsStartsATurnWhereItWas(laysOutFirst: Bool) async throws {
+    let list = try await ListOfReplies()
+    _ = try await list.showReply(inRow: 5)
+    list.view.contentOffset.y = list.end - 400
+    list.startTurn {
+        if laysOutFirst {
+            list.view.layoutIfNeeded()
+        }
+        list.view.contentOffset.y -= 300
+    }
+    #expect(try #require(list.distanceOfFirstLineFromTop) < -100)
+}
+
 /// What ends the turn of a collection view for a reply before the animation is over.
 private enum EarlyEnd: CaseIterable {
     /// UIKit or the app removes the animation.
@@ -333,6 +349,7 @@ private final class ListOfReplies {
             Markdown(text(ofRow: row, length))
                 .font(length == .short ? .system(size: 60) : .body)
                 .markdownScrollAdjustmentDisabled(!adjustsScroll)
+                .dynamicTypeSize(.large)
         }
         .margins(.vertical, 60)
     }
@@ -462,9 +479,12 @@ private final class ListOfReplies {
     }
 
     /// Starts a turn with an animation that ends only when a test removes it.
-    func startTurn() {
+    ///
+    /// - Parameter change: Runs in the animation after the list has its new size.
+    func startTurn(change: @escaping @MainActor () -> Void = {}) {
         UIView.animate(withDuration: 3_600) {
             self.turn()
+            change()
         }
     }
 
