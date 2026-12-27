@@ -75,6 +75,18 @@ struct CollectionViewWidthTests {
         #expect(abs(try #require(list.distanceOfFirstLineFromTop) - distance) < 1)
     }
 
+    @Test("The end of a document that fits on the screen after a turn starts it at its place")
+    func endOfADocumentThatFitsAfterATurnStartsAtItsPlace() async throws {
+        let list = try await ListOfDocuments(.fitsAtTheSmallerWidth, rows: 1, isWide: true)
+        try await list.waitForExactHeights()
+        await list.scrollToEnd()
+        try #require(list.end > 0)
+        let distance = try #require(list.distanceOfLastLineFromBottom)
+        list.startTurn()
+        try #require(list.end < 0)
+        #expect(abs(try #require(list.distanceOfLastLineFromBottom) - distance) < 1)
+    }
+
     /// The code below the line gets no taller at the smaller width, so it does not fill the taller list.
     @Test("A line that moves down in a turn starts at its place")
     func lineThatMovesDownInATurnStartsAtItsPlace() async throws {
@@ -188,7 +200,7 @@ struct CollectionViewWidthTests {
         let height = try await list.showDocument(inRow: 1).height
         try await list.scroll(toRow: 1, distanceFromTop: height - 60)
         await list.turnWithAnimation()
-        #expect(list.cell(ofRow: 1) != nil)
+        #expect(list.view.indexPathsForVisibleItems.contains(IndexPath(item: 1, section: 0)))
     }
 
     @Test("A long document takes its new height if a turn ends early", arguments: EarlyEnd.allCases)
@@ -529,10 +541,9 @@ private final class ListOfDocuments {
         let start: Int
     }
 
-    private(set) var view: ScrolledCollectionView
+    let view: ScrolledCollectionView
     private let documents: Documents
     private let rows: Int
-    private let isWide: Bool
     private let barHeight: CGFloat
     private let window: UIWindow
 
@@ -554,15 +565,10 @@ private final class ListOfDocuments {
     ) async throws {
         documents = Documents(length, adjustsScroll: adjustsScroll)
         self.rows = rows
-        self.isWide = isWide
         self.barHeight = barHeight
         window = try makeWindow()
         view = ScrolledCollectionView(documents, rows: rows, isWide: isWide, barHeight: barHeight)
         window.isHidden = false
-        await showRows()
-    }
-
-    private func showRows() async {
         window.addSubview(view)
         await documents.prepare(rows: rows, listWidth: view.bounds.width)
         view.addRows()
@@ -758,26 +764,15 @@ private final class ListOfDocuments {
     ///
     /// UIKit measures the cells of a collection view again at most twice between two commits of the
     /// app. The test runner has no app, so the collection view does it only twice in its life (iOS
-    /// 26.5 and 27.2 simulators, 2026-12-26). The turn needs both, so the method starts over with a
-    /// new collection view if a cell has asked before.
+    /// 26.5 and 27.2 simulators, 2026-12-26). The turn needs both, so no cell may ask before it.
     func scroll(toRow row: Int, distanceFromTop distance: CGFloat) async throws {
-        for _ in 0..<20 where cell(ofRow: row).map(hasExactHeight) != true || view.requestCount > 0
-        {
-            if view.requestCount > 0 {
-                view.removeFromSuperview()
-                view = ScrolledCollectionView(
-                    documents,
-                    rows: rows,
-                    isWide: isWide,
-                    barHeight: barHeight
-                )
-                await showRows()
-            }
+        if cell(ofRow: row) == nil {
             await documents.prepare(rows: rows, listWidth: view.bounds.width)
             view.scrollToItem(at: IndexPath(item: row, section: 0), at: .top, animated: false)
             await settle()
         }
         try #require(cell(ofRow: row).map(hasExactHeight) == true)
+        try #require(view.requestCount == 0)
         view.contentOffset.y = try #require(top(ofRow: row)) + distance
         await rest()
     }
@@ -795,7 +790,7 @@ private final class ListOfDocuments {
     /// A cell that follows a new height animates it, and that animation would run on in a turn.
     private func rest() async {
         var calmPasses = 0
-        while calmPasses < 3 {
+        for _ in 0..<100 where calmPasses < 3 {
             let place = view.contentOffset
             let size = view.contentSize
             await settle()

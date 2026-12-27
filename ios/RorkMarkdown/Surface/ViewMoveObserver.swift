@@ -10,8 +10,7 @@ import UIKit
 /// at rest.
 ///
 /// The observer also tells a view when UIKit has ended an animation of its list to another width,
-/// or when a finger lands on the list meanwhile, because the document waits for that with some of
-/// its heights.
+/// because the document waits for that with some of its heights.
 @MainActor
 final class ViewMoveObserver {
     /// The observer that the views on the main thread share.

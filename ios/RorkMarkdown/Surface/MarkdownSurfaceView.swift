@@ -693,7 +693,7 @@ package final class MarkdownSurfaceView: UIView {
             let anchor = layout.anchor
             let height = layout.height
             layout.setWidth(bounds.width)
-            takesHeightsAtOnce = keepsVisibleContentInPlace && scrollView is UICollectionView
+            takesHeightsAtOnce = keepsVisibleContentInPlace && listTakesNewWidth
             if movesOffset, layout.estimatesNewWidths {
                 moveText(by: keepsEndInPlace ? layout.height - height : layout.anchor - anchor)
             }
@@ -801,7 +801,6 @@ package final class MarkdownSurfaceView: UIView {
         guard abs(missingHeight) > RowHeightCheck.largestDifference else {
             rowHeightCheck.isPending = false
             rowHeightCheck.followsChange = false
-            takesHeightsAtOnce = takesHeightsAtOnce && layout?.isHeightEstimated == true
             return
         }
         rowHeightCheck.requests += 1
@@ -936,6 +935,18 @@ package final class MarkdownSurfaceView: UIView {
         } else if takesHeightsAtOnce, !list.startsWidthAnimation {
             scrollAnchor.endVerticalMoves(in: list)
         }
+        takesHeightsAtOnce =
+            takesHeightsAtOnce && (layout.isHeightEstimated || rowHeightCheck.isPending)
+    }
+
+    /// Whether the view is in a collection view that takes a new width or that UIKit animates to one.
+    ///
+    /// The first width of a view in a row that the app adds is no new width of the collection view.
+    private var listTakesNewWidth: Bool {
+        guard let list = scrollView as? UICollectionView else {
+            return false
+        }
+        return list.animatesWidth || scrollAnchor?.isSettlingAtNewWidth == true
     }
 
     /// Removes the vertical part of the new animations of the view and of the views around it.
@@ -961,6 +972,7 @@ package final class MarkdownSurfaceView: UIView {
     /// Whether UIKit is about to animate a collection view to a new width for a reader at the end.
     private var startsTurnAtEnd: Bool {
         (scrollView as? UICollectionView)?.startsWidthAnimation == true && keepsEndInPlace
+            && scrollAnchor?.followedEndAtEarlierWidth == true
     }
 
     /// Makes the document keep the heights of its blocks off screen while UIKit animates the
@@ -1839,7 +1851,9 @@ package final class MarkdownSurfaceView: UIView {
     /// the document of the earlier row, and the view sets no new one before the place has taken the
     /// width. Two views would claim the reader's place, and the place could move to the wrong row.
     private func forgetAnchorAtOtherWidth() {
-        if let scrollView, scrollAnchor?.isAtOtherWidth(than: scrollView) == true {
+        if let scrollView, scrollAnchor?.isAtOtherWidth(than: scrollView) == true,
+            layout?.anchorOwner === self
+        {
             layout?.anchorOwner = nil
         }
     }
@@ -4271,6 +4285,7 @@ private final class ScrollAnchor {
         let followsEnd: Bool
         let takesNextChange: Bool
         weak var viewWithText: MarkdownSurfaceView?
+        let isTextBelowBar: Bool
         let anchor: CGFloat
         let rowCount: Int
     }
@@ -4299,7 +4314,7 @@ private final class ScrollAnchor {
     /// cell for the new width, and that cell can measure its document twice before it is on screen,
     /// first at an estimated height and then at the exact one (iOS 27.2 simulator, 2026-12-26). The
     /// content takes both heights, but no view on screen changes its own, so none would scroll.
-    private var isSettlingAtNewWidth = false
+    private(set) var isSettlingAtNewWidth = false
 
     /// Whether the views also scroll to the end when the app adds other content, such as a row of
     /// buttons below a finished document.
@@ -4431,7 +4446,13 @@ private final class ScrollAnchor {
     /// with the text would go up and back in every update. The update that ends the document does
     /// not count, because an app can add a row of buttons with it. The cell centers them too, and
     /// an offset taken then would be wrong once the cell has its height.
-    private weak var viewWithText: MarkdownSurfaceView?
+    private weak var viewWithText: MarkdownSurfaceView? {
+        didSet {
+            if viewWithText == nil {
+                isTextBelowBar = false
+            }
+        }
+    }
 
     /// Whether the text that the place moves with is the one at the lower edge of the bar that covers
     /// the top of a collection view, and not the one behind the bar.
@@ -4451,12 +4472,17 @@ private final class ScrollAnchor {
     /// the turn where it was before that.
     private var distanceMovedAtOtherWidth: CGFloat = 0
 
-    /// The distance by which UIKit moved the offset up at the latest new width of a collection view,
-    /// because the content ended above the bottom of the taller visible area, or 0 if it did not.
+    /// The distance by which UIKit moved the offset up to the end of the content while a collection
+    /// view takes a new width, or 0 if it did not.
     ///
-    /// The rows still had their old heights then. UIKit moves the offset back down by this distance
-    /// once they have taller ones (iOS 26.5 and 27.2 simulators, 2026-12-27).
+    /// The visible area is taller then, but the rows still have their old heights. UIKit moves the
+    /// offset back down by this distance once they have taller ones (iOS 26.5 and 27.2 simulators,
+    /// 2026-12-27).
     private var distanceMovedToEarlyEnd: CGFloat = 0
+
+    /// Whether the reader followed the end of the content when the scroll view got its latest new
+    /// width.
+    private(set) var followedEndAtEarlierWidth = false
 
     /// Returns the height of the bar that covers the top of a collection view, or 0 for any other
     /// scroll view.
@@ -4624,13 +4650,11 @@ private final class ScrollAnchor {
         let earlierDistance = offset - distanceMovedAtOtherWidth - earlierOffset
         distanceAtEarlierWidth = (takesNextChange ? 0 : earlierDistance) + earlierBarHeight
         distanceMovedAtOtherWidth = 0
-        distanceMovedToEarlyEnd =
-            scrollView is UICollectionView
-            ? max(0, earlierOffset - scrollView.contentOffset.y) : 0
         if let wasAtEnd, takesNextChange || wasAtEnd && scrollView is UITableView {
             followsEnd = wasAtEnd
             takesNextChange = false
         }
+        followedEndAtEarlierWidth = followsEnd
         let distances = views.allObjects.compactMap { view in
             view.distanceOfText(belowAnchor: distanceToText(of: view, from: earlierBarHeight))
                 .map { (view: view, distance: $0) }
@@ -4641,10 +4665,10 @@ private final class ScrollAnchor {
         viewAtEarlierWidth = nearest?.view
         if let nearest {
             nearest.view.moveAnchor(by: distanceToText(of: nearest.view, from: earlierBarHeight))
-            isTextBelowBar = scrollView is UICollectionView
             offset =
                 nearest.view.offsetOfScrollAnchor(in: scrollView) - Self.barHeight(of: scrollView)
             viewWithText = followsEnd ? nil : nearest.view
+            isTextBelowBar = viewWithText != nil && scrollView is UICollectionView
             rowCount = Self.rowCount(of: scrollView)
             nearest.view.returnToScrollAnchor()
         } else if followsEnd {
@@ -4658,6 +4682,7 @@ private final class ScrollAnchor {
         isSettlingAtNewWidth = true
         Task { [weak self] in
             self?.isSettlingAtNewWidth = false
+            self?.distanceMovedToEarlyEnd = 0
         }
     }
 
@@ -4674,15 +4699,18 @@ private final class ScrollAnchor {
     /// earlier visible area, if it is there after the turn too.
     ///
     /// The bottom inset can change in the turn, for example because a keyboard is lower in landscape.
+    /// If all of the content fits on the screen after the turn, it ends above the bottom.
     func slideToEnd(of list: UICollectionView) {
         guard let bottomInsetAtEarlierWidth,
             abs(list.contentOffset.y - Self.end(of: list, growth: 0)) < 1
         else {
             return
         }
-        let lostHeight = list.layer.startOfNewMoves(of: "bounds.size", \.cgSizeValue.height)
-        let lostInset = bottomInsetAtEarlierWidth - list.adjustedContentInset.bottom
-        list.slideContent(by: lostInset - lostHeight)
+        let earlierHeight =
+            list.bounds.height
+            + list.layer.startOfNewMoves(of: "bounds.size", \.cgSizeValue.height)
+        let earlierBottom = earlierHeight - bottomInsetAtEarlierWidth
+        list.slideContent(by: list.contentSize.height - list.contentOffset.y - earlierBottom)
     }
 
     /// Keeps the last row of a table view on screen while UIKit animates it to a new width, if the
@@ -4832,6 +4860,7 @@ private final class ScrollAnchor {
             observedOffset = scrollView.contentOffset.y
             noteWhetherAtEnd(of: scrollView)
         }
+        noteMoveToEarlyEnd(in: scrollView)
         guard !isResizing, !isScrolling, !isAtOtherWidth(than: scrollView),
             !movedWithRowHeights(scrollView), !undidMove(scrollView, isReported: true)
         else {
@@ -4986,6 +5015,7 @@ private final class ScrollAnchor {
             followsEnd: followsEnd,
             takesNextChange: takesNextChange,
             viewWithText: view,
+            isTextBelowBar: isTextBelowBar,
             anchor: view?.layout?.anchor ?? 0,
             rowCount: viewWithText == nil ? Self.rowCount(of: scrollView) : rowCount
         )
@@ -5110,6 +5140,7 @@ private final class ScrollAnchor {
                 followsEnd = earlier.followsEnd
                 takesNextChange = earlier.takesNextChange
                 viewWithText = earlier.viewWithText
+                isTextBelowBar = earlier.isTextBelowBar
                 viewWithText?.layout?.anchor = earlier.anchor
                 rowCount = earlier.rowCount
             }
@@ -5293,6 +5324,18 @@ private final class ScrollAnchor {
             view.returnToScrollAnchor()
         }
         return true
+    }
+
+    /// Notes the distance if a collection view that takes a new width has moved its offset up to the
+    /// end of the content.
+    private func noteMoveToEarlyEnd(in scrollView: UIScrollView) {
+        guard scrollView is UICollectionView, isAtOtherWidth(than: scrollView), let observedOffset,
+            observedOffset > scrollView.contentOffset.y,
+            abs(scrollView.contentOffset.y - Self.end(of: scrollView, growth: 0)) < 1
+        else {
+            return
+        }
+        distanceMovedToEarlyEnd = observedOffset - scrollView.contentOffset.y
     }
 
     /// Returns whether a move of the offset undoes the one of ``distanceMovedToEarlyEnd``.

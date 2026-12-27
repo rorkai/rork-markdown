@@ -1717,13 +1717,7 @@ package final class DocumentLayout {
             part = layout.height > 0 ? min(max(y / layout.height, 0), 1) : 0
             let line = layout.lines.firstIndex { $0.bounds.minY > y - 1 }
             self.lineStart =
-                lineStart
-                ?? line.map {
-                    min(
-                        layout.offset(closestTo: 0, onLine: $0),
-                        layout.offset(closestTo: layout.contentWidth, onLine: $0)
-                    )
-                }
+                lineStart ?? line.map(layout.start(ofLine:))
             distanceToText =
                 layout.lines.isEmpty ? nil : Self.textTop(from: self.lineStart, in: layout) - y
         }
