@@ -327,8 +327,11 @@ fn an_underline_breaks_around_the_descenders_of_every_run_of_a_formula() -> Resu
         point_size: 9.0,
         ..font()?
     };
-    let fonts = [font()?, script];
-    for glyph_fonts in [[0, 1], [1, 0]] {
+    let orders = [
+        ([font()?, script.clone()], [0, 1]),
+        ([script, font()?], [1, 0]),
+    ];
+    for (fonts, glyph_fonts) in orders {
         let object = InlineObject::Formula(InlineFormula {
             range: 0..7,
             closed: true,
@@ -341,7 +344,7 @@ fn an_underline_breaks_around_the_descenders_of_every_run_of_a_formula() -> Resu
         });
         let run = StyleRun {
             range: 0..7,
-            font: 0,
+            font: glyph_fonts[0],
             style: 0,
         };
         let style = ParagraphStyle::default();
@@ -354,6 +357,7 @@ fn an_underline_breaks_around_the_descenders_of_every_run_of_a_formula() -> Resu
             style: &style,
         };
         let look = TextRun {
+            font: glyph_fonts[0],
             is_underlined: true,
             ..plain(3)
         };

@@ -386,9 +386,9 @@ impl Collector<'_> {
 
     /// Places the segments on the grapheme clusters of the line and sorts them from left to right.
     ///
-    /// The first run with a glyph of a cluster covers it. The glyphs of a formula share one cluster
-    /// and can lie in several runs. The underlines of its later runs start and end where the first
-    /// one ends, so they join it and it breaks around their ink too.
+    /// The first run with a glyph of a cluster covers it. Each part of a formula is one cluster, and
+    /// its glyphs can lie in several runs. The underlines of the later runs start and end where the
+    /// first one ends, so they join it and it breaks around their ink too.
     fn place<G: LineGroups + ?Sized>(
         self,
         text: &mut Text<'_, G>,
