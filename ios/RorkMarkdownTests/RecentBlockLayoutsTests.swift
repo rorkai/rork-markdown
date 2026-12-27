@@ -94,7 +94,7 @@ private final class ViewsOfOneRow {
 
 @MainActor
 private func texts(of layout: DocumentLayout) -> [String] {
-    layout.units(in: CGRect(x: 0, y: 0, width: layout.width, height: layout.height))
+    layout.fragments(in: CGRect(x: 0, y: 0, width: layout.width, height: layout.height))
         .map(\.layout.text)
 }
 

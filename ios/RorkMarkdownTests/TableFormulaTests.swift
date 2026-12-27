@@ -29,7 +29,7 @@ private func makeMathLayout(
 
 @MainActor
 private func rows(of layout: DocumentLayout) -> [TableRowLayout] {
-    layout.allUnits().compactMap { $0.layout as? TableRowLayout }
+    layout.allFragments().compactMap { $0.layout as? TableRowLayout }
 }
 
 /// Returns how many glyphs a row draws.
@@ -149,7 +149,7 @@ func rowWaitsForRoomForItsFormula() async throws {
     document.update(text: table, isComplete: true)
     layout.ensureLayout(in: 0..<300)
     layout.ensureLayout(in: 0..<3_000)
-    #expect(layout.allUnits().last?.id.index == 11)
+    #expect(layout.allFragments().last?.id.index == 11)
     let estimated = try #require(rows(of: layout).last).columns.widths[0]
     jobs.isHolding = false
     while jobs.isHoldingAJob {
@@ -172,9 +172,9 @@ func tableSelectionTakesInWholeFormulas() async throws {
         | Mean $\\bar{x}$ | $a + b$ and $\\frac{1}{2}$ |
         """
     let layout = await makeMathLayout(text)
-    let unit = try #require(layout.allUnits().last)
-    let formulas = unit.layout.formulas
-    let characters = unit.layout.text as NSString
+    let fragment = try #require(layout.allFragments().last)
+    let formulas = fragment.layout.formulas
+    let characters = fragment.layout.text as NSString
     #expect(
         formulas.map { $0.source(in: characters) } == ["$\\bar{x}$", "$a + b$", "$\\frac{1}{2}$"]
     )
@@ -182,8 +182,8 @@ func tableSelectionTakesInWholeFormulas() async throws {
         let middle = (formula.range.lowerBound + formula.range.upperBound) / 2
         let selected = try #require(
             layout.characterAlignedRange(
-                from: DocumentTextPosition(unit: unit.id, offset: middle),
-                to: DocumentTextPosition(unit: unit.id, offset: middle + 1)
+                from: DocumentTextPosition(fragment: fragment.id, offset: middle),
+                to: DocumentTextPosition(fragment: fragment.id, offset: middle + 1)
             )
         )
         #expect(selected.start.offset == formula.range.lowerBound)

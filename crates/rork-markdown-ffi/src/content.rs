@@ -1,4 +1,4 @@
-//! The exports that split a document into parts and units, and that lend what a unit holds.
+//! The exports that split a document into parts and elements, and that lend what an element holds.
 
 use std::mem::{self, MaybeUninit, offset_of};
 use std::panic::{self, AssertUnwindSafe};
@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use rork_markdown_core::{Record, RecordKind};
 use rork_markdown_layout::content::{
-    self, Container, CutContainer, DocumentContent, DocumentContentChange, LayoutUnit, PartChange,
-    PartContent,
+    self, Container, CutContainer, DocumentContent, DocumentContentChange, PartChange, PartContent,
+    TextElement,
 };
 use rork_markdown_layout::display_list::WritingDirection;
 
@@ -122,8 +122,8 @@ const _: () = {
 /// after `rmd_document_content_show_waiting_text`.
 pub const RMD_RECORD_SHOWS_WAITING_TEXT: u16 = 1_u16 << 15;
 
-/// The number of lines of code, HTML or a long display formula in each unit but the last one.
-pub const RMD_LINES_PER_UNIT: u32 = 32_u32;
+/// The number of lines of code, HTML or a long display formula in each element but the last one.
+pub const RMD_LINES_PER_ELEMENT: u32 = 32_u32;
 
 /// The number of low bits of a part's id that hold the id of its block.
 ///
@@ -136,14 +136,14 @@ pub const RMD_PLAIN_TEXT_PART: u64 = 1_u64 << 63;
 
 const _: () = {
     assert!(RMD_RECORD_SHOWS_WAITING_TEXT == content::SHOWS_WAITING_TEXT);
-    assert!(RMD_LINES_PER_UNIT as usize == content::LINES_PER_UNIT);
+    assert!(RMD_LINES_PER_ELEMENT as usize == content::LINES_PER_ELEMENT);
     assert!(RMD_PART_BLOCK_BITS == content::PART_BLOCK_BITS);
     assert!(RMD_PLAIN_TEXT_PART == content::PLAIN_TEXT_PART);
 };
 
-/// One node of a unit's tree, as `docs/PatchFormat.md` describes a record.
+/// One node of an element's tree, as `docs/PatchFormat.md` describes a record.
 ///
-/// The records of a unit are in preorder. Offsets count UTF-16 code units from the start of the
+/// The records of an element are in preorder. Offsets count UTF-16 code units from the start of the
 /// document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
@@ -161,14 +161,14 @@ pub struct RmdRecord {
     /// The offset where the record's source ends.
     pub end: u32,
     /// Values whose meaning depends on the kind. A kind with one string holds its index among the
-    /// unit's strings at value 0, and a kind with two strings holds the other one at value 1. Only
-    /// the first unit of a code block has its info string, which is empty in the others.
+    /// element's strings at value 0, and a kind with two strings holds the other one at value 1.
+    /// Only the first element of a code block has its info string, which is empty in the others.
     pub values: [u32; 4],
 }
 
-/// A list, an item or a quote around the first record of a unit.
+/// A list, an item or a quote around the first record of an element.
 ///
-/// When a block or a card splits into units, its root is the container of each unit too.
+/// When a block or a card splits into elements, its root is the container of each element too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct RmdContainer {
@@ -180,15 +180,15 @@ pub struct RmdContainer {
     pub marker_digits: u32,
 }
 
-/// A list, an item or a quote of which a unit lacks the children before a card or after it.
+/// A list, an item or a quote of which an element lacks the children before a card or after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct RmdCutContainer {
-    /// The index of the container's record in the unit. Its first child in the unit comes right
-    /// after it.
+    /// The index of the container's record in the element. Its first child in the element comes
+    /// right after it.
     pub record: u32,
     /// The position of that child among all of the container's children. An item that is a cut
-    /// container started above the card, so the unit draws no marker for it.
+    /// container started above the card, so the element draws no marker for it.
     pub first_position: u32,
     /// The number of digits that an ordered list keeps room for, or 0 for another container.
     pub marker_digits: u32,
@@ -238,8 +238,8 @@ pub const RMD_PART_NEW: RmdPartChange = 0_u32;
 /// The part has another content than before, such as a card in place of text.
 pub const RMD_PART_REPLACED: RmdPartChange = 1_u32;
 
-/// Units changed, the first of them at `first_unit`.
-pub const RMD_PART_UNITS_CHANGED: RmdPartChange = 2_u32;
+/// Elements changed, the first of them at `first_element`.
+pub const RMD_PART_ELEMENTS_CHANGED: RmdPartChange = 2_u32;
 
 /// A part of the document that a change touched.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -249,29 +249,29 @@ pub struct RmdChangedPart {
     pub id: u64,
     /// The index of the part among all parts of the document after the change.
     pub index: usize,
-    /// The number of units that the part has after the change, which is at least 1.
-    pub unit_count: usize,
+    /// The number of elements that the part has after the change, which is at least 1.
+    pub element_count: usize,
     /// How the part changed.
     pub change: RmdPartChange,
-    /// The index of the first unit that changed, or 0 unless `change` is
-    /// `RMD_PART_UNITS_CHANGED`. If the part only lost units at its end, it is the index of the
-    /// last one that stayed.
-    pub first_unit: u32,
+    /// The index of the first element that changed, or 0 unless `change` is
+    /// `RMD_PART_ELEMENTS_CHANGED`. If the part only lost elements at its end, it is the index of
+    /// the last one that stayed.
+    pub first_element: u32,
     /// The index in the block of the first record that changed, or 0 unless `change` is
-    /// `RMD_PART_UNITS_CHANGED`. If the part only lost records at its end, it is the index of the
-    /// last one that stayed or of the first one that is gone, which lies past the end.
+    /// `RMD_PART_ELEMENTS_CHANGED`. If the part only lost records at its end, it is the index of
+    /// the last one that stayed or of the first one that is gone, which lies past the end.
     pub first_record: u32,
-    /// The number of units at the end of the part that are the same as before and have the same
-    /// indexes, or 0 unless `change` is `RMD_PART_UNITS_CHANGED`. The host keeps their layouts,
+    /// The number of elements at the end of the part that are the same as before and have the same
+    /// indexes, or 0 unless `change` is `RMD_PART_ELEMENTS_CHANGED`. The host keeps their layouts,
     /// except for the rows of a table, whose columns depend on every row.
-    pub same_unit_count: u32,
+    pub same_element_count: u32,
 }
 
 /// What changed in the parts of a document.
 ///
 /// The pointers stay valid until the content is freed or a call follows the parser or shows text
-/// again, even one that changes nothing. Reading units keeps them valid. Each pointer is null when
-/// its count is 0.
+/// again, even one that changes nothing. Reading elements keeps them valid. Each pointer is null
+/// when its count is 0.
 #[derive(Debug)]
 #[repr(C)]
 pub struct RmdDocumentContentChange {
@@ -289,7 +289,7 @@ pub struct RmdDocumentContentChange {
     pub waiting_start: u32,
 }
 
-/// The parts of a document that stack from top to bottom, each split into units.
+/// The parts of a document that stack from top to bottom, each split into elements.
 ///
 /// Create one with `rmd_document_content_create` and free it with `rmd_document_content_free`. A
 /// list or a quote with code blocks or tables inside gives several parts, and every other block is
@@ -305,34 +305,34 @@ pub struct RmdDocumentContent {
 /// One part of a block that lays out on its own, with its own copy of the records, the strings and
 /// the text that it reads.
 ///
-/// `rmd_document_content_element` gives one, and `rmd_layout_unit_free` frees it. It never changes,
-/// and it stays valid after its content changes or is freed. Several threads can read it at once.
-/// The host never reads the fields.
+/// `rmd_document_content_element` gives one, and `rmd_text_element_free` frees it. It never
+/// changes, and it stays valid after its content changes or is freed. Several threads can read it
+/// at once. The host never reads the fields.
 #[derive(Debug)]
-pub struct RmdLayoutUnit {
-    unit: Arc<LayoutUnit>,
+pub struct RmdTextElement {
+    element: Arc<TextElement>,
 }
 
-impl RmdLayoutUnit {
-    pub(crate) fn unit(&self) -> &LayoutUnit {
-        &self.unit
+impl RmdTextElement {
+    pub(crate) fn element(&self) -> &TextElement {
+        &self.element
     }
 }
 
-/// What a unit holds, which `rmd_layout_unit_contents` gives.
+/// What an element holds, which `rmd_text_element_contents` gives.
 ///
-/// The pointers stay valid until the host frees the unit, and each is null when its count is 0.
+/// The pointers stay valid until the host frees the element, and each is null when its count is 0.
 #[derive(Debug)]
 #[repr(C)]
-pub struct RmdLayoutUnitContents {
-    /// The id of the block that holds the unit.
+pub struct RmdTextElementContents {
+    /// The id of the block that holds the element.
     pub block: u64,
-    /// The records around the unit's own ones, outermost first, and then those. They cover only the
-    /// unit, so the unit stays the same when the block grows after it.
+    /// The records around the element's own ones, outermost first, and then those. They cover only
+    /// the element, so the element stays the same when the block grows after it.
     pub records: *const RmdRecord,
     /// The number of `records`.
     pub record_count: usize,
-    /// The part of the source that the unit covers.
+    /// The part of the source that the element covers.
     pub text: *const u16,
     /// The number of UTF-16 code units in `text`.
     pub text_length: usize,
@@ -344,33 +344,34 @@ pub struct RmdLayoutUnitContents {
     pub string_ends: *const u32,
     /// The number of `string_ends`.
     pub string_count: usize,
-    /// The records that hold the unit's own ones and that other units can share, outermost first.
-    /// Those around a card come first, and `records` lacks them. `records` starts with the others.
+    /// The records that hold the element's own ones and that other elements can share, outermost
+    /// first. Those around a card come first, and `records` lacks them. `records` starts with the
+    /// others.
     pub containers: *const RmdContainer,
     /// The number of `containers`.
     pub container_count: usize,
-    /// The records of the lists, items and quotes around a card, which cover only the unit.
+    /// The records of the lists, items and quotes around a card, which cover only the element.
     pub card_containers: *const RmdRecord,
     /// The number of `card_containers`.
     pub card_container_count: usize,
-    /// The lists, items and quotes that the unit holds in part, because a card splits them.
+    /// The lists, items and quotes that the element holds in part, because a card splits them.
     pub cuts: *const RmdCutContainer,
     /// The number of `cuts`.
     pub cut_count: usize,
-    /// The indexes in `records` of the quotes that go on below the unit. Their rules reach the
-    /// bottom of the unit, where the rules beside the card start.
+    /// The indexes in `records` of the quotes that go on below the element. Their rules reach the
+    /// bottom of the element, where the rules beside the card start.
     pub open_quotes: *const u32,
     /// The number of `open_quotes`.
     pub open_quote_count: usize,
     /// The offset of `text` in the document.
     pub text_start: u32,
-    /// The index in the block of the unit's first record that no other unit has.
+    /// The index in the block of the element's first record that no other element has.
     pub first_record: u32,
-    /// The position of the unit's first child among the children of the root, or `RMD_NO_INDEX` when
-    /// the unit does not start with the root of a block or of a card that splits into its children.
-    /// That child comes right after the root in `records`.
+    /// The position of the element's first child among the children of the root, or `RMD_NO_INDEX`
+    /// when the element does not start with the root of a block or of a card that splits into its
+    /// children. That child comes right after the root in `records`.
     pub first_child: u32,
-    /// The position after the unit's last child, or `RMD_NO_INDEX` as for `first_child`.
+    /// The position after the element's last child, or `RMD_NO_INDEX` as for `first_child`.
     pub end_child: u32,
     /// The number of digits that the block's root keeps room for when it is an ordered list, or 0.
     pub marker_digits: u32,
@@ -380,13 +381,13 @@ pub struct RmdLayoutUnitContents {
     pub paragraph_count: u32,
     /// The number of line breaks in the text, hard or soft, with a CRLF as one.
     pub line_break_count: u32,
-    /// What the unit's part of the block holds.
+    /// What the element's part of the block holds.
     pub content: RmdPartContent,
     /// The direction of the text around a card, which decides the side that the card leaves free
     /// and that its markers lie on. It is `RMD_WRITING_DIRECTION_NATURAL` when no text gives one
-    /// and in a unit of text.
+    /// and in an element of text.
     pub direction: RmdWritingDirection,
-    /// Whether the unit holds an image outside the cells of a table.
+    /// Whether the element holds an image outside the cells of a table.
     pub has_images: bool,
 }
 
@@ -531,43 +532,43 @@ pub unsafe extern "C" fn rmd_document_content_show_waiting_text(
     })
 }
 
-/// Returns a unit of a part.
+/// Returns an element of a part.
 ///
-/// On `RMD_OK`, `*out_unit` holds a unit that the caller owns and frees with
-/// `rmd_layout_unit_free`. An index that is not less than the number of parts or units returns
-/// `RMD_INVALID_ARGUMENT`, and so does a null argument. A panic leaves `*out_unit` null.
+/// On `RMD_OK`, `*out_element` holds an element that the caller owns and frees with
+/// `rmd_text_element_free`. An index that is not less than the number of parts or elements returns
+/// `RMD_INVALID_ARGUMENT`, and so does a null argument. A panic leaves `*out_element` null.
 ///
 /// # Safety
 ///
 /// `content` is null or content from `rmd_document_content_create` that no other thread is
-/// changing. `out_unit` is null or points to aligned storage for a pointer, which may be
+/// changing. `out_element` is null or points to aligned storage for a pointer, which may be
 /// uninitialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_document_content_element(
     content: Option<&RmdDocumentContent>,
     part: usize,
-    unit: usize,
-    out_unit: Option<&mut MaybeUninit<*mut RmdLayoutUnit>>,
+    element: usize,
+    out_element: Option<&mut MaybeUninit<*mut RmdTextElement>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let out_unit = clear(out_unit, ptr::null_mut());
-        let (Some(content), Some(out_unit)) = (content, out_unit) else {
+        let out_element = clear(out_element, ptr::null_mut());
+        let (Some(content), Some(out_element)) = (content, out_element) else {
             return RMD_INVALID_ARGUMENT;
         };
         let part = content.content.part(part);
-        let Some(unit) = part.and_then(|(_, units)| units.units().get(unit)) else {
+        let Some(element) = part.and_then(|(_, elements)| elements.elements().get(element)) else {
             return RMD_INVALID_ARGUMENT;
         };
         panic_if_selected(Function::DocumentContentElement);
-        let unit = Arc::clone(unit);
-        *out_unit = Box::into_raw(Box::new(RmdLayoutUnit { unit }));
+        let element = Arc::clone(element);
+        *out_element = Box::into_raw(Box::new(RmdTextElement { element }));
         RMD_OK
     })
 }
 
 /// Frees the content of a document and sets the caller's pointer to null.
 ///
-/// The units that the caller took from it stay valid. A null `content` returns
+/// The elements that the caller took from it stay valid. A null `content` returns
 /// `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing and returns `RMD_OK`. If
 /// freeing it panics, the call returns `RMD_PANIC` and the pointer is null anyway.
 ///
@@ -595,47 +596,47 @@ pub unsafe extern "C" fn rmd_document_content_free(
     })
 }
 
-/// Returns what a unit holds.
+/// Returns what an element holds.
 ///
-/// On `RMD_OK`, `*out_contents` holds pointers into the unit, which stay valid until the host frees
-/// the unit. A null argument returns `RMD_INVALID_ARGUMENT`. Several threads may call it for one
-/// unit at once. A panic leaves `*out_contents` without records.
+/// On `RMD_OK`, `*out_contents` holds pointers into the element, which stay valid until the host
+/// frees the element. A null argument returns `RMD_INVALID_ARGUMENT`. Several threads may call it
+/// for one element at once. A panic leaves `*out_contents` without records.
 ///
 /// # Safety
 ///
-/// `unit` is null or a unit from `rmd_document_content_element` that has not been freed.
+/// `element` is null or an element from `rmd_document_content_element` that has not been freed.
 /// `out_contents` is null or points to aligned storage for the contents, which may be
 /// uninitialized.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_layout_unit_contents(
-    unit: Option<&RmdLayoutUnit>,
-    out_contents: Option<&mut MaybeUninit<RmdLayoutUnitContents>>,
+pub unsafe extern "C" fn rmd_text_element_contents(
+    element: Option<&RmdTextElement>,
+    out_contents: Option<&mut MaybeUninit<RmdTextElementContents>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let out_contents = clear(out_contents, RmdLayoutUnitContents::empty());
-        let (Some(unit), Some(out_contents)) = (unit, out_contents) else {
+        let out_contents = clear(out_contents, RmdTextElementContents::empty());
+        let (Some(element), Some(out_contents)) = (element, out_contents) else {
             return RMD_INVALID_ARGUMENT;
         };
-        panic_if_selected(Function::LayoutUnitContents);
-        *out_contents = RmdLayoutUnitContents::new(&unit.unit);
+        panic_if_selected(Function::TextElementContents);
+        *out_contents = RmdTextElementContents::new(&element.element);
         RMD_OK
     })
 }
 
-/// Returns whether two units hold the same records, strings and text at the same offsets, so that
-/// they lay out the same.
+/// Returns whether two elements hold the same records, strings and text at the same offsets, so
+/// that they lay out the same.
 ///
 /// On `RMD_OK`, `*out_is_equal` holds the answer. A null argument returns `RMD_INVALID_ARGUMENT`.
-/// Several threads may call it for one unit at once. A panic leaves `*out_is_equal` false.
+/// Several threads may call it for one element at once. A panic leaves `*out_is_equal` false.
 ///
 /// # Safety
 ///
-/// `first` and `second` are null or units from `rmd_document_content_element` that have not been
+/// `first` and `second` are null or elements from `rmd_document_content_element` that have not been
 /// freed. `out_is_equal` is null or points to storage for a `bool`, which may be uninitialized.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_layout_unit_is_equal(
-    first: Option<&RmdLayoutUnit>,
-    second: Option<&RmdLayoutUnit>,
+pub unsafe extern "C" fn rmd_text_element_is_equal(
+    first: Option<&RmdTextElement>,
+    second: Option<&RmdTextElement>,
     out_is_equal: Option<&mut MaybeUninit<bool>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
@@ -643,26 +644,28 @@ pub unsafe extern "C" fn rmd_layout_unit_is_equal(
         let (Some(first), Some(second), Some(out_is_equal)) = (first, second, out_is_equal) else {
             return RMD_INVALID_ARGUMENT;
         };
-        panic_if_selected(Function::LayoutUnitIsEqual);
-        *out_is_equal = first.unit == second.unit;
+        panic_if_selected(Function::TextElementIsEqual);
+        *out_is_equal = first.element == second.element;
         RMD_OK
     })
 }
 
-/// Frees a unit and sets the caller's pointer to null.
+/// Frees an element and sets the caller's pointer to null.
 ///
-/// What the unit lent is no longer valid. A null `unit` returns `RMD_INVALID_ARGUMENT`, and a
+/// What the element lent is no longer valid. A null `element` returns `RMD_INVALID_ARGUMENT`, and a
 /// pointer to a null pointer does nothing and returns `RMD_OK`. If freeing it panics, the call
 /// returns `RMD_PANIC` and the pointer is null anyway. The call may run on any thread.
 ///
 /// # Safety
 ///
-/// `unit` is null or points to a null pointer or to a unit from `rmd_document_content_element` that
-/// the caller owns and that nothing still reads.
+/// `element` is null or points to a null pointer or to an element from
+/// `rmd_document_content_element` that the caller owns and that nothing still reads.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_layout_unit_free(unit: Option<&mut *mut RmdLayoutUnit>) -> RmdStatus {
+pub unsafe extern "C" fn rmd_text_element_free(
+    element: Option<&mut *mut RmdTextElement>,
+) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let Some(slot) = unit else {
+        let Some(slot) = element else {
             return RMD_INVALID_ARGUMENT;
         };
         let raw = mem::replace(slot, ptr::null_mut());
@@ -670,9 +673,9 @@ pub unsafe extern "C" fn rmd_layout_unit_free(unit: Option<&mut *mut RmdLayoutUn
             // SAFETY: The caller guarantees that `raw` came from `Box::into_raw` in this library, that
             // nothing else frees it and that nothing still reads what it lent. The caller's pointer
             // is already null.
-            let unit = unsafe { Box::from_raw(raw) };
-            panic_if_selected(Function::LayoutUnitFree);
-            drop(unit);
+            let element = unsafe { Box::from_raw(raw) };
+            panic_if_selected(Function::TextElementFree);
+            drop(element);
         }
         RMD_OK
     })
@@ -707,22 +710,22 @@ impl RmdDocumentContent {
     fn lend(&mut self, change: &DocumentContentChange) -> RmdDocumentContentChange {
         self.parts.clear();
         for part in &change.parts {
-            let units = self.content.part(part.index);
-            let (kind, first_unit, first_record) = match part.change {
+            let elements = self.content.part(part.index);
+            let (kind, first_element, first_record) = match part.change {
                 PartChange::New => (RMD_PART_NEW, 0, 0),
                 PartChange::Replaced => (RMD_PART_REPLACED, 0, 0),
-                PartChange::Units { from, record } => {
-                    (RMD_PART_UNITS_CHANGED, narrow(from), narrow(record))
+                PartChange::Elements { from, record } => {
+                    (RMD_PART_ELEMENTS_CHANGED, narrow(from), narrow(record))
                 }
             };
             self.parts.push(RmdChangedPart {
                 id: part.id,
                 index: part.index,
-                unit_count: units.map_or(0, |(_, units)| units.units().len()),
+                element_count: elements.map_or(0, |(_, elements)| elements.elements().len()),
                 change: kind,
-                first_unit,
+                first_element,
                 first_record,
-                same_unit_count: narrow(part.same_unit_count),
+                same_element_count: narrow(part.same_element_count),
             });
         }
         self.removed.clone_from(&change.removed);
@@ -748,7 +751,7 @@ impl RmdDocumentContentChange {
     }
 }
 
-impl RmdLayoutUnitContents {
+impl RmdTextElementContents {
     const fn empty() -> Self {
         Self {
             block: 0,
@@ -782,51 +785,51 @@ impl RmdLayoutUnitContents {
         }
     }
 
-    fn new(unit: &LayoutUnit) -> Self {
-        let (strings, string_ends) = unit.strings();
+    fn new(element: &TextElement) -> Self {
+        let (strings, string_ends) = element.strings();
         Self {
-            block: unit.block,
-            records: pointer(&unit.records).cast(),
-            record_count: unit.records.len(),
-            text: pointer(&unit.text),
-            text_length: unit.text.len(),
+            block: element.block,
+            records: pointer(&element.records).cast(),
+            record_count: element.records.len(),
+            text: pointer(&element.text),
+            text_length: element.text.len(),
             strings: pointer(strings.as_bytes()),
             strings_length: strings.len(),
             string_ends: pointer(string_ends),
             string_count: string_ends.len(),
-            containers: pointer(&unit.containers).cast(),
-            container_count: unit.containers.len(),
-            card_containers: pointer(&unit.card_containers).cast(),
-            card_container_count: unit.card_containers.len(),
-            cuts: pointer(&unit.cuts).cast(),
-            cut_count: unit.cuts.len(),
-            open_quotes: pointer(&unit.open_quotes),
-            open_quote_count: unit.open_quotes.len(),
-            text_start: unit.text_start,
-            first_record: unit.first_record,
-            first_child: unit
+            containers: pointer(&element.containers).cast(),
+            container_count: element.containers.len(),
+            card_containers: pointer(&element.card_containers).cast(),
+            card_container_count: element.card_containers.len(),
+            cuts: pointer(&element.cuts).cast(),
+            cut_count: element.cuts.len(),
+            open_quotes: pointer(&element.open_quotes),
+            open_quote_count: element.open_quotes.len(),
+            text_start: element.text_start,
+            first_record: element.first_record,
+            first_child: element
                 .children
                 .as_ref()
                 .map_or(RMD_NO_INDEX, |range| range.start),
-            end_child: unit
+            end_child: element
                 .children
                 .as_ref()
                 .map_or(RMD_NO_INDEX, |range| range.end),
-            marker_digits: unit.marker_digits,
-            half_ems: unit.counts.half_ems,
-            paragraph_count: unit.counts.paragraphs,
-            line_break_count: unit.counts.line_breaks,
-            content: match unit.content {
+            marker_digits: element.marker_digits,
+            half_ems: element.counts.half_ems,
+            paragraph_count: element.counts.paragraphs,
+            line_break_count: element.counts.line_breaks,
+            content: match element.content {
                 PartContent::Text => RMD_PART_TEXT,
                 PartContent::Marker => RMD_PART_MARKER,
                 PartContent::Card => RMD_PART_CARD,
             },
-            direction: match unit.direction {
+            direction: match element.direction {
                 Some(WritingDirection::LeftToRight) => RMD_WRITING_DIRECTION_LEFT_TO_RIGHT,
                 Some(WritingDirection::RightToLeft) => RMD_WRITING_DIRECTION_RIGHT_TO_LEFT,
                 None => RMD_WRITING_DIRECTION_NATURAL,
             },
-            has_images: unit.has_images,
+            has_images: element.has_images,
         }
     }
 }

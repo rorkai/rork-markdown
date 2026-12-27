@@ -9,7 +9,7 @@ use std::sync::Arc;
 use rork_markdown_core::{RecordKind, TextCounts, TextMetrics};
 use rork_markdown_layout::block_text::ImageRequest;
 use rork_markdown_layout::content::{
-    DocumentContent, DocumentContentChange, LayoutUnit, PartContent,
+    DocumentContent, DocumentContentChange, PartContent, TextElement,
 };
 use rork_markdown_layout::document::{
     BlockValues, DocumentLayout, DocumentLayoutChange, DocumentOptions, DocumentStyle,
@@ -324,8 +324,9 @@ impl Page {
         for (index, block) in self.layout.blocks().enumerate() {
             let first = content
                 .part(index)
-                .and_then(|(_, units)| units.units().first());
-            if block.height <= 0.0 || first.is_some_and(|unit| unit.content == PartContent::Marker)
+                .and_then(|(_, elements)| elements.elements().first());
+            if block.height <= 0.0
+                || first.is_some_and(|element| element.content == PartContent::Marker)
             {
                 continue;
             }
@@ -377,11 +378,11 @@ struct Platform {
 }
 
 impl Host for Platform {
-    fn card_insets(&mut self, element: &LayoutUnit, _: &Arc<DocumentStyle>, _: f64) -> Vec<f64> {
+    fn card_insets(&mut self, element: &TextElement, _: &Arc<DocumentStyle>, _: f64) -> Vec<f64> {
         element.card_containers.iter().map(|_| 24.0).collect()
     }
 
-    fn image_size(&mut self, _: &LayoutUnit, _: &ImageRequest, _: u32) -> Option<(f64, f64)> {
+    fn image_size(&mut self, _: &TextElement, _: &ImageRequest, _: u32) -> Option<(f64, f64)> {
         None
     }
 }

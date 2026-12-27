@@ -22,8 +22,8 @@ import UIKit
 func styleRunsKeepClustersWhole(styled: String, rest: String) throws {
     for inline in ["[\(styled)](https://example.com)", "**\(styled)**", "`\(styled)`"] {
         let document = TestDocument(markdown: inline + rest)
-        let text = try UnitString(
-            unit: document.units[0],
+        let text = try ElementString(
+            element: document.elements[0],
             style: TextSize.standard.style,
             width: LayoutSample.width
         )
@@ -53,8 +53,8 @@ func itemMarkerBeforeNestedList(isQuoted: Bool) throws {
     }
     let document = TestDocument([.list(TestList(items: [(task: nil, blocks: [nested])]))])
     let style = TextSize.standard.style
-    let text = try UnitString(
-        unit: document.units[0],
+    let text = try ElementString(
+        element: document.elements[0],
         style: style,
         width: LayoutSample.width
     )
@@ -82,8 +82,8 @@ func itemMarkerBeforeQuote(isNested: Bool) throws {
         if isNested {
             block = .list(TestList(items: [(task: nil, blocks: [block])]))
         }
-        let string = try UnitString(
-            unit: TestDocument([block]).units[0],
+        let string = try ElementString(
+            element: TestDocument([block]).elements[0],
             style: TextSize.standard.style,
             width: LayoutSample.width
         ).string
@@ -114,8 +114,8 @@ func numbersEndRightBeforeTheText(isNested: Bool, spacing: CGFloat) throws {
         block = .list(TestList(items: [(nil, [.paragraph([.text("b")]), .quote([block])])]))
     }
     let document = TestDocument([block])
-    let strings = try document.units.map {
-        try UnitString(unit: $0, style: style, width: LayoutSample.width).string
+    let strings = try document.elements.map {
+        try ElementString(element: $0, style: style, width: LayoutSample.width).string
     }
     var indents: Set<CGFloat> = []
     for number in 1...99 {
@@ -143,8 +143,8 @@ func numberBesideAHeadingEndsRightBeforeIt() throws {
     let style = TextSize.standard.style
     let heading = TestBlock.heading(1, [.text("a")])
     let document = TestDocument([.list(TestList(isOrdered: true, items: [(nil, [heading])]))])
-    let string = try UnitString(
-        unit: document.units[0],
+    let string = try ElementString(
+        element: document.elements[0],
         style: style,
         width: LayoutSample.width
     ).string
@@ -167,8 +167,8 @@ func orderedListIndentKeepsToTheDigitCount() throws {
         let item = (task: Bool?.none, blocks: [TestBlock.paragraph([.text("a")])])
         let document = TestDocument([.list(TestList(isOrdered: true, start: number, items: [item]))]
         )
-        let text = try UnitString(
-            unit: document.units[0],
+        let text = try ElementString(
+            element: document.elements[0],
             style: style,
             width: LayoutSample.width
         )
@@ -186,14 +186,14 @@ func orderedListIndentKeepsToTheDigitCount() throws {
 )
 func orderedListIndentFitsTheLastMarker() throws {
     var style = TextSize.standard.style
-    func unitStrings(of list: TestList, width: CGFloat) throws -> [UnitString] {
-        try TestDocument([.list(list)]).units.map {
-            try UnitString(unit: $0, style: style, width: width)
+    func elementStrings(of list: TestList, width: CGFloat) throws -> [ElementString] {
+        try TestDocument([.list(list)]).elements.map {
+            try ElementString(element: $0, style: style, width: width)
         }
     }
     style.body.font = try #require(UIFont(name: "Zapfino", size: 17))
     let child = TestBlock.list(TestList(items: [(nil, [.paragraph([.text("child")])])]))
-    let nested = try unitStrings(
+    let nested = try elementStrings(
         of: TestList(isOrdered: true, start: 20, items: [(nil, [child])]),
         width: LayoutSample.width
     )
@@ -201,7 +201,7 @@ func orderedListIndentFitsTheLastMarker() throws {
     style.body.font = try #require(UIFont(name: "Zapfino", size: 32))
     let items = ["a", "b"].map { (task: Bool?.none, blocks: [TestBlock.paragraph([.text($0)])]) }
     let list = TestList(isOrdered: true, start: 399_999, items: items)
-    let long = try unitStrings(of: list, width: 1000)
+    let long = try elementStrings(of: list, width: 1000)
     #expect(long.count == 2)
     for item in long.map(\.string) {
         let marker = (item.string as NSString).range(of: "\t")
@@ -224,24 +224,24 @@ func orderedListIndentFitsTheLastMarker() throws {
 @Test("Markers before a nested list keep the room of the last number where indents stop growing")
 func outerMarkersKeepTheirRoomUnderTheIndentLimit() throws {
     var style = TextSize.standard.style
-    func unitString(of block: TestBlock, width: CGFloat) throws -> UnitString {
+    func elementString(of block: TestBlock, width: CGFloat) throws -> ElementString {
         let document = TestDocument([block])
-        return try UnitString(
-            unit: document.units[0],
+        return try ElementString(
+            element: document.elements[0],
             style: style,
             width: width
         )
     }
     style.body.font = try #require(UIFont(name: "AmericanTypewriter", size: 17))
     let bullet = TestBlock.list(TestList(items: [(nil, [.paragraph([.text("x")])])]))
-    let ordered = try unitString(
+    let ordered = try elementString(
         of: .list(TestList(isOrdered: true, start: 111, items: [(nil, [bullet])])),
         width: 128
     )
     #expect(ordered.string.string == "111.\t◦\tx")
     style.body.font = TextSize.standard.style.body.font
     let doneTask = TestBlock.list(TestList(items: [(true, [.paragraph([.text("x")])])]))
-    let numberedTask = try unitString(
+    let numberedTask = try elementString(
         of: .list(TestList(isOrdered: true, items: [(nil, [doneTask])])),
         width: 140
     )
@@ -250,24 +250,24 @@ func outerMarkersKeepTheirRoomUnderTheIndentLimit() throws {
     let numbered = TestBlock.list(
         TestList(isOrdered: true, items: [(nil, [.paragraph([.text("a")])])])
     )
-    let item = try unitString(of: .list(TestList(items: [(nil, [numbered])])), width: 140)
+    let item = try elementString(of: .list(TestList(items: [(nil, [numbered])])), width: 140)
     #expect(item.string.string == "•\t1.\ta", "The bullet keeps its column.")
 }
 
 @Test("Markers before a nested list's own keep the font that sized them and never overlap")
 func outerMarkersKeepTheirGutterAndFont() throws {
     let style = TextSize.standard.style
-    func unitString(
+    func elementString(
         of blocks: [TestBlock],
         style: LayoutStyle,
         width: CGFloat
-    ) throws -> UnitString {
-        try UnitString(unit: TestDocument(blocks).units[0], style: style, width: width)
+    ) throws -> ElementString {
+        try ElementString(element: TestDocument(blocks).elements[0], style: style, width: width)
     }
     let task = TestBlock.list(TestList(items: [(task: false, blocks: [.paragraph([.text("a")])])]))
     let middle = TestBlock.list(TestList(items: [(nil, [task])]))
     let outer = TestBlock.list(TestList(items: [(nil, [middle])]))
-    let deep = try unitString(of: [outer], style: style, width: 150)
+    let deep = try elementString(of: [outer], style: style, width: 150)
     let paragraph = try #require(
         deep.string.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
     )
@@ -282,7 +282,7 @@ func outerMarkersKeepTheirGutterAndFont() throws {
     thirds.lists.updateEach { $0.indent = 74 / 3 }
     let bullet = TestBlock.list(TestList(items: [(nil, [.paragraph([.text("a")])])]))
     let nested = TestBlock.list(TestList(items: [(nil, [bullet])]))
-    let exact = try unitString(
+    let exact = try elementString(
         of: [.list(TestList(items: [(nil, [nested])]))],
         style: thirds,
         width: 340
@@ -291,7 +291,7 @@ func outerMarkersKeepTheirGutterAndFont() throws {
     var arial = style
     arial.body.font = try #require(UIFont(name: "ArialMT", size: 24))
     let four = TestBlock.list(TestList(items: [(nil, [nested])]))
-    let fallback = try unitString(
+    let fallback = try elementString(
         of: [.list(TestList(items: [(nil, [four])]))],
         style: arial,
         width: LayoutSample.width
@@ -301,7 +301,7 @@ func outerMarkersKeepTheirGutterAndFont() throws {
         "The square keeps its place, although Arial draws it in a wider font."
     )
     let heading = TestBlock.list(TestList(items: [(nil, [.heading(1, [.text("Hello")])])]))
-    let ordered = try unitString(
+    let ordered = try elementString(
         of: [.list(TestList(isOrdered: true, items: [(nil, [heading])]))],
         style: style,
         width: LayoutSample.width
@@ -326,8 +326,8 @@ func strongAndEmphasizedFaces(legibility: UILegibilityWeight, headingLevel: Int?
     let block = headingLevel.map { TestBlock.heading($0, inlines) } ?? .paragraph(inlines)
     let document = TestDocument([block])
     let traits = TextSize.standard.traits.modifyingTraits { $0.legibilityWeight = legibility }
-    let text = try UnitString(
-        unit: document.units[0],
+    let text = try ElementString(
+        element: document.elements[0],
         style: LayoutStyle.standard(for: traits),
         width: LayoutSample.width
     )

@@ -3,27 +3,27 @@ import CRorkMarkdown
 /// One part of a block that lays out on its own, with its own copy of the records, the strings and
 /// the text that it reads.
 ///
-/// The core splits a block into units. A layout job can read a unit while the document goes on
-/// changing.
+/// The core splits a block into elements. A layout job can read an element while the document goes
+/// on changing.
 ///
-/// It is `Sendable`, with its pointers `nonisolated(unsafe)`, because the core never changes a unit
-/// once it creates it, and every call on one except the free call may run on any thread at the same
-/// time as others. Each read keeps the unit until it ends, so `deinit`, which frees it, runs only
-/// after the last read.
-package final class LayoutUnit: Sendable {
-    /// What the core gives for the whole unit. ``records`` and the like read its arrays.
-    nonisolated(unsafe) let contents: RmdLayoutUnitContents
+/// It is `Sendable`, with its pointers `nonisolated(unsafe)`, because the core never changes an
+/// element once it creates it, and every call on one except the free call may run on any thread at
+/// the same time as others. Each read keeps the element until it ends, so `deinit`, which frees it,
+/// runs only after the last read.
+package final class TextElement: Sendable {
+    /// What the core gives for the whole element. ``records`` and the like read its arrays.
+    nonisolated(unsafe) let contents: RmdTextElementContents
 
     private nonisolated(unsafe) let pointer: OpaquePointer
 
-    /// Takes ownership of a unit from `rmd_document_content_element`.
+    /// Takes ownership of an element from `rmd_document_content_element`.
     ///
     /// - Throws: ``CoreParser/Failure`` if the core does not give what it holds.
-    init(taking unit: OpaquePointer) throws(CoreParser.Failure) {
-        var contents = RmdLayoutUnitContents()
-        let status = rmd_layout_unit_contents(unit, &contents)
+    init(taking element: OpaquePointer) throws(CoreParser.Failure) {
+        var contents = RmdTextElementContents()
+        let status = rmd_text_element_contents(element, &contents)
         self.contents = contents
-        pointer = unit
+        pointer = element
         guard status == RMD_OK else {
             throw CoreParser.Failure(status: status, message: "")
         }
@@ -31,90 +31,92 @@ package final class LayoutUnit: Sendable {
 
     deinit {
         var pointer: OpaquePointer? = pointer
-        _ = rmd_layout_unit_free(&pointer)
+        _ = rmd_text_element_free(&pointer)
     }
 
-    /// Calls a function of the core with the unit, which stays alive until the call returns.
+    /// Calls a function of the core with the element, which stays alive until the call returns.
     func withPointer<Result>(_ body: (OpaquePointer) -> Result) -> Result {
         withExtendedLifetime(self) { body(pointer) }
     }
 
-    /// Calls a function of the core with several units, which stay alive until the call returns.
+    /// Calls a function of the core with several elements, which stay alive until the call returns.
     static func withPointers<Result>(
-        to units: some Collection<LayoutUnit>,
+        to elements: some Collection<TextElement>,
         _ body: ([OpaquePointer?]) -> Result
     ) -> Result {
-        withExtendedLifetime(units) { body(units.map(\.pointer)) }
+        withExtendedLifetime(elements) { body(elements.map(\.pointer)) }
     }
 
-    /// The id of the block that holds the unit.
+    /// The id of the block that holds the element.
     package var block: UInt64 { contents.block }
 
-    /// What the unit's part of the block holds.
+    /// What the element's part of the block holds.
     package var content: PartContent { PartContent(rawValue: contents.content) }
 
-    /// The records around the unit's own ones, outermost first, and then those.
+    /// The records around the element's own ones, outermost first, and then those.
     ///
-    /// Each record covers only the unit, so the unit stays the same when the block grows after it.
-    package var records: UnitRecords { UnitRecords(of: self) }
+    /// Each record covers only the element, so the element stays the same when the block grows
+    /// after it.
+    package var records: ElementRecords { ElementRecords(of: self) }
 
-    /// The records that hold the unit's own ones and that other units can share, outermost first.
+    /// The records that hold the element's own ones and that other elements can share, outermost
+    /// first.
     ///
     /// Those around a card come first, and ``records`` lacks them.
-    var containers: CoreValues<LayoutUnit, RmdContainer> {
+    var containers: CoreValues<TextElement, RmdContainer> {
         CoreValues(owner: self, base: contents.containers, count: contents.container_count)
     }
 
-    /// The records of the lists, items and quotes around a card, which cover only the unit.
-    var cardContainers: [UnitRecord] {
+    /// The records of the lists, items and quotes around a card, which cover only the element.
+    var cardContainers: [ElementRecord] {
         withExtendedLifetime(self) {
             UnsafeBufferPointer(
                 start: contents.card_containers,
                 count: contents.card_container_count
-            ).map(UnitRecord.init)
+            ).map(ElementRecord.init)
         }
     }
 
-    /// The positions of the unit's children among the children of the block's root, or `nil` when
-    /// the unit does not start with the root of a block that splits into its children.
+    /// The positions of the element's children among the children of the block's root, or `nil`
+    /// when the element does not start with the root of a block that splits into its children.
     var children: Range<Int>? {
         contents.first_child == RMD_NO_INDEX
             ? nil : Int(contents.first_child)..<Int(contents.end_child)
     }
 
-    /// The index in the block of the unit's first record that no other unit has.
+    /// The index in the block of the element's first record that no other element has.
     var firstRecord: Int { Int(contents.first_record) }
 
-    /// The number of ``records`` that no other unit has.
+    /// The number of ``records`` that no other element has.
     var ownRecordCount: Int {
         contents.record_count + contents.card_container_count - contents.container_count
     }
 
-    /// The length of the source that the unit covers, in UTF-16 code units.
+    /// The length of the source that the element covers, in UTF-16 code units.
     var sourceLength: Int { contents.text_length }
 
-    /// The width of the unit's text in half ems.
+    /// The width of the element's text in half ems.
     var halfEms: Int { Int(contents.half_ems) }
 
-    /// The number of paragraphs, headings, table rows and lines of code in the unit.
+    /// The number of paragraphs, headings, table rows and lines of code in the element.
     var paragraphs: Int { Int(contents.paragraph_count) }
 
-    /// The number of line breaks in the unit's text, hard or soft, with a CRLF as one.
+    /// The number of line breaks in the element's text, hard or soft, with a CRLF as one.
     var lineBreaks: Int { Int(contents.line_break_count) }
 
-    /// Whether the unit holds an image outside the cells of a table.
+    /// Whether the element holds an image outside the cells of a table.
     var hasImages: Bool { contents.has_images }
 
-    /// Whether the unit holds only the markers of the items that start with the card beside it.
+    /// Whether the element holds only the markers of the items that start with the card beside it.
     var isMarker: Bool { content == .marker }
 
     /// Whether the text around a card runs right to left, so that the card leaves its right side
     /// free and its markers lie there.
     var isRightToLeft: Bool { contents.direction == RMD_WRITING_DIRECTION_RIGHT_TO_LEFT }
 
-    /// About how many bytes of memory the unit keeps.
+    /// About how many bytes of memory the element keeps.
     var retainedBytes: Int {
-        MemoryLayout<RmdLayoutUnitContents>.size
+        MemoryLayout<RmdTextElementContents>.size
             + MemoryLayout<RmdRecord>.stride
             * (contents.record_count + contents.card_container_count)
             + MemoryLayout<UInt16>.stride * contents.text_length
@@ -125,7 +127,7 @@ package final class LayoutUnit: Sendable {
     }
 
     /// Returns a string of a record by the index that the record holds among its values, or an
-    /// empty one when the unit has no string with the index.
+    /// empty one when the element has no string with the index.
     package func string(at index: UInt32) -> String {
         withExtendedLifetime(self) {
             let ends = UnsafeBufferPointer(
@@ -142,19 +144,20 @@ package final class LayoutUnit: Sendable {
         }
     }
 
-    /// Returns the text between two offsets of the document, leaving out the part outside the unit.
+    /// Returns the text between two offsets of the document, leaving out the part outside the
+    /// element.
     func text(from lower: UInt32, to upper: UInt32) -> String {
         withText(from: lower, to: upper) { String(decoding: $0, as: UTF16.self) }
     }
 
     /// Returns the UTF-16 code units between two offsets of the document, leaving out the part
-    /// outside the unit.
+    /// outside the element.
     func codeUnits(from lower: UInt32, to upper: UInt32) -> [UInt16] {
         withText(from: lower, to: upper) { Array($0) }
     }
 
-    /// Returns the UTF-16 code unit just before an offset of the document, or `nil` when the unit
-    /// does not hold it.
+    /// Returns the UTF-16 code unit just before an offset of the document, or `nil` when the
+    /// element does not hold it.
     func codeUnit(before offset: UInt32) -> UInt16? {
         offset == 0 ? nil : withText(from: offset - 1, to: offset) { $0.first }
     }
@@ -174,14 +177,14 @@ package final class LayoutUnit: Sendable {
     }
 }
 
-extension LayoutUnit: Equatable {
-    /// Returns whether two units hold the same records, strings and text at the same offsets, so
+extension TextElement: Equatable {
+    /// Returns whether two elements hold the same records, strings and text at the same offsets, so
     /// that they lay out the same.
-    package static func == (first: LayoutUnit, second: LayoutUnit) -> Bool {
+    package static func == (first: TextElement, second: TextElement) -> Bool {
         var isEqual = false
         return first === second
             || withExtendedLifetime((first, second)) {
-                rmd_layout_unit_is_equal(first.pointer, second.pointer, &isEqual) == RMD_OK
+                rmd_text_element_is_equal(first.pointer, second.pointer, &isEqual) == RMD_OK
                     && isEqual
             }
     }
@@ -208,11 +211,11 @@ package struct PartContent: RawRepresentable, Hashable, Sendable {
     package static let card = Self(rawValue: RMD_PART_CARD)
 }
 
-/// One node of a unit's tree, as `docs/PatchFormat.md` describes a record.
+/// One node of an element's tree, as `docs/PatchFormat.md` describes a record.
 ///
 /// The range from `start` up to but not including `end` counts UTF-16 code units of the source
 /// text.
-package struct UnitRecord: Equatable, Sendable {
+package struct ElementRecord: Equatable, Sendable {
     package let kind: RecordKind
 
     /// Flags whose meaning depends on the kind.
@@ -229,8 +232,8 @@ package struct UnitRecord: Equatable, Sendable {
 
     /// The four values, whose meaning depends on the kind.
     ///
-    /// A kind with one string holds its index among the unit's strings at value 0, and a kind with
-    /// two strings holds the other one at value 1.
+    /// A kind with one string holds its index among the element's strings at value 0, and a kind
+    /// with two strings holds the other one at value 1.
     package let values: SIMD4<UInt32>
 
     init(_ record: RmdRecord) {
@@ -260,44 +263,44 @@ package struct UnitRecord: Equatable, Sendable {
     var isWaitingFormula: Bool { kind == .inlineMath && flags & 2 != 0 }
 }
 
-/// The records of a unit, or a row of a table with only one of its cells, in document order.
-package struct UnitRecords: RandomAccessCollection, Sendable {
-    /// The unit whose text and strings the records read.
-    let unit: LayoutUnit
+/// The records of an element, or a row of a table with only one of its cells, in document order.
+package struct ElementRecords: RandomAccessCollection, Sendable {
+    /// The element whose text and strings the records read.
+    let element: TextElement
 
-    /// The row that stands before the records of a cell, or `nil` for all records of the unit.
-    private let row: UnitRecord?
+    /// The row that stands before the records of a cell, or `nil` for all records of the element.
+    private let row: ElementRecord?
 
-    /// The index in the unit of the record that would stand before the second one.
+    /// The index in the element of the record that would stand before the second one.
     private let offset: Int
 
     package let count: Int
     package var startIndex: Int { 0 }
     package var endIndex: Int { count }
 
-    /// Returns all records of a unit.
-    init(of unit: LayoutUnit) {
-        self.unit = unit
+    /// Returns all records of an element.
+    init(of element: TextElement) {
+        self.element = element
         row = nil
         offset = 0
-        count = unit.contents.record_count
+        count = element.contents.record_count
     }
 
     /// Returns a row with only one of its cells.
     ///
     /// - Parameters:
-    ///   - cell: The index of the cell among the records of the unit.
+    ///   - cell: The index of the cell among the records of the element.
     ///   - row: The index of its row.
-    ///   - unit: The unit of a table that holds the row.
-    init(cell: Int, ofRow row: Int, in unit: LayoutUnit) {
-        let records = unit.records
+    ///   - element: The element of a table that holds the row.
+    init(cell: Int, ofRow row: Int, in element: TextElement) {
+        let records = element.records
         let first = records[cell]
         var root = records[row]
         count = 1 + Swift.min(first.step, records.count - cell)
         root.size = UInt32(count)
         root.start = first.start
         root.end = first.end
-        self.unit = unit
+        self.element = element
         self.row = root
         offset = cell - 1
     }
@@ -305,19 +308,19 @@ package struct UnitRecords: RandomAccessCollection, Sendable {
     /// Whether these are the records of one cell of a row.
     var isCell: Bool { row != nil }
 
-    /// The index in the unit of the cell that these records are, or `nil` for all records.
+    /// The index in the element of the cell that these records are, or `nil` for all records.
     var cell: Int? { isCell ? offset + 1 : nil }
 
-    package subscript(position: Int) -> UnitRecord {
+    package subscript(position: Int) -> ElementRecord {
         precondition(position >= 0 && position < count)
         if position == 0, let row {
             return row
         }
-        return withExtendedLifetime(unit) {
-            UnitRecord(
+        return withExtendedLifetime(element) {
+            ElementRecord(
                 UnsafeBufferPointer(
-                    start: unit.contents.records,
-                    count: unit.contents.record_count
+                    start: element.contents.records,
+                    count: element.contents.record_count
                 )[offset + position]
             )
         }
@@ -325,14 +328,14 @@ package struct UnitRecords: RandomAccessCollection, Sendable {
 
     /// Returns the first string of a record, which is the text of a replaced segment, the info
     /// string of a code block or the address of a link or an image.
-    func string(of record: UnitRecord) -> String {
-        unit.string(at: record.values[0])
+    func string(of record: ElementRecord) -> String {
+        element.string(at: record.values[0])
     }
 
     /// Returns the text of a segment, or an empty one for a record that is not a segment.
-    func text(of record: UnitRecord) -> String {
+    func text(of record: ElementRecord) -> String {
         switch record.kind {
-        case .text: unit.text(from: record.start, to: record.end)
+        case .text: element.text(from: record.start, to: record.end)
         case .replaced: string(of: record)
         default: ""
         }

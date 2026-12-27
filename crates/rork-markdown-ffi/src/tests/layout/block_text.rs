@@ -1,8 +1,8 @@
 //! Tests of the exports that build the text of a block in the look of a style.
 
-use super::unit::{contents as layout_contents, create, free as free_layout};
+use super::fragment::{contents as layout_contents, create, free as free_layout};
 use super::*;
-use crate::tests::content::{TestContent, free as free_unit, take_patch};
+use crate::tests::content::{TestContent, free as free_element, take_patch};
 
 const PADDING: RmdPadding = RmdPadding {
     top: 1.0,
@@ -66,7 +66,7 @@ const VALUES: RmdLayoutStyleValues = RmdLayoutStyleValues {
     is_table_header_bold: true,
 };
 
-const OPTIONS: RmdUnitTextOptions = RmdUnitTextOptions {
+const OPTIONS: RmdAttributedTextOptions = RmdAttributedTextOptions {
     width: 100.0,
     wrapping_width: 100.0,
     inset: 0.0,
@@ -153,11 +153,11 @@ unsafe extern "C" fn size_of_image(
     true
 }
 
-/// A font state with one font, a style, and the first unit of a part of a document.
+/// A font state with one font, a style, and the first element of a part of a document.
 struct Block {
     fonts: Fonts,
     style: *mut RmdLayoutStyle,
-    unit: *mut RmdLayoutUnit,
+    element: *mut RmdTextElement,
 }
 
 impl Block {
@@ -175,15 +175,19 @@ impl Block {
         let mut content = TestContent::new();
         take_patch(host.append(markdown.as_bytes()));
         assert_eq!(content.update(&mut host).0, RMD_OK);
-        let (status, unit) = content.unit(part, 0);
+        let (status, element) = content.element(part, 0);
         assert_eq!(status, RMD_OK);
-        Self { fonts, style, unit }
+        Self {
+            fonts,
+            style,
+            element,
+        }
     }
 
-    fn text(&self, options: &RmdUnitTextOptions) -> (RmdStatus, *mut RmdUnitText) {
+    fn text(&self, options: &RmdAttributedTextOptions) -> (RmdStatus, *mut RmdAttributedText) {
         // SAFETY: Both objects are valid, and only `drop` frees them.
-        let (style, unit) = unsafe { (self.style.as_ref(), self.unit.as_ref()) };
-        create_text(self.fonts.state(), style, unit, Some(options))
+        let (style, element) = unsafe { (self.style.as_ref(), self.element.as_ref()) };
+        create_text(self.fonts.state(), style, element, Some(options))
     }
 }
 
@@ -191,7 +195,7 @@ impl Drop for Block {
     fn drop(&mut self) {
         // SAFETY: The style came from `rmd_layout_style_create`, and nothing reads it any more.
         let status = unsafe { rmd_layout_style_free(Some(&mut self.style)) };
-        free_unit(self.unit);
+        free_element(self.element);
         if !thread::panicking() {
             assert_eq!((status, self.style), (RMD_OK, ptr::null_mut()));
         }
@@ -209,22 +213,23 @@ fn create_style(values: Option<&RmdLayoutStyleValues>) -> (RmdStatus, *mut RmdLa
 fn create_text(
     state: Option<&RmdFontState>,
     style: Option<&RmdLayoutStyle>,
-    unit: Option<&RmdLayoutUnit>,
-    options: Option<&RmdUnitTextOptions>,
-) -> (RmdStatus, *mut RmdUnitText) {
+    element: Option<&RmdTextElement>,
+    options: Option<&RmdAttributedTextOptions>,
+) -> (RmdStatus, *mut RmdAttributedText) {
     let mut text = MaybeUninit::new(ptr::dangling_mut());
-    // SAFETY: The colors of the options hold as many readable values as their count says, unless
-    // they are null.
-    let status = unsafe { rmd_unit_text_create(state, style, unit, options, Some(&mut text)) };
-    // SAFETY: `rmd_unit_text_create` writes its output before anything else.
+    let status =
+        // SAFETY: The colors of the options hold as many readable values as their count says, unless
+        // they are null.
+        unsafe { rmd_attributed_text_create(state, style, element, options, Some(&mut text)) };
+    // SAFETY: `rmd_attributed_text_create` writes its output before anything else.
     (status, unsafe { text.assume_init() })
 }
 
-fn contents(text: *mut RmdUnitText) -> (RmdStatus, RmdUnitTextContents) {
+fn contents(text: *mut RmdAttributedText) -> (RmdStatus, RmdAttributedTextContents) {
     let mut contents = MaybeUninit::uninit();
-    // SAFETY: The text is null or came from `rmd_unit_text_create` and has not been freed.
-    let status = unsafe { rmd_unit_text_contents(text.as_ref(), Some(&mut contents)) };
-    // SAFETY: `rmd_unit_text_contents` writes its output before anything else.
+    // SAFETY: The text is null or came from `rmd_attributed_text_create` and has not been freed.
+    let status = unsafe { rmd_attributed_text_contents(text.as_ref(), Some(&mut contents)) };
+    // SAFETY: `rmd_attributed_text_contents` writes its output before anything else.
     (status, unsafe { contents.assume_init() })
 }
 
@@ -238,14 +243,14 @@ unsafe fn lent<'a, T>(values: *const T, count: usize) -> &'a [T] {
     unsafe { std::slice::from_raw_parts(values, count) }
 }
 
-fn free(mut text: *mut RmdUnitText) {
-    // SAFETY: The text came from `rmd_unit_text_create`, and nothing reads it any more.
-    assert_eq!(unsafe { rmd_unit_text_free(Some(&mut text)) }, RMD_OK);
+fn free(mut text: *mut RmdAttributedText) {
+    // SAFETY: The text came from `rmd_attributed_text_create`, and nothing reads it any more.
+    assert_eq!(unsafe { rmd_attributed_text_free(Some(&mut text)) }, RMD_OK);
     assert!(text.is_null());
 }
 
 #[test]
-fn a_block_of_code_lends_its_text_to_the_unit_layout() {
+fn a_block_of_code_lends_its_text_to_the_layout_fragment() {
     let _exclusive = exclusive();
     let block = Block::new("```\nab\n\ta\n```\n");
     let colors = [RmdCodeColor {
@@ -255,7 +260,7 @@ fn a_block_of_code_lends_its_text_to_the_unit_layout() {
         color: 5,
     }];
     let mut requests: Vec<(&str, u32, u32)> = Vec::new();
-    let (status, text) = block.text(&RmdUnitTextOptions {
+    let (status, text) = block.text(&RmdAttributedTextOptions {
         code_colors: colors.as_ptr(),
         code_color_count: colors.len(),
         context: (&raw mut requests).cast(),
@@ -264,25 +269,25 @@ fn a_block_of_code_lends_its_text_to_the_unit_layout() {
     assert_eq!((status, requests), (RMD_OK, vec![("font", 7, 0)]));
     let (status, held) = contents(text);
     assert_eq!((status, held.thematic_break_count), (RMD_OK, 0));
-    let unit = held.unit;
+    let input = held.input;
     // SAFETY: The text keeps what it lends until it is freed below.
     let (characters, runs, paragraphs) = unsafe {
         (
-            lent(unit.text, unit.text_length),
-            lent(unit.runs, unit.run_count),
-            lent(unit.styled_paragraphs, unit.styled_paragraph_count),
+            lent(input.text, input.text_length),
+            lent(input.runs, input.run_count),
+            lent(input.styled_paragraphs, input.styled_paragraph_count),
         )
     };
     assert_eq!(String::from_utf16_lossy(characters), "ab\n\ta");
     let runs: Vec<_> = runs.iter().map(|run| (run.end, run.color)).collect();
     assert_eq!(runs, [(4, 1), (5, 5)]);
-    assert_eq!((unit.left_padding, unit.right_padding), (2.0, 4.0));
+    assert_eq!((input.left_padding, input.right_padding), (2.0, 4.0));
     let style = &paragraphs[0].style;
     assert_eq!((paragraphs.len(), paragraphs[0].end), (1, 5));
     // SAFETY: The tab stops belong to the text too.
     let stops = unsafe { lent(style.tab_stops, style.tab_stop_count) };
     assert_eq!((stops.len(), stops[0].location), (64, 22.0));
-    let (status, layout) = create(block.fonts.state(), Some(&unit));
+    let (status, layout) = create(block.fonts.state(), Some(&input));
     assert_eq!(status, RMD_OK);
     free(text);
     let (status, laid_out) = layout_contents(layout);
@@ -298,7 +303,7 @@ fn a_row_lends_the_places_of_its_cells() {
     assert_eq!(status, RMD_OK);
     let (_, held) = contents(text);
     // SAFETY: The text keeps what it lends until it is freed below.
-    let cells = unsafe { lent(held.unit.cells, held.unit.cell_count) };
+    let cells = unsafe { lent(held.input.cells, held.input.cell_count) };
     let cell = |start, end, alignment| RmdCellText {
         start,
         end,
@@ -323,7 +328,7 @@ fn a_thematic_break_comes_with_the_shape_that_keeps_room_for_it() {
     let (breaks, shapes) = unsafe {
         (
             lent(held.thematic_breaks, held.thematic_break_count),
-            lent(held.unit.shapes, held.unit.shape_count),
+            lent(held.input.shapes, held.input.shape_count),
         )
     };
     let places: Vec<_> = breaks
@@ -345,7 +350,7 @@ fn a_heading_lends_its_links_formulas_and_images() {
     let block = Block::new("## **a** [b](c) \\(x\\) ![d](e)\n");
     let mut requests: Vec<(&str, u32, u32)> = Vec::new();
     let source_formulas = [16];
-    let (status, text) = block.text(&RmdUnitTextOptions {
+    let (status, text) = block.text(&RmdAttributedTextOptions {
         source_formulas: source_formulas.as_ptr(),
         source_formula_count: source_formulas.len(),
         context: (&raw mut requests).cast(),
@@ -362,14 +367,14 @@ fn a_heading_lends_its_links_formulas_and_images() {
     ];
     assert_eq!(requests, expected);
     let (_, held) = contents(text);
-    let unit = &held.unit;
+    let input = &held.input;
     // SAFETY: The text keeps what it lends until it is freed below.
     let (links, formulas, delimiters, attachments, headings) = unsafe {
         (
             lent(held.links, held.link_count),
-            lent(unit.formulas, unit.formula_count),
+            lent(input.formulas, input.formula_count),
             lent(held.delimiters, held.delimiter_count),
-            lent(unit.attachments, unit.attachment_count),
+            lent(input.attachments, input.attachment_count),
             lent(held.headings, held.heading_count),
         )
     };
@@ -388,7 +393,7 @@ fn a_heading_lends_its_links_formulas_and_images() {
         is_display: false,
         shows_source: true,
     };
-    assert_eq!((formulas, unit.formula_font_count), (&[expected][..], 1));
+    assert_eq!((formulas, input.formula_font_count), (&[expected][..], 1));
     // SAFETY: The delimiters belong to the text too.
     let (opening, closing) = unsafe {
         (
@@ -415,18 +420,18 @@ fn without_callbacks_a_formula_shows_its_source_and_an_image_its_alternative_tex
     let (status, text) = block.text(&OPTIONS);
     assert_eq!(status, RMD_OK);
     let (_, held) = contents(text);
-    let unit = &held.unit;
+    let input = &held.input;
     // SAFETY: The text keeps what it lends until it is freed below.
     let (characters, formulas) = unsafe {
         (
-            lent(unit.text, unit.text_length),
-            lent(unit.formulas, unit.formula_count),
+            lent(input.text, input.text_length),
+            lent(input.formulas, input.formula_count),
         )
     };
     let characters = String::from_utf16_lossy(characters);
     assert_eq!(characters, "\u{2066}x\u{2069} d");
     assert_eq!(formulas[0].fonts, RMD_NO_INDEX);
-    let (status, layout) = create(block.fonts.state(), Some(unit));
+    let (status, layout) = create(block.fonts.state(), Some(input));
     assert_eq!(status, RMD_OK);
     free_layout(layout);
     free(text);
@@ -437,7 +442,7 @@ fn a_list_lends_its_markers_with_the_shapes_that_keep_room_for_them() {
     let _exclusive = exclusive();
     let block = Block::new("- > a\n");
     let mut requests: Vec<(&str, u32, u32)> = Vec::new();
-    let options = RmdUnitTextOptions {
+    let options = RmdAttributedTextOptions {
         context: (&raw mut requests).cast(),
         locates_records: true,
         ..OPTIONS
@@ -452,7 +457,7 @@ fn a_list_lends_its_markers_with_the_shapes_that_keep_room_for_them() {
     let (markers, shapes, quotes, quoted_text, items, ranges) = unsafe {
         (
             lent(held.list_markers, held.list_marker_count),
-            lent(held.unit.shapes, held.unit.shape_count),
+            lent(held.input.shapes, held.input.shape_count),
             lent(held.quotes, held.quote_count),
             lent(held.quoted_text, held.quoted_text_count),
             lent(held.list_item_starts, held.list_item_start_count),
@@ -488,7 +493,7 @@ fn a_list_lends_its_markers_with_the_shapes_that_keep_room_for_them() {
         .map(|range| (range.start, range.end))
         .collect();
     assert_eq!(ranges, [(0, 3), (0, 3), (2, 3), (2, 3), (2, 3)]);
-    let (status, layout) = create(block.fonts.state(), Some(&held.unit));
+    let (status, layout) = create(block.fonts.state(), Some(&held.input));
     assert_eq!(status, RMD_OK);
     free_layout(layout);
     free(text);
@@ -500,14 +505,14 @@ fn a_card_gets_the_insets_of_the_lists_and_quotes_around_it() {
     let block = Block::of_part("- > a\n  >\n  > ```\n  > b\n  > ```\n", 1);
     let state = block.fonts.state();
     // SAFETY: Both objects are valid until `block` is dropped.
-    let (style, unit) = unsafe { (block.style.as_ref(), block.unit.as_ref()) };
+    let (style, element) = unsafe { (block.style.as_ref(), block.element.as_ref()) };
     let mut insets = [MaybeUninit::uninit(); 4];
     let mut count = MaybeUninit::uninit();
     // SAFETY: `insets` holds as many values as the capacity says.
     let status = unsafe {
         let insets = insets.as_mut_ptr().cast();
-        rmd_layout_unit_card_insets(
-            unit,
+        rmd_text_element_card_insets(
+            element,
             state,
             style,
             Some(&OPTIONS),
@@ -529,8 +534,8 @@ fn a_card_gets_the_insets_of_the_lists_and_quotes_around_it() {
     // SAFETY: A null array may have no capacity only.
     let status = unsafe {
         let options = Some(&OPTIONS);
-        rmd_layout_unit_card_insets(
-            unit,
+        rmd_text_element_card_insets(
+            element,
             state,
             style,
             options,
@@ -547,53 +552,53 @@ fn a_wrong_argument_gives_no_text() {
     let _exclusive = exclusive();
     let invalid = (RMD_INVALID_ARGUMENT, ptr::null_mut());
     let block = Block::new("```\nab\n```\n");
-    let refused = RmdUnitTextOptions {
+    let refused = RmdAttributedTextOptions {
         font: Some(find_no_font),
         ..OPTIONS
     };
     assert_eq!(block.text(&refused), (RMD_LAYOUT_FAILED, ptr::null_mut()));
     for options in [
-        RmdUnitTextOptions {
+        RmdAttributedTextOptions {
             font: None,
             ..OPTIONS
         },
-        RmdUnitTextOptions {
+        RmdAttributedTextOptions {
             bullet_bounds: None,
             ..OPTIONS
         },
-        RmdUnitTextOptions {
+        RmdAttributedTextOptions {
             code_color_count: 1,
             ..OPTIONS
         },
-        RmdUnitTextOptions {
+        RmdAttributedTextOptions {
             source_formula_count: 1,
             ..OPTIONS
         },
-        RmdUnitTextOptions { cell: 1, ..OPTIONS },
-        RmdUnitTextOptions { cell: 9, ..OPTIONS },
+        RmdAttributedTextOptions { cell: 1, ..OPTIONS },
+        RmdAttributedTextOptions { cell: 9, ..OPTIONS },
     ] {
         assert_eq!(block.text(&options), invalid, "{options:?}");
     }
     let state = block.fonts.state();
     // SAFETY: Both objects are valid until `block` is dropped.
-    let (style, unit) = unsafe { (block.style.as_ref(), block.unit.as_ref()) };
-    assert_eq!(create_text(None, style, unit, Some(&OPTIONS)), invalid);
-    assert_eq!(create_text(state, None, unit, Some(&OPTIONS)), invalid);
+    let (style, element) = unsafe { (block.style.as_ref(), block.element.as_ref()) };
+    assert_eq!(create_text(None, style, element, Some(&OPTIONS)), invalid);
+    assert_eq!(create_text(state, None, element, Some(&OPTIONS)), invalid);
     assert_eq!(create_text(state, style, None, Some(&OPTIONS)), invalid);
-    assert_eq!(create_text(state, style, unit, None), invalid);
+    assert_eq!(create_text(state, style, element, None), invalid);
     let (status, empty) = contents(ptr::null_mut());
     assert_eq!(
-        (status, empty.unit.text_length, empty.thematic_break_count),
+        (status, empty.input.text_length, empty.thematic_break_count),
         (RMD_INVALID_ARGUMENT, 0, 0)
     );
     // SAFETY: Null arguments need nothing else.
     unsafe {
         assert_eq!(
-            rmd_unit_text_create(state, style, unit, Some(&OPTIONS), None),
+            rmd_attributed_text_create(state, style, element, Some(&OPTIONS), None),
             RMD_INVALID_ARGUMENT
         );
-        assert_eq!(rmd_unit_text_free(None), RMD_INVALID_ARGUMENT);
-        assert_eq!(rmd_unit_text_free(Some(&mut ptr::null_mut())), RMD_OK);
+        assert_eq!(rmd_attributed_text_free(None), RMD_INVALID_ARGUMENT);
+        assert_eq!(rmd_attributed_text_free(Some(&mut ptr::null_mut())), RMD_OK);
     }
 }
 
@@ -623,14 +628,14 @@ fn an_injected_panic_in_a_text_export_empties_its_outputs() {
     let block = Block::new("```\nab\n```\n");
     let outcome = inject(Function::LayoutStyleCreate, || create_style(Some(&VALUES)));
     assert_eq!(outcome, (RMD_PANIC, ptr::null_mut()));
-    let outcome = inject(Function::UnitTextCreate, || block.text(&OPTIONS));
+    let outcome = inject(Function::AttributedTextCreate, || block.text(&OPTIONS));
     assert_eq!(outcome, (RMD_PANIC, ptr::null_mut()));
     let (_, mut text) = block.text(&OPTIONS);
-    let (status, empty) = inject(Function::UnitTextContents, || contents(text));
-    assert_eq!((status, empty.unit.text_length), (RMD_PANIC, 0));
-    // SAFETY: The text came from `rmd_unit_text_create`, and nothing reads it any more.
-    let status = inject(Function::UnitTextFree, || unsafe {
-        rmd_unit_text_free(Some(&mut text))
+    let (status, empty) = inject(Function::AttributedTextContents, || contents(text));
+    assert_eq!((status, empty.input.text_length), (RMD_PANIC, 0));
+    // SAFETY: The text came from `rmd_attributed_text_create`, and nothing reads it any more.
+    let status = inject(Function::AttributedTextFree, || unsafe {
+        rmd_attributed_text_free(Some(&mut text))
     });
     assert_eq!((status, text), (RMD_PANIC, ptr::null_mut()));
     let (_, mut style) = create_style(Some(&VALUES));

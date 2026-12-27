@@ -15,7 +15,7 @@ struct SpokenText {
     var length: Int { characters.length }
 
     /// Creates the text of a layout.
-    init(_ layout: any UnitLayout) {
+    init(_ layout: any LayoutFragment) {
         characters = layout.text as NSString
         formulas = layout.formulas
         images = layout.images
@@ -24,7 +24,7 @@ struct SpokenText {
     /// Creates the text of a table cell that is not laid out.
     ///
     /// - Parameter cell: The text of the cell, where every image is its alternative text.
-    init(ofCell cell: CoreUnitText) {
+    init(ofCell cell: CoreAttributedText) {
         characters = TableRowLayout.shownText(of: cell.string) as NSString
         formulas = cell.formulas.map(\.formula)
         images = []

@@ -9,7 +9,7 @@ package import UIKit
 /// from here instead of estimating their heights, so both views have the same height.
 ///
 /// A document finds only blocks that its own layout would give it, as ``Conditions`` and
-/// ``Blocks/block(units:codeColors:cardInsets:tableRoom:)`` describe. The next frame drops them
+/// ``Blocks/block(elements:codeColors:cardInsets:tableRoom:)`` describe. The next frame drops them
 /// all, so a view that goes away frees its text as soon as it does without them.
 ///
 /// A document that was laid out ahead stays until it is on screen, because a collection view can
@@ -47,9 +47,9 @@ package final class RecentBlockLayouts {
         }
     }
 
-    /// A block whose every unit is laid out.
+    /// A block whose every element is laid out.
     struct Block {
-        let units: [DocumentLayout.LaidOutUnit]
+        let fragments: [DocumentLayout.LaidOutUnit]
 
         /// The columns of a table, or `nil` for another block.
         let table: MeasuredTable?
@@ -78,9 +78,9 @@ package final class RecentBlockLayouts {
             /// a quote have the identifier of that list or quote.
             let firstRecord: Int
 
-            init(_ unit: LayoutUnit) {
-                block = unit.block
-                firstRecord = unit.firstRecord
+            init(_ element: TextElement) {
+                block = element.block
+                firstRecord = element.firstRecord
             }
         }
 
@@ -100,7 +100,9 @@ package final class RecentBlockLayouts {
         /// About how many bytes of memory the blocks keep.
         fileprivate var byteCount: Int {
             blocks.values.joined().reduce(0) { bytes, block in
-                block.units.reduce(bytes) { $0 + $1.shown.retainedBytes + $1.layout.retainedBytes }
+                block.fragments.reduce(bytes) {
+                    $0 + $1.shown.retainedBytes + $1.layout.retainedBytes
+                }
             }
         }
 
@@ -110,7 +112,7 @@ package final class RecentBlockLayouts {
 
         /// Adds a block that a document laid out under these conditions.
         func keep(_ block: Block) {
-            if let first = block.units.first?.shown {
+            if let first = block.fragments.first?.shown {
                 blocks[Place(first), default: []].append(block)
             }
         }
@@ -118,28 +120,28 @@ package final class RecentBlockLayouts {
         /// Finds a block whose layout depended on equal values.
         ///
         /// - Parameters:
-        ///   - units: Every unit of the block.
+        ///   - elements: Every element of the block.
         ///   - codeColors: The colors of the lines of a code block.
         ///   - cardInsets: Where the card of the block lies.
         ///   - tableRoom: The part of the document's width that a table can take, or `nil` for
         ///     another block.
         /// - Returns: The block, or `nil` if no view laid out such a block in this frame.
         func block(
-            units: ArraySlice<LayoutUnit>,
+            elements: ArraySlice<TextElement>,
             codeColors: CodeColors,
             cardInsets: CardInsets,
             tableRoom: TableRoom?
         ) -> Block? {
-            units.first.flatMap { blocks[Place($0)] }?.first { block in
-                block.units.count == units.count && block.cardInsets == cardInsets
+            elements.first.flatMap { blocks[Place($0)] }?.first { block in
+                block.fragments.count == elements.count && block.cardInsets == cardInsets
                     && block.tableRoom == tableRoom
-                    && zip(block.units, units).allSatisfy { $0.shown == $1 }
+                    && zip(block.fragments, elements).allSatisfy { $0.shown == $1 }
                     && block.codeColors == codeColors
             }
         }
 
         fileprivate func release() {
-            let layouts = blocks.values.joined().flatMap { $0.units.map(\.layout) }
+            let layouts = blocks.values.joined().flatMap { $0.fragments.map(\.layout) }
             blocks = [:]
             DocumentLayout.release(layouts)
         }

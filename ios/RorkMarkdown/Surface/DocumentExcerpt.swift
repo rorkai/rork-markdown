@@ -2,14 +2,14 @@ import CRorkMarkdown
 
 /// The selected part of a document, which the core writes as Markdown or as HTML.
 ///
-/// The excerpt keeps the units that were on the screen when it was made. It gives the same text
+/// The excerpt keeps the fragments that were on the screen when it was made. It gives the same text
 /// after the document changes, and any thread can write it.
 struct DocumentExcerpt: Sendable {
-    /// The units that hold the part, in document order.
+    /// The fragments that hold the part, in document order.
     ///
-    /// The first unit of a table or a code block always comes with the others of its block, because
-    /// only that unit holds the header row or the language.
-    let units: [LayoutUnit]
+    /// The first element of a table or a code block always comes with the others of its block,
+    /// because only that element holds the header row or the language.
+    let elements: [TextElement]
 
     /// The UTF-16 offsets that the part covers in the source text.
     ///
@@ -28,7 +28,7 @@ struct DocumentExcerpt: Sendable {
         <body style="font: -apple-system-body; -webkit-text-size-adjust: none">
         """
 
-    /// Writes the part as Markdown, as `rmd_layout_units_export` describes.
+    /// Writes the part as Markdown, as `rmd_text_elements_export` describes.
     ///
     /// - Returns: The Markdown, or `nil` if the core fails.
     func markdown() -> String? {
@@ -51,10 +51,10 @@ struct DocumentExcerpt: Sendable {
         defer {
             _ = rmd_buffer_free(&buffer)
         }
-        let status = LayoutUnit.withPointers(to: units) { units in
-            rmd_layout_units_export(
-                units,
-                units.count,
+        let status = TextElement.withPointers(to: elements) { elements in
+            rmd_text_elements_export(
+                elements,
+                elements.count,
                 range.lowerBound,
                 range.upperBound,
                 format,

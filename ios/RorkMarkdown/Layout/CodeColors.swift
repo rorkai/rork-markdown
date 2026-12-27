@@ -211,7 +211,7 @@ package struct CodeSize: Hashable, Sendable {
     }
 }
 
-extension LayoutUnits {
+extension TextElements {
     /// The language that the info string of a code block names, or `nil` for another block or a
     /// code block without one.
     ///
@@ -226,24 +226,24 @@ extension LayoutUnits {
 
     /// The number of lines of a code block, and the number of them that end with a line break.
     ///
-    /// The time this takes grows with the last unit, not with the block, because every other unit
-    /// holds ``linesPerUnit`` lines.
+    /// The time this takes grows with the last element, not with the block, because every other
+    /// element holds ``linesPerElement`` lines.
     package var codeLineCounts: (all: Int, ended: Int) {
         let last = self[count - 1]
         var ended = 0
         var isLastLineOpen = false
         for record in last.records.dropFirst() {
-            guard let lastUnit = last.lastCodeUnit(of: record) else {
+            guard let lastCodeUnit = last.lastCodeUnit(of: record) else {
                 continue
             }
-            if lastUnit == 0x0A || lastUnit == 0x0D {
+            if lastCodeUnit == 0x0A || lastCodeUnit == 0x0D {
                 ended += 1
                 isLastLineOpen = false
             } else {
                 isLastLineOpen = true
             }
         }
-        let before = (count - 1) * Self.linesPerUnit
+        let before = (count - 1) * Self.linesPerElement
         return (before + ended + (isLastLineOpen ? 1 : 0), before + ended)
     }
 
@@ -264,8 +264,8 @@ extension LayoutUnits {
     /// Returns the index of the line of a code block that holds one of its records.
     ///
     /// A change from the record on leaves the lines before this one as they are. The time this
-    /// takes grows with the records of one unit, because every unit before it holds
-    /// ``linesPerUnit`` lines.
+    /// takes grows with the records of one element, because every element before it holds
+    /// ``linesPerElement`` lines.
     ///
     /// - Parameter record: The index of the record in the whole block.
     /// - Returns: The index of the line, or the number of lines that end with a line break if the
@@ -274,15 +274,17 @@ extension LayoutUnits {
         guard record > 0 else {
             return 0
         }
-        let index = unit(holding: record)
-        let unit = self[index]
-        let firstChild = unit.children == nil ? unit.firstRecord + 1 : unit.firstRecord
-        var line = index * Self.linesPerUnit
-        for (offset, child) in unit.records.dropFirst().enumerated() {
+        let index = element(holding: record)
+        let element = self[index]
+        let firstChild = element.children == nil ? element.firstRecord + 1 : element.firstRecord
+        var line = index * Self.linesPerElement
+        for (offset, child) in element.records.dropFirst().enumerated() {
             guard firstChild + offset < record else {
                 break
             }
-            if let lastUnit = unit.lastCodeUnit(of: child), lastUnit == 0x0A || lastUnit == 0x0D {
+            if let lastCodeUnit = element.lastCodeUnit(of: child),
+                lastCodeUnit == 0x0A || lastCodeUnit == 0x0D
+            {
                 line += 1
             }
         }
@@ -291,7 +293,7 @@ extension LayoutUnits {
 
     /// Returns a run of the lines of a code block as its layout shows them.
     ///
-    /// It reads only the units that hold the lines.
+    /// It reads only the elements that hold the lines.
     ///
     /// - Parameter lines: The indexes of the lines.
     /// - Returns: The lines in order, without the indexes past the last line.
@@ -300,14 +302,14 @@ extension LayoutUnits {
             return []
         }
         var result: [String] = []
-        var index = lines.lowerBound / Self.linesPerUnit
-        while index < count, index * Self.linesPerUnit < lines.upperBound {
-            let first = index * Self.linesPerUnit
-            let unitLines = self[index].codeLines()
+        var index = lines.lowerBound / Self.linesPerElement
+        while index < count, index * Self.linesPerElement < lines.upperBound {
+            let first = index * Self.linesPerElement
+            let elementLines = self[index].codeLines()
             let low = max(lines.lowerBound - first, 0)
-            let high = min(lines.upperBound - first, unitLines.count)
+            let high = min(lines.upperBound - first, elementLines.count)
             if low < high {
-                result.append(contentsOf: unitLines[low..<high])
+                result.append(contentsOf: elementLines[low..<high])
             }
             index += 1
         }
@@ -315,7 +317,7 @@ extension LayoutUnits {
     }
 }
 
-extension LayoutUnits {
+extension TextElements {
     /// Returns the code of a code block after a place in it, with its line endings as the source
     /// writes them.
     ///
@@ -326,7 +328,7 @@ extension LayoutUnits {
     /// - Returns: The code after the place and the place where it ends, or `nil` if the segment
     ///   that holds the place is gone or no longer starts where it did.
     package func code(after place: CodePlace) -> (text: String, end: CodePlace)? {
-        guard place.unit < count else {
+        guard place.element < count else {
             return nil
         }
         var text = ""
@@ -334,21 +336,21 @@ extension LayoutUnits {
         var firstRecord = place.record
         var offset = place.offset
         if let start = place.recordStart {
-            let records = self[place.unit].records
+            let records = self[place.element].records
             guard place.record < records.count, records[place.record].start == start,
-                self[place.unit].codeLength(of: records[place.record]) >= place.offset
+                self[place.element].codeLength(of: records[place.record]) >= place.offset
             else {
                 return nil
             }
         }
-        for index in place.unit..<count {
-            let unit = self[index]
-            let records = unit.records
+        for index in place.element..<count {
+            let element = self[index]
+            let records = element.records
             for position in firstRecord..<max(firstRecord, records.count) {
                 let record = records[position]
                 switch record.kind {
                 case .text:
-                    text += unit.text(from: record.start + UInt32(offset), to: record.end)
+                    text += element.text(from: record.start + UInt32(offset), to: record.end)
                 case .replaced:
                     let units = records.string(of: record).utf16.dropFirst(offset)
                     text += String(decoding: units, as: UTF16.self)
@@ -356,10 +358,10 @@ extension LayoutUnits {
                     continue
                 }
                 end = CodePlace(
-                    unit: index,
+                    element: index,
                     record: position,
                     recordStart: record.start,
-                    offset: unit.codeLength(of: record)
+                    offset: element.codeLength(of: record)
                 )
                 offset = 0
             }
@@ -373,12 +375,12 @@ extension LayoutUnits {
 /// A place in the code of a code block, after some UTF-16 code units of one of its segments.
 package struct CodePlace: Equatable, Sendable {
     /// The place before the first segment of a block.
-    package static let start = CodePlace(unit: 0, record: 1, recordStart: nil, offset: 0)
+    package static let start = CodePlace(element: 0, record: 1, recordStart: nil, offset: 0)
 
-    /// The index of the unit that holds the segment.
-    let unit: Int
+    /// The index of the element that holds the segment.
+    let element: Int
 
-    /// The index of the segment among the records of the unit, where the unit's root is 0.
+    /// The index of the segment among the records of the element, where the element's root is 0.
     let record: Int
 
     /// The offset in the document where the segment starts, or `nil` before the first segment.
@@ -388,9 +390,9 @@ package struct CodePlace: Equatable, Sendable {
     let offset: Int
 }
 
-extension LayoutUnit {
+extension TextElement {
     /// Returns the number of UTF-16 code units of code that a segment of a code block shows.
-    fileprivate func codeLength(of record: UnitRecord) -> Int {
+    fileprivate func codeLength(of record: ElementRecord) -> Int {
         switch record.kind {
         case .text:
             Int(record.end - min(record.start, record.end))
@@ -408,7 +410,7 @@ extension LayoutUnit {
 
     /// Returns the last UTF-16 code unit of a record of a code unit, or `nil` if the record shows
     /// no text.
-    fileprivate func lastCodeUnit(of record: UnitRecord) -> UInt16? {
+    fileprivate func lastCodeUnit(of record: ElementRecord) -> UInt16? {
         switch record.kind {
         case .text:
             record.end > record.start ? codeUnit(before: record.end) : nil
@@ -432,20 +434,20 @@ package struct CodeExcerpt: Sendable {
     /// - Parameters:
     ///   - block: The code block.
     ///   - lines: The indexes of the lines to copy.
-    package init(of block: LayoutUnits, lines: Range<Int>) {
+    package init(of block: TextElements, lines: Range<Int>) {
         language = block.codeLanguage
         self.lines = lines
         text = block.codeLines(lines)
     }
 
     /// Copies the language and all lines of a code block.
-    init(of block: LayoutUnits) {
+    init(of block: TextElements) {
         self.init(of: block, lines: 0..<block.codeLineCounts.all)
     }
 
     /// Returns whether a block is code with the same language and the same lines, and no lines
     /// after them.
-    func isAll(of block: LayoutUnits) -> Bool {
+    func isAll(of block: TextElements) -> Bool {
         matches(block) && block.codeLineCounts.all == lines.upperBound
     }
 
@@ -453,7 +455,7 @@ package struct CodeExcerpt: Sendable {
     ///
     /// The comparison reads Unicode scalars, so text that only looks the same, such as "é" and
     /// "e" followed by a combining accent, counts as changed.
-    package func matches(_ block: LayoutUnits) -> Bool {
+    package func matches(_ block: TextElements) -> Bool {
         guard block.rootKind == .code, Self.sameScalars(language, block.codeLanguage) else {
             return false
         }

@@ -118,9 +118,9 @@ func selectionFollowsStreamingAndEndsOnReplacement() async throws {
     )
     document.update(text: "First paragraph here.\n\nSecond", isComplete: false)
     await document.layout.laidOut()
-    let unit = try #require(document.layout.firstUnit)
-    let start = DocumentTextPosition(unit: unit.id, offset: 6)
-    let end = DocumentTextPosition(unit: unit.id, offset: 15)
+    let fragment = try #require(document.layout.firstFragment)
+    let start = DocumentTextPosition(fragment: fragment.id, offset: 6)
+    let end = DocumentTextPosition(fragment: fragment.id, offset: 15)
     #expect(document.layout.text(from: start, to: end) == "paragraph")
 
     document.update(text: "First paragraph here.\n\nSecond paragraph grows", isComplete: false)
@@ -556,9 +556,9 @@ func lineMoveOntoALineInsideACharacterLandsAfterIt(
     await document.layout.laidOut()
     let surface = MarkdownSurfaceView(frame: .zero)
     surface.layout = document.layout
-    let unit = try #require(document.layout.allUnits().first)
-    try #require(unit.layout.lines.count >= 2)
-    try #require(unit.layout.start(ofLine: 1) == 2)
+    let fragment = try #require(document.layout.allFragments().first)
+    try #require(fragment.layout.lines.count >= 2)
+    try #require(fragment.layout.start(ofLine: 1) == 2)
     let start = surface.beginningOfDocument
     let position = try #require(surface.position(from: start, offset: offset))
     let below = try #require(surface.position(from: position, in: .down, offset: 1))
@@ -576,8 +576,8 @@ func lineMoveUpPastALineInsideACharacterLandsBeforeIt() async throws {
     await document.layout.laidOut()
     let surface = MarkdownSurfaceView(frame: .zero)
     surface.layout = document.layout
-    let unit = try #require(document.layout.allUnits().first)
-    try #require(unit.layout.lines.count == 3)
+    let fragment = try #require(document.layout.allFragments().first)
+    try #require(fragment.layout.lines.count == 3)
     let start = surface.beginningOfDocument
     let position = try #require(surface.position(from: start, offset: 3))
     let above = try #require(surface.position(from: position, in: .up, offset: 1))
@@ -595,8 +595,8 @@ func characterExtensionFromALineStartInsideACharacterTakesItWhole() async throws
     await document.layout.laidOut()
     let surface = MarkdownSurfaceView(frame: .zero)
     surface.layout = document.layout
-    let unit = try #require(document.layout.allUnits().first)
-    try #require(unit.layout.lines.count > 1)
+    let fragment = try #require(document.layout.allFragments().first)
+    try #require(fragment.layout.lines.count > 1)
     let start = surface.beginningOfDocument
     let inside = try #require(surface.position(from: start, offset: 2))
     for direction in [UITextLayoutDirection.left, .right] {
@@ -616,8 +616,8 @@ func lineMovesStartOnTheLineAfterALoneLineSeparator() async throws {
     await document.layout.laidOut()
     let surface = MarkdownSurfaceView(frame: .zero)
     surface.layout = document.layout
-    let unit = try #require(document.layout.allUnits().first)
-    try #require(unit.layout is CoreBlockLayout && unit.layout.lines.count == 2)
+    let fragment = try #require(document.layout.allFragments().first)
+    try #require(fragment.layout is CoreBlockLayout && fragment.layout.lines.count == 2)
     let start = surface.beginningOfDocument
     let end = surface.endOfDocument
     let above = try #require(surface.position(from: end, in: .up, offset: 1))

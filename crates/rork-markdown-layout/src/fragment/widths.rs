@@ -1,9 +1,9 @@
-//! The widths of a unit's text that decide how wide a column of a table is.
+//! The widths of an element's text that decide how wide a column of a table is.
 
 use std::ops::Range;
 
 use super::text::{Text, parts};
-use super::{Line, Unit};
+use super::{LayoutInput, Line};
 use crate::geometry::LineGroups;
 use crate::table::MeasuredWords;
 
@@ -26,19 +26,19 @@ pub struct TextWidths {
 }
 
 impl TextWidths {
-    /// Measures the text of a unit on the lines that [`lay_out`](super::lay_out) gave it.
+    /// Measures the text of an element on the lines that [`lay_out`](super::lay_out) gave it.
     ///
     /// `words` are the ranges that `measured` finds in the text, each on one line and in the order
     /// of the text. A line can end before each piece of a formula but the first, so the parts of a
     /// word on both sides count on their own.
     #[must_use]
     pub fn measure<G: LineGroups + ?Sized>(
-        unit: &Unit<'_, G>,
+        input: &LayoutInput<'_, G>,
         lines: &[Line],
         words: &[Range<u32>],
         measured: MeasuredWords,
     ) -> Self {
-        let mut text = Text::new(unit, lines.len());
+        let mut text = Text::new(input, lines.len());
         let mut words = words.iter().peekable();
         let mut widths = Self::default();
         let mut extents = Vec::new();

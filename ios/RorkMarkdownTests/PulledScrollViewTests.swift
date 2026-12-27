@@ -373,7 +373,7 @@ private struct PulledChat {
     /// Selects the first characters of the document.
     func selectText() throws {
         let start = try #require(document.layout.textStart)
-        surface.selection = (start, DocumentTextPosition(unit: start.unit, offset: 5))
+        surface.selection = (start, DocumentTextPosition(fragment: start.fragment, offset: 5))
     }
 
     func clearSelection() {

@@ -1,16 +1,16 @@
-//! Checks how the text of a unit turns into the paragraphs and the runs that the typesetter and the
-//! unit layout take.
+//! Checks how the text of an element turns into the paragraphs and the runs that the typesetter and
+//! the layout of a fragment take.
 
 use std::borrow::Cow;
 use std::ops::Range;
 
-use rork_markdown_layout::display_list::{Glyph, LineGroupContents, Run, WritingDirection};
-use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun, TabAlignment, TabStop};
-use rork_markdown_layout::unit::{Shape, TextRun};
-use rork_markdown_layout::unit_text::{
+use rork_markdown_layout::attributed_text::{
     Paragraph, SplitGlyph, StyledParagraphs, TextFont, TextShape, Utf8Offsets, divide, fonts,
     look_changes, paragraphs, right_to_left, split_glyphs, text_runs, typesetter_text, word_around,
 };
+use rork_markdown_layout::display_list::{Glyph, LineGroupContents, Run, WritingDirection};
+use rork_markdown_layout::fragment::{Shape, TextRun};
+use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun, TabAlignment, TabStop};
 
 fn units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()

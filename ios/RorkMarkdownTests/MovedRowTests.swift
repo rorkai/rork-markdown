@@ -26,8 +26,8 @@ private func showsTextOnScreen(_ surface: MarkdownSurfaceView) -> Bool {
         return true
     }
     let drawn = drawnFrames(of: surface)
-    return layout.units(in: visible).allSatisfy { unit in
-        drawn.contains { $0.contains(CGPoint(x: 1, y: unit.top + unit.layout.height / 2)) }
+    return layout.fragments(in: visible).allSatisfy { fragment in
+        drawn.contains { $0.contains(CGPoint(x: 1, y: fragment.top + fragment.layout.height / 2)) }
     }
 }
 

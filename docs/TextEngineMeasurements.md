@@ -32,7 +32,7 @@ The line test compares the text range and the top of every line. It lays each sa
 
 ### Accepted line differences
 
-`KnownDifference` in the tests lists the known causes of a difference. The test finds one cause for each unit and fails if it finds none. It goes by the first line whose range differs. If all ranges match, it goes by the baselines of the lines and the height of the unit. A second difference in the same unit can therefore stay unseen. Some of these differences are accepted, because the core follows a rule of its own there, or because following TextKit would mean guessing at behavior that Apple does not document. The others are open problems, and the list names their issues. A pull request that accepts a difference adds its cause to the list, and a maintainer accepts it in review.
+`KnownDifference` in the tests lists the known causes of a difference. The test finds one cause for each text element and fails if it finds none. It goes by the first line whose range differs. If all ranges match, it goes by the baselines of the lines and the height of the element. A second difference in the same element can therefore stay unseen. Some of these differences are accepted, because the core follows a rule of its own there, or because following TextKit would mean guessing at behavior that Apple does not document. The others are open problems, and the list names their issues. A pull request that accepts a difference adds its cause to the list, and a maintainer accepts it in review.
 
 ### Pixels
 

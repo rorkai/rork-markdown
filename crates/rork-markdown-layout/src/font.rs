@@ -353,8 +353,8 @@ impl Font {
     /// `CFF2` table, and `outline` returns `None` for a glyph without one. The PingFang faces hold
     /// their outlines in an `hvgl` table alone (iOS 27.2 simulator, 2026-12-25).
     ///
-    /// Only the layout of a unit reads these outlines. The heights of a line leave out the ink of
-    /// such glyphs, and a mark goes on such a base as it goes on one without ink.
+    /// Only the layout of an element reads these outlines. The heights of a line leave out the ink
+    /// of such glyphs, and a mark goes on such a base as it goes on one without ink.
     #[must_use]
     pub fn with_platform_outlines<F>(self, outline: F) -> Self
     where

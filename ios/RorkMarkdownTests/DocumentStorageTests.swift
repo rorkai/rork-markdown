@@ -6,7 +6,7 @@ import UIKit
 @MainActor
 private func shownText(of document: DocumentStorage) async -> [String] {
     await document.layout.laidOut()
-    return document.layout.allUnits().map {
+    return document.layout.allFragments().map {
         $0.layout.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
@@ -37,9 +37,9 @@ func textStaysInPlaceWhenTheTenthItemStreamsIn() async throws {
     let items = (1...10).map { "\($0). An item whose text is long enough to wrap onto two lines." }
     func places() async -> [CGRect] {
         await document.layout.laidOut()
-        return document.layout.allUnits().flatMap { unit in
-            (0..<unit.layout.textLength).map {
-                unit.layout.caretRect(at: $0).offsetBy(dx: 0, dy: unit.top)
+        return document.layout.allFragments().flatMap { fragment in
+            (0..<fragment.layout.textLength).map {
+                fragment.layout.caretRect(at: $0).offsetBy(dx: 0, dy: fragment.top)
             }
         }
     }
@@ -75,7 +75,7 @@ func streamedWordsStayOnTheirLines(text: String) async throws {
             let shown = words[..<count].joined(separator: " ")
             document.update(text: shown, isComplete: false)
             await document.layout.laidOut()
-            let layout = try #require(document.layout.allUnits().first).layout
+            let layout = try #require(document.layout.allFragments().first).layout
             try #require(layout.text == shown)
             var end = -1
             let ranges = words[..<count].map { word in
@@ -168,7 +168,7 @@ func finishedDocumentTakesChanges(change: ChangeAfterEnd, largeTextLength: Int) 
     }
     func drawings(of storage: DocumentStorage) async -> [InkCanvas] {
         await storage.layout.laidOut()
-        return storage.layout.allUnits().map(\.layout).map { layout in
+        return storage.layout.allFragments().map(\.layout).map { layout in
             InkCanvas(width: layout.contentWidth, height: layout.height) { context in
                 layout.draw(lines: layout.lines.indices, in: context, for: .standard)
             }
@@ -210,20 +210,20 @@ func checkedTaskKeepsOtherLayouts(largeTextLength: Int) async {
     let text = "# Shopping\n\n- [x] Milk\n- [ ] Bread\n- [ ] Tea\n\nThen pay $5 and"
     document.update(text: text, isComplete: true)
     await document.layout.laidOut()
-    let before = document.layout.allUnits().map(\.serial)
+    let before = document.layout.allFragments().map(\.serial)
     let updateCount = document.layout.updateCount
 
     let checked = text.replacing("[ ] Bread", with: "[x] Bread")
     document.update(text: checked, isComplete: false)
-    #expect(document.layout.allUnits().map(\.serial) == before)
+    #expect(document.layout.allFragments().map(\.serial) == before)
     await document.layout.laidOut()
-    let after = document.layout.allUnits().map(\.serial)
+    let after = document.layout.allFragments().map(\.serial)
     #expect(zip(before, after).map(==) == [true, true, false, true, true])
     #expect(document.layout.updateCount == updateCount)
 
     document.update(text: checked + " leave", isComplete: false)
     await document.layout.laidOut()
-    #expect(document.layout.allUnits().last?.layout.text.hasPrefix("Then pay") == true)
+    #expect(document.layout.allFragments().last?.layout.text.hasPrefix("Then pay") == true)
     #expect(!document.layout.isComplete)
 }
 
@@ -238,9 +238,9 @@ func textAfterACheckedTaskShowsNoOldText() async {
     document.update(text: "- [ ] Pay\n\nOrder 1042", isComplete: true)
     let old = await shownText(of: document)
     document.update(text: "- [x] Pay\n\nOrder 1042", isComplete: true)
-    #expect(document.layout.allUnits().count == old.count)
+    #expect(document.layout.allFragments().count == old.count)
     document.update(text: "- [x] Pay\n\nOrder 1043", isComplete: true)
-    #expect(document.layout.allUnits().isEmpty)
+    #expect(document.layout.allFragments().isEmpty)
     #expect(await shownText(of: document).last == "Order 1043")
 }
 
@@ -341,14 +341,14 @@ func replacedDocumentShowsNoOldText(old: String, new: String) async {
     document.layout.didDraw()
     jobs.isHolding = true
     document.update(text: new, isComplete: true)
-    #expect(document.layout.allUnits().isEmpty)
+    #expect(document.layout.allFragments().isEmpty)
     document.layout.ensureLayout(in: 0..<800)
     let newDocument = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     newDocument.update(text: new, isComplete: true)
     await newDocument.layout.laidOut()
     #expect(
-        document.layout.allUnits().map(\.layout.text)
-            == newDocument.layout.allUnits().map(\.layout.text)
+        document.layout.allFragments().map(\.layout.text)
+            == newDocument.layout.allFragments().map(\.layout.text)
     )
 }
 
@@ -358,10 +358,10 @@ func sameCompleteTextKeepsLayouts() async {
     let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "# Plan\n\nFirst step", isComplete: true)
     await document.layout.laidOut()
-    let serials = document.layout.allUnits().map(\.serial)
+    let serials = document.layout.allFragments().map(\.serial)
     document.update(text: "# Plan\n\nFirst step", isComplete: true)
     await document.layout.laidOut()
-    #expect(document.layout.allUnits().map(\.serial) == serials)
+    #expect(document.layout.allFragments().map(\.serial) == serials)
 }
 
 @MainActor
@@ -400,12 +400,12 @@ func longTextKeepsItsHeightWhenBlocksArrive() async {
     document.update(text: text, isComplete: true)
     let waiting = document.layout.height
     #expect(document.text.isEmpty)
-    #expect(document.layout.allUnits().isEmpty)
+    #expect(document.layout.allFragments().isEmpty)
     #expect(waiting > 0)
     await jobs.held()
     #expect(document.text == text)
     document.layout.layoutFromTop()
-    #expect(document.layout.allUnits().isEmpty)
+    #expect(document.layout.allFragments().isEmpty)
     #expect(abs(document.layout.height - waiting) < 0.5)
     jobs.isHolding = false
     jobs.startNext()
@@ -450,7 +450,7 @@ func longCodeBlockLaysOutItsVisibleEnd() async throws {
     let end = document.layout.height
     let visible = (end - 400)..<end
     document.layout.ensureLayout(in: visible)
-    let first = try #require(document.layout.allUnits().first)
+    let first = try #require(document.layout.allFragments().first)
     #expect(first.top <= visible.lowerBound)
     #expect(first.top + first.layout.height > visible.lowerBound)
 }
@@ -479,7 +479,7 @@ func longTextLaysOutScrollEndFirst() async {
     }
     let end = document.layout.height
     #expect(!document.layout.needsLayout(in: (end - 100)..<end))
-    #expect(document.layout.allUnits().count < 40)
+    #expect(document.layout.allFragments().count < 40)
 }
 
 @MainActor
@@ -506,7 +506,7 @@ func scrollBeforeFirstFrameLaysOutInJob() async {
     document.layout.ensureLayout(in: scrolled)
     #expect(document.layout.waitsForFirstScreen)
     #expect(
-        !document.layout.allUnits().contains { $0.top + $0.layout.height > scrolled.lowerBound }
+        !document.layout.allFragments().contains { $0.top + $0.layout.height > scrolled.lowerBound }
     )
 }
 
@@ -629,7 +629,7 @@ func longTextLaysOutVisibleBlocksFirst() async {
     await jobs.held()
     #expect(document.layout.waitsForFirstScreen)
     #expect(!document.layout.needsLayout(in: 0..<100))
-    #expect(document.layout.allUnits().isEmpty)
+    #expect(document.layout.allFragments().isEmpty)
     await withCheckedContinuation { continuation in
         document.layout.onChange = { _ in
             document.layout.onChange = nil
@@ -637,11 +637,11 @@ func longTextLaysOutVisibleBlocksFirst() async {
         }
         jobs.startNext()
     }
-    let units = document.layout.allUnits()
+    let fragments = document.layout.allFragments()
     #expect(!document.layout.waitsForFirstScreen)
-    #expect(units.first?.top == 0)
-    #expect((units.last.map { $0.top + $0.layout.height } ?? 0) >= 100)
-    #expect(units.count < 40)
+    #expect(fragments.first?.top == 0)
+    #expect((fragments.last.map { $0.top + $0.layout.height } ?? 0) >= 100)
+    #expect(fragments.count < 40)
     #expect(!document.layout.needsLayout(in: 0..<100))
     jobs.isHolding = false
     jobs.startNext()

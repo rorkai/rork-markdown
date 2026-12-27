@@ -12,11 +12,11 @@
 //! its TeX shows. The display list names those formulas, so that the host can keep a streaming
 //! formula as its source for the rest of the document.
 
+mod attributed_text;
 mod block_text;
 pub(crate) mod formulas;
+pub(crate) mod fragment;
 mod row;
-pub(crate) mod unit;
-mod unit_text;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -31,6 +31,7 @@ use rork_markdown_layout::block_text::MarkerWidths;
 use rork_markdown_layout::display_list::{self, LineGroupContents, WritingDirection};
 use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{Font, PathElement, TableData};
+use rork_markdown_layout::fragment::GlyphInkCache;
 use rork_markdown_layout::geometry::{
     self as geometry, Affinity, Geometry, LineGroupExtent, LineGroups, Point, Position, Rect,
 };
@@ -40,40 +41,40 @@ use rork_markdown_layout::typesetter::{
     self, DisplayFormula, InlineAttachment, InlineFormula, InlineObject, ParagraphStyle, StyleRun,
     TabAlignment, TabStop, Typesetter,
 };
-use rork_markdown_layout::unit::GlyphInkCache;
 use rork_markdown_math::Formula;
 
+pub use attributed_text::{
+    RMD_CELL_ALIGNMENT_CENTER, RMD_CELL_ALIGNMENT_LEFT, RMD_CELL_ALIGNMENT_RIGHT,
+    RMD_CELL_ALIGNMENT_START, RmdCellAlignment, RmdCellText, RmdFormulaFonts, RmdLayoutInput,
+    RmdSplitsLigatureCallback, RmdStyledParagraphs, RmdTextAttachment, RmdTextFormula,
+    RmdTextShape,
+};
 pub use block_text::{
     RMD_FONT_TRAIT_BOLD, RMD_FONT_TRAIT_ITALIC, RMD_FONT_TRAIT_MONOSPACED_DIGITS,
     RMD_LINE_HEIGHT_EXACT, RMD_LINE_HEIGHT_LEADING, RMD_LINE_HEIGHT_MULTIPLE,
     RMD_LINE_HEIGHT_NATURAL, RMD_LIST_MARKER_CIRCLE, RMD_LIST_MARKER_COMPLETED_TASK,
     RMD_LIST_MARKER_DISC, RMD_LIST_MARKER_SQUARE, RMD_LIST_MARKER_TASK, RMD_MAXIMUM_TEXT_DEPTH,
+    RmdAttributedText, RmdAttributedTextContents, RmdAttributedTextOptions,
     RmdBulletBoundsCallback, RmdCodeColor, RmdFontTraits, RmdFormulaDelimiters,
     RmdFormulaFontsCallback, RmdGlyphBounds, RmdImageSizeCallback, RmdLayoutStyle,
     RmdLayoutStyleValues, RmdLineHeightRule, RmdListItemStart, RmdListMarker, RmdListMarkerKind,
     RmdListStyle, RmdPadding, RmdQuote, RmdQuoteStyle, RmdQuotedText, RmdStyleFontCallback,
-    RmdTextHeading, RmdTextLink, RmdTextRange, RmdTextStyle, RmdThematicBreak, RmdUnitText,
-    RmdUnitTextContents, RmdUnitTextOptions, rmd_layout_style_create, rmd_layout_style_free,
-    rmd_layout_unit_card_insets, rmd_unit_text_contents, rmd_unit_text_create, rmd_unit_text_free,
+    RmdTextHeading, RmdTextLink, RmdTextRange, RmdTextStyle, RmdThematicBreak,
+    rmd_attributed_text_contents, rmd_attributed_text_create, rmd_attributed_text_free,
+    rmd_layout_style_create, rmd_layout_style_free, rmd_text_element_card_insets,
 };
 pub use formulas::{RmdFormula, RmdFormulas, RmdSizedFontCallback, RmdTextFonts};
-pub use row::{
-    RmdCellPlacement, RmdRowPlacement, RmdTableRow, rmd_table_row_create, rmd_table_row_free,
-    rmd_unit_layout_create_row,
-};
-pub(crate) use unit::pointer;
-pub use unit::{
+pub(crate) use fragment::pointer;
+pub use fragment::{
     RMD_NO_INDEX, RMD_RECTANGLE_BACKGROUND, RMD_RECTANGLE_RULE, RMD_RECTANGLE_STRIKETHROUGH,
-    RMD_RECTANGLE_UNDERLINE, RmdRectangleKind, RmdSpan, RmdTextExtent, RmdTextRun, RmdUnitContents,
-    RmdUnitLayout, RmdUnitLine, RmdUnitParagraph, RmdUnitRectangle, rmd_unit_layout_contents,
-    rmd_unit_layout_create, rmd_unit_layout_decorations, rmd_unit_layout_free,
-    rmd_unit_layout_paragraph,
+    RMD_RECTANGLE_UNDERLINE, RmdFragmentLine, RmdFragmentParagraph, RmdFragmentRectangle,
+    RmdLayoutFragment, RmdLayoutFragmentContents, RmdRectangleKind, RmdSpan, RmdTextExtent,
+    RmdTextRun, rmd_layout_fragment_contents, rmd_layout_fragment_create,
+    rmd_layout_fragment_decorations, rmd_layout_fragment_free, rmd_layout_fragment_paragraph,
 };
-pub use unit_text::{
-    RMD_CELL_ALIGNMENT_CENTER, RMD_CELL_ALIGNMENT_LEFT, RMD_CELL_ALIGNMENT_RIGHT,
-    RMD_CELL_ALIGNMENT_START, RmdCellAlignment, RmdCellText, RmdFormulaFonts,
-    RmdSplitsLigatureCallback, RmdStyledParagraphs, RmdTextAttachment, RmdTextFormula,
-    RmdTextShape, RmdUnit,
+pub use row::{
+    RmdCellPlacement, RmdRowPlacement, RmdTableRow, rmd_layout_fragment_create_row,
+    rmd_table_row_create, rmd_table_row_free,
 };
 
 use formulas::{BoxKey, Formulas, MathState, Shown, Typeset};
@@ -95,11 +96,11 @@ use crate::{
 /// longer paragraph lays out with scratch memory that is freed before the call returns.
 ///
 /// The state also keeps the box of each closed formula that it typeset, under its content, its
-/// kind, its math font and its text fonts, and with a fallback provider under that provider and
-/// the paragraph's language too. A later layout of the same formula takes the box without
-/// typesetting it again. The boxes take at most 256 KiB, and the box used least recently goes
-/// first. The bounds of up to 4,096 glyphs stay with the state too, for the next unit, and so do
-/// the widths of the markers of lists.
+/// kind, its math font and its text fonts, and with a fallback provider under that provider and the
+/// paragraph's language too. A later layout of the same formula takes the box without typesetting
+/// it again. The boxes take at most 256 KiB, and the box used least recently goes first. The bounds
+/// of up to 4,096 glyphs stay with the state too, for the next fragment, and so do the widths of
+/// the markers of lists.
 #[derive(Debug)]
 pub struct RmdFontState {
     fonts: Mutex<Arc<Vec<FontInstance>>>,
@@ -128,15 +129,17 @@ const POOL_LIMIT: usize = 4;
 /// The layout of one paragraph, as the line groups of its display list.
 ///
 /// Create one with `rmd_display_list_create` and free it with `rmd_display_list_free`. One that
-/// `rmd_unit_layout_paragraph` gives belongs to its unit layout. A display list owns its bytes,
-/// never changes and stays valid after the font state that laid it out is freed. Every call that
-/// takes a display list, except the free call, may run on any thread at the same time as others.
+/// `rmd_layout_fragment_paragraph` gives belongs to its layout fragment. A display list owns its
+/// bytes, never changes and stays valid after the font state that laid it out is freed. Every call
+/// that takes a display list, except the free call, may run on any thread at the same time as
+/// others.
 #[derive(Debug)]
 pub struct RmdDisplayList {
     line_groups: Box<[LineGroup]>,
     text: Box<[u16]>,
     /// The style that laid the paragraph out, without its tab stops, minimum line height and
-    /// language. The geometry queries read its width, direction and indents, and a unit its spacing.
+    /// language. The geometry queries read its width, direction and indents, and a fragment its
+    /// spacing.
     style: ParagraphStyle<'static>,
     formulas_shown_as_source: Box<[u32]>,
 }
@@ -520,13 +523,13 @@ pub type RmdCascadeFontCallback = Option<
 /// wrapper around Core Text's font fallback.
 ///
 /// The core calls `fallback_font` and `cascade_font` during `rmd_display_list_create`,
-/// `rmd_unit_layout_create`, `rmd_table_row_create` and `rmd_unit_layout_create_row`, and for the
-/// width of a list's marker during `rmd_unit_text_create` and `rmd_layout_unit_card_insets`, on the
-/// thread that runs that call. Layouts on several threads can call them at the same time, so each
-/// one must be safe to call while either runs on another thread. A callback may call
-/// `rmd_font_state_add_font` on the same state, such as to add the font it picked and give that
-/// font's index, and the core holds no lock of the state while a callback runs. Either callback may
-/// be null when the provider has nothing to give that way.
+/// `rmd_layout_fragment_create`, `rmd_table_row_create` and `rmd_layout_fragment_create_row`, and
+/// for the width of a list's marker during `rmd_attributed_text_create` and
+/// `rmd_text_element_card_insets`, on the thread that runs that call. Layouts on several threads
+/// can call them at the same time, so each one must be safe to call while either runs on another
+/// thread. A callback may call `rmd_font_state_add_font` on the same state, such as to add the font
+/// it picked and give that font's index, and the core holds no lock of the state while a callback
+/// runs. Either callback may be null when the provider has nothing to give that way.
 ///
 /// The core calls `release_context` exactly once, after the last call of either callback has
 /// returned. It runs on whichever thread ends the last use of the provider, which is the thread
@@ -601,12 +604,12 @@ pub type RmdLineBreaksCallback = Option<
 /// Finds line breaks that take a dictionary, which the core does not carry, usually with the
 /// platform's own break iterator, such as `CFStringTokenizer` on iOS.
 ///
-/// The core calls `line_breaks` during `rmd_display_list_create`, `rmd_unit_layout_create`,
-/// `rmd_table_row_create` and `rmd_unit_layout_create_row`, on the thread that runs that call, each
-/// time it lays out a paragraph that has a character of such a script. Layouts on several threads
-/// can call it at the same time, so it must be safe to call while it runs on another thread. It
-/// calls no function of the core on the state. It may be null, and the core then breaks such text
-/// only where UAX #14 lets it without a dictionary, such as after a space.
+/// The core calls `line_breaks` during `rmd_display_list_create`, `rmd_layout_fragment_create`,
+/// `rmd_table_row_create` and `rmd_layout_fragment_create_row`, on the thread that runs that call,
+/// each time it lays out a paragraph that has a character of such a script. Layouts on several
+/// threads can call it at the same time, so it must be safe to call while it runs on another
+/// thread. It calls no function of the core on the state. It may be null, and the core then breaks
+/// such text only where UAX #14 lets it without a dictionary, such as after a space.
 ///
 /// The core calls `release_context` exactly once, after the last call of `line_breaks` has
 /// returned. It runs on whichever thread ends the last use of the iterator, which is the thread
@@ -716,10 +719,11 @@ pub struct RmdParagraphStyle {
     /// return and line feed pair is not, holds the space before it at its bottom instead, and the
     /// empty line after such a last paragraph ignores it and can overlap the line before it.
     pub line_spacing: f64,
-    /// The space in points above the first line, which `rmd_unit_layout_create` adds between two
-    /// paragraphs. `rmd_display_list_create` does not add it, because it lays out one text alone.
+    /// The space in points above the first line, which `rmd_layout_fragment_create` adds between
+    /// two paragraphs. `rmd_display_list_create` does not add it, because it lays out one text
+    /// alone.
     pub paragraph_spacing_before: f64,
-    /// The space in points below the last line, which `rmd_unit_layout_create` adds between two
+    /// The space in points below the last line, which `rmd_layout_fragment_create` adds between two
     /// paragraphs. `rmd_display_list_create` does not add it either.
     pub paragraph_spacing: f64,
     /// The paragraph's language as a BCP 47 tag in UTF-8, such as `en` or `zh-Hans`, without a
@@ -744,7 +748,7 @@ impl RmdParagraphStyle {
             first_line_head_indent: style.first_line_head_indent,
             head_indent: style.head_indent,
             tail_indent: style.tail_indent,
-            tab_stops: unit::pointer(tab_stops),
+            tab_stops: fragment::pointer(tab_stops),
             tab_stop_count: tab_stops.len(),
             default_tab_interval: style.default_tab_interval,
             minimum_line_height: style.minimum_line_height,

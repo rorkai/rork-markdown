@@ -467,7 +467,7 @@ private final class ListOfDocuments {
             return nil
         }
         let place = view.contentOffset.y - top
-        return layout.units(in: CGRect(x: 0, y: place, width: 1, height: 100)).first.map {
+        return layout.fragments(in: CGRect(x: 0, y: place, width: 1, height: 100)).first.map {
             ($0.id, (place - $0.top) / $0.layout.height)
         }
     }

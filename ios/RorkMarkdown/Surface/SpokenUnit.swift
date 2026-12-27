@@ -21,18 +21,19 @@ struct LinkName: Hashable {
     }
 }
 
-/// What VoiceOver reads for a unit of text, with each formula in words and each image as its
+/// What VoiceOver reads for a fragment of text, with each formula in words and each image as its
 /// alternative text.
 ///
-/// The view keeps it while the document has the unit. Each new layout of the unit replaces what the
-/// elements read and where they lie, but not the elements, so that VoiceOver keeps its place while
-/// the text around it or the text itself changes. It does not hold the layout, so a layout that the
-/// document replaces goes even if VoiceOver never asks for elements again.
+/// The view keeps it while the document has the fragment. Each new layout of the fragment replaces
+/// what the elements read and where they lie, but not the elements, so that VoiceOver keeps its
+/// place while the text around it or the text itself changes. It does not hold the layout, so a
+/// layout that the document replaces goes even if VoiceOver never asks for elements again.
 @MainActor
 final class SpokenUnit {
-    /// The text of some units beside their formulas, which tells the language that formulas read in.
+    /// The text of some fragments beside their formulas, which tells the language that formulas
+    /// read in.
     struct Words {
-        /// The ``PlacedUnit/serial`` of each unit.
+        /// The ``PlacedFragment/serial`` of each fragment.
         var serials: [UInt64]
         var text: String
     }
@@ -51,9 +52,9 @@ final class SpokenUnit {
         var startsQuote = false
     }
 
-    /// A part of the unit's text that VoiceOver reads as one element.
+    /// A part of the fragment's text that VoiceOver reads as one element.
     private struct Part {
-        /// The UTF-16 offsets of the part in the text of the unit.
+        /// The UTF-16 offsets of the part in the text of the fragment.
         var range: Range<Int>
 
         /// The UTF-16 offsets of the heading, or of all text of the list item, the quote or the
@@ -72,11 +73,11 @@ final class SpokenUnit {
         var description = Description()
     }
 
-    /// The unit's own words, or `nil` for a unit without words.
+    /// The fragment's own words, or `nil` for a fragment without words.
     private(set) var ownWords: Words?
 
-    /// The unit's own words, or those of units near it when it has none, or `nil` in a document
-    /// without words.
+    /// The fragment's own words, or those of fragments near it when it has none, or `nil` in a
+    /// document without words.
     var words: Words? {
         didSet {
             if words?.serials != oldValue?.serials {
@@ -85,16 +86,16 @@ final class SpokenUnit {
         }
     }
 
-    /// Whether the unit holds a formula, which reads in the language of the words around it.
+    /// Whether the fragment holds a formula, which reads in the language of the words around it.
     var hasFormulas: Bool { !text.formulas.isEmpty }
 
-    /// Whether the unit holds a task, which says whether it is done.
+    /// Whether the fragment holds a task, which says whether it is done.
     var hasTasks: Bool { !tasks.isEmpty }
 
-    /// The name of the unit in the document.
+    /// The name of the fragment in the document.
     private(set) var id: LayoutFragmentID
 
-    /// The ``PlacedUnit/serial`` of the layout that the elements read.
+    /// The ``PlacedFragment/serial`` of the layout that the elements read.
     private var serial: UInt64
     private var text: SpokenText
     private var characters: NSString
@@ -111,24 +112,28 @@ final class SpokenUnit {
     private var linkRanges: [Range<Int>] = []
     private var linkElements: [LinkName: SpokenUnitElement] = [:]
 
-    /// Creates what VoiceOver reads for a unit in a view.
+    /// Creates what VoiceOver reads for a fragment in a view.
     ///
     /// - Parameters:
-    ///   - unit: The unit.
-    ///   - view: The view that shows the unit.
-    ///   - earlier: The unit that held the first part of this one before, or `nil` for a unit whose
-    ///     text is new. The element of that part moves to this unit.
-    init(_ unit: PlacedUnit, in view: MarkdownSurfaceView, splitFrom earlier: SpokenUnit? = nil) {
-        id = unit.id
-        serial = unit.serial
-        text = SpokenText(unit.layout)
-        characters = unit.layout.text as NSString
+    ///   - fragment: The fragment.
+    ///   - view: The view that shows the fragment.
+    ///   - earlier: The fragment that held the first part of this one before, or `nil` for a
+    ///     fragment whose text is new. The element of that part moves to this fragment.
+    init(
+        _ fragment: PlacedFragment,
+        in view: MarkdownSurfaceView,
+        splitFrom earlier: SpokenUnit? = nil
+    ) {
+        id = fragment.id
+        serial = fragment.serial
+        text = SpokenText(fragment.layout)
+        characters = fragment.layout.text as NSString
         if let element = earlier?.spareElement {
             earlier?.spareElement = nil
             element.move(to: self)
             textElements = [element]
         }
-        read(unit, in: view)
+        read(fragment, in: view)
     }
 
     /// Returns whether a text has words, which tell its language.
@@ -136,61 +141,62 @@ final class SpokenUnit {
         text.unicodeScalars.contains { $0.properties.isAlphabetic }
     }
 
-    /// Takes the latest layout of the unit if it has changed.
-    func update(_ unit: PlacedUnit, in view: MarkdownSurfaceView) {
-        if unit.serial != serial {
-            read(unit, in: view)
+    /// Takes the latest layout of the fragment if it has changed.
+    func update(_ fragment: PlacedFragment, in view: MarkdownSurfaceView) {
+        if fragment.serial != serial {
+            read(fragment, in: view)
         }
     }
 
-    /// Returns the elements of the unit, placed where the unit lies in the view.
+    /// Returns the elements of the fragment, placed where the fragment lies in the view.
     ///
     /// A heading is one element, so that the rotor finds it once and VoiceOver reads it whole. The
     /// text of a list item is one element up to a formula, a heading, a quote or a nested list in it.
     ///
     /// - Parameters:
-    ///   - unit: The unit, as the latest layout places it.
-    ///   - view: The view that shows the unit.
-    ///   - frame: The area of the unit in the view, which an element of the whole unit covers.
+    ///   - fragment: The fragment, as the latest layout places it.
+    ///   - view: The view that shows the fragment.
+    ///   - frame: The area of the fragment in the view, which an element of the whole fragment
+    ///     covers.
     /// - Returns: The elements of the text in its order, and then one for each link.
     func elements(
-        of unit: PlacedUnit,
+        of fragment: PlacedFragment,
         in view: MarkdownSurfaceView,
         frame: CGRect
     ) -> [SpokenUnitElement] {
         let elements = textElements + linkNames.compactMap { linkElements[$0] }
         for element in elements {
             switch element.place {
-            case .unit:
-                element.setFrame(frame, cards: view.cards(of: unit))
+            case .fragment:
+                element.setFrame(frame, cards: view.cards(of: fragment))
             case let .lines(heights):
                 var lines = frame
-                lines.origin.y = unit.top + heights.lowerBound
+                lines.origin.y = fragment.top + heights.lowerBound
                 lines.size.height = heights.upperBound - heights.lowerBound
                 element.setFrame(lines, cards: [])
             case let .rectangles(rects):
-                element.setAreas(view.areas(of: rects, in: unit))
+                element.setAreas(view.areas(of: rects, in: fragment))
             }
         }
         return elements
     }
 
-    private func read(_ unit: PlacedUnit, in view: MarkdownSurfaceView) {
-        let layout = unit.layout
-        id = unit.id
-        serial = unit.serial
+    private func read(_ fragment: PlacedFragment, in view: MarkdownSurfaceView) {
+        let layout = fragment.layout
+        id = fragment.id
+        serial = fragment.serial
         text = SpokenText(layout)
         characters = layout.text as NSString
         tasks = layout.tasks
         listItemStarts = layout.listItemStarts
         quotedText = layout.quotedText
         headings = layout.headings
-        if headings.isEmpty, let level = unit.headingLevel {
+        if headings.isEmpty, let level = fragment.headingLevel {
             headings = [HeadingSpan(range: 0..<text.length, level: level)]
         }
         let plainText = layout.textBesideFormulas
         ownWords =
-            Self.hasWords(plainText) ? Words(serials: [unit.serial], text: plainText) : nil
+            Self.hasWords(plainText) ? Words(serials: [fragment.serial], text: plainText) : nil
         let parts = parts()
         spareElement = textElements.dropFirst(parts.count).first
         textElements.dropFirst(parts.count).forEach { $0.retire() }
@@ -203,7 +209,7 @@ final class SpokenUnit {
         {
             element.show(
                 part.range,
-                of: unit.isMarker ? nil : part.paragraph,
+                of: fragment.isMarker ? nil : part.paragraph,
                 at: place,
                 traits: part.headingLevel == nil ? .staticText : .header,
                 headingLevel: part.headingLevel,
@@ -235,9 +241,11 @@ final class SpokenUnit {
     ///
     /// Only a part that shares a line needs its rectangles, which take the core far longer than the
     /// heights of lines.
-    private func places(of parts: [Part], in layout: any UnitLayout) -> [SpokenUnitElement.Place] {
+    private func places(of parts: [Part], in layout: any LayoutFragment) -> [SpokenUnitElement
+        .Place]
+    {
         guard parts.count > 1 else {
-            return parts.map { _ in .unit }
+            return parts.map { _ in .fragment }
         }
         var rectangles = layout.frames(of: parts.filter { !$0.fillsLines }.map(\.range))[...]
         return parts.map { part in
@@ -254,7 +262,7 @@ final class SpokenUnit {
         }
     }
 
-    private func line(holding offset: Int, in layout: any UnitLayout) -> Int {
+    private func line(holding offset: Int, in layout: any LayoutFragment) -> Int {
         max(0, layout.lines.indices.partitioningIndex { layout.start(ofLine: $0) > offset } - 1)
     }
 
@@ -264,7 +272,7 @@ final class SpokenUnit {
         linkElements.values.forEach { $0.forgetLabel() }
     }
 
-    /// Returns what VoiceOver reads for a range of the unit's text.
+    /// Returns what VoiceOver reads for a range of the fragment's text.
     func words(in range: Range<Int>) -> String {
         text.words(in: range, formulaLanguage: formulaLanguage)
     }
@@ -326,8 +334,8 @@ final class SpokenUnit {
     /// that. A task that starts with a nested list has its box beside the first item there, which
     /// says so unless it is a task itself.
     ///
-    /// In a unit with formulas or images, a run of only spaces, bullets and the punctuation of a
-    /// sentence, such as the period after a formula, is no part, because it would be a stop where
+    /// In a fragment with formulas or images, a run of only spaces, bullets and the punctuation of
+    /// a sentence, such as the period after a formula, is no part, because it would be a stop where
     /// VoiceOver says nothing of use. A run of images is none either, because each image has an
     /// element of its own. A heading of only images is a part, so that the rotor finds it.
     private func parts() -> [Part] {
@@ -449,25 +457,25 @@ final class SpokenUnit {
         )
 }
 
-/// A VoiceOver element for a part of a unit's text or for a link in it.
+/// A VoiceOver element for a part of a fragment's text or for a link in it.
 ///
 /// Its words come from the core when VoiceOver first asks for them, because a document can hold
-/// many formulas. An element of a unit or a part that is gone reads nothing and opens nothing.
+/// many formulas. An element of a fragment or a part that is gone reads nothing and opens nothing.
 final class SpokenUnitElement: CardContentElement {
-    /// Where a part lies in its unit.
+    /// Where a part lies in its fragment.
     enum Place {
-        /// The part is the whole text of the unit.
-        case unit
+        /// The part is the whole text of the fragment.
+        case fragment
 
-        /// The part fills the lines between two distances in points from the top of the unit.
+        /// The part fills the lines between two distances in points from the top of the fragment.
         case lines(Range<CGFloat>)
 
-        /// The part covers these rectangles, one for each line, in the coordinates of the unit.
+        /// The part covers these rectangles, one for each line, in the coordinates of the fragment.
         case rectangles([CGRect])
     }
 
     /// Where the part lies.
-    private(set) var place = Place.unit
+    private(set) var place = Place.fragment
 
     /// The destination of the link that the element stands for, or `nil` for text.
     ///
@@ -475,10 +483,11 @@ final class SpokenUnitElement: CardContentElement {
     /// alternative text.
     private var destination: String?
 
-    /// What VoiceOver reads for the unit, which holds the element while the unit has the part.
+    /// What VoiceOver reads for the fragment, which holds the element while the fragment has the
+    /// part.
     private weak var spoken: SpokenUnit?
 
-    /// The UTF-16 offsets of the part in the text of the unit.
+    /// The UTF-16 offsets of the part in the text of the fragment.
     private var range = 0..<0
 
     /// The UTF-16 offsets of the paragraph that the part belongs to, or `nil` for a link and for a
@@ -494,13 +503,14 @@ final class SpokenUnitElement: CardContentElement {
     /// The words of the part once VoiceOver has asked for them.
     private var label: String?
 
-    /// Creates an element of a unit that a view shows.
+    /// Creates an element of a fragment that a view shows.
     init(in view: MarkdownSurfaceView, spoken: SpokenUnit) {
         self.spoken = spoken
         super.init(accessibilityContainer: view)
     }
 
-    /// Gives the element the part of the unit's text that it reads, and the paragraph around it.
+    /// Gives the element the part of the fragment's text that it reads, and the paragraph around
+    /// it.
     func show(
         _ range: Range<Int>,
         of paragraph: Range<Int>?,
@@ -520,12 +530,12 @@ final class SpokenUnitElement: CardContentElement {
         label = nil
     }
 
-    /// Makes the element read a part of another unit.
+    /// Makes the element read a part of another fragment.
     func move(to spoken: SpokenUnit) {
         self.spoken = spoken
     }
 
-    /// Lets go of the unit, because its text no longer has the part.
+    /// Lets go of the fragment, because its text no longer has the part.
     func retire() {
         spoken = nil
         label = nil

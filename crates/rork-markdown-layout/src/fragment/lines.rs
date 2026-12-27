@@ -1,6 +1,6 @@
-//! How the paragraphs of a unit stack, and the heights that each line holds.
+//! How the paragraphs of a fragment stack, and the heights that each line holds.
 
-use super::{INK_TOLERANCE, Line, POSITION_ERROR, Paragraph, TextRun, UnitLayout, run_at};
+use super::{INK_TOLERANCE, LayoutFragment, Line, POSITION_ERROR, Paragraph, TextRun, run_at};
 use crate::display_list::{self, WritingDirection};
 use crate::geometry::LineGroups;
 use crate::typesetter;
@@ -18,7 +18,7 @@ struct Entry {
     paragraph: usize,
     /// The offset of the paragraph's first character.
     start: u32,
-    /// The distance from the top of the unit to the top of the display list.
+    /// The distance from the top of the fragment to the top of the display list.
     top: f64,
     /// The line spacing that the box of the first line holds below the height in its display list.
     spacing_in_first_line: f64,
@@ -184,7 +184,7 @@ impl Stack {
     /// A line of a paragraph grows above its glyphs when its ink would reach into the ink of an
     /// earlier paragraph, as the typesetter grows lines inside a paragraph, and the lines below it
     /// move down by as much. A line whose ink has no height grows only for what it paints.
-    pub(super) fn measure(&self, painted: &[Option<(f64, f64)>]) -> UnitLayout {
+    pub(super) fn measure(&self, painted: &[Option<(f64, f64)>]) -> LayoutFragment {
         let mut lines: Vec<Line> = Vec::with_capacity(self.lines.len());
         let mut shift = 0.0;
         let mut lowest_ink = f64::NEG_INFINITY;
@@ -275,12 +275,12 @@ impl Stack {
                 line.height = (height - line.top).max(0.0);
             }
         }
-        UnitLayout {
+        LayoutFragment {
             lines,
             height,
             advance,
             clear_ink: (clear_ink.0 < clear_ink.1).then_some(clear_ink),
-            ..UnitLayout::default()
+            ..LayoutFragment::default()
         }
     }
 

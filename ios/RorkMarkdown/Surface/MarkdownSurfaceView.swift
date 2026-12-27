@@ -4,8 +4,8 @@ import UIKit.UIGestureRecognizerSubclass
 
 /// A view that draws a ``DocumentLayout`` in tiles near the visible area.
 ///
-/// The view draws only the units that are on screen or within half a screen of it, in tiles of at
-/// most ``DocumentLayout/maximumTileHeight``. A run of lines that is taller, as a line whose ink
+/// The view draws only the fragments that are on screen or within half a screen of it, in tiles of
+/// at most ``DocumentLayout/maximumTileHeight``. A run of lines that is taller, as a line whose ink
 /// reaches far past its box can be, draws in rows of tiles, and only the rows near the visible area
 /// get one. It finds the visible area through the nearest enclosing scroll view, so it can sit
 /// inside a scroll view or a collection view cell many screens tall. Its intrinsic height is the
@@ -28,14 +28,14 @@ import UIKit.UIGestureRecognizerSubclass
 /// Block backgrounds are layers below the tiles, one for each block near the visible area. Colors
 /// resolve when a tile draws, so a change of appearance or contrast draws the tiles again and
 /// recolors the backgrounds without a new layout. A tap on a link calls ``onOpenLink``, and a long
-/// press or a right click opens its ``LinkMenu``. VoiceOver reads each unit as one element, with
-/// headings marked as headers and links that can be activated.
+/// press or a right click opens its ``LinkMenu``. VoiceOver reads each fragment as one element,
+/// with headings marked as headers and links that can be activated.
 ///
 /// Each code block, each table and each formula wider than its line near the visible area sits on a
 /// ``CardView`` card. The card of a code block shows the block's language and a copy button. The
 /// tiles of a card scroll sideways when its content is wider than the card. The view keeps the
 /// horizontal offset of each card, so the selection moves with the content. VoiceOver reads each
-/// unit of a code block or a table in a frame as wide as the document.
+/// fragment of a code block or a table in a frame as wide as the document.
 ///
 /// If ``allowsTextSelection`` is on, the reader selects text with a long press or a double tap
 /// and copies it from the edit menu, as in a text view that cannot be edited.
@@ -52,7 +52,7 @@ package final class MarkdownSurfaceView: UIView {
             }
             let change = oldValue.map(placeChange(replacing:)) ?? (shift: 0, removesPlace: false)
             oldValue?.removeChangeObserver(self)
-            oldValue?.selectedUnits = nil
+            oldValue?.selectedFragments = nil
             layout?.addChangeObserver(self) { [weak self] shift in
                 self?.documentDidChange(anchorShift: shift)
             }
@@ -250,7 +250,7 @@ package final class MarkdownSurfaceView: UIView {
     /// The changes and the resets of the document that ``fades`` counts in.
     private var fadesVersion: (revision: UInt64, resets: UInt64) = (0, 0)
 
-    /// The texts of the units that fade in.
+    /// The texts of the fragments that fade in.
     private var sourcedTexts: [LayoutFragmentID: LocatedText] = [:]
 
     private var fadeEndTimer: Timer?
@@ -258,8 +258,8 @@ package final class MarkdownSurfaceView: UIView {
     /// The selected text, from its start to its end.
     var selection: (start: DocumentTextPosition, end: DocumentTextPosition)? {
         didSet {
-            holdSelectedUnitTexts()
-            layout?.selectedUnits = selection.map { ($0.start.unit, $0.end.unit) }
+            holdSelectedFragmentTexts()
+            layout?.selectedFragments = selection.map { ($0.start.fragment, $0.end.fragment) }
             if selection != nil {
                 let takesHold = Self.selectingView !== self
                 Self.selectingView = self
@@ -275,25 +275,25 @@ package final class MarkdownSurfaceView: UIView {
     /// Whether the view updates the handles of the selection at the next frame.
     var waitsToUpdateHandles = false
 
-    /// The texts of the units that hold the two ends of the selection, from the layout that the
+    /// The texts of the fragments that hold the two ends of the selection, from the layout that the
     /// selection last matched.
-    private var selectedUnitTexts: (start: FragmentText, end: FragmentText)?
+    private var selectedFragmentTexts: (start: FragmentText, end: FragmentText)?
 
-    /// Remembers the current texts of the units that hold the two ends of the selection.
-    func holdSelectedUnitTexts() {
-        guard let selection, let start = layout?.unitText(at: selection.start),
-            let end = layout?.unitText(at: selection.end)
+    /// Remembers the current texts of the fragments that hold the two ends of the selection.
+    func holdSelectedFragmentTexts() {
+        guard let selection, let start = layout?.fragmentText(at: selection.start),
+            let end = layout?.fragmentText(at: selection.end)
         else {
-            selectedUnitTexts = nil
+            selectedFragmentTexts = nil
             return
         }
-        selectedUnitTexts = (start, end)
+        selectedFragmentTexts = (start, end)
     }
 
     /// Returns whether the text before both ends of the selection is the text that the selection
     /// last matched.
     func selectionKeepsItsText() -> Bool {
-        guard let selection, let layout, let texts = selectedUnitTexts else {
+        guard let selection, let layout, let texts = selectedFragmentTexts else {
             return false
         }
         return layout.hasSameText(before: selection.start, as: texts.start)
@@ -457,7 +457,7 @@ package final class MarkdownSurfaceView: UIView {
     private weak var scrollView: UIScrollView?
     private var cachedElements: [Any]?
 
-    /// What VoiceOver reads for the units outside tables.
+    /// What VoiceOver reads for the fragments outside tables.
     private var spokenUnits: [LayoutFragmentID: SpokenUnit] = [:]
 
     /// The first words of a document with tasks, or `nil` for a document without tasks.
@@ -515,23 +515,23 @@ package final class MarkdownSurfaceView: UIView {
     /// once a layout pass has run after the animation.
     private var areaBeforeResize: CGRect?
 
-    /// The text of a unit with its places in the source.
+    /// The text of a fragment with its places in the source.
     private struct LocatedText {
         /// The layout that the text belongs to.
-        var layout: any UnitLayout
+        var layout: any LayoutFragment
 
         var text: SourcedText
 
-        /// The part of the source that the unit covers.
+        /// The part of the source that the fragment covers.
         var source: Range<Int>
     }
 
-    /// Names a tile across the layouts of its unit.
+    /// Names a tile across the layouts of its fragment.
     private struct TileKey: Hashable {
-        var unit: LayoutFragmentID
+        var fragment: LayoutFragmentID
 
-        /// The index in ``PlacedUnit/lineRuns`` of the lines that the tile draws, or `nil` for a
-        /// tile of a wide formula.
+        /// The index in ``PlacedFragment/lineRuns`` of the lines that the tile draws, or `nil` for
+        /// a tile of a wide formula.
         var run: Int?
 
         /// The formula that the tile draws, or `nil` for a tile of a run of lines.
@@ -547,24 +547,24 @@ package final class MarkdownSurfaceView: UIView {
         var column: Int
     }
 
-    /// A part of a unit that draws in tiles of its own.
+    /// A part of a fragment that draws in tiles of its own.
     private struct TilePart {
         var content: TileLayer.Content
 
-        /// The index in ``PlacedUnit/lineRuns`` of the lines, or `nil` for a wide formula.
+        /// The index in ``PlacedFragment/lineRuns`` of the lines, or `nil` for a wide formula.
         var run: Int?
 
         /// The card that the part scrolls on, or `nil` for a part without one.
         var card: CardID?
 
-        /// The area that the part draws, in the unit's coordinates.
+        /// The area that the part draws, in the fragment's coordinates.
         var drawing: CGRect
 
-        /// Returns the part of a unit's wide formula.
-        static func formula(_ card: FormulaCard, of unit: PlacedUnit) -> Self {
+        /// Returns the part of a fragment's wide formula.
+        static func formula(_ card: FormulaCard, of fragment: PlacedFragment) -> Self {
             Self(
                 content: .formula(card),
-                card: CardID(block: unit.id.block, formulaPiece: card.id),
+                card: CardID(block: fragment.id.block, formulaPiece: card.id),
                 drawing: CGRect(
                     x: card.content.lowerBound,
                     y: card.frame.minY,
@@ -574,20 +574,20 @@ package final class MarkdownSurfaceView: UIView {
             )
         }
 
-        /// Returns the parts of a unit's lines without its wide formulas.
-        static func lines(of unit: PlacedUnit) -> [Self] {
-            let drawing = unit.layout.drawingBounds
-            return unit.lineRuns.enumerated().map { index, run in
-                let top = unit.layout.top(ofLines: run)
+        /// Returns the parts of a fragment's lines without its wide formulas.
+        static func lines(of fragment: PlacedFragment) -> [Self] {
+            let drawing = fragment.layout.drawingBounds
+            return fragment.lineRuns.enumerated().map { index, run in
+                let top = fragment.layout.top(ofLines: run)
                 return Self(
                     content: .lines(run),
                     run: index,
-                    card: unit.card,
+                    card: fragment.card,
                     drawing: CGRect(
                         x: drawing.minX,
                         y: top,
                         width: drawing.width,
-                        height: unit.layout.bottom(ofLines: run) - top
+                        height: fragment.layout.bottom(ofLines: run) - top
                     )
                 )
             }
@@ -1334,7 +1334,7 @@ package final class MarkdownSurfaceView: UIView {
         }
         return ShownLink(
             destination: placed.destination,
-            frames: visibleFrames(of: areas(of: placed.link.frames, in: placed.unit))
+            frames: visibleFrames(of: areas(of: placed.link.frames, in: placed.fragment))
         )
     }
 
@@ -1611,12 +1611,12 @@ package final class MarkdownSurfaceView: UIView {
             $0.superlayer === card.contentView.layer && $0.contents != nil && !$0.waitsToDraw
         }
         let scale = max(1, traitCollection.displayScale)
-        return layout.units(drawingIn: rect).allSatisfy { unit in
-            let unitTop = Self.pixelAligned(unit.top, in: layout, scale: scale)
-            let formulas = unit.layout.formulaCards.map { TilePart.formula($0, of: unit) }
-            return (TilePart.lines(of: unit) + formulas).filter { $0.card == id }.allSatisfy {
-                let partTop = Self.round(unitTop + $0.drawing.minY, scale: scale)
-                let partBottom = Self.round(unitTop + $0.drawing.maxY, scale: scale)
+        return layout.fragments(drawingIn: rect).allSatisfy { fragment in
+            let fragmentTop = Self.pixelAligned(fragment.top, in: layout, scale: scale)
+            let formulas = fragment.layout.formulaCards.map { TilePart.formula($0, of: fragment) }
+            return (TilePart.lines(of: fragment) + formulas).filter { $0.card == id }.allSatisfy {
+                let partTop = Self.round(fragmentTop + $0.drawing.minY, scale: scale)
+                let partBottom = Self.round(fragmentTop + $0.drawing.maxY, scale: scale)
                 let shown = CGRect(
                     x: $0.drawing.minX - card.contentLeft,
                     y: partTop - top,
@@ -1912,16 +1912,16 @@ package final class MarkdownSurfaceView: UIView {
         placeCards(in: area, of: layout, scale: scale)
         var needed: Set<TileKey> = []
         var tilesOffScreen: [(tile: TileLayer, distance: CGFloat)] = []
-        for unit in layout.units(drawingIn: area) {
-            var parts = unit.layout.formulaCards.map { TilePart.formula($0, of: unit) }
-            parts += TilePart.lines(of: unit)
+        for fragment in layout.fragments(drawingIn: area) {
+            var parts = fragment.layout.formulaCards.map { TilePart.formula($0, of: fragment) }
+            parts += TilePart.lines(of: fragment)
             var fadingAreas: [FadeArea]?
-            let unitTop = Self.pixelAligned(unit.top, in: layout, scale: scale)
+            let fragmentTop = Self.pixelAligned(fragment.top, in: layout, scale: scale)
             for part in parts {
                 let host = tileHost(for: part)
                 let drawing = Self.integral(part.drawing, scale: scale)
-                let partTop = Self.round(unitTop + part.drawing.minY, scale: scale)
-                let partBottom = Self.round(unitTop + part.drawing.maxY, scale: scale)
+                let partTop = Self.round(fragmentTop + part.drawing.minY, scale: scale)
+                let partBottom = Self.round(fragmentTop + part.drawing.maxY, scale: scale)
                 guard partBottom > area.minY, partTop < area.maxY, partBottom > partTop else {
                     continue
                 }
@@ -1937,7 +1937,7 @@ package final class MarkdownSurfaceView: UIView {
                     let rowDistance = max(0, visible.minY - bottom, top - visible.maxY)
                     for (column, span) in host.columns(of: drawing) {
                         let key = TileKey(
-                            unit: unit.id,
+                            fragment: fragment.id,
                             run: part.run,
                             formulaPiece: part.card?.formulaPiece,
                             row: row,
@@ -1950,14 +1950,14 @@ package final class MarkdownSurfaceView: UIView {
                             width: span.upperBound - span.lowerBound,
                             height: bottom - top
                         )
-                        let origin = CGPoint(x: span.lowerBound, y: top - unitTop)
+                        let origin = CGPoint(x: span.lowerBound, y: top - fragmentTop)
                         let distance = max(rowDistance, host.distance(to: span))
                         let shown = tiles[key]
-                        let isCurrent = shown?.layout === unit.layout
+                        let isCurrent = shown?.layout === fragment.layout
                         let staysDrawn =
                             isCurrent
                             || shown?.takeLayout(
-                                unit.layout,
+                                fragment.layout,
                                 content: part.content,
                                 size: frame.size,
                                 origin: origin,
@@ -1967,7 +1967,7 @@ package final class MarkdownSurfaceView: UIView {
                         if !staysDrawn {
                             shown?.clear()
                             tile.configure(
-                                layout: unit.layout,
+                                layout: fragment.layout,
                                 content: part.content,
                                 origin: origin,
                                 traits: traitCollection,
@@ -1980,7 +1980,7 @@ package final class MarkdownSurfaceView: UIView {
                             if part.run != nil {
                                 fadingAreas =
                                     fadingAreas
-                                    ?? self.fadingAreas(of: unit, in: layout, near: area)
+                                    ?? self.fadingAreas(of: fragment, in: layout, near: area)
                                 areas = fadingAreas ?? []
                             }
                             tile.fadeIn(areas)
@@ -2055,28 +2055,28 @@ package final class MarkdownSurfaceView: UIView {
         let waitingStart = layout.firstWaitingOffset(in: area.minY..<area.maxY)
         var end = shownEnd
         var words: [Int] = []
-        for unit in layout.units(drawingIn: area) {
-            guard let root = layout.shownUnit(unit.id)?.unit.records.first,
+        for fragment in layout.fragments(drawingIn: area) {
+            guard let root = layout.shownFragment(fragment.id)?.element.records.first,
                 root.end > shownEnd
             else {
                 continue
             }
-            guard unit.layout.textLength <= FadeSchedule.longestText else {
+            guard fragment.layout.textLength <= FadeSchedule.longestText else {
                 end = max(end, Int(root.end))
                 continue
             }
-            guard let text = sourcedText(of: unit, in: layout) else {
+            guard let text = sourcedText(of: fragment, in: layout) else {
                 continue
             }
             let start = Int(root.start)
             end = max(end, text.sourceEnd ?? start + 1)
-            if let card = unit.card, cardViews[card] == nil,
+            if let card = fragment.card, cardViews[card] == nil,
                 let cardStart = layout.sourceRange(ofBlock: card.block)?.lowerBound,
                 cardStart >= shownEnd
             {
                 words.append(cardStart)
             } else if start >= shownEnd {
-                let isRow = unit.layout is TableRowLayout
+                let isRow = fragment.layout is TableRowLayout
                 words.append(start)
                 words += isRow ? [] : text.wordStarts(from: shownEnd).dropFirst()
             } else {
@@ -2116,7 +2116,7 @@ package final class MarkdownSurfaceView: UIView {
     private func shownEnd(of layout: DocumentLayout, in area: CGRect) -> Int {
         guard !layout.isComplete, area.maxY >= layout.height,
             layout.firstWaitingOffset(in: area.minY..<area.maxY) == nil,
-            let last = layout.lastUnit, last.layout.textLength <= FadeSchedule.longestText,
+            let last = layout.lastFragment, last.layout.textLength <= FadeSchedule.longestText,
             let text = sourcedText(of: last, in: layout),
             let block = layout.sourceRange(ofBlock: last.id.block),
             block.upperBound == layout.sourceEnd
@@ -2126,20 +2126,21 @@ package final class MarkdownSurfaceView: UIView {
         return text.sourceEnd ?? block.lowerBound
     }
 
-    /// Returns the text of a unit with its places in the source, or `nil` while a new style waits
-    /// for the layout.
-    private func sourcedText(of unit: PlacedUnit, in layout: DocumentLayout) -> SourcedText? {
-        if let known = sourcedTexts[unit.id], known.layout === unit.layout {
+    /// Returns the text of a fragment with its places in the source, or `nil` while a new style
+    /// waits for the layout.
+    private func sourcedText(of fragment: PlacedFragment, in layout: DocumentLayout) -> SourcedText?
+    {
+        if let known = sourcedTexts[fragment.id], known.layout === fragment.layout {
             return known.text
         }
-        guard let (shown, ranges) = layout.locatedRecords(of: unit),
+        guard let (shown, ranges) = layout.locatedRecords(of: fragment),
             let root = shown.records.first
         else {
             return nil
         }
-        let text = SourcedText(unit.layout.text, of: shown, ranges: ranges)
-        sourcedTexts[unit.id] = LocatedText(
-            layout: unit.layout,
+        let text = SourcedText(fragment.layout.text, of: shown, ranges: ranges)
+        sourcedTexts[fragment.id] = LocatedText(
+            layout: fragment.layout,
             text: text,
             source: Int(root.start)..<Int(max(root.start, root.end))
         )
@@ -2175,7 +2176,7 @@ package final class MarkdownSurfaceView: UIView {
         }
         sourcedTexts = sourcedTexts.filter { id, located in
             fades?.isFading(located.source, now: now) ?? false
-                && layout?.unit(id)?.layout === located.layout
+                && layout?.fragment(id)?.layout === located.layout
         }
     }
 
@@ -2211,43 +2212,43 @@ package final class MarkdownSurfaceView: UIView {
         return fadeStart(at: start)
     }
 
-    /// Returns the areas of a unit that fade in, in the coordinates of the unit.
+    /// Returns the areas of a fragment that fade in, in the coordinates of the fragment.
     ///
     /// The areas cover the lines of every tile that reaches into the drawn part of the document.
     ///
-    /// A unit that is new fades in with its first word, except for the words that start later. What
-    /// starts with the unit's card fades in with the card, so it gives no area.
+    /// A fragment that is new fades in with its first word, except for the words that start later.
+    /// What starts with the fragment's card fades in with the card, so it gives no area.
     ///
     /// - Returns: `nil` while a new style waits for the layout, which then shows what it showed
     ///   before.
     private func fadingAreas(
-        of unit: PlacedUnit,
+        of fragment: PlacedFragment,
         in layout: DocumentLayout,
         near area: CGRect
     ) -> [FadeArea]? {
-        guard let fades, unit.layout.textLength <= FadeSchedule.longestText,
-            let root = layout.shownUnit(unit.id)?.unit.records.first,
+        guard let fades, fragment.layout.textLength <= FadeSchedule.longestText,
+            let root = layout.shownFragment(fragment.id)?.element.records.first,
             fades.isFading(Int(root.start)..<Int(max(root.start, root.end)), now: currentTime())
         else {
             return []
         }
-        guard let text = sourcedText(of: unit, in: layout) else {
+        guard let text = sourcedText(of: fragment, in: layout) else {
             return nil
         }
         var ranges = fades.fadingRanges(in: text, now: currentTime())
-        var unitStart = fadeStart(at: Int(root.start))
-        if let card = unit.card, let start = cardViews[card]?.fadeStart {
+        var elementStart = fadeStart(at: Int(root.start))
+        if let card = fragment.card, let start = cardViews[card]?.fadeStart {
             ranges.removeAll { $0.start == start }
-            unitStart = unitStart == start ? nil : unitStart
+            elementStart = elementStart == start ? nil : elementStart
         }
         let heights = area.insetBy(dx: 0, dy: -DocumentLayout.maximumTileHeight)
         return FadeArea.areas(
             of: ranges,
-            unitStart: unitStart,
-            in: unit.layout,
-            lines: unit.layout.lineIndices(
+            elementStart: elementStart,
+            in: fragment.layout,
+            lines: fragment.layout.lineIndices(
                 drawingIn: heights.minY..<heights.maxY,
-                placedAt: unit.top
+                placedAt: fragment.top
             ),
             text: text
         )
@@ -2750,7 +2751,7 @@ package final class MarkdownSurfaceView: UIView {
         remove(host.view, of: host.controller)
     }
 
-    /// Where the tiles of a part of a unit go, and which columns of the part they draw.
+    /// Where the tiles of a part of a fragment go, and which columns of the part they draw.
     private struct TileHost {
         /// The layer that the tiles are sublayers of.
         var layer: CALayer
@@ -2758,12 +2759,12 @@ package final class MarkdownSurfaceView: UIView {
         /// The point in the view's coordinates at the origin of ``layer``.
         var origin: CGPoint
 
-        /// The horizontal range in the unit's coordinates that the reader sees, or `nil` when the
-        /// part does not scroll sideways and draws its whole width.
+        /// The horizontal range in the fragment's coordinates that the reader sees, or `nil` when
+        /// the part does not scroll sideways and draws its whole width.
         var visible: Range<CGFloat>?
 
-        /// Returns the columns to draw, each with its index and its horizontal range in the unit's
-        /// coordinates.
+        /// Returns the columns to draw, each with its index and its horizontal range in the
+        /// fragment's coordinates.
         ///
         /// A part that does not scroll draws one column as wide as the part. A part on a card draws
         /// the columns of ``MarkdownSurfaceView/cardColumnWidth`` that lie within half the card's
@@ -2794,14 +2795,14 @@ package final class MarkdownSurfaceView: UIView {
     /// however wide it is.
     nonisolated static let cardColumnWidth: CGFloat = 512
 
-    /// Returns the columns of a card's unit that lie within half the card's width of the
-    /// part that the reader sees.
+    /// Returns the columns of a card's fragment that lie within half the card's width of the part
+    /// that the reader sees.
     ///
-    /// A unit narrower than the content has no columns once the reader scrolls past its end.
+    /// A fragment narrower than the content has no columns once the reader scrolls past its end.
     ///
     /// - Parameters:
-    ///   - drawing: The area that the unit draws, in the unit's coordinates.
-    ///   - visible: The horizontal range that the reader sees, in the unit's coordinates.
+    ///   - drawing: The area that the fragment draws, in the fragment's coordinates.
+    ///   - visible: The horizontal range that the reader sees, in the fragment's coordinates.
     /// - Returns: Each column's index and horizontal range, from left to right.
     package nonisolated static func cardColumns(
         of drawing: CGRect,
@@ -2823,7 +2824,7 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Returns the host of the tiles of a part of a unit.
+    /// Returns the host of the tiles of a part of a fragment.
     ///
     /// A part on a card draws in the card's content, and any other part draws in the view's own
     /// layer.
@@ -3342,15 +3343,15 @@ package final class MarkdownSurfaceView: UIView {
         set {}
     }
 
-    /// The units as VoiceOver elements, each followed by the elements of its links, and a container
-    /// for each table.
+    /// The fragments as VoiceOver elements, each followed by the elements of its links, and a
+    /// container for each table.
     ///
-    /// Each heading and each item of a list in a unit has an element, and so has each formula and
-    /// each run of text between two of them. The elements stay while the document has the unit, so
-    /// that VoiceOver keeps its place while text streams in. The number of an item whose text turns
-    /// into a table keeps the element of the item. An image that a renderer draws is part of the
-    /// text around it, as its alternative text, and has an element of its own after the links of
-    /// the unit, so that VoiceOver reaches a button in the renderer's view.
+    /// Each heading and each item of a list in a fragment has an element, and so has each formula
+    /// and each run of text between two of them. The elements stay while the document has the
+    /// fragment, so that VoiceOver keeps its place while text streams in. The number of an item
+    /// whose text turns into a table keeps the element of the item. An image that a renderer draws
+    /// is part of the text around it, as its alternative text, and has an element of its own after
+    /// the links of the fragment, so that VoiceOver reaches a button in the renderer's view.
     package override var accessibilityElements: [Any]? {
         get {
             if let cachedElements {
@@ -3395,25 +3396,25 @@ package final class MarkdownSurfaceView: UIView {
             }
         }
         var lastCard: CardID?
-        let units = layout.allUnits()
-        var words = Self.openingWords(of: units)
-        var knownUnits = self.spokenUnits
+        let fragments = layout.allFragments()
+        var words = Self.openingWords(of: fragments)
+        var knownFragments = self.spokenUnits
         var spokenUnits: [LayoutFragmentID: SpokenUnit] = [:]
         var tableElements: [CardID: TableElement] = [:]
         var hasTasks = false
-        for (index, unit) in units.enumerated() {
-            let startsCard = unit.card != lastCard
-            lastCard = unit.card
-            if let id = unit.card, unit.layout is TableRowLayout {
+        for (index, fragment) in fragments.enumerated() {
+            let startsCard = fragment.card != lastCard
+            lastCard = fragment.card
+            if let id = fragment.card, fragment.layout is TableRowLayout {
                 if startsCard {
-                    appendCustomBlocks(above: unit.top)
-                    let end = units[index...].firstIndex { $0.card != id } ?? units.endIndex
-                    let rows = units[index..<end]
-                    let known = self.tableElements[id].flatMap { $0.holds(unit) ? $0 : nil }
+                    appendCustomBlocks(above: fragment.top)
+                    let end = fragments[index...].firstIndex { $0.card != id } ?? fragments.endIndex
+                    let rows = fragments[index..<end]
+                    let known = self.tableElements[id].flatMap { $0.holds(fragment) ? $0 : nil }
                     let table = known ?? TableElement(surface: self)
                     table.update(
                         rows: rows,
-                        rowCount: layout.unitCount(ofBlock: id.block),
+                        rowCount: layout.elementCount(ofBlock: id.block),
                         words: words
                     )
                     tableElements[id] = table
@@ -3421,39 +3422,43 @@ package final class MarkdownSurfaceView: UIView {
                 }
                 continue
             }
-            appendCustomBlocks(above: unit.top)
-            if let id = unit.card, startsCard, let card = cards[id] {
+            appendCustomBlocks(above: fragment.top)
+            if let id = fragment.card, startsCard, let card = cards[id] {
                 elements.append(contentsOf: makeHeaderElements(of: card))
             }
-            guard !unit.isMarker || Self.isRead(marker: unit.layout) else {
+            guard !fragment.isMarker || Self.isRead(marker: fragment.layout) else {
                 continue
             }
-            if unit.isMarker, knownUnits[unit.id] == nil, index > 0 {
-                let above = units[index - 1].id
-                knownUnits[unit.id] =
-                    knownUnits[above.next]
-                    ?? spokenUnits[above].map { SpokenUnit(unit, in: self, splitFrom: $0) }
+            if fragment.isMarker, knownFragments[fragment.id] == nil, index > 0 {
+                let above = fragments[index - 1].id
+                knownFragments[fragment.id] =
+                    knownFragments[above.next]
+                    ?? spokenUnits[above].map { SpokenUnit(fragment, in: self, splitFrom: $0) }
             }
-            let spoken = knownUnits[unit.id] ?? SpokenUnit(unit, in: self)
-            spoken.update(unit, in: self)
-            spokenUnits[unit.id] = spoken
-            if unit.card == nil || spoken.hasFormulas {
+            let spoken = knownFragments[fragment.id] ?? SpokenUnit(fragment, in: self)
+            spoken.update(fragment, in: self)
+            spokenUnits[fragment.id] = spoken
+            if fragment.card == nil || spoken.hasFormulas {
                 words = spoken.ownWords ?? words
                 spoken.words = words
             }
             hasTasks = hasTasks || spoken.hasTasks
-            elements += spoken.elements(of: unit, in: self, frame: accessibilityFrame(of: unit))
-            elements += unit.layout.images.compactMap { image in
+            elements += spoken.elements(
+                of: fragment,
+                in: self,
+                frame: accessibilityFrame(of: fragment)
+            )
+            elements += fragment.layout.images.compactMap { image in
                 spoken.isInLink(image)
-                    ? nil : imageElement(for: PlacedImage(image, unitTop: unit.top))
+                    ? nil : imageElement(for: PlacedImage(image, fragmentTop: fragment.top))
             }
         }
         self.spokenUnits = spokenUnits
         self.tableElements = tableElements
         taskWords =
             hasTasks
-            ? Self.firstWords(of: units.lazy.filter { $0.card == nil })
-                ?? Self.openingWords(of: units) : nil
+            ? Self.firstWords(of: fragments.lazy.filter { $0.card == nil })
+                ?? Self.openingWords(of: fragments) : nil
         codeHeaders = codeHeaders.filter { cards[$0.key] != nil }
         appendCustomBlocks(above: .infinity)
         return elements
@@ -3465,17 +3470,18 @@ package final class MarkdownSurfaceView: UIView {
     /// They are the first words outside code and tables. In a document without such words, they are
     /// those of its first 32 table rows together, because one row often has too few of them to tell
     /// a language. The limit keeps an update of a long table of numbers fast.
-    private static func openingWords(of units: [PlacedUnit]) -> SpokenUnit.Words? {
-        let text = units.lazy.filter { $0.card == nil }.compactMap(words(of:)).first
+    private static func openingWords(of fragments: [PlacedFragment]) -> SpokenUnit.Words? {
+        let text = fragments.lazy.filter { $0.card == nil }.compactMap(words(of:)).first
         if let text {
             return text
         }
-        return firstWords(of: units.lazy.filter { $0.layout is TableRowLayout })
+        return firstWords(of: fragments.lazy.filter { $0.layout is TableRowLayout })
     }
 
-    /// Returns the words of the first 32 units together, or `nil` if they have no words.
-    private static func firstWords(of units: some Sequence<PlacedUnit>) -> SpokenUnit.Words? {
-        let words = units.prefix(32).compactMap(words(of:))
+    /// Returns the words of the first 32 fragments together, or `nil` if they have no words.
+    private static func firstWords(of elements: some Sequence<PlacedFragment>) -> SpokenUnit.Words?
+    {
+        let words = elements.prefix(32).compactMap(words(of:))
         guard !words.isEmpty else {
             return nil
         }
@@ -3498,28 +3504,28 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Returns the words of a unit beside its formulas, or `nil` for a unit without words.
-    private static func words(of unit: PlacedUnit) -> SpokenUnit.Words? {
-        let text = unit.layout.textBesideFormulas
+    /// Returns the words of a fragment beside its formulas, or `nil` for a fragment without words.
+    private static func words(of fragment: PlacedFragment) -> SpokenUnit.Words? {
+        let text = fragment.layout.textBesideFormulas
         return SpokenUnit.hasWords(text)
-            ? SpokenUnit.Words(serials: [unit.serial], text: text) : nil
+            ? SpokenUnit.Words(serials: [fragment.serial], text: text) : nil
     }
 
     /// Returns whether VoiceOver reads the markers beside a card, which it does for a number and
     /// for a task.
     ///
     /// A bullet alone would only stop the reader before the card.
-    private static func isRead(marker: any UnitLayout) -> Bool {
+    private static func isRead(marker: any LayoutFragment) -> Bool {
         !marker.tasks.isEmpty
             || marker.text.unicodeScalars.contains { $0.properties.numericType != nil }
     }
 
-    private func accessibilityFrame(of unit: PlacedUnit) -> CGRect {
-        guard !unit.isMarker else {
-            let text = unit.layout.frames(of: [0..<unit.layout.textLength]).joined()
-            return text.reduce(CGRect.null) { $0.union($1) }.offsetBy(dx: 0, dy: unit.top)
+    private func accessibilityFrame(of fragment: PlacedFragment) -> CGRect {
+        guard !fragment.isMarker else {
+            let text = fragment.layout.frames(of: [0..<fragment.layout.textLength]).joined()
+            return text.reduce(CGRect.null) { $0.union($1) }.offsetBy(dx: 0, dy: fragment.top)
         }
-        let extent = unit.verticalExtent
+        let extent = fragment.verticalExtent
         return CGRect(
             x: 0,
             y: extent.lowerBound,
@@ -3528,12 +3534,14 @@ package final class MarkdownSurfaceView: UIView {
         )
     }
 
-    /// Returns the card that a unit lies on, or the cards of the wide formulas in it.
-    func cards(of unit: PlacedUnit) -> [CardID] {
-        if let card = unit.card {
+    /// Returns the card that a fragment lies on, or the cards of the wide formulas in it.
+    func cards(of fragment: PlacedFragment) -> [CardID] {
+        if let card = fragment.card {
             return [card]
         }
-        return unit.layout.formulaCards.map { CardID(block: unit.id.block, formulaPiece: $0.id) }
+        return fragment.layout.formulaCards.map {
+            CardID(block: fragment.id.block, formulaPiece: $0.id)
+        }
     }
 
     /// Scrolls the content of a card sideways as ``CardView/scrollByPage(_:)`` does.
@@ -3544,13 +3552,14 @@ package final class MarkdownSurfaceView: UIView {
         cardViews[card]?.scrollByPage(direction) ?? false
     }
 
-    /// Returns rectangles of a unit in the view's coordinates, each with the card that it lies on.
-    func areas(of rects: [CGRect], in unit: PlacedUnit) -> [CardContentElement.Area] {
+    /// Returns rectangles of a fragment in the view's coordinates, each with the card that it lies
+    /// on.
+    func areas(of rects: [CGRect], in fragment: PlacedFragment) -> [CardContentElement.Area] {
         rects.map { rect in
-            let formulaCard = unit.layout.formulaCard(at: rect.midY)
+            let formulaCard = fragment.layout.formulaCard(at: rect.midY)
             return CardContentElement.Area(
-                rect: rect.offsetBy(dx: 0, dy: unit.top),
-                card: layout?.card(of: unit, formulaCard: formulaCard)
+                rect: rect.offsetBy(dx: 0, dy: fragment.top),
+                card: layout?.card(of: fragment, formulaCard: formulaCard)
             )
         }
     }
@@ -3836,7 +3845,7 @@ package class CardContentElement: UIAccessibilityElement {
     }
 }
 
-/// A layer that draws one run of lines or one wide formula of a laid-out unit.
+/// A layer that draws one run of lines or one wide formula of a laid-out fragment.
 ///
 /// The layer draws on the main thread. On an iPhone 17 Pro with iOS 27.0.1 (2026-12-15), drawing
 /// asynchronously made the main thread wait for Core Animation's drawing thread at the end of each
@@ -3852,7 +3861,7 @@ final class TileLayer: CALayer {
     }
 
     /// The layout that the tile draws, or `nil` for a tile that shows nothing.
-    private(set) var layout: (any UnitLayout)?
+    private(set) var layout: (any LayoutFragment)?
     private var content = Content.lines(0..<0)
     private var origin: CGPoint = .zero
     private var traits = UITraitCollection()
@@ -3867,7 +3876,7 @@ final class TileLayer: CALayer {
     /// A dynamic color can give another color later although the traits stay the same.
     private var drawnColors: [UIColor] = []
 
-    /// The parts of the unit that fade in, in the unit's coordinates.
+    /// The parts of the fragment that fade in, in the fragment's coordinates.
     private var fadingAreas: [FadeArea] = []
 
     override init() {
@@ -3888,13 +3897,13 @@ final class TileLayer: CALayer {
     /// Sets what the tile draws.
     ///
     /// - Parameters:
-    ///   - layout: The unit's layout.
+    ///   - layout: The fragment's layout.
     ///   - content: The part of the layout to draw.
-    ///   - origin: The point of the unit's coordinates at the tile's top-left corner.
+    ///   - origin: The point of the fragment's coordinates at the tile's top-left corner.
     ///   - traits: The traits that colors resolve with.
     ///   - scale: The display scale.
     func configure(
-        layout: any UnitLayout,
+        layout: any LayoutFragment,
         content: Content,
         origin: CGPoint,
         traits: UITraitCollection,
@@ -3907,7 +3916,7 @@ final class TileLayer: CALayer {
         contentsScale = scale
     }
 
-    /// Takes a later layout of the tile's unit if the tile's lines draw the same in it.
+    /// Takes a later layout of the tile's fragment if the tile's lines draw the same in it.
     ///
     /// Text that streams in lays out its whole paragraph again, but most of the lines stay as they
     /// are. Their tiles keep their pictures, because drawing them again takes most of the time that
@@ -3917,12 +3926,13 @@ final class TileLayer: CALayer {
     ///   - layout: The later layout.
     ///   - content: The part of the later layout that the tile would draw.
     ///   - size: The size that the tile would have.
-    ///   - origin: The point of the unit's coordinates that would lie at the tile's top-left corner.
+    ///   - origin: The point of the fragment's coordinates that would lie at the tile's top-left
+    ///     corner.
     ///   - traits: The traits that dynamic colors resolve with now.
     /// - Returns: Whether the tile took the layout. Otherwise it stays as it was, and its picture
     ///   does not show the later layout.
     func takeLayout(
-        _ layout: any UnitLayout,
+        _ layout: any LayoutFragment,
         content: Content,
         size: CGSize,
         origin: CGPoint,
@@ -3942,23 +3952,24 @@ final class TileLayer: CALayer {
     }
 
     private func resolvedColors(
-        of layout: any UnitLayout,
+        of layout: any LayoutFragment,
         with traits: UITraitCollection
     ) -> [UIColor] {
         layout.comparedColors.map { $0.resolvedColor(with: traits) }
     }
 
-    /// Moves the tile, and draws it again if the point of the unit at its top-left corner changed.
+    /// Moves the tile, and draws it again if the point of the fragment at its top-left corner
+    /// changed.
     ///
     /// That point moves when the display scale changes, because the tile's edges stay on device
     /// pixels. A tile that waits to draw keeps waiting.
     ///
     /// - Parameters:
     ///   - frame: The frame in the coordinates of the tile's superlayer.
-    ///   - origin: The point of the unit's coordinates at the tile's top-left corner.
+    ///   - origin: The point of the fragment's coordinates at the tile's top-left corner.
     func setFrame(_ frame: CGRect, origin: CGPoint) {
-        let changesUnit = self.origin != origin
-        let changesMask = changesUnit || self.frame.size != frame.size
+        let changesFragment = self.origin != origin
+        let changesMask = changesFragment || self.frame.size != frame.size
         if self.frame != frame {
             self.frame = frame
         }
@@ -3966,7 +3977,7 @@ final class TileLayer: CALayer {
         if changesMask, !fadingAreas.isEmpty {
             fadeIn(fadingAreas)
         }
-        guard changesUnit else {
+        guard changesFragment else {
             return
         }
         if !waitsToDraw {
@@ -3974,9 +3985,9 @@ final class TileLayer: CALayer {
         }
     }
 
-    /// Fades some areas of the unit in, while the rest of the tile shows.
+    /// Fades some areas of the fragment in, while the rest of the tile shows.
     ///
-    /// - Parameter areas: The areas in the unit's coordinates, or none to show all of the tile.
+    /// - Parameter areas: The areas in the fragment's coordinates, or none to show all of the tile.
     func fadeIn(_ areas: [FadeArea]) {
         guard !areas.isEmpty else {
             removeFade()

@@ -1,30 +1,30 @@
 package import UIKit
 
-/// A place between two characters in the text of a document's laid-out units.
+/// A place between two characters in the text of a document's laid-out fragments.
 ///
-/// The text of the document puts one line break between two units. The position after the last
-/// character of a unit and the position before the first character of the next unit are then one
-/// step apart. Units that are not laid out have no text.
+/// The text of the document puts one line break between two fragments. The position after the last
+/// character of a fragment and the position before the first character of the next fragment are
+/// then one step apart. Fragments that are not laid out have no text.
 package struct DocumentTextPosition: Hashable, Sendable {
-    /// The unit that holds the position.
-    package var unit: LayoutFragmentID
+    /// The fragment that holds the position.
+    package var fragment: LayoutFragmentID
 
-    /// The UTF-16 offset in the unit's ``UnitLayout/text``.
+    /// The UTF-16 offset in the fragment's ``LayoutFragment/text``.
     package var offset: Int
 
     /// Creates a position.
     ///
     /// - Parameters:
-    ///   - unit: The unit that holds the position.
-    ///   - offset: The UTF-16 offset in the unit's text.
-    package init(unit: LayoutFragmentID, offset: Int) {
-        self.unit = unit
+    ///   - fragment: The fragment that holds the position.
+    ///   - offset: The UTF-16 offset in the fragment's text.
+    package init(fragment: LayoutFragmentID, offset: Int) {
+        self.fragment = fragment
         self.offset = offset
     }
 }
 
-/// The text of a unit in one of its layouts, which tells whether a later layout changed the text
-/// before a position.
+/// The text of a fragment in one of its layouts, which tells whether a later layout changed the
+/// text before a position.
 package struct FragmentText: Sendable {
     /// The serial number of the layout, which no other layout of the document has.
     fileprivate let serial: UInt64
@@ -46,39 +46,42 @@ package struct DocumentSelectionRect: Equatable, Sendable {
 }
 
 extension DocumentLayout {
-    /// The position before the first character of the laid-out units.
+    /// The position before the first character of the laid-out fragments.
     package var textStart: DocumentTextPosition? {
-        firstUnit.map { DocumentTextPosition(unit: $0.id, offset: 0) }
+        firstFragment.map { DocumentTextPosition(fragment: $0.id, offset: 0) }
     }
 
-    /// The position after the last character of the laid-out units.
+    /// The position after the last character of the laid-out fragments.
     package var textEnd: DocumentTextPosition? {
-        lastUnit.map { DocumentTextPosition(unit: $0.id, offset: $0.layout.textLength) }
+        lastFragment.map { DocumentTextPosition(fragment: $0.id, offset: $0.layout.textLength) }
     }
 
-    /// Returns the unit of a position and the position's offset in the unit's current text.
+    /// Returns the fragment of a position and the position's offset in the fragment's current text.
     ///
     /// - Parameter position: A position.
-    /// - Returns: The unit and an offset no larger than the length of its text, or `nil` once the
-    ///   document removed or replaced the unit's block.
-    package func resolve(_ position: DocumentTextPosition) -> (unit: PlacedUnit, offset: Int)? {
-        guard let unit = unit(position.unit) else {
+    /// - Returns: The fragment and an offset no larger than the length of its text, or `nil` once
+    ///   the document removed or replaced the fragment's block.
+    package func resolve(_ position: DocumentTextPosition) -> (
+        fragment: PlacedFragment, offset: Int
+    )? {
+        guard let fragment = fragment(position.fragment) else {
             return nil
         }
-        return (unit, min(max(0, position.offset), unit.layout.textLength))
+        return (fragment, min(max(0, position.offset), fragment.layout.textLength))
     }
 
-    /// Returns the text of the unit that holds a position.
+    /// Returns the text of the fragment that holds a position.
     ///
     /// - Parameter position: A position.
-    /// - Returns: The text, or `nil` once the document removed or replaced the unit's block.
-    package func unitText(at position: DocumentTextPosition) -> FragmentText? {
-        unit(position.unit).map {
+    /// - Returns: The text, or `nil` once the document removed or replaced the fragment's block.
+    package func fragmentText(at position: DocumentTextPosition) -> FragmentText? {
+        fragment(position.fragment).map {
             FragmentText(serial: $0.serial, text: $0.layout.text, length: $0.layout.textLength)
         }
     }
 
-    /// Returns whether the text before a position is the same as in an earlier text of its unit.
+    /// Returns whether the text before a position is the same as in an earlier text of its
+    /// fragment.
     ///
     /// New text in a stream usually lands after a position. Inline syntax that resolves can still
     /// change the text before it. For example, an autolink drops its angle brackets once its
@@ -86,24 +89,24 @@ extension DocumentLayout {
     ///
     /// - Parameters:
     ///   - position: A position.
-    ///   - earlier: The text of the position's unit in an earlier layout.
+    ///   - earlier: The text of the position's fragment in an earlier layout.
     /// - Returns: `false` if the text before the position changed, or if the document removed or
-    ///   replaced the unit's block.
+    ///   replaced the fragment's block.
     package func hasSameText(
         before position: DocumentTextPosition,
         as earlier: FragmentText
     ) -> Bool {
-        guard let unit = unit(position.unit) else {
+        guard let fragment = fragment(position.fragment) else {
             return false
         }
-        if unit.serial == earlier.serial {
+        if fragment.serial == earlier.serial {
             return true
         }
         let offset = position.offset
-        guard offset >= 0, offset <= earlier.length, offset <= unit.layout.textLength else {
+        guard offset >= 0, offset <= earlier.length, offset <= fragment.layout.textLength else {
             return false
         }
-        return unit.layout.text.utf16.prefix(offset)
+        return fragment.layout.text.utf16.prefix(offset)
             .elementsEqual(earlier.text.utf16.prefix(offset))
     }
 
@@ -115,7 +118,7 @@ extension DocumentLayout {
         _ first: DocumentTextPosition,
         _ second: DocumentTextPosition
     ) -> ComparisonResult? {
-        guard let order = compare(first.unit, second.unit) else {
+        guard let order = compare(first.fragment, second.fragment) else {
             return nil
         }
         guard order == .orderedSame else {
@@ -132,7 +135,7 @@ extension DocumentLayout {
     /// - Parameters:
     ///   - position: The position to start from.
     ///   - distance: The number of code units to move, which is negative to move back. The line
-    ///     break between two units counts as one.
+    ///     break between two fragments counts as one.
     /// - Returns: The position, or `nil` if it lies outside the text or the document removed or
     ///   replaced the block of `position`.
     package func position(
@@ -142,27 +145,27 @@ extension DocumentLayout {
         guard let start = resolve(position) else {
             return nil
         }
-        var unit = start.unit
+        var fragment = start.fragment
         var offset = start.offset
         var remaining = distance
         while true {
             let target = offset + remaining
-            if target >= 0, target <= unit.layout.textLength {
-                return DocumentTextPosition(unit: unit.id, offset: target)
+            if target >= 0, target <= fragment.layout.textLength {
+                return DocumentTextPosition(fragment: fragment.id, offset: target)
             }
             if remaining > 0 {
-                guard let next = self.unit(after: unit.id) else {
+                guard let next = self.fragment(after: fragment.id) else {
                     return nil
                 }
-                remaining -= unit.layout.textLength - offset + 1
-                unit = next
+                remaining -= fragment.layout.textLength - offset + 1
+                fragment = next
                 offset = 0
             } else {
-                guard let previous = self.unit(before: unit.id) else {
+                guard let previous = self.fragment(before: fragment.id) else {
                     return nil
                 }
                 remaining += offset + 1
-                unit = previous
+                fragment = previous
                 offset = previous.layout.textLength
             }
         }
@@ -171,12 +174,12 @@ extension DocumentLayout {
     /// Returns the position a number of characters away from another.
     ///
     /// A character is a grapheme cluster, as in
-    /// ``UnitLayout/characterRange(containing:)``.
+    /// ``LayoutFragment/characterRange(containing:)``.
     ///
     /// - Parameters:
     ///   - position: The position to start from.
     ///   - count: The number of characters to move, which is negative to move back. The line
-    ///     break between two units counts as one.
+    ///     break between two fragments counts as one.
     /// - Returns: The position, or `nil` if it lies outside the text or the document removed or
     ///   replaced the block of `position`.
     package func position(
@@ -186,40 +189,40 @@ extension DocumentLayout {
         guard let start = resolve(position) else {
             return nil
         }
-        var unit = start.unit
+        var fragment = start.fragment
         var offset = start.offset
         for _ in 0..<count.magnitude {
             if count > 0 {
-                if offset < unit.layout.textLength {
-                    offset = unit.layout.characterRange(containing: offset).upperBound
+                if offset < fragment.layout.textLength {
+                    offset = fragment.layout.characterRange(containing: offset).upperBound
                 } else {
-                    guard let next = self.unit(after: unit.id) else {
+                    guard let next = self.fragment(after: fragment.id) else {
                         return nil
                     }
-                    unit = next
+                    fragment = next
                     offset = 0
                 }
             } else if offset > 0 {
-                offset = unit.layout.characterRange(containing: offset - 1).lowerBound
+                offset = fragment.layout.characterRange(containing: offset - 1).lowerBound
             } else {
-                guard let previous = self.unit(before: unit.id) else {
+                guard let previous = self.fragment(before: fragment.id) else {
                     return nil
                 }
-                unit = previous
+                fragment = previous
                 offset = previous.layout.textLength
             }
         }
-        return DocumentTextPosition(unit: unit.id, offset: offset)
+        return DocumentTextPosition(fragment: fragment.id, offset: offset)
     }
 
     /// Returns the position a number of lines above or below another, nearest to the horizontal
     /// place of its caret.
     ///
     /// The move counts the laid-out lines from the caret's line and lands on the last one, as
-    /// ``UnitLayout/offset(closestTo:onLine:)`` finds the caret on it. A line that holds only part
-    /// of a character has no caret of its own, so a move down onto it lands after the character and
-    /// a move up lands before it. A caret on a card keeps its place past the edge of the card, so a
-    /// move from a part of a line that the card hides keeps its column.
+    /// ``LayoutFragment/offset(closestTo:onLine:)`` finds the caret on it. A line that holds only
+    /// part of a character has no caret of its own, so a move down onto it lands after the
+    /// character and a move up lands before it. A caret on a card keeps its place past the edge of
+    /// the card, so a move from a part of a line that the card hides keeps its column.
     ///
     /// - Parameters:
     ///   - position: The position to start from.
@@ -239,60 +242,62 @@ extension DocumentLayout {
         guard lines != 0 else {
             return position
         }
-        let caret = start.unit.layout.caretRect(at: start.offset)
-        var unit = start.unit
-        var line = start.unit.layout.line(ofCaretAt: start.offset) ?? -1
-        let place = caret.midX - offset(ofLine: line, in: unit, scrolledBy: offsets)
+        let caret = start.fragment.layout.caretRect(at: start.offset)
+        var fragment = start.fragment
+        var line = start.fragment.layout.line(ofCaretAt: start.offset) ?? -1
+        let place = caret.midX - offset(ofLine: line, in: fragment, scrolledBy: offsets)
         for _ in 0..<lines.magnitude {
-            let next = self.line(besideLine: line, of: unit, below: lines > 0) {
+            let next = self.line(besideLine: line, of: fragment, below: lines > 0) {
                 place + offset(of: $0.card, in: offsets)
             }
             guard let next else {
                 return nil
             }
-            (unit, line) = next
+            (fragment, line) = next
         }
-        guard unit.layout.lines.indices.contains(line) else {
+        guard fragment.layout.lines.indices.contains(line) else {
             return nil
         }
-        let x = place + offset(ofLine: line, in: unit, scrolledBy: offsets)
-        let layout = unit.layout
+        let x = place + offset(ofLine: line, in: fragment, scrolledBy: offsets)
+        let layout = fragment.layout
         var found = layout.offset(closestTo: x, onLine: line)
         if lines < 0, found > 0,
             layout.caretRect(at: found).minY >= layout.heights(ofLine: line).upperBound
         {
             found = layout.characterRange(containing: found - 1).lowerBound
         }
-        return DocumentTextPosition(unit: unit.id, offset: found)
+        return DocumentTextPosition(fragment: fragment.id, offset: found)
     }
 
-    /// Returns the unit and the index of the laid-out line above or below a line of a unit.
+    /// Returns the fragment and the index of the laid-out line above or below a line of a fragment.
     ///
     /// The result is `nil` if no line is there. The closure gives the horizontal place of the caret
-    /// in a unit. Markers beside a card are not a line of their own.
+    /// in a fragment. Markers beside a card are not a line of their own.
     private func line(
         besideLine line: Int,
-        of unit: PlacedUnit,
+        of fragment: PlacedFragment,
         below: Bool,
-        x: (PlacedUnit) -> CGFloat
-    ) -> (unit: PlacedUnit, line: Int)? {
-        if let target = unit.layout.line(besideLine: line, below: below) {
-            return (unit, target)
+        x: (PlacedFragment) -> CGFloat
+    ) -> (fragment: PlacedFragment, line: Int)? {
+        if let target = fragment.layout.line(besideLine: line, below: below) {
+            return (fragment, target)
         }
-        var neighbor = below ? self.unit(after: unit.id) : self.unit(before: unit.id)
+        var neighbor =
+            below ? self.fragment(after: fragment.id) : self.fragment(before: fragment.id)
         while let candidate = neighbor {
             if !candidate.isMarker,
                 let line = candidate.layout.line(enteredFromAbove: below, at: x(candidate))
             {
                 return (candidate, line)
             }
-            neighbor = below ? self.unit(after: candidate.id) : self.unit(before: candidate.id)
+            neighbor =
+                below ? self.fragment(after: candidate.id) : self.fragment(before: candidate.id)
         }
         return nil
     }
 
     /// Returns the number of UTF-16 code units from one position to another, with the line break
-    /// between two units counted as one.
+    /// between two fragments counted as one.
     ///
     /// - Returns: The distance, which is negative if `end` comes before `start`, or 0 once the
     ///   document removed or replaced the block of either position.
@@ -304,20 +309,20 @@ extension DocumentLayout {
             return -distance(from: end, to: start)
         }
         var total = 0
-        forEachUnit(from: start, to: end) { unit, range, isLast in
+        forEachFragment(from: start, to: end) { fragment, range, isLast in
             total += range.count + (isLast ? 0 : 1)
             return true
         }
         return total
     }
 
-    /// Returns the text between two positions, with a line break between two units.
+    /// Returns the text between two positions, with a line break between two fragments.
     ///
     /// - Returns: The text, which is empty if `end` does not come after `start`.
     package func text(from start: DocumentTextPosition, to end: DocumentTextPosition) -> String {
         var parts: [String] = []
-        forEachUnit(from: start, to: end) { unit, range, _ in
-            parts.append((unit.layout.text as NSString).substring(with: NSRange(range)))
+        forEachFragment(from: start, to: end) { fragment, range, _ in
+            parts.append((fragment.layout.text as NSString).substring(with: NSRange(range)))
             return true
         }
         return parts.joined(separator: "\n")
@@ -331,8 +336,8 @@ extension DocumentLayout {
         -> Bool
     {
         var hasText = false
-        forEachUnit(from: start, to: end) { unit, range, _ in
-            hasText = unit.layout.hasTextBesideThematicBreaks(in: range)
+        forEachFragment(from: start, to: end) { fragment, range, _ in
+            hasText = fragment.layout.hasTextBesideThematicBreaks(in: range)
             return !hasText
         }
         return hasText
@@ -340,11 +345,11 @@ extension DocumentLayout {
 
     /// Returns the text between two positions in the form that a reader copies.
     ///
-    /// Units of one block are joined by a line break and blocks by an empty line. Markers beside a
-    /// card share a line with the start of the code or the header row, as in the text of any other
-    /// item. A line break inside a paragraph becomes a line feed, and zero-width spaces are left
-    /// out. A formula gives its TeX with the delimiters of the source. A unit that the range only
-    /// touches at its edge adds nothing, and neither does a thematic break.
+    /// Fragments of one block are joined by a line break and blocks by an empty line. Markers
+    /// beside a card share a line with the start of the code or the header row, as in the text of
+    /// any other item. A line break inside a paragraph becomes a line feed, and zero-width spaces
+    /// are left out. A formula gives its TeX with the delimiters of the source. A fragment that the
+    /// range only touches at its edge adds nothing, and neither does a thematic break.
     ///
     /// The cells of a table row are joined by tabs. A line break inside a cell becomes a space when
     /// the range holds more than that cell, because a spreadsheet starts a new row at each line
@@ -354,10 +359,10 @@ extension DocumentLayout {
     package func copiedText(from start: DocumentTextPosition, to end: DocumentTextPosition)
         -> String
     {
-        var parts: [(unit: PlacedUnit, range: Range<Int>, text: String)] = []
-        forEachUnit(from: start, to: end) { unit, range, _ in
-            if let text = unit.layout.copiedText(in: range) {
-                parts.append((unit, range, text))
+        var parts: [(fragment: PlacedFragment, range: Range<Int>, text: String)] = []
+        forEachFragment(from: start, to: end) { fragment, range, _ in
+            if let text = fragment.layout.copiedText(in: range) {
+                parts.append((fragment, range, text))
             }
             return true
         }
@@ -370,16 +375,16 @@ extension DocumentLayout {
         var text = ""
         for (index, part) in parts.enumerated() {
             if index > 0 {
-                let above = parts[index - 1].unit
-                if !above.id.isInSameBlock(as: part.unit.id) {
+                let above = parts[index - 1].fragment
+                if !above.id.isInSameBlock(as: part.fragment.id) {
                     text += "\n\n"
                 } else if !above.isMarker
-                    || !PartID.isPart(part.unit.id.block, rightAfter: above.id.block)
+                    || !PartID.isPart(part.fragment.id.block, rightAfter: above.id.block)
                 {
                     text += "\n"
                 }
             }
-            if let row = part.unit.layout as? TableRowLayout,
+            if let row = part.fragment.layout as? TableRowLayout,
                 parts.count > 1 || row.spansCells(part.range)
             {
                 text += part.text.replacing("\u{2028}", with: " ")
@@ -415,79 +420,82 @@ extension DocumentLayout {
     /// Returns the part of the document between two positions, which can be written as Markdown or
     /// as HTML.
     ///
-    /// The call builds only the text of the units that the part cuts again, and collects the
+    /// The call builds only the text of the fragments that the part cuts again, and collects the
     /// others. It also builds the last one again if that has an image or a waiting formula, because
     /// either can still be hidden while the document streams.
     ///
-    /// - Returns: `nil` if `end` does not come after `start`, and when ``locatedRecords(of:)`` finds
-    ///   no records for a unit that the part cuts.
+    /// - Returns: `nil` if `end` does not come after `start`, and when ``locatedRecords(of:)``
+    ///   finds no records for a fragment that the part cuts.
     func excerpt(
         from start: DocumentTextPosition,
         to end: DocumentTextPosition
     ) -> DocumentExcerpt? {
-        var selected: [(unit: PlacedUnit, shown: LayoutUnit, range: Range<Int>)] = []
-        forEachUnit(from: start, to: end) { unit, range, _ in
-            if !range.isEmpty, let shown = shownUnit(unit.id)?.unit {
-                selected.append((unit, shown, range))
+        var selected: [(fragment: PlacedFragment, shown: TextElement, range: Range<Int>)] = []
+        forEachFragment(from: start, to: end) { fragment, range, _ in
+            if !range.isEmpty, let shown = shownFragment(fragment.id)?.element {
+                selected.append((fragment, shown, range))
             }
             return true
         }
         guard let first = selected.first, let last = selected.last else {
             return nil
         }
-        lazy var firstText = sourcedText(of: first.unit)
-        lazy var lastText = selected.count == 1 ? firstText : sourcedText(of: last.unit)
+        lazy var firstText = sourcedText(of: first.fragment)
+        lazy var lastText = selected.count == 1 ? firstText : sourcedText(of: last.fragment)
         let lower =
             first.range.lowerBound > 0
             ? firstText?.sourceStart(at: first.range.lowerBound)
             : first.shown.records.first.map { Int($0.start) }
         let mayHideText = last.shown.records.contains { $0.kind == .image || $0.isWaitingFormula }
         let upper =
-            last.range.upperBound < last.unit.layout.textLength
+            last.range.upperBound < last.fragment.layout.textLength
             ? lastText?.sourceEnd(at: last.range.upperBound)
             : (mayHideText ? lastText?.sourceEnd : nil)
                 ?? last.shown.records.first.map { Int($0.end) }
         guard let lower, let upper, lower < upper else {
             return nil
         }
-        var units: [LayoutUnit] = []
+        var elements: [TextElement] = []
         var above: LayoutFragmentID?
-        for (unit, shown, _) in selected {
-            let startsBlock = above?.isInSameBlock(as: unit.id) != true
+        for (fragment, shown, _) in selected {
+            let startsBlock = above?.isInSameBlock(as: fragment.id) != true
             let needsFirst = [.table, .code].contains(shown.records.first?.kind)
-            if startsBlock, needsFirst, unit.id.index > 0, let first = firstUnit(besides: unit.id) {
-                units.append(first)
+            if startsBlock, needsFirst, fragment.id.index > 0,
+                let first = firstElement(besides: fragment.id)
+            {
+                elements.append(first)
             }
-            units.append(shown)
-            above = unit.id
+            elements.append(shown)
+            above = fragment.id
         }
-        return DocumentExcerpt(units: units, range: UInt32(lower)..<UInt32(upper))
+        return DocumentExcerpt(elements: elements, range: UInt32(lower)..<UInt32(upper))
     }
 
-    /// Returns the text of a unit with its places in the source, or `nil` when
+    /// Returns the text of a fragment with its places in the source, or `nil` when
     /// ``locatedRecords(of:)`` finds none.
-    private func sourcedText(of unit: PlacedUnit) -> SourcedText? {
-        locatedRecords(of: unit).map { shown, ranges in
-            SourcedText(unit.layout.text, of: shown, ranges: ranges)
+    private func sourcedText(of fragment: PlacedFragment) -> SourcedText? {
+        locatedRecords(of: fragment).map { shown, ranges in
+            SourcedText(fragment.layout.text, of: shown, ranges: ranges)
         }
     }
 
-    /// Finds what each record of a unit shows in the unit's text.
+    /// Finds what each record of a fragment shows in the fragment's text.
     ///
-    /// The layout does not keep these places, so the call builds the text of the unit again.
+    /// The layout does not keep these places, so the call builds the text of the fragment again.
     ///
-    /// - Parameter unit: A laid-out unit.
-    /// - Returns: The unit with the UTF-16 offsets of what each of its records shows, or `nil` for a
-    ///   record that shows nothing. The result is `nil` when the unit is not laid out. It is also
-    ///   `nil` when a new image renderer waits for the layout, the unit shows no box of an earlier
-    ///   one, and the text leaves out an image whose address has not arrived.
-    func locatedRecords(of unit: PlacedUnit) -> (shown: LayoutUnit, ranges: [Range<Int>?])? {
-        guard let (shown, style) = shownUnit(unit.id) else {
+    /// - Parameter fragment: A laid-out fragment.
+    /// - Returns: The fragment with the UTF-16 offsets of what each of its records shows, or `nil`
+    ///   for a record that shows nothing. The result is `nil` when the fragment is not laid out. It
+    ///   is also `nil` when a new image renderer waits for the layout, the fragment shows no box of
+    ///   an earlier one, and the text leaves out an image whose address has not arrived.
+    func locatedRecords(of fragment: PlacedFragment) -> (shown: TextElement, ranges: [Range<Int>?])?
+    {
+        guard let (shown, style) = shownFragment(fragment.id) else {
             return nil
         }
-        for renderer in [imageRenderer, unit.layout.images.first?.renderer, nil] {
+        for renderer in [imageRenderer, fragment.layout.images.first?.renderer, nil] {
             if let ranges = recordRanges(
-                of: unit,
+                of: fragment,
                 showing: shown,
                 style: style,
                 imageRenderer: renderer
@@ -498,18 +506,19 @@ extension DocumentLayout {
         return nil
     }
 
-    /// Finds what each record of a unit shows in the unit's text, or returns `nil` when a style and
-    /// an image renderer give other text, or the core refuses the text now.
+    /// Finds what each record of a fragment shows in the fragment's text, or returns `nil` when a
+    /// style and an image renderer give other text, or the core refuses the text now.
     private func recordRanges(
-        of unit: PlacedUnit,
-        showing shown: LayoutUnit,
+        of fragment: PlacedFragment,
+        showing shown: TextElement,
         style: CoreLayoutStyle,
         imageRenderer: ImageRenderer?
     ) -> [Range<Int>?]? {
-        let block = (unit.layout as? TableRowLayout)?.block ?? unit.layout as? CoreBlockLayout
+        let block =
+            (fragment.layout as? TableRowLayout)?.block ?? fragment.layout as? CoreBlockLayout
         let simplification = block?.simplification ?? .none
         let fonts = simplification == .none ? CoreFontState.shared : try? CoreFontState()
-        let text = try? fonts?.unitText(
+        let text = try? fonts?.attributedText(
             of: shown.records,
             style: style.simplified(by: simplification),
             width: width,
@@ -518,7 +527,7 @@ extension DocumentLayout {
             simplification: simplification,
             locatesRecords: true
         )
-        guard let text, text.string.utf16.elementsEqual(unit.layout.text.utf16) else {
+        guard let text, text.string.utf16.elementsEqual(fragment.layout.text.utf16) else {
             return nil
         }
         return text.recordRanges.map { $0.isEmpty ? nil : $0 }
@@ -538,50 +547,53 @@ extension DocumentLayout {
     ///   - point: A point in points from the top-left corner of the document.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
     ///     distance is negative, by its id. A missing block has an offset of 0.
-    /// - Returns: The position in the laid-out unit nearest to the point, or `nil` if no unit is
-    ///   laid out.
+    /// - Returns: The position in the laid-out fragment nearest to the point, or `nil` if no
+    ///   fragment is laid out.
     package func closestPosition(
         to point: CGPoint,
         scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> DocumentTextPosition? {
-        guard let unit = unit(nearestTo: point) else {
+        guard let fragment = fragment(nearestTo: point) else {
             return nil
         }
-        let local = local(point, in: unit, scrolledBy: offsets)
-        guard let card = card(of: unit, at: local.y), !card.columns.contains(point.x) else {
-            return DocumentTextPosition(unit: unit.id, offset: unit.layout.offset(closestTo: local))
+        let local = local(point, in: fragment, scrolledBy: offsets)
+        guard let card = card(of: fragment, at: local.y), !card.columns.contains(point.x) else {
+            return DocumentTextPosition(
+                fragment: fragment.id,
+                offset: fragment.layout.offset(closestTo: local)
+            )
         }
         let left = card.columns.lowerBound + offset(of: card.id, in: offsets)
         let shown = left...(left + (card.columns.upperBound - card.columns.lowerBound))
-        let caret = Self.caret(atEdge: local, of: shown, in: unit.layout)
-        return DocumentTextPosition(unit: unit.id, offset: caret)
+        let caret = Self.caret(atEdge: local, of: shown, in: fragment.layout)
+        return DocumentTextPosition(fragment: fragment.id, offset: caret)
     }
 
     /// Returns the character under a point.
     ///
-    /// The unit nearest to the point finds the character, as ``UnitLayout/characterRange(at:)``
-    /// describes for its layout.
+    /// The fragment nearest to the point finds the character, as
+    /// ``LayoutFragment/characterRange(at:)`` describes for its layout.
     ///
     /// - Parameters:
     ///   - point: A point in points from the top-left corner of the document.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
     ///     distance is negative, by its id.
-    /// - Returns: The start and the end of the character, or `nil` if the nearest unit has no
-    ///   text or no unit is laid out.
+    /// - Returns: The start and the end of the character, or `nil` if the nearest fragment has no
+    ///   text or no fragment is laid out.
     package func character(
         at point: CGPoint,
         scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> (start: DocumentTextPosition, end: DocumentTextPosition)? {
-        guard let unit = unit(nearestTo: point) else {
+        guard let fragment = fragment(nearestTo: point) else {
             return nil
         }
-        let local = local(point, in: unit, scrolledBy: offsets)
-        guard let range = unit.layout.characterRange(at: local) else {
+        let local = local(point, in: fragment, scrolledBy: offsets)
+        guard let range = fragment.layout.characterRange(at: local) else {
             return nil
         }
         return (
-            DocumentTextPosition(unit: unit.id, offset: range.lowerBound),
-            DocumentTextPosition(unit: unit.id, offset: range.upperBound)
+            DocumentTextPosition(fragment: fragment.id, offset: range.lowerBound),
+            DocumentTextPosition(fragment: fragment.id, offset: range.upperBound)
         )
     }
 
@@ -592,21 +604,21 @@ extension DocumentLayout {
     ///   - isForward: Whether a formula that starts at the position counts, and not one that ends
     ///     there.
     /// - Returns: The start and the end of the formula, or `nil` without one and once the document
-    ///   removed or replaced the unit's block.
+    ///   removed or replaced the fragment's block.
     package func formula(
         at position: DocumentTextPosition,
         isForward: Bool
     ) -> (start: DocumentTextPosition, end: DocumentTextPosition)? {
-        guard let (unit, offset) = resolve(position) else {
+        guard let (fragment, offset) = resolve(position) else {
             return nil
         }
         let start = isForward ? offset : offset - 1
-        guard let range = unit.layout.formulas(in: start..<(start + 1)).first?.range else {
+        guard let range = fragment.layout.formulas(in: start..<(start + 1)).first?.range else {
             return nil
         }
         return (
-            DocumentTextPosition(unit: unit.id, offset: range.lowerBound),
-            DocumentTextPosition(unit: unit.id, offset: range.upperBound)
+            DocumentTextPosition(fragment: fragment.id, offset: range.lowerBound),
+            DocumentTextPosition(fragment: fragment.id, offset: range.upperBound)
         )
     }
 
@@ -624,30 +636,31 @@ extension DocumentLayout {
         to limit: DocumentTextPosition?,
         isForward: Bool
     ) -> DocumentTextPosition? {
-        guard var (unit, offset) = resolve(position) else {
+        guard var (fragment, offset) = resolve(position) else {
             return nil
         }
         while true {
-            let formulas = unit.layout.formulas
+            let formulas = fragment.layout.formulas
             let next = formulas.partitioningIndex {
                 isForward ? $0.range.lowerBound >= offset : $0.range.upperBound > offset
             }
             if isForward ? next < formulas.count : next > 0 {
                 let edge = DocumentTextPosition(
-                    unit: unit.id,
+                    fragment: fragment.id,
                     offset: isForward
                         ? formulas[next].range.lowerBound : formulas[next - 1].range.upperBound
                 )
                 let past: ComparisonResult = isForward ? .orderedDescending : .orderedAscending
                 return limit.map { compare(edge, $0) == past } == true ? nil : edge
             }
-            guard unit.id != limit?.unit,
-                let neighbor = isForward ? self.unit(after: unit.id) : self.unit(before: unit.id)
+            guard fragment.id != limit?.fragment,
+                let neighbor = isForward
+                    ? self.fragment(after: fragment.id) : self.fragment(before: fragment.id)
             else {
                 return nil
             }
-            unit = neighbor
-            offset = isForward ? 0 : unit.layout.textLength
+            fragment = neighbor
+            offset = isForward ? 0 : fragment.layout.textLength
         }
     }
 
@@ -666,18 +679,18 @@ extension DocumentLayout {
             return nil
         }
         var startOffset = first.offset
-        if startOffset < first.unit.layout.textLength {
-            startOffset = first.unit.layout.characterRange(containing: startOffset).lowerBound
+        if startOffset < first.fragment.layout.textLength {
+            startOffset = first.fragment.layout.characterRange(containing: startOffset).lowerBound
         }
-        let alignedStart = DocumentTextPosition(unit: first.unit.id, offset: startOffset)
-        guard first.unit.id != last.unit.id || first.offset != last.offset else {
+        let alignedStart = DocumentTextPosition(fragment: first.fragment.id, offset: startOffset)
+        guard first.fragment.id != last.fragment.id || first.offset != last.offset else {
             return (alignedStart, alignedStart)
         }
         var endOffset = last.offset
         if endOffset > 0 {
-            endOffset = last.unit.layout.characterRange(containing: endOffset - 1).upperBound
+            endOffset = last.fragment.layout.characterRange(containing: endOffset - 1).upperBound
         }
-        return (alignedStart, DocumentTextPosition(unit: last.unit.id, offset: endOffset))
+        return (alignedStart, DocumentTextPosition(fragment: last.fragment.id, offset: endOffset))
     }
 
     /// Returns the caret at a position.
@@ -697,15 +710,15 @@ extension DocumentLayout {
         guard let resolved = resolve(position) else {
             return nil
         }
-        let unit = resolved.unit
+        let fragment = resolved.fragment
         let formulaCard =
-            unit.layout.formulaCards.isEmpty
+            fragment.layout.formulaCards.isEmpty
             ? nil
-            : unit.layout.line(ofCaretAt: resolved.offset)
-                .flatMap(unit.layout.formulaCard(onLine:))
+            : fragment.layout.line(ofCaretAt: resolved.offset)
+                .flatMap(fragment.layout.formulaCard(onLine:))
         return visibleRect(
-            unit.layout.caretRect(at: resolved.offset).offsetBy(dx: 0, dy: unit.top),
-            on: card(of: unit, formulaCard: formulaCard),
+            fragment.layout.caretRect(at: resolved.offset).offsetBy(dx: 0, dy: fragment.top),
+            on: card(of: fragment, formulaCard: formulaCard),
             scrolledBy: offsets
         )
     }
@@ -715,7 +728,7 @@ extension DocumentLayout {
         guard let resolved = resolve(position) else {
             return false
         }
-        return resolved.unit.layout.isRightToLeft(at: resolved.offset)
+        return resolved.fragment.layout.isRightToLeft(at: resolved.offset)
     }
 
     /// Returns the rectangles that a selection from one position to another covers.
@@ -736,16 +749,21 @@ extension DocumentLayout {
         scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> [DocumentSelectionRect] {
         var rects: [DocumentSelectionRect] = []
-        forEachUnit(from: start, to: end) { unit, range, _ in
-            append(unit.layout.selectionRects(in: range), of: unit, scrolledBy: offsets, to: &rects)
+        forEachFragment(from: start, to: end) { fragment, range, _ in
+            append(
+                fragment.layout.selectionRects(in: range),
+                of: fragment,
+                scrolledBy: offsets,
+                to: &rects
+            )
             return true
         }
         return rects
     }
 
     /// Returns the rectangles that a selection from one position to another covers on the lines
-    /// whose ``UnitLayout/heights(ofLine:)`` overlap an area of the document, with the selection's
-    /// ends.
+    /// whose ``LayoutFragment/heights(ofLine:)`` overlap an area of the document, with the
+    /// selection's ends.
     ///
     /// The work grows with the lines in the area, not with the selection, so a view can show a
     /// long selection near its visible part at the cost of that part. Each rectangle in the area
@@ -779,26 +797,28 @@ extension DocumentLayout {
         var rects: [DocumentSelectionRect] = []
         var holdsStart = false
         var holdsEnd = false
-        for unit in units(drawingIn: area) {
-            if compare(unit.id, first.unit.id) == .orderedAscending {
+        for fragment in fragments(drawingIn: area) {
+            if compare(fragment.id, first.fragment.id) == .orderedAscending {
                 continue
             }
-            if compare(unit.id, last.unit.id) == .orderedDescending {
+            if compare(fragment.id, last.fragment.id) == .orderedDescending {
                 break
             }
-            let lower = unit.id == first.unit.id ? first.offset : 0
-            let upper = unit.id == last.unit.id ? max(lower, last.offset) : unit.layout.textLength
-            let band = (area.minY - unit.top)..<(area.maxY - unit.top)
-            let parts = unit.layout.selectionRects(in: lower..<upper, onLinesIn: band)
+            let lower = fragment.id == first.fragment.id ? first.offset : 0
+            let upper =
+                fragment.id == last.fragment.id
+                ? max(lower, last.offset) : fragment.layout.textLength
+            let band = (area.minY - fragment.top)..<(area.maxY - fragment.top)
+            let parts = fragment.layout.selectionRects(in: lower..<upper, onLinesIn: band)
             if !parts.isEmpty {
-                if unit.id == first.unit.id {
-                    holdsStart = unit.layout.holdsCharacter(at: lower, onLinesIn: band)
+                if fragment.id == first.fragment.id {
+                    holdsStart = fragment.layout.holdsCharacter(at: lower, onLinesIn: band)
                 }
-                if unit.id == last.unit.id {
-                    holdsEnd = unit.layout.holdsCharacter(at: upper - 1, onLinesIn: band)
+                if fragment.id == last.fragment.id {
+                    holdsEnd = fragment.layout.holdsCharacter(at: upper - 1, onLinesIn: band)
                 }
             }
-            append(parts, of: unit, scrolledBy: offsets, to: &rects)
+            append(parts, of: fragment, scrolledBy: offsets, to: &rects)
         }
         if !holdsStart, let caret = caretRect(at: start, scrolledBy: offsets) {
             rects.insert(endRect(at: caret, isRightToLeft: isRightToLeft(at: start)), at: 0)
@@ -818,10 +838,10 @@ extension DocumentLayout {
         )
     }
 
-    /// Appends selection rectangles in a unit's coordinates to rectangles in the document's.
+    /// Appends selection rectangles in a fragment's coordinates to rectangles in the document's.
     private func append(
-        _ parts: [UnitSelectionRect],
-        of unit: PlacedUnit,
+        _ parts: [FragmentSelectionRect],
+        of fragment: PlacedFragment,
         scrolledBy offsets: [CardID: CGFloat],
         to rects: inout [DocumentSelectionRect]
     ) {
@@ -829,8 +849,8 @@ extension DocumentLayout {
             rects.append(
                 DocumentSelectionRect(
                     rect: visibleRect(
-                        part.rect.offsetBy(dx: 0, dy: unit.top),
-                        on: card(of: unit, formulaCard: part.formulaCard),
+                        part.rect.offsetBy(dx: 0, dy: fragment.top),
+                        on: card(of: fragment, formulaCard: part.formulaCard),
                         scrolledBy: offsets
                     ),
                     isRightToLeft: part.isRightToLeft
@@ -844,34 +864,35 @@ extension DocumentLayout {
         card.flatMap { offsets[$0] } ?? 0
     }
 
-    /// Returns the horizontal content offset in points of the card that a line of a unit lies on,
-    /// or 0 for a line without one.
+    /// Returns the horizontal content offset in points of the card that a line of a fragment lies
+    /// on, or 0 for a line without one.
     private func offset(
         ofLine line: Int,
-        in unit: PlacedUnit,
+        in fragment: PlacedFragment,
         scrolledBy offsets: [CardID: CGFloat]
     ) -> CGFloat {
-        let formulaCard = unit.layout.formulaCard(onLine: line)
-        return offset(of: card(of: unit, formulaCard: formulaCard)?.id, in: offsets)
+        let formulaCard = fragment.layout.formulaCard(onLine: line)
+        return offset(of: card(of: fragment, formulaCard: formulaCard)?.id, in: offsets)
     }
 
-    /// Returns the card that a unit draws on at a height in points from the top of the unit.
-    private func card(of unit: PlacedUnit, at y: CGFloat) -> CardInterior? {
-        card(of: unit, formulaCard: unit.layout.formulaCard(at: y))
+    /// Returns the card that a fragment draws on at a height in points from the top of the
+    /// fragment.
+    private func card(of fragment: PlacedFragment, at y: CGFloat) -> CardInterior? {
+        card(of: fragment, formulaCard: fragment.layout.formulaCard(at: y))
     }
 
-    /// Returns a point of the document in a unit's coordinates, moved by the scroll offset of the
-    /// card that the unit draws on at the height of the point.
+    /// Returns a point of the document in a fragment's coordinates, moved by the scroll offset of
+    /// the card that the fragment draws on at the height of the point.
     ///
     /// The space beside a card does not scroll, so a point there counts as one at the nearest edge
     /// of the card.
     private func local(
         _ point: CGPoint,
-        in unit: PlacedUnit,
+        in fragment: PlacedFragment,
         scrolledBy offsets: [CardID: CGFloat]
     ) -> CGPoint {
-        let y = point.y - unit.top
-        guard let card = card(of: unit, at: y) else {
+        let y = point.y - fragment.top
+        guard let card = card(of: fragment, at: y) else {
             return CGPoint(x: point.x, y: y)
         }
         let x = min(max(point.x, card.columns.lowerBound), card.columns.upperBound)
@@ -886,13 +907,13 @@ extension DocumentLayout {
     ///
     /// - Parameters:
     ///   - edge: A point at the left or the right edge.
-    ///   - shown: The horizontal places in the unit's coordinates that show.
-    ///   - layout: The layout of the unit.
+    ///   - shown: The horizontal places in the fragment's coordinates that show.
+    ///   - layout: The layout of the fragment.
     /// - Returns: The caret nearest to `edge`, or the first one from there beside a word that shows.
     private static func caret(
         atEdge edge: CGPoint,
         of shown: ClosedRange<CGFloat>,
-        in layout: any UnitLayout
+        in layout: any LayoutFragment
     ) -> Int {
         let text = layout.text as NSString
         func isInWord(_ offset: Int) -> Bool {
@@ -957,58 +978,60 @@ extension DocumentLayout {
         return CGRect(x: minX, y: moved.minY, width: maxX - minX, height: moved.height)
     }
 
-    /// Calls a closure for each laid-out unit from the unit of one position to the unit of
-    /// another, with the UTF-16 range of the unit's text between the positions.
+    /// Calls a closure for each laid-out fragment from the fragment of one position to the fragment
+    /// of another, with the UTF-16 range of the fragment's text between the positions.
     ///
-    /// The closure returns whether to go on to the next unit. It does not run if `end` does not
+    /// The closure returns whether to go on to the next fragment. It does not run if `end` does not
     /// come after `start`.
-    private func forEachUnit(
+    private func forEachFragment(
         from start: DocumentTextPosition,
         to end: DocumentTextPosition,
-        _ body: (_ unit: PlacedUnit, _ range: Range<Int>, _ isLast: Bool) -> Bool
+        _ body: (_ fragment: PlacedFragment, _ range: Range<Int>, _ isLast: Bool) -> Bool
     ) {
         guard compare(start, end) == .orderedAscending, let first = resolve(start),
             let last = resolve(end)
         else {
             return
         }
-        var unit = first.unit
+        var fragment = first.fragment
         var lower = first.offset
-        while unit.id != last.unit.id {
-            guard body(unit, lower..<unit.layout.textLength, false),
-                let next = self.unit(after: unit.id)
+        while fragment.id != last.fragment.id {
+            guard body(fragment, lower..<fragment.layout.textLength, false),
+                let next = self.fragment(after: fragment.id)
             else {
                 return
             }
-            unit = next
+            fragment = next
             lower = 0
         }
-        _ = body(unit, lower..<max(lower, last.offset), true)
+        _ = body(fragment, lower..<max(lower, last.offset), true)
     }
 
-    /// Returns the laid-out unit nearest to the height of a point in the document.
+    /// Returns the laid-out fragment nearest to the height of a point in the document.
     ///
-    /// A unit reaches as far as its box and its ink. Of two units that both reach the height, the
-    /// one that ``PlacedUnit/upperUnitHolds(_:upper:lower:)`` gives it to wins. Markers beside a
-    /// card win over the code only outside the card.
-    private func unit(nearestTo point: CGPoint) -> PlacedUnit? {
+    /// A fragment reaches as far as its box and its ink. Of two fragments that both reach the
+    /// height, the one that ``PlacedFragment/upperFragmentHolds(_:upper:lower:)`` gives it to wins.
+    /// Markers beside a card win over the code only outside the card.
+    private func fragment(nearestTo point: CGPoint) -> PlacedFragment? {
         let y = point.y
         var reach: CGFloat = 64
         while true {
-            var nearest: PlacedUnit?
-            for unit in units(drawingIn: CGRect(x: 0, y: y - reach, width: 0, height: 2 * reach))
-            where !isOnCard(beside: unit, at: point.x) {
+            var nearest: PlacedFragment?
+            for fragment in fragments(
+                drawingIn: CGRect(x: 0, y: y - reach, width: 0, height: 2 * reach)
+            )
+            where !isOnCard(beside: fragment, at: point.x) {
                 guard let best = nearest else {
-                    nearest = unit
+                    nearest = fragment
                     continue
                 }
-                let distance = Self.distance(from: y, to: unit)
+                let distance = Self.distance(from: y, to: fragment)
                 let bestDistance = Self.distance(from: y, to: best)
                 if distance < bestDistance
                     || (distance == 0 && bestDistance == 0 && !best.isMarker
-                        && !PlacedUnit.upperUnitHolds(y, upper: best, lower: unit))
+                        && !PlacedFragment.upperFragmentHolds(y, upper: best, lower: fragment))
                 {
-                    nearest = unit
+                    nearest = fragment
                 }
             }
             if let nearest {
@@ -1021,8 +1044,8 @@ extension DocumentLayout {
         }
     }
 
-    private static func distance(from y: CGFloat, to unit: PlacedUnit) -> CGFloat {
-        let extent = unit.verticalExtent
+    private static func distance(from y: CGFloat, to fragment: PlacedFragment) -> CGFloat {
+        let extent = fragment.verticalExtent
         return max(0, extent.lowerBound - y, y - extent.upperBound)
     }
 }

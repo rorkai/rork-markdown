@@ -180,15 +180,15 @@ func codeComparesUnicodeScalars() {
     #expect(composed == MarkdownCode(text: "let caf\u{E9} = 1", language: "swift"))
 }
 
-@Test("A highlight across the lines of two units colors the same characters in each unit")
-func highlightAcrossUnitsColorsEachUnit() throws {
+@Test("A highlight across the lines of two elements colors the same characters in each element")
+func highlightAcrossElementsColorsEachElement() throws {
     let lines = (0..<40).map { "value\($0) = \($0)" }
     let document = TestDocument([.code(info: "swift", lines: lines)])
-    let units = document.parts[0]
-    #expect(units.count == 2)
-    #expect(units.codeLineCounts.all == 40)
-    #expect(units.codeLineCounts.ended == 40)
-    let codeLines = (0..<units.count).flatMap { units[$0].codeLines() }
+    let elements = document.parts[0]
+    #expect(elements.count == 2)
+    #expect(elements.codeLineCounts.all == 40)
+    #expect(elements.codeLineCounts.ended == 40)
+    let codeLines = (0..<elements.count).flatMap { elements[$0].codeLines() }
     #expect(codeLines == lines)
     let text = codeLines.joined(separator: "\n")
     let start = try #require(text.range(of: "= 30"))
@@ -203,9 +203,9 @@ func highlightAcrossUnitsColorsEachUnit() throws {
         lines: codeLines,
         text: text
     )
-    let texts = try (0..<units.count).map { index in
-        try UnitString(
-            unit: units[index],
+    let texts = try (0..<elements.count).map { index in
+        try ElementString(
+            element: elements[index],
             style: TextSize.standard.style,
             width: LayoutSample.width,
             codeColors: colors,
@@ -243,7 +243,7 @@ func overlappingHighlightsKeepVisibleRuns() {
     }
 }
 
-private func redText(of text: UnitString) -> String {
+private func redText(of text: ElementString) -> String {
     let traits = UITraitCollection(userInterfaceStyle: .light)
     let red = UIColor.systemRed.resolvedColor(with: traits)
     let string = text.string

@@ -1,7 +1,7 @@
 //! The exports that lay out a block of a document.
 //!
 //! A host gives the text of a block with its fonts, its looks and the styles of its paragraphs to
-//! `rmd_unit_layout_create`. The layout holds the display list of each paragraph, and in the
+//! `rmd_layout_fragment_create`. The layout holds the display list of each paragraph, and in the
 //! coordinates of the block the lines, the backgrounds, the links, the strikethroughs and the
 //! underlines, the rules of the formulas and the reach of the ink.
 
@@ -10,12 +10,12 @@ use std::ops::Range;
 use std::ptr;
 use std::sync::{Arc, PoisonError};
 
-use rork_markdown_layout::unit::{
-    self, GlyphInk, Paragraph, TextRun, TextWidths, Unit, UnitLayout,
+use rork_markdown_layout::attributed_text::text_runs;
+use rork_markdown_layout::fragment::{
+    self, GlyphInk, LayoutFragment, LayoutInput, Paragraph, TextRun, TextWidths,
 };
-use rork_markdown_layout::unit_text::text_runs;
 
-use super::unit_text::{ParagraphLayout, RmdUnit, UnitText};
+use super::attributed_text::{AttributedText, ParagraphLayout, RmdLayoutInput};
 use super::{CheckedLineGroups, RmdDisplayList, RmdFontState, outputs, write};
 use crate::{Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RMD_UNSUPPORTED, RmdStatus};
 use crate::{clear, guarded, panic_if_selected};
@@ -58,10 +58,10 @@ pub struct RmdSpan {
     pub end: f64,
 }
 
-/// A line of a unit, in points from the top left corner of the unit with y growing down.
+/// A line of a fragment, in points from the top left corner of the fragment with y growing down.
 #[derive(Debug)]
 #[repr(C)]
-pub struct RmdUnitLine {
+pub struct RmdFragmentLine {
     /// The top of the line's box.
     pub top: f64,
     /// The height of the line's box with the space below the line, apart from the spacing before
@@ -105,7 +105,7 @@ pub struct RmdUnitLine {
     pub is_right_to_left: bool,
 }
 
-/// What a rectangle of a unit draws, as `docs/DisplayList.md` numbers it.
+/// What a rectangle of a fragment draws, as `docs/DisplayList.md` numbers it.
 pub type RmdRectangleKind = u32;
 
 /// The rectangle is a background behind text.
@@ -120,10 +120,10 @@ pub const RMD_RECTANGLE_STRIKETHROUGH: RmdRectangleKind = 3_u32;
 /// The rectangle is a rule of a formula, such as the line of a fraction.
 pub const RMD_RECTANGLE_RULE: RmdRectangleKind = 4_u32;
 
-/// A rectangle that a unit draws, in points from the top left corner of the unit.
+/// A rectangle that a fragment draws, in points from the top left corner of the fragment.
 #[derive(Debug)]
 #[repr(C)]
-pub struct RmdUnitRectangle {
+pub struct RmdFragmentRectangle {
     /// The left edge.
     pub x: f64,
     /// The top.
@@ -146,7 +146,7 @@ pub struct RmdUnitRectangle {
     pub kind: RmdRectangleKind,
 }
 
-/// Where a stretch of text lies on a line, in points from the left edge of the unit.
+/// Where a stretch of text lies on a line, in points from the left edge of the fragment.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct RmdTextExtent {
@@ -160,21 +160,21 @@ pub struct RmdTextExtent {
     pub line: u32,
 }
 
-/// What a unit layout holds, which `rmd_unit_layout_contents` gives. The pointers stay valid until
-/// the layout is freed, and each is null when its count is 0.
+/// What a layout fragment holds, which `rmd_layout_fragment_contents` gives. The pointers stay
+/// valid until the layout is freed, and each is null when its count is 0.
 #[derive(Debug)]
 #[repr(C)]
-pub struct RmdUnitContents {
+pub struct RmdLayoutFragmentContents {
     /// The lines in the order of the text, which is from top to bottom except in a table row.
-    pub lines: *const RmdUnitLine,
+    pub lines: *const RmdFragmentLine,
     /// The number of `lines`.
     pub line_count: usize,
     /// The backgrounds of the text in the order of the lines.
-    pub backgrounds: *const RmdUnitRectangle,
+    pub backgrounds: *const RmdFragmentRectangle,
     /// The number of `backgrounds`.
     pub background_count: usize,
     /// The rules of the formulas in the order of the lines.
-    pub formula_rules: *const RmdUnitRectangle,
+    pub formula_rules: *const RmdFragmentRectangle,
     /// The number of `formula_rules`.
     pub formula_rule_count: usize,
     /// Where the links lie, link after link in the order of the text, and each of them line after
@@ -193,18 +193,18 @@ pub struct RmdUnitContents {
     pub source_formulas: *const u32,
     /// The number of `source_formulas`.
     pub source_formula_count: usize,
-    /// The number of paragraphs, which `rmd_unit_layout_paragraph` gives.
+    /// The number of paragraphs, which `rmd_layout_fragment_paragraph` gives.
     pub paragraph_count: usize,
     /// About how many bytes of memory the layout takes apart from its display lists.
     pub byte_count: usize,
-    /// The height of the unit in whole points, which holds the box of every line.
+    /// The height of the fragment in whole points, which holds the box of every line.
     pub height: f64,
-    /// The distance from the top of the unit to where the text after it starts.
+    /// The distance from the top of the fragment to where the text after it starts.
     pub advance: f64,
-    /// The heights of the ink that the units around stay clear of. They leave out what glyphs such
-    /// as U+2502 draw past their line to join the lines around it.
+    /// The heights of the ink that the fragments around stay clear of. They leave out what glyphs
+    /// such as U+2502 draw past their line to join the lines around it.
     pub clear_ink: RmdSpan,
-    /// The left and right edges of what the unit draws apart from its shapes. They and the
+    /// The left and right edges of what the fragment draws apart from its shapes. They and the
     /// members below leave out the lines that scroll on cards of their own.
     pub drawn: RmdSpan,
     /// How far the ink of a glyph reaches from the glyph's origin, to the left as a distance of at
@@ -216,40 +216,40 @@ pub struct RmdUnitContents {
     pub is_decorated: bool,
 }
 
-/// A paragraph of a unit layout, or several that share one display list, which
-/// `rmd_unit_layout_paragraph` gives.
+/// A paragraph of a layout fragment, or several that share one display list, which
+/// `rmd_layout_fragment_paragraph` gives.
 #[derive(Debug)]
 #[repr(C)]
-pub struct RmdUnitParagraph {
+pub struct RmdFragmentParagraph {
     /// The display list, which belongs to the layout and stays valid until the layout is freed. The
     /// caller does not free it.
     pub display_list: *const RmdDisplayList,
-    /// The offset in UTF-16 code units where the paragraph starts in the text of the unit.
+    /// The offset in UTF-16 code units where the paragraph starts in the text of the fragment.
     pub text_start: u32,
     /// The number of code units of the paragraph with the separator that ends it.
     pub text_length: u32,
 }
 
-/// The paragraphs and the lines of a unit and what they draw.
+/// The paragraphs and the lines of a fragment and what they draw.
 ///
-/// Create one with `rmd_unit_layout_create`, or with `rmd_unit_layout_create_row` for a table row,
-/// and free it with `rmd_unit_layout_free`. It never changes and stays valid after the font state
-/// that it came from is freed. Every call that takes one, except the free call, may run on any
-/// thread at the same time as others.
+/// Create one with `rmd_layout_fragment_create`, or with `rmd_layout_fragment_create_row` for a
+/// table row, and free it with `rmd_layout_fragment_free`. It never changes and stays valid after
+/// the font state that it came from is freed. Every call that takes one, except the free call, may
+/// run on any thread at the same time as others.
 #[derive(Debug)]
-pub struct RmdUnitLayout {
+pub struct RmdLayoutFragment {
     paragraphs: Box<[ParagraphLayout]>,
     formulas_shown_as_source: Box<[u32]>,
-    lines: Box<[RmdUnitLine]>,
-    backgrounds: Box<[RmdUnitRectangle]>,
-    formula_rules: Box<[RmdUnitRectangle]>,
+    lines: Box<[RmdFragmentLine]>,
+    backgrounds: Box<[RmdFragmentRectangle]>,
+    formula_rules: Box<[RmdFragmentRectangle]>,
     links: Box<[RmdTextExtent]>,
     shapes: Box<[RmdTextExtent]>,
     /// What the layout crate gave, without the lists above.
-    rest: UnitLayout,
+    rest: LayoutFragment,
 }
 
-/// Lays out the text of a unit.
+/// Lays out the text of an input.
 ///
 /// The core lays out each paragraph as `rmd_display_list_create` does, with the fonts of the runs.
 /// Paragraphs of one style whose direction is set and that have no space between them, such as the
@@ -268,12 +268,12 @@ pub struct RmdUnitLayout {
 /// strikethrough, an underline or a shape on it would reach into the ink of an earlier line, or its
 /// ink into those of one. The lines below it move down by as much.
 ///
-/// The caller owns the layout and releases it with `rmd_unit_layout_free`. It keeps no pointer to
-/// the unit or the state, so those can go before it. The state keeps the bounds of the glyphs that
-/// it measures here for the next unit. The call can run the callbacks that
+/// The caller owns the layout and releases it with `rmd_layout_fragment_free`. It keeps no pointer
+/// to the input or the state, so those can go before it. The state keeps the bounds of the glyphs
+/// that it measures here for the next fragment. The call can run the callbacks that
 /// `rmd_display_list_create` runs.
 ///
-/// The call returns `RMD_INVALID_ARGUMENT` when `state`, `unit` or `out_layout` is null, when an
+/// The call returns `RMD_INVALID_ARGUMENT` when `state`, `input` or `out_layout` is null, when an
 /// array is null with a nonzero count, and when the text is not valid UTF-16 or has more code units
 /// than a `uint32_t` counts. It returns the same when the ends of the runs or of the styles
 /// decrease or the last one is not the length of the text, when something names a font that the
@@ -281,40 +281,40 @@ pub struct RmdUnitLayout {
 /// value that is not finite. The formulas, the attachments and the shapes also have to come in
 /// order inside the text, and each formula inside one paragraph. No run, formula or shape may end
 /// or start inside a surrogate pair. The call otherwise fails as `rmd_display_list_create` does for
-/// the text of a paragraph. A unit with `cells` gives `RMD_UNSUPPORTED`, because
-/// `rmd_unit_layout_create_row` lays it out. A panic leaves `*out_layout` null, and there is
+/// the text of a paragraph. An input with `cells` gives `RMD_UNSUPPORTED`, because
+/// `rmd_layout_fragment_create_row` lays it out. A panic leaves `*out_layout` null, and there is
 /// nothing to free.
 ///
 /// # Safety
 ///
-/// `state` is null or a font state from `rmd_font_state_create` that is not being freed. `unit` is
-/// null or points to a readable unit whose arrays point to as many readable values as their counts
+/// `state` is null or a font state from `rmd_font_state_create` that is not being freed. `input` is
+/// null or points to a readable input whose arrays point to as many readable values as their counts
 /// tell, unless the count is 0. The style of each of `styled_paragraphs` keeps the promises that
-/// `rmd_display_list_create` asks of its style. The callbacks of the unit keep the promises of
-/// `RmdSizedFontCallback` and `RmdSplitsLigatureCallback` with its `context`. The unit and all that
-/// it points to stay unchanged until the call returns, also while callbacks run. `out_layout` is
-/// null or points to aligned storage for a pointer, which may be uninitialized and which nothing
+/// `rmd_display_list_create` asks of its style. The callbacks of the input keep the promises of
+/// `RmdSizedFontCallback` and `RmdSplitsLigatureCallback` with its `context`. The input and all
+/// that it points to stay unchanged until the call returns, also while callbacks run. `out_layout`
+/// is null or points to aligned storage for a pointer, which may be uninitialized and which nothing
 /// else reads or writes until the call returns.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_unit_layout_create(
+pub unsafe extern "C" fn rmd_layout_fragment_create(
     state: Option<&RmdFontState>,
-    unit: Option<&RmdUnit>,
-    out_layout: Option<&mut MaybeUninit<*mut RmdUnitLayout>>,
+    input: Option<&RmdLayoutInput>,
+    out_layout: Option<&mut MaybeUninit<*mut RmdLayoutFragment>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
         let out_layout = clear(out_layout, ptr::null_mut());
-        let (Some(state), Some(unit), Some(out_layout)) = (state, unit, out_layout) else {
+        let (Some(state), Some(input), Some(out_layout)) = (state, input, out_layout) else {
             return RMD_INVALID_ARGUMENT;
         };
         // SAFETY: The caller guarantees what `read` asks for until the call returns.
         let layout = unsafe {
-            unit.read(|unit| {
-                if !unit.cells.is_empty() {
+            input.read(|text| {
+                if !text.cells.is_empty() {
                     return Err(RMD_UNSUPPORTED);
                 }
-                panic_if_selected(Function::UnitLayoutCreate);
-                state.check(unit)?;
-                Ok(RmdUnitLayout::new(state.lay_out_text(unit)?))
+                panic_if_selected(Function::LayoutFragmentCreate);
+                state.check(text)?;
+                Ok(RmdLayoutFragment::new(state.lay_out_text(text)?))
             })
         };
         match layout {
@@ -327,51 +327,52 @@ pub unsafe extern "C" fn rmd_unit_layout_create(
     })
 }
 
-/// Gives what a unit layout holds.
+/// Gives what a layout fragment holds.
 ///
 /// The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_contents` is null. A panic leaves
 /// `*out_contents` without lines.
 ///
 /// # Safety
 ///
-/// `layout` is null or a unit layout of this library that is not being freed, and nothing reads the
-/// pointers of `*out_contents` once it is. `out_contents` is null or points to aligned storage for
-/// the contents, which may be uninitialized and which nothing else reads or writes during the call.
+/// `layout` is null or a layout fragment of this library that is not being freed, and nothing reads
+/// the pointers of `*out_contents` once it is. `out_contents` is null or points to aligned storage
+/// for the contents, which may be uninitialized and which nothing else reads or writes during the
+/// call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_unit_layout_contents(
-    layout: Option<&RmdUnitLayout>,
-    out_contents: Option<&mut MaybeUninit<RmdUnitContents>>,
+pub unsafe extern "C" fn rmd_layout_fragment_contents(
+    layout: Option<&RmdLayoutFragment>,
+    out_contents: Option<&mut MaybeUninit<RmdLayoutFragmentContents>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let out_contents = clear(out_contents, RmdUnitContents::empty());
+        let out_contents = clear(out_contents, RmdLayoutFragmentContents::empty());
         let (Some(layout), Some(out_contents)) = (layout, out_contents) else {
             return RMD_INVALID_ARGUMENT;
         };
-        panic_if_selected(Function::UnitLayoutContents);
+        panic_if_selected(Function::LayoutFragmentContents);
         *out_contents = layout.contents();
         RMD_OK
     })
 }
 
-/// Gives a paragraph of a unit layout by its index.
+/// Gives a paragraph of a layout fragment by its index.
 ///
 /// The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_paragraph` is null and when the
 /// layout has no such paragraph. That and a panic leave the display list of `*out_paragraph` null.
 ///
 /// # Safety
 ///
-/// `layout` is null or a unit layout of this library that is not being freed, and nothing uses the
-/// display list of `*out_paragraph` once it is. `out_paragraph` is null or points to aligned
+/// `layout` is null or a layout fragment of this library that is not being freed, and nothing uses
+/// the display list of `*out_paragraph` once it is. `out_paragraph` is null or points to aligned
 /// storage for the paragraph, which may be uninitialized and which nothing else reads or writes
 /// during the call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_unit_layout_paragraph(
-    layout: Option<&RmdUnitLayout>,
+pub unsafe extern "C" fn rmd_layout_fragment_paragraph(
+    layout: Option<&RmdLayoutFragment>,
     index: usize,
-    out_paragraph: Option<&mut MaybeUninit<RmdUnitParagraph>>,
+    out_paragraph: Option<&mut MaybeUninit<RmdFragmentParagraph>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let nothing = RmdUnitParagraph {
+        let nothing = RmdFragmentParagraph {
             display_list: ptr::null(),
             text_start: 0,
             text_length: 0,
@@ -381,8 +382,8 @@ pub unsafe extern "C" fn rmd_unit_layout_paragraph(
         let (Some(paragraph), Some(out_paragraph)) = (paragraph, out_paragraph) else {
             return RMD_INVALID_ARGUMENT;
         };
-        panic_if_selected(Function::UnitLayoutParagraph);
-        *out_paragraph = RmdUnitParagraph {
+        panic_if_selected(Function::LayoutFragmentParagraph);
+        *out_paragraph = RmdFragmentParagraph {
             display_list: Arc::as_ptr(&paragraph.display_list),
             text_start: paragraph.range.start,
             text_length: paragraph.range.end - paragraph.range.start,
@@ -391,13 +392,13 @@ pub unsafe extern "C" fn rmd_unit_layout_paragraph(
     })
 }
 
-/// Places the strikethroughs and the underlines of some lines of a unit at a scale.
+/// Places the strikethroughs and the underlines of some lines of a fragment at a scale.
 ///
 /// They come in the order of the lines, with the strikethroughs of a line before its underlines.
 /// They lie on whole pixels from the baseline, except an underline that joins fonts whose
 /// underlines differ in thickness. Its top and bottom can lie on half pixels. An underline breaks
 /// around the ink of the glyphs that cross it. The work grows with the `line_count` lines from
-/// `first_line` on, not with the unit, and lines past the last one of the unit have none.
+/// `first_line` on, not with the fragment, and lines past the last one of the fragment have none.
 ///
 /// The call writes up to `capacity` rectangles to `out_rectangles` and sets `*out_count` to the
 /// number of rectangles, which can exceed `capacity`. A caller whose array was too small calls
@@ -409,17 +410,17 @@ pub unsafe extern "C" fn rmd_unit_layout_paragraph(
 ///
 /// # Safety
 ///
-/// `layout` is null or a unit layout of this library that is not being freed. `out_rectangles`
+/// `layout` is null or a layout fragment of this library that is not being freed. `out_rectangles`
 /// points to `capacity` writable rectangles unless `capacity` is 0, and they may be uninitialized.
 /// `out_count` is null or points to aligned storage for a `size_t`, which may be uninitialized. The
 /// outputs do not overlap, and nothing else reads or writes them during the call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_unit_layout_decorations(
-    layout: Option<&RmdUnitLayout>,
+pub unsafe extern "C" fn rmd_layout_fragment_decorations(
+    layout: Option<&RmdLayoutFragment>,
     first_line: usize,
     line_count: usize,
     scale: f64,
-    out_rectangles: *mut RmdUnitRectangle,
+    out_rectangles: *mut RmdFragmentRectangle,
     capacity: usize,
     out_count: Option<&mut MaybeUninit<usize>>,
 ) -> RmdStatus {
@@ -437,18 +438,18 @@ pub unsafe extern "C" fn rmd_unit_layout_decorations(
         if !scale.is_finite() || scale <= 0.0 {
             return RMD_INVALID_ARGUMENT;
         }
-        panic_if_selected(Function::UnitLayoutDecorations);
+        panic_if_selected(Function::LayoutFragmentDecorations);
         let lines = first_line..first_line.saturating_add(line_count);
         let rectangles = layout.rest.decorations(lines, scale);
         *out_count = write(
-            rectangles.iter().map(RmdUnitRectangle::from),
+            rectangles.iter().map(RmdFragmentRectangle::from),
             out_rectangles,
         );
         RMD_OK
     })
 }
 
-/// Frees a unit layout and sets the caller's pointer to null.
+/// Frees a layout fragment and sets the caller's pointer to null.
 ///
 /// The call takes ownership of the layout that `*layout` holds, and the pointer is invalid once the
 /// call begins, whatever status it returns.
@@ -460,12 +461,12 @@ pub unsafe extern "C" fn rmd_unit_layout_decorations(
 ///
 /// # Safety
 ///
-/// `layout` is null or points to a pointer that is null or holds a unit layout of this library. No
-/// other thread is using that layout, nothing else frees it, and no pointer from
-/// `rmd_unit_layout_contents` is read once the call begins.
+/// `layout` is null or points to a pointer that is null or holds a layout fragment of this library.
+/// No other thread is using that layout, nothing else frees it, and no pointer from
+/// `rmd_layout_fragment_contents` is read once the call begins.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_unit_layout_free(
-    layout: Option<&mut *mut RmdUnitLayout>,
+pub unsafe extern "C" fn rmd_layout_fragment_free(
+    layout: Option<&mut *mut RmdLayoutFragment>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
         let Some(slot) = layout else {
@@ -477,19 +478,19 @@ pub unsafe extern "C" fn rmd_unit_layout_free(
             // that nothing else frees it and that nothing still reads what it holds. The caller's
             // pointer is already null.
             let layout = unsafe { Box::from_raw(raw) };
-            panic_if_selected(Function::UnitLayoutFree);
+            panic_if_selected(Function::LayoutFragmentFree);
             drop(layout);
         }
         RMD_OK
     })
 }
 
-/// The text of a unit or of a table cell after its layout.
+/// The text of a fragment or of a table cell after its layout.
 #[derive(Debug, Default)]
 pub(super) struct TextLayout {
     pub(super) paragraphs: Vec<ParagraphLayout>,
     pub(super) formulas_shown_as_source: Vec<u32>,
-    pub(super) layout: UnitLayout,
+    pub(super) layout: LayoutFragment,
     /// The widths of the text for the column of a table, or zeros when the text measures no words.
     pub(super) widths: TextWidths,
     /// The indices of the runs under each shape.
@@ -521,33 +522,33 @@ pub(super) fn paragraphs<'a>(
 }
 
 impl RmdFontState {
-    /// Lays out the text of a unit or of a table cell that [`Self::check`] accepts.
+    /// Lays out the text of an input or of a table cell that [`Self::check`] accepts.
     ///
     /// The layout takes the bounds of the glyphs that the state keeps and gives them back, so two
     /// layouts at a time do not wait for each other, and the state keeps the larger set.
-    pub(super) fn lay_out_text(&self, unit: &UnitText<'_>) -> Result<TextLayout, RmdStatus> {
-        let formulas: Vec<Range<u32>> = unit
+    pub(super) fn lay_out_text(&self, text: &AttributedText<'_>) -> Result<TextLayout, RmdStatus> {
+        let formulas: Vec<Range<u32>> = text
             .formulas
             .iter()
             .map(|formula| formula.start..formula.end)
             .collect();
-        let typeset = self.lay_out_paragraphs(unit, &formulas)?;
+        let typeset = self.lay_out_paragraphs(text, &formulas)?;
         let (runs, shape_runs) = text_runs(
-            &unit.runs,
+            &text.runs,
             &typeset.fonts,
             &formulas,
-            &unit.shapes,
+            &text.shapes,
             &typeset.split_glyphs,
         );
         let fonts = Arc::clone(&self.fonts.lock().unwrap_or_else(PoisonError::into_inner));
         let line_groups = line_groups(&typeset.paragraphs);
         let paragraphs = paragraphs(&typeset.paragraphs, &line_groups);
-        let measured_words = unit.measured_words;
-        let unit = Unit {
+        let measured_words = text.measured_words;
+        let input = LayoutInput {
             paragraphs: &paragraphs,
             runs: &runs,
             fonts: &fonts,
-            scrolls_formulas: unit.scrolls_formulas,
+            scrolls_formulas: text.scrolls_formulas,
         };
         let mut cache = mem::take(
             &mut *self
@@ -555,9 +556,9 @@ impl RmdFontState {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner),
         );
-        let layout = unit::lay_out(&unit, &mut cache);
+        let layout = fragment::lay_out(&input, &mut cache);
         let widths = measured_words
-            .map(|measured| TextWidths::measure(&unit, &layout.lines, &typeset.words, measured));
+            .map(|measured| TextWidths::measure(&input, &layout.lines, &typeset.words, measured));
         let mut kept = self
             .glyph_ink
             .lock()
@@ -576,8 +577,8 @@ impl RmdFontState {
     }
 }
 
-impl RmdUnitLayout {
-    /// Keeps what a unit laid out as.
+impl RmdLayoutFragment {
+    /// Keeps what a fragment laid out as.
     pub(super) fn new(text: TextLayout) -> Self {
         let mut layout = text.layout;
         let shapes = extents(&mem::take(&mut layout.shapes));
@@ -586,7 +587,7 @@ impl RmdUnitLayout {
             formulas_shown_as_source: text.formulas_shown_as_source.into(),
             lines: mem::take(&mut layout.lines)
                 .iter()
-                .map(RmdUnitLine::from)
+                .map(RmdFragmentLine::from)
                 .collect(),
             backgrounds: rectangles(&mem::take(&mut layout.backgrounds)),
             formula_rules: rectangles(&mem::take(&mut layout.formula_rules)),
@@ -614,14 +615,14 @@ impl RmdUnitLayout {
         }
     }
 
-    fn contents(&self) -> RmdUnitContents {
+    fn contents(&self) -> RmdLayoutFragmentContents {
         let GlyphInk {
             drawn,
             left,
             right,
             width,
         } = self.rest.glyph_ink;
-        RmdUnitContents {
+        RmdLayoutFragmentContents {
             lines: pointer(&self.lines),
             line_count: self.lines.len(),
             backgrounds: pointer(&self.backgrounds),
@@ -657,7 +658,7 @@ impl RmdUnitLayout {
     }
 }
 
-impl RmdUnitContents {
+impl RmdLayoutFragmentContents {
     const fn empty() -> Self {
         const NOTHING: RmdSpan = RmdSpan {
             start: f64::INFINITY,
@@ -698,11 +699,11 @@ pub(crate) fn pointer<T>(values: &[T]) -> *const T {
     }
 }
 
-fn rectangles(rectangles: &[unit::Rectangle]) -> Box<[RmdUnitRectangle]> {
-    rectangles.iter().map(RmdUnitRectangle::from).collect()
+fn rectangles(rectangles: &[fragment::Rectangle]) -> Box<[RmdFragmentRectangle]> {
+    rectangles.iter().map(RmdFragmentRectangle::from).collect()
 }
 
-fn extents(extents: &[unit::TextExtent]) -> Box<[RmdTextExtent]> {
+fn extents(extents: &[fragment::TextExtent]) -> Box<[RmdTextExtent]> {
     extents
         .iter()
         .map(|extent| RmdTextExtent {
@@ -714,7 +715,7 @@ fn extents(extents: &[unit::TextExtent]) -> Box<[RmdTextExtent]> {
         .collect()
 }
 
-/// Returns an index as the C ABI holds it. A unit has fewer lines than code units, which fit.
+/// Returns an index as the C ABI holds it. A fragment has fewer lines than code units, which fit.
 pub(super) fn narrow(index: usize) -> u32 {
     u32::try_from(index).unwrap_or(u32::MAX)
 }
@@ -726,8 +727,8 @@ impl From<Option<(f64, f64)>> for RmdSpan {
     }
 }
 
-impl From<&unit::Line> for RmdUnitLine {
-    fn from(line: &unit::Line) -> Self {
+impl From<&fragment::Line> for RmdFragmentLine {
+    fn from(line: &fragment::Line) -> Self {
         Self {
             top: line.top,
             height: line.height,
@@ -751,8 +752,8 @@ impl From<&unit::Line> for RmdUnitLine {
     }
 }
 
-impl From<&unit::Rectangle> for RmdUnitRectangle {
-    fn from(rectangle: &unit::Rectangle) -> Self {
+impl From<&fragment::Rectangle> for RmdFragmentRectangle {
+    fn from(rectangle: &fragment::Rectangle) -> Self {
         Self {
             x: rectangle.x,
             y: rectangle.y,

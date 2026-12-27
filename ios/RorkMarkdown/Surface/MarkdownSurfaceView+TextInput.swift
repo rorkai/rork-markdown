@@ -48,7 +48,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 
     /// Whether the document has laid-out text.
     package var hasText: Bool {
-        layout?.firstUnit != nil
+        layout?.firstFragment != nil
     }
 
     /// Always `false`, which keeps the keyboard hidden while the view is the first responder.
@@ -74,7 +74,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         bounds
     }
 
-    /// Returns the text of a range, with a line break between two units.
+    /// Returns the text of a range, with a line break between two fragments.
     package func text(in range: UITextRange) -> String? {
         guard let layout, let bounds = positions(of: range) else {
             return nil
@@ -452,7 +452,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
             self.selection = aligned
             inputDelegate?.selectionDidChange(self)
         } else {
-            holdSelectedUnitTexts()
+            holdSelectedFragmentTexts()
         }
     }
 

@@ -60,11 +60,11 @@ private final class ReactingDocument {
 
     /// Returns the boxes of the document from top to bottom.
     var boxes: [PlacedTaskBox] {
-        hosted.document.layout.allUnits().flatMap { unit in
-            unit.layout.taskBoxes.map {
+        hosted.document.layout.allFragments().flatMap { fragment in
+            fragment.layout.taskBoxes.map {
                 PlacedTaskBox(
                     box: $0,
-                    unitTop: unit.top,
+                    fragmentTop: fragment.top,
                     documentWidth: hosted.document.layout.width
                 )
             }
@@ -138,8 +138,8 @@ func touchesFindTheirBox() async throws {
 func touchesOnOuterMarkerMissTheBox(marker: String) async throws {
     let document = try await ReactingDocument("\(marker) - [ ] Milk")
     let box = try #require(document.boxes.first)
-    let unit = try #require(document.hosted.document.layout.allUnits().first)
-    let left = unit.layout.lines[0].bounds.minX
+    let fragment = try #require(document.hosted.document.layout.allFragments().first)
+    let left = fragment.layout.lines[0].bounds.minX
     #expect(left < box.frame.minX)
     #expect(document.task(at: left + 1, box.frame.midY) == nil)
     #expect(document.task(at: box.frame.minX + 1, box.frame.midY) == "Milk")

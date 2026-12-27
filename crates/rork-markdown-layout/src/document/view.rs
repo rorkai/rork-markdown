@@ -8,7 +8,7 @@ use rork_markdown_core::RecordKind;
 use super::block::Block;
 use super::elements::CodeExcerpt;
 use super::{DocumentLayout, DocumentLayoutChange, Host};
-use crate::content::LINES_PER_UNIT as LINES_PER_ELEMENT;
+use crate::content::LINES_PER_ELEMENT;
 
 /// When a view of an app shows a code block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

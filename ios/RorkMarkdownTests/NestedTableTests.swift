@@ -35,14 +35,14 @@ private struct Part: Equatable {
 @MainActor
 private func parts(of layout: DocumentLayout) -> [Part] {
     let cards = cards(of: layout)
-    return layout.allUnits().map { unit in
+    return layout.allFragments().map { fragment in
         Part(
-            text: unit.layout.copiedText(in: 0..<unit.layout.textLength) ?? "",
-            isMarker: unit.isMarker,
-            top: unit.top,
-            height: unit.layout.height,
-            caretAtEnd: unit.layout.caretRect(at: unit.layout.textLength),
-            card: cards.first { $0.id == unit.card }?.frame
+            text: fragment.layout.copiedText(in: 0..<fragment.layout.textLength) ?? "",
+            isMarker: fragment.isMarker,
+            top: fragment.top,
+            height: fragment.layout.height,
+            caretAtEnd: fragment.layout.caretRect(at: fragment.layout.textLength),
+            card: cards.first { $0.id == fragment.card }?.frame
         )
     }
 }
@@ -124,7 +124,7 @@ func nestedTableStartsAtTheText(size: TextSize) async throws {
         let text = ([first, indent] + table.map { indent + $0 }).joined(separator: "\n")
         let layout = await makeStorage(text, style: size.style).layout
         let card = try #require(cards(of: layout).first)
-        let above = try #require(layout.allUnits().first)
+        let above = try #require(layout.allFragments().first)
         let offset = (above.layout.text as NSString).range(of: "Text").location
         let start = above.layout.caretRect(at: offset).minX
         #expect(abs(card.frame.minX - start) <= 1, "\(text)")
@@ -141,7 +141,7 @@ func narrowNestedTableLiesBesideItsText() async throws {
     for (text, header) in [("Text", hebrew), (hebrew, "Day")] {
         let layout = await makeStorage("- \(text)\n\n  | \(header) |\n  | --- |\n  | 1 |").layout
         let card = try #require(cards(of: layout).first)
-        let above = try #require(layout.allUnits().first)
+        let above = try #require(layout.allFragments().first)
         let start = above.layout.caretRect(at: "•\t".utf16.count).minX
         let edge = text == "Text" ? card.frame.minX : card.frame.maxX
         #expect(abs(edge - start) <= 1)
@@ -186,7 +186,7 @@ func longPressBesideAScrolledCardFindsShownWord(text: String) async throws {
     let isRightToLeft = card.content.lowerBound < card.frame.minX
     let hidden = card.content.upperBound - card.content.lowerBound - card.frame.width
     try #require(hidden > 200)
-    let line = try #require(layout.allUnits().first { $0.card == card.id })
+    let line = try #require(layout.allFragments().first { $0.card == card.id })
     let y = line.top + line.layout.height * 0.6
     let beside = CGPoint(x: isRightToLeft ? layout.width : 0, y: y)
     let edge = CGPoint(x: isRightToLeft ? card.frame.maxX - 2 : card.frame.minX + 2, y: y)
@@ -205,7 +205,7 @@ func longPressBesideAScrolledCardFindsShownWord(text: String) async throws {
         }
         let shows = word.contains { character in
             let ends = [character, character + 1].map {
-                DocumentTextPosition(unit: line.id, offset: $0)
+                DocumentTextPosition(fragment: line.id, offset: $0)
             }
             return layout.selectionRects(from: ends[0], to: ends[1], scrolledBy: offsets)
                 .contains { $0.rect.width > 0 }
@@ -222,7 +222,7 @@ func touchBesideACardReachesTheLastBracket() async throws {
     let text = "> | Price (USD)\u{200B} |\n> | --- |\n> | 20 |"
     let layout = await makeStorage(text).layout
     let card = try #require(cards(of: layout).first)
-    let header = try #require(layout.allUnits().first { $0.card == card.id })
+    let header = try #require(layout.allFragments().first { $0.card == card.id })
     let y = header.top + header.layout.height / 2
     let caret = try #require(layout.closestPosition(to: CGPoint(x: layout.width, y: y))).offset
     #expect(card.frame.maxX < layout.width)
@@ -235,9 +235,9 @@ func touchBesideACardReachesTheLastBracket() async throws {
 )
 func markerSitsBesideTheHeaderRow() async throws {
     let text = "1. | Day |\n   | --- |\n   | One |\n2. Text"
-    let units = await makeStorage(text).layout.allUnits()
-    try #require(units.map(\.isMarker) == [true, false, false, false])
-    let baselines = try units.prefix(2).map {
+    let fragments = await makeStorage(text).layout.allFragments()
+    try #require(fragments.map(\.isMarker) == [true, false, false, false])
+    let baselines = try fragments.prefix(2).map {
         try $0.top + #require($0.layout.lines.first).baseline
     }
     #expect(abs(baselines[0] - baselines[1]) <= 0.5)
@@ -250,26 +250,26 @@ func highMarkerStaysBelowTheTextAbove() async throws {
     style.table.font = .systemFont(ofSize: 8)
     let text = "1. Text\n2. | Day |\n   | --- |\n   | One |"
     let layout = await makeStorage(text, style: style).layout
-    let units = layout.allUnits()
-    let marker = try #require(units.first { $0.isMarker })
-    let above = try #require(units.first)
+    let fragments = layout.allFragments()
+    let marker = try #require(fragments.first { $0.isMarker })
+    let above = try #require(fragments.first)
     let card = try #require(cards(of: layout).first)
     #expect(marker.top < card.frame.minY)
     #expect(marker.top >= above.top + above.layout.height)
     let edge = CGRect(x: 0, y: marker.top, width: 1, height: 1)
-    #expect(layout.units(in: edge).contains { $0.isMarker })
+    #expect(layout.fragments(in: edge).contains { $0.isMarker })
 
     style.table.cellPadding = .zero
     style.table.spacingBelow = 0
     let short = await makeStorage("1. | Day |\n   | --- |\n2. Text", style: style).layout
-    let shortUnits = short.allUnits()
-    let shortMarker = try #require(shortUnits.first)
-    let below = try #require(shortUnits.last)
+    let shortFragments = short.allFragments()
+    let shortMarker = try #require(shortFragments.first)
+    let below = try #require(shortFragments.last)
     #expect(shortMarker.isMarker && below.layout.text.contains("Text"))
     #expect(below.top >= shortMarker.top + shortMarker.layout.height)
 
     let quoted = await makeStorage("> 1. | Day |\n>    | --- |", style: style).layout
-    let quotedMarker = try #require(quoted.allUnits().first)
+    let quotedMarker = try #require(quoted.allFragments().first)
     let rule = try #require(quoted.backgrounds(in: CGRect(x: 0, y: 0, width: 9, height: 9)).first)
     #expect(quotedMarker.isMarker && rule.frame.minY == quotedMarker.top)
 }
@@ -343,7 +343,7 @@ func newWidthArrivesWhileAnItemTurnsIntoATable() async throws {
     layout.estimatesNewWidths = true
     jobs.isHolding = true
     document.update(text: text + "  --- | ---\n", isComplete: false)
-    let item = try #require(layout.allUnits().last)
+    let item = try #require(layout.allFragments().last)
     layout.anchor = item.top + 1
 
     layout.setWidth(LayoutSample.width / 2)
@@ -385,7 +385,7 @@ func lateFirstLayoutDoesNotShowBesideItsTable() async {
         style: TextSize.standard.style,
         schedule: jobs.schedule
     )
-    let path = String(repeating: "a", count: DocumentLayout.largestSynchronousUnit)
+    let path = String(repeating: "a", count: DocumentLayout.largestSynchronousElement)
     let text = "1. [First](https://example.com/\(path))\n2. Day | Rain\n"
     document.update(text: text, isComplete: false)
     jobs.startNext()
@@ -428,7 +428,7 @@ func headerRowDecidesTheSideOfItsMarker(first: String) async throws {
     let table = "| \(first) | \u{5D0}\u{5D1} |\n  | --- | --- |\n  | 2 | 3 |"
     let layout = await makeStorage("- \(table)").layout
     let card = try #require(cards(of: layout).first)
-    let marker = try #require(layout.allUnits().first { $0.isMarker })
+    let marker = try #require(layout.allFragments().first { $0.isMarker })
     let bullet = try #require(marker.layout.frames(of: [0..<1]).joined().first)
     #expect(card.frame.maxX < layout.width)
     #expect(bullet.minX >= card.frame.maxX)
@@ -450,7 +450,7 @@ func quotedTableLooksLikeTheQuote() async throws {
     var looks: [[CGFloat]] = []
     var colors: [Set<UIColor>] = []
     for (text, style) in [(table, large), (quoted, style), (quoted, large), (quoted, own)] {
-        let rows = await makeStorage(text, style: style).layout.allUnits().compactMap {
+        let rows = await makeStorage(text, style: style).layout.allFragments().compactMap {
             $0.layout as? TableRowLayout
         }
         try #require(rows.count == 2)

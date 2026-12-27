@@ -6,9 +6,11 @@ private let sum = (0..<8).map { "a_{\($0)} x^{\($0)}" }.joined(separator: " + ")
 private let product = (0..<9).map { "(b_{\($0)} - y^{\($0)})" }.joined()
 
 /// The left and right edges of a wide formula before a scroll, in points from the left edge of its
-/// unit.
+/// fragment.
 @MainActor
-private func extent(of formula: LaidOutFormula, in layout: any UnitLayout) -> ClosedRange<CGFloat> {
+private func extent(of formula: LaidOutFormula, in layout: any LayoutFragment) -> ClosedRange<
+    CGFloat
+> {
     layout.caretRect(at: formula.range.lowerBound)
         .minX...layout.caretRect(at: formula.range.upperBound).minX
 }
@@ -37,8 +39,8 @@ func geometryFollowsEachScrolledFormula() async throws {
     }
     func expectGeometryFollows(_ comment: Comment) throws {
         surface.layoutIfNeeded()
-        let unit = try #require(documentLayout.allUnits().first)
-        let layout = unit.layout
+        let fragment = try #require(documentLayout.allFragments().first)
+        let layout = fragment.layout
         let formulas = layout.formulas
         try #require(formulas.count == 2 && layout.formulaCards.count == 2, comment)
         #expect(shownCards().prefix(2).map(\.contentOffset) == offsets, comment)
@@ -108,8 +110,8 @@ func linkMovesWithAScrolledFormula() async throws {
     surface.layoutIfNeeded()
     #expect(surface.link(at: CGPoint(x: card.frame.maxX - 8, y: card.frame.midY)) != nil)
     #expect(surface.link(at: CGPoint(x: card.frame.maxX + 8, y: card.frame.midY)) == nil)
-    let unit = try #require(hosted.document.layout.allUnits().first)
-    let frames = try #require(unit.layout.links.first?.frames)
+    let fragment = try #require(hosted.document.layout.allFragments().first)
+    let frames = try #require(fragment.layout.links.first?.frames)
     try #require(frames.count == 2)
     let shown = frames[1].union(
         CGRect(x: 0, y: frames[0].minY, width: card.frame.maxX, height: 1)
@@ -174,7 +176,7 @@ func onlyAWideDisplayFormulaHasACard() async throws {
     await document.layout.laidOut()
     #expect(document.layout.backgrounds(in: area).isEmpty)
     let card = try #require(document.layout.cards(in: area).first)
-    let layout = try #require(document.layout.allUnits().first?.layout)
+    let layout = try #require(document.layout.allFragments().first?.layout)
     let formula = try #require(layout.formulas.first)
     #expect(card.background == style.mathBlockBackground)
     #expect(card.frame.minX == box.frame.minX && card.frame.width == box.frame.width)
@@ -221,7 +223,7 @@ func wideMatrixKeepsItsRules() async throws {
         await document.layout.laidOut()
         let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 1_000)
         let card = try #require(document.layout.cards(in: area).first)
-        let layout = try #require(document.layout.allUnits().first?.layout)
+        let layout = try #require(document.layout.allFragments().first?.layout)
         let formula = try #require(layout.formulas.first?.range)
         let whole = layout.selectionRects(in: formula).map(\.rect)
         #expect(card.content.lowerBound < (whole.first?.minX ?? 0) - 4)
@@ -246,7 +248,7 @@ func selectionPastAWideFormulaCoversIt() async throws {
         )
         document.update(text: text, isComplete: true)
         await document.layout.laidOut()
-        let layout = try #require(document.layout.allUnits().first?.layout, comment)
+        let layout = try #require(document.layout.allFragments().first?.layout, comment)
         let card = try #require(layout.formulaCards.first, comment)
         let start = try #require(layout.formulas.first, comment).range.lowerBound
         let onCard = layout.selectionRects(in: start..<layout.textLength).map(\.rect).filter {

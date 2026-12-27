@@ -1,4 +1,4 @@
-//! The text of a unit as the host gives it, and its way through the typesetter.
+//! The text of an input as the host gives it, and its way through the typesetter.
 
 use std::borrow::Cow;
 use std::ffi::c_void;
@@ -7,14 +7,14 @@ use std::ptr;
 use std::sync::{Arc, PoisonError};
 
 use rork_markdown_layout::analysis::Analysis;
-use rork_markdown_layout::block_text::CellText;
-use rork_markdown_layout::display_list::{LineGroupContents, WritingDirection};
-use rork_markdown_layout::table::{CellAlignment, MeasuredWords};
-use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun};
-use rork_markdown_layout::unit::{Shape, TextRun};
-use rork_markdown_layout::unit_text::{
+use rork_markdown_layout::attributed_text::{
     self, Paragraph, SplitGlyph, StyledParagraphs, TextFont, TextShape, Utf8Offsets,
 };
+use rork_markdown_layout::block_text::CellText;
+use rork_markdown_layout::display_list::{LineGroupContents, WritingDirection};
+use rork_markdown_layout::fragment::{Shape, TextRun};
+use rork_markdown_layout::table::{CellAlignment, MeasuredWords};
+use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun};
 
 use super::formulas::{Formulas, Typeset};
 use super::{
@@ -28,7 +28,7 @@ use crate::{RMD_INVALID_ARGUMENT, RmdStatus};
 /// paragraph where each one divided joins letters in another.
 const MAX_DIVISION_PASSES: usize = 4;
 
-/// A stretch of a unit's text whose paragraphs have one style.
+/// A stretch of an input's text whose paragraphs have one style.
 #[derive(Debug)]
 #[repr(C)]
 pub struct RmdStyledParagraphs {
@@ -49,7 +49,7 @@ pub struct RmdFormulaFonts {
     pub text: RmdTextFonts,
 }
 
-/// A formula in the text of a unit, which lies there as `rmd_display_list_create` describes.
+/// A formula in the text of an input, which lies there as `rmd_display_list_create` describes.
 ///
 /// A line break inside a formula is U+2028, which the core reads as a line feed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -61,7 +61,7 @@ pub struct RmdTextFormula {
     pub end: u32,
     /// The formula's identity, as `RmdFormula` gives it.
     pub identity: u32,
-    /// The index of the formula's fonts in `formula_fonts` of the unit, or `RMD_NO_INDEX` to lay
+    /// The index of the formula's fonts in `formula_fonts` of the input, or `RMD_NO_INDEX` to lay
     /// out its source as text that wraps. The formulas of a paragraph take the fonts of its first
     /// one.
     pub fonts: u32,
@@ -77,7 +77,7 @@ pub struct RmdTextFormula {
     pub shows_source: bool,
 }
 
-/// A box in the text of a unit where the host shows a picture, as `RmdAttachment` describes it.
+/// A box in the text of an input where the host shows a picture, as `RmdAttachment` describes it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(C)]
 pub struct RmdTextAttachment {
@@ -107,7 +107,7 @@ pub struct RmdTextShape {
     pub start: u32,
     /// The offset where the text ends, which exceeds `start`.
     pub end: u32,
-    /// Whether the top of the shape moves to the nearest whole point of the unit.
+    /// Whether the top of the shape moves to the nearest whole point of the fragment.
     pub is_aligned: bool,
 }
 
@@ -153,8 +153,8 @@ pub struct RmdCellText {
     /// The offset in UTF-16 code units where the text starts.
     pub start: u32,
     /// The offset where the text ends, which is `start` for a cell without text beside other cells.
-    /// In a row of one cell, `rmd_unit_text_create` gives a zero-width space to a cell without
-    /// text.
+    /// In a row of one cell, `rmd_attributed_text_create` gives a zero-width space to a cell
+    /// without text.
     pub end: u32,
     /// The color of the line of a cell without text.
     pub color: u32,
@@ -173,7 +173,7 @@ pub struct RmdCellText {
 /// feed or U+2029. Offsets count from the start of that text.
 #[derive(Debug)]
 #[repr(C)]
-pub struct RmdUnit {
+pub struct RmdLayoutInput {
     /// The text in UTF-16.
     pub text: *const u16,
     /// The number of code units of `text`.
@@ -205,8 +205,8 @@ pub struct RmdUnit {
     pub shape_count: usize,
     /// The cells of a table row in the order of the text, or null for any other text.
     ///
-    /// A character between two cells, such as the tab that `rmd_unit_text_create` puts there, lays
-    /// out in neither. A row has no attachments and no shapes.
+    /// A character between two cells, such as the tab that `rmd_attributed_text_create` puts there,
+    /// lays out in neither. A row has no attachments and no shapes.
     pub cells: *const RmdCellText,
     /// The number of `cells`.
     pub cell_count: usize,
@@ -223,15 +223,15 @@ pub struct RmdUnit {
     /// Tells which ligatures the core divides, or is null to divide none.
     pub splits_ligature: RmdSplitsLigatureCallback,
     /// Whether a part of a formula that is wider than its line scrolls on a card of its own, so
-    /// that the ink of the unit leaves that line out. In a table row none does.
+    /// that the ink of the fragment leaves that line out. In a table row none does.
     pub scrolls_formulas: bool,
     /// Whether each character that starts outside ASCII lays out as a question mark and each
     /// formula as its source, which a host asks for when the core cannot lay out the text itself.
     pub is_plain_text: bool,
 }
 
-impl RmdUnit {
-    /// Returns a unit without text and callbacks.
+impl RmdLayoutInput {
+    /// Returns an input without text and callbacks.
     pub(super) const fn empty() -> Self {
         Self {
             text: ptr::null(),
@@ -260,18 +260,18 @@ impl RmdUnit {
         }
     }
 
-    /// Reads the unit and passes it to `then`, or returns `RMD_INVALID_ARGUMENT` when an array is
+    /// Reads the input and passes it to `then`, or returns `RMD_INVALID_ARGUMENT` when an array is
     /// null with a nonzero count, when a style has an unknown direction or tab stop or a language
     /// that is not UTF-8, and when a cell has an unknown alignment.
     ///
     /// # Safety
     ///
-    /// Each array of the unit points to as many readable values as its count tells, unless that is
+    /// Each array of the input points to as many readable values as its count tells, unless that is
     /// 0, and so do the tab stops and the language of each style. They all stay unchanged until the
     /// call returns.
     pub(super) unsafe fn read<T>(
         &self,
-        then: impl FnOnce(&UnitText<'_>) -> Result<T, RmdStatus>,
+        then: impl FnOnce(&AttributedText<'_>) -> Result<T, RmdStatus>,
     ) -> Result<T, RmdStatus> {
         // SAFETY: The caller guarantees that `styled_paragraphs` points to
         // `styled_paragraph_count` readable values unless that is 0, and `values` checks the null
@@ -299,15 +299,15 @@ impl RmdUnit {
             })
             .collect::<Option<Vec<_>>>()
             .ok_or(RMD_INVALID_ARGUMENT)?;
-        // SAFETY: The caller guarantees that the arrays of the unit are readable until the call
+        // SAFETY: The caller guarantees that the arrays of the input are readable until the call
         // returns.
-        let unit = unsafe { UnitText::new(self, styles) }.ok_or(RMD_INVALID_ARGUMENT)?;
-        then(&unit)
+        let input = unsafe { AttributedText::new(self, styles) }.ok_or(RMD_INVALID_ARGUMENT)?;
+        then(&input)
     }
 }
 
-/// A unit's text and all that lies in it, read from the pointers of an [`RmdUnit`].
-pub(super) struct UnitText<'a> {
+/// An input's text and all that lies in it, read from the pointers of an [`RmdLayoutInput`].
+pub(super) struct AttributedText<'a> {
     pub(super) text: &'a [u16],
     pub(super) runs: Vec<TextRun>,
     pub(super) styles: Vec<StyledParagraphs<'a>>,
@@ -335,44 +335,44 @@ struct Contents<'a> {
     changes: &'a [u32],
 }
 
-/// The paragraphs of a unit after the typesetter, with the fonts that their text took.
+/// The paragraphs of an input after the typesetter, with the fonts that their text took.
 #[derive(Default)]
 pub(super) struct TypesetParagraphs {
     pub(super) paragraphs: Vec<ParagraphLayout>,
     pub(super) fonts: Vec<TextFont>,
     pub(super) split_glyphs: Vec<SplitGlyph>,
     pub(super) formulas_shown_as_source: Vec<u32>,
-    /// The offsets of the words that the unit measures.
+    /// The offsets of the words that the input measures.
     pub(super) words: Vec<Range<u32>>,
 }
 
-/// A paragraph of a unit, with the offsets of its text.
+/// A paragraph of an input, with the offsets of its text.
 #[derive(Debug)]
 pub(super) struct ParagraphLayout {
     pub(super) display_list: Arc<RmdDisplayList>,
     pub(super) range: Range<u32>,
 }
 
-impl<'a> UnitText<'a> {
-    /// Reads the arrays of a unit, or returns `None` when one is null with a nonzero count or a
+impl<'a> AttributedText<'a> {
+    /// Reads the arrays of an input, or returns `None` when one is null with a nonzero count or a
     /// cell has an unknown alignment.
     ///
     /// # Safety
     ///
-    /// Each array of `unit` points to as many readable values as its count tells, unless that is 0,
-    /// and they stay unchanged for `'a`.
-    unsafe fn new(unit: &RmdUnit, styles: Vec<StyledParagraphs<'a>>) -> Option<Self> {
+    /// Each array of `input` points to as many readable values as its count tells, unless that is
+    /// 0, and they stay unchanged for `'a`.
+    unsafe fn new(input: &RmdLayoutInput, styles: Vec<StyledParagraphs<'a>>) -> Option<Self> {
         // SAFETY: The caller guarantees what `values` asks for, and `values` checks the null
         // pointers.
         let (text, runs, formulas, formula_fonts, attachments, shapes, cells) = unsafe {
             (
-                values(unit.text, unit.text_length)?,
-                values(unit.runs, unit.run_count)?,
-                values(unit.formulas, unit.formula_count)?,
-                values(unit.formula_fonts, unit.formula_font_count)?,
-                values(unit.attachments, unit.attachment_count)?,
-                values(unit.shapes, unit.shape_count)?,
-                values(unit.cells, unit.cell_count)?,
+                values(input.text, input.text_length)?,
+                values(input.runs, input.run_count)?,
+                values(input.formulas, input.formula_count)?,
+                values(input.formula_fonts, input.formula_font_count)?,
+                values(input.attachments, input.attachment_count)?,
+                values(input.shapes, input.shape_count)?,
+                values(input.cells, input.cell_count)?,
             )
         };
         Some(Self {
@@ -394,13 +394,13 @@ impl<'a> UnitText<'a> {
                 })
                 .collect(),
             cells: cells.iter().map(cell_text).collect::<Option<_>>()?,
-            padding: (unit.left_padding, unit.right_padding),
-            context: unit.context,
-            sized_font: unit.sized_font,
-            splits_ligature: unit.splits_ligature,
+            padding: (input.left_padding, input.right_padding),
+            context: input.context,
+            sized_font: input.sized_font,
+            splits_ligature: input.splits_ligature,
             measured_words: None,
-            scrolls_formulas: unit.scrolls_formulas,
-            is_plain_text: unit.is_plain_text,
+            scrolls_formulas: input.scrolls_formulas,
+            is_plain_text: input.is_plain_text,
         })
     }
 
@@ -410,7 +410,7 @@ impl<'a> UnitText<'a> {
     /// The formulas of a paragraph are checked against its text when it lays out.
     fn is_valid(&self, font_count: usize) -> bool {
         let is_font = |font: u16| usize::from(font) < font_count;
-        let is_boundary = |offset: u32| unit_text::is_boundary(self.text, offset);
+        let is_boundary = |offset: u32| attributed_text::is_boundary(self.text, offset);
         let length = u32::try_from(self.text.len()).ok();
         let mut formula_end = 0;
         let mut next_attachment = 0;
@@ -463,7 +463,7 @@ impl<'a> UnitText<'a> {
             })
     }
 
-    /// Returns the text of each cell as a unit of its own whose lines do not wrap, or `None` when
+    /// Returns the text of each cell as an input of its own whose lines do not wrap, or `None` when
     /// the styles do not cover the text in order, when the cells do not lie in it in order, and
     /// when something other than text lies outside of them. Text with an unpaired surrogate gives
     /// `None` as well.
@@ -471,13 +471,13 @@ impl<'a> UnitText<'a> {
     /// A cell without text holds a zero-width space, whose line is as high as one of text. Plain
     /// text would show that as a question mark, so the cell holds a space there. Neither counts as
     /// text of the cell, so its widths are 0.
-    fn cells(&self) -> Option<Vec<UnitText<'a>>> {
+    fn cells(&self) -> Option<Vec<AttributedText<'a>>> {
         let length = u32::try_from(self.text.len()).ok()?;
         let mut position = 0;
         let is_in_order = self.cells.iter().all(|cell| {
             let follows = position <= cell.range.start && cell.range.start <= cell.range.end;
             position = cell.range.end;
-            let is_boundary = |offset| unit_text::is_boundary(self.text, offset);
+            let is_boundary = |offset| attributed_text::is_boundary(self.text, offset);
             follows && is_boundary(cell.range.start) && is_boundary(cell.range.end)
         });
         if !is_in_order
@@ -504,7 +504,7 @@ impl<'a> UnitText<'a> {
     }
 
     /// Returns the text of a cell with its formulas, or `None` when one reaches out of the cell.
-    fn cell(&self, cell: &CellText, formulas: &[RmdTextFormula]) -> Option<UnitText<'a>> {
+    fn cell(&self, cell: &CellText, formulas: &[RmdTextFormula]) -> Option<AttributedText<'a>> {
         let Range { start, end } = cell.range;
         let own_formulas = formulas.iter().map(|formula| {
             let is_inside = formula.start >= start && formula.end <= end;
@@ -556,7 +556,7 @@ impl<'a> UnitText<'a> {
             end: length,
             style: self.styles[(first_style + styles.len()).min(self.styles.len() - 1)].style,
         });
-        let mut unit = UnitText {
+        let mut input = AttributedText {
             text,
             runs,
             styles,
@@ -568,8 +568,8 @@ impl<'a> UnitText<'a> {
             scrolls_formulas: false,
             ..*self
         };
-        unit.set_width(f64::INFINITY);
-        Some(unit)
+        input.set_width(f64::INFINITY);
+        Some(input)
     }
 
     /// Wraps the lines at a width, on which the text measures no words.
@@ -621,10 +621,10 @@ impl<'a> UnitText<'a> {
             return Vec::new();
         };
         let is_divided = |glyph: &&SplitGlyph| {
-            let word = unit_text::word_around(self.text, &glyph.range);
+            let word = attributed_text::word_around(self.text, &glyph.range);
             let text = part(self.text, &word);
             let change = (glyph.change - word.start) as usize;
-            // SAFETY: `rmd_unit_layout_create` requires the callback to keep the promises of
+            // SAFETY: `rmd_layout_fragment_create` requires the callback to keep the promises of
             // `RmdSplitsLigatureCallback` with its context during the call. The text is readable
             // until the call returns, and no lock of the state is held.
             unsafe { callback(self.context, glyph.font, text.as_ptr(), text.len(), change) }
@@ -681,44 +681,44 @@ impl From<&CellText> for RmdCellText {
 }
 
 impl RmdFontState {
-    /// Returns an error when a unit names an offset or a font that does not exist.
-    pub(super) fn check(&self, unit: &UnitText<'_>) -> Result<(), RmdStatus> {
+    /// Returns an error when an input names an offset or a font that does not exist.
+    pub(super) fn check(&self, input: &AttributedText<'_>) -> Result<(), RmdStatus> {
         let font_count = self
             .fonts
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .len();
-        if unit.is_valid(font_count) {
+        if input.is_valid(font_count) {
             Ok(())
         } else {
             Err(RMD_INVALID_ARGUMENT)
         }
     }
 
-    /// Returns the text of each cell of a row as a unit of its own whose lines do not wrap.
+    /// Returns the text of each cell of a row as an input of its own whose lines do not wrap.
     ///
     /// The row passes [`Self::check`] here, so its cells need no check of their own.
     pub(super) fn cell_texts<'a>(
         &self,
-        unit: &UnitText<'a>,
-    ) -> Result<Vec<UnitText<'a>>, RmdStatus> {
-        self.check(unit)?;
-        unit.cells().ok_or(RMD_INVALID_ARGUMENT)
+        input: &AttributedText<'a>,
+    ) -> Result<Vec<AttributedText<'a>>, RmdStatus> {
+        self.check(input)?;
+        input.cells().ok_or(RMD_INVALID_ARGUMENT)
     }
 
-    /// Lays out the paragraphs of a unit one by one. `formulas` hold the offsets of its formulas.
+    /// Lays out the paragraphs of an input one by one. `formulas` hold the offsets of its formulas.
     pub(super) fn lay_out_paragraphs(
         &self,
-        unit: &UnitText<'_>,
+        input: &AttributedText<'_>,
         formulas: &[Range<u32>],
     ) -> Result<TypesetParagraphs, RmdStatus> {
         let provider = self.provider();
         let mut fonts = self.layout_fonts(provider.as_deref());
-        let paragraphs =
-            unit_text::paragraphs(unit.text, &unit.styles, formulas).ok_or(RMD_INVALID_ARGUMENT)?;
-        let changes = unit_text::look_changes(&unit.runs);
+        let paragraphs = attributed_text::paragraphs(input.text, &input.styles, formulas)
+            .ok_or(RMD_INVALID_ARGUMENT)?;
+        let changes = attributed_text::look_changes(&input.runs);
         let mut typeset = TypesetParagraphs::default();
-        let (mut formulas, mut attachments) = (&*unit.formulas, unit.attachments);
+        let (mut formulas, mut attachments) = (&*input.formulas, input.attachments);
         let mut changes = changes.as_slice();
         for paragraph in &paragraphs {
             let contents = Contents {
@@ -735,7 +735,7 @@ impl RmdFontState {
             {
                 return Err(RMD_INVALID_ARGUMENT);
             }
-            self.lay_out_paragraph(unit, paragraph, contents, &mut fonts, &mut typeset)?;
+            self.lay_out_paragraph(input, paragraph, contents, &mut fonts, &mut typeset)?;
         }
         if formulas.is_empty() {
             Ok(typeset)
@@ -750,15 +750,15 @@ impl RmdFontState {
     /// change of color alone keeps the kerning and the ligatures across it.
     fn lay_out_paragraph(
         &self,
-        unit: &UnitText<'_>,
+        input: &AttributedText<'_>,
         paragraph: &Paragraph,
         contents: Contents<'_>,
         fonts: &mut LayoutFonts<'_>,
         typeset: &mut TypesetParagraphs,
     ) -> Result<(), RmdStatus> {
         let start = paragraph.range.start;
-        let styled = unit.styles[paragraph.style].style;
-        let typeset_text = self.typeset_formulas(unit, paragraph, contents, fonts)?;
+        let styled = input.styles[paragraph.style].style;
+        let typeset_text = self.typeset_formulas(input, paragraph, contents, fonts)?;
         let text = &typeset_text.text;
         let fills = |formula: &RmdTextFormula| formula.is_display && formula.start == start;
         let shown_as_source = || {
@@ -776,14 +776,14 @@ impl RmdFontState {
                 (range, formula.source_font)
             })
             .collect();
-        let text_fonts = unit_text::fonts(&unit.runs, &source_fonts, &paragraph.range);
+        let text_fonts = attributed_text::fonts(&input.runs, &source_fonts, &paragraph.range);
         let prepared = PreparedParagraph {
             state: self,
             start,
             text,
             runs: text.runs(&text_fonts, start),
             formulas: match &typeset_text.formula_fonts {
-                Some(fonts) => Some(unit.formulas(fonts, &typeset_text.list, &text.utf8)?),
+                Some(fonts) => Some(input.formulas(fonts, &typeset_text.list, &text.utf8)?),
                 None => None,
             },
             boxes: typeset_text.boxes.as_deref(),
@@ -793,7 +793,7 @@ impl RmdFontState {
             return Err(RMD_INVALID_ARGUMENT);
         }
         let mut style = styled;
-        let measured = unit
+        let measured = input
             .measured_words
             .filter(|&words| words == MeasuredWords::Every || typeset.words.is_empty());
         let (mut line_groups, words) =
@@ -809,12 +809,12 @@ impl RmdFontState {
             || styled.head_indent != 0.0
             || styled.tail_indent != 0.0;
         if is_indented && styled.direction.is_none() && runs_right_to_left(&line_groups) {
-            style = unit_text::right_to_left(&styled, unit.padding, &mut tab_stops);
+            style = attributed_text::right_to_left(&styled, input.padding, &mut tab_stops);
             line_groups = prepared.lay_out(&[], &style, fonts)?;
         }
         if !contents.changes.is_empty() {
             let split_glyphs = prepared.divide_ligatures(
-                unit,
+                input,
                 contents.changes,
                 &style,
                 fonts,
@@ -847,26 +847,26 @@ impl RmdFontState {
     /// lines after the first start where the item's text does.
     fn typeset_formulas<'a>(
         &self,
-        unit: &UnitText<'a>,
+        input: &AttributedText<'a>,
         paragraph: &Paragraph,
         contents: Contents<'_>,
         fonts: &mut LayoutFonts<'_>,
     ) -> Result<TypesetText<'a>, RmdStatus> {
         let start = paragraph.range.start;
-        let source = part(unit.text, &paragraph.range);
+        let source = part(input.text, &paragraph.range);
         let ranges: Vec<Range<u32>> = contents
             .formulas
             .iter()
             .map(|formula| formula.start - start..formula.end - start)
             .collect();
         let mut typeset = TypesetText {
-            text: Text::new(source, &ranges, unit.is_plain_text)?,
+            text: Text::new(source, &ranges, input.is_plain_text)?,
             list: Vec::new(),
             formula_fonts: contents
                 .formulas
                 .first()
-                .filter(|_| !unit.is_plain_text)
-                .and_then(|first| unit.fonts_of(first))
+                .filter(|_| !input.is_plain_text)
+                .and_then(|first| input.fonts_of(first))
                 .copied(),
             boxes: None,
         };
@@ -876,12 +876,12 @@ impl RmdFontState {
         if let Some(formula_fonts) = &typeset.formula_fonts {
             let text = &typeset.text;
             typeset.list = text.formulas(contents.formulas, start);
-            let formulas = unit.formulas(formula_fonts, &typeset.list, &text.utf8)?;
-            let language = unit.styles[paragraph.style].style.language;
+            let formulas = input.formulas(formula_fonts, &typeset.list, &text.utf8)?;
+            let language = input.styles[paragraph.style].style.language;
             typeset.boxes = Some(self.typeset(&text.utf8, &formulas, fonts, language)?);
         }
         if first.is_display && first.start > start && typeset.shows_source(0) {
-            typeset.text = Text::new(source, &ranges[1..], unit.is_plain_text)?;
+            typeset.text = Text::new(source, &ranges[1..], input.is_plain_text)?;
             if typeset.boxes.is_some() {
                 typeset.list = typeset.text.formulas(contents.formulas, start);
             }
@@ -927,7 +927,7 @@ impl PreparedParagraph<'_> {
             .iter()
             .map(|&offset| offsets.at(offset - self.start))
             .collect();
-        let parts = (!divided.is_empty()).then(|| unit_text::divide(&self.runs, &divided));
+        let parts = (!divided.is_empty()).then(|| attributed_text::divide(&self.runs, &divided));
         let paragraph = ParagraphText {
             text: &self.text.utf8,
             runs: parts.as_ref().unwrap_or(&self.runs),
@@ -948,7 +948,7 @@ impl PreparedParagraph<'_> {
     /// times.
     fn divide_ligatures(
         &self,
-        unit: &UnitText<'_>,
+        input: &AttributedText<'_>,
         changes: &[u32],
         style: &ParagraphStyle<'_>,
         fonts: &mut LayoutFonts<'_>,
@@ -959,19 +959,20 @@ impl PreparedParagraph<'_> {
             ..*style
         };
         let mut divided = Vec::new();
-        let mut split_glyphs = unit_text::split_glyphs(line_groups, self.start, changes);
+        let mut split_glyphs = attributed_text::split_glyphs(line_groups, self.start, changes);
         for _ in 0..MAX_DIVISION_PASSES {
-            let found = unit.divisions(&split_glyphs, &divided);
+            let found = input.divisions(&split_glyphs, &divided);
             if found.is_empty() {
                 break;
             }
             merge(&mut divided, found);
             let long_lines = self.lay_out(&divided, &endless, fonts)?;
-            let split_in_long_lines = unit_text::split_glyphs(&long_lines, self.start, changes);
-            let found = unit.divisions(&split_in_long_lines, &divided);
+            let split_in_long_lines =
+                attributed_text::split_glyphs(&long_lines, self.start, changes);
+            let found = input.divisions(&split_in_long_lines, &divided);
             merge(&mut divided, found);
             *line_groups = self.lay_out(&divided, style, fonts)?;
-            split_glyphs = unit_text::split_glyphs(line_groups, self.start, changes);
+            split_glyphs = attributed_text::split_glyphs(line_groups, self.start, changes);
         }
         Ok(split_glyphs)
     }
@@ -1011,12 +1012,12 @@ impl<'a> Text<'a> {
         if is_plain_text && char::decode_utf16(source.iter().copied()).any(|unit| unit.is_err()) {
             return Err(RMD_INVALID_ARGUMENT);
         }
-        let utf16 = unit_text::typesetter_text(source, formulas, is_plain_text);
+        let utf16 = attributed_text::typesetter_text(source, formulas, is_plain_text);
         let utf8 = String::from_utf16(&utf16).map_err(|_| RMD_INVALID_ARGUMENT)?;
         Ok(Self { utf16, utf8 })
     }
 
-    /// Returns the runs of the text, whose paragraph starts at `start` in the unit.
+    /// Returns the runs of the text, whose paragraph starts at `start` in the input.
     fn runs(&self, fonts: &[TextFont], start: u32) -> Vec<StyleRun> {
         let mut offsets = Utf8Offsets::new(&self.utf16);
         let mut run_start = 0;

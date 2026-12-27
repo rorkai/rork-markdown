@@ -165,9 +165,9 @@ private final class StyledCell {
 }
 
 extension DocumentLayout {
-    /// The identifiers of the layouts of all units.
+    /// The identifiers of the layouts of all elements.
     fileprivate var layouts: [ObjectIdentifier] {
-        allUnits().map { ObjectIdentifier($0.layout) }
+        allFragments().map { ObjectIdentifier($0.layout) }
     }
 }
 
@@ -235,7 +235,7 @@ private final class PreparedTexts {
 
     /// Lays out text ahead.
     ///
-    /// - Returns: The identifiers of the layouts of its units, which are empty if the task was
+    /// - Returns: The identifiers of the layouts of its elements, which are empty if the task was
     ///   canceled.
     @discardableResult
     func prepare(_ text: String) async -> [ObjectIdentifier] {

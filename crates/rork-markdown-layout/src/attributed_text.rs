@@ -1,16 +1,16 @@
-//! The text of a unit before the typesetter lays it out.
+//! The text of an element before the typesetter lays it out.
 //!
-//! The paragraphs of a unit share one text, in which each of them holds the separator that ends it.
-//! [`TextRun`]s tell the look of the text, and the [typesetter](crate::typesetter) takes one
+//! The paragraphs of an element share one text, in which each of them holds the separator that ends
+//! it. [`TextRun`]s tell the look of the text, and the [typesetter](crate::typesetter) takes one
 //! paragraph at a time with nothing but its fonts. This module turns the one into the other.
 //! [`paragraphs`] cuts the text, [`typesetter_text`] replaces the characters that the typesetter
 //! would read in another way, and [`fonts`] finds the fonts of a paragraph.
 //!
 //! A font can join letters of different looks in one glyph. [`split_glyphs`] finds such glyphs in
 //! the lines, and [`divide`] keeps the typesetter from joining the letters. [`text_runs`] then
-//! gives the runs that [`unit::lay_out`](crate::unit::lay_out) takes.
+//! gives the runs that [`fragment::lay_out`](crate::fragment::lay_out) takes.
 //!
-//! Offsets count UTF-16 code units, from the start of the unit's text unless their docs say
+//! Offsets count UTF-16 code units, from the start of the element's text unless their docs say
 //! otherwise.
 
 use std::borrow::Cow;
@@ -18,8 +18,8 @@ use std::ops::Range;
 
 use crate::analysis::grapheme_cluster_ends;
 use crate::display_list::{LineGroupContents, WritingDirection};
+use crate::fragment::{Shape, TextRun};
 use crate::typesetter::{ParagraphStyle, StyleRun, TabStop};
-use crate::unit::{Shape, TextRun};
 
 /// The most code units of a text that several paragraphs share.
 ///
@@ -32,7 +32,7 @@ const MAX_TABS: usize = 256;
 /// The most code units on each side of a glyph that [`word_around`] gives with it.
 const MAX_CONTEXT: u32 = 16;
 
-/// A stretch of a unit's text whose paragraphs have one style.
+/// A stretch of an element's text whose paragraphs have one style.
 #[derive(Clone, Copy, Debug)]
 pub struct StyledParagraphs<'a> {
     /// The offset where the stretch ends. It starts where the one before it ends.
@@ -41,7 +41,7 @@ pub struct StyledParagraphs<'a> {
     pub style: ParagraphStyle<'a>,
 }
 
-/// A part of a unit's text that the typesetter lays out on its own.
+/// A part of an element's text that the typesetter lays out on its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Paragraph {
     /// The offsets of the text, with the separator that ends it.
@@ -100,7 +100,7 @@ pub fn is_boundary(text: &[u16], offset: u32) -> bool {
         .is_none_or(|unit| !(0xDC00..0xE000).contains(unit))
 }
 
-/// Cuts the text of a unit into the parts that the typesetter lays out, or returns `None` when
+/// Cuts the text of an element into the parts that the typesetter lays out, or returns `None` when
 /// `styles` do not cover the text in order.
 ///
 /// Each paragraph takes the style of its first character. Text that ends with a separator has no
@@ -278,7 +278,8 @@ impl<'a> Utf8Offsets<'a> {
     }
 }
 
-/// Returns the offsets inside a unit's text where its look apart from the font changes, in order.
+/// Returns the offsets inside an element's text where its look apart from the font changes, in
+/// order.
 #[must_use]
 pub fn look_changes(runs: &[TextRun]) -> Vec<u32> {
     let look = |run: &TextRun| {
@@ -296,7 +297,7 @@ pub fn look_changes(runs: &[TextRun]) -> Vec<u32> {
         .collect()
 }
 
-/// Returns the fonts of a part of a unit's text, which differ from their neighbors.
+/// Returns the fonts of a part of an element's text, which differ from their neighbors.
 ///
 /// `replacements` give some stretches of the text another font than that of its runs. They come in
 /// order and do not overlap.
@@ -339,15 +340,15 @@ pub fn fonts(
 /// Returns the style of a paragraph that runs right to left, with its indents and tab stops
 /// mirrored to the other side.
 ///
-/// The styles of a unit with natural direction measure indents from the left edge. The typesetter
-/// keeps the head indent of such a paragraph on the left even when the paragraph's first strong
-/// character makes it run right to left, so the markers and the text of nested items would all
-/// start at the right edge. An explicit direction moves the head indent to the right, and the
-/// unit's padding stays on the side it was on. The tab stops of such a paragraph count from where
-/// each line starts, plus its tail indent. The markers sit on the first line, so each stop moves by
-/// where that line starts and by the tail indent.
+/// The styles of an element with natural direction measure indents from the left edge. The
+/// typesetter keeps the head indent of such a paragraph on the left even when the paragraph's first
+/// strong character makes it run right to left, so the markers and the text of nested items would
+/// all start at the right edge. An explicit direction moves the head indent to the right, and the
+/// element's padding stays on the side it was on. The tab stops of such a paragraph count from
+/// where each line starts, plus its tail indent. The markers sit on the first line, so each stop
+/// moves by where that line starts and by the tail indent.
 ///
-/// `padding` is the space on the left and on the right of the unit's text that the indents hold,
+/// `padding` is the space on the left and on the right of the element's text that the indents hold,
 /// and `tab_stops` keeps the mirrored stops.
 #[must_use]
 pub fn right_to_left<'a>(
@@ -477,8 +478,8 @@ pub fn divide(runs: &[StyleRun], offsets: &[u32]) -> Vec<StyleRun> {
     parts
 }
 
-/// Returns the runs that tell the look of a unit's text to [`unit::lay_out`](crate::unit::lay_out),
-/// and the indices of the runs under each shape.
+/// Returns the runs that tell the look of an element's text to
+/// [`fragment::lay_out`](crate::fragment::lay_out), and the indices of the runs under each shape.
 ///
 /// The runs end wherever the look or the font changes and at the edges of formulas and shapes. A
 /// run under several shapes keeps clear of all of them.

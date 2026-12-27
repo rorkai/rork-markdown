@@ -18,7 +18,7 @@ enum TestInline {
     /// A line separator, which the source writes as the character reference `&#x2028;`.
     ///
     /// It breaks the line as a hard line break does, but a height estimate does not count it as
-    /// the start of a line. Tests use it for units that lay out taller than their estimates.
+    /// the start of a line. Tests use it for elements that lay out taller than their estimates.
     case lineSeparator
 }
 
@@ -107,7 +107,7 @@ struct TestDocument: Sendable {
     /// The change leaves out the parts that only moved in the source, because a change to a
     /// streamed document never moves the text after it.
     func change(since earlier: TestDocument) -> DocumentContentChange {
-        let (before, now) = (earlier.unitsByPart, unitsByPart)
+        let (before, now) = (earlier.elementsByPart, elementsByPart)
         let stream = earlier.stream()
         _ = stream.reveal(upTo: .max)
         var change = self.stream(after: stream).reveal(upTo: .max)
@@ -120,16 +120,16 @@ struct TestDocument: Sendable {
         return change
     }
 
-    /// The units of each part, by the id of the part.
-    private var unitsByPart: [UInt64: [LayoutUnit]] {
-        Dictionary(uniqueKeysWithValues: change.parts.map { ($0.id, $0.units) })
+    /// The elements of each part, by the id of the part.
+    private var elementsByPart: [UInt64: [TextElement]] {
+        Dictionary(uniqueKeysWithValues: change.parts.map { ($0.id, $0.elements) })
     }
 
-    /// Returns whether two units say the same, although they can lie at different offsets.
-    private static func isSame(_ first: LayoutUnit, as second: LayoutUnit) -> Bool {
+    /// Returns whether two elements say the same, although they can lie at different offsets.
+    private static func isSame(_ first: TextElement, as second: TextElement) -> Bool {
         let (records, others) = (first.records, second.records)
-        let strings = { (unit: LayoutUnit, record: UnitRecord) in
-            [0, 1].map { Array(unit.string(at: record.values[$0]).unicodeScalars) }
+        let strings = { (element: TextElement, record: ElementRecord) in
+            [0, 1].map { Array(element.string(at: record.values[$0]).unicodeScalars) }
         }
         let text = records.text(in: records.indices).unicodeScalars
         return first.content == second.content
@@ -155,12 +155,12 @@ struct TestDocument: Sendable {
     private var shownTexts: [String] {
         var texts: [String] = []
         var block: UInt64?
-        for unit in change.parts.flatMap(\.units) {
-            if unit.block != block {
+        for element in change.parts.flatMap(\.elements) {
+            if element.block != block {
                 texts.append("")
-                block = unit.block
+                block = element.block
             }
-            texts[texts.count - 1] += unit.records.text(in: unit.records.indices)
+            texts[texts.count - 1] += element.records.text(in: element.records.indices)
         }
         return texts.map(\.withoutLineEndings)
     }

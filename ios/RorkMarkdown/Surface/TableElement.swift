@@ -24,7 +24,7 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     /// The rows that are laid out, from top to bottom.
     private var rows: [LayoutFragmentID] = []
 
-    /// The ``PlacedUnit/serial`` of each of those rows.
+    /// The ``PlacedFragment/serial`` of each of those rows.
     private var serials: [UInt64] = []
     private var rowCount = 0
     private var columnCount = 0
@@ -66,7 +66,7 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     }
 
     /// Returns whether the container belongs to the table of a row.
-    func holds(_ row: PlacedUnit) -> Bool {
+    func holds(_ row: PlacedFragment) -> Bool {
         rows.first?.isInSameBlock(as: row.id) ?? false
     }
 
@@ -78,7 +78,7 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     ///   - rows: The rows that are laid out, from top to bottom.
     ///   - rowCount: The number of rows with those that are not laid out yet.
     ///   - words: The text near the table, which tells the language that formulas read in.
-    func update(rows: ArraySlice<PlacedUnit>, rowCount: Int, words: SpokenUnit.Words?) {
+    func update(rows: ArraySlice<PlacedFragment>, rowCount: Int, words: SpokenUnit.Words?) {
         self.rowCount = rowCount
         self.words = words
         let serials = rows.map(\.serial)
@@ -118,7 +118,7 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
         get {
             takeLatestRows()
             guard let surface, let first = rows.first, let last = rows.last,
-                let top = row(first.index)?.unit.top, let bottom = row(last.index)
+                let top = row(first.index)?.fragment.top, let bottom = row(last.index)
             else {
                 return .zero
             }
@@ -126,7 +126,7 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
                 x: 0,
                 y: top,
                 width: surface.bounds.width,
-                height: bottom.unit.top + bottom.layout.height - top
+                height: bottom.fragment.top + bottom.layout.height - top
             )
             return UIAccessibility.convertToScreenCoordinates(frame, in: surface)
         }
@@ -229,15 +229,15 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     }
 
     /// Returns a row in the latest layout of the document, or `nil` if it is not laid out.
-    fileprivate func row(_ index: Int) -> (unit: PlacedUnit, layout: TableRowLayout)? {
+    fileprivate func row(_ index: Int) -> (fragment: PlacedFragment, layout: TableRowLayout)? {
         takeLatestRows()
         guard let first = rows.first?.index, rows.indices.contains(index - first),
-            let unit = surface?.layout?.unit(rows[index - first]),
-            let layout = unit.layout as? TableRowLayout
+            let fragment = surface?.layout?.fragment(rows[index - first]),
+            let layout = fragment.layout as? TableRowLayout
         else {
             return nil
         }
-        return (unit, layout)
+        return (fragment, layout)
     }
 }
 
@@ -289,7 +289,7 @@ package class TablePartElement: CardContentElement {
     }
 
     /// The row of the element in the latest layout, or `nil` if the table no longer has the cell.
-    private var row: (unit: PlacedUnit, layout: TableRowLayout)? {
+    private var row: (fragment: PlacedFragment, layout: TableRowLayout)? {
         guard let row = table?.row(part.row), part.column < row.layout.cellCount else {
             return nil
         }
@@ -318,8 +318,8 @@ package class TablePartElement: CardContentElement {
         }
         let range = row.layout.textRange(ofColumn: part.column)
         return (
-            DocumentTextPosition(unit: row.unit.id, offset: range.lowerBound),
-            DocumentTextPosition(unit: row.unit.id, offset: range.upperBound)
+            DocumentTextPosition(fragment: row.fragment.id, offset: range.lowerBound),
+            DocumentTextPosition(fragment: row.fragment.id, offset: range.upperBound)
         )
     }
 
@@ -331,7 +331,7 @@ package class TablePartElement: CardContentElement {
         }
         let frames =
             part.link == nil ? [row.layout.frame(ofColumn: part.column)] : link?.frames ?? []
-        return surface.areas(of: frames, in: row.unit)
+        return surface.areas(of: frames, in: row.fragment)
     }
 
     /// The rectangles of the link, or of the whole cell if its text is not one link.
@@ -341,7 +341,7 @@ package class TablePartElement: CardContentElement {
         guard let surface, let row, let link else {
             return areas
         }
-        return surface.areas(of: link.frames, in: row.unit)
+        return surface.areas(of: link.frames, in: row.fragment)
     }
 
     package override var accessibilityLabel: String? {

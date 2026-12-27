@@ -13,11 +13,11 @@ func dragOnTextScrolls() {
     #expect(surface.gestureRecognizerShouldBegin(scrollView.panGestureRecognizer))
 }
 
-@Test("A unit of a code block scrolled past its end draws no columns")
-func unitScrolledPastItsEndDrawsNoColumns() {
-    let unit = CGRect(x: 0, y: 0, width: 320, height: 640)
-    #expect(MarkdownSurfaceView.cardColumns(of: unit, near: 15_000..<15_320).isEmpty)
-    #expect(MarkdownSurfaceView.cardColumns(of: unit, near: 0..<320).map(\.index) == [0])
+@Test("A fragment of a code block scrolled past its end draws no columns")
+func fragmentScrolledPastItsEndDrawsNoColumns() {
+    let element = CGRect(x: 0, y: 0, width: 320, height: 640)
+    #expect(MarkdownSurfaceView.cardColumns(of: element, near: 15_000..<15_320).isEmpty)
+    #expect(MarkdownSurfaceView.cardColumns(of: element, near: 0..<320).map(\.index) == [0])
 }
 
 @MainActor
@@ -274,7 +274,7 @@ func activationPointIsOnTheLink() async throws {
         let point = link.accessibilityActivationPoint
         let local = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
         #expect(surface.link(at: local) != nil)
-        linksOnTwoLines += document.layout.allUnits()[0].layout.links[0].frames.count - 1
+        linksOnTwoLines += document.layout.allFragments()[0].layout.links[0].frames.count - 1
     }
     #expect(linksOnTwoLines > 0)
 }
@@ -324,10 +324,10 @@ func tilesEndOnPixels() async throws {
     let scale = surface.traitCollection.displayScale
     let isOnPixel = { (value: CGFloat) in abs(value * scale - (value * scale).rounded()) < 0.001 }
     let documentBounds = CGRect(x: 0, y: 0, width: 1, height: document.layout.height)
-    let units = document.layout.units(in: documentBounds)
-    #expect(units.contains { !isOnPixel($0.layout.drawingBounds.maxX) })
+    let fragments = document.layout.fragments(in: documentBounds)
+    #expect(fragments.contains { !isOnPixel($0.layout.drawingBounds.maxX) })
     let tiles = (surface.layer.sublayers ?? []).dropFirst().filter { !($0.delegate is UIView) }
-    #expect(tiles.count == units.count)
+    #expect(tiles.count == fragments.count)
     for tile in tiles {
         #expect(isOnPixel(tile.frame.minX) && isOnPixel(tile.frame.maxX), "\(tile.frame)")
     }
@@ -449,21 +449,21 @@ func scrollMovesTheAnchorBeforeTheLayoutPass() async throws {
 }
 
 @MainActor
-@Test("VoiceOver finds the text of a unit whose ink lies far above its box where the ink lies")
-func voiceOverFrameCoversInkFarAboveItsUnit() async throws {
+@Test("VoiceOver finds the text of a fragment whose ink lies far above its box where the ink lies")
+func voiceOverFrameCoversInkFarAboveItsFragment() async throws {
     let marks = String(repeating: "\u{0301}", count: 160)
     let hosted = try await HostedSurface(
         text: "An introduction.\n\nA\(marks) rises far above its line.",
         viewportHeight: 320
     )
-    let units = hosted.document.layout.allUnits()
-    try #require(units.count == 2)
-    let ink = try #require(units[1].layout.verticalInkExtent)
+    let fragments = hosted.document.layout.allFragments()
+    try #require(fragments.count == 2)
+    let ink = try #require(fragments[1].layout.verticalInkExtent)
     let element = try #require(
         (hosted.surface.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }
             .first { $0.accessibilityLabel?.hasSuffix("rises far above its line.") == true }
     )
     let frame = element.accessibilityFrameInContainerSpace
-    #expect(frame.minY <= units[1].top + ink.lowerBound)
-    #expect(frame.maxY >= units[1].top + units[1].layout.height)
+    #expect(frame.minY <= fragments[1].top + ink.lowerBound)
+    #expect(frame.maxY >= fragments[1].top + fragments[1].layout.height)
 }

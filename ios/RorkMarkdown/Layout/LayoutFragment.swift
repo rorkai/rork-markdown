@@ -12,10 +12,10 @@ package struct LaidOutLine: Equatable, Sendable {
     package var baseline: CGFloat
 }
 
-/// The lines of a unit, which a unit of one text reads from the core and a table row keeps.
+/// The lines of a fragment, which a fragment of one text reads from the core and a table row keeps.
 package struct LaidOutLines: RandomAccessCollection {
     private enum Storage {
-        case core(CoreUnitLayout.Values<RmdUnitLine>)
+        case core(CoreLayoutFragment.Values<RmdFragmentLine>)
         case kept([LaidOutLine])
     }
 
@@ -23,8 +23,8 @@ package struct LaidOutLines: RandomAccessCollection {
 
     package let endIndex: Int
 
-    /// Reads the lines of the core's layout of a unit.
-    init(_ lines: CoreUnitLayout.Values<RmdUnitLine>) {
+    /// Reads the lines of the core's layout of a fragment.
+    init(_ lines: CoreLayoutFragment.Values<RmdFragmentLine>) {
         storage = .core(lines)
         endIndex = lines.count
     }
@@ -56,29 +56,29 @@ package struct LinkArea: Equatable, Sendable {
     /// The link's text as the reader sees it, with each formula as its source.
     package var text: String
 
-    /// The UTF-16 offsets of the link in ``UnitLayout/text``.
+    /// The UTF-16 offsets of the link in ``LayoutFragment/text``.
     package var range: Range<Int>
 
     /// The rectangles that the link's text covers, one for each line, in the block's coordinates.
     package var frames: [CGRect]
 }
 
-/// A rectangle that a selection covers on a line of a unit.
-package struct UnitSelectionRect {
-    /// The rectangle in the unit's coordinates.
+/// A rectangle that a selection covers on a line of a fragment.
+package struct FragmentSelectionRect {
+    /// The rectangle in the fragment's coordinates.
     package var rect: CGRect
 
     /// Whether the paragraph of the rectangle runs right to left.
     package var isRightToLeft: Bool
 
-    /// The card that the rectangle scrolls with, or `nil` for a rectangle outside the unit's
-    /// ``UnitLayout/formulaCards``.
+    /// The card that the rectangle scrolls with, or `nil` for a rectangle outside the fragment's
+    /// ``LayoutFragment/formulaCards``.
     package var formulaCard: FormulaCard?
 
     /// Creates a rectangle.
     ///
     /// - Parameters:
-    ///   - rect: The rectangle in the unit's coordinates.
+    ///   - rect: The rectangle in the fragment's coordinates.
     ///   - isRightToLeft: Whether the paragraph of the rectangle runs right to left.
     ///   - formulaCard: The card that the rectangle scrolls with.
     package init(rect: CGRect, isRightToLeft: Bool, formulaCard: FormulaCard? = nil) {
@@ -88,13 +88,13 @@ package struct UnitSelectionRect {
     }
 }
 
-/// The laid-out text of one unit of a block, which a document stacks and a view draws, selects and
-/// reads to VoiceOver.
+/// The laid-out text of one element of a block, which a document stacks and a view draws, selects
+/// and reads to VoiceOver.
 ///
-/// Offsets count UTF-16 code units of ``text``. Points are in the unit's coordinates, which start
-/// at the top-left corner of the area that the unit fills, with the y axis pointing down. A layout
-/// can be used on any thread, but only one thread may use it at a time.
-package protocol UnitLayout: AnyObject {
+/// Offsets count UTF-16 code units of ``text``. Points are in the fragment's coordinates, which
+/// start at the top-left corner of the area that the fragment fills, with the y axis pointing down.
+/// A layout can be used on any thread, but only one thread may use it at a time.
+package protocol LayoutFragment: AnyObject {
     /// The text as the reader sees it, which VoiceOver reads.
     var text: String { get }
 
@@ -138,17 +138,17 @@ package protocol UnitLayout: AnyObject {
     /// The height in points, which holds every line.
     var height: CGFloat { get }
 
-    /// The space in points that belongs above the layout when it follows another unit of the same
-    /// block, such as the gap before an item of a loose list.
+    /// The space in points that belongs above the layout when it follows another fragment of the
+    /// same block, such as the gap before an item of a loose list.
     var leadingSpacing: CGFloat { get }
 
-    /// The distance in points from the top of the layout to where the next unit of the same block
-    /// starts, before that unit's ``leadingSpacing``.
+    /// The distance in points from the top of the layout to where the next fragment of the same
+    /// block starts, before that fragment's ``leadingSpacing``.
     var advance: CGFloat { get }
 
-    /// The width in points of the widest line and the padding after it, which is at least the
-    /// width of the area that the unit fills. In a table row, it is the distance to the right edge
-    /// of the table.
+    /// The width in points of the widest line and the padding after it, which is at least the width
+    /// of the area that the fragment fills. In a table row, it is the distance to the right edge of
+    /// the table.
     var contentWidth: CGFloat { get }
 
     /// The links in the order of the text.
@@ -191,15 +191,15 @@ package protocol UnitLayout: AnyObject {
     var widestGlyphInk: CGFloat { get }
 
     /// The heights of the highest and the lowest ink of the lines, or of their boxes when no line
-    /// has ink, or `nil` without lines. The ink counts the backgrounds and the rules that the unit
-    /// draws as well as its glyphs.
+    /// has ink, or `nil` without lines. The ink counts the backgrounds and the rules that the
+    /// fragment draws as well as its glyphs.
     ///
-    /// The ink can reach above the top of the unit and below its ``height``. A document keeps the
-    /// ink of a unit clear of the ink around it, as ``CoreBlockLayout`` keeps the ink of its
-    /// paragraphs apart, and draws and finds the unit wherever its ink lies.
+    /// The ink can reach above the top of the fragment and below its ``height``. A document keeps
+    /// the ink of a fragment clear of the ink around it, as ``CoreBlockLayout`` keeps the ink of
+    /// its paragraphs apart, and draws and finds the fragment wherever its ink lies.
     var verticalInkExtent: ClosedRange<CGFloat>? { get }
 
-    /// The heights of the highest and the lowest ink that the next units of the same block stay
+    /// The heights of the highest and the lowest ink that the next fragments of the same block stay
     /// clear of, or `nil` without such ink.
     ///
     /// This is ``verticalInkExtent``, except in a part of a code block or of HTML. There it leaves
@@ -209,14 +209,14 @@ package protocol UnitLayout: AnyObject {
     var clearInkExtent: ClosedRange<CGFloat>? { get }
 
     /// Returns where ``draw(lines:in:for:)`` starts to draw a run of lines, in points from the top
-    /// of the unit.
+    /// of the fragment.
     func top(ofLines range: Range<Int>) -> CGFloat
 
     /// Returns where ``draw(lines:in:for:)`` stops drawing a run of lines, in points from the top
-    /// of the unit.
+    /// of the fragment.
     func bottom(ofLines range: Range<Int>) -> CGFloat
 
-    /// Returns the lines that draw into a band of heights, with the unit's top at a height.
+    /// Returns the lines that draw into a band of heights, with the fragment's top at a height.
     ///
     /// The lines follow each other except in a table row, where each cell has its own run of them.
     /// A line draws from ``top(ofLines:)`` to ``bottom(ofLines:)`` of the line alone. Those
@@ -225,21 +225,21 @@ package protocol UnitLayout: AnyObject {
     ///
     /// - Parameters:
     ///   - heights: Distances in points in the coordinates that `top` is in.
-    ///   - top: The height of the unit's top.
+    ///   - top: The height of the fragment's top.
     /// - Returns: The indices in ``lines``, which are empty when no line draws into the band.
     func lineIndices(drawingIn heights: Range<CGFloat>, placedAt top: CGFloat) -> RangeSet<Int>
 
     /// Returns the offset of the caret position nearest to a point.
     ///
-    /// - Parameter point: A point in the unit's coordinates. A point above or below the lines
+    /// - Parameter point: A point in the fragment's coordinates. A point above or below the lines
     ///   finds a position on the nearest line.
     /// - Returns: An offset from 0 to ``textLength``.
     func offset(closestTo point: CGPoint) -> Int
 
     /// Returns the card on the line that a height finds.
     ///
-    /// - Parameter y: A distance in points from the top of the unit. A height above or below the
-    ///   lines finds the nearest line, as it does for ``offset(closestTo:)``.
+    /// - Parameter y: A distance in points from the top of the fragment. A height above or below
+    ///   the lines finds the nearest line, as it does for ``offset(closestTo:)``.
     /// - Returns: One of ``formulaCards``, or `nil` when the line has none.
     func formulaCard(at y: CGFloat) -> FormulaCard?
 
@@ -254,14 +254,14 @@ package protocol UnitLayout: AnyObject {
     /// - Parameters:
     ///   - line: An index in ``lines``.
     ///   - below: Whether to look below the line instead of above it.
-    /// - Returns: An index in ``lines``, or `nil` when the line lies in another unit.
+    /// - Returns: An index in ``lines``, or `nil` when the line lies in another fragment.
     func line(besideLine line: Int, below: Bool) -> Int?
 
-    /// Returns the line that a caret reaches first when it moves into the unit.
+    /// Returns the line that a caret reaches first when it moves into the fragment.
     ///
     /// - Parameters:
-    ///   - fromAbove: Whether the caret comes from the unit above instead of the one below.
-    ///   - x: The horizontal place of the caret, in points from the left of the unit.
+    ///   - fromAbove: Whether the caret comes from the fragment above instead of the one below.
+    ///   - x: The horizontal place of the caret, in points from the left of the fragment.
     /// - Returns: An index in ``lines``, or `nil` without lines.
     func line(enteredFromAbove fromAbove: Bool, at x: CGFloat) -> Int?
 
@@ -271,7 +271,7 @@ package protocol UnitLayout: AnyObject {
     /// wraps, apart from the cases that each layout names.
     ///
     /// - Parameters:
-    ///   - x: A distance in points from the left of the unit.
+    ///   - x: A distance in points from the left of the fragment.
     ///   - line: An index in ``lines``.
     /// - Returns: An offset from 0 to ``textLength``.
     func offset(closestTo x: CGFloat, onLine line: Int) -> Int
@@ -292,8 +292,8 @@ package protocol UnitLayout: AnyObject {
     /// point there finds the line whose ink lies there.
     ///
     /// - Parameter line: An index in ``lines``.
-    /// - Returns: Distances in points from the top of the unit, which grow with the line's index
-    ///   apart from lines whose boxes overlap, as after a lone U+2028.
+    /// - Returns: Distances in points from the top of the fragment, which grow with the line's
+    ///   index apart from lines whose boxes overlap, as after a lone U+2028.
     func heights(ofLine line: Int) -> Range<CGFloat>
 
     /// Returns whether the ``heights(ofLine:)`` of the line that holds a character overlap a band of
@@ -301,7 +301,7 @@ package protocol UnitLayout: AnyObject {
     ///
     /// - Parameters:
     ///   - offset: The offset of the character in ``text``.
-    ///   - heights: Distances in points from the top of the unit.
+    ///   - heights: Distances in points from the top of the fragment.
     /// - Returns: `false` also when `offset` is outside ``text``.
     func holdsCharacter(at offset: Int, onLinesIn heights: Range<CGFloat>) -> Bool
 
@@ -311,14 +311,14 @@ package protocol UnitLayout: AnyObject {
     ///   - ranges: Ranges on the line that do not overlap, in the order of the text.
     ///   - line: An index in ``lines``.
     /// - Returns: The parts of each range in the order of the text, as distances in points from the
-    ///   left edge of the unit. Two parts can touch, or have other text between them when the range
-    ///   holds text of both directions. A range without width can have no part.
+    ///   left edge of the fragment. Two parts can touch, or have other text between them when the
+    ///   range holds text of both directions. A range without width can have no part.
     func extents(of ranges: [Range<Int>], onLine line: Int) -> [[ClosedRange<CGFloat>]]
 
     /// Returns the rectangles that each of some ranges of ``text`` covers.
     ///
     /// - Parameter ranges: UTF-16 offsets of ``text``.
-    /// - Returns: The rectangles of each range, line by line from the top, in the unit's
+    /// - Returns: The rectangles of each range, line by line from the top, in the fragment's
     ///   coordinates.
     func frames(of ranges: [Range<Int>]) -> [[CGRect]]
 
@@ -329,13 +329,13 @@ package protocol UnitLayout: AnyObject {
     ///
     /// - Parameters:
     ///   - range: The offsets of the selection.
-    ///   - heights: Distances in points from the top of the unit.
+    ///   - heights: Distances in points from the top of the fragment.
     /// - Returns: The rectangles in the order of the text, with whether their paragraphs run right
     ///   to left.
     func selectionRects(
         in range: Range<Int>,
         onLinesIn heights: Range<CGFloat>
-    ) -> [UnitSelectionRect]
+    ) -> [FragmentSelectionRect]
 
     /// Returns the rectangles that a selection of a range of ``text`` covers, as tall as the
     /// heights that ``heights(ofLine:)`` gives for their lines.
@@ -345,7 +345,7 @@ package protocol UnitLayout: AnyObject {
     /// - Parameter range: The offsets of the selection.
     /// - Returns: One rectangle for each part of a line that the range covers, in the order of the
     ///   text, with whether its paragraph runs right to left.
-    func selectionRects(in range: Range<Int>) -> [UnitSelectionRect]
+    func selectionRects(in range: Range<Int>) -> [FragmentSelectionRect]
 
     /// Returns the character of ``text`` that holds an offset.
     ///
@@ -358,7 +358,7 @@ package protocol UnitLayout: AnyObject {
 
     /// Returns the character of ``text`` under a point, or the one nearest to it.
     ///
-    /// - Parameter point: A point in the unit's coordinates.
+    /// - Parameter point: A point in the fragment's coordinates.
     /// - Returns: The offsets of the character, or `nil` if ``text`` is empty.
     func characterRange(at point: CGPoint) -> Range<Int>?
 
@@ -388,11 +388,11 @@ package protocol UnitLayout: AnyObject {
     ///
     /// - Parameters:
     ///   - range: The indices in ``lines``.
-    ///   - other: An earlier layout of the same unit.
+    ///   - other: An earlier layout of the same element.
     ///   - scale: The pixels per point of the display that the picture is for.
     /// - Returns: `true` only if both layouts have all of the lines and every pixel is the same
     ///   while ``comparedColors`` give the same colors.
-    func draws(lines range: Range<Int>, like other: any UnitLayout, scale: CGFloat) -> Bool
+    func draws(lines range: Range<Int>, like other: any LayoutFragment, scale: CGFloat) -> Bool
 
     /// Draws the formula of a card where it lies before a scroll.
     ///
@@ -417,11 +417,11 @@ package protocol UnitLayout: AnyObject {
     /// - Parameters:
     ///   - range: The indices in ``lines``. Indices outside ``lines`` have no rectangles.
     ///   - scale: The pixels per point of the display that the rectangles draw on.
-    /// - Returns: The rectangles in the unit's coordinates.
+    /// - Returns: The rectangles in the fragment's coordinates.
     func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle]
 }
 
-extension UnitLayout {
+extension LayoutFragment {
     package func line(besideLine line: Int, below: Bool) -> Int? {
         let target = below ? line + 1 : line - 1
         return lines.indices.contains(target) ? target : nil
@@ -456,7 +456,7 @@ extension UnitLayout {
 
     package func draws(
         lines range: Range<Int>,
-        like other: any UnitLayout,
+        like other: any LayoutFragment,
         scale: CGFloat
     ) -> Bool {
         false
@@ -632,8 +632,8 @@ extension UnitLayout {
         return previous >= start ? previous : offset
     }
 
-    /// Splits the lines into runs that each span at most a given height, so that a tall unit can
-    /// draw in tiles.
+    /// Splits the lines into runs that each span at most a given height, so that a tall fragment
+    /// can draw in tiles.
     ///
     /// A run spans from ``top(ofLines:)`` to ``bottom(ofLines:)`` of its lines. A line taller than
     /// the height gets a run of its own.

@@ -501,17 +501,17 @@ enum CoreBenchmark {
     /// iPhone 17 Pro's screen.
     private static let firstScreenHeight: CGFloat = 800
 
-    /// What one layout of a document measured, in nanoseconds, and how many units it has.
+    /// What one layout of a document measured, in nanoseconds, and how many elements it has.
     private struct LayoutTimes {
         var firstScreen: UInt64
         var whole: UInt64
-        var units: Int
+        var elements: Int
     }
 
     private struct LayoutReport: Encodable {
         var document: String
         var bytes: Int
-        var units: Int
+        var elements: Int
         var firstScreenMilliseconds: Double
         var wholeMilliseconds: Double
     }
@@ -544,7 +544,7 @@ enum CoreBenchmark {
                 LayoutReport(
                     document: name,
                     bytes: text.utf8.count,
-                    units: times[0].units,
+                    elements: times[0].elements,
                     firstScreenMilliseconds: median(times.map(\.firstScreen)) / 1e6,
                     wholeMilliseconds: median(times.map(\.whole)) / 1e6
                 )
@@ -588,7 +588,7 @@ enum CoreBenchmark {
         return LayoutTimes(
             firstScreen: firstScreen,
             whole: wholeTime,
-            units: whole.layout.allUnits().count
+            elements: whole.layout.allFragments().count
         )
     }
 

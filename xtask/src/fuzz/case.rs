@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rork_markdown_core::{MathDelimiters, Parser, Record};
-use rork_markdown_layout::content::{DocumentContent, LayoutUnit, PartChange};
+use rork_markdown_layout::content::{DocumentContent, PartChange, TextElement};
 use rork_markdown_oracle::Consumer;
 
 use super::document::Page;
@@ -276,10 +276,10 @@ impl Run {
                 Quoted(reference.text().as_bytes())
             ));
         }
-        let units = self.parser.text().encode_utf16().count();
-        if self.parser.len_utf16() != units {
+        let elements = self.parser.text().encode_utf16().count();
+        if self.parser.len_utf16() != elements {
             return Err(format!(
-                "the parser counts {} UTF-16 units in a text of {units}",
+                "the parser counts {} UTF-16 units in a text of {elements}",
                 self.parser.len_utf16()
             ));
         }
@@ -322,8 +322,8 @@ struct Layout {
     page: Page,
 }
 
-/// The id of a part of the document and its units.
-type Part = (u64, Vec<Arc<LayoutUnit>>);
+/// The id of a part of the document and its elements.
+type Part = (u64, Vec<Arc<TextElement>>);
 
 impl Layout {
     /// Applies what changed in the parser's document, and compares the parts that a host then holds
@@ -339,28 +339,28 @@ impl Layout {
         let change = self.content.update(parser);
         self.parts.retain(|(id, _)| !change.removed.contains(id));
         for part in &change.parts {
-            let Some((id, units)) = self.content.part(part.index) else {
+            let Some((id, elements)) = self.content.part(part.index) else {
                 return Err(format!("the layout has no part {}", part.index));
             };
-            let units = units.units();
+            let elements = elements.elements();
             if part.change == PartChange::New && part.index <= self.parts.len() {
-                self.parts.insert(part.index, (id, units.to_vec()));
+                self.parts.insert(part.index, (id, elements.to_vec()));
                 continue;
             }
             let (from, record) = match part.change {
-                PartChange::Units { from, record } => (from, record),
+                PartChange::Elements { from, record } => (from, record),
                 PartChange::New | PartChange::Replaced => (0, 0),
             };
-            let same = part.same_unit_count;
+            let same = part.same_element_count;
             match self.parts.get_mut(part.index) {
                 Some((held, earlier))
                     if *held == id
                         && from + same <= earlier.len()
-                        && from + same < units.len()
-                        && (same == 0 || earlier.len() == units.len()) =>
+                        && from + same < elements.len()
+                        && (same == 0 || earlier.len() == elements.len()) =>
                 {
                     let mut before = descriptions(earlier);
-                    let mut now = descriptions(units);
+                    let mut now = descriptions(elements);
                     before.retain(|&index, _| (index as usize) < record);
                     now.retain(|&index, _| (index as usize) < record);
                     if before != now {
@@ -369,23 +369,28 @@ impl Layout {
                         ));
                     }
                     let changed = from..earlier.len() - same;
-                    earlier.splice(changed, units[from..units.len() - same].iter().cloned());
+                    earlier.splice(
+                        changed,
+                        elements[from..elements.len() - same].iter().cloned(),
+                    );
                 }
                 _ => return Err(format!("the change of part {id} names a wrong place")),
             }
         }
         let expected = (0..whole.part_count())
             .filter_map(|index| whole.part(index))
-            .map(|(id, units)| (id, units.units().to_vec()));
+            .map(|(id, elements)| (id, elements.elements().to_vec()));
         let expected: Vec<Part> = expected.collect();
         if self.parts != expected {
             return Err(format!(
-                "a host holds other units than a layout of the whole document.\n  the host: {:?}\n  the layout: {expected:?}",
+                "a host holds other elements than a layout of the whole document.\n  the host: {:?}\n  the layout: {expected:?}",
                 self.parts
             ));
         }
-        for (_, units) in &self.parts {
-            units.iter().try_for_each(|unit| text::check(unit))?;
+        for (_, elements) in &self.parts {
+            elements
+                .iter()
+                .try_for_each(|element| text::check(element))?;
         }
         if self.content.hidden_wait() != whole.hidden_wait() {
             return Err("the layout hides other text than one of the whole document".into());
@@ -403,33 +408,36 @@ impl Layout {
     }
 }
 
-/// Describes the records that the units of a part hold, by their indexes in the block.
+/// Describes the records that the elements of a part hold, by their indexes in the block.
 ///
-/// The records around the units' own ones leave out their sizes and ranges, which follow from what
-/// they hold. The root of a card has the direction of the text around the card.
-fn descriptions(units: &[Arc<LayoutUnit>]) -> BTreeMap<u32, String> {
+/// The records around the elements' own ones leave out their sizes and ranges, which follow from
+/// what they hold. The root of a card has the direction of the text around the card.
+fn descriptions(elements: &[Arc<TextElement>]) -> BTreeMap<u32, String> {
     let mut descriptions = BTreeMap::new();
-    for unit in units {
+    for element in elements {
         let describe = |record: &Record| {
             let (strings, values) = record.values.split_at(record.kind.string_count());
-            let strings: Vec<_> = strings.iter().map(|&index| unit.string(index)).collect();
+            let strings: Vec<_> = strings.iter().map(|&index| element.string(index)).collect();
             format!("{:?} {} {values:?} {strings:?}", record.kind, record.flags)
         };
-        let shared = unit.containers.len() - unit.card_containers.len();
-        let around = unit.card_containers.iter().chain(&unit.records[..shared]);
-        for (place, record) in unit.containers.iter().zip(around) {
+        let shared = element.containers.len() - element.card_containers.len();
+        let around = element
+            .card_containers
+            .iter()
+            .chain(&element.records[..shared]);
+        for (place, record) in element.containers.iter().zip(around) {
             descriptions
                 .entry(place.record)
                 .or_insert_with(|| format!("{} {place:?}", describe(record)));
         }
-        for (index, record) in (0..).zip(&unit.records).skip(shared) {
-            let cut = unit.cuts.iter().find(|cut| cut.record == index);
-            let index = unit.first_record + index - u32::try_from(shared).unwrap_or(u32::MAX);
+        for (index, record) in (0..).zip(&element.records).skip(shared) {
+            let cut = element.cuts.iter().find(|cut| cut.record == index);
+            let index = element.first_record + index - u32::try_from(shared).unwrap_or(u32::MAX);
             let range = record.start..record.end;
-            let start = (range.start - unit.text_start) as usize;
-            let end = (range.end - unit.text_start) as usize;
+            let start = (range.start - element.text_start) as usize;
+            let end = (range.end - element.text_start) as usize;
             let text = String::from_utf16_lossy(match record.size {
-                1 => &unit.text[start..end],
+                1 => &element.text[start..end],
                 _ => &[],
             });
             let (depth, size) = (record.depth, record.size);
@@ -442,10 +450,10 @@ fn descriptions(units: &[Arc<LayoutUnit>]) -> BTreeMap<u32, String> {
             );
         }
     }
-    if let Some(unit) = units.first() {
-        let root = unit.containers.get(unit.card_containers.len());
-        let root = root.map_or(unit.first_record, |root| root.record);
-        if let (Some(direction), Some(root)) = (unit.direction, descriptions.get_mut(&root)) {
+    if let Some(element) = elements.first() {
+        let root = element.containers.get(element.card_containers.len());
+        let root = root.map_or(element.first_record, |root| root.record);
+        if let (Some(direction), Some(root)) = (element.direction, descriptions.get_mut(&root)) {
             let _ = write!(root, " {direction:?}");
         }
     }

@@ -6,8 +6,8 @@
 //!
 //! A host that shows the text also creates the content of the document and updates it with the
 //! parser after each append. The content splits the document into parts, one for most blocks and
-//! several for a long list or quote, and each part into units that are laid out on their own. An
-//! update says which parts and units changed, and the host takes those units and reads their
+//! several for a long list or quote, and each part into elements that are laid out on their own. An
+//! update says which parts and elements changed, and the host takes those elements and reads their
 //! records and text.
 //!
 //! A host lays out each paragraph into a display list, with the fonts that it adds to a font
@@ -18,7 +18,7 @@
 //! Every symbol starts with the prefix rmd. A function that acts on an object is named
 //! `rmd_<object>_<verb>`, such as `rmd_parser_append`. A host creates a parser, the content of a
 //! document, a font state, a display list or a formula's accessibility with its `_create` function.
-//! It frees it, like the buffers that a parser returns and the units of a document, with its
+//! It frees it, like the buffers that a parser returns and the elements of a document, with its
 //! `_free` function.
 //!
 //! An export borrows its pointer inputs only while it runs and keeps no pointer to them. The free
@@ -29,8 +29,8 @@
 //! belongs to the host, and the call's documentation names the function that frees it. The bytes
 //! that `rmd_buffer_bytes` and `rmd_display_list_line_group_bytes` return stay their object's, and
 //! so do the nodes, tokens and text that a formula's accessibility lends and the records and text
-//! that a unit lends. They are valid until the host frees the object. What an update of the content
-//! lends is valid for as long as `RmdDocumentContentChange` says.
+//! that an element lends. They are valid until the host frees the object. What an update of the
+//! content lends is valid for as long as `RmdDocumentContentChange` says.
 //!
 //! Every export except `rmd_abi_version` returns a status code. Before an export does anything
 //! else, it sets each output pointer and length to null or zero, so an output the call did not
@@ -45,10 +45,10 @@
 //! empties that content.
 //!
 //! A parser and the content of a document are not thread-safe, so the host calls each of them from
-//! one thread at a time. A unit of a document and a formula's accessibility never change once they
-//! are created, so several threads may read one at once. Several threads may also call into one
-//! font state or display list at once. A panic in such a call leaves the object usable, because a
-//! layout that panics drops the scratch memory it used. A free function is the exception, and the
+//! one thread at a time. An element of a document and a formula's accessibility never change once
+//! they are created, so several threads may read one at once. Several threads may also call into
+//! one font state or display list at once. A panic in such a call leaves the object usable, because
+//! a layout that panics drops the scratch memory it used. A free function is the exception, and the
 //! host calls it only once every other call with the object has returned.
 //!
 //! With the `panic-injection` feature, an export panics while the `RMD_INJECT_PANIC` environment
@@ -107,52 +107,54 @@ pub use layout::{
     RMD_PATH_ELEMENT_MOVE_TO_POINT, RMD_RECTANGLE_BACKGROUND, RMD_RECTANGLE_RULE,
     RMD_RECTANGLE_STRIKETHROUGH, RMD_RECTANGLE_UNDERLINE, RMD_TAB_ALIGNMENT_LEFT,
     RMD_TAB_ALIGNMENT_NATURAL, RMD_WRITING_DIRECTION_LEFT_TO_RIGHT, RMD_WRITING_DIRECTION_NATURAL,
-    RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdAttachment, RmdBreakIterator,
-    RmdBulletBoundsCallback, RmdCascadeFontCallback, RmdCellAlignment, RmdCellPlacement,
-    RmdCellText, RmdCodeColor, RmdCodePointRange, RmdCopyOutlineCallback, RmdCopyTableCallback,
-    RmdDisplayList, RmdFallbackFontCallback, RmdFallbackProvider, RmdFeature, RmdFontMatrix,
-    RmdFontMetrics, RmdFontSource, RmdFontState, RmdFontTable, RmdFontTraits, RmdFormula,
-    RmdFormulaDelimiters, RmdFormulaFonts, RmdFormulaFontsCallback, RmdFormulas, RmdGlyphBounds,
-    RmdGraphemeEdges, RmdImageSizeCallback, RmdLayoutStyle, RmdLayoutStyleValues,
-    RmdLineBreaksCallback, RmdLineHeightRule, RmdListItemStart, RmdListMarker, RmdListMarkerKind,
-    RmdListStyle, RmdOutline, RmdPadding, RmdParagraphStyle, RmdPathElement, RmdPathElementKind,
-    RmdPoint, RmdQuote, RmdQuoteStyle, RmdQuotedText, RmdRect, RmdRectangleKind,
-    RmdReleaseCallback, RmdRowPlacement, RmdSelectionRect, RmdSizedFontCallback, RmdSpan,
-    RmdSplitsLigatureCallback, RmdStyleFontCallback, RmdStyleRun, RmdStyledParagraphs,
+    RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdAttachment, RmdAttributedText,
+    RmdAttributedTextContents, RmdAttributedTextOptions, RmdBreakIterator, RmdBulletBoundsCallback,
+    RmdCascadeFontCallback, RmdCellAlignment, RmdCellPlacement, RmdCellText, RmdCodeColor,
+    RmdCodePointRange, RmdCopyOutlineCallback, RmdCopyTableCallback, RmdDisplayList,
+    RmdFallbackFontCallback, RmdFallbackProvider, RmdFeature, RmdFontMatrix, RmdFontMetrics,
+    RmdFontSource, RmdFontState, RmdFontTable, RmdFontTraits, RmdFormula, RmdFormulaDelimiters,
+    RmdFormulaFonts, RmdFormulaFontsCallback, RmdFormulas, RmdFragmentLine, RmdFragmentParagraph,
+    RmdFragmentRectangle, RmdGlyphBounds, RmdGraphemeEdges, RmdImageSizeCallback,
+    RmdLayoutFragment, RmdLayoutFragmentContents, RmdLayoutInput, RmdLayoutStyle,
+    RmdLayoutStyleValues, RmdLineBreaksCallback, RmdLineHeightRule, RmdListItemStart,
+    RmdListMarker, RmdListMarkerKind, RmdListStyle, RmdOutline, RmdPadding, RmdParagraphStyle,
+    RmdPathElement, RmdPathElementKind, RmdPoint, RmdQuote, RmdQuoteStyle, RmdQuotedText, RmdRect,
+    RmdRectangleKind, RmdReleaseCallback, RmdRowPlacement, RmdSelectionRect, RmdSizedFontCallback,
+    RmdSpan, RmdSplitsLigatureCallback, RmdStyleFontCallback, RmdStyleRun, RmdStyledParagraphs,
     RmdTabAlignment, RmdTabStop, RmdTableRow, RmdTextAttachment, RmdTextExtent, RmdTextFonts,
     RmdTextFormula, RmdTextHeading, RmdTextLink, RmdTextPosition, RmdTextRange, RmdTextRun,
-    RmdTextShape, RmdTextStyle, RmdThematicBreak, RmdUnit, RmdUnitContents, RmdUnitLayout,
-    RmdUnitLine, RmdUnitParagraph, RmdUnitRectangle, RmdUnitText, RmdUnitTextContents,
-    RmdUnitTextOptions, RmdVariation, RmdWritingDirection, rmd_display_list_caret_rect,
-    rmd_display_list_closest_position, rmd_display_list_create,
+    RmdTextShape, RmdTextStyle, RmdThematicBreak, RmdVariation, RmdWritingDirection,
+    rmd_attributed_text_contents, rmd_attributed_text_create, rmd_attributed_text_free,
+    rmd_display_list_caret_rect, rmd_display_list_closest_position, rmd_display_list_create,
     rmd_display_list_formulas_shown_as_source, rmd_display_list_free,
     rmd_display_list_grapheme_edges, rmd_display_list_line_group_bytes,
     rmd_display_list_line_group_count, rmd_display_list_line_rects,
     rmd_display_list_selection_rects, rmd_font_state_add_font, rmd_font_state_create,
     rmd_font_state_free, rmd_font_state_set_break_iterator, rmd_font_state_set_fallback_provider,
-    rmd_grapheme_cluster_ends, rmd_layout_style_create, rmd_layout_style_free,
-    rmd_layout_unit_card_insets, rmd_table_row_create, rmd_table_row_free,
-    rmd_unit_layout_contents, rmd_unit_layout_create, rmd_unit_layout_create_row,
-    rmd_unit_layout_decorations, rmd_unit_layout_free, rmd_unit_layout_paragraph,
-    rmd_unit_text_contents, rmd_unit_text_create, rmd_unit_text_free,
+    rmd_grapheme_cluster_ends, rmd_layout_fragment_contents, rmd_layout_fragment_create,
+    rmd_layout_fragment_create_row, rmd_layout_fragment_decorations, rmd_layout_fragment_free,
+    rmd_layout_fragment_paragraph, rmd_layout_style_create, rmd_layout_style_free,
+    rmd_table_row_create, rmd_table_row_free, rmd_text_element_card_insets,
 };
 
-pub use excerpt::{RMD_EXPORT_HTML, RMD_EXPORT_MARKDOWN, RmdExportFormat, rmd_layout_units_export};
+pub use excerpt::{
+    RMD_EXPORT_HTML, RMD_EXPORT_MARKDOWN, RmdExportFormat, rmd_text_elements_export,
+};
 
 pub use content::{
-    RMD_LINES_PER_UNIT, RMD_PART_BLOCK_BITS, RMD_PART_CARD, RMD_PART_MARKER, RMD_PART_NEW,
-    RMD_PART_REPLACED, RMD_PART_TEXT, RMD_PART_UNITS_CHANGED, RMD_PLAIN_TEXT_PART, RMD_RECORD_CELL,
-    RMD_RECORD_CODE, RMD_RECORD_CODE_SPAN, RMD_RECORD_EMPHASIS, RMD_RECORD_HEADING,
-    RMD_RECORD_HTML, RMD_RECORD_IMAGE, RMD_RECORD_INLINE_HTML, RMD_RECORD_INLINE_MATH,
-    RMD_RECORD_ITEM, RMD_RECORD_LINK, RMD_RECORD_LIST, RMD_RECORD_MATH, RMD_RECORD_PARAGRAPH,
-    RMD_RECORD_QUOTE, RMD_RECORD_REPLACED, RMD_RECORD_ROW, RMD_RECORD_SHOWS_WAITING_TEXT,
-    RMD_RECORD_STRIKETHROUGH, RMD_RECORD_STRONG, RMD_RECORD_TABLE, RMD_RECORD_TEXT,
-    RMD_RECORD_THEMATIC_BREAK, RmdChangedPart, RmdContainer, RmdCutContainer, RmdDocumentContent,
-    RmdDocumentContentChange, RmdLayoutUnit, RmdLayoutUnitContents, RmdPartChange, RmdPartContent,
-    RmdRecord, RmdRecordKind, rmd_document_content_create, rmd_document_content_element,
-    rmd_document_content_free, rmd_document_content_show_plain_text,
-    rmd_document_content_show_waiting_text, rmd_document_content_update, rmd_layout_unit_contents,
-    rmd_layout_unit_free, rmd_layout_unit_is_equal,
+    RMD_LINES_PER_ELEMENT, RMD_PART_BLOCK_BITS, RMD_PART_CARD, RMD_PART_ELEMENTS_CHANGED,
+    RMD_PART_MARKER, RMD_PART_NEW, RMD_PART_REPLACED, RMD_PART_TEXT, RMD_PLAIN_TEXT_PART,
+    RMD_RECORD_CELL, RMD_RECORD_CODE, RMD_RECORD_CODE_SPAN, RMD_RECORD_EMPHASIS,
+    RMD_RECORD_HEADING, RMD_RECORD_HTML, RMD_RECORD_IMAGE, RMD_RECORD_INLINE_HTML,
+    RMD_RECORD_INLINE_MATH, RMD_RECORD_ITEM, RMD_RECORD_LINK, RMD_RECORD_LIST, RMD_RECORD_MATH,
+    RMD_RECORD_PARAGRAPH, RMD_RECORD_QUOTE, RMD_RECORD_REPLACED, RMD_RECORD_ROW,
+    RMD_RECORD_SHOWS_WAITING_TEXT, RMD_RECORD_STRIKETHROUGH, RMD_RECORD_STRONG, RMD_RECORD_TABLE,
+    RMD_RECORD_TEXT, RMD_RECORD_THEMATIC_BREAK, RmdChangedPart, RmdContainer, RmdCutContainer,
+    RmdDocumentContent, RmdDocumentContentChange, RmdPartChange, RmdPartContent, RmdRecord,
+    RmdRecordKind, RmdTextElement, RmdTextElementContents, rmd_document_content_create,
+    rmd_document_content_element, rmd_document_content_free, rmd_document_content_show_plain_text,
+    rmd_document_content_show_waiting_text, rmd_document_content_update, rmd_text_element_contents,
+    rmd_text_element_free, rmd_text_element_is_equal,
 };
 
 pub use table::{
@@ -308,26 +310,26 @@ enum Function {
     DisplayListFree,
     LayoutStyleCreate,
     LayoutStyleFree,
-    UnitTextCreate,
-    UnitTextContents,
-    UnitTextFree,
-    UnitLayoutCreate,
-    UnitLayoutCreateRow,
-    UnitLayoutContents,
-    UnitLayoutParagraph,
-    UnitLayoutDecorations,
-    UnitLayoutFree,
+    AttributedTextCreate,
+    AttributedTextContents,
+    AttributedTextFree,
+    LayoutFragmentCreate,
+    LayoutFragmentCreateRow,
+    LayoutFragmentContents,
+    LayoutFragmentParagraph,
+    LayoutFragmentDecorations,
+    LayoutFragmentFree,
     DocumentContentCreate,
     DocumentContentUpdate,
     DocumentContentShowPlainText,
     DocumentContentShowWaitingText,
     DocumentContentElement,
     DocumentContentFree,
-    LayoutUnitContents,
-    LayoutUnitCardInsets,
-    LayoutUnitIsEqual,
-    LayoutUnitsExport,
-    LayoutUnitFree,
+    TextElementContents,
+    TextElementCardInsets,
+    TextElementIsEqual,
+    TextElementsExport,
+    TextElementFree,
     FormulaAccessibilityCreate,
     FormulaAccessibilityExpression,
     FormulaAccessibilitySpokenForm,
@@ -1004,26 +1006,26 @@ impl Function {
             Self::DisplayListFree => "rmd_display_list_free",
             Self::LayoutStyleCreate => "rmd_layout_style_create",
             Self::LayoutStyleFree => "rmd_layout_style_free",
-            Self::UnitTextCreate => "rmd_unit_text_create",
-            Self::UnitTextContents => "rmd_unit_text_contents",
-            Self::UnitTextFree => "rmd_unit_text_free",
-            Self::UnitLayoutCreate => "rmd_unit_layout_create",
-            Self::UnitLayoutCreateRow => "rmd_unit_layout_create_row",
-            Self::UnitLayoutContents => "rmd_unit_layout_contents",
-            Self::UnitLayoutParagraph => "rmd_unit_layout_paragraph",
-            Self::UnitLayoutDecorations => "rmd_unit_layout_decorations",
-            Self::UnitLayoutFree => "rmd_unit_layout_free",
+            Self::AttributedTextCreate => "rmd_attributed_text_create",
+            Self::AttributedTextContents => "rmd_attributed_text_contents",
+            Self::AttributedTextFree => "rmd_attributed_text_free",
+            Self::LayoutFragmentCreate => "rmd_layout_fragment_create",
+            Self::LayoutFragmentCreateRow => "rmd_layout_fragment_create_row",
+            Self::LayoutFragmentContents => "rmd_layout_fragment_contents",
+            Self::LayoutFragmentParagraph => "rmd_layout_fragment_paragraph",
+            Self::LayoutFragmentDecorations => "rmd_layout_fragment_decorations",
+            Self::LayoutFragmentFree => "rmd_layout_fragment_free",
             Self::DocumentContentCreate => "rmd_document_content_create",
             Self::DocumentContentUpdate => "rmd_document_content_update",
             Self::DocumentContentShowPlainText => "rmd_document_content_show_plain_text",
             Self::DocumentContentShowWaitingText => "rmd_document_content_show_waiting_text",
             Self::DocumentContentElement => "rmd_document_content_element",
             Self::DocumentContentFree => "rmd_document_content_free",
-            Self::LayoutUnitContents => "rmd_layout_unit_contents",
-            Self::LayoutUnitCardInsets => "rmd_layout_unit_card_insets",
-            Self::LayoutUnitIsEqual => "rmd_layout_unit_is_equal",
-            Self::LayoutUnitsExport => "rmd_layout_units_export",
-            Self::LayoutUnitFree => "rmd_layout_unit_free",
+            Self::TextElementContents => "rmd_text_element_contents",
+            Self::TextElementCardInsets => "rmd_text_element_card_insets",
+            Self::TextElementIsEqual => "rmd_text_element_is_equal",
+            Self::TextElementsExport => "rmd_text_elements_export",
+            Self::TextElementFree => "rmd_text_element_free",
             Self::FormulaAccessibilityCreate => "rmd_formula_accessibility_create",
             Self::FormulaAccessibilityExpression => "rmd_formula_accessibility_expression",
             Self::FormulaAccessibilitySpokenForm => "rmd_formula_accessibility_spoken_form",

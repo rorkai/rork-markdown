@@ -1,4 +1,4 @@
-//! Builds the text of the units and the cells of a document, and checks that its runs and its
+//! Builds the text of the elements and the cells of a document, and checks that its runs and its
 //! paragraphs cover it and that its links, formulas, images, markers, cells and records lie in it.
 
 use std::ops::Range;
@@ -8,7 +8,7 @@ use rork_markdown_layout::block_text::{
     BlockText, BlockTextOptions, Bounds, CodeColor, Host, ImageRequest, MarkerWidths, MeasuredLine,
     card_insets,
 };
-use rork_markdown_layout::content::LayoutUnit;
+use rork_markdown_layout::content::TextElement;
 use rork_markdown_layout::style::{
     CodeSpanStyle, FontTraits, LIST_LEVELS, LayoutStyle, LineHeight, LinkStyle, ListStyle, Padding,
     QuoteStyle, StyleFont, TextStyle,
@@ -117,29 +117,29 @@ impl Host for TestHost {
     }
 }
 
-/// Checks the texts of a unit and of its cells, unless the host builds them.
-pub fn check(unit: &LayoutUnit) -> Result<(), String> {
-    let cells = (0..unit.records.len()).map(Some);
+/// Checks the texts of an element and of its cells, unless the host builds them.
+pub fn check(element: &TextElement) -> Result<(), String> {
+    let cells = (0..element.records.len()).map(Some);
     for cell in cells.chain([None]) {
-        if !BlockText::is_built(unit, cell) {
+        if !BlockText::is_built(element, cell) {
             continue;
         }
-        let text = build(unit, cell).ok_or("a unit whose text the core builds has none")?;
+        let text = build(element, cell).ok_or("an element whose text the core builds has none")?;
         covers(&text)
-            .and_then(|()| joins_cells(unit, cell, &text))
+            .and_then(|()| joins_cells(element, cell, &text))
             .map_err(|problem| format!("{problem} in {text:?}"))?;
     }
     let widths = MarkerWidths::new();
-    let insets = card_insets(unit, &STYLE, WIDTH, &widths, &mut TestHost);
+    let insets = card_insets(element, &STYLE, WIDTH, &widths, &mut TestHost);
     let insets = insets.ok_or("a card without insets")?;
     is_nested(&insets).map_err(|problem| format!("{problem} in {insets:?}"))
 }
 
-/// Builds the text of a unit or of a cell in it.
+/// Builds the text of an element or of a cell in it.
 ///
 /// The colors of a code block start and end at the same places on each line, wherever the grapheme
 /// clusters of the line lie.
-fn build(unit: &LayoutUnit, cell: Option<usize>) -> Option<BlockText> {
+fn build(element: &TextElement, cell: Option<usize>) -> Option<BlockText> {
     let colors: Vec<_> = (0..COLORED_LINES)
         .flat_map(|line| {
             [(1..2, 1), (3..6, 2)].map(|(range, color)| CodeColor { line, range, color })
@@ -157,7 +157,7 @@ fn build(unit: &LayoutUnit, cell: Option<usize>) -> Option<BlockText> {
         locates_records: true,
         marker_widths: &MarkerWidths::new(),
     };
-    BlockText::new(unit, &STYLE, &options, &mut TestHost)
+    BlockText::new(element, &STYLE, &options, &mut TestHost)
 }
 
 /// Checks that the runs and the paragraphs cover a text in order, that no run ends between two
@@ -217,13 +217,13 @@ fn covers(text: &BlockText) -> Result<(), String> {
 /// Checks that the cells of a table row cover its text with a tab between two of them, and that what
 /// a cell holds lies in the text of that cell.
 ///
-/// `cell` is the index of the record that the text is built for, or `None` for a whole unit.
-fn joins_cells(unit: &LayoutUnit, cell: Option<usize>, text: &BlockText) -> Result<(), String> {
-    let is_row = unit.records.first().map(|root| root.kind) == Some(RecordKind::Table);
-    let is_cell = |&index: &usize| is_row && unit.records[index].kind == RecordKind::Cell;
+/// `cell` is the index of the record that the text is built for, or `None` for a whole element.
+fn joins_cells(element: &TextElement, cell: Option<usize>, text: &BlockText) -> Result<(), String> {
+    let is_row = element.records.first().map(|root| root.kind) == Some(RecordKind::Table);
+    let is_cell = |&index: &usize| is_row && element.records[index].kind == RecordKind::Cell;
     let cells: Vec<_> = match cell {
         Some(cell) => vec![cell],
-        None => (0..unit.records.len()).filter(is_cell).collect(),
+        None => (0..element.records.len()).filter(is_cell).collect(),
     };
     if text.cells.len() != cells.len() {
         return Err("a row does not have one text for each cell".into());
@@ -236,7 +236,7 @@ fn joins_cells(unit: &LayoutUnit, cell: Option<usize>, text: &BlockText) -> Resu
         if !follows || end.is_some_and(|end| text.text.get(end as usize) != Some(&0x09)) {
             return Err("two cells do not lie on both sides of a tab".into());
         }
-        let size = unit.records[index].size.max(1) as usize;
+        let size = element.records[index].size.max(1) as usize;
         let own = text.record_ranges.iter().skip(index - first);
         let mut own = own.take(size).filter(|range| !range.is_empty());
         if own.any(|range| range.start < start || range.end > next) {
@@ -267,7 +267,7 @@ mod tests {
 
     use rork_markdown_core::{MathDelimiters, Parser};
     use rork_markdown_layout::content::DocumentContent;
-    use rork_markdown_layout::unit::TextRun;
+    use rork_markdown_layout::fragment::TextRun;
 
     use super::*;
 
@@ -276,20 +276,20 @@ mod tests {
         text("```\n\u{1F469}\u{1F680}\u{1F680}\r\n\r\na\n```\n")
     }
 
-    /// Returns the text of the first unit of a document.
+    /// Returns the text of the first element of a document.
     fn text(markdown: &str) -> Option<BlockText> {
-        build(&*unit(markdown)?, None)
+        build(&*element(markdown)?, None)
     }
 
-    /// Returns the first unit of a document if its text passes the checks.
-    fn unit(markdown: &str) -> Option<Arc<LayoutUnit>> {
+    /// Returns the first element of a document if its text passes the checks.
+    fn element(markdown: &str) -> Option<Arc<TextElement>> {
         let mut parser = Parser::with_math(MathDelimiters::ALL);
         let _ = parser.push(markdown.as_bytes());
         let mut content = DocumentContent::new();
         let _ = content.update(&mut parser);
-        let (_, units) = content.part(0)?;
-        check(&units.units()[0]).ok()?;
-        units.units().first().cloned()
+        let (_, elements) = content.part(0)?;
+        check(&elements.elements()[0]).ok()?;
+        elements.elements().first().cloned()
     }
 
     #[test]
@@ -319,11 +319,11 @@ mod tests {
     fn a_row_passes_and_one_whose_cells_or_records_lie_elsewhere_is_refused() {
         let markdown = "| a<br> | b<br>c |\n| - | - |\n";
         let refusal = |change: fn(&mut BlockText)| {
-            let unit = unit(markdown)?;
-            let mut text = build(&unit, None)?;
-            assert_eq!(joins_cells(&unit, None, &text), Ok(()));
+            let element = element(markdown)?;
+            let mut text = build(&element, None)?;
+            assert_eq!(joins_cells(&element, None, &text), Ok(()));
             change(&mut text);
-            joins_cells(&unit, None, &text).err()
+            joins_cells(&element, None, &text).err()
         };
         assert_eq!(
             refusal(|text| text.cells.truncate(1)).as_deref(),

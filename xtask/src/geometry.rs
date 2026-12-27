@@ -10,7 +10,7 @@ use std::fs;
 use std::io::{self, ErrorKind, Write as _};
 use std::path::Path;
 
-/// The words of a unit's text that a difference shows.
+/// The words of an element's text that a difference shows.
 const SHOWN_WORDS: usize = 5;
 
 /// The most characters of those words, for text without spaces.
@@ -102,7 +102,7 @@ struct Difference {
     kind: String,
     place: String,
 
-    /// The first words of the unit that the item belongs to, or nothing for an item of the
+    /// The first words of the element that the item belongs to, or nothing for an item of the
     /// document.
     words: String,
 

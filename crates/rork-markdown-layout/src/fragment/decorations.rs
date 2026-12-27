@@ -1,4 +1,4 @@
-//! The strikethroughs and the underlines of a unit's text.
+//! The strikethroughs and the underlines of a fragment's text.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -26,7 +26,7 @@ const KINDS: [RectangleKind; 2] = [RectangleKind::Strikethrough, RectangleKind::
 /// How close two segments can be and still count as touching, in points.
 const TOUCHING_DISTANCE: f64 = 0.01;
 
-/// The strikethroughs and the underlines of a unit before they take whole pixels.
+/// The strikethroughs and the underlines of a fragment before they take whole pixels.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Decorations {
     /// The lines that have some, from the top.
@@ -121,12 +121,12 @@ impl Decorations {
         found
     }
 
-    /// Returns whether the unit has neither strikethroughs nor underlines.
+    /// Returns whether the fragment has neither strikethroughs nor underlines.
     pub(super) fn is_empty(&self) -> bool {
         self.lines.is_empty()
     }
 
-    /// Returns the bytes of the lists, without the outlines of glyphs, which the units share.
+    /// Returns the bytes of the lists, without the outlines of glyphs, which the fragments share.
     pub(super) fn byte_count(&self) -> usize {
         size_of_val(self.lines.as_slice())
             + size_of_val(self.segments.as_slice())
@@ -207,7 +207,7 @@ impl Decorations {
     }
 
     /// Returns the rectangles of some lines at a scale, as
-    /// [`UnitLayout::decorations`](super::UnitLayout::decorations) describes them.
+    /// [`LayoutFragment::decorations`](super::LayoutFragment::decorations) describes them.
     pub(super) fn rectangles(&self, lines: &Range<usize>, scale: f64) -> Vec<Rectangle> {
         let mut rectangles = Vec::new();
         let mut extents = InkExtents::default();

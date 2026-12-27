@@ -17,7 +17,7 @@ use std::{fmt::Write as _, fs};
 
 use rork_markdown_core::{Block, MathDelimiters, Parser, Record, RecordKind, Strings};
 use rork_markdown_layout::analysis::grapheme_cluster_ends;
-use rork_markdown_layout::content::{DocumentContent, LayoutUnit};
+use rork_markdown_layout::content::{DocumentContent, TextElement};
 use rork_markdown_layout::excerpt;
 
 use super::random::Random;
@@ -149,25 +149,26 @@ fn check(selection: &Selection) -> Result<(), String> {
 fn markdown(parser: &mut Parser, range: &Range<u32>) -> String {
     let mut content = DocumentContent::new();
     let _ = content.update(parser);
-    let mut selected: Vec<&LayoutUnit> = Vec::new();
+    let mut selected: Vec<&TextElement> = Vec::new();
     for index in 0..content.part_count() {
-        let units = content
+        let elements = content
             .part(index)
-            .map_or(&[][..], |(_, units)| units.units());
-        let is_selected = |unit: &LayoutUnit| {
-            unit.records
+            .map_or(&[][..], |(_, elements)| elements.elements());
+        let is_selected = |element: &TextElement| {
+            element
+                .records
                 .first()
                 .is_some_and(|root| touches(root, range))
         };
-        let Some(first) = units.iter().position(|unit| is_selected(unit)) else {
+        let Some(first) = elements.iter().position(|element| is_selected(element)) else {
             continue;
         };
-        let root = units[0].records.first().map(|root| root.kind);
+        let root = elements[0].records.first().map(|root| root.kind);
         if first > 0 && matches!(root, Some(RecordKind::Table | RecordKind::Code)) {
-            selected.push(&units[0]);
+            selected.push(&elements[0]);
         }
-        let units = units[first..].iter().map(|unit| &**unit);
-        selected.extend(units.take_while(|unit| is_selected(unit)));
+        let elements = elements[first..].iter().map(|element| &**element);
+        selected.extend(elements.take_while(|element| is_selected(element)));
     }
     let _ = excerpt::html(&selected, range);
     excerpt::markdown(&selected, range)
@@ -546,8 +547,8 @@ impl<'a> Reader<'a> {
                 let text = String::from_utf16_lossy(text);
                 let mut cluster = 0;
                 for end in grapheme_cluster_ends(&text) {
-                    let units = text[cluster..end].encode_utf16().count();
-                    let next = start + u32::try_from(units).unwrap_or(0);
+                    let elements = text[cluster..end].encode_utf16().count();
+                    let next = start + u32::try_from(elements).unwrap_or(0);
                     places.push(start..next);
                     (start, cluster) = (next, end);
                 }

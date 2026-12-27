@@ -1,6 +1,6 @@
 //! The widths of a table's columns, and the words of a cell that they depend on.
 //!
-//! Each cell is laid out on lines that do not wrap, where [`TextWidths`](crate::unit::TextWidths)
+//! Each cell is laid out on lines that do not wrap, where [`TextWidths`](crate::fragment::TextWidths)
 //! measures its text, its words and the pieces of its formulas. [`column_widths`] takes these
 //! widths in reading order and follows five rules.
 //!

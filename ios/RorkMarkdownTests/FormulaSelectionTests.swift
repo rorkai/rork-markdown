@@ -74,8 +74,8 @@ func selectionTakesInWholeFormulas() async throws {
     let end = try #require(layout.textEnd)
     let inline = try #require(
         layout.characterAlignedRange(
-            from: DocumentTextPosition(unit: start.unit, offset: 6),
-            to: DocumentTextPosition(unit: start.unit, offset: 8)
+            from: DocumentTextPosition(fragment: start.fragment, offset: 6),
+            to: DocumentTextPosition(fragment: start.fragment, offset: 8)
         )
     )
     #expect(layout.copiedText(from: inline.start, to: inline.end) == "$a + b$")
@@ -84,8 +84,8 @@ func selectionTakesInWholeFormulas() async throws {
 
     let display = try #require(
         layout.characterAlignedRange(
-            from: DocumentTextPosition(unit: end.unit, offset: 1),
-            to: DocumentTextPosition(unit: end.unit, offset: 2)
+            from: DocumentTextPosition(fragment: end.fragment, offset: 1),
+            to: DocumentTextPosition(fragment: end.fragment, offset: 2)
         )
     )
     #expect(layout.copiedText(from: display.start, to: display.end) == "$$x + y$$")
@@ -169,8 +169,8 @@ func openFormulaEndsOnItsLine() async throws {
         await makeMathStorage("Let \\(x + y\n\\fra", isComplete: false),
         await makeMathStorage("Let \\(x + y", isComplete: false),
     ].map(\.layout)
-    #expect(layouts.map { $0.allUnits().first?.layout.lines.count } == [1, 1])
-    let layout = try #require(layouts[0].allUnits().first?.layout)
+    #expect(layouts.map { $0.allFragments().first?.layout.lines.count } == [1, 1])
+    let layout = try #require(layouts[0].allFragments().first?.layout)
     let formula = try #require(layout.formulas.first?.range)
     let frame = try #require(layout.selectionRects(in: formula).first?.rect)
     for place in [0.2, 0.8] {
@@ -212,7 +212,7 @@ func tapFindsTheNearerEndOfAFormula() async throws {
         ("Let \\(x+👍🏽\\)שלום", true, 0.3), ("שלום \\(abc👍🏽abc\\) סוף", true, 0.7),
     ]
     for (text, showsSource, start) in samples {
-        let layout = try #require(await makeMathStorage(text).layout.allUnits().first?.layout)
+        let layout = try #require(await makeMathStorage(text).layout.allFragments().first?.layout)
         #expect(layout.formulas.first?.showsSource == showsSource)
         let formula = try #require(layout.formulas.first?.range)
         let frame = layout.selectionRects(in: formula).reduce(CGRect.null) { $0.union($1.rect) }
@@ -234,12 +234,12 @@ func linesPassThroughAWrappedFormula() async throws {
     let layout = await makeMathStorage("Let $\(terms)$ be the sum.\n\nEnd").layout
     let end = try #require(layout.textEnd)
     var position = try #require(layout.textStart)
-    let lines = try #require(layout.resolve(position)?.unit.layout.lines.count)
+    let lines = try #require(layout.resolve(position)?.fragment.layout.lines.count)
     #expect(lines > 3)
-    for _ in 0..<lines where position.unit != end.unit {
+    for _ in 0..<lines where position.fragment != end.fragment {
         position = try #require(layout.position(position, movedByLines: 1))
     }
-    #expect(position.unit == end.unit)
+    #expect(position.fragment == end.fragment)
     for _ in 0..<lines where position.offset != "Let ".count {
         position = try #require(layout.position(position, movedByLines: -1))
     }

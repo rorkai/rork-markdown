@@ -1,19 +1,19 @@
-//! The lines of a unit, with what the text on them draws besides its glyphs.
+//! The lines of a fragment, with what the text on them draws besides its glyphs.
 //!
-//! A unit is a part of a block that a host lays out and draws on its own, such as an item of a
+//! A fragment is a part of a block that a host lays out and draws on its own, such as an item of a
 //! list. The [typesetter](crate::typesetter) lays out each of its paragraphs alone. [`lay_out`]
 //! stacks them and keeps what one line draws clear of the ink of the lines above it. It also finds
 //! where the backgrounds, the links, the strikethroughs and the underlines lie on the lines, and
 //! how far the ink of the glyphs reaches. [`lay_out_row`] puts the cells of a table row, which are
-//! units of their own, side by side.
+//! fragments of their own, side by side.
 //!
 //! The paragraphs share one text, in which each of them holds the separator that ends it.
 //! [`TextRun`]s tell the look of that text, which the typesetter does not know, because a change of
 //! color alone keeps the kerning and the ligatures across it.
 //!
-//! Distances are in points from the top left corner of the unit, with y growing down. Offsets count
-//! UTF-16 code units from the start of the unit's text. Places are `f64` values, because an `f32`
-//! moves in steps of 1/64 point at 131,072 points.
+//! Distances are in points from the top left corner of the fragment, with y growing down. Offsets
+//! count UTF-16 code units from the start of the fragment's text. Places are `f64` values, because
+//! an `f32` moves in steps of 1/64 point at 131,072 points.
 
 mod decorations;
 mod ink;
@@ -47,10 +47,10 @@ pub const INK_TOLERANCE: f64 = 1.0 / 64.0;
 /// A display list rounds its positions to `f32` values, so lines that add up to 182 points can end
 /// at 182.0000038. A line whose box would end within that error of the top of the next line ends at
 /// that top, and a bottom that passes a whole point by no more than that error does not make the
-/// unit a point taller.
+/// fragment a point taller.
 pub const POSITION_ERROR: f64 = f32::EPSILON as f64;
 
-/// A paragraph of a unit, which the typesetter laid out on its own.
+/// A paragraph of a fragment, which the typesetter laid out on its own.
 #[derive(Debug)]
 pub struct Paragraph<'a, G: ?Sized> {
     /// The paragraph's line groups.
@@ -105,7 +105,7 @@ pub struct Shape {
     pub ascent: f64,
     /// The shape's height.
     pub height: f64,
-    /// Whether the shape's top moves to the nearest whole point of the unit.
+    /// Whether the shape's top moves to the nearest whole point of the fragment.
     pub is_aligned: bool,
 }
 
@@ -134,7 +134,7 @@ impl Shape {
 
 /// What [`lay_out`] lays out.
 #[derive(Debug)]
-pub struct Unit<'a, G: ?Sized> {
+pub struct LayoutInput<'a, G: ?Sized> {
     /// The paragraphs in the order of the text, none of them empty. Together they hold at most
     /// `u32::MAX` code units.
     ///
@@ -145,11 +145,11 @@ pub struct Unit<'a, G: ?Sized> {
     /// The fonts that the display lists and `runs` name.
     pub fonts: &'a [FontInstance],
     /// Whether a part of a formula that is wider than its line scrolls on a card of its own, so
-    /// that the ink of the unit leaves that line out.
+    /// that the ink of the fragment leaves that line out.
     pub scrolls_formulas: bool,
 }
 
-/// A line of a unit.
+/// A line of a fragment.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Line {
     /// The top of the line's box.
@@ -218,7 +218,7 @@ pub struct TextExtent {
     pub right: f64,
 }
 
-/// A rectangle that a unit draws.
+/// A rectangle that a fragment draws.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rectangle {
     /// What the rectangle draws, which is a background, a strikethrough, an underline or a rule of
@@ -243,16 +243,16 @@ pub struct Rectangle {
     pub sign_baseline: Option<f64>,
 }
 
-/// The lines of a unit and what they draw.
+/// The lines of a fragment and what they draw.
 #[derive(Clone, Debug, Default)]
-pub struct UnitLayout {
+pub struct LayoutFragment {
     /// The lines in the order of the text, which is from top to bottom except in a table row.
     pub lines: Vec<Line>,
-    /// The height of the unit in whole points, which holds the box of every line.
+    /// The height of the fragment in whole points, which holds the box of every line.
     pub height: f64,
-    /// The distance from the top of the unit to where the text after it starts.
+    /// The distance from the top of the fragment to where the text after it starts.
     pub advance: f64,
-    /// The heights of the ink that the units around stay clear of, or `None` without such ink.
+    /// The heights of the ink that the fragments around stay clear of, or `None` without such ink.
     ///
     /// It leaves out what glyphs such as U+2502 draw past their line to join the lines around it.
     pub clear_ink: Option<(f64, f64)>,
@@ -265,12 +265,12 @@ pub struct UnitLayout {
     pub links: Vec<TextExtent>,
     /// Where the runs with a [`Shape`] lie, in the order of the text.
     pub shapes: Vec<TextExtent>,
-    /// How far the ink of the unit's glyphs reaches.
+    /// How far the ink of the fragment's glyphs reaches.
     pub glyph_ink: GlyphInk,
     decorations: Decorations,
 }
 
-impl UnitLayout {
+impl LayoutFragment {
     /// Returns the strikethroughs and the underlines of some lines at `scale` pixels per point, in
     /// the order of the lines, with the strikethroughs of a line before its underlines.
     ///
@@ -293,16 +293,16 @@ impl UnitLayout {
             + self.decorations.byte_count()
     }
 
-    /// Returns whether a line of the unit has a strikethrough or an underline.
+    /// Returns whether a line of the fragment has a strikethrough or an underline.
     #[must_use]
     pub fn is_decorated(&self) -> bool {
         !self.decorations.is_empty()
     }
 }
 
-/// Lays out the lines of a unit.
+/// Lays out the lines of a fragment.
 ///
-/// `cache` keeps the ink of the glyphs of `unit.fonts` for the next unit with the same fonts.
+/// `cache` keeps the ink of the glyphs of `input.fonts` for the next fragment with the same fonts.
 ///
 /// A line grows above its glyphs by whole points when its ink would reach into the ink of an earlier
 /// paragraph by more than [`INK_TOLERANCE`], and the lines below it move down by as much. It also
@@ -310,12 +310,12 @@ impl UnitLayout {
 /// into those of one.
 #[must_use]
 pub fn lay_out<G: LineGroups + ?Sized>(
-    unit: &Unit<'_, G>,
+    input: &LayoutInput<'_, G>,
     cache: &mut GlyphInkCache,
-) -> UnitLayout {
-    let stack = Stack::new(unit.paragraphs, unit.runs);
+) -> LayoutFragment {
+    let stack = Stack::new(input.paragraphs, input.runs);
     let mut layout = stack.measure(&[]);
-    let mut text = Text::new(unit, layout.lines.len());
+    let mut text = Text::new(input, layout.lines.len());
     let mut decorations = Decorations::find(&mut text, &layout.lines, cache);
     place(&mut text, &mut layout, &decorations);
     if paint_reaches_ink(&layout.lines) {
@@ -332,7 +332,7 @@ pub fn lay_out<G: LineGroups + ?Sized>(
     }
     held_heights(&mut layout.lines);
     layout.links = links(&mut text, &layout.lines);
-    let mut measure = InkMeasure::new(unit, cache);
+    let mut measure = InkMeasure::new(input, cache);
     let mut backgrounds = layout.backgrounds.as_slice();
     for (index, line) in layout.lines.iter_mut().enumerate() {
         let own_count = backgrounds.partition_point(|rectangle| rectangle.line <= index);
@@ -351,7 +351,7 @@ pub fn lay_out<G: LineGroups + ?Sized>(
 /// Places the backgrounds and the shapes on the lines and finds the heights that each line paints.
 fn place<G: LineGroups + ?Sized>(
     text: &mut Text<'_, G>,
-    layout: &mut UnitLayout,
+    layout: &mut LayoutFragment,
     decorations: &Decorations,
 ) {
     let lines = &mut layout.lines;

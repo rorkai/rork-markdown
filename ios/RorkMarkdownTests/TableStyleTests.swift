@@ -40,7 +40,7 @@ func tableTakesItsSpacing() async throws {
     func space(below layout: DocumentLayout) throws -> CGFloat {
         let bounds = CGRect(x: 0, y: 0, width: layout.width, height: layout.height)
         let card = try #require(layout.cards(in: bounds).first)
-        let after = try #require(layout.allUnits().last)
+        let after = try #require(layout.allFragments().last)
         return after.top - card.frame.maxY
     }
     let standard = TextSize.standard.style.blockSpacing
@@ -52,8 +52,8 @@ func tableTakesItsSpacing() async throws {
 @Test("A header row is bold in the font of its table and keeps a font of its own as it is")
 func headerRowTakesItsFont() async throws {
     func fonts(of layout: DocumentLayout) -> [UIFont] {
-        layout.allUnits().dropFirst().dropLast().compactMap { unit in
-            unit.layout.glyphRuns(lines: 0..<1).first.map { $0.font as UIFont }
+        layout.allFragments().dropFirst().dropLast().compactMap { fragment in
+            fragment.layout.glyphRuns(lines: 0..<1).first.map { $0.font as UIFont }
         }
     }
     let shared = fonts(of: await laidOut(prices) { $0.font(.system(size: 21)) })
@@ -76,7 +76,7 @@ func cellPaddingFollowsTheLayoutDirection() async throws {
         let layout = await laidOut(prices, layoutDirection: direction) {
             $0.cellPadding(.leading, 30)
         }
-        let row = try #require(layout.allUnits()[1].layout as? TableRowLayout)
+        let row = try #require(layout.allFragments()[1].layout as? TableRowLayout)
         #expect(row.columns.padding == BlockPadding(top: 8, left: left, bottom: 8, right: right))
     }
 }
@@ -85,10 +85,10 @@ func cellPaddingFollowsTheLayoutDirection() async throws {
 @Test("Neither a wide line nor wide padding takes the room of a table's text")
 func cellsKeepRoomForTheirText() async throws {
     let lined = await laidOut(prices) { $0.cellPadding(.all, 0).border(.red, width: 3) }
-    let row = try #require(lined.allUnits()[1].layout as? TableRowLayout)
+    let row = try #require(lined.allFragments()[1].layout as? TableRowLayout)
     #expect(row.columns.padding == BlockPadding(top: 3, left: 3, bottom: 3, right: 3))
     let padded = await laidOut(prices, width: 80) { $0.cellPadding(.horizontal, 40) }
-    let narrow = try #require(padded.allUnits()[1].layout as? TableRowLayout)
+    let narrow = try #require(padded.allFragments()[1].layout as? TableRowLayout)
     #expect(narrow.columns.widths.allSatisfy { $0 > 20 })
 }
 
@@ -96,7 +96,7 @@ func cellsKeepRoomForTheirText() async throws {
 @Test("The lines of a table do not overlap, so that a translucent color looks the same everywhere")
 func linesOfATableMeetWithoutOverlap() async throws {
     let layout = await laidOut(prices) { $0.border(.black.opacity(0.4), width: 3) }
-    let rows = layout.allUnits().dropFirst().dropLast()
+    let rows = layout.allFragments().dropFirst().dropLast()
     var lines: [CGRect] = []
     for row in rows {
         let shapes = row.layout.rectangles(lines: row.layout.lines.indices, scale: 3)
@@ -114,7 +114,7 @@ func emptyColumnsKeepTheirLinesApart() async throws {
     let layout = await laidOut("| A | | | B |\n| --- | --- | --- | --- |") {
         $0.cellPadding(.horizontal, 0).border(.black.opacity(0.4), width: 1 / 3)
     }
-    let row = try #require(layout.allUnits().first).layout
+    let row = try #require(layout.allFragments().first).layout
     let lines = row.rectangles(lines: row.lines.indices, scale: 3)
         .filter { $0.kind == .rule }
         .map(\.frame.minX)

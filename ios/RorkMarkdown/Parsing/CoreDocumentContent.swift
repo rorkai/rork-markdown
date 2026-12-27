@@ -1,6 +1,6 @@
 import CRorkMarkdown
 
-/// The parts of a document that stack from top to bottom, each split into units, as the core
+/// The parts of a document that stack from top to bottom, each split into elements, as the core
 /// follows them while the document grows.
 ///
 /// The content is not thread-safe, so one owner calls it from one actor at a time, as it calls the
@@ -91,33 +91,33 @@ package final class CoreDocumentContent {
         )
     }
 
-    /// Takes the units of a part that changed, but not those at its end that stayed the same.
+    /// Takes the elements of a part that changed, but not those at its end that stayed the same.
     private func readPart(
         _ part: RmdChangedPart
     ) throws(CoreParser.Failure) -> DocumentContentChange.Part {
-        let changed = Int(part.first_unit)..<(part.unit_count - Int(part.same_unit_count))
-        var units: [LayoutUnit] = []
-        units.reserveCapacity(changed.count)
+        let changed = Int(part.first_element)..<(part.element_count - Int(part.same_element_count))
+        var elements: [TextElement] = []
+        elements.reserveCapacity(changed.count)
         for index in changed {
-            var unit: OpaquePointer?
-            let status = rmd_document_content_element(content, part.index, index, &unit)
-            guard status == RMD_OK, let unit else {
+            var element: OpaquePointer?
+            let status = rmd_document_content_element(content, part.index, index, &element)
+            guard status == RMD_OK, let element else {
                 throw CoreParser.Failure(status: status, message: "")
             }
-            units.append(try LayoutUnit(taking: unit))
+            elements.append(try TextElement(taking: element))
         }
         let change: DocumentContentChange.Part.Change =
             switch part.change {
             case RMD_PART_NEW: .new
             case RMD_PART_REPLACED: .replaced
-            default: .units(from: Int(part.first_unit), record: Int(part.first_record))
+            default: .elements(from: Int(part.first_element), record: Int(part.first_record))
             }
         return DocumentContentChange.Part(
             id: part.id,
             index: part.index,
             change: change,
-            units: units,
-            sameUnitCount: Int(part.same_unit_count)
+            elements: elements,
+            sameElementCount: Int(part.same_element_count)
         )
     }
 }
@@ -156,8 +156,8 @@ package struct DocumentContentChange: Sendable {
             /// Another block or another piece took the place of the part under the same id.
             case replaced
 
-            /// Units changed, the first of them at an index and at a record of the block.
-            case units(from: Int, record: Int)
+            /// Elements changed, the first of them at an index and at a record of the block.
+            case elements(from: Int, record: Int)
         }
 
         /// The id of the part, which ``PartID`` describes.
@@ -168,11 +168,11 @@ package struct DocumentContentChange: Sendable {
 
         let change: Change
 
-        /// The units from the first one that changed to the last one that did, at least one.
-        package let units: [LayoutUnit]
+        /// The elements from the first one that changed to the last one that did, at least one.
+        package let elements: [TextElement]
 
-        /// The number of units after ``units``, which stayed the same at the same indexes.
-        let sameUnitCount: Int
+        /// The number of elements after ``elements``, which stayed the same at the same indexes.
+        let sameElementCount: Int
     }
 
     /// The parts that changed, from top to bottom.

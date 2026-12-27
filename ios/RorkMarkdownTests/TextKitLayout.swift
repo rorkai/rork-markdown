@@ -3,7 +3,8 @@ import UIKit
 
 @testable import RorkMarkdown
 
-/// A unit laid out by TextKit 2, which the tests compare with the core's layout of the same unit.
+/// An element laid out by TextKit 2, which the tests compare with the core's layout of the same
+/// element.
 ///
 /// The core breaks, stacks and paints lines as TextKit 2 does, so that its text looks like the rest
 /// of an iOS app, whose text TextKit 2 lays out. This layout is the reference for that. It takes
@@ -24,7 +25,7 @@ final class TextKitLayout {
     /// The height in points, which holds every line and the space that its line height adds.
     private(set) var height: CGFloat = 0
 
-    /// The distance in points from the top to where the next unit of the same block starts.
+    /// The distance in points from the top to where the next element of the same block starts.
     private(set) var advance: CGFloat = 0
 
     /// The lines from top to bottom, each with the line spacing below it that TextKit 2 leaves out
@@ -53,23 +54,23 @@ final class TextKitLayout {
         var isRightToLeft: Bool
     }
 
-    /// Lays out a unit.
+    /// Lays out an element.
     ///
     /// - Parameters:
-    ///   - unit: The unit.
-    ///   - style: The fonts, colors and spacing of the unit.
+    ///   - element: The element.
+    ///   - style: The fonts, colors and spacing of the element.
     ///   - width: The width in points that the text wraps at.
     /// - Throws: ``CoreFontState/Failure`` if the core refuses a font.
-    init(unit: LayoutUnit, style: LayoutStyle, width: CGFloat) throws {
+    init(element: TextElement, style: LayoutStyle, width: CGFloat) throws {
         self.width = width
         self.style = style
         contentWidth = width
-        let unitString = try UnitString(unit: unit, style: style, width: width)
-        let string = unitString.string
+        let elementString = try ElementString(element: element, style: style, width: width)
+        let string = elementString.string
         text = string.string
         Self.breakKoreanBetweenWords(in: string)
         string.fixAttributes(in: NSRange(location: 0, length: string.length))
-        let isCode = unit.records.first?.kind == .code
+        let isCode = element.records.first?.kind == .code
         let container = NSTextContainer(
             size: CGSize(
                 width: isCode ? CoreBlockLayout.maximumUnwrappedWidth : width,
@@ -80,7 +81,7 @@ final class TextKitLayout {
         contentStorage.addTextLayoutManager(layoutManager)
         layoutManager.textContainer = container
         contentStorage.attributedString = string
-        if directRightToLeftParagraphs(of: unitString) {
+        if directRightToLeftParagraphs(of: elementString) {
             contentStorage.attributedString = string
         }
         measure()
@@ -90,8 +91,8 @@ final class TextKitLayout {
             let end = segments(of: 0..<string.length, type: .standard).map(\.maxX).max() ?? 0
             contentWidth = max(width, (min(end, limit) + padding).rounded(.up))
         }
-        placeShapes(of: unitString.text, style: CoreLayoutStyle(style))
-        links = unitString.text.links(in: unit).map { link in
+        placeShapes(of: elementString.text, style: CoreLayoutStyle(style))
+        links = elementString.text.links(in: element).map { link in
             LinkArea(
                 destination: link.destination,
                 text: string.attributedSubstring(from: NSRange(link.range)).string,
@@ -138,13 +139,13 @@ final class TextKitLayout {
 
     /// Returns the rectangles that a selection of a range of UTF-16 offsets covers, each as tall as
     /// its line and no wider than ``contentWidth``.
-    func selectionRects(in range: Range<Int>) -> [UnitSelectionRect] {
+    func selectionRects(in range: Range<Int>) -> [FragmentSelectionRect] {
         segments(of: range, type: .selection).compactMap { segment in
             guard let index = lineIndex(around: segment.midY) else {
                 return nil
             }
             let line = lines[index].bounds
-            return UnitSelectionRect(
+            return FragmentSelectionRect(
                 rect: CGRect(
                     x: segment.minX,
                     y: line.minY,
@@ -234,11 +235,11 @@ final class TextKitLayout {
     }
 
     /// Gives each indented paragraph that TextKit 2 finds to run right to left that direction
-    /// explicitly, as ``UnitString/rightToLeftStyle(of:)`` describes.
+    /// explicitly, as ``ElementString/rightToLeftStyle(of:)`` describes.
     ///
     /// - Returns: Whether a paragraph changed, so that the content storage needs the string again.
-    private func directRightToLeftParagraphs(of unitString: UnitString) -> Bool {
-        let string = unitString.string
+    private func directRightToLeftParagraphs(of elementString: ElementString) -> Bool {
+        let string = elementString.string
         var hasChanged = false
         var start = 0
         contentStorage.enumerateTextElements(from: contentStorage.documentRange.location) {
@@ -261,7 +262,7 @@ final class TextKitLayout {
             }
             string.addAttribute(
                 .paragraphStyle,
-                value: unitString.rightToLeftStyle(of: style),
+                value: elementString.rightToLeftStyle(of: style),
                 range: NSRange(location: start, length: length)
             )
             hasChanged = true
@@ -331,7 +332,7 @@ final class TextKitLayout {
     ///
     /// A quote whose paragraphs run in both directions has its rule in parts, one beside each run
     /// of lines that share a direction.
-    private func placeShapes(of text: CoreUnitText, style core: CoreLayoutStyle) {
+    private func placeShapes(of text: CoreAttributedText, style core: CoreLayoutStyle) {
         for quote in text.quotes where quote.start < quote.end {
             let last = line(containing: Int(quote.end) - 1)
             var start = line(containing: Int(quote.start))

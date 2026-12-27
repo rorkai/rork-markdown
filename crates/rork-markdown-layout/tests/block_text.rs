@@ -1,4 +1,4 @@
-//! Builds the text of units in a style, and checks the lines, the colors and the tab stops that
+//! Builds the text of elements in a style, and checks the lines, the colors and the tab stops that
 //! the text gets.
 //!
 //! The font has 10 points and lines that reach 8 points above the baseline and 2 points below it.
@@ -11,15 +11,15 @@ use rork_markdown_layout::block_text::{
     Heading, Host, ImageRequest, ListItemStart, MarkerWidths, MeasuredLine, Quote, QuotedText,
     TextMarker, TextMarkerKind, ThematicBreak, card_insets,
 };
-use rork_markdown_layout::content::{DocumentContent, LayoutUnit};
+use rork_markdown_layout::content::{DocumentContent, TextElement};
 use rork_markdown_layout::display_list::WritingDirection;
+use rork_markdown_layout::fragment::TextRun;
 use rork_markdown_layout::style::{
     CodeSpanStyle, FontTraits, LIST_LEVELS, LayoutStyle, LineHeight, LinkStyle, ListStyle, Padding,
     QuoteStyle, StyleFont, TextStyle,
 };
 use rork_markdown_layout::table::{CellAlignment, MeasuredWords};
 use rork_markdown_layout::typesetter::{DEFAULT_TAB_STOPS, ParagraphStyle};
-use rork_markdown_layout::unit::TextRun;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -132,15 +132,15 @@ static OPTIONS: LazyLock<BlockTextOptions<'_>> = LazyLock::new(|| BlockTextOptio
     marker_widths: &WIDTHS,
 });
 
-/// Returns the units of the first part of a document.
-fn units(markdown: &str) -> Vec<Arc<LayoutUnit>> {
+/// Returns the elements of the first part of a document.
+fn elements(markdown: &str) -> Vec<Arc<TextElement>> {
     let mut parser = Parser::with_math(MathDelimiters::ALL);
     let _ = parser.push(markdown.as_bytes());
     let mut content = DocumentContent::new();
     content.update(&mut parser);
     content
         .part(0)
-        .map_or_default(|(_, units)| units.units().to_vec())
+        .map_or_default(|(_, elements)| elements.elements().to_vec())
 }
 
 /// A host that finds the font of the style with a number at an index of the state that is 10 more,
@@ -197,17 +197,21 @@ impl Host for TestHost {
 }
 
 fn block_with(
-    unit: &LayoutUnit,
+    element: &TextElement,
     style: &LayoutStyle,
     options: &BlockTextOptions<'_>,
 ) -> Result<BlockText> {
     let mut host = TestHost::default();
-    BlockText::new(unit, style, options, &mut host).ok_or_else(|| "no text".into())
+    BlockText::new(element, style, options, &mut host).ok_or_else(|| "no text".into())
 }
 
-/// Returns the text of the first unit of a document.
+/// Returns the text of the first element of a document.
 fn block(markdown: &str, options: &BlockTextOptions<'_>) -> Result<BlockText> {
-    block_with(units(markdown).first().ok_or("no unit")?, &STYLE, options)
+    block_with(
+        elements(markdown).first().ok_or("no element")?,
+        &STYLE,
+        options,
+    )
 }
 
 fn text(block: &BlockText) -> String {
@@ -287,7 +291,7 @@ fn a_block_of_code_puts_its_padding_into_the_indents_and_runs_left_to_right() ->
 
 #[test]
 fn a_line_height_above_that_of_the_font_goes_half_above_and_half_below_the_text() -> Result {
-    let unit = &units("<div>")[0];
+    let element = &elements("<div>")[0];
     for (line_height, spacing) in [
         (LineHeight::Natural, 0.0),
         (LineHeight::Exact(9.0), 0.0),
@@ -297,7 +301,7 @@ fn a_line_height_above_that_of_the_font_goes_half_above_and_half_below_the_text(
     ] {
         let mut style = STYLE;
         style.body.line_height = line_height;
-        let html = block_with(unit, &style, &OPTIONS)?;
+        let html = block_with(element, &style, &OPTIONS)?;
         let paragraphs = html.paragraphs().next().ok_or("no paragraph")?;
         assert_eq!(
             (
@@ -400,18 +404,18 @@ fn a_thematic_break_lies_on_a_zero_width_space_halfway_up_its_line() -> Result {
 }
 
 #[test]
-fn a_formula_that_takes_several_units_shows_its_source_in_the_font_of_code() -> Result {
+fn a_formula_that_takes_several_elements_shows_its_source_in_the_font_of_code() -> Result {
     let formula = format!("$$\n{}$$\n", "x + \\text{one}\n".repeat(600));
-    let units = units(&formula);
-    assert!(units.len() > 1);
-    let source = block_with(&units[0], &STYLE, &OPTIONS)?;
+    let elements = elements(&formula);
+    assert!(elements.len() > 1);
+    let source = block_with(&elements[0], &STYLE, &OPTIONS)?;
     assert!(text(&source).starts_with("x + \\text{one}\nx"));
     assert_eq!(runs(&source), [(source.text.len().try_into()?, 11, 2)]);
     let unset = LayoutStyle {
         formula_color: None,
         ..STYLE
     };
-    assert_eq!(block_with(&units[0], &unset, &OPTIONS)?.runs[0].color, 0);
+    assert_eq!(block_with(&elements[0], &unset, &OPTIONS)?.runs[0].color, 0);
     Ok(())
 }
 
@@ -432,7 +436,7 @@ fn plain_text_gives_up_the_style_of_its_paragraphs() -> Result {
         }
     );
     assert_eq!(text(&code), "a\nb");
-    let image = units("![Rain](u)");
+    let image = elements("![Rain](u)");
     let mut host = TestHost {
         image: Some((20.0, 10.0)),
         ..TestHost::default()
@@ -446,11 +450,11 @@ fn plain_text_gives_up_the_style_of_its_paragraphs() -> Result {
 #[test]
 fn a_cell_of_a_table_that_lies_in_text_has_no_text_of_its_own() {
     let quote = "> ".repeat(32);
-    let units = units(&format!("{quote}| A |\n{quote}| --- |\n{quote}| b |\n"));
-    let cells = (0..units[0].records.len())
-        .filter(|&index| units[0].records[index].kind == RecordKind::Cell);
+    let elements = elements(&format!("{quote}| A |\n{quote}| --- |\n{quote}| b |\n"));
+    let cells = (0..elements[0].records.len())
+        .filter(|&index| elements[0].records[index].kind == RecordKind::Cell);
     let built: Vec<_> = cells
-        .map(|cell| BlockText::is_built(&units[0], Some(cell)))
+        .map(|cell| BlockText::is_built(&elements[0], Some(cell)))
         .collect();
     assert_eq!(built, [false, false]);
 }
@@ -459,19 +463,19 @@ fn a_cell_of_a_table_that_lies_in_text_has_no_text_of_its_own() {
 fn a_row_joins_the_texts_of_its_cells_with_tabs() -> Result {
     let table = "| [a](x) | | **b** `c`<br> | $d$ |\n| - | :- | :-: | -: |\n| [e](x)<br> | [f](x) | | g |\n";
     let words = [MeasuredWords::Every, MeasuredWords::First];
-    for (unit, words) in units(table).iter().zip(words) {
-        let records = 0..unit.records.len();
+    for (element, words) in elements(table).iter().zip(words) {
+        let records = 0..element.records.len();
         let cells: Vec<_> = records
-            .filter(|&index| BlockText::is_built(unit, Some(index)))
+            .filter(|&index| BlockText::is_built(element, Some(index)))
             .map(|cell| {
                 let options = BlockTextOptions {
                     cell: Some(cell),
                     ..*OPTIONS
                 };
-                block_with(unit, &STYLE, &options)
+                block_with(element, &STYLE, &options)
             })
             .collect::<Result<_>>()?;
-        let row = block_with(unit, &STYLE, &OPTIONS)?;
+        let row = block_with(element, &STYLE, &OPTIONS)?;
         let alignments: Vec<_> = row.cells.iter().map(|cell| cell.alignment).collect();
         let (start, left) = (CellAlignment::Start, CellAlignment::Left);
         let (center, right) = (CellAlignment::Center, CellAlignment::Right);
@@ -516,12 +520,12 @@ fn a_row_joins_the_texts_of_its_cells_with_tabs() -> Result {
 
 #[test]
 fn a_font_that_the_state_lacks_leaves_no_text() {
-    let units = units("```\na\n```\n");
+    let elements = elements("```\na\n```\n");
     let mut host = TestHost {
         lacks_fonts: true,
         ..TestHost::default()
     };
-    let block = BlockText::new(&units[0], &STYLE, &OPTIONS, &mut host);
+    let block = BlockText::new(&elements[0], &STYLE, &OPTIONS, &mut host);
     assert_eq!(block, None);
 }
 
@@ -538,36 +542,37 @@ fn looks(block: &BlockText) -> Vec<(String, u16, u32, Option<u32>)> {
 }
 
 /// Returns the address and the text of each link.
-fn links(block: &BlockText, unit: &LayoutUnit) -> Vec<(String, String)> {
+fn links(block: &BlockText, element: &TextElement) -> Vec<(String, String)> {
     let links = block.links.iter().map(|link| {
         let text = &block.text[link.range.start as usize..link.range.end as usize];
-        let destination = unit.string(link.destination).unwrap_or("none");
+        let destination = element.string(link.destination).unwrap_or("none");
         (destination.into(), String::from_utf16_lossy(text))
     });
     links.collect()
 }
 
-/// Returns the first unit of a document with its text, for a host that shows images of a size.
-fn built(markdown: &str, image: Option<(f64, f64)>) -> Result<(Arc<LayoutUnit>, BlockText)> {
-    let unit = units(markdown).first().cloned().ok_or("no unit")?;
+/// Returns the first element of a document with its text, for a host that shows images of a size.
+fn built(markdown: &str, image: Option<(f64, f64)>) -> Result<(Arc<TextElement>, BlockText)> {
+    let element = elements(markdown).first().cloned().ok_or("no element")?;
     let mut host = TestHost {
         image,
         ..TestHost::default()
     };
-    let block = BlockText::new(&unit, &STYLE, &OPTIONS, &mut host).ok_or("no text")?;
-    Ok((unit, block))
+    let block = BlockText::new(&element, &STYLE, &OPTIONS, &mut host).ok_or("no text")?;
+    Ok((element, block))
 }
 
 /// Returns the text of the cell of a row that comes after `before` others.
 fn cell(row: &str, before: usize) -> Result<BlockText> {
-    let units = units(&format!("{row}\n| --- | --- |\n{row}\n"));
-    let unit = units.get(before / 2).ok_or("no row")?;
-    let mut cells = (0..unit.records.len()).filter(|&index| BlockText::is_built(unit, Some(index)));
+    let elements = elements(&format!("{row}\n| --- | --- |\n{row}\n"));
+    let element = elements.get(before / 2).ok_or("no row")?;
+    let mut cells =
+        (0..element.records.len()).filter(|&index| BlockText::is_built(element, Some(index)));
     let options = BlockTextOptions {
         cell: cells.nth(before % 2),
         ..*OPTIONS
     };
-    block_with(unit, &STYLE, &options)
+    block_with(element, &STYLE, &options)
 }
 
 #[test]
@@ -606,10 +611,10 @@ fn emphasis_code_spans_and_links_change_the_look_of_their_text() -> Result {
 
 #[test]
 fn links_beside_each_other_join_when_they_lead_to_the_same_address() -> Result {
-    let (unit, block) = built("[a](x)[b](x)[c](y) [d](y) [e]()\n", None)?;
+    let (element, block) = built("[a](x)[b](x)[c](y) [d](y) [e]()\n", None)?;
     let expected = [("x", "ab"), ("y", "c"), ("y", "d")];
     assert_eq!(
-        links(&block, &unit),
+        links(&block, &element),
         expected.map(|(address, text)| (address.into(), text.into()))
     );
     let last = block.runs.last().ok_or("no run")?;
@@ -619,8 +624,8 @@ fn links_beside_each_other_join_when_they_lead_to_the_same_address() -> Result {
 
 #[test]
 fn a_mark_after_a_link_belongs_to_the_letter_at_its_end() -> Result {
-    let (unit, block) = built("[e](x)\u{301}f\n", None)?;
-    assert_eq!(links(&block, &unit), [("x".into(), "e\u{301}".into())]);
+    let (element, block) = built("[e](x)\u{301}f\n", None)?;
+    assert_eq!(links(&block, &element), [("x".into(), "e\u{301}".into())]);
     assert_eq!(runs(&block), [(2, 10, 4), (3, 10, 0)]);
     Ok(())
 }
@@ -674,7 +679,7 @@ fn a_header_of_only_line_breaks_holds_a_space_in_the_font_of_the_header() -> Res
 #[test]
 fn an_image_takes_a_box_that_reaches_as_low_as_the_letters_or_lies_between_them() -> Result {
     let markdown = "a [~~![b](x)~~](y)\n";
-    let (unit, block) = built(markdown, Some((30.0, 20.0)))?;
+    let (element, block) = built(markdown, Some((30.0, 20.0)))?;
     assert_eq!(text(&block), "a \u{FFFC}");
     let attachment = Attachment {
         offset: 2,
@@ -684,7 +689,7 @@ fn an_image_takes_a_box_that_reaches_as_low_as_the_letters_or_lies_between_them(
         depth: 1.0,
     };
     assert_eq!(block.attachments, [attachment]);
-    assert_eq!(links(&block, &unit), [("y".into(), "\u{FFFC}".into())]);
+    assert_eq!(links(&block, &element), [("y".into(), "\u{FFFC}".into())]);
     let run = block.runs.last().ok_or("no run")?;
     assert!(!run.is_struck && !run.is_underlined);
     let (_, low) = built(markdown, Some((30.0, 5.0)))?;
@@ -701,9 +706,9 @@ fn an_image_takes_a_box_that_reaches_as_low_as_the_letters_or_lies_between_them(
 
 #[test]
 fn an_image_in_the_alternative_text_of_another_shows_its_own_text() -> Result {
-    let units = units("![a ![b](x) c](y)\n");
+    let elements = elements("![a ![b](x) c](y)\n");
     let mut host = TestHost::default();
-    let block = BlockText::new(&units[0], &STYLE, &OPTIONS, &mut host).ok_or("no text")?;
+    let block = BlockText::new(&elements[0], &STYLE, &OPTIONS, &mut host).ok_or("no text")?;
     assert_eq!(text(&block), "a b c");
     assert_eq!(host.requests.len(), 1);
     Ok(())
@@ -711,9 +716,9 @@ fn an_image_in_the_alternative_text_of_another_shows_its_own_text() -> Result {
 
 #[test]
 fn the_host_gets_the_width_of_the_lines_and_whole_heights_for_an_image() -> Result {
-    let units = units("# ![a](x)\n");
+    let elements = elements("# ![a](x)\n");
     let mut host = TestHost::default();
-    let _ = BlockText::new(&units[0], &STYLE, &OPTIONS, &mut host).ok_or("no text")?;
+    let _ = BlockText::new(&elements[0], &STYLE, &OPTIONS, &mut host).ok_or("no text")?;
     let request = ImageRequest {
         record: 1,
         maximum_width: 92.0,
@@ -796,10 +801,12 @@ fn spacings(block: &BlockText) -> Vec<f64> {
         .collect()
 }
 
-/// Returns the text of each unit of a document.
+/// Returns the text of each element of a document.
 fn blocks(markdown: &str) -> Result<Vec<BlockText>> {
-    let units = units(markdown);
-    let blocks = units.iter().map(|unit| block_with(unit, &STYLE, &OPTIONS));
+    let elements = elements(markdown);
+    let blocks = elements
+        .iter()
+        .map(|element| block_with(element, &STYLE, &OPTIONS));
     blocks.collect()
 }
 
@@ -992,8 +999,8 @@ fn a_record_shows_its_text_after_the_markers_around_it() -> Result {
     let markdown = "- 1. b\n  2. c\n\n  d\n";
     let list = block(markdown, &options)?;
     assert_eq!(text(&list), "\u{2022}\t1.\tb\n2.\tc\nd");
-    let unit = &units(markdown)[0];
-    let ranges: Vec<_> = unit
+    let element = &elements(markdown)[0];
+    let ranges: Vec<_> = element
         .records
         .iter()
         .zip(&list.record_ranges)
@@ -1027,7 +1034,7 @@ fn a_record_shows_its_text_after_the_markers_around_it() -> Result {
 
 #[test]
 fn a_cell_tells_only_what_its_own_records_show() -> Result {
-    let row = &units("| a | **b** c |\n| --- | --- |\n")[0];
+    let row = &elements("| a | **b** c |\n| --- | --- |\n")[0];
     let cell = row
         .records
         .iter()
@@ -1045,7 +1052,7 @@ fn a_cell_tells_only_what_its_own_records_show() -> Result {
 
 #[test]
 fn the_line_breaks_that_a_cell_leaves_out_show_nothing_of_the_next_cell() -> Result {
-    let row = &units("| a<br><br> | bc |\n| - | - |\n")[0];
+    let row = &elements("| a<br><br> | bc |\n| - | - |\n")[0];
     let options = BlockTextOptions {
         locates_records: true,
         ..*OPTIONS
@@ -1068,10 +1075,12 @@ fn a_card_starts_where_the_text_of_the_lists_and_quotes_around_it_starts() -> Re
     let mut content = DocumentContent::new();
     content.update(&mut parser);
     let cards = (0..).map_while(|part| content.part(part));
-    let units: Vec<_> = cards
-        .flat_map(|(_, units)| units.units().to_vec())
+    let elements: Vec<_> = cards
+        .flat_map(|(_, elements)| elements.elements().to_vec())
         .collect();
-    let mut cards = units.iter().filter(|unit| !unit.card_containers.is_empty());
+    let mut cards = elements
+        .iter()
+        .filter(|element| !element.card_containers.is_empty());
     let card = cards.next().ok_or("no card")?;
     let mut host = TestHost::default();
     let insets = card_insets(card, &STYLE, 100.0, &WIDTHS, &mut host).ok_or("no font")?;
@@ -1086,12 +1095,12 @@ fn a_set_of_marker_widths_measures_each_marker_once() -> Result {
         marker_widths: &widths,
         ..*OPTIONS
     };
-    let unit = &units("1. a\n2. b\n")[0];
+    let element = &elements("1. a\n2. b\n")[0];
     let mut host = TestHost::default();
-    let first = BlockText::new(unit, &STYLE, &options, &mut host).ok_or("no text")?;
+    let first = BlockText::new(element, &STYLE, &options, &mut host).ok_or("no text")?;
     let measured = host.measured;
     assert!(measured > 0);
-    let second = BlockText::new(unit, &STYLE, &options, &mut host).ok_or("no text")?;
+    let second = BlockText::new(element, &STYLE, &options, &mut host).ok_or("no text")?;
     assert_eq!((host.measured, second), (measured, first));
     Ok(())
 }

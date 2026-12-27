@@ -1,4 +1,4 @@
-//! The look of a document, as far as the text of its units depends on it.
+//! The look of a document, as far as the text of its elements depends on it.
 //!
 //! The host names each font and each color of a [`LayoutStyle`] by a number of its own, so one
 //! style serves every font state, and a color can change with the color scheme without another
@@ -7,7 +7,7 @@
 use crate::shape::FontInstance;
 use crate::typesetter::{ParagraphStyle, font_line_metrics};
 
-/// The fonts, colors and distances that the text of a unit takes.
+/// The fonts, colors and distances that the text of an element takes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayoutStyle {
     /// The text outside of blocks with a style of their own.

@@ -13,7 +13,7 @@ package struct TaskBox: Equatable, Sendable {
     /// Whether the box has a check mark.
     package var isChecked: Bool
 
-    /// The frame of the box, in the coordinates of its unit.
+    /// The frame of the box, in the coordinates of its fragment.
     package var frame: CGRect
 
     /// The index of the line that starts with the box.
@@ -25,7 +25,7 @@ package struct TaskBox: Equatable, Sendable {
     /// Whether the box's paragraph runs right to left, so that the box lies right of its text.
     package var isRightToLeft: Bool
 
-    /// The area in which a touch can mean the box, in the coordinates of its unit.
+    /// The area in which a touch can mean the box, in the coordinates of its fragment.
     ///
     /// It ends where the text of the item starts, so it can reach past the edge of the document on
     /// the other side of the box. The areas of close boxes overlap, and text can lie in them.
@@ -61,10 +61,10 @@ extension RmdListMarker {
     }
 }
 
-extension UnitLayout {
+extension LayoutFragment {
     /// Returns whether a point lies on text.
     ///
-    /// - Parameter point: The point in the unit's coordinates.
+    /// - Parameter point: The point in the fragment's coordinates.
     /// - Returns: `true` on the text of a line and on the number or the bullet of an item, but
     ///   `false` on the place that a line keeps for the box of a task.
     package func hasText(at point: CGPoint) -> Bool {

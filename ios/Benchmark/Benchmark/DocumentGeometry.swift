@@ -13,11 +13,12 @@ import UIKit
 /// line 3/12 end=20 x=0 y=20.25 width=61.5 height=20.25 baseline=35.75
 /// ```
 ///
-/// The place is the number of a unit, then a UTF-16 offset in the unit's text, then a count where
-/// one offset holds several items. A rectangle has only a count. Distances are in points from the
-/// top left of the unit, so a unit that changes its height leaves the rows of the units below it
-/// alone. The numbers are rounded to six digits after the point, which keeps multiples of 1/64
-/// point exact and hides what adding floating-point numbers in another order changes.
+/// The place is the number of an element, then a UTF-16 offset in the element's text, then a count
+/// where one offset holds several items. A rectangle has only a count. Distances are in points from
+/// the top left of the element, so an element that changes its height leaves the rows of the
+/// elements below it alone. The numbers are rounded to six digits after the point, which keeps
+/// multiples of 1/64 point exact and hides what adding floating-point numbers in another order
+/// changes.
 ///
 /// `docs/Testing.md` lists the kinds of rows.
 @MainActor
@@ -166,7 +167,7 @@ enum DocumentGeometry {
                     "step",
                     "\(shown.count)",
                     ("height", .number(storage.layout.height)),
-                    ("units", .count(storage.layout.allUnits().count))
+                    ("units", .count(storage.layout.allFragments().count))
                 )
             }
         }
@@ -192,7 +193,7 @@ enum DocumentGeometry {
     }
 
     private static func add(_ layout: DocumentLayout, to rows: inout Rows, isDetailed: Bool) {
-        let units = layout.allUnits()
+        let fragments = layout.allFragments()
         let whole = CGRect(x: 0, y: 0, width: layout.width, height: layout.height)
         let cards = layout.cards(in: whole)
         let kinds = Dictionary(cards.map { ($0.id, $0.kind) }, uniquingKeysWith: { $1 })
@@ -201,13 +202,13 @@ enum DocumentGeometry {
             "0",
             ("width", .number(layout.width)),
             ("height", .number(layout.height)),
-            ("units", .count(units.count))
+            ("units", .count(fragments.count))
         )
         for card in cards {
-            let (unit, frame) = place(card.frame, among: units)
+            let (element, frame) = place(card.frame, among: fragments)
             rows.add(
                 "card",
-                "\(unit)",
+                "\(element)",
                 [
                     ("kind", .name("\(card.kind)")),
                     ("from", .number(card.content.lowerBound)),
@@ -220,60 +221,65 @@ enum DocumentGeometry {
             ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX)
         }
         for background in backgrounds {
-            let (unit, frame) = place(background.frame, among: units)
+            let (element, frame) = place(background.frame, among: fragments)
             rows.add(
                 "background",
-                "\(unit)",
+                "\(element)",
                 Rows.fields(of: background.background) + Rows.fields(of: frame)
             )
         }
         var bottom: CGFloat = 0
-        for (index, unit) in units.enumerated() {
-            let layout = unit.layout
+        for (index, fragment) in fragments.enumerated() {
+            let layout = fragment.layout
             rows.add(
                 "unit",
                 "\(index)",
-                ("above", .number(unit.top - bottom)),
+                ("above", .number(fragment.top - bottom)),
                 ("height", .number(layout.height)),
                 ("advance", .number(layout.advance)),
                 ("leading", .number(layout.leadingSpacing)),
                 ("width", .number(layout.contentWidth)),
-                ("card", .name(unit.card.flatMap { kinds[$0] }.map { "\($0)" } ?? "none")),
+                ("card", .name(fragment.card.flatMap { kinds[$0] }.map { "\($0)" } ?? "none")),
                 ("text", .text(layout.text))
             )
-            bottom = unit.top + layout.height
-            add(layout, ofUnit: index, to: &rows)
+            bottom = fragment.top + layout.height
+            add(layout, ofElement: index, to: &rows)
             if isDetailed {
-                addDetails(of: layout, ofUnit: index, to: &rows)
+                addDetails(of: layout, ofElement: index, to: &rows)
             }
         }
     }
 
-    /// Returns the unit that a box behind the units starts at, and the box in points from the top
-    /// left of that unit.
-    private static func place(_ frame: CGRect, among units: [PlacedUnit]) -> (Int, CGRect) {
+    /// Returns the fragment that a box behind the fragments starts at, and the box in points from
+    /// the top left of that fragment.
+    private static func place(_ frame: CGRect, among fragments: [PlacedFragment]) -> (Int, CGRect) {
         let index =
-            units.firstIndex { $0.top + $0.layout.height > frame.minY } ?? max(0, units.count - 1)
-        let top = units.indices.contains(index) ? units[index].top : 0
+            fragments.firstIndex { $0.top + $0.layout.height > frame.minY }
+            ?? max(0, fragments.count - 1)
+        let top = fragments.indices.contains(index) ? fragments[index].top : 0
         return (index, frame.offsetBy(dx: 0, dy: -top))
     }
 
-    private static func add(_ layout: any UnitLayout, ofUnit unit: Int, to rows: inout Rows) {
+    private static func add(
+        _ layout: any LayoutFragment,
+        ofElement element: Int,
+        to rows: inout Rows
+    ) {
         let across = layout.horizontalInkExtent ?? 0...0
         let down = layout.verticalInkExtent ?? 0...0
         rows.add(
             "ink",
-            "\(unit)",
+            "\(element)",
             ("left", .number(across.lowerBound)),
             ("right", .number(across.upperBound)),
             ("top", .number(down.lowerBound)),
             ("bottom", .number(down.upperBound))
         )
-        rows.add("drawing", "\(unit)", Rows.fields(of: layout.drawingBounds))
+        rows.add("drawing", "\(element)", Rows.fields(of: layout.drawingBounds))
         for (line, range) in lineRanges(of: layout).enumerated() {
             rows.add(
                 "line",
-                "\(unit)/\(range.lowerBound)",
+                "\(element)/\(range.lowerBound)",
                 [("end", .count(range.upperBound))]
                     + Rows.fields(of: layout.lines[line].bounds)
                     + [("baseline", .number(layout.lines[line].baseline))]
@@ -281,13 +287,13 @@ enum DocumentGeometry {
         }
         let rectangles = layout.rectangles(lines: layout.lines.indices, scale: scale)
         for (index, rectangle) in rectangles.enumerated() {
-            rows.add("rectangle", "\(unit)/\(index)", Rows.fields(of: rectangle))
+            rows.add("rectangle", "\(element)/\(index)", Rows.fields(of: rectangle))
         }
         for link in layout.links {
             for (index, frame) in link.frames.enumerated() {
                 rows.add(
                     "link",
-                    "\(unit)/\(link.range.lowerBound)/\(index)",
+                    "\(element)/\(link.range.lowerBound)/\(index)",
                     [("end", .count(link.range.upperBound)), ("to", .text(link.destination))]
                         + Rows.fields(of: frame)
                 )
@@ -296,7 +302,7 @@ enum DocumentGeometry {
         for formula in layout.formulas {
             rows.add(
                 "formula",
-                "\(unit)/\(formula.range.lowerBound)",
+                "\(element)/\(formula.range.lowerBound)",
                 ("end", .count(formula.range.upperBound)),
                 ("display", .name("\(formula.isDisplay)")),
                 ("closed", .name("\(formula.isClosed)")),
@@ -304,7 +310,7 @@ enum DocumentGeometry {
             )
         }
         for card in layout.formulaCards {
-            let place = "\(unit)/\(layout.start(ofLine: card.line))"
+            let place = "\(element)/\(layout.start(ofLine: card.line))"
             rows.add(
                 "formula-card",
                 place,
@@ -322,22 +328,22 @@ enum DocumentGeometry {
         for image in layout.images {
             rows.add(
                 "image",
-                "\(unit)/\(image.offset)",
+                "\(element)/\(image.offset)",
                 [("source", .text(image.image.source))] + Rows.fields(of: image.frame)
             )
         }
     }
 
     private static func addDetails(
-        of layout: any UnitLayout,
-        ofUnit unit: Int,
+        of layout: any LayoutFragment,
+        ofElement element: Int,
         to rows: inout Rows
     ) {
         for (line, range) in lineRanges(of: layout).enumerated() {
             for (index, selection) in layout.selectionRects(in: range).enumerated() {
                 rows.add(
                     "selection",
-                    "\(unit)/\(range.lowerBound)/\(index)",
+                    "\(element)/\(range.lowerBound)/\(index)",
                     [("right-to-left", .name("\(selection.isRightToLeft)"))]
                         + Rows.fields(of: selection.rect)
                 )
@@ -345,7 +351,7 @@ enum DocumentGeometry {
             for (index, glyph) in glyphs(of: layout, onLine: line).enumerated() {
                 rows.add(
                     "glyph",
-                    "\(unit)/\(range.lowerBound)/\(index)",
+                    "\(element)/\(range.lowerBound)/\(index)",
                     [("id", .count(Int(glyph.id)))] + glyph.font + [
                         ("color", .color(glyph.color)),
                         ("x", .number(glyph.position.x)),
@@ -358,14 +364,14 @@ enum DocumentGeometry {
         }
         var offset = 0
         while offset < layout.textLength {
-            rows.add("caret", "\(unit)/\(offset)", Rows.fields(of: layout.caretRect(at: offset)))
+            rows.add("caret", "\(element)/\(offset)", Rows.fields(of: layout.caretRect(at: offset)))
             offset = max(offset + 1, layout.characterRange(containing: offset).upperBound)
         }
-        rows.add("caret", "\(unit)/\(offset)", Rows.fields(of: layout.caretRect(at: offset)))
+        rows.add("caret", "\(element)/\(offset)", Rows.fields(of: layout.caretRect(at: offset)))
     }
 
     /// Returns the UTF-16 offsets of the text that each line holds.
-    private static func lineRanges(of layout: any UnitLayout) -> [Range<Int>] {
+    private static func lineRanges(of layout: any LayoutFragment) -> [Range<Int>] {
         let starts = layout.lines.indices.map { layout.start(ofLine: $0) }
         return zip(starts, starts.dropFirst() + [layout.textLength]).map { $0..<max($0, $1) }
     }
@@ -386,7 +392,7 @@ enum DocumentGeometry {
     /// Returns the glyphs of a line from the left, whatever runs the layout draws them in.
     ///
     /// They count the glyphs of a formula that scrolls on a card of its own.
-    private static func glyphs(of layout: any UnitLayout, onLine line: Int) -> [Glyph] {
+    private static func glyphs(of layout: any LayoutFragment, onLine line: Int) -> [Glyph] {
         var runs = layout.glyphRuns(lines: line..<line + 1)
         if let card = layout.formulaCards.first(where: { $0.line == line }),
             let layout = layout as? CoreBlockLayout

@@ -29,10 +29,10 @@ private func copiedText(of layout: DocumentLayout) throws -> String {
     try layout.copiedText(from: #require(layout.textStart), to: #require(layout.textEnd))
 }
 
-/// Returns the distance from the top of the document to the baseline of a unit's first line.
+/// Returns the distance from the top of the document to the baseline of a fragment's first line.
 @MainActor
-private func firstBaseline(of unit: PlacedUnit) throws -> CGFloat {
-    try unit.top + #require(unit.layout.lines.first).baseline
+private func firstBaseline(of fragment: PlacedFragment) throws -> CGFloat {
+    try fragment.top + #require(fragment.layout.lines.first).baseline
 }
 
 /// One part of a document as the reader sees it.
@@ -50,15 +50,15 @@ private struct Part: Equatable {
 @MainActor
 private func parts(of layout: DocumentLayout) -> [Part] {
     let cards = cards(of: layout)
-    return layout.allUnits().map { unit in
-        let card = cards.first { $0.id == unit.card }
+    return layout.allFragments().map { fragment in
+        let card = cards.first { $0.id == fragment.card }
         return Part(
-            text: unit.layout.copiedText(in: 0..<unit.layout.textLength) ?? "",
-            isMarker: unit.isMarker,
-            top: unit.top,
-            height: unit.layout.height,
-            ink: unit.layout.drawingBounds,
-            caretAtEnd: unit.layout.caretRect(at: unit.layout.textLength),
+            text: fragment.layout.copiedText(in: 0..<fragment.layout.textLength) ?? "",
+            isMarker: fragment.isMarker,
+            top: fragment.top,
+            height: fragment.layout.height,
+            ink: fragment.layout.drawingBounds,
+            caretAtEnd: fragment.layout.caretRect(at: fragment.layout.textLength),
             card: card?.frame,
             language: card?.language
         )
@@ -184,13 +184,13 @@ func nestedCardStartsAtTheText(size: TextSize) async throws {
     ] {
         let layout = await makeStorage(text, style: size.style).layout
         let card = try #require(cards(of: layout).first)
-        let units = layout.allUnits()
-        let above = try #require(units.first)
+        let fragments = layout.allFragments()
+        let above = try #require(fragments.first)
         let offset = (above.layout.text as NSString).range(of: "Text").location
         let start = above.layout.caretRect(at: offset).minX
         #expect(abs(card.frame.minX - start) <= 1, "\(text)")
         #expect(card.frame.maxX == layout.width)
-        let code = try #require(units.last)
+        let code = try #require(fragments.last)
         #expect(code.layout.caretRect(at: 0).minX > card.frame.minX)
     }
 }
@@ -222,7 +222,7 @@ func rightToLeftListMirrorsTheCard() async throws {
     #expect(mirrored.minX == 0)
     #expect(abs(mirrored.maxX - (rightToLeft.width - frame.minX)) <= 1)
     #expect(try #require(cards(of: rightToLeft).first).content.upperBound == mirrored.maxX)
-    let marker = try #require(rightToLeft.allUnits().first { $0.isMarker })
+    let marker = try #require(rightToLeft.allFragments().first { $0.isMarker })
     let number = try #require(marker.layout.frames(of: [0..<2]).joined().first)
     #expect(number.minX >= mirrored.maxX)
     #expect(number.maxX <= rightToLeft.width)
@@ -249,7 +249,7 @@ func textBesideACardShowsFormulasAndImages() async throws {
         isComplete: true
     )
     await document.layout.laidOut()
-    let above = try #require(document.layout.allUnits().first?.layout as? CoreBlockLayout)
+    let above = try #require(document.layout.allFragments().first?.layout as? CoreBlockLayout)
     #expect(isTypeset(above))
     #expect(!above.text.contains("Logo"))
 }
@@ -268,10 +268,10 @@ func quoteRuleRunsBesideItsCards(text: String) async throws {
     let area = CGRect(x: 0, y: 0, width: layout.width, height: layout.height)
     var rules = layout.backgrounds(in: area).filter { $0.background.cornerRadius == 0 }.map(\.frame)
     let beside = rules.count
-    for unit in layout.allUnits() where unit.card == nil {
-        rules += unit.layout.rectangles(lines: 0..<unit.layout.lines.count, scale: 3)
+    for fragment in layout.allFragments() where fragment.card == nil {
+        rules += fragment.layout.rectangles(lines: 0..<fragment.layout.lines.count, scale: 3)
             .filter { $0.kind == .rule }
-            .map { $0.frame.offsetBy(dx: 0, dy: unit.top) }
+            .map { $0.frame.offsetBy(dx: 0, dy: fragment.top) }
     }
     rules.sort { $0.minY < $1.minY }
     try #require(beside == cards(of: layout).count && rules.count > beside)
@@ -295,9 +295,9 @@ func markerSitsBesideTheFirstLineOfItsCard(showsLanguage: Bool) async throws {
         text: "1. ```swift\n   let a = 1\n   ```\n2. Text",
         style: style
     )
-    let units = hosted.document.layout.allUnits()
-    try #require(units.map(\.isMarker) == [true, false, false])
-    let marker = try firstBaseline(of: units[0])
+    let fragments = hosted.document.layout.allFragments()
+    try #require(fragments.map(\.isMarker) == [true, false, false])
+    let marker = try firstBaseline(of: fragments[0])
     let card = try #require(hosted.surface.cards.first)
     if showsLanguage {
         let label = try #require(card.subviews.lazy.compactMap { $0 as? UILabel }.first)
@@ -306,9 +306,9 @@ func markerSitsBesideTheFirstLineOfItsCard(showsLanguage: Bool) async throws {
             + label.font.ascender - label.font.lineHeight / 2
         #expect(abs(marker - baseline) <= 0.5)
     } else {
-        #expect(abs(marker - (try firstBaseline(of: units[1]))) <= 0.5)
+        #expect(abs(marker - (try firstBaseline(of: fragments[1]))) <= 0.5)
     }
-    #expect(units[0].layout.frames(of: [0..<2])[0][0].maxX <= card.frame.minX)
+    #expect(fragments[0].layout.frames(of: [0..<2])[0][0].maxX <= card.frame.minX)
 }
 
 @MainActor
@@ -343,18 +343,18 @@ func selectionReachesIntoTheCard() async throws {
     let layout = await makeStorage(
         "1. ```\n   first\n   second\n   ```\n2. Open the file\n\n   ```\n   let a = 1\n   ```"
     ).layout
-    let units = layout.allUnits()
-    try #require(units.map(\.isMarker) == [true, false, false, false])
+    let fragments = layout.allFragments()
+    try #require(fragments.map(\.isMarker) == [true, false, false, false])
     let cards = cards(of: layout)
-    let text = units[2]
+    let text = fragments[2]
     let start = try #require(
         layout.closestPosition(to: CGPoint(x: layout.width - 1, y: text.top + 4))
     )
     let end = try #require(
         layout.closestPosition(to: CGPoint(x: layout.width - 1, y: cards[1].frame.maxY - 14))
     )
-    #expect(start.unit == text.id)
-    #expect(end.unit == units[3].id)
+    #expect(start.fragment == text.id)
+    #expect(end.fragment == fragments[3].id)
     #expect(layout.text(from: start, to: end).hasSuffix("let a = 1"))
     #expect(!layout.selectionRects(from: start, to: end).isEmpty)
 
@@ -365,9 +365,9 @@ func selectionReachesIntoTheCard() async throws {
     #expect(try #require(whole.first).rect.maxX <= cards[0].frame.minX)
 
     let language = CGPoint(x: cards[0].frame.midX, y: cards[0].frame.minY + 8)
-    #expect(try #require(layout.closestPosition(to: language)).unit == units[1].id)
+    #expect(try #require(layout.closestPosition(to: language)).fragment == fragments[1].id)
     let gutter = CGPoint(x: 2, y: cards[0].frame.minY + 8)
-    #expect(try #require(layout.closestPosition(to: gutter)).unit == units[0].id)
+    #expect(try #require(layout.closestPosition(to: gutter)).fragment == fragments[0].id)
 }
 
 private struct ClearRenderer: MarkdownCodeBlockRenderer {
@@ -422,11 +422,11 @@ func numberBesideAnEmptyViewKeepsItsLine() async throws {
     let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 2_000)
     let block = try #require(document.layout.customBlocks(in: area).first)
     document.layout.setHeight(0, ofCustomBlock: block.id)
-    let units = document.layout.allUnits()
-    try #require(units.count == 2)
-    #expect(units[1].top >= units[0].top + units[0].layout.height)
+    let fragments = document.layout.allFragments()
+    try #require(fragments.count == 2)
+    #expect(fragments[1].top >= fragments[0].top + fragments[0].layout.height)
     let firstPoint = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 1)
-    #expect(document.layout.units(in: firstPoint).map(\.isMarker) == [true])
+    #expect(document.layout.fragments(in: firstPoint).map(\.isMarker) == [true])
     #expect(document.layout.customBlocks(in: area).first?.frame.height == 0)
 }
 
@@ -512,10 +512,10 @@ func nestedCodeIsColored() async throws {
         document.update(text: String(text.prefix(length)), isComplete: length == text.count)
         await document.layout.laidOut()
     }
-    let code = document.layout.allUnits().filter { $0.card != nil }
+    let code = document.layout.allFragments().filter { $0.card != nil }
     #expect(code.map(\.layout.text) == ["let a = 1", "let b = 2"])
-    for unit in code {
-        let first = try #require(unit.layout.glyphRuns(lines: 0..<1).first)
+    for fragment in code {
+        let first = try #require(fragment.layout.glyphRuns(lines: 0..<1).first)
         #expect(first.color == UIColor(.red))
     }
 }

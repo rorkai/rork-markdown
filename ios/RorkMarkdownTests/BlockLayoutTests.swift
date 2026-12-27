@@ -19,7 +19,7 @@ func baselineDistanceFollowsLineHeight(size: TextSize, rule: LineHeightRule) thr
     style.body.lineHeight = rule
     let document = TestDocument.paragraph(LayoutSamples.latin + " " + LayoutSamples.latin)
     let layout = try CoreBlockLayout(
-        unit: document.units[0],
+        element: document.elements[0],
         style: style,
         width: LayoutSample.width,
         fonts: CoreFontState()
@@ -60,7 +60,7 @@ func tabbedCodeLineScrollsToItsInk(line: String) throws {
     let style = TextSize.standard.style
     let document = TestDocument([.code(info: "", lines: [line])])
     let layout = try CoreBlockLayout(
-        unit: document.units[0],
+        element: document.elements[0],
         style: style,
         width: LayoutSample.width,
         fonts: CoreFontState()
@@ -127,7 +127,7 @@ func backgroundLayoutMatchesMainLayout() async throws {
 func drawingResolvesColorsWithTraits() throws {
     let document = TestDocument.paragraph(LayoutSamples.latin)
     let layout = try CoreBlockLayout(
-        unit: document.units[0],
+        element: document.elements[0],
         style: TextSize.standard.style,
         width: LayoutSample.width,
         fonts: CoreFontState()
@@ -149,12 +149,12 @@ func drawingResolvesColorsWithTraits() throws {
 )
 func deeplyNestedBlockLaysOut(markdown: String) throws {
     let document = TestDocument(markdown: markdown)
-    let depth = try #require(document.units[0].records.map(\.depth).max())
+    let depth = try #require(document.elements[0].records.map(\.depth).max())
     try #require(depth > 60, "The block is \(depth) levels deep.")
     var style = TextSize.standard.style
     style.quoteRuleColor = .clear
     let layout = try CoreBlockLayout(
-        unit: document.units[0],
+        element: document.elements[0],
         style: style,
         width: LayoutSample.width,
         fonts: CoreFontState()
@@ -170,11 +170,12 @@ func deeplyNestedBlockLaysOut(markdown: String) throws {
 /// A width at which no last line of the samples only just fits.
 ///
 /// The font sets the period at the end of a paragraph closer to the text if a line break follows
-/// it, which a unit does not have. A last line that just fits can therefore wrap in the unit alone.
+/// it, which an element does not have. A last line that just fits can therefore wrap in the element
+/// alone.
 private let widthWithoutTightLines: CGFloat = 350
 
 @Test(
-    "The units of a block put every line where the same block inside a quote, which is one unit, does",
+    "The elements of a block put every line where the same block inside a quote, which is one element, does",
     arguments: LayoutSamples.blockTypes.filter { $0.name.contains("list") } + [
         LayoutSample(
             name: "long HTML block",
@@ -185,49 +186,49 @@ private let widthWithoutTightLines: CGFloat = 350
     ],
     [LineHeightRule.natural, .exact(points: 24)]
 )
-func unitsMatchTheBlockInOneUnit(sample: LayoutSample, rule: LineHeightRule) throws {
+func elementsMatchTheBlockInOneElement(sample: LayoutSample, rule: LineHeightRule) throws {
     let quoted = String(decoding: sample.document.source, as: UTF16.self)
         .split(separator: "\n", omittingEmptySubsequences: false)
         .map { "> " + $0 }
         .joined(separator: "\n")
-    let whole = TestDocument(markdown: quoted).units
-    let units = sample.document.units
+    let whole = TestDocument(markdown: quoted).elements
+    let elements = sample.document.elements
     try #require(whole.count == 1)
-    try #require(units.count > 1)
+    try #require(elements.count > 1)
     for size in TextSize.allCases {
         var style = size.style
         style.body.lineHeight = rule
         style.quoteIndent = 0
         style.quoteRuleWidth = 0
         let (expected, wholeHeight) = try stack(whole, style: style)
-        let (baselines, height) = try stack(units, style: style)
+        let (baselines, height) = try stack(elements, style: style)
         let largestDifference = zip(baselines, expected).map { abs($0 - $1) }.max() ?? 0
         #expect(baselines.count == expected.count)
         #expect(
             largestDifference < 0.01,
-            "At \(size), a unit's line sits \(largestDifference) points from where the quote puts it."
+            "At \(size), an element's line sits \(largestDifference) points from where the quote puts it."
         )
         #expect(
             abs(height - wholeHeight) <= 1,
-            "The units are \(height) tall, the quote \(wholeHeight)."
+            "The elements are \(height) tall, the quote \(wholeHeight)."
         )
     }
 }
 
 @Test(
-    "The lines of a long code block are as far apart between its units as inside them",
+    "The lines of a long code block are as far apart between its fragments as inside them",
     arguments: [LineHeightRule.natural, .exact(points: 24)]
 )
-func codeLinesKeepTheirDistanceBetweenUnits(rule: LineHeightRule) throws {
+func codeLinesKeepTheirDistanceBetweenFragments(rule: LineHeightRule) throws {
     let document = TestDocument([
         .code(info: "", lines: (1...70).map { "let value\($0) = scale(\($0), by: 2)" })
     ])
-    let units = document.units
-    try #require(units.count == 3)
+    let elements = document.elements
+    try #require(elements.count == 3)
     for size in TextSize.allCases {
         var style = size.style
         style.code.lineHeight = rule
-        let (baselines, _) = try stack(units, style: style)
+        let (baselines, _) = try stack(elements, style: style)
         try #require(baselines.count == 70)
         for (above, below) in zip(baselines, baselines.dropFirst()) {
             #expect(abs(below - above - (baselines[1] - baselines[0])) < 0.01, "At \(size)")
@@ -235,19 +236,19 @@ func codeLinesKeepTheirDistanceBetweenUnits(rule: LineHeightRule) throws {
     }
 }
 
-/// Lays out units below each other as a document does, and returns the baselines of their lines
-/// from the top of the first unit, and the height that the units take.
+/// Lays out elements below each other as a document does, and returns the baselines of their lines
+/// from the top of the first element, and the height that the elements take.
 private func stack(
-    _ units: [LayoutUnit],
+    _ elements: [TextElement],
     style: LayoutStyle
 ) throws -> (baselines: [CGFloat], height: CGFloat) {
     let fonts = try CoreFontState()
     var origin: CGFloat = 0
     var baselines: [CGFloat] = []
     var previous: CoreBlockLayout?
-    for unit in units {
+    for element in elements {
         let layout = try CoreBlockLayout(
-            unit: unit,
+            element: element,
             style: style,
             width: widthWithoutTightLines,
             fonts: fonts
@@ -302,17 +303,17 @@ func rightToLeftParagraphsMirrorIndents() throws {
     style.headingPadding = style.headingPadding.map { _ in
         BlockPadding(top: 0, left: 6, bottom: 0, right: 18)
     }
-    try #require(leftToRight.units.count == rightToLeft.units.count)
-    for (index, units) in zip(leftToRight.units, rightToLeft.units).enumerated() {
+    try #require(leftToRight.elements.count == rightToLeft.elements.count)
+    for (index, elements) in zip(leftToRight.elements, rightToLeft.elements).enumerated() {
         let shift: CGFloat = index == 0 ? 12 : 0
         let left = try CoreBlockLayout(
-            unit: units.0,
+            element: elements.0,
             style: style,
             width: LayoutSample.width,
             fonts: fonts
         )
         let right = try CoreBlockLayout(
-            unit: units.1,
+            element: elements.1,
             style: style,
             width: LayoutSample.width,
             fonts: fonts
@@ -321,12 +322,12 @@ func rightToLeftParagraphsMirrorIndents() throws {
         let mirrored = leadingEdges(of: right, isRightToLeft: true)
         #expect(
             mirrored.count == expected.count,
-            "Unit \(index) has \(mirrored.count) edges right to left and \(expected.count) left to right."
+            "Element \(index) has \(mirrored.count) edges right to left and \(expected.count) left to right."
         )
         let largest = zip(expected, mirrored).map { abs($0 - $1) }.max() ?? 0
         #expect(
             largest <= 0.5,
-            "Unit \(index) puts an edge \(largest) points from its mirror, at \(mirrored) rather than \(expected)."
+            "Element \(index) puts an edge \(largest) points from its mirror, at \(mirrored) rather than \(expected)."
         )
     }
 }
@@ -389,7 +390,7 @@ private func leadingEdges(of layout: CoreBlockLayout, isRightToLeft: Bool) -> [C
 func extentsMatchSelections(text: String) throws {
     let document = TestDocument.paragraph(text)
     let layout = try CoreBlockLayout(
-        unit: document.units[0],
+        element: document.elements[0],
         style: TextSize.standard.style,
         width: 150,
         fonts: CoreFontState()
@@ -427,15 +428,15 @@ func mixedDirectionQuoteRuleFollowsEachParagraph() throws {
     ruleStyle.quoteTextColor = .clear
     var textStyle = TextSize.standard.style
     textStyle.quoteRuleColor = .clear
-    for (index, unit) in document.units.enumerated() {
+    for (index, element) in document.elements.enumerated() {
         let rules = try CoreBlockLayout(
-            unit: unit,
+            element: element,
             style: ruleStyle,
             width: LayoutSample.width,
             fonts: fonts
         )
         let text = try CoreBlockLayout(
-            unit: unit,
+            element: element,
             style: textStyle,
             width: LayoutSample.width,
             fonts: fonts

@@ -176,10 +176,10 @@ func linksMoveWithAScrolledTable(isRightToLeft: Bool) async throws {
     let card = try #require(firstCard(of: hosted))
     card.scrollView.contentOffset.x += isRightToLeft ? -90 : 90
     hosted.surface.layoutIfNeeded()
-    let unit = try #require(hosted.document.layout.allUnits().last)
+    let fragment = try #require(hosted.document.layout.allFragments().last)
     for index in 2...3 {
-        let frame = try #require(unit.layout.links[index].frames.first)
-            .offsetBy(dx: isRightToLeft ? 90 : -90, dy: unit.top)
+        let frame = try #require(fragment.layout.links[index].frames.first)
+            .offsetBy(dx: isRightToLeft ? 90 : -90, dy: fragment.top)
         let point = CGPoint(x: frame.midX, y: frame.midY)
         #expect(hosted.surface.link(at: point)?.destination == destinations[index])
     }
@@ -237,7 +237,9 @@ func touchedTableThatTurnsAroundStaysInView() async throws {
     hosted.document.update(text: start + "| מחיר |\n", isComplete: false)
     await hosted.document.layout.laidOut()
     hosted.layOut()
-    let columns = try #require(hosted.document.layout.allUnits().first?.layout as? TableRowLayout)
+    let columns = try #require(
+        hosted.document.layout.allFragments().first?.layout as? TableRowLayout
+    )
     try #require(columns.columns.isRightToLeft)
     let end = scrollView.contentSize.width - scrollView.bounds.width
     #expect((0...end).contains(scrollView.contentOffset.x))

@@ -38,8 +38,8 @@ private func document() -> DocumentStorage {
 
 @MainActor
 private func rows(of layout: DocumentLayout) -> [(row: TableRowLayout, top: CGFloat)] {
-    layout.allUnits().compactMap { unit in
-        (unit.layout as? TableRowLayout).map { ($0, unit.top) }
+    layout.allFragments().compactMap { fragment in
+        (fragment.layout as? TableRowLayout).map { ($0, fragment.top) }
     }
 }
 
@@ -130,9 +130,9 @@ func tableMeasuresTextThatArrivesDuringAJob() async throws {
 func startHandleStaysInItsCell() async throws {
     let lines = (1...80).map { "Line \($0)" }.joined(separator: "<br>")
     let layout = await laidOut("| \(lines) | \(lines) |\n|---|---|")
-    let unit = try #require(layout.allUnits().first)
-    #expect(unit.lineRuns == [unit.layout.lines.indices])
-    let start = DocumentTextPosition(unit: unit.id, offset: 0)
+    let fragment = try #require(layout.allFragments().first)
+    #expect(fragment.lineRuns == [fragment.layout.lines.indices])
+    let start = DocumentTextPosition(fragment: fragment.id, offset: 0)
     let end = try #require(layout.textEnd)
     let bottom = CGRect(x: 0, y: layout.height - 100, width: layout.width, height: 100)
     let below = layout.selectionRects(from: start, to: end, in: bottom)
@@ -140,7 +140,10 @@ func startHandleStaysInItsCell() async throws {
     #expect(first.width == 0 && first.minY < 50)
     let last = try #require(layout.selectionRects(from: start, to: end).last?.rect)
     #expect(below.last?.rect == last)
-    let late = DocumentTextPosition(unit: unit.id, offset: unit.layout.start(ofLine: 70))
+    let late = DocumentTextPosition(
+        fragment: fragment.id,
+        offset: fragment.layout.start(ofLine: 70)
+    )
     let top = CGRect(x: 0, y: 0, width: layout.width, height: 100)
     let above = layout.selectionRects(from: late, to: end, in: top)
     let handle = try #require(above.first?.rect)
@@ -152,8 +155,8 @@ func startHandleStaysInItsCell() async throws {
 @Test("A selection that starts at the end of a cell has its start handle there")
 func startHandleStaysAtTheEndOfItsCell() async throws {
     let layout = await laidOut("| a<br>b | c |\n|---|---|")
-    let unit = try #require(layout.allUnits().first)
-    let start = DocumentTextPosition(unit: unit.id, offset: 3)
+    let fragment = try #require(layout.allFragments().first)
+    let start = DocumentTextPosition(fragment: fragment.id, offset: 3)
     let end = try #require(layout.textEnd)
     let area = CGRect(x: 0, y: 0, width: layout.width, height: layout.height)
     let handle = try #require(layout.selectionRects(from: start, to: end, in: area).first?.rect)
@@ -437,7 +440,7 @@ func narrowColumnsGetNoTextBeforeTheJob() async throws {
     layout.ensureLayout(in: 0..<300)
     layout.ensureLayout(in: 0..<1_500)
     let narrow = try #require(rows(of: layout).last?.row.columns.widths[1])
-    #expect(layout.allUnits().last?.id.index == 38)
+    #expect(layout.allFragments().last?.id.index == 38)
     jobs.isHolding = false
     while jobs.isHoldingAJob {
         jobs.startNext()

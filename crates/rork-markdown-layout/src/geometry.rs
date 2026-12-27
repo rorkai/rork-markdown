@@ -1696,17 +1696,17 @@ fn partition(count: usize, before: impl Fn(usize) -> bool) -> usize {
     low
 }
 
-/// Gives the grapheme clusters of one unit, which no shaped cluster crosses the edges of, the
+/// Gives the grapheme clusters of one element, which no shaped cluster crosses the edges of, the
 /// span from the start of its shaped clusters to their end, divided evenly in logical order among
 /// the grapheme clusters that shaping does not hide.
 ///
-/// A hidden grapheme cluster, such as a zero-width space that shared a glyph's cluster because
-/// the font has no glyph for it, takes no width where it stands, and so does a line feed that
-/// shares the cluster of the space before it. A unit that holds no shaped
-/// cluster keeps its edges unset, for [`place_text_without_glyphs`] to set.
+/// A hidden grapheme cluster, such as a zero-width space that shared a glyph's cluster because the
+/// font has no glyph for it, takes no width where it stands, and so does a line feed that shares
+/// the cluster of the space before it. An element that holds no shaped cluster keeps its edges
+/// unset, for [`place_text_without_glyphs`] to set.
 #[expect(
     clippy::cast_precision_loss,
-    reason = "a unit holds far fewer grapheme clusters than a float counts exactly"
+    reason = "an element holds far fewer grapheme clusters than a float counts exactly"
 )]
 fn spread(unit: &mut [Grapheme], clusters: &[Span]) {
     let (Some(first), Some(last)) = (unit.first(), unit.last()) else {

@@ -7,7 +7,7 @@ import UIKit
 
 /// Lays out the rows of a table as a document does.
 private struct TableSample {
-    let units: LayoutUnits
+    let elements: TextElements
     var style: LayoutStyle
     let width: CGFloat
 
@@ -18,7 +18,7 @@ private struct TableSample {
         size: TextSize = .standard,
         width: CGFloat = 370
     ) throws {
-        units = TestDocument(markdown: markdown).parts[0]
+        elements = TestDocument(markdown: markdown).parts[0]
         var style = size.style
         style.table.cellPadding = Self.padding
         self.style = style
@@ -26,8 +26,8 @@ private struct TableSample {
     }
 
     func row(_ index: Int) throws -> TableRow {
-        let unit = try #require(units.sharedUnits(from: index, to: index + 1).first)
-        return TableRow(unit: unit, style: CoreLayoutStyle(style))
+        let element = try #require(elements.sharedElements(from: index, to: index + 1).first)
+        return TableRow(element: element, style: CoreLayoutStyle(style))
     }
 
     func table(
@@ -36,7 +36,7 @@ private struct TableSample {
     ) throws -> TableLayout {
         try #require(
             TableLayout(
-                units: units.sharedUnits(from: 0, to: .max),
+                elements: elements.sharedElements(from: 0, to: .max),
                 earlier: earlier,
                 room: room ?? TableRoom(width: width),
                 style: CoreLayoutStyle(style)
@@ -46,7 +46,7 @@ private struct TableSample {
 
     func estimate(showing shown: [Int]) -> TableLayout? {
         TableLayout(
-            units: units.sharedUnits(from: 0, to: .max),
+            elements: elements.sharedElements(from: 0, to: .max),
             earlier: nil,
             room: TableRoom(width: width),
             style: CoreLayoutStyle(style),
@@ -57,7 +57,7 @@ private struct TableSample {
 
     func layouts() throws -> (columns: TableColumns, rows: [TableRowLayout]) {
         let table = try table()
-        return (table.measured.columns, (0..<units.count).map { table.row($0) })
+        return (table.measured.columns, (0..<elements.count).map { table.row($0) })
     }
 }
 
@@ -453,7 +453,7 @@ func measuresTellWhenACellWraps() throws {
             size: size
         )
         let table = try sample.table().measured
-        for index in 0..<sample.units.count {
+        for index in 0..<sample.elements.count {
             let row = try sample.row(index)
             let cells = table.cells(ofRow: index)
             for column in cells.indices {
@@ -476,7 +476,7 @@ func rowsKeepBaselinesAndHeights() throws {
     )
     let table = try sample.table()
     let columns = table.measured.columns
-    for row in 0..<sample.units.count {
+    for row in 0..<sample.elements.count {
         let layout = table.row(row)
         var baselines: [CGFloat] = []
         for column in 0..<3 {
@@ -524,7 +524,7 @@ func tableWithTooMuchToMeasureWaits() throws {
     for (name, rows, fits) in tables {
         let sample = try TableSample(header + rows)
         let table = TableLayout(
-            units: sample.units.sharedUnits(from: 0, to: .max),
+            elements: sample.elements.sharedElements(from: 0, to: .max),
             earlier: nil,
             room: TableRoom(width: sample.width),
             style: CoreLayoutStyle(sample.style),

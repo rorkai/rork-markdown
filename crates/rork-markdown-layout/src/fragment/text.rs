@@ -1,4 +1,4 @@
-//! Where stretches of a unit's text lie on its lines.
+//! Where stretches of an input's text lie on its lines.
 
 use std::ops::Range;
 
@@ -6,12 +6,12 @@ use icu_properties::CodePointSetData;
 use icu_properties::props::DefaultIgnorableCodePoint;
 
 use super::lines::is_line_end;
-use super::{Line, Paragraph, TextRun, Unit, hull, run_at};
+use super::{LayoutInput, Line, Paragraph, TextRun, hull, run_at};
 use crate::display_list::{self, LineGroup, WritingDirection};
 use crate::geometry::{EDGE_TOLERANCE, Geometry, GraphemeEdges, LineGroups};
 use crate::shape::FontInstance;
 
-/// The text of a unit, which reads the grapheme clusters of each line once.
+/// The text of an input, which reads the grapheme clusters of each line once.
 ///
 /// The lines that its methods take can move between two calls, but their text stays.
 pub(super) struct Text<'a, G: ?Sized> {
@@ -24,18 +24,18 @@ pub(super) struct Text<'a, G: ?Sized> {
 }
 
 impl<'a, G: LineGroups + ?Sized> Text<'a, G> {
-    pub(super) fn new(unit: &Unit<'a, G>, line_count: usize) -> Self {
-        let mut starts = Vec::with_capacity(unit.paragraphs.len() + 1);
+    pub(super) fn new(input: &LayoutInput<'a, G>, line_count: usize) -> Self {
+        let mut starts = Vec::with_capacity(input.paragraphs.len() + 1);
         let mut length = 0;
         starts.push(length);
-        for paragraph in unit.paragraphs {
+        for paragraph in input.paragraphs {
             length += u32::try_from(paragraph.text.len()).unwrap_or(u32::MAX);
             starts.push(length);
         }
         Self {
-            paragraphs: unit.paragraphs,
-            runs: unit.runs,
-            fonts: unit.fonts,
+            paragraphs: input.paragraphs,
+            runs: input.runs,
+            fonts: input.fonts,
             starts,
             clusters: (0..line_count).map(|_| None).collect(),
         }
@@ -140,7 +140,7 @@ impl<'a, G: LineGroups + ?Sized> Text<'a, G> {
         self.paragraphs[paragraph].line_groups
     }
 
-    /// Returns the font at an index of the unit's fonts.
+    /// Returns the font at an index of the input's fonts.
     pub(super) fn font(&self, index: u16) -> Option<&'a FontInstance> {
         self.fonts.get(usize::from(index))
     }

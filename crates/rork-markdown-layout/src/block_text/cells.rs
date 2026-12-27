@@ -5,9 +5,9 @@ use std::ops::Range;
 use super::inline::{Inline, ParagraphLooks, Place};
 use super::{BlockText, Builder, Context, LINE_SEPARATOR, ROW};
 use super::{add_run, children, descendants, to_u32};
+use crate::fragment::TextRun;
 use crate::style::{FontTraits, Padding};
 use crate::table::{CellAlignment, MeasuredWords};
-use crate::unit::TextRun;
 
 /// U+0009, which stands between the texts of two cells.
 const TAB: u16 = 0x09;
@@ -30,7 +30,7 @@ impl Builder<'_> {
     pub(super) fn add_row(&mut self) -> Option<()> {
         let (context, inline) = self.cell_context()?;
         let look = self.look(Inline::default(), &context.text)?;
-        let cells: Vec<usize> = children(&self.unit.records, ROW).collect();
+        let cells: Vec<usize> = children(&self.element.records, ROW).collect();
         for (column, &cell) in cells.iter().enumerate() {
             if column > 0 {
                 self.block.separate_cells(look);
@@ -70,7 +70,7 @@ impl Builder<'_> {
     }
 
     fn is_header_row(&self) -> Option<bool> {
-        Some(self.unit.records.get(ROW)?.flags & 1 != 0)
+        Some(self.element.records.get(ROW)?.flags & 1 != 0)
     }
 
     /// Adds the text of a cell as a paragraph and notes where it lies.
@@ -91,7 +91,7 @@ impl Builder<'_> {
         self.block.cells.push(CellText {
             range: start..self.block.len(),
             look,
-            alignment: match self.unit.records.get(cell)?.values[0] {
+            alignment: match self.element.records.get(cell)?.values[0] {
                 1 => CellAlignment::Left,
                 2 => CellAlignment::Center,
                 3 => CellAlignment::Right,
@@ -129,7 +129,7 @@ impl Builder<'_> {
         let breaks = breaks.take_while(|unit| **unit == LINE_SEPARATOR).count();
         block.text.truncate(block.text.len() - breaks);
         if breaks > 0 {
-            self.end_ranges(descendants(&self.unit.records, cell));
+            self.end_ranges(descendants(&self.element.records, cell));
         }
         self.locate(cell, to_u32(start));
         Some(())

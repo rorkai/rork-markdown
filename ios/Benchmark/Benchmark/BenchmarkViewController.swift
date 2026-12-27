@@ -121,7 +121,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// says, so a change that an invalidation applies before its handler runs moves nothing twice.
     private var readingPlace: (item: Int, offsetInRow: CGFloat)?
 
-    /// The unit at the top of the screen when the run last compared its place, or `nil` before
+    /// The fragment at the top of the screen when the run last compared its place, or `nil` before
     /// the first comparison.
     private var reference: ScreenPlace?
 
@@ -859,10 +859,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         let area = CGRect(x: 0, y: target, width: documentWidth, height: visible.maxY - target)
         let prefix = "Section "
         guard
-            let unit = layout.units(in: area).first(where: {
+            let fragment = layout.fragments(in: area).first(where: {
                 $0.top >= target && $0.layout.text.hasPrefix(prefix)
             }),
-            let section = Int(unit.layout.text.dropFirst(prefix.count).prefix { $0.isNumber })
+            let section = Int(fragment.layout.text.dropFirst(prefix.count).prefix { $0.isNumber })
         else {
             return
         }
@@ -912,7 +912,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// Records the time of the latest change of width or text size once every visible row shows
     /// the change.
     ///
-    /// A row shows it once every block in its visible part has units of its current revision in
+    /// A row shows it once every block in its visible part has fragments of its current revision in
     /// the current style.
     private func recordShownRelayout() {
         guard let latest = relayouts.last, latest.visibleMilliseconds == nil else {
@@ -1042,12 +1042,12 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         updateLink = link
     }
 
-    /// Compares where the unit at the top of the screen is now with where the run's own scroll
-    /// alone would have put it, then takes the unit at the top of the screen for the next
+    /// Compares where the fragment at the top of the screen is now with where the run's own scroll
+    /// alone would have put it, then takes the fragment at the top of the screen for the next
     /// comparison.
     private func compareReadingPlace() {
         if let reference {
-            if let place = place(of: reference.unit, in: reference.item) {
+            if let place = place(of: reference.fragment, in: reference.item) {
                 jumps.count(
                     from: reference,
                     to: place,
@@ -1055,15 +1055,15 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                     inWarmUp: !isWarmedUp
                 )
             } else {
-                jumps.lostUnits += 1
+                jumps.lostElements += 1
             }
         }
         reference = placeAtTopOfScreen()
         scrolledSinceReference = 0
     }
 
-    /// Returns the place of the first laid-out unit that shows at the top of the screen, or `nil`
-    /// if no visible row has one.
+    /// Returns the place of the first laid-out fragment that shows at the top of the screen, or
+    /// `nil` if no visible row has one.
     private func placeAtTopOfScreen() -> ScreenPlace? {
         let top = collectionView.bounds.minY
         for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
@@ -1080,27 +1080,27 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 width: row.width,
                 height: collectionView.bounds.maxY - max(top, row.minY)
             )
-            if let unit = layout.units(in: area).first {
-                return place(of: unit.id, in: indexPath.item)
+            if let fragment = layout.fragments(in: area).first {
+                return place(of: fragment.id, in: indexPath.item)
             }
         }
         return nil
     }
 
-    /// Returns the place of a unit of a row's document, or `nil` if the document has no such
-    /// laid-out unit.
-    private func place(of unit: LayoutFragmentID, in item: Int) -> ScreenPlace? {
+    /// Returns the place of a fragment of a row's document, or `nil` if the document has no such
+    /// laid-out fragment.
+    private func place(of fragment: LayoutFragmentID, in item: Int) -> ScreenPlace? {
         guard item < messages.count,
             let layout = messages[item].existingDocument?.storage.layout,
             let row = collectionView.layoutAttributesForItem(at: IndexPath(item: item, section: 0)),
-            let placed = layout.allUnits().first(where: { $0.id == unit })
+            let placed = layout.allFragments().first(where: { $0.id == fragment })
         else {
             return nil
         }
         return ScreenPlace(
             item: item,
-            unit: unit,
-            unitTop: placed.top,
+            fragment: fragment,
+            fragmentTop: placed.top,
             screenTop: row.frame.minY + placed.top - collectionView.contentOffset.y
         )
     }
@@ -1394,16 +1394,16 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
     }
 
-    /// Where a laid-out unit of a row was when a UI update committed.
+    /// Where a laid-out fragment of a row was when a UI update committed.
     private struct ScreenPlace {
         var item: Int
-        var unit: LayoutFragmentID
+        var fragment: LayoutFragmentID
 
-        /// The distance in points from the top of the row's document to the top of the unit.
-        var unitTop: CGFloat
+        /// The distance in points from the top of the row's document to the top of the fragment.
+        var fragmentTop: CGFloat
 
         /// The distance in points from the top of the collection view's bounds to the top of the
-        /// unit.
+        /// fragment.
         var screenTop: CGFloat
     }
 
@@ -1430,14 +1430,14 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// The sum of the moves, in points.
         var totalPoints: CGFloat = 0
 
-        /// The comparisons that found the unit no longer laid out.
-        var lostUnits = 0
+        /// The comparisons that found the fragment no longer laid out.
+        var lostElements = 0
 
         /// Counts a comparison.
         ///
         /// - Parameters:
-        ///   - reference: Where the unit was at the comparison before.
-        ///   - place: Where the unit is now.
+        ///   - reference: Where the fragment was at the comparison before.
+        ///   - place: Where the fragment is now.
         ///   - scrolled: The distance that the run scrolled since the comparison before.
         ///   - inWarmUp: Whether the run's warm-up has not ended yet.
         mutating func count(
@@ -1455,7 +1455,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             framesInWarmUp += inWarmUp ? 1 : 0
             largestPoints = max(largestPoints, move)
             totalPoints += move
-            if abs(place.unitTop - reference.unitTop) > 1 {
+            if abs(place.fragmentTop - reference.fragmentTop) > 1 {
                 framesInRow += 1
             }
         }

@@ -8,12 +8,12 @@ import UIKit
 /// text once it creates it, and every call on it except the free call may run on any thread at the
 /// same time as others. ``Values`` hold the text while they read from it, so `deinit`, which frees
 /// it, runs only after the last read has ended.
-final class CoreUnitText: Sendable {
+final class CoreAttributedText: Sendable {
     /// Some of the values that the text holds, read in place.
-    typealias Values<Element> = CoreValues<CoreUnitText, Element>
+    typealias Values<Element> = CoreValues<CoreAttributedText, Element>
 
     /// What the core gives for the text. ``runs`` and the like read its arrays.
-    nonisolated(unsafe) let contents: RmdUnitTextContents
+    nonisolated(unsafe) let contents: RmdAttributedTextContents
 
     /// The colors by the numbers that ``runs`` have for them.
     let colors: [UIColor]
@@ -23,7 +23,7 @@ final class CoreUnitText: Sendable {
 
     private nonisolated(unsafe) let pointer: OpaquePointer
 
-    /// Takes ownership of a text from `rmd_unit_text_create`.
+    /// Takes ownership of a text from `rmd_attributed_text_create`.
     ///
     /// - Throws: ``CoreFontState/Failure/status(_:)`` if the core does not give what it holds.
     ///
@@ -38,15 +38,15 @@ final class CoreUnitText: Sendable {
         images: [MarkdownImage],
         renderer: ImageRenderer?
     ) throws(CoreFontState.Failure) {
-        var contents = RmdUnitTextContents()
-        let status = rmd_unit_text_contents(text, &contents)
+        var contents = RmdAttributedTextContents()
+        let status = rmd_attributed_text_contents(text, &contents)
         self.contents = contents
         self.colors = colors
         attachments =
             renderer.map { renderer in
                 let boxes = UnsafeBufferPointer(
-                    start: contents.unit.attachments,
-                    count: contents.unit.attachment_count
+                    start: contents.input.attachments,
+                    count: contents.input.attachment_count
                 )
                 return zip(boxes, images).map { box, image in
                     AttachmentSpan(
@@ -65,15 +65,15 @@ final class CoreUnitText: Sendable {
 
     deinit {
         var pointer: OpaquePointer? = pointer
-        _ = rmd_unit_text_free(&pointer)
+        _ = rmd_attributed_text_free(&pointer)
     }
 
     /// The text.
     var string: String {
         withExtendedLifetime(self) {
             let characters = UnsafeBufferPointer(
-                start: contents.unit.text,
-                count: contents.unit.text_length
+                start: contents.input.text,
+                count: contents.input.text_length
             )
             return String(decoding: characters, as: UTF16.self)
         }
@@ -81,21 +81,21 @@ final class CoreUnitText: Sendable {
 
     /// The runs in the order of the text.
     var runs: Values<RmdTextRun> {
-        Values(owner: self, base: contents.unit.runs, count: contents.unit.run_count)
+        Values(owner: self, base: contents.input.runs, count: contents.input.run_count)
     }
 
     /// The styles of the paragraphs in the order of the text.
     var styledParagraphs: Values<RmdStyledParagraphs> {
         Values(
             owner: self,
-            base: contents.unit.styled_paragraphs,
-            count: contents.unit.styled_paragraph_count
+            base: contents.input.styled_paragraphs,
+            count: contents.input.styled_paragraph_count
         )
     }
 
     /// The cells of a table row in the order of the text, or nothing for any other text.
     var cells: Values<RmdCellText> {
-        Values(owner: self, base: contents.unit.cells, count: contents.unit.cell_count)
+        Values(owner: self, base: contents.input.cells, count: contents.input.cell_count)
     }
 
     /// The UTF-16 offsets of each cell of a table row in the order of the text.
@@ -109,12 +109,12 @@ final class CoreUnitText: Sendable {
         var destination: String
     }
 
-    /// The links in the order of the text, whose addresses are strings of a unit.
-    func links(in unit: LayoutUnit) -> [Link] {
+    /// The links in the order of the text, whose addresses are strings of an element.
+    func links(in element: TextElement) -> [Link] {
         Values(owner: self, base: contents.links, count: contents.link_count).map { link in
             Link(
                 range: Int(link.start)..<Int(link.end),
-                destination: unit.string(at: link.destination)
+                destination: element.string(at: link.destination)
             )
         }
     }
@@ -129,8 +129,8 @@ final class CoreUnitText: Sendable {
         )
         let formulas = Values(
             owner: self,
-            base: contents.unit.formulas,
-            count: contents.unit.formula_count
+            base: contents.input.formulas,
+            count: contents.input.formula_count
         )
         return zip(formulas, delimiters).map { formula, delimiters in
             let laidOut = LaidOutFormula(
@@ -179,7 +179,7 @@ final class CoreUnitText: Sendable {
         Values(owner: self, base: contents.quotes, count: contents.quote_count)
     }
 
-    /// The text of each quote, also of those beside a card, whose rules the unit does not draw.
+    /// The text of each quote, also of those beside a card, whose rules the element does not draw.
     var quotedText: [QuotedText] {
         Values(owner: self, base: contents.quoted_text, count: contents.quoted_text_count).map {
             QuotedText(range: Int($0.start)..<Int($0.end), isStart: $0.is_start)
@@ -200,13 +200,13 @@ final class CoreUnitText: Sendable {
         }
     }
 
-    /// The UTF-16 offsets of what each record of the unit shows, for text built with them.
+    /// The UTF-16 offsets of what each record of the element shows, for text built with them.
     ///
     /// The range of a list starts with its first marker, and that of a block inside an item starts
     /// after the item's marker. A range can start or end inside a grapheme cluster. It is empty for
     /// a record that shows nothing.
     ///
-    /// The text holds the places of the whole unit, unless it is the text of one cell.
+    /// The text holds the places of the whole element, unless it is the text of one cell.
     var recordRanges: [Range<Int>] {
         Values(
             owner: self,
@@ -219,8 +219,8 @@ final class CoreUnitText: Sendable {
     var thematicBreakParagraphs: Set<Int> {
         let characters = Values(
             owner: self,
-            base: contents.unit.text,
-            count: contents.unit.text_length
+            base: contents.input.text,
+            count: contents.input.text_length
         )
         return Set(
             thematicBreaks.lazy.map { Int($0.offset) }.filter { characters[$0] == 0x200B }
@@ -252,8 +252,8 @@ final class CoreUnitText: Sendable {
         var thematicBreaks = Array(thematicBreaks)[...]
         return Values(
             owner: self,
-            base: contents.unit.shapes,
-            count: contents.unit.shape_count
+            base: contents.input.shapes,
+            count: contents.input.shape_count
         ).compactMap { shape in
             if markers.first?.start == shape.start {
                 return markers.popFirst().map(Shape.listMarker)
@@ -263,11 +263,11 @@ final class CoreUnitText: Sendable {
     }
 }
 
-/// What the core asks while it builds a text, behind the context of `rmd_unit_text_create`.
+/// What the core asks while it builds a text, behind the context of `rmd_attributed_text_create`.
 private struct TextRequests {
     let state: CoreFontState
     let style: CoreLayoutStyle
-    let records: UnitRecords
+    let records: ElementRecords
     let imageRenderer: ImageRenderer?
 
     /// The images of the paragraph or the heading that the core last asked about, with the
@@ -280,7 +280,7 @@ private struct TextRequests {
     init(
         state: CoreFontState,
         style: CoreLayoutStyle,
-        records: UnitRecords,
+        records: ElementRecords,
         imageRenderer: ImageRenderer?
     ) {
         self.state = state
@@ -425,19 +425,19 @@ extension RmdFormulaFonts {
 }
 
 extension CoreFontState {
-    /// Builds the text of a unit or of one table cell in the look of a style.
+    /// Builds the text of an element or of one table cell in the look of a style.
     ///
     /// The text of a table row holds the texts of its cells with a tab between two of them.
     ///
     /// - Parameters:
-    ///   - records: The records of the unit or of the cell.
+    ///   - records: The records of the element or of the cell.
     ///   - style: The style.
     ///   - width: The width in points of the block.
     ///   - wrappingWidth: The width in points that lines break to fit, or infinity for none.
     ///   - inset: The space in points between the left edge of the document and the block's
     ///     padding.
     ///   - codeColors: The colors of the lines of a code block.
-    ///   - firstCodeLine: The index in the whole code block of the unit's first line.
+    ///   - firstCodeLine: The index in the whole code block of the element's first line.
     ///   - sourceFormulas: The formulas that show their source without the core reading them, by
     ///     the offsets of their opening delimiters in the source text.
     ///   - imageRenderer: The renderer that gives the box of each image its size, or `nil` to show
@@ -447,8 +447,8 @@ extension CoreFontState {
     ///     fade of new text need.
     /// - Returns: The text.
     /// - Throws: ``Failure/status(_:)`` if the core refuses a font.
-    func unitText(
-        of records: UnitRecords,
+    func attributedText(
+        of records: ElementRecords,
         style: CoreLayoutStyle,
         width: CGFloat,
         wrappingWidth: CGFloat,
@@ -459,7 +459,7 @@ extension CoreFontState {
         imageRenderer: ImageRenderer? = nil,
         simplification: CoreBlockLayout.Simplification = .none,
         locatesRecords: Bool = false
-    ) throws(Failure) -> CoreUnitText {
+    ) throws(Failure) -> CoreAttributedText {
         var colors = style.colors
         let runs = Self.runs(of: codeColors, from: firstCodeLine, adding: &colors)
         let isSimplified = simplification != .none
@@ -477,7 +477,7 @@ extension CoreFontState {
         let status = withUnsafeMutablePointer(to: &requests) { requests in
             runs.withUnsafeBufferPointer { runs in
                 shownAsSource.withUnsafeBufferPointer { shownAsSource in
-                    var options = RmdUnitTextOptions(
+                    var options = RmdAttributedTextOptions(
                         width: width,
                         wrapping_width: wrappingWidth,
                         inset: inset,
@@ -494,8 +494,8 @@ extension CoreFontState {
                         is_plain_text: simplification == .plainText,
                         locates_records: locatesRecords
                     )
-                    return records.unit.withPointer { unit in
-                        rmd_unit_text_create(state, style.pointer, unit, &options, &text)
+                    return records.element.withPointer { element in
+                        rmd_attributed_text_create(state, style.pointer, element, &options, &text)
                     }
                 }
             }
@@ -503,7 +503,7 @@ extension CoreFontState {
         guard status == RMD_OK, let text else {
             throw .status(status)
         }
-        return try CoreUnitText(
+        return try CoreAttributedText(
             taking: text,
             colors: colors,
             images: requests.images,
@@ -515,34 +515,35 @@ extension CoreFontState {
     /// the document where its lines start.
     ///
     /// - Parameters:
-    ///   - unit: A unit of the card.
+    ///   - element: An element of the card.
     ///   - style: The style.
     ///   - width: The width of the document in points.
-    /// - Returns: The distances in points, in the order of the unit's ``LayoutUnit/cardContainers``.
+    /// - Returns: The distances in points, in the order of the element's
+    ///   ``TextElement/cardContainers``.
     /// - Throws: ``Failure/status(_:)`` if the core refuses a font.
     func cardInsets(
-        in unit: LayoutUnit,
+        in element: TextElement,
         style: CoreLayoutStyle,
         width: CGFloat
     ) throws(Failure) -> [CGFloat] {
         var requests = TextRequests(
             state: self,
             style: style,
-            records: unit.records,
+            records: element.records,
             imageRenderer: nil
         )
         var status = RMD_OK
-        let capacity = unit.cardContainers.count
+        let capacity = element.cardContainers.count
         let insets = [Double](unsafeUninitializedCapacity: capacity) { insets, count in
             withUnsafeMutablePointer(to: &requests) { requests in
-                var options = RmdUnitTextOptions()
+                var options = RmdAttributedTextOptions()
                 options.width = width
                 options.context = UnsafeMutableRawPointer(requests)
                 options.font = TextRequests.font
                 options.bullet_bounds = TextRequests.bulletBounds
-                status = unit.withPointer { unit in
-                    rmd_layout_unit_card_insets(
-                        unit,
+                status = element.withPointer { element in
+                    rmd_text_element_card_insets(
+                        element,
                         state,
                         style.pointer,
                         &options,
@@ -559,14 +560,14 @@ extension CoreFontState {
         return insets.map { CGFloat($0) }
     }
 
-    /// Returns the colors of the lines of a unit for the core, and adds the colors that the style
-    /// lacks to `colors`.
+    /// Returns the colors of the lines of an element for the core, and adds the colors that the
+    /// style lacks to `colors`.
     private static func runs(
         of codeColors: CodeColors,
         from firstLine: Int,
         adding colors: inout [UIColor]
     ) -> [RmdCodeColor] {
-        let lines = codeColors.lines.dropFirst(firstLine).prefix(LayoutUnits.linesPerUnit)
+        let lines = codeColors.lines.dropFirst(firstLine).prefix(TextElements.linesPerElement)
         guard lines.contains(where: { !$0.isEmpty }) else {
             return []
         }

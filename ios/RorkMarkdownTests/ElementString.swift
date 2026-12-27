@@ -3,34 +3,34 @@ import UIKit
 
 @testable import RorkMarkdown
 
-/// The text that the core builds for a unit, as an attributed string that Core Text and TextKit 2
-/// lay out.
-struct UnitString {
+/// The text that the core builds for an element, as an attributed string that Core Text and TextKit
+/// 2 lay out.
+struct ElementString {
     /// The text as the core gives it.
-    let text: CoreUnitText
+    let text: CoreAttributedText
 
     /// The characters with their fonts, colors, lines and paragraph styles.
     let string: NSMutableAttributedString
 
-    /// Builds the text of a unit.
+    /// Builds the text of an element.
     ///
     /// - Parameters:
-    ///   - unit: The unit.
-    ///   - style: The fonts, colors and spacing of the unit.
+    ///   - element: The element.
+    ///   - style: The fonts, colors and spacing of the element.
     ///   - width: The width in points that the text wraps at.
     ///   - codeColors: The colors of the lines of a code block.
-    ///   - firstCodeLine: The index in the whole code block of the unit's first line.
+    ///   - firstCodeLine: The index in the whole code block of the element's first line.
     /// - Throws: ``CoreFontState/Failure`` if the core refuses a font.
     init(
-        unit: LayoutUnit,
+        element: TextElement,
         style: LayoutStyle,
         width: CGFloat,
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0
     ) throws {
         let fonts = try CoreFontState()
-        text = try fonts.unitText(
-            of: unit.records,
+        text = try fonts.attributedText(
+            of: element.records,
             style: CoreLayoutStyle(style),
             width: width,
             wrappingWidth: width > 0 ? width : .infinity,
@@ -114,9 +114,10 @@ struct UnitString {
     /// The core measures the indents of a paragraph with natural direction from the left edge and
     /// moves them to the side where the paragraph starts. TextKit 2 keeps them on the left, even
     /// when the first strong character makes the paragraph run right to left, so it needs the
-    /// direction and the mirrored indents. The padding of the unit stays on its side. The tab stops
-    /// of such a paragraph count from where each line starts, plus its tail indent. The markers sit
-    /// on the first line, so each stop moves by where that line starts and by the tail indent.
+    /// direction and the mirrored indents. The padding of the element stays on its side. The tab
+    /// stops of such a paragraph count from where each line starts, plus its tail indent. The
+    /// markers sit on the first line, so each stop moves by where that line starts and by the tail
+    /// indent.
     ///
     /// - Parameter paragraph: A style of ``string`` with natural direction.
     /// - Returns: A copy of the style that runs right to left.
@@ -124,7 +125,7 @@ struct UnitString {
         guard let mirrored = paragraph.mutableCopy() as? NSMutableParagraphStyle else {
             return paragraph
         }
-        let shift = text.contents.unit.right_padding - text.contents.unit.left_padding
+        let shift = text.contents.input.right_padding - text.contents.input.left_padding
         mirrored.baseWritingDirection = .rightToLeft
         mirrored.firstLineHeadIndent = paragraph.firstLineHeadIndent + shift
         mirrored.headIndent = paragraph.headIndent + shift

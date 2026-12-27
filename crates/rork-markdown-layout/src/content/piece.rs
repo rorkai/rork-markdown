@@ -91,11 +91,11 @@ impl Piece {
     }
 }
 
-/// Returns the first record from which the units of a piece differ from those of the piece that
-/// stood at the same position before a change to the block, or `None` when no unit differs.
+/// Returns the first record from which the elements of a piece differ from those of the piece that
+/// stood at the same position before a change to the block, or `None` when no element differs.
 ///
 /// A piece is `None` for a whole block. `record` is the index of the first changed record of the
-/// block, and the record right before it can have a new end. The result is 0 when every unit
+/// block, and the record right before it can have a new end. The result is 0 when every element
 /// differs.
 pub(super) fn first_change(
     piece: Option<&Piece>,

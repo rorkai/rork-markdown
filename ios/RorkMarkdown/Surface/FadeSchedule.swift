@@ -113,10 +113,10 @@ struct FadeSchedule {
         steps.contains { $0.source.overlaps(source) && Self.isRunning($0.start, at: now) }
     }
 
-    /// Returns the parts of a unit's text that still fade in.
+    /// Returns the parts of a fragment's text that still fade in.
     ///
     /// - Parameters:
-    ///   - text: The unit's text with its places in the source.
+    ///   - text: The fragment's text with its places in the source.
     ///   - now: The current time.
     /// - Returns: Ranges of UTF-16 offsets in the order of the text with their starts, which never
     ///   overlap.

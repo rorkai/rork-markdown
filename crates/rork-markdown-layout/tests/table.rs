@@ -580,10 +580,10 @@ fn a_table_measures_the_rows_that_changed_and_those_that_an_estimate_passed_over
     let _ = parser.push(markdown.as_bytes());
     let mut content = DocumentContent::new();
     content.update(&mut parser);
-    let units = content
+    let elements = content
         .part(0)
-        .map_or_default(|(_, units)| units.units().to_vec());
-    let units: Vec<_> = units.iter().map(Arc::as_ref).collect();
+        .map_or_default(|(_, elements)| elements.elements().to_vec());
+    let elements: Vec<_> = elements.iter().map(Arc::as_ref).collect();
     let measure = |rows: usize, earlier: Option<&Arc<TableMeasures>>, unchanged, is_frame: bool| {
         let options = TableOptions {
             earlier,
@@ -602,7 +602,7 @@ fn a_table_measures_the_rows_that_changed_and_those_that_an_estimate_passed_over
             shown_rows: is_frame.then_some(&[100][..]),
         };
         let mut measured = Rows::default();
-        let table = TableMeasures::new(&units[..rows], &options, &mut measured);
+        let table = TableMeasures::new(&elements[..rows], &options, &mut measured);
         (table, measured.0)
     };
 

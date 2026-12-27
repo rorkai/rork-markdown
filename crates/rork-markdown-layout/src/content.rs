@@ -1,8 +1,8 @@
 //! The parts of a document that lay out on their own, which follow the text as it streams.
 //!
 //! A [`DocumentContent`] reads the blocks that a [`Parser`] found. It splits lists and quotes at
-//! the code blocks and tables inside them, and splits each piece into [`LayoutUnit`]s that hold
-//! copies of what they read. A host lays out the units and stacks them.
+//! the code blocks and tables inside them, and splits each piece into [`TextElement`]s that hold
+//! copies of what they read. A host lays out the elements and stacks them.
 //!
 //! # Example
 //!
@@ -19,14 +19,14 @@
 //! let _ = parser.push(b"- Three\n");
 //! let change = content.update(&mut parser);
 //! let (_, list) = content.part(0).unwrap();
-//! assert_eq!(list.units().len(), 3);
-//! assert!(matches!(change.parts[0].change, PartChange::Units { from: 1, .. }));
+//! assert_eq!(list.elements().len(), 3);
+//! assert!(matches!(change.parts[0].change, PartChange::Elements { from: 1, .. }));
 //! ```
 
 mod direction;
+mod elements;
 mod piece;
 mod plain_text;
-mod units;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -35,8 +35,10 @@ use rork_markdown_core::{
     Block as CoreBlock, Document, Parser, Record, RecordKind, RecordPosition, Source, Strings,
 };
 
+pub use elements::{
+    Container, CutContainer, ElementCounts, Elements, LINES_PER_ELEMENT, TextElement,
+};
 pub use piece::PartContent;
-pub use units::{Container, CutContainer, LINES_PER_UNIT, LayoutUnit, UnitCounts, Units};
 
 pub(crate) use direction::FirstLetter;
 pub(crate) use piece::is_line_break;
@@ -118,13 +120,13 @@ pub enum PartChange {
     /// The part turned from text into the markers beside a card or into a card, or the other way
     /// round.
     Replaced,
-    /// Units changed, and the first of them comes at an index.
+    /// Elements changed, and the first of them comes at an index.
     ///
-    /// The units after it can be the same as before. [`ChangedPart::same_unit_count`] counts those
-    /// at the end of the part.
-    Units {
-        /// The index of the first unit that changed, or of the last unit that stayed if the part
-        /// only lost units at its end.
+    /// The elements after it can be the same as before. [`ChangedPart::same_element_count`] counts
+    /// those at the end of the part.
+    Elements {
+        /// The index of the first element that changed, or of the last element that stayed if the
+        /// part only lost elements at its end.
         from: usize,
         /// The index in the block of the first record that changed. If the part only lost records
         /// at its end, it is the index of the last one that stayed or of the first one that is
@@ -142,12 +144,12 @@ pub struct ChangedPart {
     pub id: u64,
     /// How the part changed.
     pub change: PartChange,
-    /// The number of units at the end of the part that are the same as before and have the same
+    /// The number of elements at the end of the part that are the same as before and have the same
     /// indexes.
     ///
-    /// It is 0 unless `change` is [`PartChange::Units`]. A host keeps the layouts of these units,
-    /// except for the rows of a table, whose columns depend on every row.
-    pub same_unit_count: usize,
+    /// It is 0 unless `change` is [`PartChange::Elements`]. A host keeps the layouts of these
+    /// elements, except for the rows of a table, whose columns depend on every row.
+    pub same_element_count: usize,
 }
 
 /// What changed in the parts of a document.
@@ -161,7 +163,7 @@ pub struct DocumentContentChange {
     pub removed: Vec<u64>,
 }
 
-/// The parts of a document that stack from top to bottom, each split into units.
+/// The parts of a document that stack from top to bottom, each split into elements.
 ///
 /// A list or a quote with code blocks or tables inside gives several parts. Every other block is
 /// one part. Text that the parser does not read, because it gave up or failed, comes after the
@@ -170,7 +172,7 @@ pub struct DocumentContentChange {
 pub struct DocumentContent {
     generation: u64,
     revision: u64,
-    parts: Vec<(u64, Units)>,
+    parts: Vec<(u64, Elements)>,
     /// The ids of the blocks and the index of the first part of each.
     blocks: Vec<(u64, usize)>,
     plain_text: PlainText,
@@ -199,9 +201,9 @@ impl DocumentContent {
     /// id of another piece holds its position. The id of plain text has the bit
     /// [`PLAIN_TEXT_PART`].
     #[must_use]
-    pub fn part(&self, index: usize) -> Option<(u64, &Units)> {
+    pub fn part(&self, index: usize) -> Option<(u64, &Elements)> {
         match index.checked_sub(self.parts.len()) {
-            None => self.parts.get(index).map(|(id, units)| (*id, units)),
+            None => self.parts.get(index).map(|(id, elements)| (*id, elements)),
             Some(index) => self.plain_text.part(index),
         }
     }
@@ -273,14 +275,14 @@ impl DocumentContent {
         };
         self.shown_wait = Some(wait);
         let index = self.parts.len().saturating_sub(1);
-        if let Some((id, units)) = self.parts.last_mut()
-            && let Some(units) = units.show_wait(wait)
+        if let Some((id, elements)) = self.parts.last_mut()
+            && let Some(elements) = elements.show_wait(wait)
         {
             change.parts.push(ChangedPart {
                 index,
                 id: *id,
-                change: units.change(),
-                same_unit_count: units.same_count,
+                change: elements.change(),
+                same_element_count: elements.same_count,
             });
         }
         change
@@ -299,9 +301,9 @@ impl DocumentContent {
             .blocks
             .get(first)
             .map_or(self.parts.len(), |&(_, part)| part);
-        let mut earlier: HashMap<u64, Vec<Units>> = HashMap::new();
-        for (id, units) in self.parts.drain(first_part..) {
-            earlier.entry(block_id(id)).or_default().push(units);
+        let mut earlier: HashMap<u64, Vec<Elements>> = HashMap::new();
+        for (id, elements) in self.parts.drain(first_part..) {
+            earlier.entry(block_id(id)).or_default().push(elements);
         }
         self.blocks.truncate(first);
         let mut change = DocumentContentChange::default();
@@ -315,7 +317,7 @@ impl DocumentContent {
             self.parts.extend(
                 (0..)
                     .zip(parts)
-                    .map(|(piece, units)| (part_id(block.id, piece), units)),
+                    .map(|(piece, elements)| (part_id(block.id, piece), elements)),
             );
         }
         for (block, parts) in earlier {
@@ -360,14 +362,15 @@ fn block_id(part: u64) -> u64 {
     part & ((1 << PART_BLOCK_BITS) - 1)
 }
 
-/// Splits a block that can have changed from the record `hint` on, and keeps the units before it.
+/// Splits a block that can have changed from the record `hint` on, and keeps the elements before
+/// it.
 fn update_block(
     block: &Block<'_>,
-    mut parts: Vec<Units>,
+    mut parts: Vec<Elements>,
     hint: usize,
     index: usize,
     change: &mut DocumentContentChange,
-) -> Vec<Units> {
+) -> Vec<Elements> {
     let hint = first_changed_record(block, &parts, hint);
     let pieces = split(block, &parts, hint).map_or_else(
         || vec![None],
@@ -382,48 +385,48 @@ fn update_block(
     for (position, piece) in pieces.into_iter().enumerate() {
         let part_change = match parts.get_mut(position) {
             None => {
-                parts.push(Units::new(block, piece));
+                parts.push(Elements::new(block, piece));
                 Some((PartChange::New, 0))
             }
-            Some(units) if content(piece.as_ref()) != content(units.piece()) => {
-                *units = Units::new(block, piece);
+            Some(elements) if content(piece.as_ref()) != content(elements.piece()) => {
+                *elements = Elements::new(block, piece);
                 Some((PartChange::Replaced, 0))
             }
-            Some(units) => piece::first_change(piece.as_ref(), units.piece(), hint)
-                .and_then(|record| units.follow(block, piece, record))
-                .map(|units| (units.change(), units.same_count)),
+            Some(elements) => piece::first_change(piece.as_ref(), elements.piece(), hint)
+                .and_then(|record| elements.follow(block, piece, record))
+                .map(|elements| (elements.change(), elements.same_count)),
         };
-        if let Some((part_change, same_unit_count)) = part_change {
+        if let Some((part_change, same_element_count)) = part_change {
             change.parts.push(ChangedPart {
                 index: index + position,
                 id: part_id(block.id, position),
                 change: part_change,
-                same_unit_count,
+                same_element_count,
             });
         }
     }
     parts
 }
 
-/// Returns the first record whose change can reach more units than the one that holds it.
+/// Returns the first record whose change can reach more elements than the one that holds it.
 ///
 /// The parser keeps the start of the record before `hint` and of the records around it, but their
-/// looks can change, as those of a list do that turns loose. The units of the block's root notice
-/// such a change of the root. The pieces of a block hold copies of the lists, items and quotes
-/// around them, so the first of these that looks different lowers the hint.
-fn first_changed_record(block: &Block<'_>, earlier: &[Units], hint: usize) -> usize {
-    let held = earlier.partition_point(|units| part_start(units) < hint);
-    let Some(units) = held.checked_sub(1).map(|held| &earlier[held]) else {
+/// looks can change, as those of a list do that turns loose. The elements of the block's root
+/// notice such a change of the root. The pieces of a block hold copies of the lists, items and
+/// quotes around them, so the first of these that looks different lowers the hint.
+fn first_changed_record(block: &Block<'_>, earlier: &[Elements], hint: usize) -> usize {
+    let held = earlier.partition_point(|elements| part_start(elements) < hint);
+    let Some(elements) = held.checked_sub(1).map(|held| &earlier[held]) else {
         return hint;
     };
-    let Some(piece) = units.piece() else {
+    let Some(piece) = elements.piece() else {
         return hint;
     };
     piece
         .containers
         .iter()
         .map(|container| container.record as usize)
-        .zip(units.container_copies())
+        .zip(elements.container_copies())
         .find(|&(record, copy)| {
             let now = &block.records[record];
             (now.kind, now.flags, now.values) != (copy.kind, copy.flags, copy.values)
@@ -431,15 +434,15 @@ fn first_changed_record(block: &Block<'_>, earlier: &[Units], hint: usize) -> us
         .map_or(hint, |(record, _)| record)
 }
 
-fn part_start(units: &Units) -> usize {
-    units.piece().map_or(0, |piece| piece.records.start)
+fn part_start(elements: &Elements) -> usize {
+    elements.piece().map_or(0, |piece| piece.records.start)
 }
 
 /// Splits a block at the cards inside it, and looks only at the part of it that can have changed.
-fn split(block: &Block<'_>, earlier: &[Units], hint: usize) -> Option<Vec<Piece>> {
+fn split(block: &Block<'_>, earlier: &[Elements], hint: usize) -> Option<Vec<Piece>> {
     let unchanged = hint.checked_sub(1);
     let kept = earlier
-        .partition_point(|units| part_start(units) < hint)
+        .partition_point(|elements| part_start(elements) < hint)
         .checked_sub(1);
     let (Some(unchanged), Some(kept)) = (unchanged, kept) else {
         let start = SearchStart::default();
@@ -455,7 +458,7 @@ fn split(block: &Block<'_>, earlier: &[Units], hint: usize) -> Option<Vec<Piece>
         block,
         earlier[..kept]
             .iter()
-            .filter_map(|units| units.piece().cloned())
+            .filter_map(|elements| elements.piece().cloned())
             .collect(),
         first,
         &earlier[kept].search_start(unchanged),

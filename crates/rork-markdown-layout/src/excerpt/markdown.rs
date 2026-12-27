@@ -159,7 +159,7 @@ impl<'a> MarkdownWriter<'a> {
         children.filter(|child| self.holds_part(*child))
     }
 
-    /// Returns the source in a range that the unit of a record holds.
+    /// Returns the source in a range that the element of a record holds.
     fn source_in(&self, index: usize, range: Range<u32>) -> String {
         with_line_feeds(self.joined.source(index, range))
     }
@@ -177,9 +177,9 @@ impl<'a> MarkdownWriter<'a> {
         self.source_in(index, start..record.end.min(self.range.end))
     }
 
-    /// Returns the code unit of the source before an offset, or `None` when the unit of a record
+    /// Returns the code unit of the source before an offset, or `None` when the element of a record
     /// does not hold it.
-    fn unit_before(&self, offset: u32, index: usize) -> Option<u16> {
+    fn element_before(&self, offset: u32, index: usize) -> Option<u16> {
         let before = offset.checked_sub(1)?..offset;
         self.joined.source(index, before).first().copied()
     }
@@ -250,7 +250,7 @@ impl<'a> MarkdownWriter<'a> {
         };
         while end > record.start
             && matches!(
-                self.unit_before(end, last),
+                self.element_before(end, last),
                 Some(LINE_FEED | CARRIAGE_RETURN)
             )
         {
@@ -489,7 +489,7 @@ impl MarkdownWriter<'_> {
             line_break.clear();
             let is_escaped = record.start > above
                 && record.start >= self.range.start
-                && self.unit_before(record.start, child) == Some(BACKSLASH);
+                && self.element_before(record.start, child) == Some(BACKSLASH);
             if is_escaped && (place == Place::Table || !is_in_code) {
                 text.push('\\');
             }
@@ -527,7 +527,7 @@ impl MarkdownWriter<'_> {
 
     fn is_break(&self, index: usize) -> bool {
         let record = self.record(index);
-        record.kind == RecordKind::InlineHtml && is_break(self.joined.unit(index), record)
+        record.kind == RecordKind::InlineHtml && is_break(self.joined.element(index), record)
     }
 
     fn element(&self, index: usize, is_in_code: bool, place: Place) -> String {

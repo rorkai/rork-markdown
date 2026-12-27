@@ -383,7 +383,7 @@ package final class DocumentStorage {
     /// The layout copies the records and the source that it shows, and a new parser reads any text
     /// that comes after the end, so nothing reads them again. A chat keeps many such documents, and
     /// their parsed blocks take several times the memory of their text. The core's content stays,
-    /// so that it can find what an edit changes. It shares its units with the document's own
+    /// so that it can find what an edit changes. It shares its elements with the document's own
     /// layout.
     private func releaseParsedBlocks() {
         guard isComplete else {

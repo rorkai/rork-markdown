@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use super::ink::GlyphInk;
 use super::text::Text;
-use super::{Line, Paragraph, Rectangle, TextExtent, Unit, UnitLayout};
+use super::{LayoutFragment, LayoutInput, Line, Paragraph, Rectangle, TextExtent};
 use crate::geometry::LineGroups;
 use crate::table::CellAlignment;
 
@@ -15,7 +15,7 @@ const DRAWING_SHIFT: f64 = 0.5;
 #[derive(Debug)]
 pub struct RowCell<'a, G: ?Sized> {
     /// What [`lay_out`](super::lay_out) gave for the text of the cell alone.
-    pub layout: &'a UnitLayout,
+    pub layout: &'a LayoutFragment,
     /// The paragraphs of that text.
     pub paragraphs: &'a [Paragraph<'a, G>],
     /// The offsets of the cell in the text of the row.
@@ -60,7 +60,7 @@ pub struct RowMetrics {
 pub fn lay_out_row<G: LineGroups + ?Sized>(
     cells: &[RowCell<'_, G>],
     metrics: &RowMetrics,
-) -> UnitLayout {
+) -> LayoutFragment {
     let baseline_of = |cell: &RowCell<'_, G>| {
         let first = cell.layout.lines.first();
         first.map_or(0.0, |line| line.baseline)
@@ -77,7 +77,7 @@ pub fn lay_out_row<G: LineGroups + ?Sized>(
         .map(|(top, ink)| top + ink.0)
         .fold(metrics.border_width, f64::min);
     let room = (metrics.border_width - highest_ink).ceil();
-    let mut row = UnitLayout::default();
+    let mut row = LayoutFragment::default();
     let mut first_paragraph = 0;
     let mut bottom = 0.0_f64;
     for ((cell, top), ink) in cells.iter().zip(tops).zip(ink) {
@@ -95,7 +95,7 @@ pub fn lay_out_row<G: LineGroups + ?Sized>(
     row
 }
 
-impl UnitLayout {
+impl LayoutFragment {
     /// Adds the lines of a cell whose top lies at `top`, each at its place in `lefts`.
     fn add_cell<G: ?Sized>(
         &mut self,
@@ -171,7 +171,7 @@ impl UnitLayout {
 
 /// Returns the top and the bottom of what the lines of a cell draw, where the boxes of the lines
 /// count when no line has ink.
-fn ink_heights(layout: &UnitLayout) -> (f64, f64) {
+fn ink_heights(layout: &LayoutFragment) -> (f64, f64) {
     let hull = |spans: &mut dyn Iterator<Item = (f64, f64)>| {
         spans.reduce(|hull, span| (hull.0.min(span.0), hull.1.max(span.1)))
     };
@@ -193,13 +193,13 @@ fn line_places<G: LineGroups + ?Sized>(cell: &RowCell<'_, G>, is_right_to_left: 
         CellAlignment::Start => CellAlignment::Left,
         alignment => alignment,
     };
-    let unit = Unit {
+    let input = LayoutInput {
         paragraphs: cell.paragraphs,
         runs: &[],
         fonts: &[],
         scrolls_formulas: false,
     };
-    let mut text = Text::new(&unit, lines.len());
+    let mut text = Text::new(&input, lines.len());
     (0..lines.len())
         .map(|index| {
             if alignment == CellAlignment::Left && !lines[index].is_right_to_left {

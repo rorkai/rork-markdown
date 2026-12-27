@@ -16,15 +16,15 @@ struct BoxRenderer: MarkdownImageRenderer {
     }
 }
 
-/// Lays out the first unit of a document with the core.
-private func layOutFirstUnit(
+/// Lays out the first element of a document with the core.
+private func layoutFirstElement(
     of source: String,
     with renderer: some MarkdownImageRenderer,
     style: LayoutStyle = TextSize.standard.style,
     isComplete: Bool = true
 ) throws -> CoreBlockLayout {
     try CoreBlockLayout(
-        unit: TestDocument(markdown: source, isComplete: isComplete).units[0],
+        element: TestDocument(markdown: source, isComplete: isComplete).elements[0],
         style: style,
         width: LayoutSample.width,
         fonts: CoreFontState(),
@@ -46,7 +46,7 @@ func imageBoxTakesThePlaceOfTheImage(
     linkText: String?
 ) throws {
     let renderer = BoxRenderer()
-    let layout = try layOutFirstUnit(of: source, with: renderer)
+    let layout = try layoutFirstElement(of: source, with: renderer)
     let image = try #require(layout.images.first)
     #expect(layout.images.count == 1)
     #expect(Int(image.identity) == Array(source.utf16).firstIndex(of: 0x21))
@@ -76,7 +76,7 @@ func imageBoxTakesThePlaceOfTheImage(
 @Test("Boxes wrap like words, and an image without a size shows its alternative text")
 func imageBoxesWrap() throws {
     let size = CGSize(width: 200, height: 100)
-    let layout = try layOutFirstUnit(
+    let layout = try layoutFirstElement(
         of: "> é ![a](a.png) ![b](b.png) ![shown](none)\n>\n> ü ![d](d.png)",
         with: BoxRenderer(size: size)
     )
@@ -103,7 +103,7 @@ func formulaBesideAnImageIsTypeset(drawsImages: Bool) async throws {
     document.layout.setImageRenderer(drawsImages ? ImageRenderer(BoxRenderer()) : nil)
     document.update(text: "An <b>area</b> ![chart](a.png) of $x^2$", isComplete: true)
     await document.layout.laidOut()
-    let layout = try #require(document.layout.allUnits().first).layout
+    let layout = try #require(document.layout.allFragments().first).layout
     #expect(layout.text.contains("chart") != drawsImages)
     #expect(layout.formulas.map(\.showsSource) == [false])
 }
@@ -111,7 +111,7 @@ func formulaBesideAnImageIsTypeset(drawsImages: Bool) async throws {
 @Test("A box wider than its line shrinks to the line, and a size that is not positive gives no box")
 func imageBoxesFitTheirLines() throws {
     let source = "- ![a](a.png)"
-    let wide = try layOutFirstUnit(
+    let wide = try layoutFirstElement(
         of: source,
         with: BoxRenderer(size: CGSize(width: 3_000, height: 1_500))
     )
@@ -121,7 +121,7 @@ func imageBoxesFitTheirLines() throws {
     #expect(abs(box.maxX - LayoutSample.width) < 0.01)
     #expect(abs(box.height * 2 - box.width) < 0.01)
     for size in [CGSize(width: 0, height: 10), CGSize(width: CGFloat.nan, height: 10)] {
-        let layout = try layOutFirstUnit(of: source, with: BoxRenderer(size: size))
+        let layout = try layoutFirstElement(of: source, with: BoxRenderer(size: size))
         #expect(layout.images.isEmpty)
         #expect(layout.text.hasSuffix("a"))
     }
@@ -131,7 +131,7 @@ func imageBoxesFitTheirLines() throws {
 func imageAloneHasNoSpaceForLetters() throws {
     var style = TextSize.standard.style
     style.body.lineHeight = .natural
-    let layout = try layOutFirstUnit(of: "![a](a.png)", with: BoxRenderer(), style: style)
+    let layout = try layoutFirstElement(of: "![a](a.png)", with: BoxRenderer(), style: style)
     #expect(layout.images.map(\.frame.minY) == [0])
     let line = try #require(layout.lines.first)
     #expect(line.bounds.maxY - 60 < -style.body.font.descender)
@@ -150,7 +150,7 @@ func imageAloneHasNoSpaceForLetters() throws {
     ]
 )
 func imagesWithoutTextStandAlone(source: String, isAlone: [Bool]) throws {
-    let layout = try layOutFirstUnit(of: source, with: BoxRenderer())
+    let layout = try layoutFirstElement(of: source, with: BoxRenderer())
     #expect(layout.images.map(\.image.isAlone) == isAlone)
 }
 
@@ -175,8 +175,8 @@ func iconsFitTheirLines(size: TextSize) throws {
     for share in [1, 0.5, 0.1] {
         let source = "Text ![a](a.png)"
         let renderer = IconRenderer(share: share)
-        let layout = try layOutFirstUnit(of: source, with: renderer, style: size.style)
-        let text = try layOutFirstUnit(of: "Text a", with: renderer, style: size.style)
+        let layout = try layoutFirstElement(of: source, with: renderer, style: size.style)
+        let text = try layoutFirstElement(of: "Text a", with: renderer, style: size.style)
         #expect(layout.lines.map(\.bounds.height) == text.lines.map(\.bounds.height))
         #expect(layout.lines.map(\.baseline) == text.lines.map(\.baseline))
         let box = try #require(layout.images.first).frame
@@ -188,7 +188,7 @@ func iconsFitTheirLines(size: TextSize) throws {
 
 @Test("A renderer receives the parts of an image without their marks")
 func rendererReceivesTheParts() throws {
-    let layout = try layOutFirstUnit(
+    let layout = try layoutFirstElement(
         of: "[![A *red*\ncat](a\\_b.png \"Tom &amp; Kit\")](https://example.com) ![](c.png)",
         with: BoxRenderer()
     )
@@ -208,14 +208,14 @@ func rendererReceivesTheParts() throws {
 @Test("An image shows nothing while its address arrives")
 func imageWaitsForItsAddress() throws {
     let source = "See ![a cat](https://example.com/cat.png)"
-    let start = try layOutFirstUnit(
+    let start = try layoutFirstElement(
         of: String(source.dropLast(9)),
         with: BoxRenderer(),
         isComplete: false
     )
     #expect(start.text == "See ")
     #expect(start.images.isEmpty)
-    let end = try layOutFirstUnit(of: source, with: BoxRenderer(), isComplete: false)
+    let end = try layoutFirstElement(of: source, with: BoxRenderer(), isComplete: false)
     #expect(end.text == "See \u{FFFC}")
     #expect(end.images.map(\.image.source) == ["https://example.com/cat.png"])
 }

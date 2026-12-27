@@ -2,17 +2,17 @@ import CRorkMarkdown
 import SwiftUI
 package import UIKit
 
-/// A laid-out unit of a document and where it sits.
-package struct PlacedUnit {
-    /// A number that no other unit of the document has, which changes each time the unit lays out
-    /// again.
+/// A laid-out fragment of a document and where it sits.
+package struct PlacedFragment {
+    /// A number that no other fragment of the document has, which changes each time the fragment
+    /// lays out again.
     package let serial: UInt64
 
-    /// Names the unit across its layouts.
+    /// Names the fragment across its layouts.
     package let id: LayoutFragmentID
 
-    /// The unit's layout.
-    package let layout: any UnitLayout
+    /// The fragment's layout.
+    package let layout: any LayoutFragment
 
     /// Runs of the layout's lines, each at most ``DocumentLayout/maximumTileHeight`` tall.
     ///
@@ -20,27 +20,28 @@ package struct PlacedUnit {
     /// side.
     package let lineRuns: [Range<Int>]
 
-    /// The distance in points from the top of the document to the top of the unit.
+    /// The distance in points from the top of the document to the top of the fragment.
     package let top: CGFloat
 
-    /// The level of the heading that the unit belongs to, or `nil` for a unit of another block.
+    /// The level of the heading that the fragment belongs to, or `nil` for a fragment of another
+    /// block.
     package let headingLevel: Int?
 
-    /// Whether the unit is only the markers of the list items that start with the card in the next
-    /// unit, which lies beside it.
+    /// Whether the fragment is only the markers of the list items that start with the card in the
+    /// next fragment, which lies beside it.
     package let isMarker: Bool
 
-    /// The card that holds the unit, or `nil` for a unit of a block without one.
+    /// The card that holds the fragment, or `nil` for a fragment of a block without one.
     ///
     /// Code blocks and tables have one, and so do wide display formulas at the root of the
     /// document.
     ///
-    /// Such a unit can be wider than the document, and the view scrolls it sideways with the rest
-    /// of the block. A unit without such a card can hold wide parts of formulas, each on a card of
-    /// its own, which ``UnitLayout/formulaCards`` gives.
+    /// Such a fragment can be wider than the document, and the view scrolls it sideways with the
+    /// rest of the block. A fragment without such a card can hold wide parts of formulas, each on a
+    /// card of its own, which ``LayoutFragment/formulaCards`` gives.
     package let card: CardID?
 
-    /// The heights in points from the top of the document that the unit's box and its ink span
+    /// The heights in points from the top of the document that the fragment's box and its ink span
     /// together.
     package var verticalExtent: ClosedRange<CGFloat> {
         let ink = layout.verticalInkExtent
@@ -48,22 +49,22 @@ package struct PlacedUnit {
             (top + min(0, ink?.lowerBound ?? 0))...(top + max(layout.height, ink?.upperBound ?? 0))
     }
 
-    /// Returns whether a height that both of two units reach belongs to the upper one.
+    /// Returns whether a height that both of two fragments reach belongs to the upper one.
     ///
-    /// The ink of each unit belongs to it, and the rest of the heights that both units reach go by
-    /// their boxes. The ink of the two units can overlap by more than
+    /// The ink of each fragment belongs to it, and the rest of the heights that both fragments
+    /// reach go by their boxes. The ink of the two fragments can overlap by more than
     /// ``CoreBlockLayout/inkTolerance``, as that of box-drawing characters does. The heights of
     /// such an overlap go by the boxes too.
     ///
     /// - Parameters:
     ///   - y: The height in points from the top of the document.
-    ///   - upper: The unit above `lower`.
-    ///   - lower: The unit below `upper`.
+    ///   - upper: The fragment above `lower`.
+    ///   - lower: The fragment below `upper`.
     /// - Returns: `true` when the height belongs to `upper`.
-    package static func upperUnitHolds(
+    package static func upperFragmentHolds(
         _ y: CGFloat,
-        upper: PlacedUnit,
-        lower: PlacedUnit
+        upper: PlacedFragment,
+        lower: PlacedFragment
     ) -> Bool {
         let boxBottom = upper.top + upper.layout.height
         let (upperInk, lowerInk) = inkEdges(upper: upper, lower: lower)
@@ -73,24 +74,24 @@ package struct PlacedUnit {
         return y < bottom
     }
 
-    /// Returns whether the ink of two units overlaps by more than
+    /// Returns whether the ink of two fragments overlaps by more than
     /// ``CoreBlockLayout/inkTolerance``.
     ///
     /// - Parameters:
-    ///   - upper: The unit above `lower`.
-    ///   - lower: The unit below `upper`.
-    /// - Returns: `true` when the bottom of the upper unit's ink lies lower than the top of the
-    ///   lower unit's ink by more than the tolerance.
-    package static func inksOverlap(upper: PlacedUnit, lower: PlacedUnit) -> Bool {
+    ///   - upper: The fragment above `lower`.
+    ///   - lower: The fragment below `upper`.
+    /// - Returns: `true` when the bottom of the upper fragment's ink lies lower than the top of the
+    ///   lower fragment's ink by more than the tolerance.
+    package static func inksOverlap(upper: PlacedFragment, lower: PlacedFragment) -> Bool {
         let (upperInk, lowerInk) = inkEdges(upper: upper, lower: lower)
         return upperInk - lowerInk > CoreBlockLayout.inkTolerance
     }
 
-    /// Returns the bottom of the upper unit's ink and the top of the lower unit's ink, in points
-    /// from the top of the document.
+    /// Returns the bottom of the upper fragment's ink and the top of the lower fragment's ink, in
+    /// points from the top of the document.
     private static func inkEdges(
-        upper: PlacedUnit,
-        lower: PlacedUnit
+        upper: PlacedFragment,
+        lower: PlacedFragment
     ) -> (upper: CGFloat, lower: CGFloat) {
         (
             upper.top + (upper.layout.verticalInkExtent?.upperBound ?? upper.layout.height),
@@ -99,21 +100,21 @@ package struct PlacedUnit {
     }
 }
 
-/// Names a unit of a document across the layouts of its block, until the document removes or
+/// Names a fragment of a document across the layouts of its block, until the document removes or
 /// replaces the block.
 package struct LayoutFragmentID: Hashable, Sendable {
     let block: UInt64
     fileprivate let version: UInt64
 
-    /// The unit's index among the units of its block.
+    /// The fragment's index among the fragments of its block.
     package let index: Int
 
-    /// The name of the unit right after this one in the same part of its block.
+    /// The name of the fragment right after this one in the same part of its block.
     var next: Self {
         LayoutFragmentID(block: block, version: version, index: index + 1)
     }
 
-    /// Returns whether two units belong to the same block, also when it splits at a card.
+    /// Returns whether two fragments belong to the same block, also when it splits at a card.
     package func isInSameBlock(as other: Self) -> Bool {
         version == other.version || PartID.areInSameBlock(block, other.block)
     }
@@ -154,20 +155,20 @@ package struct PlacedImage {
     /// The box in points from the top-left corner of the document.
     package let frame: CGRect
 
-    init(_ laidOut: LaidOutImage, unitTop: CGFloat) {
+    init(_ laidOut: LaidOutImage, fragmentTop: CGFloat) {
         id = laidOut.identity
         image = laidOut.image
         renderer = laidOut.renderer
-        frame = laidOut.frame.offsetBy(dx: 0, dy: unitTop)
+        frame = laidOut.frame.offsetBy(dx: 0, dy: fragmentTop)
     }
 }
 
-/// A link of a document and the unit that holds it.
+/// A link of a document and the fragment that holds it.
 package struct PlacedLink {
-    /// The link, with its rectangles in the coordinates of the unit.
+    /// The link, with its rectangles in the coordinates of the fragment.
     package let link: LinkArea
 
-    package let unit: PlacedUnit
+    package let fragment: PlacedFragment
 
     /// The destination, with its backslash escapes and character references resolved.
     package var destination: String {
@@ -183,18 +184,18 @@ package struct PlacedTaskBox {
     /// all of its touches.
     package static let reachPastEdge: CGFloat = 8
 
-    /// The box, with its place in the coordinates of its unit.
+    /// The box, with its place in the coordinates of its fragment.
     package let box: TaskBox
 
-    /// The distance in points from the top of the document to the top of the box's unit.
-    package let unitTop: CGFloat
+    /// The distance in points from the top of the document to the top of the box's fragment.
+    package let fragmentTop: CGFloat
 
     /// The width of the document in points.
     package let documentWidth: CGFloat
 
     /// The frame of the box, in points from the top-left corner of the document.
     package var frame: CGRect {
-        box.frame.offsetBy(dx: 0, dy: unitTop)
+        box.frame.offsetBy(dx: 0, dy: fragmentTop)
     }
 
     /// The area in which a touch can mean the box, in points from the top-left corner of the
@@ -208,7 +209,7 @@ package struct PlacedTaskBox {
         let right = min(area.maxX, documentWidth + Self.reachPastEdge)
         return CGRect(
             x: left,
-            y: unitTop + area.minY,
+            y: fragmentTop + area.minY,
             width: max(0, right - left),
             height: area.height
         )
@@ -216,7 +217,7 @@ package struct PlacedTaskBox {
 
     /// Returns the distance from a point of the document to the closest point of the box.
     fileprivate func distance(to point: CGPoint) -> CGFloat {
-        box.distance(to: CGPoint(x: point.x, y: point.y - unitTop))
+        box.distance(to: CGPoint(x: point.x, y: point.y - fragmentTop))
     }
 }
 
@@ -335,26 +336,26 @@ package struct PlacedCard {
 
 /// The layout of one document, kept up to date as its blocks change.
 ///
-/// The core splits each block into units, as ``LayoutUnits`` describes, and the document stacks the
-/// units from top to bottom. After a change, only the units from the first changed one to the end
-/// of each changed block lay out again. The core copies the records and the text of only those
-/// units, so the time that an update at the end of a block takes does not grow with the block. The
-/// layout runs off the main actor, one job at a time. Each job takes the waiting blocks near the
-/// visible area, and then the others nearest to it until their text reaches a budget, so that a new
-/// width or style shows on screen before the rest of the document lays out. Changes that arrive
-/// while a job runs wait for a later job, and a unit keeps its earlier layout until its new one is
-/// ready.
+/// The core splits each block into fragments, as ``TextElements`` describes, and the document
+/// stacks the fragments from top to bottom. After a change, only the fragments from the first
+/// changed one to the end of each changed block lay out again. The core copies the records and the
+/// text of only those fragments, so the time that an update at the end of a block takes does not
+/// grow with the block. The layout runs off the main actor, one job at a time. Each job takes the
+/// waiting blocks near the visible area, and then the others nearest to it until their text reaches
+/// a budget, so that a new width or style shows on screen before the rest of the document lays out.
+/// Changes that arrive while a job runs wait for a later job, and a fragment keeps its earlier
+/// layout until its new one is ready.
 ///
 /// Until a document is first laid out, its blocks have heights estimated from the width of their
 /// text, its paragraphs and its line breaks. A view that is about to show the document calls
-/// ``ensureLayout(in:followsAnchor:)``, which lays out the units in the visible area on the main
-/// actor, so the first frame already shows text. While ``synchronousBudget`` lasts, it lays out
-/// more units from the top. Jobs lay out the rest, and each swaps in the exact heights of its
-/// blocks at once. A view that takes its height from the document calls ``layoutFromTop()`` before
-/// it reports its size, so that a short document needs no estimate. A scroll can show blocks with
-/// estimated heights before the job reaches them, and the view then lays out their visible units
-/// the same way. If changes start a new generation, the document drops every layout and starts over
-/// this way, so it never shows the lines of the text that a reset replaced.
+/// ``ensureLayout(in:followsAnchor:)``, which lays out the fragments in the visible area on the
+/// main actor, so the first frame already shows text. While ``synchronousBudget`` lasts, it lays
+/// out more fragments from the top. Jobs lay out the rest, and each swaps in the exact heights of
+/// its blocks at once. A view that takes its height from the document calls ``layoutFromTop()``
+/// before it reports its size, so that a short document needs no estimate. A scroll can show blocks
+/// with estimated heights before the job reaches them, and the view then lays out their visible
+/// fragments the same way. If changes start a new generation, the document drops every layout and
+/// starts over this way, so it never shows the lines of the text that a reset replaced.
 ///
 /// Every change reports how far it moved the content at ``anchor``, so that a scroll view can keep
 /// the content the reader is looking at where it is.
@@ -363,12 +364,12 @@ package final class DocumentLayout {
     /// The largest height in points of a run of lines that draws as one tile.
     package nonisolated static let maximumTileHeight: CGFloat = 512
 
-    /// The most UTF-16 code units of source in a unit that a first layout lays out on the main
+    /// The most UTF-16 code units of source in an element that a first layout lays out on the main
     /// actor.
     ///
-    /// A longer unit, such as a paragraph several screens long, waits for the next job, so that
-    /// one unit cannot stall a frame.
-    package nonisolated static let largestSynchronousUnit = 2_048
+    /// A longer element, such as a paragraph several screens long, waits for the next job, so that
+    /// one element cannot stall a frame.
+    package nonisolated static let largestSynchronousElement = 2_048
 
     /// The most rows of a long table that an estimate of its columns measures because they show.
     ///
@@ -417,7 +418,7 @@ package final class DocumentLayout {
 
         /// Returns what estimates the heights of a block, which for a table in a quote has the font
         /// of the quote.
-        func estimator(of plan: LayoutUnits) -> HeightEstimator {
+        func estimator(of plan: TextElements) -> HeightEstimator {
             let isQuoted = plan.cardContainers.contains { container in
                 if case .quote = container { true } else { false }
             }
@@ -459,36 +460,36 @@ package final class DocumentLayout {
             thematicBreakHeight = style.thematicBreakHeight
         }
 
-        /// Estimates the height of some units of a block in the style.
+        /// Estimates the height of some fragments of a block in the style.
         ///
         /// An image that shares its line with no text counts with the height of its box.
         ///
         /// - Parameters:
-        ///   - plan: The units of the block.
-        ///   - units: The indices of the units in `plan` to estimate.
+        ///   - plan: The elements of the block.
+        ///   - elements: The indices of the elements in `plan` to estimate.
         ///   - width: The width of the document in points.
         ///   - imageRenderer: The renderer that gives the boxes of images their sizes, or `nil` when
         ///     images show their alternative text.
-        /// - Returns: The height in points, rounded up, or 0 for no units.
+        /// - Returns: The height in points, rounded up, or 0 for no elements.
         func height(
-            of plan: LayoutUnits,
-            units: Range<Int>,
+            of plan: TextElements,
+            elements: Range<Int>,
             width: CGFloat,
             imageRenderer: ImageRenderer?
         ) -> CGFloat {
-            guard !units.isEmpty else {
+            guard !elements.isEmpty else {
                 return 0
             }
             if plan.rootKind == .thematicBreak {
                 return thematicBreakHeight.rounded(.up)
             }
-            let (halfEms, paragraphs, lineBreaks) = plan.textCounts(ofUnits: units)
+            let (halfEms, paragraphs, lineBreaks) = plan.textCounts(ofElements: elements)
             if plan.rootKind == .code {
                 return TextCounts(halfEms: halfEms, lines: max(1, paragraphs), paragraphs: 0)
                     .estimatedHeight(in: code, width: .infinity)
             }
             let images = imageRenderer.map {
-                imageHeight(of: plan.unitsWithImages(in: units), width: width, renderer: $0)
+                imageHeight(of: plan.elementsWithImages(in: elements), width: width, renderer: $0)
             }
             return TextCounts(
                 halfEms: halfEms,
@@ -505,7 +506,7 @@ package final class DocumentLayout {
         /// Returns how much higher than a line of text the images are that share their lines with no
         /// text.
         private func imageHeight(
-            of units: [LayoutUnit],
+            of elements: [TextElement],
             width: CGFloat,
             renderer: ImageRenderer
         ) -> CGFloat {
@@ -515,8 +516,8 @@ package final class DocumentLayout {
                 dynamicTypeSize: dynamicTypeSize
             )
             var height: CGFloat = 0
-            for unit in units {
-                let records = unit.records
+            for element in elements {
+                let records = element.records
                 for index in records.indices
                 where records[index].kind == .paragraph || records[index].kind == .heading {
                     let images = ParagraphImages(under: index, in: records)
@@ -530,38 +531,39 @@ package final class DocumentLayout {
         }
     }
 
-    /// The estimated heights of a block's units, summed from the first unit.
+    /// The estimated heights of a block's fragments, summed from the first fragment.
     ///
-    /// The estimated places of units without a layout follow these sums. The sums hold for one
-    /// width and one estimator. After a change to the block's units, the entry discards the sums
-    /// from the first changed unit, and ``sum(_:width:estimator:imageRenderer:)`` adds them again.
-    private struct EstimatedUnitHeights {
+    /// The estimated places of elements without a layout follow these sums. The sums hold for one
+    /// width and one estimator. After a change to the block's elements, the entry discards the sums
+    /// from the first changed element, and ``sum(_:width:estimator:imageRenderer:)`` adds them
+    /// again.
+    private struct EstimatedElementHeights {
         private var width: CGFloat?
         private var estimator: HeightEstimator?
         private var sums: [CGFloat] = [0]
 
-        /// The sum of the estimated heights of the units before a unit.
+        /// The sum of the estimated heights of the fragments before a fragment.
         ///
         /// Read it only after ``sum(_:width:estimator:imageRenderer:)`` for the block's current
-        /// units. The number of units stands for the sum of all of them.
-        subscript(unit: Int) -> CGFloat {
-            sums[unit]
+        /// elements. The number of elements stands for the sum of all of them.
+        subscript(element: Int) -> CGFloat {
+            sums[element]
         }
 
-        /// Sums the estimated heights of the units that have no sum yet.
+        /// Sums the estimated heights of the fragments that have no sum yet.
         ///
-        /// If the width or the estimator differs from that of the sums, every unit gets a new
-        /// sum. If every unit already has a sum, the call writes nothing. A copy of the entry
+        /// If the width or the estimator differs from that of the sums, every fragment gets a new
+        /// sum. If every fragment already has a sum, the call writes nothing. A copy of the entry
         /// that shares the sums then does not make them copy their storage.
         ///
         /// - Parameters:
-        ///   - plan: The block's current units.
+        ///   - plan: The block's current elements.
         ///   - width: The width of the document in points.
         ///   - estimator: The estimator of the block's style.
         ///   - imageRenderer: The renderer of the document's images. After it changes, the entry
         ///     discards the sums.
         mutating func sum(
-            _ plan: LayoutUnits,
+            _ plan: TextElements,
             width: CGFloat,
             estimator: HeightEstimator,
             imageRenderer: ImageRenderer?
@@ -574,20 +576,20 @@ package final class DocumentLayout {
             guard sums.count <= plan.count else {
                 return
             }
-            for unit in (sums.count - 1)..<plan.count {
+            for element in (sums.count - 1)..<plan.count {
                 let height = estimator.height(
                     of: plan,
-                    units: unit..<(unit + 1),
+                    elements: element..<(element + 1),
                     width: width,
                     imageRenderer: imageRenderer
                 )
-                sums.append(sums[unit] + height)
+                sums.append(sums[element] + height)
             }
         }
 
-        /// Discards the sums that include a unit or any unit after it.
-        mutating func discard(from unit: Int) {
-            sums.removeSubrange(min(unit + 1, sums.count)...)
+        /// Discards the sums that include an element or any element after it.
+        mutating func discard(from element: Int) {
+            sums.removeSubrange(min(element + 1, sums.count)...)
         }
     }
 
@@ -618,7 +620,7 @@ package final class DocumentLayout {
     /// than when the list measured it.
     private var earlierVisibleHeight: CGFloat?
 
-    /// How long the first layout may run on the main actor beyond the visible units.
+    /// How long the first layout may run on the main actor beyond the visible fragments.
     ///
     /// Documents that first appear within a frame of each other share this time, so that a
     /// collection view showing several of them at once stalls for about one budget.
@@ -631,17 +633,18 @@ package final class DocumentLayout {
     /// the view sets the anchor again then report the distance of the same content.
     package var anchor: CGFloat = 0
 
-    /// The first and the last unit of the text that the reader selected, or `nil` without a
+    /// The first and the last fragment of the text that the reader selected, or `nil` without a
     /// selection.
     ///
     /// Their blocks and those in between keep their layouts at a new width until the new ones are
     /// ready, so the selection stays and a copy meanwhile has all of its text.
-    package var selectedUnits: (first: LayoutFragmentID, last: LayoutFragmentID)?
+    package var selectedFragments: (first: LayoutFragmentID, last: LayoutFragmentID)?
 
-    /// Where the anchor is in a unit that has no layout at the document's width yet, or `nil`.
+    /// Where the anchor is in a fragment that has no layout at the document's width yet, or `nil`.
     ///
-    /// It keeps the anchor at the same part of the unit from the estimated height to the exact one.
-    private var anchorInUnitPart: AnchorLocation?
+    /// It keeps the anchor at the same part of the element from the estimated height to the exact
+    /// one.
+    private var anchorInElementPart: AnchorLocation?
 
     /// The height in points of the area that a view shows, from ``anchor`` down.
     ///
@@ -751,10 +754,10 @@ package final class DocumentLayout {
     /// Whether ``height`` can still change without a new change to the document.
     ///
     /// The height holds estimates while the text waits for a parse off the main actor and while a
-    /// block has units that are not laid out. A parse that ``waitForEdit()`` announced, layout work
-    /// that waits or runs, and views that a renderer still builds for code blocks can change it as
-    /// well. So can a renderer's view that has no measurement at the current width, or new lines
-    /// that wait for the next frame to reach it.
+    /// block has fragments that are not laid out. A parse that ``waitForEdit()`` announced, layout
+    /// work that waits or runs, and views that a renderer still builds for code blocks can change
+    /// it as well. So can a renderer's view that has no measurement at the current width, or new
+    /// lines that wait for the next frame to reach it.
     package var isHeightEstimated: Bool {
         awaitedText != nil || awaitsEdit || isRunningJobWithWork || !pending.isEmpty
             || runningCustomBuilds > 0 || firstScreenGeneration != nil || !changedLiveBlocks.isEmpty
@@ -771,10 +774,10 @@ package final class DocumentLayout {
     /// it to return, so a block gets one more call with its newest lines and not one for each line.
     /// After each call, the block waits as long as the call took before it calls again, so the
     /// calls for one block take at most half of one core however slow the highlighter is. A block
-    /// lays out again from the first unit whose colors changed. Another highlighter clears every
-    /// block's colors and calls the new one. If a change gives a block another language or alters
-    /// lines that a call received, the block clears its colors too, and a call that started before
-    /// colors nothing.
+    /// lays out again from the first fragment whose colors changed. Another highlighter clears
+    /// every block's colors and calls the new one. If a change gives a block another language or
+    /// alters lines that a call received, the block clears its colors too, and a call that started
+    /// before colors nothing.
     package var codeHighlighter: CodeHighlighter? {
         didSet {
             guard codeHighlighter != oldValue else {
@@ -847,9 +850,9 @@ package final class DocumentLayout {
 
     /// Draws the images with another renderer.
     ///
-    /// The blocks with images lay out again in a layout job from their first unit with one. Until
-    /// then they keep the boxes that they show. The parts of blocks that are not laid out get new
-    /// estimated heights at once, and the document reports how far they moved the text at the
+    /// The blocks with images lay out again in a layout job from their first fragment with one.
+    /// Until then they keep the boxes that they show. The parts of blocks that are not laid out get
+    /// new estimated heights at once, and the document reports how far they moved the text at the
     /// anchor. A renderer of the same type that is equal to the current one changes nothing.
     package func setImageRenderer(_ renderer: ImageRenderer?) {
         guard !ImageRenderer.isSame(renderer, imageRenderer) else {
@@ -859,20 +862,20 @@ package final class DocumentLayout {
         imageRenderer = renderer
         var firstChange = entries.count
         for index in 0..<blockCount where !entries[index].isCustom {
-            guard let unit = entries[index].plan.firstUnitWithImages else {
+            guard let element = entries[index].plan.firstElementWithImages else {
                 continue
             }
-            entries[index].discardEstimatedHeights(from: unit)
-            let unitCount = entries[index].plan.count
-            let laidOutEnd = entries[index].firstUnitIndex + entries[index].units.count
+            entries[index].discardEstimatedHeights(from: element)
+            let elementCount = entries[index].plan.count
+            let laidOutEnd = entries[index].firstFragmentIndex + entries[index].fragments.count
             if entries[index].estimate > 0 {
                 entries[index].estimate = estimateHeight(
                     of: entries[index],
-                    units: min(laidOutEnd, unitCount)..<unitCount
+                    elements: min(laidOutEnd, elementCount)..<elementCount
                 )
                 firstChange = min(firstChange, index)
             }
-            invalidateLayout(at: index, fromUnit: unit)
+            invalidateLayout(at: index, fromElement: element)
         }
         restack(from: firstChange)
         report(anchorLocation)
@@ -911,8 +914,8 @@ package final class DocumentLayout {
 
     /// The task of the layout job that runs off the main actor, or `nil` while none runs.
     ///
-    /// A new ``layoutGeneration`` cancels it, and the job then stops after the unit that it lays
-    /// out, because the document drops its results.
+    /// A new ``layoutGeneration`` cancels it, and the job then stops after the fragment that it
+    /// lays out, because the document drops its results.
     private var job: Task<Void, Never>?
 
     /// Whether a layout job runs off the main actor with blocks to lay out.
@@ -935,7 +938,7 @@ package final class DocumentLayout {
     /// Whether the blocks came from a parse off the main actor after the document waited for them.
     ///
     /// Until a view draws such a document, it keeps the estimated heights that match the height it
-    /// had while it waited. Its first layout then lays out only the visible units.
+    /// had while it waited. Its first layout then lays out only the visible fragments.
     private var arrivedWithEstimates = false
 
     /// The layout generation of the job that lays out the visible blocks ahead of the rest, or
@@ -976,11 +979,11 @@ package final class DocumentLayout {
     private var nextSerial: UInt64 = 1
     private var nextVersion: UInt64 = 1
 
-    /// How far the ink of any unit laid out so far reaches above its top and below its height,
-    /// which ``units(drawingIn:)`` searches beyond an area.
+    /// How far the ink of any fragment laid out so far reaches above its top and below its height,
+    /// which ``fragments(drawingIn:)`` searches beyond an area.
     ///
-    /// It only grows until the document drops every unit, so a search may look at more units than
-    /// reach the area, but never misses one.
+    /// It only grows until the document drops every fragment, so a search may look at more
+    /// fragments than reach the area, but never misses one.
     private var inkReach = InkReach()
 
     /// The formulas that showed their source while they were open, by the offsets of their opening
@@ -1039,15 +1042,15 @@ package final class DocumentLayout {
         /// Tells this entry apart from an earlier one with the same block id.
         let version: UInt64
 
-        /// Counts the changes after which the block needs new units, such as new records, new code
-        /// colors or a new width.
+        /// Counts the changes after which the block needs new fragments, such as new records, new
+        /// code colors or a new width.
         ///
-        /// The units are current while ``laidOutRevision`` equals this count. A new style does not
-        /// count. The units keep the style that ``unitsStyle`` records until a layout job replaces
-        /// them.
+        /// The fragments are current while ``laidOutRevision`` equals this count. A new style does
+        /// not count. The fragments keep the style that ``fragmentsStyle`` records until a layout
+        /// job replaces them.
         var revision: UInt64 = 0
 
-        /// The revision whose layout the units show, or `nil` before the first layout.
+        /// The revision whose layout the fragments show, or `nil` before the first layout.
         var laidOutRevision: UInt64?
 
         /// The first revision whose layout the block can show, because some of its text before that
@@ -1059,62 +1062,64 @@ package final class DocumentLayout {
         /// off, or `nil` for another block.
         var partAbove: Key?
 
-        /// The style that ``units`` were laid out in.
-        var unitsStyle: StyleReference?
+        /// The style that ``fragments`` were laid out in.
+        var fragmentsStyle: StyleReference?
 
-        /// The width in points that ``units`` were laid out at, or `nil` before the first layout.
-        var unitsWidth: CGFloat?
+        /// The width in points that ``fragments`` were laid out at, or `nil` before the first
+        /// layout.
+        var fragmentsWidth: CGFloat?
 
-        /// Where the card that ``units`` were laid out for lies.
-        var unitsCardInsets = CardInsets()
+        /// Where the card that ``fragments`` were laid out for lies.
+        var fragmentsCardInsets = CardInsets()
 
-        /// The units that a change gave the block, with units after them that stayed the same.
-        struct ChangedUnits {
+        /// The elements that a change gave the block, with elements after them that stayed the
+        /// same.
+        struct ChangedElements {
             /// The revision that the change made.
             let revision: UInt64
 
-            /// The indexes of the units in ``plan``.
+            /// The indexes of the elements in ``plan``.
             let range: Range<Int>
         }
 
-        /// The units of the last change that left units after them alone, or `nil` if the last
-        /// change of the units reached their end.
-        var changedUnits: ChangedUnits?
+        /// The elements of the last change that left elements after them alone, or `nil` if the
+        /// last change of the elements reached their end.
+        var changedElements: ChangedElements?
 
-        /// The units of the block's latest revision.
+        /// The elements of the block's latest revision.
         ///
-        /// The layout that the document shows can be from an older revision. Change the units only
-        /// through ``replacePlan(from:with:keepingLast:)``, which keeps ``estimatedHeights`` in
-        /// step with them.
-        private(set) var plan: LayoutUnits
+        /// The layout that the document shows can be from an older revision. Change the elements
+        /// only through ``replacePlan(from:with:keepingLast:)``, which keeps ``estimatedHeights``
+        /// in step with them.
+        private(set) var plan: TextElements
 
-        private var estimatedHeights = EstimatedUnitHeights()
-        var units: [Unit] = []
+        private var estimatedHeights = EstimatedElementHeights()
+        var fragments: [Fragment] = []
 
-        /// The columns that ``units`` lie in and the measures behind them, for a table whose rows
-        /// were laid out in ``tableStyle``.
+        /// The columns that ``fragments`` lie in and the measures behind them, for a table whose
+        /// rows were laid out in ``tableStyle``.
         private(set) var table: MeasuredTable?
 
         /// The style that ``table`` was measured in.
         private(set) var tableStyle: StyleReference?
 
-        /// The width in points of the widest of ``units``.
+        /// The width in points of the widest of ``fragments``.
         ///
         /// A code block reads the width on every frame, so ``measureContentWidth()`` stores it
-        /// after the units change rather than reading each unit's layout every time.
+        /// after the fragments change rather than reading each fragment's layout every time.
         private(set) var contentWidth: CGFloat = 0
 
-        /// The index in ``plan`` of the first of ``units``, which is more than 0 while the units
-        /// above it have only an estimated height.
-        var firstUnitIndex = 0
+        /// The index in ``plan`` of the first of ``fragments``, which is more than 0 while the
+        /// fragments above it have only an estimated height.
+        var firstFragmentIndex = 0
 
-        /// Whether the block has units that are not laid out.
+        /// Whether the block has fragments that are not laid out.
         var isPartial = false
 
-        /// The estimated height in points of the part of the block below its units, or of the whole
-        /// block before it has units.
+        /// The estimated height in points of the part of the block below its fragments, or of the
+        /// whole block before it has fragments.
         ///
-        /// A block with units estimates in their style.
+        /// A block with fragments estimates in their style.
         var estimate: CGFloat = 0 {
             didSet {
                 earlierWidth = nil
@@ -1166,7 +1171,7 @@ package final class DocumentLayout {
         /// it streams.
         var liveRevision: UInt64 = 0
 
-        init(key: Key, version: UInt64, plan: LayoutUnits) {
+        init(key: Key, version: UInt64, plan: TextElements) {
             self.key = key
             self.version = version
             self.plan = plan
@@ -1175,11 +1180,11 @@ package final class DocumentLayout {
         /// The columns of the table that the block shows, or `nil` for another block and for a
         /// table that waits for its first layout.
         var columns: TableColumns? {
-            (units.first?.layout as? TableRowLayout)?.columns
+            (fragments.first?.layout as? TableRowLayout)?.columns
         }
 
-        /// What lies on the card that the units of the block draw on, or `nil` for a block without
-        /// a card.
+        /// What lies on the card that the fragments of the block draw on, or `nil` for a block
+        /// without a card.
         var cardKind: CardKind? {
             guard !key.isPlainText, !isCustom else {
                 return nil
@@ -1196,7 +1201,7 @@ package final class DocumentLayout {
         /// The layout of the display formula that the block is, or `nil` for another block and for
         /// a formula that fits the width.
         var wideFormula: CoreBlockLayout? {
-            guard plan.rootKind == .math, let layout = units.first?.layout as? CoreBlockLayout,
+            guard plan.rootKind == .math, let layout = fragments.first?.layout as? CoreBlockLayout,
                 layout.contentWidth > layout.width
             else {
                 return nil
@@ -1204,15 +1209,16 @@ package final class DocumentLayout {
             return layout
         }
 
-        /// Names the card that the units of the block draw on, or `nil` for a block without a card.
+        /// Names the card that the fragments of the block draw on, or `nil` for a block without a
+        /// card.
         var card: CardID? {
             cardKind.map { _ in CardID(block: key.id) }
         }
 
-        /// Whether the block is placed in the style of its laid-out units, which a new style of the
-        /// document leaves as they are.
+        /// Whether the block is placed in the style of its laid-out fragments, which a new style of
+        /// the document leaves as they are.
         var keepsItsStyle: Bool {
-            !isCustom && !units.isEmpty && unitsStyle != nil
+            !isCustom && !fragments.isEmpty && fragmentsStyle != nil
         }
 
         /// Whether the block is only the markers of the list items that start with the card in the
@@ -1221,7 +1227,7 @@ package final class DocumentLayout {
             plan.content == .marker
         }
 
-        /// Whether a renderer's view shows the block in place of its laid-out units, which the
+        /// Whether a renderer's view shows the block in place of its laid-out fragments, which the
         /// block then lacks.
         var isCustom: Bool {
             custom.map { $0.height != nil || $0.isLive } ?? false
@@ -1243,19 +1249,20 @@ package final class DocumentLayout {
             if isCustom, let height = custom?.height {
                 return height
             }
-            return unitsHeight
+            return fragmentsHeight
         }
 
-        /// The height of the laid-out units and the estimated height of the units below them.
-        var unitsHeight: CGFloat {
-            (units.last.map { $0.offset + $0.layout.height } ?? 0) + estimate
+        /// The height of the laid-out fragments and the estimated height of the fragments below
+        /// them.
+        var fragmentsHeight: CGFloat {
+            (fragments.last.map { $0.offset + $0.layout.height } ?? 0) + estimate
         }
 
         /// Returns whether the block's height can change once a layout job or a measurement of a
         /// renderer's view reaches it.
         ///
         /// A block with a renderer's view takes the view's height once the view is measured at
-        /// the width. Until then it shows an estimate or its laid-out units.
+        /// the width. Until then it shows an estimate or its laid-out fragments.
         func hasEstimatedHeight(atWidth width: CGFloat) -> Bool {
             if let custom, custom.hostedContent != nil {
                 return custom.heights[width] == nil
@@ -1300,38 +1307,38 @@ package final class DocumentLayout {
             return dropCodeColors()
         }
 
-        /// Sets ``contentWidth`` from the units that the block has now.
+        /// Sets ``contentWidth`` from the fragments that the block has now.
         mutating func measureContentWidth() {
-            contentWidth = units.reduce(0) { max($0, $1.layout.contentWidth) }
+            contentWidth = fragments.reduce(0) { max($0, $1.layout.contentWidth) }
         }
 
-        /// Moves each unit from a position on to just below the unit before it, and further down
-        /// where the ink of the two would overlap.
-        mutating func stackUnits(from start: Int) {
-            guard start > 0, start < units.count else {
+        /// Moves each fragment from a position on to just below the fragment before it, and further
+        /// down where the ink of the two would overlap.
+        mutating func stackFragments(from start: Int) {
+            guard start > 0, start < fragments.count else {
                 return
             }
-            for position in start..<units.count {
-                let previous = units[position - 1]
-                units[position].offset =
+            for position in start..<fragments.count {
+                let previous = fragments[position - 1]
+                fragments[position].offset =
                     previous.offset
-                    + DocumentLayout.distance(from: previous.layout, to: units[position].layout)
+                    + DocumentLayout.distance(from: previous.layout, to: fragments[position].layout)
             }
         }
 
-        /// Updates ``contentWidth`` after the block took new units.
+        /// Updates ``contentWidth`` after the block took new fragments.
         ///
-        /// A block can have hundreds of units, so this looks at the others only if the widest one
-        /// is gone and no new unit is as wide.
+        /// A block can have hundreds of fragments, so this looks at the others only if the widest
+        /// one is gone and no new fragment is as wide.
         ///
         /// - Parameters:
-        ///   - addedUnits: The new units.
-        ///   - removedLayouts: The layouts of the units that the new ones replace.
+        ///   - addedFragments: The new fragments.
+        ///   - removedLayouts: The layouts of the fragments that the new ones replace.
         mutating func measureContentWidth(
-            adding addedUnits: some Sequence<Unit>,
-            removing removedLayouts: [any UnitLayout]
+            adding addedFragments: some Sequence<Fragment>,
+            removing removedLayouts: [any LayoutFragment]
         ) {
-            let widestAdded = addedUnits.reduce(0) { max($0, $1.layout.contentWidth) }
+            let widestAdded = addedFragments.reduce(0) { max($0, $1.layout.contentWidth) }
             if widestAdded < contentWidth,
                 removedLayouts.contains(where: { $0.contentWidth >= contentWidth })
             {
@@ -1341,14 +1348,14 @@ package final class DocumentLayout {
             }
         }
 
-        /// Replaces the units from an index on, but not those at the end that stay, and discards the
-        /// estimated heights and the measures of table rows from there.
+        /// Replaces the elements from an index on, but not those at the end that stay, and discards
+        /// the estimated heights and the measures of table rows from there.
         mutating func replacePlan(
             from first: Int,
-            with units: [LayoutUnit],
+            with elements: [TextElement],
             keepingLast sameCount: Int
         ) {
-            plan.replaceUnits(from: first, with: units, keepingLast: sameCount)
+            plan.replaceElements(from: first, with: elements, keepingLast: sameCount)
             estimatedHeights.discard(from: first)
             table?.discardRows(from: first)
         }
@@ -1372,8 +1379,8 @@ package final class DocumentLayout {
             tableStyle = style
         }
 
-        /// Sums the estimated heights of the units that have no sum yet. ``unitTop(_:)`` reads
-        /// these sums.
+        /// Sums the estimated heights of the fragments that have no sum yet. ``fragmentTop(_:)``
+        /// reads these sums.
         mutating func sumEstimatedHeights(
             width: CGFloat,
             estimator: HeightEstimator,
@@ -1387,58 +1394,60 @@ package final class DocumentLayout {
             )
         }
 
-        /// Discards the estimated heights from a unit on, after the renderer of images changed.
-        mutating func discardEstimatedHeights(from unit: Int) {
-            estimatedHeights.discard(from: unit)
+        /// Discards the estimated heights from an element on, after the renderer of images changed.
+        mutating func discardEstimatedHeights(from element: Int) {
+            estimatedHeights.discard(from: element)
         }
 
         /// Returns the distance in points from the top of the block to the top of one of its
-        /// units, or to the bottom of the last unit for the number of units.
+        /// fragments, or to the bottom of the last fragment for the number of fragments.
         ///
-        /// A unit laid out from the block's current plan is at its exact place. The units above
-        /// the first such unit share the height above it in proportion to their estimated
-        /// heights, and the units below the last one share the rest of the block's height in the
-        /// same way. If the block's units belong to an older plan, every place is estimated.
+        /// A fragment laid out from the block's current plan is at its exact place. The fragments
+        /// above the first such fragment share the height above it in proportion to their estimated
+        /// heights, and the fragments below the last one share the rest of the block's height in
+        /// the same way. If the block's fragments belong to an older plan, every place is
+        /// estimated.
         ///
-        /// The shares follow the block's height rather than the sum of the units' estimates,
+        /// The shares follow the block's height rather than the sum of the fragments' estimates,
         /// because a block that arrived from a parse off the main actor has an estimate scaled to
         /// the height that the document kept meanwhile. Call
         /// ``sumEstimatedHeights(width:estimator:imageRenderer:)`` first.
-        func unitTop(_ unit: Int) -> CGFloat {
+        func fragmentTop(_ element: Int) -> CGFloat {
             let count = plan.count
-            guard laidOutRevision == revision, let first = units.first, let last = units.last
+            guard laidOutRevision == revision, let first = fragments.first,
+                let last = fragments.last
             else {
                 let scale = max(0, height) / max(1, estimatedHeights[count])
-                return estimatedHeights[unit] * scale
+                return estimatedHeights[element] * scale
             }
-            if unit < firstUnitIndex {
-                let scale = max(0, first.offset) / max(1, estimatedHeights[firstUnitIndex])
-                return estimatedHeights[unit] * scale
+            if element < firstFragmentIndex {
+                let scale = max(0, first.offset) / max(1, estimatedHeights[firstFragmentIndex])
+                return estimatedHeights[element] * scale
             }
-            let end = firstUnitIndex + units.count
-            if unit < end {
-                return units[unit - firstUnitIndex].offset
+            let end = firstFragmentIndex + fragments.count
+            if element < end {
+                return fragments[element - firstFragmentIndex].offset
             }
             let bottom = last.offset + last.layout.height
             let scale =
                 max(0, height - bottom) / max(1, estimatedHeights[count] - estimatedHeights[end])
-            return bottom + (estimatedHeights[unit] - estimatedHeights[end]) * scale
+            return bottom + (estimatedHeights[element] - estimatedHeights[end]) * scale
         }
     }
 
-    /// How far ink reaches past the boxes of units, in points.
+    /// How far ink reaches past the boxes of fragments, in points.
     ///
-    /// The reach below a unit of the core counts ``drawingShift`` too.
+    /// The reach below a fragment of the core counts ``drawingShift`` too.
     private struct InkReach {
         var above: CGFloat = 0
         var below: CGFloat = 0
 
-        /// How far ink reaches below the advance of its unit, which can be more than ``below``
-        /// where a unit's box reaches past its advance.
+        /// How far ink reaches below the advance of its fragment, which can be more than ``below``
+        /// where a fragment's box reaches past its advance.
         var belowAdvance: CGFloat = 0
 
-        /// Widens the reach to the ink of a unit.
-        mutating func include(_ layout: any UnitLayout) {
+        /// Widens the reach to the ink of a fragment.
+        mutating func include(_ layout: any LayoutFragment) {
             guard let ink = layout.verticalInkExtent else {
                 return
             }
@@ -1454,16 +1463,16 @@ package final class DocumentLayout {
         /// The height of the ink, in points from the top of the document.
         var y: CGFloat
 
-        /// Whether a unit whose ink can leave its line draws the ink.
+        /// Whether a fragment whose ink can leave its line draws the ink.
         var isCore: Bool
     }
 
-    private struct Unit {
+    private struct Fragment {
         let serial: UInt64
 
         /// The records and the source that the layout shows, which the block's plan can be ahead of.
-        let shown: LayoutUnit
-        let layout: any UnitLayout
+        let shown: TextElement
+        let layout: any LayoutFragment
         let lineRuns: [Range<Int>]
 
         /// The distance in points from the top of the block.
@@ -1475,15 +1484,15 @@ package final class DocumentLayout {
         let version: UInt64
         let revision: UInt64
         let previousRevision: UInt64?
-        let unitCount: Int
-        let firstUnit: Int
+        let elementCount: Int
+        let firstElement: Int
 
-        /// The units of the block to lay out, from ``firstUnit`` to the end or to a unit that
-        /// the work stops before.
+        /// The elements of the block to lay out, from ``firstElement`` to the end or to a fragment
+        /// that the work stops before.
         ///
-        /// Work for a layout on the main actor shares the storage of the block's units. Work for
-        /// a layout job holds a copy, because the block's units can change while the job runs.
-        let units: ArraySlice<LayoutUnit>
+        /// Work for a layout on the main actor shares the storage of the block's elements. Work for
+        /// a layout job holds a copy, because the block's elements can change while the job runs.
+        let elements: ArraySlice<TextElement>
 
         /// The colors of the lines of a code block.
         let codeColors: CodeColors
@@ -1491,7 +1500,7 @@ package final class DocumentLayout {
         /// Where the card of a code block or a table inside lists and quotes lies.
         let cardInsets: CardInsets
 
-        /// Whether the layout calls ``CoreBlockLayout/prepareForDrawing()`` on each unit.
+        /// Whether the layout calls ``CoreBlockLayout/prepareForDrawing()`` on each fragment.
         let preparesDrawing: Bool
 
         /// The formulas that keep their source, as ``DocumentLayout/formulasShownAsSource`` holds
@@ -1502,25 +1511,26 @@ package final class DocumentLayout {
         /// alternative text of every image.
         let imageRenderer: ImageRenderer?
 
-        /// What the rows of a table need besides their own units, or `nil` for another block.
+        /// What the rows of a table need besides their own elements, or `nil` for another block.
         let table: TableWork?
 
         /// How much of a long table the layout may measure.
         let tableMeasuring: TableMeasuring
 
-        /// Whether the block keeps the layouts of the units after ``units``, which did not change.
-        let keepsUnitsAfter: Bool
+        /// Whether the block keeps the layouts of the elements after ``elements``, which did not
+        /// change.
+        let keepsFragmentsAfter: Bool
 
-        /// The index in the block after the last of ``units``.
-        var endUnit: Int { firstUnit + units.count }
+        /// The index in the block after the last of ``elements``.
+        var endElement: Int { firstElement + elements.count }
 
-        /// Returns the unit at an index in the block, which is one of ``units`` or any row of a
-        /// table.
-        func unit(_ index: Int) -> LayoutUnit {
+        /// Returns the element at an index in the block, which is one of ``elements`` or any row of
+        /// a table.
+        func element(_ index: Int) -> TextElement {
             if let table {
                 return table.rows[table.rows.startIndex + index]
             }
-            return units[units.startIndex + index - firstUnit]
+            return elements[elements.startIndex + index - firstElement]
         }
     }
 
@@ -1542,7 +1552,7 @@ package final class DocumentLayout {
     /// of the columns.
     private struct TableWork: Sendable {
         /// Every row of the table.
-        let rows: ArraySlice<LayoutUnit>
+        let rows: ArraySlice<TextElement>
 
         /// The part of the document's width that the table can take.
         let room: TableRoom
@@ -1550,8 +1560,8 @@ package final class DocumentLayout {
         /// The measures from the table's latest layout, or `nil` without one in the same style.
         let measured: MeasuredTable?
 
-        /// The columns of the rows that stay above the work's first unit, or `nil` when the work
-        /// always starts at its first unit.
+        /// The columns of the rows that stay above the work's first element, or `nil` when the work
+        /// always starts at its first element.
         ///
         /// When the table gets other columns, the work starts over from the first row.
         let shownColumns: TableColumns?
@@ -1578,8 +1588,8 @@ package final class DocumentLayout {
 
     /// The lines of a code block that a highlighter call colors.
     private struct HighlightRequest: Sendable {
-        /// Every unit of the block.
-        let units: [LayoutUnit]
+        /// Every element of the block.
+        let elements: [TextElement]
 
         /// The number of lines from the top of the block to color.
         let lineCount: Int
@@ -1601,9 +1611,9 @@ package final class DocumentLayout {
         let duration: Duration
     }
 
-    /// A unit with its layout and the runs of lines that its tiles draw.
+    /// An element with its fragment and the runs of lines that its tiles draw.
     typealias LaidOutUnit = (
-        shown: LayoutUnit, layout: any UnitLayout, lineRuns: [Range<Int>]
+        shown: TextElement, layout: any LayoutFragment, lineRuns: [Range<Int>]
     )
 
     private struct LaidOutBlock {
@@ -1611,9 +1621,9 @@ package final class DocumentLayout {
         let version: UInt64
         let revision: UInt64
         let previousRevision: UInt64?
-        let unitCount: Int
-        let firstUnit: Int
-        let units: [LaidOutUnit]
+        let elementCount: Int
+        let firstElement: Int
+        let fragments: [LaidOutUnit]
 
         /// The columns that the rows of a table lie in.
         let table: MeasuredTable?
@@ -1621,27 +1631,28 @@ package final class DocumentLayout {
         /// Where the card of a code block or a table inside lists and quotes lies.
         let cardInsets: CardInsets
 
-        /// Whether the block keeps the layouts of the units after ``units``, which did not change.
-        let keepsUnitsAfter: Bool
+        /// Whether the block keeps the layouts of the elements after ``fragments``, which did not
+        /// change.
+        let keepsFragmentsAfter: Bool
 
         init(
             _ work: Work,
-            firstUnit: Int,
-            units: [LaidOutUnit],
+            firstElement: Int,
+            fragments: [LaidOutUnit],
             table: TableLayout?
         ) {
             key = work.key
             version = work.version
             revision = work.revision
             previousRevision = work.previousRevision
-            unitCount = work.unitCount
-            self.firstUnit = firstUnit
-            self.units = units
+            elementCount = work.elementCount
+            self.firstElement = firstElement
+            self.fragments = fragments
             self.table = table?.measured
             cardInsets = work.cardInsets
-            keepsUnitsAfter = work.keepsUnitsAfter
-            let end = work.keepsUnitsAfter ? work.endUnit : work.unitCount
-            isComplete = firstUnit + units.count == end && table?.fitsEveryRow ?? true
+            keepsFragmentsAfter = work.keepsFragmentsAfter
+            let end = work.keepsFragmentsAfter ? work.endElement : work.elementCount
+            isComplete = firstElement + fragments.count == end && table?.fitsEveryRow ?? true
         }
 
         /// Gives a block of the document the layout that another document made for the same work.
@@ -1650,49 +1661,49 @@ package final class DocumentLayout {
             version = work.version
             revision = work.revision
             previousRevision = work.previousRevision
-            unitCount = work.unitCount
-            firstUnit = work.firstUnit
-            units = zip(work.units, block.units).map { unit, laidOut in
-                (shown: unit, layout: laidOut.layout, lineRuns: laidOut.lineRuns)
+            elementCount = work.elementCount
+            firstElement = work.firstElement
+            fragments = zip(work.elements, block.fragments).map { element, laidOut in
+                (shown: element, layout: laidOut.layout, lineRuns: laidOut.lineRuns)
             }
             table = block.table
             cardInsets = work.cardInsets
-            keepsUnitsAfter = work.keepsUnitsAfter
+            keepsFragmentsAfter = work.keepsFragmentsAfter
             isComplete = true
         }
 
-        /// Whether the block needs no other layout, because every unit is laid out or stays and the
-        /// columns of a table fit every row.
+        /// Whether the block needs no other layout, because every fragment is laid out or stays and
+        /// the columns of a table fit every row.
         let isComplete: Bool
     }
 
     private enum AnchorLocation {
         /// The anchor is inside a block, at a distance below the top of the block.
         ///
-        /// If a laid-out unit ends below the anchor, `unit` is the index of the first such unit in
-        /// the block's plan. A unit also counts when the anchor lies in the ink above or below its
-        /// box and that ink holds it. The distance below the unit's top is then `distanceBelowUnit`,
-        /// and it is negative if the anchor is above the unit. The anchor can also lie above the
-        /// block, in blocks without laid-out units or in ink that rises from the unit, and both
-        /// distances are then negative. `isInInk` tells whether the anchor lies in the unit's ink
-        /// outside its box, which keeps the anchor within the ink or the box of a unit that
-        /// replaces it.
+        /// If a laid-out fragment ends below the anchor, `element` is the index of the first such
+        /// fragment in the block's plan. A fragment also counts when the anchor lies in the ink
+        /// above or below its box and that ink holds it. The distance below the fragment's top is
+        /// then `distanceBelowFragment`, and it is negative if the anchor is above the fragment.
+        /// The anchor can also lie above the block, in blocks without laid-out fragments or in ink
+        /// that rises from the fragment, and both distances are then negative. `isInInk` tells
+        /// whether the anchor lies in the fragment's ink outside its box, which keeps the anchor
+        /// within the ink or the box of a fragment that replaces it.
         case inside(
             y: CGFloat,
             key: Key,
             version: UInt64,
-            unit: Int?,
-            distanceBelowUnit: CGFloat,
+            element: Int?,
+            distanceBelowFragment: CGFloat,
             distanceBelowBlock: CGFloat,
             isInInk: Bool
         )
 
-        /// The anchor is inside a laid-out unit whose estimated height takes its place, at a part
-        /// of the unit's height from 0 to 1.
+        /// The anchor is inside a laid-out fragment whose estimated height takes its place, at a
+        /// part of the fragment's height from 0 to 1.
         ///
-        /// The text moves within the unit about as the unit's height changes, so the anchor stays
-        /// close to its text while only the estimate is known.
-        case insidePart(y: CGFloat, key: Key, version: UInt64, unit: Int, part: CGFloat)
+        /// The text moves within the element about as the element's height changes, so the anchor
+        /// stays close to its text while only the estimate is known.
+        case insidePart(y: CGFloat, key: Key, version: UInt64, element: Int, part: CGFloat)
 
         /// The anchor is above the text of a block, at a distance below the top of the block's
         /// padding.
@@ -1724,13 +1735,13 @@ package final class DocumentLayout {
             }
         }
 
-        /// Returns whether the anchor keeps its distance to the laid-out units of a block when
-        /// units above them change.
-        func followsUnits(of key: Key, version: UInt64) -> Bool {
-            guard case let .inside(_, anchorKey, anchorVersion, unit, _, _, _) = self else {
+        /// Returns whether the anchor keeps its distance to the laid-out fragments of a block when
+        /// fragments above them change.
+        func followsFragments(of key: Key, version: UInt64) -> Bool {
+            guard case let .inside(_, anchorKey, anchorVersion, element, _, _, _) = self else {
                 return false
             }
-            return anchorKey == key && anchorVersion == version && unit != nil
+            return anchorKey == key && anchorVersion == version && element != nil
         }
     }
 
@@ -1804,24 +1815,24 @@ package final class DocumentLayout {
             dropped[index].custom = nil
         }
         BackgroundRelease.shared.release(consume dropped) { entry in
-            entry.units.reduce(entry.plan.retainedBytes) { $0 + $1.layout.retainedBytes }
+            entry.fragments.reduce(entry.plan.retainedBytes) { $0 + $1.layout.retainedBytes }
         }
     }
 
-    /// Hands laid-out units that the document dropped to ``BackgroundRelease``.
-    private static func release(_ dropped: consuming [Unit]) {
+    /// Hands laid-out fragments that the document dropped to ``BackgroundRelease``.
+    private static func release(_ dropped: consuming [Fragment]) {
         BackgroundRelease.shared.release(consume dropped) { $0.layout.retainedBytes }
     }
 
     /// Hands layouts that the document dropped to ``BackgroundRelease``.
-    static func release(_ dropped: consuming [any UnitLayout]) {
+    static func release(_ dropped: consuming [any LayoutFragment]) {
         BackgroundRelease.shared.release(consume dropped) { $0.retainedBytes }
     }
 
     /// Hands the results of a layout job that the document does not show to ``BackgroundRelease``.
     private static func release(_ results: consuming [LaidOutBlock]) {
         BackgroundRelease.shared.release(consume results) { result in
-            result.units.reduce(0) { $0 + $1.layout.retainedBytes }
+            result.fragments.reduce(0) { $0 + $1.layout.retainedBytes }
         }
     }
 
@@ -1907,10 +1918,10 @@ package final class DocumentLayout {
     private func estimateHeights(ofNewParts change: DocumentContentChange) {
         let indexes = change.parts.filter { $0.change == .new || $0.change == .replaced }
             .map(\.index)
-        for index in indexes where entries[index].units.isEmpty && !entries[index].isCustom {
+        for index in indexes where entries[index].fragments.isEmpty && !entries[index].isCustom {
             entries[index].estimate = estimateHeight(
                 of: entries[index],
-                units: 0..<entries[index].plan.count
+                elements: 0..<entries[index].plan.count
             )
         }
         if let first = indexes.first {
@@ -1961,7 +1972,7 @@ package final class DocumentLayout {
 
     /// Scales the estimated heights of the blocks so that the document's height becomes `target`.
     ///
-    /// Heights of laid-out units, padding and spacing stay as they are, so a target that they
+    /// Heights of laid-out fragments, padding and spacing stay as they are, so a target that they
     /// alone reach leaves every estimate alone. Markers beside a card take no room of their own.
     private func keepHeight(_ target: CGFloat) {
         let estimated = entries.reduce(0) { $1.isMarker ? $0 : $0 + $1.estimate }
@@ -2012,11 +2023,11 @@ package final class DocumentLayout {
                 return nil
             }
             return RecentBlockLayouts.Block(
-                units: entry.units.map { ($0.shown, $0.layout, $0.lineRuns) },
+                fragments: entry.fragments.map { ($0.shown, $0.layout, $0.lineRuns) },
                 table: entry.table,
-                tableRoom: work(at: index, fromUnit: 0, sharesUnits: true).table?.room,
+                tableRoom: work(at: index, fromElement: 0, sharesElements: true).table?.room,
                 codeColors: entry.codeColors.hasRuns ? entry.codeColors : CodeColors(),
-                cardInsets: entry.unitsCardInsets
+                cardInsets: entry.fragmentsCardInsets
             )
         }
         return RecentBlockLayouts.Blocks(blocks, under: layoutConditions)
@@ -2079,7 +2090,7 @@ package final class DocumentLayout {
             hasBeenDrawn && estimatesNewWidths
             ? entries.indices.map { index in
                 shown?.contains(index) == false
-                    ? entries[index].unitsHeight
+                    ? entries[index].fragmentsHeight
                     : estimateHeight(of: entries[index], atNewWidth: width)
             } : nil
         let earlierWidths = entries.indices.map { index in
@@ -2087,7 +2098,7 @@ package final class DocumentLayout {
                 ? entries[index].earlierWidth ?? self.width : nil
         }
         let dropsLayouts = !hasBeenDrawn || estimates != nil
-        let anchorLocation = estimates == nil ? locateAnchor() : locateAnchorInUnitPart()
+        let anchorLocation = estimates == nil ? locateAnchor() : locateAnchorInElementPart()
         self.width = width
         var firstResized = entries.count
         for index in entries.indices {
@@ -2101,7 +2112,7 @@ package final class DocumentLayout {
                 let wasCustom = entries[index].isCustom
                 entries[index].custom?.height = measured
                 if !wasCustom {
-                    dropUnits(at: index)
+                    dropFragments(at: index)
                 }
                 firstResized = min(firstResized, index)
             } else if forgetEmptyMeasurement(at: index) {
@@ -2112,24 +2123,24 @@ package final class DocumentLayout {
             restack(from: firstResized)
         }
         if dropsLayouts {
-            var dropped: [Unit] = []
+            var dropped: [Fragment] = []
             inkReach = InkReach()
             for index in entries.indices where !entries[index].isCustom {
-                if estimates != nil, keepsUnitsAtNewWidth(entries[index]) {
-                    measureUnits(at: index)
+                if estimates != nil, keepsFragmentsAtNewWidth(entries[index]) {
+                    measureFragments(at: index)
                     entries[index].earlierWidth = earlierWidths[index]
                     continue
                 }
-                dropped.append(contentsOf: entries[index].units)
-                entries[index].units = []
-                measureUnits(at: index)
-                entries[index].firstUnitIndex = 0
+                dropped.append(contentsOf: entries[index].fragments)
+                entries[index].fragments = []
+                measureFragments(at: index)
+                entries[index].firstFragmentIndex = 0
                 entries[index].laidOutRevision = nil
-                entries[index].unitsWidth = nil
+                entries[index].fragmentsWidth = nil
                 entries[index].isPartial = false
                 entries[index].estimate =
                     estimates?[index]
-                    ?? estimateHeight(of: entries[index], units: 0..<entries[index].plan.count)
+                    ?? estimateHeight(of: entries[index], elements: 0..<entries[index].plan.count)
                 entries[index].earlierWidth = earlierWidths[index]
             }
             Self.release(consume dropped)
@@ -2177,25 +2188,26 @@ package final class DocumentLayout {
             .reduce(height) { $0 + growth(of: $1, atNewWidth: newWidth) }
     }
 
-    /// Estimates the height of a block's units at another width.
+    /// Estimates the height of a block's fragments at another width.
     ///
     /// The estimate is off by about as much at one width as at another. The height at the current
     /// width therefore scales it, so that the text moves little when its exact height arrives. A
-    /// block that ``keepsUnitsAtNewWidth(_:)`` keeps its height with its units.
+    /// block that ``keepsFragmentsAtNewWidth(_:)`` keeps its height with its fragments.
     private func estimateHeight(of entry: Entry, atNewWidth newWidth: CGFloat) -> CGFloat {
-        let units = 0..<entry.plan.count
-        let estimate = estimateHeight(of: entry, units: units, width: entry.earlierWidth)
-        guard estimate > 0, !keepsUnitsAtNewWidth(entry) else {
-            return entry.unitsHeight
+        let elements = 0..<entry.plan.count
+        let estimate = estimateHeight(of: entry, elements: elements, width: entry.earlierWidth)
+        guard estimate > 0, !keepsFragmentsAtNewWidth(entry) else {
+            return entry.fragmentsHeight
         }
-        let newEstimate = estimateHeight(of: entry, units: units, width: newWidth)
-        return entry.unitsHeight * newEstimate / estimate
+        let newEstimate = estimateHeight(of: entry, elements: elements, width: newWidth)
+        return entry.fragmentsHeight * newEstimate / estimate
     }
 
-    /// Returns the height that a block gains at a new width, with the estimate for its units there.
+    /// Returns the height that a block gains at a new width, with the estimate for its fragments
+    /// there.
     private func growth(of entry: Entry, atNewWidth newWidth: CGFloat) -> CGFloat {
         entry.isCustom || entry.isMarker
-            ? 0 : estimateHeight(of: entry, atNewWidth: newWidth) - entry.unitsHeight
+            ? 0 : estimateHeight(of: entry, atNewWidth: newWidth) - entry.fragmentsHeight
     }
 
     /// Returns the blocks in the visible area at a new width while the others keep their heights, or
@@ -2248,7 +2260,7 @@ package final class DocumentLayout {
         let anchorLocation = locateAnchor()
         var firstChange = entries.count
         for index in entries.indices where entries[index].earlierWidth != nil {
-            if entries[index].units.isEmpty {
+            if entries[index].fragments.isEmpty {
                 entries[index].estimate = estimateHeight(of: entries[index], atNewWidth: width)
                 firstChange = min(firstChange, index)
             } else {
@@ -2262,20 +2274,21 @@ package final class DocumentLayout {
         startJob()
     }
 
-    /// Returns whether a drawn block keeps its units at a new width until a job has laid it out.
+    /// Returns whether a drawn block keeps its fragments at a new width until a job has laid it
+    /// out.
     ///
-    /// A block with a unit too long for the main actor does, because nothing would show in its
-    /// place until the job ends. So does a selected block, because a copy reads its units.
-    private func keepsUnitsAtNewWidth(_ entry: Entry) -> Bool {
+    /// A block with a fragment too long for the main actor does, because nothing would show in its
+    /// place until the job ends. So does a selected block, because a copy reads its fragments.
+    private func keepsFragmentsAtNewWidth(_ entry: Entry) -> Bool {
         isSelected(entry)
-            || entry.units.contains { $0.shown.sourceLength > Self.largestSynchronousUnit }
+            || entry.fragments.contains { $0.shown.sourceLength > Self.largestSynchronousElement }
     }
 
     /// Returns whether a block holds a part of the selection.
     private func isSelected(_ entry: Entry) -> Bool {
-        guard let selectedUnits, let index = positions[entry.key],
-            let first = entryIndex(of: selectedUnits.first),
-            let last = entryIndex(of: selectedUnits.last)
+        guard let selectedFragments, let index = positions[entry.key],
+            let first = entryIndex(of: selectedFragments.first),
+            let last = entryIndex(of: selectedFragments.last)
         else {
             return false
         }
@@ -2319,37 +2332,40 @@ package final class DocumentLayout {
         invalidateLayout()
     }
 
-    /// Finds the laid-out units that overlap an area of the document.
+    /// Finds the laid-out fragments that overlap an area of the document.
     ///
     /// - Parameter rect: The area to look in, in points from the top of the document.
-    /// - Returns: The units from top to bottom. Blocks that wait for their first layout have none.
-    package func units(in rect: CGRect) -> [PlacedUnit] {
-        var placed: [PlacedUnit] = []
+    /// - Returns: The fragments from top to bottom. Blocks that wait for their first layout have
+    ///   none.
+    package func fragments(in rect: CGRect) -> [PlacedFragment] {
+        var placed: [PlacedFragment] = []
         var index = entries.partitioningIndex { contentBottom(of: $0) > rect.minY }
         while index < entries.count, entries[index].top < rect.maxY {
             let entry = entries[index]
-            var unit = entry.units.partitioningIndex {
+            var position = entry.fragments.partitioningIndex {
                 entry.top + $0.offset + $0.layout.height > rect.minY
             }
-            while unit < entry.units.count, entry.top + entry.units[unit].offset < rect.maxY {
-                placed.append(place(unit, of: entry))
-                unit += 1
+            while position < entry.fragments.count,
+                entry.top + entry.fragments[position].offset < rect.maxY
+            {
+                placed.append(place(position, of: entry))
+                position += 1
             }
             index += 1
         }
         return placed
     }
 
-    /// Finds the units whose drawing overlaps an area of the document.
+    /// Finds the fragments whose drawing overlaps an area of the document.
     ///
-    /// These are the units that ``units(in:)`` finds and those whose ink reaches into the area
-    /// from above or below it, as marks stacked on a letter can.
+    /// These are the fragments that ``fragments(in:)`` finds and those whose ink reaches into the
+    /// area from above or below it, as marks stacked on a letter can.
     ///
     /// - Parameter rect: The area to look in, in points from the top of the document.
-    /// - Returns: The units from top to bottom.
-    package func units(drawingIn rect: CGRect) -> [PlacedUnit] {
+    /// - Returns: The fragments from top to bottom.
+    package func fragments(drawingIn rect: CGRect) -> [PlacedFragment] {
         guard inkReach.above > 0 || inkReach.below > 0 else {
-            return units(in: rect)
+            return fragments(in: rect)
         }
         let searched = CGRect(
             x: rect.minX,
@@ -2357,8 +2373,8 @@ package final class DocumentLayout {
             width: rect.width,
             height: rect.height + inkReach.below + inkReach.above
         )
-        return units(in: searched).filter { unit in
-            let extent = unit.verticalExtent
+        return fragments(in: searched).filter { fragment in
+            let extent = fragment.verticalExtent
             return extent.upperBound > rect.minY && extent.lowerBound < rect.maxY
         }
     }
@@ -2367,8 +2383,8 @@ package final class DocumentLayout {
     ///
     /// An image that shows its alternative text has no box.
     package func images(in rect: CGRect) -> [PlacedImage] {
-        units(in: rect).flatMap { unit in
-            unit.layout.images.lazy.map { PlacedImage($0, unitTop: unit.top) }.filter {
+        fragments(in: rect).flatMap { fragment in
+            fragment.layout.images.lazy.map { PlacedImage($0, fragmentTop: fragment.top) }.filter {
                 $0.frame.maxY > rect.minY && $0.frame.minY < rect.maxY
             }
         }
@@ -2379,8 +2395,8 @@ package final class DocumentLayout {
     /// A background fills the block's text and its padding across the whole width. A block that
     /// waits for its first layout fills its estimated height. Code blocks, tables and wide display
     /// formulas at the root draw their own card, so ``cards(in:limit:)`` finds them instead. Beside
-    /// a card inside a quote, the rule of the quote is a background, because the units of the card
-    /// do not draw it.
+    /// a card inside a quote, the rule of the quote is a background, because the fragments of the
+    /// card do not draw it.
     ///
     /// - Parameter rect: The area to look in, in points from the top of the document.
     /// - Returns: The backgrounds from top to bottom.
@@ -2442,7 +2458,7 @@ package final class DocumentLayout {
         guard style.quoteRuleWidth > 0 else {
             return []
         }
-        let width = entry.units.isEmpty ? width : entry.unitsWidth ?? width
+        let width = entry.fragments.isEmpty ? width : entry.fragmentsWidth ?? width
         let above = indexAbove(index).map { entries[$0] }
         let below = entries[(index + 1)...].first { !$0.isMarker }
         return insets.quoteRules.map { quote, distance in
@@ -2509,8 +2525,8 @@ package final class DocumentLayout {
                         ),
                         content: content(of: entry),
                         language: entry.plan.codeLanguage,
-                        hasCode: kind == .code && entry.firstUnitIndex == 0
-                            && (entry.units.first?.shown.records.count ?? 0) > 1,
+                        hasCode: kind == .code && entry.firstFragmentIndex == 0
+                            && (entry.fragments.first?.shown.records.count ?? 0) > 1,
                         style: styleReference(of: entry).style
                     )
                 )
@@ -2525,16 +2541,16 @@ package final class DocumentLayout {
     /// Finds the cards of the wide parts of formulas in a block that overlap an area of the
     /// document.
     private func formulaCards(of entry: Entry, in rect: CGRect) -> [PlacedCard] {
-        let first = entry.units.partitioningIndex {
+        let first = entry.fragments.partitioningIndex {
             entry.top + $0.offset + $0.layout.height > rect.minY
         }
         var placed: [PlacedCard] = []
-        for unit in entry.units[first...] {
-            let top = entry.top + unit.offset
+        for fragment in entry.fragments[first...] {
+            let top = entry.top + fragment.offset
             guard top < rect.maxY else {
                 break
             }
-            for card in unit.layout.formulaCards
+            for card in fragment.layout.formulaCards
             where top + card.frame.maxY > rect.minY && top + card.frame.minY < rect.maxY {
                 placed.append(
                     PlacedCard(
@@ -2578,17 +2594,17 @@ package final class DocumentLayout {
         return columns.upperBound - columns.lowerBound
     }
 
-    /// Returns where the card lies that a block's units were laid out for, or where the card of a
-    /// block without units will lie.
+    /// Returns where the card lies that a block's fragments were laid out for, or where the card of
+    /// a block without fragments will lie.
     private func shownCardInsets(of entry: Entry) -> CardInsets {
-        entry.units.isEmpty
-            ? cardInsets(of: entry.plan, in: styleReference) : entry.unitsCardInsets
+        entry.fragments.isEmpty
+            ? cardInsets(of: entry.plan, in: styleReference) : entry.fragmentsCardInsets
     }
 
     /// Returns where the card of a code block or a table lies in a style, which is across the whole
     /// width for a block at the root of the document.
     private func cardInsets(
-        of plan: LayoutUnits,
+        of plan: TextElements,
         in reference: StyleReference
     ) -> CardInsets {
         plan.cardContainers.isEmpty
@@ -2598,10 +2614,10 @@ package final class DocumentLayout {
     /// Returns the width that the card of a block fits.
     ///
     /// After the document gets another width, the card of a table or a formula keeps the width that
-    /// its units fit until a job lays them out again. A card of the new width around the earlier
-    /// units could lose how far the reader scrolled it, or leave some of a table out.
+    /// its fragments fit until a job lays them out again. A card of the new width around the
+    /// earlier fragments could lose how far the reader scrolled it, or leave some of a table out.
     private func cardWidth(of entry: Entry) -> CGFloat {
-        entry.columns == nil && entry.wideFormula == nil ? width : entry.unitsWidth ?? width
+        entry.columns == nil && entry.wideFormula == nil ? width : entry.fragmentsWidth ?? width
     }
 
     /// Returns where the card of a block lies, in points from the left edge of the document.
@@ -2619,10 +2635,10 @@ package final class DocumentLayout {
     /// the markers.
     ///
     /// - Parameters:
-    ///   - marker: The unit of the markers.
+    ///   - marker: The fragment of the markers.
     ///   - x: The distance in points from the left edge of the document.
     /// - Returns: Whether the card spans `x`.
-    func isOnCard(beside marker: PlacedUnit, at x: CGFloat) -> Bool {
+    func isOnCard(beside marker: PlacedFragment, at x: CGFloat) -> Bool {
         guard marker.isMarker, let index = entryIndex(of: marker.id),
             let card = entries[safe: index + 1]
         else {
@@ -2737,7 +2753,7 @@ package final class DocumentLayout {
             }
             entries[index].custom?.height = height
             if !wasCustom {
-                dropUnits(at: index)
+                dropFragments(at: index)
             }
             firstChange = min(firstChange ?? index, index)
         }
@@ -2782,79 +2798,79 @@ package final class DocumentLayout {
         return plan.codeLines(0..<plan.codeLineCounts.all).joined(separator: "\n")
     }
 
-    /// Returns every laid-out unit from top to bottom.
-    package func allUnits() -> [PlacedUnit] {
-        entries.flatMap { entry in entry.units.indices.map { place($0, of: entry) } }
+    /// Returns every laid-out fragment from top to bottom.
+    package func allFragments() -> [PlacedFragment] {
+        entries.flatMap { entry in entry.fragments.indices.map { place($0, of: entry) } }
     }
 
-    /// The first laid-out unit of the document.
-    package var firstUnit: PlacedUnit? {
-        entries.firstIndex { !$0.units.isEmpty }.map { place(0, of: entries[$0]) }
+    /// The first laid-out fragment of the document.
+    package var firstFragment: PlacedFragment? {
+        entries.firstIndex { !$0.fragments.isEmpty }.map { place(0, of: entries[$0]) }
     }
 
-    /// The last laid-out unit of the document.
-    package var lastUnit: PlacedUnit? {
-        entries.lastIndex { !$0.units.isEmpty }.map {
-            place(entries[$0].units.count - 1, of: entries[$0])
+    /// The last laid-out fragment of the document.
+    package var lastFragment: PlacedFragment? {
+        entries.lastIndex { !$0.fragments.isEmpty }.map {
+            place(entries[$0].fragments.count - 1, of: entries[$0])
         }
     }
 
-    /// Returns a laid-out unit by its id.
+    /// Returns a laid-out fragment by its id.
     ///
-    /// - Parameter id: The unit's id.
-    /// - Returns: The unit's latest layout, or `nil` if the document removed or replaced its block
-    ///   or the unit is not laid out.
-    package func unit(_ id: LayoutFragmentID) -> PlacedUnit? {
+    /// - Parameter id: The fragment's id.
+    /// - Returns: The fragment's latest layout, or `nil` if the document removed or replaced its
+    ///   block or the fragment is not laid out.
+    package func fragment(_ id: LayoutFragmentID) -> PlacedFragment? {
         guard let index = entryIndex(of: id) else {
             return nil
         }
         let entry = entries[index]
-        let unit = id.index - entry.firstUnitIndex
-        return entry.units.indices.contains(unit) ? place(unit, of: entry) : nil
+        let position = id.index - entry.firstFragmentIndex
+        return entry.fragments.indices.contains(position) ? place(position, of: entry) : nil
     }
 
-    /// Returns the records and the source that the layout of a unit shows, with their style.
+    /// Returns the records and the source that the layout of a fragment shows, with their style.
     ///
     /// The latest records of the document can be ahead of them while a layout job runs.
     ///
-    /// - Parameter id: The unit's id.
-    /// - Returns: `nil` if the document removed or replaced the unit's block or the unit is not
-    ///   laid out.
-    func shownUnit(_ id: LayoutFragmentID) -> (unit: LayoutUnit, style: CoreLayoutStyle)? {
+    /// - Parameter id: The fragment's id.
+    /// - Returns: `nil` if the document removed or replaced the fragment's block or the fragment is
+    ///   not laid out.
+    func shownFragment(_ id: LayoutFragmentID) -> (element: TextElement, style: CoreLayoutStyle)? {
         guard let index = entryIndex(of: id) else {
             return nil
         }
         let entry = entries[index]
-        let unit = id.index - entry.firstUnitIndex
-        guard entry.units.indices.contains(unit) else {
+        let position = id.index - entry.firstFragmentIndex
+        guard entry.fragments.indices.contains(position) else {
             return nil
         }
-        return (entry.units[unit].shown, (entry.unitsStyle ?? styleReference).core)
+        return (entry.fragments[position].shown, (entry.fragmentsStyle ?? styleReference).core)
     }
 
-    /// Returns the first unit of the part of a block that holds a unit, whether it is laid out or
-    /// not.
+    /// Returns the first fragment of the part of a block that holds a fragment, whether it is laid
+    /// out or not.
     ///
-    /// Only this unit holds the header row of a table and the language of a code block.
+    /// Only this fragment holds the header row of a table and the language of a code block.
     ///
-    /// - Parameter id: The unit's id.
-    /// - Returns: `nil` if the document removed or replaced the unit's block.
-    func firstUnit(besides id: LayoutFragmentID) -> LayoutUnit? {
+    /// - Parameter id: The fragment's id.
+    /// - Returns: `nil` if the document removed or replaced the fragment's block.
+    func firstElement(besides id: LayoutFragmentID) -> TextElement? {
         guard let index = entryIndex(of: id) else {
             return nil
         }
         let entry = entries[index]
-        return entry.firstUnitIndex == 0 ? entry.units.first?.shown : entry.plan[0]
+        return entry.firstFragmentIndex == 0 ? entry.fragments.first?.shown : entry.plan[0]
     }
 
     /// Returns the text that the reader sees as one with a paragraph, which is the paragraph itself or
     /// the whole block of code, math or HTML that holds it.
     ///
-    /// A long block of these kinds is laid out in several units.
+    /// A long block of these kinds is laid out in several fragments.
     ///
     /// - Parameters:
-    ///   - paragraph: The UTF-16 offsets of the paragraph in the text of the unit.
-    ///   - id: The unit.
+    ///   - paragraph: The UTF-16 offsets of the paragraph in the text of the fragment.
+    ///   - id: The fragment.
     /// - Returns: The text, or `nil` when the block is gone and while a block of code, math or HTML is
     ///   not laid out from its start to its end.
     func wholeText(around paragraph: Range<Int>, in id: LayoutFragmentID) -> DocumentTextRange? {
@@ -2864,20 +2880,20 @@ package final class DocumentLayout {
         let entry = entries[index]
         guard [.code, .math, .html].contains(entry.plan.rootKind) else {
             return (
-                DocumentTextPosition(unit: id, offset: paragraph.lowerBound),
-                DocumentTextPosition(unit: id, offset: paragraph.upperBound)
+                DocumentTextPosition(fragment: id, offset: paragraph.lowerBound),
+                DocumentTextPosition(fragment: id, offset: paragraph.upperBound)
             )
         }
-        guard !entry.units.isEmpty, entry.firstUnitIndex == 0,
-            entry.units.count >= entry.plan.count
+        guard !entry.fragments.isEmpty, entry.firstFragmentIndex == 0,
+            entry.fragments.count >= entry.plan.count
         else {
             return nil
         }
         let first = place(0, of: entry)
-        let last = place(entry.units.count - 1, of: entry)
+        let last = place(entry.fragments.count - 1, of: entry)
         return (
-            DocumentTextPosition(unit: first.id, offset: 0),
-            DocumentTextPosition(unit: last.id, offset: last.layout.textLength)
+            DocumentTextPosition(fragment: first.id, offset: 0),
+            DocumentTextPosition(fragment: last.id, offset: last.layout.textLength)
         )
     }
 
@@ -2923,43 +2939,44 @@ package final class DocumentLayout {
         return Int(first.start)..<Int(max(first.start, last.end))
     }
 
-    /// Returns the laid-out unit that comes after a unit in the text.
+    /// Returns the laid-out fragment that comes after a fragment in the text.
     ///
-    /// - Parameter id: The unit's id.
-    /// - Returns: The next laid-out unit, which can be in a later block, or `nil` if there is none
-    ///   or the document removed or replaced the unit's block.
-    package func unit(after id: LayoutFragmentID) -> PlacedUnit? {
+    /// - Parameter id: The fragment's id.
+    /// - Returns: The next laid-out fragment, which can be in a later block, or `nil` if there is
+    ///   none or the document removed or replaced the fragment's block.
+    package func fragment(after id: LayoutFragmentID) -> PlacedFragment? {
         guard let index = entryIndex(of: id) else {
             return nil
         }
-        let next = id.index - entries[index].firstUnitIndex + 1
-        if next >= 0, next < entries[index].units.count {
+        let next = id.index - entries[index].firstFragmentIndex + 1
+        if next >= 0, next < entries[index].fragments.count {
             return place(next, of: entries[index])
         }
-        return entries[(index + 1)...].first { !$0.units.isEmpty }.map { place(0, of: $0) }
+        return entries[(index + 1)...].first { !$0.fragments.isEmpty }.map { place(0, of: $0) }
     }
 
-    /// Returns the laid-out unit that comes before a unit in the text.
+    /// Returns the laid-out fragment that comes before a fragment in the text.
     ///
-    /// - Parameter id: The unit's id.
-    /// - Returns: The previous laid-out unit, which can be in an earlier block, or `nil` if there
-    ///   is none or the document removed or replaced the unit's block.
-    package func unit(before id: LayoutFragmentID) -> PlacedUnit? {
+    /// - Parameter id: The fragment's id.
+    /// - Returns: The previous laid-out fragment, which can be in an earlier block, or `nil` if
+    ///   there is none or the document removed or replaced the fragment's block.
+    package func fragment(before id: LayoutFragmentID) -> PlacedFragment? {
         guard let index = entryIndex(of: id) else {
             return nil
         }
-        let previous = id.index - entries[index].firstUnitIndex - 1
-        if previous >= 0, previous < entries[index].units.count {
+        let previous = id.index - entries[index].firstFragmentIndex - 1
+        if previous >= 0, previous < entries[index].fragments.count {
             return place(previous, of: entries[index])
         }
-        return entries[..<index].last { !$0.units.isEmpty }.map {
-            place($0.units.count - 1, of: $0)
+        return entries[..<index].last { !$0.fragments.isEmpty }.map {
+            place($0.fragments.count - 1, of: $0)
         }
     }
 
-    /// Returns the order of two units in the text.
+    /// Returns the order of two fragments in the text.
     ///
-    /// - Returns: The order, or `nil` if the document removed or replaced the block of either unit.
+    /// - Returns: The order, or `nil` if the document removed or replaced the block of either
+    ///   fragment.
     package func compare(_ first: LayoutFragmentID, _ second: LayoutFragmentID) -> ComparisonResult?
     {
         guard let firstIndex = entryIndex(of: first), let secondIndex = entryIndex(of: second)
@@ -2985,35 +3002,35 @@ package final class DocumentLayout {
 
     /// Finds the link at a point.
     ///
-    /// The point belongs to the shown unit whose box or ink reaches it. Of two units that both
-    /// reach it, as they can where the ink of one unit reaches into the box of the other, it
-    /// belongs to the one that ``PlacedUnit/upperUnitHolds(_:upper:lower:)`` gives it to, and
-    /// only that unit's links count. Where the ink of the two units overlaps, as
-    /// ``PlacedUnit/inksOverlap(upper:lower:)`` finds it, the links of both count, the upper
-    /// unit's first. A link that a card hides outside its border does not count.
+    /// The point belongs to the shown fragment whose box or ink reaches it. Of two fragments that
+    /// both reach it, as they can where the ink of one fragment reaches into the box of the other,
+    /// it belongs to the one that ``PlacedFragment/upperFragmentHolds(_:upper:lower:)`` gives it
+    /// to, and only that fragment's links count. Where the ink of the two fragments overlaps, as
+    /// ``PlacedFragment/inksOverlap(upper:lower:)`` finds it, the links of both count, the upper
+    /// fragment's first. A link that a card hides outside its border does not count.
     ///
     /// - Parameters:
     ///   - point: The point in points from the top-left corner of the document.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
     ///     distance is negative, by its id. A missing card has an offset of 0.
-    /// - Returns: The link whose text covers the point and the link's unit, or `nil` when no link
-    ///   does.
+    /// - Returns: The link whose text covers the point and the link's fragment, or `nil` when no
+    ///   link does.
     package func link(
         at point: CGPoint,
         scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> PlacedLink? {
-        var owners: [PlacedUnit] = []
-        for unit in units(drawingIn: CGRect(x: point.x, y: point.y, width: 0, height: 0)) {
+        var owners: [PlacedFragment] = []
+        for fragment in fragments(drawingIn: CGRect(x: point.x, y: point.y, width: 0, height: 0)) {
             if let upper = owners.last {
-                if PlacedUnit.inksOverlap(upper: upper, lower: unit) {
-                    owners.append(unit)
+                if PlacedFragment.inksOverlap(upper: upper, lower: fragment) {
+                    owners.append(fragment)
                     continue
                 }
-                if PlacedUnit.upperUnitHolds(point.y, upper: upper, lower: unit) {
+                if PlacedFragment.upperFragmentHolds(point.y, upper: upper, lower: fragment) {
                     continue
                 }
             }
-            owners = [unit]
+            owners = [fragment]
         }
         for owner in owners {
             let y = point.y - owner.top
@@ -3025,7 +3042,7 @@ package final class DocumentLayout {
             if let link = owner.layout.links.first(where: { link in
                 link.frames.contains { $0.contains(local) }
             }) {
-                return PlacedLink(link: link, unit: owner)
+                return PlacedLink(link: link, fragment: owner)
             }
         }
         return nil
@@ -3042,12 +3059,12 @@ package final class DocumentLayout {
     /// - Returns: The box, or `nil` when the touch means none.
     package func taskBox(at point: CGPoint) -> PlacedTaskBox? {
         let reach = TaskBox.shortestTouchSide / 2
-        let nearby = units(
+        let nearby = fragments(
             in: CGRect(x: point.x, y: point.y - reach, width: 0, height: 2 * reach)
         )
-        let closest = nearby.flatMap { unit in
-            unit.layout.taskBoxes.map {
-                PlacedTaskBox(box: $0, unitTop: unit.top, documentWidth: width)
+        let closest = nearby.flatMap { fragment in
+            fragment.layout.taskBoxes.map {
+                PlacedTaskBox(box: $0, fragmentTop: fragment.top, documentWidth: width)
             }
         }
         .filter { $0.touchArea.contains(point) }
@@ -3074,30 +3091,30 @@ package final class DocumentLayout {
     func hasTask(markedAt markerStart: Int) -> Bool {
         entries.contains { entry in
             sourceRange(of: entry).contains(markerStart)
-                && entry.plan.units(from: 0).contains { unit in
-                    unit.records.contains { $0.taskMarkerStart == markerStart }
+                && entry.plan.elements(from: 0).contains { element in
+                    element.records.contains { $0.taskMarkerStart == markerStart }
                 }
         }
     }
 
-    /// Returns a unit and where it sits.
+    /// Returns a fragment and where it sits.
     ///
     /// - Parameters:
-    ///   - index: The unit's index in the entry's ``Entry/units``.
-    ///   - entry: The entry that holds the unit.
-    /// - Returns: The unit with its id and its distance from the top of the document.
-    private func place(_ index: Int, of entry: Entry) -> PlacedUnit {
-        let unit = entry.units[index]
-        return PlacedUnit(
-            serial: unit.serial,
+    ///   - index: The fragment's index in the entry's ``Entry/fragments``.
+    ///   - entry: The entry that holds the fragment.
+    /// - Returns: The fragment with its id and its distance from the top of the document.
+    private func place(_ index: Int, of entry: Entry) -> PlacedFragment {
+        let fragment = entry.fragments[index]
+        return PlacedFragment(
+            serial: fragment.serial,
             id: LayoutFragmentID(
                 block: entry.key.id,
                 version: entry.version,
-                index: entry.firstUnitIndex + index
+                index: entry.firstFragmentIndex + index
             ),
-            layout: unit.layout,
-            lineRuns: unit.lineRuns,
-            top: entry.top + unit.offset,
+            layout: fragment.layout,
+            lineRuns: fragment.lineRuns,
+            top: entry.top + fragment.offset,
             headingLevel: entry.plan.headingLevel,
             isMarker: entry.isMarker,
             card: entry.card
@@ -3139,7 +3156,7 @@ package final class DocumentLayout {
             switch part.change {
             case .new:
                 let key = Key(id: part.id)
-                var entry = makeEntry(key: key, plan: LayoutUnits(part.units))
+                var entry = makeEntry(key: key, plan: TextElements(part.elements))
                 entry.partAbove = above.map { Key(id: $0.id) }
                 entries.insert(entry, at: part.index)
                 blockCount += key.isPlainText ? 0 : 1
@@ -3147,7 +3164,7 @@ package final class DocumentLayout {
                 firstMoved = min(firstMoved, part.index)
             case .replaced:
                 above = nil
-            case .units:
+            case .elements:
                 above = (part.id, part.index)
             }
         }
@@ -3155,8 +3172,8 @@ package final class DocumentLayout {
         return firstMoved
     }
 
-    /// Replaces the changed units of the parts that the document already had, and returns the first
-    /// index whose place can have changed.
+    /// Replaces the changed fragments of the parts that the document already had, and returns the
+    /// first index whose place can have changed.
     ///
     /// A piece that turns from text into the markers beside a card, or into a card, loses its
     /// layout. Its earlier text would otherwise still show beside the new card for a frame.
@@ -3179,12 +3196,12 @@ package final class DocumentLayout {
                 }
                 continue
             case .replaced:
-                dropUnits(at: part.index)
+                dropFragments(at: part.index)
                 firstMoved = min(firstMoved, part.index)
                 shorterParts.insert(part.index)
-                update(part, fromUnit: 0, record: 0)
-            case let .units(from: unit, record: record):
-                update(part, fromUnit: unit, record: record)
+                update(part, fromElement: 0, record: 0)
+            case let .elements(from: element, record: record):
+                update(part, fromElement: element, record: record)
             }
             if let customCode, !customCode.isAll(of: entries[part.index].plan) {
                 entries[part.index].isClosed = false
@@ -3202,23 +3219,27 @@ package final class DocumentLayout {
         return firstMoved
     }
 
-    private func update(_ part: DocumentContentChange.Part, fromUnit unit: Int, record: Int) {
+    private func update(_ part: DocumentContentChange.Part, fromElement element: Int, record: Int) {
         let index = part.index
         let highlighted = entries[index].highlightedCode(from: record)
         let shownCode =
             record <= entries[index].plan.rootRecord ? shownCode(of: entries[index]) : nil
-        entries[index].replacePlan(from: unit, with: part.units, keepingLast: part.sameUnitCount)
+        entries[index].replacePlan(
+            from: element,
+            with: part.elements,
+            keepingLast: part.sameElementCount
+        )
         entries[index].revision += 1
-        entries[index].changedUnits =
-            part.sameUnitCount == 0
+        entries[index].changedElements =
+            part.sameElementCount == 0
             ? nil
-            : Entry.ChangedUnits(
+            : Entry.ChangedElements(
                 revision: entries[index].revision,
-                range: unit..<(unit + part.units.count)
+                range: element..<(element + part.elements.count)
             )
         let key = entries[index].key
         if !entries[index].isCustom {
-            pending[key] = min(pending[key] ?? unit, unit)
+            pending[key] = min(pending[key] ?? element, element)
         }
         if entries[index].dropCodeColors(unlessMatching: highlighted) {
             colorsDidChange(at: index, fromLine: 0)
@@ -3262,11 +3283,11 @@ package final class DocumentLayout {
 
     /// Makes the entry of a new block, which has an estimated height until a view first shows the
     /// document, and no height after that until it is laid out.
-    private func makeEntry(key: Key, plan: LayoutUnits) -> Entry {
+    private func makeEntry(key: Key, plan: TextElements) -> Entry {
         defer { nextVersion += 1 }
         var entry = Entry(key: key, version: nextVersion, plan: plan)
         if !hasLaidOut {
-            entry.estimate = estimateHeight(of: entry, units: 0..<entry.plan.count)
+            entry.estimate = estimateHeight(of: entry, elements: 0..<entry.plan.count)
         }
         return entry
     }
@@ -3292,16 +3313,17 @@ package final class DocumentLayout {
         }
     }
 
-    /// Returns the lowest ink of the laid-out units whose ink can leave its line, in the blocks
-    /// before an index, if it can reach below a height, or `nil` when no such unit reaches below it.
+    /// Returns the lowest ink of the laid-out fragments whose ink can leave its line, in the blocks
+    /// before an index, if it can reach below a height, or `nil` when no such fragment reaches
+    /// below it.
     ///
-    /// The units that it looks at are those whose boxes end within ``inkReach`` of the height. A
-    /// block that waits for its layout below such a unit leaves the unit's ink where it lies, so
-    /// the ink can reach past that block and past the bottom of the last block.
+    /// The fragments that it looks at are those whose boxes end within ``inkReach`` of the height.
+    /// A block that waits for its layout below such a fragment leaves the fragment's ink where it
+    /// lies, so the ink can reach past that block and past the bottom of the last block.
     ///
     /// The search stops at the nearest block that has height and ink at its top, such as a frame or
-    /// a first laid-out unit with ink, because the document placed that block clear of every ink
-    /// above it. Placing every block of a document thus looks at each block a bounded number of
+    /// a first laid-out fragment with ink, because the document placed that block clear of every
+    /// ink above it. Placing every block of a document thus looks at each block a bounded number of
     /// times.
     private func lowestCoreInk(before end: Int, reachingBelow height: CGFloat) -> CGFloat? {
         guard inkReach.below > 0 else {
@@ -3312,12 +3334,12 @@ package final class DocumentLayout {
             guard bottom(of: entry) + inkReach.below > height else {
                 break
             }
-            for unit in entry.units.reversed() {
-                let top = entry.top + unit.offset
-                guard top + unit.layout.height + inkReach.below > height else {
+            for fragment in entry.fragments.reversed() {
+                let top = entry.top + fragment.offset
+                guard top + fragment.layout.height + inkReach.below > height else {
                     break
                 }
-                if unit.layout.inkCanLeaveItsLine, let ink = unit.layout.verticalInkExtent {
+                if fragment.layout.inkCanLeaveItsLine, let ink = fragment.layout.verticalInkExtent {
                     lowest = max(lowest ?? ink.upperBound + top, ink.upperBound + top)
                 }
             }
@@ -3328,29 +3350,29 @@ package final class DocumentLayout {
         return lowest
     }
 
-    /// Sets a block's content width from its units, and widens ``inkReach`` to their ink.
-    private func measureUnits(at index: Int) {
+    /// Sets a block's content width from its fragments, and widens ``inkReach`` to their ink.
+    private func measureFragments(at index: Int) {
         entries[index].measureContentWidth()
-        for unit in entries[index].units {
-            include(unit.layout)
+        for fragment in entries[index].fragments {
+            include(fragment.layout)
         }
     }
 
-    /// Updates a block's content width and widens ``inkReach`` after the block took new units, in
-    /// place of those with `removedLayouts`.
-    private func measureUnits(
+    /// Updates a block's content width and widens ``inkReach`` after the block took new fragments,
+    /// in place of those with `removedLayouts`.
+    private func measureFragments(
         at index: Int,
-        adding addedUnits: some Sequence<Unit>,
-        removing removedLayouts: [any UnitLayout] = []
+        adding addedFragments: some Sequence<Fragment>,
+        removing removedLayouts: [any LayoutFragment] = []
     ) {
-        entries[index].measureContentWidth(adding: addedUnits, removing: removedLayouts)
-        for unit in addedUnits {
-            include(unit.layout)
+        entries[index].measureContentWidth(adding: addedFragments, removing: removedLayouts)
+        for fragment in addedFragments {
+            include(fragment.layout)
         }
     }
 
-    /// Widens ``inkReach`` to a unit and records its open formulas that show their source.
-    private func include(_ layout: any UnitLayout) {
+    /// Widens ``inkReach`` to a fragment and records its open formulas that show their source.
+    private func include(_ layout: any LayoutFragment) {
         inkReach.include(layout)
         formulasShownAsSource.formUnion(layout.openFormulasShownAsSource)
     }
@@ -3360,10 +3382,10 @@ package final class DocumentLayout {
     /// Markers that are higher than the first line of their card start above the card.
     private func place(at index: Int) {
         entries[index].top = placedTop(at: index)
-        if entries[index].isMarker, !entries[index].units.isEmpty {
+        if entries[index].isMarker, !entries[index].fragments.isEmpty {
             let offset = markerOffset(at: index)
             entries[index].top += min(0, offset)
-            entries[index].units[0].offset = max(0, offset)
+            entries[index].fragments[0].offset = max(0, offset)
         }
         let hasMarker = index > 0 && entries[index - 1].isMarker
         entries[index].markerHeight =
@@ -3386,7 +3408,7 @@ package final class DocumentLayout {
     /// with the language. Beside a table, it is the first line of the header row. Beside a
     /// renderer's view, the markers start at the top of the view.
     private func markerOffset(at index: Int) -> CGFloat {
-        guard let marker = entries[index].units.first?.layout.lines.first,
+        guard let marker = entries[index].fragments.first?.layout.lines.first,
             let card = entries[safe: index + 1], !card.isCustom
         else {
             return 0
@@ -3395,7 +3417,7 @@ package final class DocumentLayout {
         let baseline: CGFloat
         if let header = style.codeHeader, card.plan.rootKind == .code {
             baseline = header.baseline
-        } else if let line = card.units.first?.layout.lines.first {
+        } else if let line = card.fragments.first?.layout.lines.first {
             baseline = padding(of: card).top + line.baseline
         } else {
             return 0
@@ -3439,13 +3461,13 @@ package final class DocumentLayout {
     /// Returns the whole points that a block moves down by so that ink stays clear of the ink above
     /// it, if the block were placed at a height.
     ///
-    /// The ink of a block of text is the ink of its first or its last unit, once that unit is laid
-    /// out. A card, a renderer's view and a block with a background count as ink across their
-    /// frames, and so does a block above whose last unit is not laid out yet. The ink of a unit in
-    /// an earlier block counts too where it reaches past the blocks in between, as it can while
-    /// they wait for their layout. The top of the document counts as ink above the first block. The
-    /// block moves only when the ink of a unit on one side can leave its line, as
-    /// ``distance(from:to:)`` keeps the units of a block apart.
+    /// The ink of a block of text is the ink of its first or its last fragment, once that fragment
+    /// is laid out. A card, a renderer's view and a block with a background count as ink across
+    /// their frames, and so does a block above whose last fragment is not laid out yet. The ink of
+    /// a fragment in an earlier block counts too where it reaches past the blocks in between, as it
+    /// can while they wait for their layout. The top of the document counts as ink above the first
+    /// block. The block moves only when the ink of a fragment on one side can leave its line, as
+    /// ``distance(from:to:)`` keeps the fragments of a block apart.
     private func inkClearance(above index: Int, at top: CGFloat) -> CGFloat {
         guard let lower = topInk(of: entries[index], at: top) else {
             return 0
@@ -3467,15 +3489,15 @@ package final class DocumentLayout {
     }
 
     /// Returns the highest ink of a block if it were placed at a height, or `nil` when the block
-    /// has no laid-out unit.
+    /// has no laid-out fragment.
     ///
-    /// The ink is that of the first laid-out unit, also when units before it wait for their layout,
-    /// because ink from above can reach past the space that the document keeps for them.
+    /// The ink is that of the first laid-out fragment, also when fragments before it wait for their
+    /// layout, because ink from above can reach past the space that the document keeps for them.
     private func topInk(of entry: Entry, at top: CGFloat) -> InkEdge? {
         if framesInk(entry) {
             return InkEdge(y: top - padding(of: entry).top, isCore: false)
         }
-        return entry.units.first.flatMap { first in
+        return entry.fragments.first.flatMap { first in
             first.layout.verticalInkExtent.map { ink in
                 InkEdge(
                     y: top + first.offset + ink.lowerBound,
@@ -3485,13 +3507,13 @@ package final class DocumentLayout {
         }
     }
 
-    /// Returns the lowest ink of a block, or `nil` when its last unit is not laid out.
+    /// Returns the lowest ink of a block, or `nil` when its last fragment is not laid out.
     private func bottomInk(of entry: Entry) -> InkEdge? {
         if framesInk(entry) {
             return InkEdge(y: bottom(of: entry), isCore: false)
         }
-        guard entry.firstUnitIndex + entry.units.count == entry.plan.count,
-            let last = entry.units.last, let ink = last.layout.verticalInkExtent
+        guard entry.firstFragmentIndex + entry.fragments.count == entry.plan.count,
+            let last = entry.fragments.last, let ink = last.layout.verticalInkExtent
         else {
             return nil
         }
@@ -3525,8 +3547,8 @@ package final class DocumentLayout {
     /// a background and in a code block or a display formula on a card, the padding grows by whole
     /// points at an edge where the ink does so. The background or the card then holds all of the
     /// block's ink, and the style's padding stays between them. Ink that joins the lines around it,
-    /// which ``UnitLayout/clearInkExtent`` leaves out, uses the style's padding instead. The bottom
-    /// padding is at least large enough for ink that drawing moves down by ``drawingShift``.
+    /// which ``LayoutFragment/clearInkExtent`` leaves out, uses the style's padding instead. The
+    /// bottom padding is at least large enough for ink that drawing moves down by ``drawingShift``.
     private func padding(of entry: Entry) -> BlockPadding {
         guard !entry.isCustom else {
             return .zero
@@ -3539,7 +3561,7 @@ package final class DocumentLayout {
         else {
             return padding
         }
-        if let first = entry.units.first, first.layout.inkCanLeaveItsLine,
+        if let first = entry.fragments.first, first.layout.inkCanLeaveItsLine,
             let ink = first.layout.verticalInkExtent
         {
             let clearInk = first.layout.clearInkExtent?.lowerBound ?? .infinity
@@ -3548,7 +3570,7 @@ package final class DocumentLayout {
                 Self.clearance(overlap: -(first.offset + ink.lowerBound) - padding.top)
             )
         }
-        if let last = entry.units.last, last.layout.inkCanLeaveItsLine,
+        if let last = entry.fragments.last, last.layout.inkCanLeaveItsLine,
             let ink = last.layout.verticalInkExtent
         {
             let clearInk = last.layout.clearInkExtent?.upperBound ?? -.infinity
@@ -3561,22 +3583,22 @@ package final class DocumentLayout {
         return padding
     }
 
-    /// Returns the card that a part of a unit lies on.
+    /// Returns the card that a part of a fragment lies on.
     ///
     /// - Parameters:
-    ///   - unit: The unit.
-    ///   - formulaCard: The card in the unit's ``UnitLayout/formulaCards`` that holds the part, or
-    ///     `nil` for any other part.
-    /// - Returns: The card of the unit's block, or that of the formula, or `nil` for a part without
-    ///   a card.
-    func card(of unit: PlacedUnit, formulaCard: FormulaCard?) -> CardInterior? {
+    ///   - fragment: The fragment.
+    ///   - formulaCard: The card in the fragment's ``LayoutFragment/formulaCards`` that holds the
+    ///     part, or `nil` for any other part.
+    /// - Returns: The card of the fragment's block, or that of the formula, or `nil` for a part
+    ///   without a card.
+    func card(of fragment: PlacedFragment, formulaCard: FormulaCard?) -> CardInterior? {
         if let formulaCard {
             return CardInterior(
-                id: CardID(block: unit.id.block, formulaPiece: formulaCard.id),
+                id: CardID(block: fragment.id.block, formulaPiece: formulaCard.id),
                 columns: max(0, formulaCard.frame.minX)..<formulaCard.frame.maxX
             )
         }
-        guard let id = unit.card, let position = positions[Key(id: id.block)],
+        guard let id = fragment.card, let position = positions[Key(id: id.block)],
             let kind = entries[position].cardKind
         else {
             return nil
@@ -3589,12 +3611,12 @@ package final class DocumentLayout {
         return CardInterior(id: id, columns: left..<max(left, right))
     }
 
-    /// Counts the units of a block.
+    /// Counts the elements of a block.
     ///
     /// - Parameter id: The id of the block.
-    /// - Returns: The number of units with those that are not laid out yet, or 0 if the document
+    /// - Returns: The number of elements with those that are not laid out yet, or 0 if the document
     ///   has no block with the id.
-    func unitCount(ofBlock id: UInt64) -> Int {
+    func elementCount(ofBlock id: UInt64) -> Int {
         positions[Key(id: id)].map { entries[$0].plan.count } ?? 0
     }
 
@@ -3608,7 +3630,7 @@ package final class DocumentLayout {
     ///   removed or replaced the table.
     func headerText(ofColumn column: Int, inTableWithRow id: LayoutFragmentID) -> SpokenText? {
         guard let index = entryIndex(of: id),
-            let header = entries[index].plan.sharedUnits(from: 0, to: 1).first
+            let header = entries[index].plan.sharedElements(from: 0, to: 1).first
         else {
             return nil
         }
@@ -3656,11 +3678,11 @@ package final class DocumentLayout {
 
     /// Returns the style of a block's layout.
     ///
-    /// A block that shows a renderer's view, and a block without units, take the latest
+    /// A block that shows a renderer's view, and a block without fragments, take the latest
     /// ``style``.
     private func styleReference(of entry: Entry) -> StyleReference {
-        if entry.keepsItsStyle, let unitsStyle = entry.unitsStyle {
-            return unitsStyle
+        if entry.keepsItsStyle, let fragmentsStyle = entry.fragmentsStyle {
+            return fragmentsStyle
         }
         return styleReference
     }
@@ -3711,9 +3733,9 @@ package final class DocumentLayout {
         dueFarKeys = []
     }
 
-    /// Lays out every built-in block again in layout jobs, from its first unit.
+    /// Lays out every built-in block again in layout jobs, from its first fragment.
     ///
-    /// Each block keeps its units until a job's results replace them.
+    /// Each block keeps its fragments until a job's results replace them.
     private func invalidateLayout() {
         startLayoutGeneration()
         for index in entries.indices where !entries[index].isCustom {
@@ -3760,15 +3782,15 @@ package final class DocumentLayout {
         return false
     }
 
-    /// Returns whether every built-in block in an area shows units of its current revision in
+    /// Returns whether every built-in block in an area shows fragments of its current revision in
     /// the current style.
     ///
-    /// After a new width or style, a block keeps showing its earlier units until a layout job
+    /// After a new width or style, a block keeps showing its earlier fragments until a layout job
     /// lays it out again. The benchmark calls this to measure how long the visible blocks take.
     ///
     /// - Parameter visible: The heights to check, in points from the top of the document.
-    /// - Returns: `false` if a block in the area shows earlier units, units in an earlier style,
-    ///   or an estimated height.
+    /// - Returns: `false` if a block in the area shows earlier fragments, fragments in an earlier
+    ///   style, or an estimated height.
     package func hasCurrentLayout(in visible: Range<CGFloat>) -> Bool {
         var index = entries.partitioningIndex { contentBottom(of: $0) > visible.lowerBound }
         while index < entries.count, entries[index].top < visible.upperBound {
@@ -3785,8 +3807,8 @@ package final class DocumentLayout {
         return true
     }
 
-    /// Returns whether the visible area shows units of a block that are not laid out and so have
-    /// only an estimated height.
+    /// Returns whether the visible area shows fragments of a block that are not laid out and so
+    /// have only an estimated height.
     ///
     /// A block that is not laid out at all counts only if its estimated height is more than zero. A
     /// block that a change adds after the first layout has no height until a job lays it out, unless
@@ -3795,12 +3817,12 @@ package final class DocumentLayout {
         guard !entry.isCustom else {
             return false
         }
-        guard let first = entry.units.first, let last = entry.units.last else {
+        guard let first = entry.fragments.first, let last = entry.fragments.last else {
             return entry.estimate > 0
         }
         let shownTop = max(visible.lowerBound, entry.top)
         let shownBottom = min(visible.upperBound, entry.top + entry.height)
-        if entry.firstUnitIndex > 0, shownTop < entry.top + first.offset {
+        if entry.firstFragmentIndex > 0, shownTop < entry.top + first.offset {
             return true
         }
         return entry.isPartial && shownBottom > entry.top + last.offset + last.layout.height
@@ -3844,7 +3866,7 @@ package final class DocumentLayout {
         where pending[entries[index].key] != nil && entries[index].laidOutRevision == nil
             && !entries[index].isCustom
         {
-            let work = work(at: index, fromUnit: 0, sharesUnits: true, measuring: .none)
+            let work = work(at: index, fromElement: 0, sharesElements: true, measuring: .none)
             guard
                 let result = Self.recentLayout(work, in: recentBlocks)
                     ?? firstLayout(work, sharingWith: recentBlocks, while: { clock.now < deadline })
@@ -3875,7 +3897,7 @@ package final class DocumentLayout {
             return nil
         }
         return blocks.block(
-            units: work.units,
+            elements: work.elements,
             codeColors: work.codeColors,
             cardInsets: work.cardInsets,
             tableRoom: work.table?.room
@@ -3884,8 +3906,8 @@ package final class DocumentLayout {
 
     /// Lays out a whole block for the first frame and keeps it for the other views of the frame.
     ///
-    /// - Returns: The layout, or `nil` if the time ends before the last unit or if a unit is too
-    ///   long to lay out on the main actor.
+    /// - Returns: The layout, or `nil` if the time ends before the last fragment or if a fragment
+    ///   is too long to lay out on the main actor.
     private func firstLayout(
         _ work: Work,
         sharingWith blocks: RecentBlockLayouts.Blocks?,
@@ -3898,7 +3920,7 @@ package final class DocumentLayout {
             work,
             width: width,
             style: styleReference.core,
-            maximumUnitLength: Self.largestSynchronousUnit
+            maximumElementLength: Self.largestSynchronousElement
         ) { _ in hasTime() }
         guard result.isComplete else {
             return nil
@@ -3906,7 +3928,7 @@ package final class DocumentLayout {
         if work.table?.measured == nil {
             blocks?.keep(
                 RecentBlockLayouts.Block(
-                    units: result.units,
+                    fragments: result.fragments,
                     table: result.table,
                     tableRoom: work.table?.room,
                     codeColors: work.codeColors,
@@ -3917,20 +3939,20 @@ package final class DocumentLayout {
         return result
     }
 
-    /// Lays out the units in the visible area on the main actor.
+    /// Lays out the fragments in the visible area on the main actor.
     ///
-    /// The first time, it then lays out more units from the top while ``synchronousBudget`` lasts.
-    /// A view calls this before it first draws the document, so that its first frame shows text.
-    /// Beyond the visible units, it lays out only blocks that no running job lays out already. The
-    /// rest of the document keeps its estimated height until a job lays it out. If a scroll shows a
-    /// block with an estimated height before then, the view calls this again for the new area. Each
-    /// later call calls ``onChange`` only if it lays out new units.
+    /// The first time, it then lays out more fragments from the top while ``synchronousBudget``
+    /// lasts. A view calls this before it first draws the document, so that its first frame shows
+    /// text. Beyond the visible fragments, it lays out only blocks that no running job lays out
+    /// already. The rest of the document keeps its estimated height until a job lays it out. If a
+    /// scroll shows a block with an estimated height before then, the view calls this again for the
+    /// new area. Each later call calls ``onChange`` only if it lays out new fragments.
     ///
-    /// If the visible area follows the anchor, units above the laid-out text at the anchor go in
-    /// from the bottom up, so that text stays in place. The visible area then moves with it, and
+    /// If the visible area follows the anchor, fragments above the laid-out text at the anchor go
+    /// in from the bottom up, so that text stays in place. The visible area then moves with it, and
     /// blocks above that it reaches are laid out from their bottom up too. If estimated space stays
-    /// above those units in the visible area and they come out shorter than their estimates, that
-    /// space takes the difference instead. The text in view then stays where it was, so the
+    /// above those fragments in the visible area and they come out shorter than their estimates,
+    /// that space takes the difference instead. The text in view then stays where it was, so the
     /// anchor cannot cross the estimated space to text above it before a job lays it out.
     ///
     /// While no frame has shown the first screen that a job laid out for the blocks of a parse off
@@ -3972,7 +3994,7 @@ package final class DocumentLayout {
                 guard entries[index].top < visible.upperBound else {
                     break
                 }
-                if layoutVisibleUnits(at: index, in: &visible, anchor: followedAnchor) {
+                if layoutVisibleElements(at: index, in: &visible, anchor: followedAnchor) {
                     firstChange = firstChange ?? index
                 }
                 index += 1
@@ -3985,7 +4007,7 @@ package final class DocumentLayout {
             entries[index].top + entries[index].height > visible.lowerBound
         {
             let topBelow = entries[index + 1].top
-            if layoutUnitsAboveAnchor(at: index, in: visible) {
+            if layoutElementsAboveAnchor(at: index, in: visible) {
                 place(at: index)
                 place(at: index + 1)
                 let shift = entries[index + 1].top - topBelow
@@ -4039,13 +4061,13 @@ package final class DocumentLayout {
     /// move the text. A view that keeps showing the end of the document shows more of the text
     /// above when they are smaller than the estimates.
     ///
-    /// A block goes into the job only if its first unit reaches into an area, because the job lays
-    /// out each block from its first unit and stops at the end of the area. A block that an area
-    /// meets deeper inside keeps its estimated height, and the view lays out its visible units on
-    /// the main actor once the job ends. A block that the job for the rest of the document lays out
-    /// already goes into this job too, because that job can take much longer. If that job has an
-    /// earlier text of the block, the block does not take its layout, because ``pending`` no longer
-    /// holds what changed since.
+    /// A block goes into the job only if its first fragment reaches into an area, because the job
+    /// lays out each block from its first fragment and stops at the end of the area. A block that
+    /// an area meets deeper inside keeps its estimated height, and the view lays out its visible
+    /// fragments on the main actor once the job ends. A block that the job for the rest of the
+    /// document lays out already goes into this job too, because that job can take much longer. If
+    /// that job has an earlier text of the block, the block does not take its layout, because
+    /// ``pending`` no longer holds what changed since.
     ///
     /// - Parameter visible: The visible heights, in points from the top of the document.
     /// - Returns: Whether a job started, which it does not when no block needs one.
@@ -4075,13 +4097,13 @@ package final class DocumentLayout {
                 if !entries[index].isCustom, entries[index].laidOutRevision == nil,
                     pending[key, default: 0] == 0,
                     top >= area.lowerBound || entries[index].plan.count < 2
-                        || top + unitTop(1, ofEntryAt: index) > area.lowerBound
+                        || top + fragmentTop(1, ofEntryAt: index) > area.lowerBound
                 {
                     work.append(
                         (
                             self.work(
                                 at: index,
-                                fromUnit: 0,
+                                fromElement: 0,
                                 preparesDrawing: true,
                                 measuring: .rows(height: area.upperBound - top)
                             ),
@@ -4147,40 +4169,41 @@ package final class DocumentLayout {
         return own
     }
 
-    /// Lays out the units of a block that the visible area shows with estimated heights, from where
-    /// the visible area starts to where it ends.
+    /// Lays out the fragments of a block that the visible area shows with estimated heights, from
+    /// where the visible area starts to where it ends.
     ///
-    /// The new units take the style of the block's units, or the latest style if it has none, so
-    /// the block keeps its place and its padding until a job lays it out in the latest style.
-    /// The new units take the places that their units have now, so the visible text does not move.
-    /// If the visible area starts in units that are laid out, the new units follow them. The area
-    /// also starts in a laid-out unit whose ink reaches into it below the unit's box.
+    /// The new fragments take the style of the block's fragments, or the latest style if it has
+    /// none, so the block keeps its place and its padding until a job lays it out in the latest
+    /// style. The new fragments take the places that their fragments have now, so the visible text
+    /// does not move. If the visible area starts in fragments that are laid out, the new fragments
+    /// follow them. The area also starts in a laid-out fragment whose ink reaches into it below the
+    /// fragment's box.
     ///
-    /// If the visible area starts above the laid-out units and reaches them or the ink that rises
-    /// from the first of them, and the anchor that it follows lies in those units, the new units go
-    /// above them from the bottom up. They stop once they fill the visible space above the laid-out
-    /// units or reach a unit too long to lay out on the main actor. The laid-out units then follow
-    /// the new ones, so the text in view stays in place, and the visible area moves with the
-    /// anchor. If it then ends below the laid-out units, more units follow them to its end. An
-    /// area that reaches only that ink does the same without an anchor, and keeps its place, so
-    /// the unit that draws the ink stays laid out.
+    /// If the visible area starts above the laid-out fragments and reaches them or the ink that
+    /// rises from the first of them, and the anchor that it follows lies in those fragments, the
+    /// new fragments go above them from the bottom up. They stop once they fill the visible space
+    /// above the laid-out fragments or reach a fragment too long to lay out on the main actor. The
+    /// laid-out fragments then follow the new ones, so the text in view stays in place, and the
+    /// visible area moves with the anchor. If it then ends below the laid-out fragments, more
+    /// fragments follow them to its end. An area that reaches only that ink does the same without
+    /// an anchor, and keeps its place, so the fragment that draws the ink stays laid out.
     ///
-    /// Otherwise the new units replace the block's units, and the part of the block above them
-    /// keeps its height as an estimate, so a block that the visible area meets deep inside does
-    /// not lay out everything above on the main actor. The next job lays out the whole block.
+    /// Otherwise the new fragments replace the block's fragments, and the part of the block above
+    /// them keeps its height as an estimate, so a block that the visible area meets deep inside
+    /// does not lay out everything above on the main actor. The next job lays out the whole block.
     ///
-    /// If several views in a window show the document, a block keeps the units of its current
+    /// If several views in a window show the document, a block keeps the fragments of its current
     /// revision, because another view can show them. The visible area then keeps its estimated
     /// height until the job lays out the whole block.
     ///
     /// - Parameters:
     ///   - index: The index of the block's entry.
     ///   - visible: The visible heights, in points from the top of the document. If the anchor
-    ///     moves with the block's laid-out units, the heights move with it.
+    ///     moves with the block's laid-out fragments, the heights move with it.
     ///   - anchor: Where the anchor was before this layout, or `nil` if the visible area does
     ///     not follow the anchor.
-    /// - Returns: Whether the block got new units.
-    private func layoutVisibleUnits(
+    /// - Returns: Whether the block got new elements.
+    private func layoutVisibleElements(
         at index: Int,
         in visible: inout Range<CGFloat>,
         anchor: AnchorLocation?
@@ -4192,127 +4215,130 @@ package final class DocumentLayout {
             return false
         }
         let key = entries[index].key
-        let unitCount = entries[index].plan.count
+        let elementCount = entries[index].plan.count
         let blockTop = entries[index].top
-        let unitsStyle = styleReference(of: entries[index])
-        let firstUnit = entries[index].firstUnitIndex
-        let laidOutUnits = firstUnit..<(firstUnit + entries[index].units.count)
-        let hasCurrentUnits = entries[index].laidOutRevision == entries[index].revision
+        let fragmentsStyle = styleReference(of: entries[index])
+        let firstElement = entries[index].firstFragmentIndex
+        let fragmentRange = firstElement..<(firstElement + entries[index].fragments.count)
+        let hasCurrentFragments = entries[index].laidOutRevision == entries[index].revision
         let visibleTop = visible.lowerBound
-        func inkReachesVisibleArea(_ unit: Int) -> Bool {
-            guard hasCurrentUnits, laidOutUnits.contains(unit) else {
+        func inkReachesVisibleArea(_ element: Int) -> Bool {
+            guard hasCurrentFragments, fragmentRange.contains(element) else {
                 return false
             }
-            let placed = entries[index].units[unit - firstUnit]
+            let placed = entries[index].fragments[element - firstElement]
             let ink = placed.layout.verticalInkExtent?.upperBound ?? 0
             return blockTop + placed.offset + ink > visibleTop
         }
-        var startUnit = (0..<max(0, unitCount - 1)).partitioningIndex {
-            blockTop + unitTop($0 + 1, ofEntryAt: index) > visibleTop
+        var startElement = (0..<max(0, elementCount - 1)).partitioningIndex {
+            blockTop + fragmentTop($0 + 1, ofEntryAt: index) > visibleTop
         }
-        if hasCurrentUnits {
-            var unit = min(startUnit, laidOutUnits.upperBound) - 1
-            while unit >= firstUnit {
-                let placed = entries[index].units[unit - firstUnit]
+        if hasCurrentFragments {
+            var element = min(startElement, fragmentRange.upperBound) - 1
+            while element >= firstElement {
+                let placed = entries[index].fragments[element - firstElement]
                 let reach = placed.offset + placed.layout.advance + inkReach.belowAdvance
                 guard blockTop + reach > visibleTop else {
                     break
                 }
-                if inkReachesVisibleArea(unit) {
-                    startUnit = unit
+                if inkReachesVisibleArea(element) {
+                    startElement = element
                 }
-                unit -= 1
+                element -= 1
             }
         }
-        let extendsUnits = hasCurrentUnits && laidOutUnits.contains(startUnit)
-        if extendsUnits {
-            startUnit = laidOutUnits.upperBound
-        } else if hasCurrentUnits, showsInSeveralViews {
+        let extendsFragments = hasCurrentFragments && fragmentRange.contains(startElement)
+        if extendsFragments {
+            startElement = fragmentRange.upperBound
+        } else if hasCurrentFragments, showsInSeveralViews {
             return false
         }
-        let rise = min(0, entries[index].units.first?.layout.verticalInkExtent?.lowerBound ?? 0)
-        let firstTop = entries[index].units.first?.offset ?? 0
-        let reachesUnits =
-            hasCurrentUnits && !laidOutUnits.isEmpty && startUnit < firstUnit
+        let rise = min(0, entries[index].fragments.first?.layout.verticalInkExtent?.lowerBound ?? 0)
+        let firstTop = entries[index].fragments.first?.offset ?? 0
+        let reachesFragments =
+            hasCurrentFragments && !fragmentRange.isEmpty && startElement < firstElement
             && blockTop + firstTop + rise < visible.upperBound
-        let followsUnits = anchor?.followsUnits(of: key, version: entries[index].version) == true
-        if reachesUnits, followsUnits || blockTop + firstTop >= visible.upperBound {
+        let followsFragments =
+            anchor?.followsFragments(of: key, version: entries[index].version) == true
+        if reachesFragments, followsFragments || blockTop + firstTop >= visible.upperBound {
             let space = blockTop + firstTop - visible.lowerBound
-            let filled = layoutUnitsUpward(at: index, before: firstUnit, filling: space)
-            if filled, followsUnits {
-                let kept = entries[index].units[firstUnit - entries[index].firstUnitIndex]
+            let filled = layoutElementsUpward(at: index, before: firstElement, filling: space)
+            if filled, followsFragments {
+                let kept = entries[index].fragments[
+                    firstElement - entries[index].firstFragmentIndex
+                ]
                 let shift = kept.offset - firstTop
                 visible = (visible.lowerBound + shift)..<(visible.upperBound + shift)
             }
-            let extended = layoutUnitsBelow(at: index, in: visible, anchor: anchor)
+            let extended = layoutElementsBelow(at: index, in: visible, anchor: anchor)
             return filled || extended
         }
-        guard startUnit < unitCount else {
+        guard startElement < elementCount else {
             return false
         }
         pending[key] = nil
-        let previous = extendsUnits ? entries[index].units.last : nil
-        let startTop = previous?.offset ?? unitTop(startUnit, ofEntryAt: index)
+        let previous = extendsFragments ? entries[index].fragments.last : nil
+        let startTop = previous?.offset ?? fragmentTop(startElement, ofEntryAt: index)
         let top = blockTop + startTop
         let result = Self.layout(
             work(
                 at: index,
-                fromUnit: startUnit,
-                sharesUnits: true,
-                style: unitsStyle,
+                fromElement: startElement,
+                sharesElements: true,
+                style: fragmentsStyle,
                 measuring: tableMeasuring(at: index, filling: visible.upperBound - top)
             ),
             width: width,
-            style: unitsStyle.core,
-            maximumUnitLength: Self.largestSynchronousUnit,
+            style: fragmentsStyle.core,
+            maximumElementLength: Self.largestSynchronousElement,
             frameRowCount: frameRowCounts[key] ?? 0,
             after: previous?.layout
         ) { top + $0 < visible.upperBound }
         if result.table != nil {
-            frameRowCounts[key, default: 0] += result.units.count
+            frameRowCounts[key, default: 0] += result.fragments.count
         }
-        guard !result.units.isEmpty else {
+        guard !result.fragments.isEmpty else {
             pending[key] = 0
             return false
         }
-        guard startUnit > 0 || entries[index].laidOutRevision != nil else {
+        guard startElement > 0 || entries[index].laidOutRevision != nil else {
             Self.release(install(consume result, at: index))
             return true
         }
-        var units: [Unit] = []
-        units.reserveCapacity(result.units.count)
+        var fragments: [Fragment] = []
+        fragments.reserveCapacity(result.fragments.count)
         var last = previous
-        for unit in result.units {
-            let laidOut = Unit(
+        for fragment in result.fragments {
+            let laidOut = Fragment(
                 serial: nextSerial,
-                shown: unit.shown,
-                layout: unit.layout,
-                lineRuns: unit.lineRuns,
-                offset: last.map { $0.offset + Self.distance(from: $0.layout, to: unit.layout) }
+                shown: fragment.shown,
+                layout: fragment.layout,
+                lineRuns: fragment.lineRuns,
+                offset: last.map { $0.offset + Self.distance(from: $0.layout, to: fragment.layout) }
                     ?? startTop
             )
-            units.append(laidOut)
+            fragments.append(laidOut)
             last = laidOut
             nextSerial += 1
         }
-        let end = result.firstUnit + result.units.count
-        if extendsUnits {
-            entries[index].units.append(contentsOf: units)
-            measureUnits(at: index, adding: units)
+        let end = result.firstElement + result.fragments.count
+        if extendsFragments {
+            entries[index].fragments.append(contentsOf: fragments)
+            measureFragments(at: index, adding: fragments)
         } else {
-            let replaced = entries[index].units
-            entries[index].units = units
+            let replaced = entries[index].fragments
+            entries[index].fragments = fragments
             Self.release(consume replaced)
-            measureUnits(at: index)
-            entries[index].firstUnitIndex = result.firstUnit
+            measureFragments(at: index)
+            entries[index].firstFragmentIndex = result.firstElement
         }
         entries[index].laidOutRevision = result.revision
-        entries[index].keepTable(result.table, style: unitsStyle)
-        entries[index].unitsStyle = unitsStyle
-        entries[index].unitsWidth = width
-        entries[index].unitsCardInsets = result.cardInsets
+        entries[index].keepTable(result.table, style: fragmentsStyle)
+        entries[index].fragmentsStyle = fragmentsStyle
+        entries[index].fragmentsWidth = width
+        entries[index].fragmentsCardInsets = result.cardInsets
         entries[index].isPartial = true
-        entries[index].estimate = estimateHeight(of: entries[index], units: end..<unitCount)
+        entries[index].estimate = estimateHeight(of: entries[index], elements: end..<elementCount)
         pending[key] = 0
         hasLaidOut = true
         return true
@@ -4324,23 +4350,23 @@ package final class DocumentLayout {
     /// lays out the visible part of that block from its bottom up. Above an estimated top, the
     /// blocks keep their estimates, so the anchor keeps following the laid-out text below them.
     private func hasLaidOutTop(_ entry: Entry) -> Bool {
-        entry.isCustom || (!entry.units.isEmpty && entry.firstUnitIndex == 0)
+        entry.isCustom || (!entry.fragments.isEmpty && entry.firstFragmentIndex == 0)
     }
 
     /// Adds height to the estimated space nearest above the laid-out text at the anchor, so that
     /// this text stays in place.
     ///
-    /// The search goes up from the anchored block while the blocks reach into the visible area.
-    /// A block without units has that space, and so has the estimated end of a block above the
-    /// anchored one and the estimated top of any of them. Units laid out for an earlier width or
-    /// style still show text, so they count as laid out.
+    /// The search goes up from the anchored block while the blocks reach into the visible area. A
+    /// block without fragments has that space, and so has the estimated end of a block above the
+    /// anchored one and the estimated top of any of them. Fragments laid out for an earlier width
+    /// or style still show text, so they count as laid out.
     ///
     /// - Parameters:
     ///   - start: The index of the anchored block.
     ///   - visible: The visible heights, in points from the top of the document.
     ///   - height: The height in points to add.
     /// - Returns: The index of the block that got the height. It is `nil` if laid-out text fills
-    ///   the visible area above the anchor, or if the space is above units that another view
+    ///   the visible area above the anchor, or if the space is above fragments that another view
     ///   shows.
     private func growEstimatedSpace(
         above start: Int,
@@ -4350,18 +4376,19 @@ package final class DocumentLayout {
         var index = start
         while index >= 0, entries[index].top + entries[index].height > visible.lowerBound {
             let entry = entries[index]
-            let hasEstimatedEnd = entry.firstUnitIndex + entry.units.count < entry.plan.count
+            let hasEstimatedEnd =
+                entry.firstFragmentIndex + entry.fragments.count < entry.plan.count
             if entry.isCustom || entry.isMarker {
                 index -= 1
-            } else if entry.units.isEmpty || (index < start && hasEstimatedEnd) {
+            } else if entry.fragments.isEmpty || (index < start && hasEstimatedEnd) {
                 entries[index].estimate += height
                 return index
-            } else if entry.firstUnitIndex > 0 {
+            } else if entry.firstFragmentIndex > 0 {
                 guard !showsInSeveralViews else {
                     return nil
                 }
-                for position in entry.units.indices {
-                    entries[index].units[position].offset += height
+                for position in entry.fragments.indices {
+                    entries[index].fragments[position].offset += height
                 }
                 return index
             } else {
@@ -4373,44 +4400,45 @@ package final class DocumentLayout {
 
     /// Lays out the visible part of a block above the anchor from its bottom up.
     ///
-    /// The view keeps the text at the anchor in place, so the block grows or shrinks at its top.
-    /// If its laid-out units reach its end, the new units go above them. Otherwise the new units
-    /// replace them, from the last unit of the block up.
+    /// The view keeps the text at the anchor in place, so the block grows or shrinks at its top. If
+    /// its laid-out fragments reach its end, the new fragments go above them. Otherwise the new
+    /// fragments replace them, from the last fragment of the block up.
     ///
-    /// The units fill the space down to where the block must end for the block below it to stay in
-    /// place, with the padding and spacing of the latest style of both. A block keeps its place
+    /// The fragments fill the space down to where the block must end for the block below it to stay
+    /// in place, with the padding and spacing of the latest style of both. A block keeps its place
     /// from before a style change until the document places the blocks again.
     ///
     /// - Parameters:
     ///   - index: The index of the block's entry.
     ///   - visible: The visible heights, in points from the top of the document.
-    /// - Returns: Whether the block got new units.
-    private func layoutUnitsAboveAnchor(at index: Int, in visible: Range<CGFloat>) -> Bool {
+    /// - Returns: Whether the block got new elements.
+    private func layoutElementsAboveAnchor(at index: Int, in visible: Range<CGFloat>) -> Bool {
         guard !entries[index].isCustom,
             entries[index].laidOutRevision == nil || showsEstimate(entries[index], in: visible)
         else {
             return false
         }
-        let hasCurrentUnits =
+        let hasCurrentFragments =
             entries[index].laidOutRevision == entries[index].revision
-            && !entries[index].units.isEmpty
-        if hasCurrentUnits, showsInSeveralViews {
+            && !entries[index].fragments.isEmpty
+        if hasCurrentFragments, showsInSeveralViews {
             return false
         }
-        let firstUnit = entries[index].firstUnitIndex
-        let unitCount = entries[index].plan.count
-        let reachesEnd = hasCurrentUnits && firstUnit + entries[index].units.count == unitCount
+        let firstElement = entries[index].firstFragmentIndex
+        let elementCount = entries[index].plan.count
+        let reachesEnd =
+            hasCurrentFragments && firstElement + entries[index].fragments.count == elementCount
         let height = entries[index].height
         let gapBelow = placedTop(at: index + 1) - entries[index].top - height
         let top = entries[index + 1].top - gapBelow - height
         let space =
-            top + (reachesEnd ? entries[index].units[0].offset : height) - visible.lowerBound
+            top + (reachesEnd ? entries[index].fragments[0].offset : height) - visible.lowerBound
         guard space > 0 else {
             return false
         }
-        return layoutUnitsUpward(
+        return layoutElementsUpward(
             at: index,
-            before: reachesEnd ? firstUnit : unitCount,
+            before: reachesEnd ? firstElement : elementCount,
             filling: space
         )
     }
@@ -4428,137 +4456,138 @@ package final class DocumentLayout {
         return showsEarlierText ? .none : .rows(height: height)
     }
 
-    /// Lays out the units of a block above one of its units, from the bottom up, until they fill
-    /// a height in points or reach a unit too long to lay out on the main actor.
+    /// Lays out the fragments of a block above one of its fragments, from the bottom up, until they
+    /// fill a height in points or reach a fragment too long to lay out on the main actor.
     ///
-    /// If the block's laid-out units of its current plan start at that unit, they stay and follow
-    /// the new units. Otherwise the new units replace them. The new units start at the estimated
-    /// place of the first of them.
+    /// If the block's laid-out fragments of its current plan start at that fragment, they stay and
+    /// follow the new fragments. Otherwise the new fragments replace them. The new fragments start
+    /// at the estimated place of the first of them.
     ///
     /// - Parameters:
     ///   - index: The index of the block's entry.
-    ///   - end: The index of the unit to lay out above, or the number of units to lay out the
+    ///   - end: The index of the element to lay out above, or the number of elements to lay out the
     ///     block from its end.
-    ///   - space: The height in points that the new units should fill.
-    /// - Returns: Whether the block got new units.
-    private func layoutUnitsUpward(
+    ///   - space: The height in points that the new fragments should fill.
+    /// - Returns: Whether the block got new elements.
+    private func layoutElementsUpward(
         at index: Int,
         before end: Int,
         filling space: CGFloat
     ) -> Bool {
         let key = entries[index].key
-        let unitsStyle = styleReference(of: entries[index])
-        let keepsUnits =
+        let fragmentsStyle = styleReference(of: entries[index])
+        let keepsFragments =
             entries[index].laidOutRevision == entries[index].revision
-            && !entries[index].units.isEmpty && entries[index].firstUnitIndex == end
+            && !entries[index].fragments.isEmpty && entries[index].firstFragmentIndex == end
         pending[key] = nil
         let result = Self.layoutBackward(
             work(
                 at: index,
-                fromUnit: 0,
-                toUnit: end,
-                sharesUnits: true,
-                style: unitsStyle,
+                fromElement: 0,
+                toElement: end,
+                sharesElements: true,
+                style: fragmentsStyle,
                 measuring: tableMeasuring(at: index, filling: space)
             ),
             width: width,
-            style: unitsStyle.core,
-            maximumUnitLength: Self.largestSynchronousUnit,
+            style: fragmentsStyle.core,
+            maximumElementLength: Self.largestSynchronousElement,
             frameRowCount: frameRowCounts[key] ?? 0,
-            unitBelow: keepsUnits ? entries[index].units[0].layout : nil
+            fragmentBelow: keepsFragments ? entries[index].fragments[0].layout : nil
         ) { $0 < space }
         if result.table != nil {
-            frameRowCounts[key, default: 0] += result.units.count
+            frameRowCounts[key, default: 0] += result.fragments.count
         }
         pending[key] = 0
-        guard !result.units.isEmpty else {
+        guard !result.fragments.isEmpty else {
             return false
         }
-        var units: [Unit] = []
-        units.reserveCapacity(result.units.count)
-        var offset = unitTop(result.firstUnit, ofEntryAt: index)
-        for unit in result.units {
-            if let previous = units.last {
-                offset = previous.offset + Self.distance(from: previous.layout, to: unit.layout)
+        var fragments: [Fragment] = []
+        fragments.reserveCapacity(result.fragments.count)
+        var offset = fragmentTop(result.firstElement, ofEntryAt: index)
+        for fragment in result.fragments {
+            if let previous = fragments.last {
+                offset = previous.offset + Self.distance(from: previous.layout, to: fragment.layout)
             }
-            units.append(
-                Unit(
+            fragments.append(
+                Fragment(
                     serial: nextSerial,
-                    shown: unit.shown,
-                    layout: unit.layout,
-                    lineRuns: unit.lineRuns,
+                    shown: fragment.shown,
+                    layout: fragment.layout,
+                    lineRuns: fragment.lineRuns,
                     offset: offset
                 )
             )
             nextSerial += 1
         }
-        if keepsUnits {
-            entries[index].units.insert(contentsOf: units, at: 0)
-            measureUnits(at: index, adding: units)
-            entries[index].stackUnits(from: units.count)
+        if keepsFragments {
+            entries[index].fragments.insert(contentsOf: fragments, at: 0)
+            measureFragments(at: index, adding: fragments)
+            entries[index].stackFragments(from: fragments.count)
         } else {
-            let replaced = entries[index].units
-            entries[index].units = units
+            let replaced = entries[index].fragments
+            entries[index].fragments = fragments
             Self.release(consume replaced)
-            measureUnits(at: index)
+            measureFragments(at: index)
         }
-        let unitCount = entries[index].units.count
-        entries[index].firstUnitIndex = result.firstUnit
+        let elementCount = entries[index].fragments.count
+        entries[index].firstFragmentIndex = result.firstElement
         entries[index].laidOutRevision = result.revision
-        entries[index].keepTable(result.table, style: unitsStyle)
-        entries[index].unitsStyle = unitsStyle
-        entries[index].unitsWidth = width
-        entries[index].unitsCardInsets = result.cardInsets
+        entries[index].keepTable(result.table, style: fragmentsStyle)
+        entries[index].fragmentsStyle = fragmentsStyle
+        entries[index].fragmentsWidth = width
+        entries[index].fragmentsCardInsets = result.cardInsets
         entries[index].isPartial = true
         entries[index].estimate = estimateHeight(
             of: entries[index],
-            units: (result.firstUnit + unitCount)..<entries[index].plan.count
+            elements: (result.firstElement + elementCount)..<entries[index].plan.count
         )
         hasLaidOut = true
         return true
     }
 
-    /// Lays out more units of a block after its laid-out units, to the end of the visible area.
+    /// Lays out more fragments of a block after its laid-out fragments, to the end of the visible
+    /// area.
     ///
-    /// Nothing is laid out when the laid-out units start below the visible area, which only the
+    /// Nothing is laid out when the laid-out fragments start below the visible area, which only the
     /// ink that rises from them then reaches.
     ///
-    /// - Returns: Whether the block got new units.
-    private func layoutUnitsBelow(
+    /// - Returns: Whether the block got new elements.
+    private func layoutElementsBelow(
         at index: Int,
         in visible: Range<CGFloat>,
         anchor: AnchorLocation?
     ) -> Bool {
         let firstTop = min(
-            entries[index].top + (entries[index].units.first?.offset ?? 0),
+            entries[index].top + (entries[index].fragments.first?.offset ?? 0),
             visible.upperBound
         )
         var below = max(visible.lowerBound, firstTop)..<visible.upperBound
         guard !below.isEmpty else {
             return false
         }
-        return layoutVisibleUnits(at: index, in: &below, anchor: anchor)
+        return layoutVisibleElements(at: index, in: &below, anchor: anchor)
     }
 
-    /// Returns the distance in points from the top of a block to the top of one of its units, or
-    /// to the bottom of the last unit for the number of units.
+    /// Returns the distance in points from the top of a block to the top of one of its fragments,
+    /// or to the bottom of the last fragment for the number of fragments.
     ///
-    /// The first call after a change to the block's units, its style or the width sums the
-    /// estimated heights of the units from the first changed one. Later calls take the same time
-    /// for any number of units. See ``Entry/unitTop(_:)`` for how the places follow the laid-out
-    /// units and the estimates.
-    private func unitTop(_ unit: Int, ofEntryAt index: Int) -> CGFloat {
+    /// The first call after a change to the block's fragments, its style or the width sums the
+    /// estimated heights of the fragments from the first changed one. Later calls take the same
+    /// time for any number of fragments. See ``Entry/fragmentTop(_:)`` for how the places follow
+    /// the laid-out fragments and the estimates.
+    private func fragmentTop(_ element: Int, ofEntryAt index: Int) -> CGFloat {
         let estimator = styleReference(of: entries[index]).estimator(of: entries[index].plan)
         entries[index].sumEstimatedHeights(
             width: estimateWidth(of: entries[index], inWidth: width),
             estimator: estimator,
             imageRenderer: imageRenderer
         )
-        return entries[index].unitTop(unit)
+        return entries[index].fragmentTop(element)
     }
 
-    /// Lays out a block that has no units yet, one unit after another while `shouldContinue`
-    /// returns `true` for the bottom of the units so far.
+    /// Lays out a block that has no fragments yet, one fragment after another while
+    /// `shouldContinue` returns `true` for the bottom of the fragments so far.
     private func layoutNow(at index: Int, while shouldContinue: (_ bottom: CGFloat) -> Bool) {
         guard entries[index].laidOutRevision == nil, !entries[index].isCustom,
             !takesTextFromAbove(at: index)
@@ -4566,13 +4595,13 @@ package final class DocumentLayout {
             return
         }
         let result = Self.layout(
-            work(at: index, fromUnit: 0, sharesUnits: true, measuring: .none),
+            work(at: index, fromElement: 0, sharesElements: true, measuring: .none),
             width: width,
             style: styleReference.core,
-            maximumUnitLength: Self.largestSynchronousUnit,
+            maximumElementLength: Self.largestSynchronousElement,
             while: shouldContinue
         )
-        guard !result.units.isEmpty else {
+        guard !result.fragments.isEmpty else {
             return
         }
         pending[entries[index].key] = nil
@@ -4581,12 +4610,12 @@ package final class DocumentLayout {
 
     private func estimateHeight(
         of entry: Entry,
-        units: Range<Int>,
+        elements: Range<Int>,
         width: CGFloat? = nil
     ) -> CGFloat {
         styleReference(of: entry).estimator(of: entry.plan).height(
             of: entry.plan,
-            units: units,
+            elements: elements,
             width: estimateWidth(of: entry, inWidth: width ?? self.width),
             imageRenderer: imageRenderer
         )
@@ -4600,35 +4629,35 @@ package final class DocumentLayout {
         entry.plan.rootKind == .table ? width - shownCardInsets(of: entry).leading : width
     }
 
-    /// Returns what laying out the units of a block from one of them needs.
+    /// Returns what laying out the fragments of a block from one of them needs.
     ///
     /// - Parameters:
     ///   - index: The index of the block's entry.
-    ///   - unit: The index of the first unit to lay out.
-    ///   - end: The index of the unit to stop before. Without it, the work goes to the end of
+    ///   - element: The index of the first element to lay out.
+    ///   - end: The index of the element to stop before. Without it, the work goes to the end of
     ///     the block.
-    ///   - keepsUnitsAfter: Whether the block keeps the layouts of the units from `end` on.
-    ///   - preparesDrawing: Whether the work also does what the first draw of each unit would do
-    ///     on the main thread. Pass `true` for work that runs off the main actor.
-    ///   - sharesUnits: Whether the work shares the storage of the block's units instead of
+    ///   - keepsFragmentsAfter: Whether the block keeps the layouts of the fragments from `end` on.
+    ///   - preparesDrawing: Whether the work also does what the first draw of each fragment would
+    ///     do on the main thread. Pass `true` for work that runs off the main actor.
+    ///   - sharesElements: Whether the work shares the storage of the block's elements instead of
     ///     copying them. Pass `true` only for a layout that ends before the block can change,
     ///     such as one on the main actor. Otherwise the next change to the block copies every
-    ///     unit while the work lives.
+    ///     element while the work lives.
     ///   - reference: The style that the work lays out in, or `nil` for the latest one.
     ///   - tableMeasuring: How much of a long table the work may measure.
-    /// - Returns: The work for ``layout(_:width:style:maximumUnitLength:while:)``.
+    /// - Returns: The work for ``layout(_:width:style:maximumElementLength:while:)``.
     private func work(
         at index: Int,
-        fromUnit unit: Int,
-        toUnit end: Int = .max,
-        keepsUnitsAfter: Bool = false,
+        fromElement element: Int,
+        toElement end: Int = .max,
+        keepsFragmentsAfter: Bool = false,
         preparesDrawing: Bool = false,
-        sharesUnits: Bool = false,
+        sharesElements: Bool = false,
         style reference: StyleReference? = nil,
         measuring tableMeasuring: TableMeasuring = .everyRow
     ) -> Work {
         let entry = entries[index]
-        let first = min(unit, entry.plan.count)
+        let first = min(element, entry.plan.count)
         let isTable = !entry.key.isPlainText && entry.plan.rootKind == .table
         let style = reference ?? styleReference
         let cardInsets = cardInsets(of: entry.plan, in: style)
@@ -4637,11 +4666,11 @@ package final class DocumentLayout {
             version: entry.version,
             revision: entry.revision,
             previousRevision: entry.laidOutRevision,
-            unitCount: entry.plan.count,
-            firstUnit: first,
-            units: sharesUnits
-                ? entry.plan.sharedUnits(from: first, to: end)
-                : ArraySlice(entry.plan.units(from: first, to: end)),
+            elementCount: entry.plan.count,
+            firstElement: first,
+            elements: sharesElements
+                ? entry.plan.sharedElements(from: first, to: end)
+                : ArraySlice(entry.plan.elements(from: first, to: end)),
             codeColors: entry.codeColors,
             cardInsets: cardInsets,
             preparesDrawing: preparesDrawing,
@@ -4651,37 +4680,37 @@ package final class DocumentLayout {
                 ? tableWork(
                     of: entry,
                     cardInsets: cardInsets,
-                    sharesUnits: sharesUnits,
+                    sharesElements: sharesElements,
                     style: style
                 )
                 : nil,
             tableMeasuring: tableMeasuring,
-            keepsUnitsAfter: keepsUnitsAfter
+            keepsFragmentsAfter: keepsFragmentsAfter
         )
     }
 
-    /// Returns the index after the last unit that a layout job needs to lay out again, or `nil` if
-    /// it needs every unit from the first one on.
+    /// Returns the index after the last element that a layout job needs to lay out again, or `nil`
+    /// if it needs every element from the first one on.
     ///
-    /// The units after the last change stay only if the block shows the layout from right before
-    /// it, with every unit in the style and at the width that the job uses. The columns of a table
-    /// depend on every row, so a table lays out all of its rows from the first one on.
-    private func endOfChangedUnits(at index: Int, fromUnit unit: Int) -> Int? {
+    /// The elements after the last change stay only if the block shows the layout from right before
+    /// it, with every element in the style and at the width that the job uses. The columns of a
+    /// table depend on every row, so a table lays out all of its rows from the first one on.
+    private func endOfChangedElements(at index: Int, fromElement element: Int) -> Int? {
         let entry = entries[index]
-        guard let changed = entry.changedUnits, changed.revision == entry.revision,
-            changed.range.lowerBound == unit, entry.laidOutRevision == entry.revision - 1,
-            showsEveryUnit(entry), entry.units.count == entry.plan.count,
-            entry.unitsWidth == width, entry.plan.rootKind != .table,
-            entry.unitsCardInsets == cardInsets(of: entry.plan, in: styleReference)
+        guard let changed = entry.changedElements, changed.revision == entry.revision,
+            changed.range.lowerBound == element, entry.laidOutRevision == entry.revision - 1,
+            showsEveryElement(entry), entry.fragments.count == entry.plan.count,
+            entry.fragmentsWidth == width, entry.plan.rootKind != .table,
+            entry.fragmentsCardInsets == cardInsets(of: entry.plan, in: styleReference)
         else {
             return nil
         }
         return changed.range.upperBound
     }
 
-    /// Whether a block shows all units of the text it shows, in the latest style.
-    private func showsEveryUnit(_ entry: Entry) -> Bool {
-        entry.firstUnitIndex == 0 && !entry.isPartial && entry.unitsStyle === styleReference
+    /// Whether a block shows all elements of the text it shows, in the latest style.
+    private func showsEveryElement(_ entry: Entry) -> Bool {
+        entry.firstFragmentIndex == 0 && !entry.isPartial && entry.fragmentsStyle === styleReference
     }
 
     /// Returns what laying out rows of a table needs besides the rows themselves.
@@ -4693,17 +4722,18 @@ package final class DocumentLayout {
     private func tableWork(
         of entry: Entry,
         cardInsets: CardInsets,
-        sharesUnits: Bool,
+        sharesElements: Bool,
         style: StyleReference
     ) -> TableWork {
         let measured = entry.tableStyle === style ? entry.table : nil
         let keepsHeights =
-            measured?.isEstimate == false && entry.unitsStyle === style
-            && entry.unitsWidth == width && entry.unitsCardInsets.leading == cardInsets.leading
+            measured?.isEstimate == false && entry.fragmentsStyle === style
+            && entry.fragmentsWidth == width
+            && entry.fragmentsCardInsets.leading == cardInsets.leading
         return TableWork(
-            rows: sharesUnits
-                ? entry.plan.sharedUnits(from: 0, to: .max)
-                : ArraySlice(entry.plan.units(from: 0, to: .max)),
+            rows: sharesElements
+                ? entry.plan.sharedElements(from: 0, to: .max)
+                : ArraySlice(entry.plan.elements(from: 0, to: .max)),
             room: entry.plan.cardContainers.isEmpty
                 ? TableRoom(width: width)
                 : TableRoom(
@@ -4712,9 +4742,9 @@ package final class DocumentLayout {
                     isFilledFromRight: cardInsets.isRightToLeft
                 ),
             measured: measured,
-            shownColumns: sharesUnits ? nil : entry.table?.columns,
-            shownHeights: keepsHeights ? entry.units.map(\.layout.height) : [],
-            firstShownRow: entry.firstUnitIndex
+            shownColumns: sharesElements ? nil : entry.table?.columns,
+            shownHeights: keepsHeights ? entry.fragments.map(\.layout.height) : [],
+            firstShownRow: entry.firstFragmentIndex
         )
     }
 
@@ -4736,13 +4766,13 @@ package final class DocumentLayout {
 
     /// Takes the next blocks that wait for layout and lays them out off the main actor.
     private func runJob() {
-        let work = takeNextBlocks().map { index, unit in
-            let end = endOfChangedUnits(at: index, fromUnit: unit)
+        let work = takeNextBlocks().map { index, element in
+            let end = endOfChangedElements(at: index, fromElement: element)
             return self.work(
                 at: index,
-                fromUnit: unit,
-                toUnit: end ?? .max,
-                keepsUnitsAfter: end != nil,
+                fromElement: element,
+                toElement: end ?? .max,
+                keepsFragmentsAfter: end != nil,
                 preparesDrawing: true
             )
         }
@@ -4797,10 +4827,10 @@ package final class DocumentLayout {
         /// The index of the block's entry.
         var index: Int
 
-        /// The first unit to lay out.
-        var unit: Int
+        /// The first element to lay out.
+        var element: Int
 
-        /// The text from that unit to the block's end, in half ems.
+        /// The text from that element to the block's end, in half ems.
         var size: Int
     }
 
@@ -4814,26 +4844,26 @@ package final class DocumentLayout {
     /// visible area when the current round of jobs began come first, until each of them was in a
     /// job. A new round then begins with every block that waits. So blocks that keep changing or
     /// keep arriving cannot hold the others back. A block counts as near if any part of its box or
-    /// of the ink that the document's units draw past their boxes lies near. If no view set a
+    /// of the ink that the document's fragments draw past their boxes lies near. If no view set a
     /// visible area, every block counts as near. The visible area is the one that a view set last,
     /// so a block that a scroll shows while a job runs goes into the next job. A block that waits
     /// for ``updateHeightsOffScreen()`` stays in ``pending``.
     ///
     /// - Returns: The indices of the blocks' entries in no particular order, each with the first
-    ///   unit to lay out.
-    private func takeNextBlocks() -> [(index: Int, unit: Int)] {
+    ///   element to lay out.
+    private func takeNextBlocks() -> [(index: Int, element: Int)] {
         let screen = visibleHeight
         let areas = [anchor..<(anchor + screen), scrollEndArea].compactMap { area in
             area.map { ($0.lowerBound - screen)..<($0.upperBound + screen) }
         }
         .filter { !$0.isEmpty }
-        var taken: [(index: Int, unit: Int)] = []
+        var taken: [(index: Int, element: Int)] = []
         var due: [FarBlock] = []
         var others: [FarBlock] = []
         var skipped: [Key] = []
         var pendingText = 0
         var farText = 0
-        for (key, unit) in pending {
+        for (key, element) in pending {
             guard let index = positions[key], !entries[index].isCustom else {
                 skipped.append(key)
                 continue
@@ -4842,7 +4872,7 @@ package final class DocumentLayout {
                 continue
             }
             let plan = entries[index].plan
-            let size = plan.textCounts(ofUnits: unit..<plan.count).halfEms
+            let size = plan.textCounts(ofElements: element..<plan.count).halfEms
             pendingText += size
             let top = entries[index].top - inkReach.above
             let bottom = entries[index].top + entries[index].height + inkReach.below
@@ -4851,11 +4881,11 @@ package final class DocumentLayout {
                     max(0, area.lowerBound - bottom, top - area.upperBound)
                 }.min() ?? 0
             if distance == 0 {
-                taken.append((index, unit))
+                taken.append((index, element))
                 continue
             }
             farText += size
-            let block = FarBlock(distance: distance, index: index, unit: unit, size: size)
+            let block = FarBlock(distance: distance, index: index, element: element, size: size)
             if dueFarKeys.contains(key) {
                 due.append(block)
             } else {
@@ -4876,7 +4906,7 @@ package final class DocumentLayout {
             let share = (mostPendingText + Self.maximumJobCount - 1) / Self.maximumJobCount
             let budget = max(Self.jobBudget, share)
             if farText <= budget {
-                taken += (due + others).map { ($0.index, $0.unit) }
+                taken += (due + others).map { ($0.index, $0.element) }
             } else {
                 let first = Self.nearest(due, reaching: budget, step: screen)
                 taken += first.blocks
@@ -4926,7 +4956,7 @@ package final class DocumentLayout {
         _ blocks: [FarBlock],
         reaching budget: Int,
         step: CGFloat
-    ) -> (blocks: [(index: Int, unit: Int)], text: Int) {
+    ) -> (blocks: [(index: Int, element: Int)], text: Int) {
         guard let farthest = blocks.map(\.distance).max() else {
             return ([], 0)
         }
@@ -4943,18 +4973,18 @@ package final class DocumentLayout {
             text += groupTexts[edge]
             edge += 1
         }
-        var taken: [(index: Int, unit: Int)] = []
+        var taken: [(index: Int, element: Int)] = []
         var edgeBlocks: [FarBlock] = []
         for block in blocks {
             let blockGroup = group(block)
             if blockGroup < edge {
-                taken.append((block.index, block.unit))
+                taken.append((block.index, block.element))
             } else if blockGroup == edge {
                 edgeBlocks.append(block)
             }
         }
         guard edgeBlocks.count <= largestSortedGroup else {
-            taken += edgeBlocks.map { ($0.index, $0.unit) }
+            taken += edgeBlocks.map { ($0.index, $0.element) }
             return (taken, text + edgeBlocks.reduce(0) { $0 + $1.size })
         }
         edgeBlocks.sort { ($0.distance, $0.index) < ($1.distance, $1.index) }
@@ -4963,7 +4993,7 @@ package final class DocumentLayout {
                 break
             }
             text += block.size
-            taken.append((block.index, block.unit))
+            taken.append((block.index, block.element))
         }
         return (taken, text)
     }
@@ -4985,11 +5015,11 @@ package final class DocumentLayout {
         }
         let anchorLocation = locateAnchor()
         var firstMoved = entries.count
-        var dropped: [any UnitLayout] = []
+        var dropped: [any LayoutFragment] = []
         for result in results {
             guard let index = positions[result.key], entries[index].version == result.version
             else {
-                dropped += result.units.map(\.layout)
+                dropped += result.fragments.map(\.layout)
                 continue
             }
             dropped += install(result, at: index)
@@ -5000,62 +5030,64 @@ package final class DocumentLayout {
         Self.release(consume dropped)
     }
 
-    /// Puts a block's new units in place after the units it keeps, and before those that did not
-    /// change.
+    /// Puts a block's new fragments in place after the fragments it keeps, and before those that
+    /// did not change.
     ///
     /// The result is in the latest style. A result that the block already shows, or an older one,
-    /// changes nothing. Neither does one that stopped before the end of its units if the block has
-    /// fewer units now, as after an edit that turned a list into a paragraph. If the units that the
-    /// result builds on are gone, the block lays out again whole. If the block's units are in an
-    /// earlier style, the result replaces them all, even when a view laid them out from the same
-    /// revision while the job ran.
+    /// changes nothing. Neither does one that stopped before the end of its fragments if the block
+    /// has fewer fragments now, as after an edit that turned a list into a paragraph. If the
+    /// fragments that the result builds on are gone, the block lays out again whole. If the block's
+    /// fragments are in an earlier style, the result replaces them all, even when a view laid them
+    /// out from the same revision while the job ran.
     ///
     /// - Returns: The layouts that the block no longer shows, and the layouts of the result that
     ///   it does not show. The caller releases them with `release(_:)`.
-    private func install(_ result: consuming LaidOutBlock, at index: Int) -> [any UnitLayout] {
+    private func install(_ result: consuming LaidOutBlock, at index: Int) -> [any LayoutFragment] {
         guard !entries[index].isCustom, result.revision >= entries[index].firstShownRevision,
             result.isComplete
-                || result.firstUnit + result.units.count <= entries[index].plan.count
+                || result.firstElement + result.fragments.count <= entries[index].plan.count
         else {
-            return result.units.map(\.layout)
+            return result.fragments.map(\.layout)
         }
         if let shown = entries[index].laidOutRevision,
             result.revision < shown
                 || (result.revision == shown && !entries[index].isPartial
                     && styleReference(of: entries[index]) === styleReference)
         {
-            return result.units.map(\.layout)
+            return result.fragments.map(\.layout)
         }
-        guard let kept = keptUnitCount(for: result, at: index) else {
+        guard let kept = keptFragmentCount(for: result, at: index) else {
             pending[result.key] = 0
-            return result.units.map(\.layout)
+            return result.fragments.map(\.layout)
         }
-        let firstShown = kept - result.firstUnit
-        let end = result.keepsUnitsAfter ? kept + result.units.count : entries[index].units.count
-        let removed = entries[index].units[kept..<end].map(\.layout)
-        let dropped = removed + result.units.prefix(firstShown).map(\.layout)
-        let added = result.units.dropFirst(firstShown).map { unit in
+        let firstShown = kept - result.firstElement
+        let end =
+            result.keepsFragmentsAfter
+            ? kept + result.fragments.count : entries[index].fragments.count
+        let removed = entries[index].fragments[kept..<end].map(\.layout)
+        let dropped = removed + result.fragments.prefix(firstShown).map(\.layout)
+        let added = result.fragments.dropFirst(firstShown).map { fragment in
             defer { nextSerial += 1 }
-            return Unit(
+            return Fragment(
                 serial: nextSerial,
-                shown: unit.shown,
-                layout: unit.layout,
-                lineRuns: unit.lineRuns
+                shown: fragment.shown,
+                layout: fragment.layout,
+                lineRuns: fragment.lineRuns
             )
         }
-        entries[index].units.replaceSubrange(kept..<end, with: added)
-        entries[index].stackUnits(from: max(1, kept))
-        measureUnits(at: index, adding: added, removing: removed)
-        entries[index].firstUnitIndex = 0
+        entries[index].fragments.replaceSubrange(kept..<end, with: added)
+        entries[index].stackFragments(from: max(1, kept))
+        measureFragments(at: index, adding: added, removing: removed)
+        entries[index].firstFragmentIndex = 0
         entries[index].laidOutRevision = result.revision
         entries[index].keepTable(
             result.table,
             style: styleReference,
             changedFrom: result.revision == entries[index].revision ? nil : pending[result.key] ?? 0
         )
-        entries[index].unitsStyle = styleReference
-        entries[index].unitsWidth = width
-        entries[index].unitsCardInsets = result.cardInsets
+        entries[index].fragmentsStyle = styleReference
+        entries[index].fragmentsWidth = width
+        entries[index].fragmentsCardInsets = result.cardInsets
         entries[index].isPartial = !result.isComplete
         if result.isComplete {
             entries[index].estimate = 0
@@ -5063,10 +5095,10 @@ package final class DocumentLayout {
                 pending[result.key] = nil
             }
         } else {
-            let next = result.firstUnit + result.units.count
+            let next = result.firstElement + result.fragments.count
             entries[index].estimate = estimateHeight(
                 of: entries[index],
-                units: next..<entries[index].plan.count
+                elements: next..<entries[index].plan.count
             )
             pending[result.key] = min(pending[result.key] ?? next, next)
         }
@@ -5074,45 +5106,45 @@ package final class DocumentLayout {
         return dropped
     }
 
-    /// Returns how many of a block's units stay in front of a result's units, or `nil` when the
-    /// result does not fit after them.
+    /// Returns how many of a block's fragments stay in front of a result's fragments, or `nil` when
+    /// the result does not fit after them.
     ///
-    /// A result of the revision that the block shows only adds the units that the block lacks. A
-    /// block whose first units are missing, whose units are in an earlier style, or whose table has
-    /// other columns takes only a whole result. A result that keeps the units after it fits only if
-    /// it is complete and the block still shows the units that it was made for.
-    private func keptUnitCount(for result: LaidOutBlock, at index: Int) -> Int? {
+    /// A result of the revision that the block shows only adds the fragments that the block lacks.
+    /// A block whose first fragments are missing, whose fragments are in an earlier style, or whose
+    /// table has other columns takes only a whole result. A result that keeps the fragments after
+    /// it fits only if it is complete and the block still shows the fragments that it was made for.
+    private func keptFragmentCount(for result: LaidOutBlock, at index: Int) -> Int? {
         let laidOutRevision = entries[index].laidOutRevision
-        let unitCount = entries[index].units.count
-        if result.keepsUnitsAfter {
+        let elementCount = entries[index].fragments.count
+        if result.keepsFragmentsAfter {
             let fits =
                 result.isComplete && result.previousRevision == laidOutRevision
-                && showsEveryUnit(entries[index])
-            return fits ? result.firstUnit : nil
+                && showsEveryElement(entries[index])
+            return fits ? result.firstElement : nil
         }
-        guard entries[index].firstUnitIndex == 0,
+        guard entries[index].firstFragmentIndex == 0,
             styleReference(of: entries[index]) === styleReference,
             result.revision != laidOutRevision
                 || result.table?.columns == entries[index].table?.columns
         else {
-            return result.firstUnit == 0 ? 0 : nil
+            return result.firstElement == 0 ? 0 : nil
         }
         let kept: Int
         if result.revision == laidOutRevision {
-            kept = unitCount
-        } else if result.previousRevision == laidOutRevision || result.firstUnit == 0 {
-            kept = result.firstUnit
+            kept = elementCount
+        } else if result.previousRevision == laidOutRevision || result.firstElement == 0 {
+            kept = result.firstElement
         } else {
             return nil
         }
-        guard result.firstUnit <= kept, kept <= unitCount else {
+        guard result.firstElement <= kept, kept <= elementCount else {
             return nil
         }
         return kept
     }
 
-    /// Lays out each block from its first changed unit, and stops after the current unit once the
-    /// task is canceled.
+    /// Lays out each block from its first changed fragment, and stops after the current fragment
+    /// once the task is canceled.
     @concurrent
     private nonisolated static func layout(
         _ work: [Work],
@@ -5129,7 +5161,7 @@ package final class DocumentLayout {
         return results
     }
 
-    /// Lays out each block from its first unit until its units reach a height in points.
+    /// Lays out each block from its first fragment until its fragments reach a height in points.
     @concurrent
     private nonisolated static func layout(
         _ work: [(work: Work, height: CGFloat)],
@@ -5141,16 +5173,16 @@ package final class DocumentLayout {
         }
     }
 
-    /// Lays out the units of a block from the first changed one, while `shouldContinue` returns
-    /// `true` for the bottom of the units so far and the next unit holds at most
-    /// `maximumUnitLength` UTF-16 code units of source.
+    /// Lays out the fragments of a block from the first changed one, while `shouldContinue` returns
+    /// `true` for the bottom of the fragments so far and the next fragment holds at most
+    /// `maximumElementLength` UTF-16 code units of source.
     ///
-    /// If `unitAbove` is not `nil`, the units follow it, and the bottom counts from its top, so
-    /// the distance to the first unit counts as ``distance(from:to:)`` places it.
+    /// If `fragmentAbove` is not `nil`, the fragments follow it, and the bottom counts from its
+    /// top, so the distance to the first fragment counts as ``distance(from:to:)`` places it.
     ///
     /// A table measures its changed rows first. If a frame waits for a long table, the columns fit
     /// some of the rows, and the result is not complete even when it holds every row. With a
-    /// `maximumUnitLength`, the layout of a table also stops once the frame has laid out
+    /// `maximumElementLength`, the layout of a table also stops once the frame has laid out
     /// ``TableLayout/largestFrameRowCount`` rows of it, and the next frame or job goes on from
     /// there. The `frameRowCount` rows that the frame laid out before count too. The layout stops
     /// before a row that the columns have no room for as well, which only a job can lay out.
@@ -5161,14 +5193,14 @@ package final class DocumentLayout {
         _ work: Work,
         width: CGFloat,
         style: CoreLayoutStyle,
-        maximumUnitLength: Int = .max,
+        maximumElementLength: Int = .max,
         frameRowCount: Int = 0,
-        after unitAbove: (any UnitLayout)? = nil,
+        after fragmentAbove: (any LayoutFragment)? = nil,
         while shouldContinue: (_ bottom: CGFloat) -> Bool = { _ in true }
     ) -> LaidOutBlock {
-        var units: [LaidOutUnit] = []
-        guard work.units.first.map({ $0.sourceLength <= maximumUnitLength }) ?? true else {
-            return LaidOutBlock(work, firstUnit: work.firstUnit, units: [], table: nil)
+        var fragments: [LaidOutUnit] = []
+        guard work.elements.first.map({ $0.sourceLength <= maximumElementLength }) ?? true else {
+            return LaidOutBlock(work, firstElement: work.firstElement, fragments: [], table: nil)
         }
         var table = tableLayout(
             of: work,
@@ -5179,58 +5211,58 @@ package final class DocumentLayout {
             shouldContinue(-.infinity)
         }
         guard work.table == nil || table != nil else {
-            return LaidOutBlock(work, firstUnit: work.firstUnit, units: [], table: nil)
+            return LaidOutBlock(work, firstElement: work.firstElement, fragments: [], table: nil)
         }
-        var first = work.firstUnit
+        var first = work.firstElement
         if let shown = work.table?.shownColumns, shown != table?.measured.columns {
             first = 0
         }
         let largestCount =
-            maximumUnitLength == .max
+            maximumElementLength == .max
             ? .max : table.map { $0.largestFrameRowCount - frameRowCount } ?? .max
         var offset: CGFloat = 0
-        while first + units.count < work.endUnit, units.count < largestCount,
-            units.last.map({ shouldContinue(offset + $0.layout.height) }) ?? true,
-            work.unit(first + units.count).sourceLength <= maximumUnitLength,
-            table?.hasRoom(forRow: first + units.count) ?? true
+        while first + fragments.count < work.endElement, fragments.count < largestCount,
+            fragments.last.map({ shouldContinue(offset + $0.layout.height) }) ?? true,
+            work.element(first + fragments.count).sourceLength <= maximumElementLength,
+            table?.hasRoom(forRow: first + fragments.count) ?? true
         {
-            let unit = layoutUnit(
-                first + units.count,
+            let fragment = layoutFragment(
+                first + fragments.count,
                 of: work,
                 table: table,
                 width: width,
                 style: style
             )
-            if let previous = units.last?.layout ?? unitAbove {
-                offset += Self.distance(from: previous, to: unit.layout)
+            if let previous = fragments.last?.layout ?? fragmentAbove {
+                offset += Self.distance(from: previous, to: fragment.layout)
             }
-            units.append(unit)
+            fragments.append(fragment)
         }
-        return LaidOutBlock(work, firstUnit: first, units: units, table: table)
+        return LaidOutBlock(work, firstElement: first, fragments: fragments, table: table)
     }
 
-    /// Lays out the units of a block from the last one toward the first, while `shouldContinue`
-    /// returns `true` for the height of the units so far and the next unit holds at most
-    /// `maximumUnitLength` UTF-16 code units of source.
+    /// Lays out the fragments of a block from the last one toward the first, while `shouldContinue`
+    /// returns `true` for the height of the fragments so far and the next fragment holds at most
+    /// `maximumElementLength` UTF-16 code units of source.
     ///
-    /// The height reaches from the top of the units so far to the top of `unitBelow`, the unit
-    /// below them. If `unitBelow` is `nil`, no unit follows, and the height reaches to the bottom
-    /// of the work's last unit. The layout of a table also stops once the frame has laid out
-    /// ``TableLayout/largestFrameRowCount`` rows of it, with the `frameRowCount` rows that it laid
-    /// out before, and at a row that the columns have no room for.
+    /// The height reaches from the top of the fragments so far to the top of `fragmentBelow`, the
+    /// fragment below them. If `fragmentBelow` is `nil`, no fragment follows, and the height
+    /// reaches to the bottom of the work's last fragment. The layout of a table also stops once the
+    /// frame has laid out ``TableLayout/largestFrameRowCount`` rows of it, with the `frameRowCount`
+    /// rows that it laid out before, and at a row that the columns have no room for.
     private nonisolated static func layoutBackward(
         _ work: Work,
         width: CGFloat,
         style: CoreLayoutStyle,
-        maximumUnitLength: Int,
+        maximumElementLength: Int,
         frameRowCount: Int,
-        unitBelow: (any UnitLayout)?,
+        fragmentBelow: (any LayoutFragment)?,
         while shouldContinue: (_ height: CGFloat) -> Bool
     ) -> LaidOutBlock {
-        var units: [LaidOutUnit] = []
-        var first = work.endUnit
-        guard work.units.last.map({ $0.sourceLength <= maximumUnitLength }) ?? true else {
-            return LaidOutBlock(work, firstUnit: first, units: [], table: nil)
+        var fragments: [LaidOutUnit] = []
+        var first = work.endElement
+        guard work.elements.last.map({ $0.sourceLength <= maximumElementLength }) ?? true else {
+            return LaidOutBlock(work, firstElement: first, fragments: [], table: nil)
         }
         var table = tableLayout(
             of: work,
@@ -5239,23 +5271,24 @@ package final class DocumentLayout {
             showingEnd: true
         )
         guard work.table == nil || table != nil else {
-            return LaidOutBlock(work, firstUnit: first, units: [], table: nil)
+            return LaidOutBlock(work, firstElement: first, fragments: [], table: nil)
         }
         let largestCount = table.map { $0.largestFrameRowCount - frameRowCount } ?? .max
         var height: CGFloat = 0
-        var below = unitBelow
-        while first > work.firstUnit, units.count < largestCount, shouldContinue(height),
-            work.unit(first - 1).sourceLength <= maximumUnitLength,
+        var below = fragmentBelow
+        while first > work.firstElement, fragments.count < largestCount, shouldContinue(height),
+            work.element(first - 1).sourceLength <= maximumElementLength,
             table?.hasRoom(forRow: first - 1) ?? true
         {
             first -= 1
-            let unit = layoutUnit(first, of: work, table: table, width: width, style: style)
-            height += below.map { distance(from: unit.layout, to: $0) } ?? unit.layout.height
-            below = unit.layout
-            units.append(unit)
+            let fragment = layoutFragment(first, of: work, table: table, width: width, style: style)
+            height +=
+                below.map { distance(from: fragment.layout, to: $0) } ?? fragment.layout.height
+            below = fragment.layout
+            fragments.append(fragment)
         }
-        units.reverse()
-        return LaidOutBlock(work, firstUnit: first, units: units, table: table)
+        fragments.reverse()
+        return LaidOutBlock(work, firstElement: first, fragments: fragments, table: table)
     }
 
     /// Finds the columns of a table, as the work's ``Work/tableMeasuring`` says.
@@ -5287,51 +5320,52 @@ package final class DocumentLayout {
             let lineHeight = style.style.tableText.font.lineHeight
             let rowHeight = lineHeight + padding.top + padding.bottom
             let mostRows = min(height / max(1, rowHeight), CGFloat(largestSampledScreen))
-            let rows = work.firstUnit..<work.endUnit
+            let rows = work.firstElement..<work.endElement
             let count = Int(max(0, mostRows).rounded(.up))
             shown = showingEnd ? rows.suffix(count).reversed() : Array(rows.prefix(count))
         }
         return TableLayout(
-            units: table.rows,
+            elements: table.rows,
             earlier: table.measured,
             room: table.room,
             style: style,
             sourceFormulas: work.sourceFormulas,
             showing: shown,
-            maximumRowLength: work.tableMeasuring == .everyRow ? nil : largestSynchronousUnit,
+            maximumRowLength: work.tableMeasuring == .everyRow ? nil : largestSynchronousElement,
             while: shouldContinue
         )
     }
 
-    /// Returns the distance in points from the top of a unit of a block to the top of the unit
-    /// after it.
+    /// Returns the distance in points from the top of a fragment of a block to the top of the
+    /// fragment after it.
     ///
-    /// The distance is the upper unit's ``UnitLayout/advance`` and the lower unit's
-    /// ``UnitLayout/leadingSpacing``. When the ink of either of them can leave its line, it grows by
-    /// whole points where the lower unit's ink would reach more than 1/64 point into the upper
-    /// unit's ink, as ``CoreBlockLayout`` keeps the ink of its paragraphs apart. Only the ink in
-    /// their ``UnitLayout/clearInkExtent`` counts. Two rows of a table keep their distance.
+    /// The distance is the upper fragment's ``LayoutFragment/advance`` and the lower fragment's
+    /// ``LayoutFragment/leadingSpacing``. When the ink of either of them can leave its line, it
+    /// grows by whole points where the lower fragment's ink would reach more than 1/64 point into
+    /// the upper fragment's ink, as ``CoreBlockLayout`` keeps the ink of its paragraphs apart. Only
+    /// the ink in their ``LayoutFragment/clearInkExtent`` counts. Two rows of a table keep their
+    /// distance.
     nonisolated static func distance(
-        from upper: any UnitLayout,
-        to lower: any UnitLayout
+        from upper: any LayoutFragment,
+        to lower: any LayoutFragment
     ) -> CGFloat {
         let distance = upper.advance + lower.leadingSpacing
         return distance + inkClearance(from: upper, to: lower, distance: distance)
     }
 
-    /// Returns the whole points that a unit moves down by so that its ink stays clear of the ink
-    /// of the unit above it, as ``distance(from:to:)`` describes.
+    /// Returns the whole points that a fragment moves down by so that its ink stays clear of the
+    /// ink of the fragment above it, as ``distance(from:to:)`` describes.
     ///
     /// - Parameters:
-    ///   - upper: The unit above.
-    ///   - lower: The unit that moves.
-    ///   - distance: The distance in points from the top of the upper unit to the top of the
+    ///   - upper: The fragment above.
+    ///   - lower: The fragment that moves.
+    ///   - distance: The distance in points from the top of the upper fragment to the top of the
     ///     lower one before the move.
-    /// - Returns: 0 when the ink of neither unit can leave its line, when either has no ink to keep
-    ///   clear of, or when the ink keeps apart already.
+    /// - Returns: 0 when the ink of neither fragment can leave its line, when either has no ink to
+    ///   keep clear of, or when the ink keeps apart already.
     private nonisolated static func inkClearance(
-        from upper: any UnitLayout,
-        to lower: any UnitLayout,
+        from upper: any LayoutFragment,
+        to lower: any LayoutFragment,
         distance: CGFloat
     ) -> CGFloat {
         guard upper.inkCanLeaveItsLine || lower.inkCanLeaveItsLine,
@@ -5360,14 +5394,14 @@ package final class DocumentLayout {
         return overlap > tolerance ? (overlap - tolerance).rounded(.up) : 0
     }
 
-    /// Lays out a unit that is not a table row with the core.
+    /// Lays out a fragment that is not a table row with the core.
     ///
     /// The text gives up its look while the core refuses it, as
     /// ``CoreFontState/simplifyingOnFailure(_:)`` describes. Text that the core still refuses takes
     /// no room.
     @inline(never)
     private nonisolated static func coreLayout(
-        of records: UnitRecords,
+        of records: ElementRecords,
         width: CGFloat,
         style: CoreLayoutStyle,
         inset: CGFloat = 0,
@@ -5392,15 +5426,16 @@ package final class DocumentLayout {
         } ?? CoreBlockLayout(emptyWithWidth: width)
     }
 
-    /// Lays out the unit at an index in a block, in the columns of `table` if it is a table row.
-    private nonisolated static func layoutUnit(
+    /// Lays out the fragment at an index in a block, in the columns of `table` if it is a table
+    /// row.
+    private nonisolated static func layoutFragment(
         _ index: Int,
         of work: Work,
         table: TableLayout?,
         width: CGFloat,
         style: CoreLayoutStyle
     ) -> LaidOutUnit {
-        let unit = work.unit(index)
+        let element = work.element(index)
         if let table {
             let height =
                 work.table?.minimumHeight(ofRow: index, in: table.measured.columns) ?? 0
@@ -5408,22 +5443,22 @@ package final class DocumentLayout {
             if work.preparesDrawing {
                 row.prepareForDrawing()
             }
-            return (unit, row, [row.lines.indices])
+            return (element, row, [row.lines.indices])
         }
         let layout = coreLayout(
-            of: unit.records,
+            of: element.records,
             width: width - work.cardInsets.right,
             style: style,
             inset: work.cardInsets.left,
             codeColors: work.codeColors,
-            firstCodeLine: index * LayoutUnits.linesPerUnit,
+            firstCodeLine: index * TextElements.linesPerElement,
             sourceFormulas: work.sourceFormulas,
             imageRenderer: work.imageRenderer
         )
         if work.preparesDrawing {
             layout.prepareForDrawing()
         }
-        return (unit, layout, layout.lineRuns(upTo: maximumTileHeight))
+        return (element, layout, layout.lineRuns(upTo: maximumTileHeight))
     }
 
     /// Calls the code highlighter for a code block if lines of the block ended since the last
@@ -5455,7 +5490,7 @@ package final class DocumentLayout {
         runningHighlights += 1
         let entry = entries[index]
         let request = HighlightRequest(
-            units: lines > 0 ? entry.plan.units(from: 0) : [],
+            elements: lines > 0 ? entry.plan.elements(from: 0) : [],
             lineCount: lines,
             language: entry.plan.codeLanguage,
             previous: entry.codeColors
@@ -5602,16 +5637,16 @@ package final class DocumentLayout {
         }
     }
 
-    /// Invalidates a block's layout from one of its units, after something other than its records
-    /// changed, such as its colors.
+    /// Invalidates a block's layout from one of its fragments, after something other than its
+    /// records changed, such as its colors.
     ///
-    /// The next job lays the block out again from that unit or from an earlier one.
-    private func invalidateLayout(at index: Int, fromUnit unit: Int) {
+    /// The next job lays the block out again from that element or from an earlier one.
+    private func invalidateLayout(at index: Int, fromElement element: Int) {
         let entry = entries[index]
         guard !entry.isCustom else {
             return
         }
-        let first = entry.firstUnitIndex == 0 ? min(unit, entry.units.count) : 0
+        let first = entry.firstFragmentIndex == 0 ? min(element, entry.fragments.count) : 0
         entries[index].revision += 1
         pending[entry.key] = min(pending[entry.key] ?? first, first)
     }
@@ -5625,8 +5660,8 @@ package final class DocumentLayout {
         let clock = ContinuousClock()
         let start = clock.now
         var lines: [String] = []
-        for unit in request.units where lines.count < request.lineCount {
-            lines.append(contentsOf: unit.codeLines())
+        for element in request.elements where lines.count < request.lineCount {
+            lines.append(contentsOf: element.codeLines())
         }
         if lines.count > request.lineCount {
             lines.removeSubrange(request.lineCount...)
@@ -5651,7 +5686,7 @@ package final class DocumentLayout {
     /// Returns where the anchor is, so that a change can keep the content there in place.
     ///
     /// If the anchor lies in estimated space, it follows the first laid-out text or renderer's
-    /// view below it that the visible area shows. That space is a block without laid-out units,
+    /// view below it that the visible area shows. That space is a block without laid-out fragments,
     /// the estimated end of a block, or the space above a block whose top is estimated. Blocks
     /// that get their heights above that text then grow or shrink at their top, so the text in
     /// view does not move.
@@ -5667,10 +5702,10 @@ package final class DocumentLayout {
         guard anchor < height else {
             return .below(height: height)
         }
-        if let anchorInUnitPart, case let .insidePart(y, _, _, _, _) = anchorInUnitPart,
-            y == anchor, awaitsUnit(of: anchorInUnitPart)
+        if let anchorInElementPart, case let .insidePart(y, _, _, _, _) = anchorInElementPart,
+            y == anchor, awaitsFragment(of: anchorInElementPart)
         {
-            return anchorInUnitPart
+            return anchorInElementPart
         }
         if let location = locateAnchorInInkOutsideBox() {
             return location
@@ -5682,7 +5717,7 @@ package final class DocumentLayout {
         let entry = entries[index]
         let bottom = visibleBottom ?? anchor + visibleHeight
         guard anchor >= entry.top else {
-            let hasEstimatedTop = entry.units.isEmpty || entry.firstUnitIndex > 0
+            let hasEstimatedTop = entry.fragments.isEmpty || entry.firstFragmentIndex > 0
             if !entry.isCustom, hasEstimatedTop,
                 let text = locateAnchor(aboveTextFrom: index, before: bottom)
             {
@@ -5695,73 +5730,77 @@ package final class DocumentLayout {
                 distanceBelowPadding: anchor - entry.top + padding(of: entry).top
             )
         }
-        let unit = entry.units.partitioningIndex {
+        let position = entry.fragments.partitioningIndex {
             entry.top + $0.offset + $0.layout.height > anchor
         }
-        if !entry.isCustom, unit == entry.units.count,
+        if !entry.isCustom, position == entry.fragments.count,
             let text = locateAnchor(aboveTextFrom: index + 1, before: bottom)
         {
             return text
         }
-        let unitTop = unit < entry.units.count ? entry.units[unit].offset : 0
+        let fragmentTop = position < entry.fragments.count ? entry.fragments[position].offset : 0
         return .inside(
             y: anchor,
             key: entry.key,
             version: entry.version,
-            unit: unit < entry.units.count ? entry.firstUnitIndex + unit : nil,
-            distanceBelowUnit: anchor - entry.top - unitTop,
+            element: position < entry.fragments.count ? entry.firstFragmentIndex + position : nil,
+            distanceBelowFragment: anchor - entry.top - fragmentTop,
             distanceBelowBlock: anchor - entry.top,
             isInInk: false
         )
     }
 
-    /// Returns where the anchor is, as a part of the height of the unit that holds it, or the
-    /// place that ``locateAnchor(visibleBottom:)`` gives if no laid-out unit does or the latest
-    /// records of the block have no such unit.
-    private func locateAnchorInUnitPart() -> AnchorLocation? {
+    /// Returns where the anchor is, as a part of the height of the element that holds it, or the
+    /// place that ``locateAnchor(visibleBottom:)`` gives if no laid-out element does or the latest
+    /// records of the block have no such element.
+    private func locateAnchorInElementPart() -> AnchorLocation? {
         let location = locateAnchor()
-        guard case let .inside(y, key, version, unit?, distance, _, _) = location,
-            let index = positions[key], unit < entries[index].plan.count
+        guard case let .inside(y, key, version, element?, distance, _, _) = location,
+            let index = positions[key], element < entries[index].plan.count
         else {
             return location
         }
-        let height = entries[index].units[unit - entries[index].firstUnitIndex].layout.height
+        let height = entries[index].fragments[element - entries[index].firstFragmentIndex].layout
+            .height
         let part = height > 0 ? min(max(distance / height, 0), 1) : 0
-        return .insidePart(y: y, key: key, version: version, unit: unit, part: part)
+        return .insidePart(y: y, key: key, version: version, element: element, part: part)
     }
 
-    /// Returns whether an anchor in a part of a unit waits for the unit's layout at the document's
-    /// width.
-    private func awaitsUnit(of location: AnchorLocation) -> Bool {
-        guard case let .insidePart(_, key, version, unit, _) = location,
+    /// Returns whether an anchor in a part of a fragment waits for the fragment's layout at the
+    /// document's width.
+    private func awaitsFragment(of location: AnchorLocation) -> Bool {
+        guard case let .insidePart(_, key, version, element, _) = location,
             let index = positions[key], entries[index].version == version,
-            unit < entries[index].plan.count
+            element < entries[index].plan.count
         else {
             return false
         }
         let entry = entries[index]
-        return entry.unitsWidth != width
-            || !entry.units.indices.contains(unit - entry.firstUnitIndex)
+        return entry.fragmentsWidth != width
+            || !entry.fragments.indices.contains(element - entry.firstFragmentIndex)
     }
 
-    /// Returns the place of the anchor in a laid-out unit whose ink reaches above or below its box
-    /// to the anchor, if that ink holds the anchor.
+    /// Returns the place of the anchor in a laid-out fragment whose ink reaches above or below its
+    /// box to the anchor, if that ink holds the anchor.
     ///
-    /// Of the units whose box or ink reaches the anchor, the anchor belongs to the one that
-    /// ``PlacedUnit/upperUnitHolds(_:upper:lower:)`` gives it to, as a point there finds a link of
-    /// that unit. When the anchor lies outside the box of that unit, it lies in ink that the core
-    /// lets reach past the units and blocks around the unit. The anchor then keeps its distance to
-    /// the unit while they change, because the document places them clear of the unit's ink.
+    /// Of the fragments whose box or ink reaches the anchor, the anchor belongs to the one that
+    /// ``PlacedFragment/upperFragmentHolds(_:upper:lower:)`` gives it to, as a point there finds a
+    /// link of that fragment. When the anchor lies outside the box of that fragment, it lies in ink
+    /// that the core lets reach past the fragments and blocks around the fragment. The anchor then
+    /// keeps its distance to the fragment while they change, because the document places them clear
+    /// of the fragment's ink.
     private func locateAnchorInInkOutsideBox() -> AnchorLocation? {
         guard inkReach.above > 0 || inkReach.below > 0 else {
             return nil
         }
-        var owner: PlacedUnit?
-        for unit in units(drawingIn: CGRect(x: 0, y: anchor, width: 0, height: 0)) {
-            if let upper = owner, PlacedUnit.upperUnitHolds(anchor, upper: upper, lower: unit) {
+        var owner: PlacedFragment?
+        for fragment in fragments(drawingIn: CGRect(x: 0, y: anchor, width: 0, height: 0)) {
+            if let upper = owner,
+                PlacedFragment.upperFragmentHolds(anchor, upper: upper, lower: fragment)
+            {
                 continue
             }
-            owner = unit
+            owner = fragment
         }
         guard let owner, anchor < owner.top || anchor >= owner.top + owner.layout.height,
             let index = entryIndex(of: owner.id)
@@ -5773,8 +5812,8 @@ package final class DocumentLayout {
             y: anchor,
             key: entry.key,
             version: entry.version,
-            unit: owner.id.index,
-            distanceBelowUnit: anchor - owner.top,
+            element: owner.id.index,
+            distanceBelowFragment: anchor - owner.top,
             distanceBelowBlock: anchor - entry.top,
             isInInk: true
         )
@@ -5784,13 +5823,13 @@ package final class DocumentLayout {
     /// block on, if that text's box or ink or the view starts above the bottom of the visible
     /// area.
     ///
-    /// The blocks before that text have no laid-out units. The ink of later units never rises into
-    /// such a block, because the document places those units clear of it.
+    /// The blocks before that text have no laid-out fragments. The ink of later fragments never
+    /// rises into such a block, because the document places those fragments clear of it.
     private func locateAnchor(aboveTextFrom start: Int, before bottom: CGFloat) -> AnchorLocation? {
         var index = start
         while index < entries.count, entries[index].top - inkReach.above < bottom {
             let entry = entries[index]
-            if let first = entry.units.first {
+            if let first = entry.fragments.first {
                 let rise = min(0, first.layout.verticalInkExtent?.lowerBound ?? 0)
                 guard entry.top + first.offset + rise < bottom else {
                     return nil
@@ -5799,8 +5838,8 @@ package final class DocumentLayout {
                     y: anchor,
                     key: entry.key,
                     version: entry.version,
-                    unit: entry.firstUnitIndex,
-                    distanceBelowUnit: anchor - entry.top - first.offset,
+                    element: entry.firstFragmentIndex,
+                    distanceBelowFragment: anchor - entry.top - first.offset,
                     distanceBelowBlock: anchor - entry.top,
                     isInInk: false
                 )
@@ -5834,46 +5873,54 @@ package final class DocumentLayout {
             }
             let entry = entries[index]
             shift = entry.top - padding(of: entry).top + distanceBelowPadding - y
-        case let .insidePart(y, key, version, unit, part):
+        case let .insidePart(y, key, version, element, part):
             guard let index = positions[key], entries[index].version == version,
-                unit < entries[index].plan.count
+                element < entries[index].plan.count
             else {
                 break
             }
             let entry = entries[index]
-            if let placed = entry.units[safe: unit - entry.firstUnitIndex] {
+            if let placed = entry.fragments[safe: element - entry.firstFragmentIndex] {
                 shift = entry.top + placed.offset + part * placed.layout.height - y
             } else {
-                let top = unitTop(unit, ofEntryAt: index)
-                let height = unitTop(unit + 1, ofEntryAt: index) - top
+                let top = fragmentTop(element, ofEntryAt: index)
+                let height = fragmentTop(element + 1, ofEntryAt: index) - top
                 shift = entry.top + top + part * height - y
             }
-        case let .inside(y, key, version, unit, distanceBelowUnit, distanceBelowBlock, isInInk):
+        case let .inside(
+            y,
+            key,
+            version,
+            element,
+            distanceBelowFragment,
+            distanceBelowBlock,
+            isInInk
+        ):
             guard let index = positions[key], entries[index].version == version else {
                 break
             }
             let entry = entries[index]
-            if let unit, entry.units.indices.contains(unit - entry.firstUnitIndex) {
-                let placed = entry.units[unit - entry.firstUnitIndex]
+            if let element, entry.fragments.indices.contains(element - entry.firstFragmentIndex) {
+                let placed = entry.fragments[element - entry.firstFragmentIndex]
                 let ink = placed.layout.verticalInkExtent
                 let reach = max(placed.layout.height, ink?.upperBound ?? 0)
-                let rise = isInInk ? min(0, ink?.lowerBound ?? 0) : distanceBelowUnit
-                shift = entry.top + placed.offset + min(max(distanceBelowUnit, rise), reach) - y
+                let rise = isInInk ? min(0, ink?.lowerBound ?? 0) : distanceBelowFragment
+                shift = entry.top + placed.offset + min(max(distanceBelowFragment, rise), reach) - y
             } else {
                 shift = entry.top + min(distanceBelowBlock, entry.height) - y
             }
         }
         anchor += shift
-        anchorInUnitPart = nil
-        if case let .insidePart(_, key, version, unit, part) = location {
+        anchorInElementPart = nil
+        if case let .insidePart(_, key, version, element, part) = location {
             let moved = AnchorLocation.insidePart(
                 y: anchor,
                 key: key,
                 version: version,
-                unit: unit,
+                element: element,
                 part: part
             )
-            anchorInUnitPart = awaitsUnit(of: moved) ? moved : nil
+            anchorInElementPart = awaitsFragment(of: moved) ? moved : nil
         }
         if location?.isInText == true {
             pixelOrigin += shift
@@ -5993,7 +6040,7 @@ extension DocumentLayout {
                 language: language,
                 content: .streaming(code, renderer.makeView(code: code), .init())
             )
-            dropUnits(at: index)
+            dropFragments(at: index)
             buildLines(at: index)
             return true
         case .uiKit:
@@ -6004,7 +6051,7 @@ extension DocumentLayout {
                 language: language,
                 content: .uiKit
             )
-            dropUnits(at: index)
+            dropFragments(at: index)
             return true
         }
     }
@@ -6026,9 +6073,9 @@ extension DocumentLayout {
         }
         entries[index].estimate = estimateHeight(
             of: entries[index],
-            units: 0..<entries[index].plan.count
+            elements: 0..<entries[index].plan.count
         )
-        invalidateLayout(at: index, fromUnit: 0)
+        invalidateLayout(at: index, fromElement: 0)
         return true
     }
 
@@ -6048,30 +6095,31 @@ extension DocumentLayout {
         entries[index].custom?.height = nil
         entries[index].estimate = estimateHeight(
             of: entries[index],
-            units: 0..<entries[index].plan.count
+            elements: 0..<entries[index].plan.count
         )
-        invalidateLayout(at: index, fromUnit: 0)
+        invalidateLayout(at: index, fromElement: 0)
         return true
     }
 
-    /// Lets go of a block's laid-out units once a renderer's view shows the block in their place, or
-    /// before a part of a list or a quote turns from text into markers or a card, or back.
+    /// Lets go of a block's laid-out fragments once a renderer's view shows the block in their
+    /// place, or before a part of a list or a quote turns from text into markers or a card, or
+    /// back.
     ///
     /// The block keeps its version, so that VoiceOver keeps its place in it.
-    private func dropUnits(at index: Int) {
+    private func dropFragments(at index: Int) {
         pending[entries[index].key] = nil
-        let dropped = entries[index].units
-        entries[index].units = []
-        entries[index].unitsStyle = nil
+        let dropped = entries[index].fragments
+        entries[index].fragments = []
+        entries[index].fragmentsStyle = nil
         Self.release(consume dropped)
-        measureUnits(at: index)
-        entries[index].firstUnitIndex = 0
+        measureFragments(at: index)
+        entries[index].firstFragmentIndex = 0
         entries[index].laidOutRevision = nil
-        entries[index].unitsWidth = nil
+        entries[index].fragmentsWidth = nil
         entries[index].isPartial = false
         let isLive = entries[index].custom?.isLive ?? false
         entries[index].estimate =
-            isLive ? estimateHeight(of: entries[index], units: 0..<entries[index].plan.count) : 0
+            isLive ? estimateHeight(of: entries[index], elements: 0..<entries[index].plan.count) : 0
     }
 
     /// Brings a renderer's view up to date after a change to the records of its block.
@@ -6095,7 +6143,7 @@ extension DocumentLayout {
         if entries[index].custom?.isLive == true {
             entries[index].estimate = estimateHeight(
                 of: entries[index],
-                units: 0..<entries[index].plan.count
+                elements: 0..<entries[index].plan.count
             )
         }
     }
@@ -6105,7 +6153,7 @@ extension DocumentLayout {
         if entries[index].isCustom {
             markLinesStale(at: index, from: line)
         } else {
-            invalidateLayout(at: index, fromUnit: line / LayoutUnits.linesPerUnit)
+            invalidateLayout(at: index, fromElement: line / TextElements.linesPerElement)
         }
     }
 
@@ -6115,14 +6163,14 @@ extension DocumentLayout {
         guard let serial = entry.custom?.serial else {
             return
         }
-        let units = entry.plan.units(from: 0)
+        let elements = entry.plan.elements(from: 0)
         let lineCount = entry.plan.codeLineCounts.all
         let key = entry.key
         let version = entry.version
         runningCustomBuilds += 1
         schedule { [weak self] in
             Task { [weak self] in
-                let text = await Self.joinCode(of: units, lineCount: lineCount)
+                let text = await Self.joinCode(of: elements, lineCount: lineCount)
                 self?.finishCode(text, key: key, version: version, serial: serial)
             }
         }
@@ -6168,8 +6216,8 @@ extension DocumentLayout {
         lines.isBuilding = true
         entries[index].custom?.content = .streaming(code, view, lines)
         let plan = entries[index].plan
-        let firstUnit = min(first / LayoutUnits.linesPerUnit, plan.count - 1)
-        let units = plan.units(from: firstUnit)
+        let firstElement = min(first / TextElements.linesPerElement, plan.count - 1)
+        let elements = plan.elements(from: firstElement)
         let lineCount = plan.codeLineCounts.all
         let colors = entries[index].codeColors.lines
         let style = CodeLineStyle(self.style.code)
@@ -6180,8 +6228,8 @@ extension DocumentLayout {
         schedule { [weak self] in
             Task { [weak self] in
                 let built = await Self.makeLines(
-                    of: units,
-                    firstUnit: firstUnit,
+                    of: elements,
+                    firstElement: firstElement,
                     from: first,
                     lineCount: lineCount,
                     colors: colors,

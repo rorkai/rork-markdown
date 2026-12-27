@@ -9,7 +9,7 @@ import UIKit
 @MainActor
 private func linkMenu(in view: UIView) throws -> LinkMenu {
     let surface = try #require(markdownSurface(in: view))
-    let link = try #require(surface.layout?.allUnits().first?.layout.links.first)
+    let link = try #require(surface.layout?.allFragments().first?.layout.links.first)
     let line = try #require(link.frames.first)
     let point = CGPoint(x: line.midX, y: line.midY)
     _ = surface.hitTest(point, with: nil)
@@ -69,7 +69,7 @@ func rightClickOnLinkOpensItsMenu() async throws {
     surface.layout = document.layout
     let recognizer = RightClickRecognizer()
     surface.addGestureRecognizer(recognizer)
-    let link = try #require(document.layout.allUnits().first?.layout.links.first?.frames.first)
+    let link = try #require(document.layout.allFragments().first?.layout.links.first?.frames.first)
     recognizer.point = CGPoint(x: link.midX, y: link.midY)
     _ = surface.hitTest(recognizer.point, with: nil)
     #expect(!surface.gestureRecognizerShouldBegin(recognizer))

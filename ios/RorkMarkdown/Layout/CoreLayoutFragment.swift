@@ -1,43 +1,43 @@
 import CRorkMarkdown
 import UIKit
 
-/// The lines of a unit as the core stacks them, with what the text on them draws besides its
+/// The lines of a fragment as the core stacks them, with what the text on them draws besides its
 /// glyphs.
 ///
-/// Distances are in points from the top left corner of the unit, with y growing down. Offsets count
-/// UTF-16 code units of the unit's text.
+/// Distances are in points from the top left corner of the fragment, with y growing down. Offsets
+/// count UTF-16 code units of the fragment's text.
 ///
-/// It is `Sendable`, with its pointers `nonisolated(unsafe)`, because the core never changes a unit
-/// layout once it creates it, and every call on one except the free call may run on any thread at
-/// the same time as others. ``Values`` hold the layout while they read from it, so `deinit`, which
-/// frees it, runs only after the last read has ended.
-final class CoreUnitLayout: Sendable {
+/// It is `Sendable`, with its pointers `nonisolated(unsafe)`, because the core never changes a
+/// layout fragment once it creates it, and every call on one except the free call may run on any
+/// thread at the same time as others. ``Values`` hold the layout while they read from it, so
+/// `deinit`, which frees it, runs only after the last read has ended.
+final class CoreLayoutFragment: Sendable {
     /// Some of the values that a layout holds, read in place.
-    typealias Values<Element> = CoreValues<CoreUnitLayout, Element>
+    typealias Values<Element> = CoreValues<CoreLayoutFragment, Element>
 
-    /// The layout of a unit without text.
-    static let empty = CoreUnitLayout()
+    /// The layout of a fragment without text.
+    static let empty = CoreLayoutFragment()
 
-    /// What the core gives for the whole unit. ``lines`` and the like read its arrays.
-    nonisolated(unsafe) let contents: RmdUnitContents
+    /// What the core gives for the whole fragment. ``lines`` and the like read its arrays.
+    nonisolated(unsafe) let contents: RmdLayoutFragmentContents
 
     private nonisolated(unsafe) let pointer: OpaquePointer?
 
     private init() {
         let nothing = RmdSpan(start: .infinity, end: -.infinity)
-        var contents = RmdUnitContents()
+        var contents = RmdLayoutFragmentContents()
         contents.clear_ink = nothing
         contents.drawn = nothing
         self.contents = contents
         pointer = nil
     }
 
-    /// Takes ownership of a layout from `rmd_unit_layout_create`.
+    /// Takes ownership of a layout from `rmd_layout_fragment_create`.
     ///
     /// - Throws: ``CoreFontState/Failure/status(_:)`` if the core does not give what it holds.
     init(taking layout: OpaquePointer) throws(CoreFontState.Failure) {
-        var contents = RmdUnitContents()
-        let status = rmd_unit_layout_contents(layout, &contents)
+        var contents = RmdLayoutFragmentContents()
+        let status = rmd_layout_fragment_contents(layout, &contents)
         self.contents = contents
         pointer = layout
         guard status == RMD_OK else {
@@ -48,22 +48,22 @@ final class CoreUnitLayout: Sendable {
     deinit {
         var pointer = pointer
         if pointer != nil {
-            _ = rmd_unit_layout_free(&pointer)
+            _ = rmd_layout_fragment_free(&pointer)
         }
     }
 
     /// The lines from top to bottom.
-    var lines: Values<RmdUnitLine> {
+    var lines: Values<RmdFragmentLine> {
         Values(owner: self, base: contents.lines, count: contents.line_count)
     }
 
     /// The backgrounds of the text in the order of the lines.
-    var backgrounds: Values<RmdUnitRectangle> {
+    var backgrounds: Values<RmdFragmentRectangle> {
         Values(owner: self, base: contents.backgrounds, count: contents.background_count)
     }
 
     /// The rules of the formulas in the order of the lines.
-    var formulaRules: Values<RmdUnitRectangle> {
+    var formulaRules: Values<RmdFragmentRectangle> {
         Values(owner: self, base: contents.formula_rules, count: contents.formula_rule_count)
     }
 
@@ -90,8 +90,8 @@ final class CoreUnitLayout: Sendable {
         var paragraphs: [BlockDrawing.Paragraph] = []
         paragraphs.reserveCapacity(contents.paragraph_count)
         for index in 0..<contents.paragraph_count {
-            var paragraph = RmdUnitParagraph()
-            let status = rmd_unit_layout_paragraph(pointer, index, &paragraph)
+            var paragraph = RmdFragmentParagraph()
+            let status = rmd_layout_fragment_paragraph(pointer, index, &paragraph)
             guard status == RMD_OK, let displayList = paragraph.display_list else {
                 throw .status(status)
             }
@@ -112,7 +112,7 @@ final class CoreUnitLayout: Sendable {
     ///
     /// The array is a copy that takes no more memory than its rectangles, because a layout can keep
     /// it.
-    func decorations(onLines lines: Range<Int>, scale: CGFloat) -> [RmdUnitRectangle] {
+    func decorations(onLines lines: Range<Int>, scale: CGFloat) -> [RmdFragmentRectangle] {
         guard contents.is_decorated, !lines.isEmpty else {
             return []
         }
@@ -120,10 +120,10 @@ final class CoreUnitLayout: Sendable {
         while true {
             var count = 0
             var status = RMD_OK
-            let rectangles = [RmdUnitRectangle](unsafeUninitializedCapacity: capacity) {
+            let rectangles = [RmdFragmentRectangle](unsafeUninitializedCapacity: capacity) {
                 buffer,
                 initialized in
-                status = rmd_unit_layout_decorations(
+                status = rmd_layout_fragment_decorations(
                     pointer,
                     lines.lowerBound,
                     lines.count,
@@ -142,20 +142,20 @@ final class CoreUnitLayout: Sendable {
     }
 }
 
-extension RandomAccessCollection where Element == RmdUnitRectangle, Index == Int {
+extension RandomAccessCollection where Element == RmdFragmentRectangle, Index == Int {
     /// Returns the rectangles on a line, from rectangles in the order of their lines.
     func onLine(_ line: Int) -> SubSequence {
         self[partitioningIndex { $0.line >= line }..<partitioningIndex { $0.line > line }]
     }
 }
 
-extension RmdUnitLine {
+extension RmdFragmentLine {
     /// The bounds of the line's box, without the whitespace at the end of its text.
     var bounds: CGRect {
         CGRect(x: left, y: top, width: width, height: height)
     }
 
-    /// The UTF-16 offset in the unit's text of the line's first character.
+    /// The UTF-16 offset in the fragment's text of the line's first character.
     var start: Int { Int(text_start) }
 
     /// The parts of the line, each as a line group of the paragraph's display list and the index of
@@ -167,7 +167,7 @@ extension RmdUnitLine {
     }
 }
 
-extension RmdUnitRectangle {
+extension RmdFragmentRectangle {
     var frame: CGRect {
         CGRect(x: x, y: y, width: width, height: height)
     }

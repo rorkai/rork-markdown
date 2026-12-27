@@ -1,9 +1,9 @@
 package import Foundation
 
-/// A formula in the text of a unit, which a reader selects as one character and copies as its
+/// A formula in the text of a fragment, which a reader selects as one character and copies as its
 /// source.
 package struct LaidOutFormula: Equatable, Sendable {
-    /// The UTF-16 offsets of the formula in ``UnitLayout/text``.
+    /// The UTF-16 offsets of the formula in ``LayoutFragment/text``.
     ///
     /// They take in the U+2066 before an ``isIsolated`` formula and the U+2069 after a closed one.
     package var range: Range<Int>
@@ -32,7 +32,7 @@ package struct LaidOutFormula: Equatable, Sendable {
 
     /// Returns the formula's TeX without its delimiters.
     ///
-    /// - Parameter text: The text of the unit that holds the formula.
+    /// - Parameter text: The text of the fragment that holds the formula.
     /// - Returns: The TeX, with a line feed at each of its line breaks.
     package func content(in text: NSString) -> String {
         var range = range
@@ -49,7 +49,7 @@ package struct LaidOutFormula: Equatable, Sendable {
     /// Returns the formula as the source text has it, without the markers of the quotes and lists
     /// around it.
     ///
-    /// - Parameter text: The text of the unit that holds the formula.
+    /// - Parameter text: The text of the fragment that holds the formula.
     /// - Returns: The TeX between its delimiters.
     package func source(in text: NSString) -> String {
         opening + content(in: text) + closing
@@ -57,9 +57,9 @@ package struct LaidOutFormula: Equatable, Sendable {
 }
 
 extension [LaidOutFormula] {
-    /// Returns the formulas that a range of the unit's text touches.
+    /// Returns the formulas that a range of the fragment's text touches.
     ///
-    /// The formulas are those of one unit in the order of its text.
+    /// The formulas are those of one fragment in the order of its text.
     package func touching(_ range: Range<Int>) -> ArraySlice<LaidOutFormula> {
         let first = partitioningIndex { $0.range.upperBound > range.lowerBound }
         return self[first...].prefix { $0.range.lowerBound < range.upperBound }

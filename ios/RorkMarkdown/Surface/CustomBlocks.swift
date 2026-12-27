@@ -176,16 +176,16 @@ struct CodeLineStyle: Sendable {
 extension DocumentLayout {
     /// Returns the code of a block's lines joined by line feeds.
     @concurrent
-    nonisolated static func joinCode(of units: [LayoutUnit], lineCount: Int) async -> String {
-        codeLines(of: units, from: 0, count: lineCount).joined(separator: "\n")
+    nonisolated static func joinCode(of elements: [TextElement], lineCount: Int) async -> String {
+        codeLines(of: elements, from: 0, count: lineCount).joined(separator: "\n")
     }
 
     /// Returns lines of a streaming block with their text in the code style and the colors of the
     /// highlighter.
     ///
     /// - Parameters:
-    ///   - units: The block's units from the one that holds the first line.
-    ///   - firstUnit: The index of the first of `units` in the block.
+    ///   - elements: The block's elements from the one that holds the first line.
+    ///   - firstElement: The index of the first of `elements` in the block.
     ///   - first: The index of the first line to build.
     ///   - lineCount: The number of lines in the block.
     ///   - colors: The runs of the highlighter for each line, from the block's first line.
@@ -193,15 +193,19 @@ extension DocumentLayout {
     /// - Returns: The lines from `first` to the end of the block.
     @concurrent
     nonisolated static func makeLines(
-        of units: [LayoutUnit],
-        firstUnit: Int,
+        of elements: [TextElement],
+        firstElement: Int,
         from first: Int,
         lineCount: Int,
         colors: [[CodeColorRun]],
         style: CodeLineStyle
     ) async -> [MarkdownCodeLine] {
-        let unitStart = firstUnit * LayoutUnits.linesPerUnit
-        let texts = codeLines(of: units, from: first - unitStart, count: lineCount - unitStart)
+        let elementStart = firstElement * TextElements.linesPerElement
+        let texts = codeLines(
+            of: elements,
+            from: first - elementStart,
+            count: lineCount - elementStart
+        )
         return texts.enumerated().map { offset, text in
             let index = first + offset
             var line = AttributedString(text)
@@ -220,15 +224,15 @@ extension DocumentLayout {
         }
     }
 
-    /// Returns a run of the lines of units, from an index among their lines.
+    /// Returns a run of the lines of elements, from an index among their lines.
     private nonisolated static func codeLines(
-        of units: [LayoutUnit],
+        of elements: [TextElement],
         from first: Int,
         count: Int
     ) -> [String] {
         var lines: [String] = []
-        for unit in units where lines.count < count {
-            lines.append(contentsOf: unit.codeLines())
+        for element in elements where lines.count < count {
+            lines.append(contentsOf: element.codeLines())
         }
         let end = min(lines.count, count)
         let start = min(max(0, first), end)

@@ -1,6 +1,6 @@
 import UIKit
 
-/// The color objects that a unit draws with, each once.
+/// The color objects that a fragment draws with, each once.
 struct ColorObjects {
     private(set) var colors: [UIColor] = []
     private var identifiers: Set<ObjectIdentifier> = []

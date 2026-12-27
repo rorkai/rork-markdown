@@ -1,12 +1,12 @@
 //! Follows streamed documents as a host does, from what each change says alone, and checks the
-//! parts and units that the host then holds.
+//! parts and elements that the host then holds.
 
 use std::sync::Arc;
 
 use rork_markdown_core::{MathDelimiters, Parser, RecordKind};
 use rork_markdown_layout::content::{
-    CutContainer, DocumentContent, DocumentContentChange, LayoutUnit, PLAIN_TEXT_PART, PartChange,
-    PartContent, SHOWS_WAITING_TEXT,
+    CutContainer, DocumentContent, DocumentContentChange, PLAIN_TEXT_PART, PartChange, PartContent,
+    SHOWS_WAITING_TEXT, TextElement,
 };
 use rork_markdown_layout::display_list::WritingDirection;
 
@@ -14,7 +14,7 @@ use rork_markdown_layout::display_list::WritingDirection;
 struct Host {
     parser: Parser,
     content: DocumentContent,
-    parts: Vec<(u64, Vec<Arc<LayoutUnit>>)>,
+    parts: Vec<(u64, Vec<Arc<TextElement>>)>,
 }
 
 impl Host {
@@ -44,15 +44,18 @@ impl Host {
         for part in &change.parts {
             let held = self.content.part(part.index);
             assert_eq!(held.map(|(id, _)| id), Some(part.id));
-            let units = held.map_or(&[][..], |(_, units)| units.units());
+            let elements = held.map_or(&[][..], |(_, elements)| elements.elements());
             match part.change {
-                PartChange::New => self.parts.insert(part.index, (part.id, units.to_vec())),
-                PartChange::Replaced => self.parts[part.index].1 = units.to_vec(),
-                PartChange::Units { from, .. } => {
+                PartChange::New => self.parts.insert(part.index, (part.id, elements.to_vec())),
+                PartChange::Replaced => self.parts[part.index].1 = elements.to_vec(),
+                PartChange::Elements { from, .. } => {
                     let held = &mut self.parts[part.index].1;
-                    let same = part.same_unit_count;
+                    let same = part.same_element_count;
                     let changed = from..held.len() - same;
-                    held.splice(changed, units[from..units.len() - same].iter().cloned());
+                    held.splice(
+                        changed,
+                        elements[from..elements.len() - same].iter().cloned(),
+                    );
                 }
             }
         }
@@ -61,15 +64,15 @@ impl Host {
     fn contents(&self) -> Vec<PartContent> {
         self.parts
             .iter()
-            .map(|(_, units)| units[0].content)
+            .map(|(_, elements)| elements[0].content)
             .collect()
     }
 
-    /// Returns the index of the first unit that a text changes in the only part.
-    fn first_changed_unit(&mut self, text: &str) -> Option<usize> {
+    /// Returns the index of the first element that a text changes in the only part.
+    fn first_changed_element(&mut self, text: &str) -> Option<usize> {
         match self.push(text).parts[..] {
             [part] => match part.change {
-                PartChange::Units { from, .. } => Some(from),
+                PartChange::Elements { from, .. } => Some(from),
                 PartChange::New | PartChange::Replaced => None,
             },
             _ => None,
@@ -78,22 +81,23 @@ impl Host {
 }
 
 /// The parts that new content gives for a whole text.
-fn parts(text: &str) -> Vec<(u64, Vec<Arc<LayoutUnit>>)> {
+fn parts(text: &str) -> Vec<(u64, Vec<Arc<TextElement>>)> {
     Host::of(text).parts
 }
 
-/// Returns the units of a part without the id of their block, which depends on how a document
+/// Returns the elements of a part without the id of their block, which depends on how a document
 /// streams.
-fn without_ids((_, units): &(u64, Vec<Arc<LayoutUnit>>)) -> Vec<LayoutUnit> {
-    let mut units: Vec<LayoutUnit> = units.iter().map(|unit| (**unit).clone()).collect();
-    for unit in &mut units {
-        unit.block = 0;
+fn without_ids((_, elements): &(u64, Vec<Arc<TextElement>>)) -> Vec<TextElement> {
+    let mut elements: Vec<TextElement> =
+        elements.iter().map(|element| (**element).clone()).collect();
+    for element in &mut elements {
+        element.block = 0;
     }
-    units
+    elements
 }
 
-fn text(unit: &LayoutUnit) -> String {
-    String::from_utf16_lossy(&unit.text)
+fn text(element: &TextElement) -> String {
+    String::from_utf16_lossy(&element.text)
 }
 
 #[test]
@@ -126,11 +130,11 @@ fn a_streamed_document_gives_a_host_the_elements_of_its_whole_text() {
 fn a_change_to_a_list_leaves_the_items_above_it() {
     let items = |count: usize| "- Item\n".repeat(count);
     assert_eq!(
-        Host::of(&items(12)).first_changed_unit("- Item\n"),
+        Host::of(&items(12)).first_changed_element("- Item\n"),
         Some(11)
     );
     assert_eq!(
-        Host::of(&items(12)).first_changed_unit("  more\n"),
+        Host::of(&items(12)).first_changed_element("  more\n"),
         Some(11)
     );
 }
@@ -139,10 +143,10 @@ fn a_change_to_a_list_leaves_the_items_above_it() {
 fn a_numbered_list_changes_whole_when_its_numbers_get_a_third_digit() {
     let items = |count: usize| "1. Item\n".repeat(count);
     let mut host = Host::of(&items(9));
-    assert_eq!(host.first_changed_unit("1. Item\n"), Some(8));
+    assert_eq!(host.first_changed_element("1. Item\n"), Some(8));
     assert_eq!(host.parts[0].1[0].marker_digits, 2);
     let mut host = Host::of(&items(99));
-    assert_eq!(host.first_changed_unit("1. Item\n"), Some(0));
+    assert_eq!(host.first_changed_element("1. Item\n"), Some(0));
     assert_eq!(host.parts[0].1[0].marker_digits, 3);
 }
 
@@ -150,12 +154,15 @@ fn a_numbered_list_changes_whole_when_its_numbers_get_a_third_digit() {
 fn code_splits_after_whole_lines_also_when_a_line_has_two_segments() {
     let lines = "\tline\n".repeat(40);
     let parts = parts(&format!("- text\n\n  ```swift\n{lines}  ```\n"));
-    let units = &parts[1].1;
-    assert_eq!(units[0].content, PartContent::Card);
-    let children: Vec<_> = units.iter().map(|unit| unit.children.clone()).collect();
+    let elements = &parts[1].1;
+    assert_eq!(elements[0].content, PartContent::Card);
+    let children: Vec<_> = elements
+        .iter()
+        .map(|element| element.children.clone())
+        .collect();
     assert_eq!(children, [Some(0..64), Some(64..80)]);
-    assert_eq!(units[1].counts.paragraphs, 8);
-    let info: Vec<_> = units.iter().map(|unit| unit.string(0)).collect();
+    assert_eq!(elements[1].counts.paragraphs, 8);
+    let info: Vec<_> = elements.iter().map(|element| element.string(0)).collect();
     assert_eq!(info, [Some("swift"), Some("")]);
 }
 
@@ -163,7 +170,7 @@ fn code_splits_after_whole_lines_also_when_a_line_has_two_segments() {
 fn a_change_names_the_first_record_that_changed() {
     let mut host = Host::of("```\none\ntwo\nthr");
     let change = host.push("ee\nfour\n");
-    let changed = PartChange::Units { from: 0, record: 3 };
+    let changed = PartChange::Elements { from: 0, record: 3 };
     assert_eq!(change.parts[0].change, changed);
 }
 
@@ -174,7 +181,7 @@ fn a_replacement_names_the_first_line_that_says_something_else() {
     let _ = parser.push(b"```\nlet a\nvar b\nlet c\n```\n");
     let _ = parser.finish();
     let change = host.content.update(&mut parser);
-    let changed = PartChange::Units { from: 0, record: 2 };
+    let changed = PartChange::Elements { from: 0, record: 2 };
     assert_eq!(change.parts[0].change, changed);
 }
 
@@ -186,9 +193,9 @@ fn a_checked_task_changes_no_other_item() {
     let _ = parser.push(checked.as_bytes());
     let change = host.content.update(&mut parser);
     host.apply(&change);
-    let changed = PartChange::Units { from: 1, record: 4 };
+    let changed = PartChange::Elements { from: 1, record: 4 };
     assert_eq!(change.parts[0].change, changed);
-    assert_eq!(change.parts[0].same_unit_count, 2);
+    assert_eq!(change.parts[0].same_element_count, 2);
     assert_eq!(host.parts, parts(checked));
 }
 
@@ -196,20 +203,20 @@ fn a_checked_task_changes_no_other_item() {
 fn a_card_whose_list_turns_loose_changes_from_the_list_on() {
     let mut host = Host::of("1. ```\n   code\n   ```\n2. Two\n");
     let change = host.push("\n3. Three\n");
-    let changed = PartChange::Units { from: 0, record: 0 };
+    let changed = PartChange::Elements { from: 0, record: 0 };
     assert_eq!(change.parts[1].index, 1);
     assert_eq!(change.parts[1].change, changed);
 }
 
 #[test]
-fn a_part_that_loses_its_last_unit_changes_from_the_unit_before_it() {
+fn a_part_that_loses_its_last_element_changes_from_the_element_before_it() {
     let lines = "a\n".repeat(32);
     let mut host = Host::of(&format!("```\n{lines}b"));
     assert_eq!(host.parts[0].1.len(), 2);
     let mut parser = Parser::new();
     let _ = parser.push(format!("```\n{lines}").as_bytes());
     let change = host.content.update(&mut parser);
-    let changed = PartChange::Units {
+    let changed = PartChange::Elements {
         from: 0,
         record: 33,
     };
@@ -222,7 +229,7 @@ fn a_block_that_turns_into_a_list_changes_from_its_root() {
     assert_eq!(host.parts[1].1[0].records[0].kind, RecordKind::Math);
     let _ = host.parser.finish();
     let change = host.content.update(&mut host.parser);
-    let changed = PartChange::Units { from: 0, record: 0 };
+    let changed = PartChange::Elements { from: 0, record: 0 };
     assert_eq!(change.parts[1].change, changed);
 }
 
@@ -272,7 +279,7 @@ fn a_card_makes_room_for_another_digit_in_the_list_around_it() {
     let change = host.push("100. Three\n");
     let changed: Vec<_> = change.parts.iter().map(|part| part.index).collect();
     assert_eq!(changed, [0, 1, 2]);
-    let changed = PartChange::Units { from: 0, record: 0 };
+    let changed = PartChange::Elements { from: 0, record: 0 };
     assert_eq!(change.parts[0].change, changed);
     assert_eq!(change.parts[1].change, changed);
     assert_eq!(digits(&host), 3);
@@ -296,7 +303,7 @@ fn a_quote_goes_on_beside_a_card() {
     let open: Vec<_> = host
         .parts
         .iter()
-        .map(|(_, units)| &*units[0].open_quotes)
+        .map(|(_, elements)| &*elements[0].open_quotes)
         .collect();
     assert_eq!(open, [&[0][..], &[], &[]]);
 }
@@ -330,14 +337,14 @@ fn a_card_takes_the_direction_of_the_text_around_it() {
 fn a_direction_changes_a_card_from_its_root_and_a_marker_from_its_first_record() {
     let mut host = Host::of("> ```\n> a\n");
     let change = host.push("> b\n> ```\n> \u{645}\u{631}\u{62D}\u{628}\u{627}\n");
-    let changed = PartChange::Units { from: 0, record: 1 };
+    let changed = PartChange::Elements { from: 0, record: 1 };
     assert_eq!(host.contents()[0], PartContent::Card);
     assert_eq!(change.parts[0].change, changed);
 
     let mut host = Host::of("> 98. 1\n> 99. ```\n>     a\n>     ```\n");
     let change = host.push("> 100. \u{645}\u{631}\u{62D}\u{628}\u{627}\n");
     let marker = change.parts.iter().find(|part| part.index == 1);
-    let changed = PartChange::Units { from: 0, record: 0 };
+    let changed = PartChange::Elements { from: 0, record: 0 };
     assert_eq!(host.contents()[1], PartContent::Marker);
     assert_eq!(marker.map(|marker| marker.change), Some(changed));
 }
@@ -349,9 +356,9 @@ fn text_that_the_parser_does_not_read_comes_after_the_blocks() {
     host.push(&"line\r\n".repeat(40));
     let ids: Vec<_> = host.parts[1..].iter().map(|(id, _)| *id).collect();
     assert_eq!(ids, [PLAIN_TEXT_PART, PLAIN_TEXT_PART | 1]);
-    let unit = &host.parts[1].1[0];
-    assert_eq!(unit.counts.line_breaks, 32);
-    assert!(text(unit).ends_with("line\r\n"));
+    let element = &host.parts[1].1[0];
+    assert_eq!(element.counts.line_breaks, 32);
+    assert!(text(element).ends_with("line\r\n"));
     let change = host.push("more");
     assert_eq!(change.parts.len(), 1);
     assert_eq!(change.parts[0].id, PLAIN_TEXT_PART | 1);

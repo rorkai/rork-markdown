@@ -4,13 +4,13 @@ use std::ops::Range;
 
 use rork_markdown_core::TextCounts;
 
-use super::units::{ChangedUnits, LINES_PER_UNIT, LayoutUnit, UnitCounts, Units};
+use super::elements::{ChangedElements, ElementCounts, Elements, LINES_PER_ELEMENT, TextElement};
 use super::{ChangedPart, DocumentContentChange, PLAIN_TEXT_PART, PartChange, narrow};
 
 /// The parts of the text that comes after the blocks.
 #[derive(Clone, Debug, Default)]
 pub(super) struct PlainText {
-    parts: Vec<Units>,
+    parts: Vec<Elements>,
     /// The offset of the text in the source, in UTF-16 code units.
     start: u32,
     /// The length of the text in bytes.
@@ -24,10 +24,10 @@ impl PlainText {
         self.parts.len()
     }
 
-    pub(super) fn part(&self, index: usize) -> Option<(u64, &Units)> {
+    pub(super) fn part(&self, index: usize) -> Option<(u64, &Elements)> {
         self.parts
             .get(index)
-            .map(|units| (PLAIN_TEXT_PART | index as u64, units))
+            .map(|elements| (PLAIN_TEXT_PART | index as u64, elements))
     }
 
     /// Splits a text that starts at an offset in the source, and adds what changed to `change`.
@@ -52,7 +52,11 @@ impl PlainText {
         } else {
             (0, 0)
         };
-        let mut units = match self.parts.get(index).and_then(|part| part.units().first()) {
+        let mut units = match self
+            .parts
+            .get(index)
+            .and_then(|part| part.elements().first())
+        {
             Some(last) if goes_on => last.text_start,
             _ => start,
         };
@@ -63,17 +67,17 @@ impl PlainText {
             let (lines, line_breaks) = part_lines(text, position);
             let id = PLAIN_TEXT_PART | index as u64;
             let shown = text.get(lines.clone()).unwrap_or("");
-            let counts = UnitCounts {
+            let counts = ElementCounts {
                 half_ems: narrow(TextCounts::from_bytes(shown.as_bytes()).half_ems),
                 paragraphs: 1,
                 line_breaks,
             };
-            let unit = LayoutUnit::plain_text(id, shown, units, counts);
-            units += narrow(unit.text.len());
+            let element = TextElement::plain_text(id, shown, units, counts);
+            units += narrow(element.text.len());
             let part_change = if let Some(part) = self.parts.get_mut(index) {
-                part.follow_plain_text(unit).map(ChangedUnits::change)
+                part.follow_plain_text(element).map(ChangedElements::change)
             } else {
-                self.parts.push(Units::plain_text(unit));
+                self.parts.push(Elements::plain_text(element));
                 Some(PartChange::New)
             };
             if let Some(part_change) = part_change {
@@ -81,7 +85,7 @@ impl PlainText {
                     index: blocks + index,
                     id,
                     change: part_change,
-                    same_unit_count: 0,
+                    same_element_count: 0,
                 });
             }
             self.last_part = position;
@@ -97,14 +101,14 @@ impl PlainText {
 
 /// Returns the range of the part that starts at an offset, and the number of its line breaks.
 ///
-/// A part ends after [`LINES_PER_UNIT`] lines if text follows.
+/// A part ends after [`LINES_PER_ELEMENT`] lines if text follows.
 fn part_lines(text: &str, start: usize) -> (Range<usize>, u32) {
     let bytes = text.as_bytes();
     let mut line_breaks = 0;
     for (index, &byte) in bytes.iter().enumerate().skip(start) {
         let ends_line = byte == b'\n' || (byte == b'\r' && bytes.get(index + 1) != Some(&b'\n'));
         line_breaks += u32::from(ends_line);
-        if ends_line && line_breaks as usize == LINES_PER_UNIT {
+        if ends_line && line_breaks as usize == LINES_PER_ELEMENT {
             return (start..index + 1, line_breaks);
         }
     }

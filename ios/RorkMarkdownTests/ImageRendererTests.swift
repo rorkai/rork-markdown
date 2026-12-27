@@ -31,8 +31,8 @@ func newRendererLaysOutImages() async throws {
     let text = "Before\n\n![a](a.png)\n\nBetween ![b](b.png)\n\nAfter"
     let document = await imageDocument(text, renderer: BoxRenderer())
     let layout = document.layout
-    let units = layout.allUnits()
-    let last = try #require(units.last)
+    let fragments = layout.allFragments()
+    let last = try #require(fragments.last)
     layout.anchor = last.top + 3
     var shifts: [CGFloat] = []
     layout.onChange = { shifts.append($0) }
@@ -40,24 +40,24 @@ func newRendererLaysOutImages() async throws {
     layout.setImageRenderer(ImageRenderer(BoxRenderer()))
     await layout.laidOut()
     #expect(shifts.isEmpty)
-    #expect(layout.allUnits().map(\.serial) == units.map(\.serial))
+    #expect(layout.allFragments().map(\.serial) == fragments.map(\.serial))
 
     let size = CGSize(width: 80, height: 120)
     layout.setImageRenderer(ImageRenderer(BoxRenderer(size: size)))
     #expect(layout.allImages.map(\.frame.height) == [60, 60])
     await layout.laidOut()
 
-    let moved = layout.allUnits()
+    let moved = layout.allFragments()
     #expect(layout.allImages.map(\.frame.size) == [size, size])
     #expect(moved.last?.serial == last.serial)
-    #expect(moved.first?.serial == units.first?.serial)
+    #expect(moved.first?.serial == fragments.first?.serial)
     #expect(moved.last?.top == last.top + 120)
     #expect(shifts.reduce(0, +) == 120)
 
     layout.setImageRenderer(nil)
     await layout.laidOut()
     #expect(layout.allImages.isEmpty)
-    #expect(layout.allUnits().map(\.layout.text) == ["Before", "a", "Between b", "After"])
+    #expect(layout.allFragments().map(\.layout.text) == ["Before", "a", "Between b", "After"])
 }
 
 @MainActor
@@ -116,8 +116,8 @@ func copiedImageIsItsAlternativeText() async throws {
     let end = try #require(layout.textEnd)
     #expect(layout.copiedText(from: start, to: end) == "A red cat sleeps.\n\n\n\nx")
     let image = (
-        DocumentTextPosition(unit: start.unit, offset: 2),
-        DocumentTextPosition(unit: start.unit, offset: 3)
+        DocumentTextPosition(fragment: start.fragment, offset: 2),
+        DocumentTextPosition(fragment: start.fragment, offset: 3)
     )
     #expect(layout.copiedText(from: image.0, to: image.1) == "red cat")
 }

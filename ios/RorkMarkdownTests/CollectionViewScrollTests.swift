@@ -871,7 +871,7 @@ extension SelectionTests {
         let list = try await ListWithDocument()
         list.surface.allowsTextSelection = true
         let title = try #require(list.surface.layout?.textStart)
-        let end = DocumentTextPosition(unit: title.unit, offset: 5)
+        let end = DocumentTextPosition(fragment: title.fragment, offset: 5)
         list.surface.selection = (title, end)
         list.view.contentOffset.y = list.end / 2
 

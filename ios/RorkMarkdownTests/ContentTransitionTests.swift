@@ -162,16 +162,16 @@ private func findsAddedText(growth: Growth) async throws {
     func show(_ text: String) async throws -> [(text: String, source: SourcedText)] {
         document.update(text: text, isComplete: false)
         await document.layout.laidOut()
-        return try document.layout.allUnits().map { unit in
-            let (shown, ranges) = try #require(document.layout.locatedRecords(of: unit))
-            let text = unit.layout.text
+        return try document.layout.allFragments().map { fragment in
+            let (shown, ranges) = try #require(document.layout.locatedRecords(of: fragment))
+            let text = fragment.layout.text
             return (text, SourcedText(text, of: shown, ranges: ranges))
         }
     }
     let shownEnd = try await show(growth.text).compactMap(\.source.sourceEnd).max() ?? 0
-    let added = try await show(growth.text + growth.added).map { unit in
-        let start = unit.source.textOffset(from: shownEnd) ?? unit.source.length
-        return String(decoding: Array(unit.text.utf16)[start...], as: UTF16.self)
+    let added = try await show(growth.text + growth.added).map { element in
+        let start = element.source.textOffset(from: shownEnd) ?? element.source.length
+        return String(decoding: Array(element.text.utf16)[start...], as: UTF16.self)
     }
     #expect(added.joined(separator: "\n").trimmingCharacters(in: .newlines) == growth.newText)
 }

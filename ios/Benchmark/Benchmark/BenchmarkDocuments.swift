@@ -296,7 +296,7 @@ enum BenchmarkDocuments {
     /// Returns the conversation of ``transcript(messages:)`` with every 16th reply replaced by a
     /// list of six Japanese paragraphs of 1,000 to 2,000 characters.
     ///
-    /// Each paragraph is one layout unit, short enough for the main thread to lay out.
+    /// Each paragraph is one text element, short enough for the main thread to lay out.
     static func scrollUpTranscript() -> [TestDocument] {
         transcript().enumerated().map { index, document in
             guard index % 32 == 31 else {

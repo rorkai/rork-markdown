@@ -9,15 +9,15 @@
 //! [`fallback`] module gives text that a font cannot show a font that the platform picks. The
 //! [`typesetter`] module puts these together, breaking a paragraph into lines at a width and
 //! writing the lines as line groups. The [`geometry`] module finds where carets, selections and
-//! ranges of text lie in those lines. The [`mod@block_text`] module builds the text of a unit in
-//! the look of a [`mod@style`]. The [`unit_text`] module cuts the text of a unit into its
-//! paragraphs and gives each of them the form that the typesetter takes. The [`mod@unit`] module
-//! stacks the paragraphs and finds where their backgrounds, links, strikethroughs and underlines
-//! lie. The [`mod@document`] module places the blocks of a whole document while its text changes
-//! and is laid out. The [`excerpt`] module writes the selected part of some units as Markdown or as
-//! HTML. The [`table`] module sets the widths of a table's columns from the measures of its cells.
-//! The [`math`] module typesets the formulas that the math crate reads, by TeX's rules and the math
-//! font's `MATH` table.
+//! ranges of text lie in those lines. The [`mod@block_text`] module builds the text of an element
+//! in the look of a [`mod@style`]. The [`attributed_text`] module cuts the text of an element into
+//! its paragraphs and gives each of them the form that the typesetter takes. The [`mod@fragment`]
+//! module stacks the paragraphs and finds where their backgrounds, links, strikethroughs and
+//! underlines lie. The [`mod@document`] module places the blocks of a whole document while its text
+//! changes and is laid out. The [`excerpt`] module writes the selected part of some elements as
+//! Markdown or as HTML. The [`table`] module sets the widths of a table's columns from the measures
+//! of its cells. The [`math`] module typesets the formulas that the math crate reads, by TeX's
+//! rules and the math font's `MATH` table.
 //!
 //! # Examples
 //!
@@ -38,6 +38,7 @@
 #![forbid(unsafe_code)]
 
 pub mod analysis;
+pub mod attributed_text;
 pub mod block_text;
 pub mod content;
 pub mod display_list;
@@ -45,11 +46,10 @@ pub mod document;
 pub mod excerpt;
 pub mod fallback;
 pub mod font;
+pub mod fragment;
 pub mod geometry;
 pub mod math;
 pub mod shape;
 pub mod style;
 pub mod table;
 pub mod typesetter;
-pub mod unit;
-pub mod unit_text;

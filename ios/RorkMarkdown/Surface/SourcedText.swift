@@ -1,8 +1,8 @@
-/// The text of a laid-out unit with the places in the source text that it comes from.
+/// The text of a laid-out fragment with the places in the source text that it comes from.
 ///
 /// The text leaves out marks such as `**` and the addresses of links, and it adds the markers of
-/// list items and the breaks between paragraphs. The unit's records tell which part of the source
-/// each part of the text shows.
+/// list items and the breaks between paragraphs. The fragment's records tell which part of the
+/// source each part of the text shows.
 struct SourcedText {
     private let text: [UInt16]
 
@@ -32,7 +32,7 @@ struct SourcedText {
     }
 
     /// The offset in the source after the last code unit that the text comes from, or `nil` when
-    /// the unit shows no text.
+    /// the fragment shows no text.
     ///
     /// The parser holds back the end of a text that can still change its meaning, such as the text
     /// of a link without an address. This offset lies before the text that waits. A formula or an
@@ -41,19 +41,19 @@ struct SourcedText {
         sources.last.map { max($0 + 1, wholeEnd) }
     }
 
-    /// Finds where the text of a unit comes from.
+    /// Finds where the text of a fragment comes from.
     ///
     /// - Parameters:
     ///   - text: The text of the layout.
-    ///   - unit: The unit that the layout shows.
+    ///   - element: The element that the layout shows.
     ///   - ranges: The UTF-16 offsets in the text of what each record shows, or `nil` for a record
     ///     that shows nothing.
-    init(_ text: String, of unit: LayoutUnit, ranges: [Range<Int>?]) {
+    init(_ text: String, of element: TextElement, ranges: [Range<Int>?]) {
         self.text = Array(text.utf16)
         clusters =
             text.utf8.count > self.text.count
             ? GraphemeClusterBoundaries(of: text) : nil
-        let records = unit.records
+        let records = element.records
         var nextShown = Array(repeating: records.count, count: records.count)
         var next = records.count
         for index in records.indices.reversed() {
@@ -120,7 +120,7 @@ struct SourcedText {
 
     /// Returns whether a record shows a typeset formula or the box of an image, which come from one
     /// place in their source as a whole.
-    private func showsWhole(_ record: UnitRecord, in content: Range<Int>) -> Bool {
+    private func showsWhole(_ record: ElementRecord, in content: Range<Int>) -> Bool {
         switch record.kind {
         case .math, .inlineMath: !record.isWaitingFormula
         case .image: content.count == 1 && text[content.lowerBound] == 0xFFFC
@@ -141,7 +141,7 @@ struct SourcedText {
     /// start.
     private mutating func append(
         _ range: Range<Int>,
-        of records: UnitRecords,
+        of records: ElementRecords,
         shownAt content: Range<Int>
     ) {
         var shown: [Int] = []
@@ -150,7 +150,7 @@ struct SourcedText {
             let units =
                 isReplaced
                 ? Array(records.string(of: record).utf16)
-                : records.unit.codeUnits(from: record.start, to: record.end)
+                : records.element.codeUnits(from: record.start, to: record.end)
             var index = 0
             while index < units.count, shown.count < content.count {
                 shown.append(Int(record.start) + (isReplaced ? 0 : index))

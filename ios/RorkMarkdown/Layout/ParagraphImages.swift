@@ -17,8 +17,8 @@ struct ParagraphImages {
     ///
     /// - Parameters:
     ///   - paragraph: The position of the paragraph or the heading in `records`.
-    ///   - records: The records of a unit or of a table cell.
-    init(under paragraph: Int, in records: UnitRecords) {
+    ///   - records: The records of an element or of a table cell.
+    init(under paragraph: Int, in records: ElementRecords) {
         let end = min(records.count, paragraph + Int(records[paragraph].size))
         guard records[paragraph..<end].contains(where: { $0.kind == .image }) else {
             return
@@ -31,12 +31,12 @@ struct ParagraphImages {
             let next = min(end, position + record.step)
             switch record.kind {
             case .image:
-                if !Self.waitsForAddress(record, in: records.unit) {
+                if !Self.waitsForAddress(record, in: records.element) {
                     line.images.append(position)
                     let text = records.text(in: position..<next)
                     images[position] = MarkdownImage(
                         source: records.string(of: record),
-                        title: Self.nonempty(records.unit.string(at: record.values[1])),
+                        title: Self.nonempty(records.element.string(at: record.values[1])),
                         alternativeText: text.lines.joined(separator: " "),
                         linkDestination: position < link.end ? link.destination : nil,
                         isAlone: false
@@ -83,8 +83,8 @@ struct ParagraphImages {
     /// Returns whether the address of an image is still arriving.
     ///
     /// The record of such an image ends with the parenthesis that opens the address.
-    private static func waitsForAddress(_ image: UnitRecord, in unit: LayoutUnit) -> Bool {
-        unit.codeUnit(before: image.end) == 0x28
+    private static func waitsForAddress(_ image: ElementRecord, in element: TextElement) -> Bool {
+        element.codeUnit(before: image.end) == 0x28
     }
 
     private static func breaksLine(_ scalar: Unicode.Scalar) -> Bool {

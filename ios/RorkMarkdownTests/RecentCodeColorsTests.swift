@@ -54,10 +54,10 @@ private func makeDocument(
 private func drawsRed(_ layout: DocumentLayout) -> Bool {
     layout.ensureLayout(in: 0..<400)
     let canvas = InkCanvas(width: layout.width, height: 400) { context in
-        for unit in layout.units(in: CGRect(x: 0, y: 0, width: layout.width, height: 400)) {
+        for fragment in layout.fragments(in: CGRect(x: 0, y: 0, width: layout.width, height: 400)) {
             context.saveGState()
-            context.translateBy(x: 0, y: unit.top)
-            let layout = unit.layout
+            context.translateBy(x: 0, y: fragment.top)
+            let layout = fragment.layout
             layout.draw(lines: layout.lines.indices, in: context, for: .standard)
             context.restoreGState()
         }

@@ -1,4 +1,4 @@
-//! Splits blocks and their pieces into the units that lay out on their own.
+//! Splits blocks and their pieces into the elements that lay out on their own.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -11,19 +11,19 @@ use super::{
 };
 use crate::display_list::WritingDirection;
 
-/// The number of code, math or HTML lines in one unit.
+/// The number of code, math or HTML lines in one element.
 ///
 /// Laying out a run of this many lines takes a few milliseconds off the main thread, and a long
-/// block still splits into units that each fit on a screen.
-pub const LINES_PER_UNIT: usize = 32;
+/// block still splits into elements that each fit on a screen.
+pub const LINES_PER_ELEMENT: usize = 32;
 
 /// The most UTF-16 code units in the source of a formula that the layout typesets.
 const MAX_FORMULA_LENGTH: u32 = 8_192;
 
-/// The counts of the text of a unit, which estimate its height.
+/// The counts of the text of an element, which estimate its height.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(C)]
-pub struct UnitCounts {
+pub struct ElementCounts {
     /// The width of the text in half ems.
     pub half_ems: u32,
     /// The number of paragraphs, headings, table rows and lines of code.
@@ -32,9 +32,9 @@ pub struct UnitCounts {
     pub line_breaks: u32,
 }
 
-/// A list, an item or a quote around the first record of a unit.
+/// A list, an item or a quote around the first record of an element.
 ///
-/// When a block or a card splits into units, its root is the container of each unit too.
+/// When a block or a card splits into elements, its root is the container of each element too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(C)]
 pub struct Container {
@@ -46,16 +46,17 @@ pub struct Container {
     pub marker_digits: u32,
 }
 
-/// A list, an item or a quote of which a unit lacks the children before a card or after it.
+/// A list, an item or a quote of which an element lacks the children before a card or after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(C)]
 pub struct CutContainer {
-    /// The index of the container's record in the unit. Its first child in the unit comes right
-    /// after it.
+    /// The index of the container's record in the element. Its first child in the element comes
+    /// right after it.
     pub record: u32,
     /// The position of that child among all of the container's children.
     ///
-    /// An item that is a cut container started above the card, so the unit draws no marker for it.
+    /// An item that is a cut container started above the card, so the element draws no marker for
+    /// it.
     pub first_position: u32,
     /// The number of digits that an ordered list keeps room for, or 0 for another container.
     pub marker_digits: u32,
@@ -64,61 +65,62 @@ pub struct CutContainer {
 /// One part of a block that lays out on its own, with its own copy of the records, the strings and
 /// the text that it reads.
 ///
-/// A layout job can read a unit on any thread while the document goes on changing.
+/// A layout job can read an element on any thread while the document goes on changing.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LayoutUnit {
-    /// The id of the block that holds the unit.
+pub struct TextElement {
+    /// The id of the block that holds the element.
     pub block: u64,
-    /// What the unit's piece of the block holds.
+    /// What the element's piece of the block holds.
     pub content: PartContent,
     /// The direction of the text around a card, which decides the side that the card leaves free
-    /// and that its markers lie on, or `None` when no text gives one and in a unit of text.
+    /// and that its markers lie on, or `None` when no text gives one and in an element of text.
     pub direction: Option<WritingDirection>,
-    /// The block's root followed by the records of the unit's children, or every record when the
-    /// block is one unit.
+    /// The block's root followed by the records of the element's children, or every record when the
+    /// block is one element.
     ///
-    /// Each record keeps its kind, flags and values, but its size and range cover only the unit, so
-    /// the unit stays the same when the block grows after it. A record that references strings
-    /// holds their indexes among the unit's [strings](Self::string) at values 0 and 1. Only the
-    /// first unit of a code block has its info string, which is empty in the others.
+    /// Each record keeps its kind, flags and values, but its size and range cover only the element,
+    /// so the element stays the same when the block grows after it. A record that references
+    /// strings holds their indexes among the element's [strings](Self::string) at values 0 and 1.
+    /// Only the first element of a code block has its info string, which is empty in the others.
     pub records: Box<[Record]>,
-    /// The part of the source that the unit covers, in UTF-16 code units.
+    /// The part of the source that the element covers, in UTF-16 code units.
     pub text: Box<[u16]>,
     /// The offset of `text` in the source.
     pub text_start: u32,
-    /// The positions of the unit's children among the children of the root of the block or of the
-    /// card, or `None` when the unit is the whole block or a piece that does not split into its
-    /// root's children.
+    /// The positions of the element's children among the children of the root of the block or of
+    /// the card, or `None` when the element is the whole block or a piece that does not split into
+    /// its root's children.
     ///
     /// The first child comes right after the root in `records`.
     pub children: Option<Range<u32>>,
     /// The number of digits that the block's root keeps room for when it is an ordered list, or 0.
     pub marker_digits: u32,
-    /// The lists, items and quotes that the unit holds in part, because a card splits them.
+    /// The lists, items and quotes that the element holds in part, because a card splits them.
     pub cuts: Box<[CutContainer]>,
-    /// The quotes that go on below the end of the unit, by the indexes of their records in the
-    /// unit.
+    /// The quotes that go on below the end of the element, by the indexes of their records in the
+    /// element.
     ///
-    /// Their rules reach the bottom of the unit, where the rules beside the card start.
+    /// Their rules reach the bottom of the element, where the rules beside the card start.
     pub open_quotes: Box<[u32]>,
-    /// The index in the block of the unit's first record that no other unit has.
+    /// The index in the block of the element's first record that no other element has.
     pub first_record: u32,
-    /// The records that hold the unit's own ones and that other units can share, outermost first.
+    /// The records that hold the element's own ones and that other elements can share, outermost
+    /// first.
     ///
     /// Those around a card come first, and `records` lacks them. `records` starts with the others.
     pub containers: Box<[Container]>,
     /// The records of the lists, items and quotes around a card.
     ///
-    /// Their sizes and ranges cover only the unit.
+    /// Their sizes and ranges cover only the element.
     pub card_containers: Box<[Record]>,
-    /// The counts of the unit's text.
-    pub counts: UnitCounts,
-    /// Whether the unit holds an image outside the cells of a table.
+    /// The counts of the element's text.
+    pub counts: ElementCounts,
+    /// Whether the element holds an image outside the cells of a table.
     pub has_images: bool,
     strings: Strings,
 }
 
-/// The strings that the records of a unit reference, in the order of the records.
+/// The strings that the records of an element reference, in the order of the records.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Strings {
     text: Box<str>,
@@ -126,19 +128,19 @@ struct Strings {
     ends: Box<[u32]>,
 }
 
-/// What a [`LayoutUnit`] copies from its block.
+/// What a [`TextElement`] copies from its block.
 struct Extent<'a> {
-    /// The records around the unit's own records, outermost first, or none when the unit's records
-    /// start with the root.
+    /// The records around the element's own records, outermost first, or none when the element's
+    /// records start with the root.
     containers: &'a [ContainerPlace],
     records: Range<usize>,
-    /// The offset in the source where the unit ends.
+    /// The offset in the source where the element ends.
     end: u32,
     children: Option<Range<u32>>,
     marker_digits: u32,
 }
 
-impl LayoutUnit {
+impl TextElement {
     fn new(block: &Block<'_>, piece: Option<&Piece>, extent: Extent<'_>) -> Self {
         let Extent {
             containers: places,
@@ -224,8 +226,8 @@ impl LayoutUnit {
         }
     }
 
-    /// Creates the unit of a paragraph that shows the source as it is.
-    pub(super) fn plain_text(id: u64, text: &str, start: u32, counts: UnitCounts) -> Self {
+    /// Creates the element of a paragraph that shows the source as it is.
+    pub(super) fn plain_text(id: u64, text: &str, start: u32, counts: ElementCounts) -> Self {
         let text: Box<[u16]> = text.encode_utf16().collect();
         let paragraph = Record {
             kind: RecordKind::Paragraph,
@@ -263,7 +265,7 @@ impl LayoutUnit {
         }
     }
 
-    /// Returns a string that a record of the unit references, or `None` when no record can.
+    /// Returns a string that a record of the element references, or `None` when no record can.
     #[must_use]
     pub fn string(&self, index: u32) -> Option<&str> {
         let index = index as usize;
@@ -281,18 +283,19 @@ impl LayoutUnit {
         (&self.strings.text, &self.strings.ends)
     }
 
-    /// Returns the records of [`records`](Self::records) that no other unit has.
+    /// Returns the records of [`records`](Self::records) that no other element has.
     fn own_records(&self) -> &[Record] {
         let shared = self.containers.len() - self.card_containers.len();
         &self.records[shared..]
     }
 
     /// Returns the index in the block of the first record that differs from the record at its place
-    /// in an earlier unit.
+    /// in an earlier element.
     ///
-    /// The sizes and ends of the records around the unit's own ones follow from those, so they do
-    /// not count. Another direction changes the root of the card or of the block, and another cut
-    /// changes the record that it cuts. Anything else outside the records changes the last own one.
+    /// The sizes and ends of the records around the element's own ones follow from those, so they
+    /// do not count. Another direction changes the root of the card or of the block, and another
+    /// cut changes the record that it cuts. Anything else outside the records changes the last own
+    /// one.
     fn first_difference(&self, earlier: &Self) -> u32 {
         let changed = match self.first_changed_container(earlier) {
             Some(container) => container,
@@ -305,7 +308,7 @@ impl LayoutUnit {
     }
 
     /// Returns the index in the block of the first container that differs from the one at its level
-    /// in an earlier unit, or `None` when all are the same and hold the same first record.
+    /// in an earlier element, or `None` when all are the same and hold the same first record.
     fn first_changed_container(&self, earlier: &Self) -> Option<u32> {
         let around = self.containers.iter().zip(self.records_around());
         let around_before = earlier.containers.iter().zip(earlier.records_around());
@@ -321,8 +324,8 @@ impl LayoutUnit {
     }
 
     /// Returns the index in the block of the first own record that differs from the one at its
-    /// place in an earlier unit with the same containers and the same first record, or of the last
-    /// own one when none does.
+    /// place in an earlier element with the same containers and the same first record, or of the
+    /// last own one when none does.
     fn first_changed_record(&self, earlier: &Self) -> u32 {
         let (now, before) = (self.own_records(), earlier.own_records());
         let same = now
@@ -341,7 +344,7 @@ impl LayoutUnit {
     }
 
     /// Returns the index in the block of the first record that is cut in another way than in an
-    /// earlier unit with the same containers and the same first record.
+    /// earlier element with the same containers and the same first record.
     fn first_changed_cut(&self, earlier: &Self) -> Option<u32> {
         let cuts = self.cuts.iter().zip(&earlier.cuts);
         let same = cuts.take_while(|(now, before)| now == before).count();
@@ -357,7 +360,7 @@ impl LayoutUnit {
         })
     }
 
-    /// Returns the index in the block of the container at a level, or of the unit's first own
+    /// Returns the index in the block of the container at a level, or of the element's first own
     /// record below the innermost container.
     fn record_at(&self, level: usize) -> u32 {
         let place = self.containers.get(level);
@@ -370,7 +373,7 @@ impl LayoutUnit {
         self.card_containers.iter().chain(&self.records[..shared])
     }
 
-    /// Returns whether a record has the kind, flags and values of a record of another unit.
+    /// Returns whether a record has the kind, flags and values of a record of another element.
     fn says_the_same(&self, record: &Record, other: &Self, theirs: &Record) -> bool {
         let count = record.kind.string_count();
         let (strings, values) = record.values.split_at(count);
@@ -397,9 +400,9 @@ fn waits(record: &Record, start: u32) -> bool {
 
 /// Copies the strings that some records reference and points the records at the copies.
 ///
-/// The first records, as many as `repeated` says, get empty strings, because an earlier unit has
-/// theirs. The info string of a code block can be long, and a copy in each unit would take memory
-/// that grows with the square of the source.
+/// The first records, as many as `repeated` says, get empty strings, because an earlier element has
+/// theirs. The info string of a code block can be long, and a copy in each element would take
+/// memory that grows with the square of the source.
 fn take_strings(block: &Block<'_>, records: &mut [Record], repeated: usize) -> Strings {
     let mut text = String::new();
     let mut ends = Vec::new();
@@ -418,8 +421,8 @@ fn take_strings(block: &Block<'_>, records: &mut [Record], repeated: usize) -> S
     }
 }
 
-/// Returns the containers around a card, then those that a unit's records start with, the first of
-/// which is the root.
+/// Returns the containers around a card, then those that an element's records start with, the first
+/// of which is the root.
 fn containers(
     piece: Option<&Piece>,
     around: &[ContainerPlace],
@@ -485,8 +488,8 @@ fn open_quotes(piece: &Piece, containers: &[ContainerPlace], own: &Range<usize>)
 ///
 /// A line break counts at each line ending that a text segment keeps outside code, because the
 /// renderer starts a line there as it does at a hard line break.
-fn counts(block: &Block<'_>, records: &[Record], root: Option<RecordKind>) -> UnitCounts {
-    let mut counts = UnitCounts::default();
+fn counts(block: &Block<'_>, records: &[Record], root: Option<RecordKind>) -> ElementCounts {
+    let mut counts = ElementCounts::default();
     for record in records {
         match record.kind {
             RecordKind::Text => {
@@ -510,9 +513,9 @@ fn counts(block: &Block<'_>, records: &[Record], root: Option<RecordKind>) -> Un
     counts
 }
 
-/// What the units of a block share, such as a list's spacing and the room for its numbers.
+/// What the elements of a block share, such as a list's spacing and the room for its numbers.
 ///
-/// If it changes, every unit is made again.
+/// If it changes, every element is made again.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Shared {
     kind: Option<RecordKind>,
@@ -521,89 +524,90 @@ struct Shared {
     marker_digits: u32,
 }
 
-/// The units of a block, or of a piece of one, that a change touched.
+/// The elements of a block, or of a piece of one, that a change touched.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct ChangedUnits {
-    /// The index of the first unit that differs, or of the last one if the block only lost units.
+pub(super) struct ChangedElements {
+    /// The index of the first element that differs, or of the last one if the block only lost
+    /// elements.
     from: usize,
     /// The index in the block of the first record that differs.
     record: usize,
-    /// The number of units at the end that are the same as before and have the same indexes.
+    /// The number of elements at the end that are the same as before and have the same indexes.
     pub(super) same_count: usize,
 }
 
-impl ChangedUnits {
+impl ChangedElements {
     pub(super) const fn change(self) -> PartChange {
-        PartChange::Units {
+        PartChange::Elements {
             from: self.from,
             record: self.record,
         }
     }
 }
 
-/// The units of a block, or of a piece of one, in document order.
+/// The elements of a block, or of a piece of one, in document order.
 ///
-/// A block that grows at its end is laid out again only from the unit that changed. A list splits
-/// into its items, a table into its rows, and code and HTML into runs of whole lines, as does a
-/// display formula that is too long to typeset. Every other block is one unit. There is always at
-/// least one unit.
+/// A block that grows at its end is laid out again only from the element that changed. A list
+/// splits into its items, a table into its rows, and code and HTML into runs of whole lines, as
+/// does a display formula that is too long to typeset. Every other block is one element. There is
+/// always at least one element.
 #[derive(Clone, Debug)]
-pub struct Units {
+pub struct Elements {
     shared: Shared,
     piece: Option<Piece>,
-    items: Vec<Arc<LayoutUnit>>,
+    items: Vec<Arc<TextElement>>,
 }
 
-impl Units {
+impl Elements {
     pub(super) fn new(block: &Block<'_>, piece: Option<Piece>) -> Self {
-        let mut units = Self {
+        let mut elements = Self {
             shared: Shared::default(),
             piece,
             items: Vec::new(),
         };
-        units.build(block, 0);
-        units
+        elements.build(block, 0);
+        elements
     }
 
-    /// Creates the units of plain text from the only one.
-    pub(super) fn plain_text(unit: LayoutUnit) -> Self {
+    /// Creates the elements of plain text from the only one.
+    pub(super) fn plain_text(element: TextElement) -> Self {
         Self {
             shared: Shared::default(),
             piece: None,
-            items: vec![Arc::new(unit)],
+            items: vec![Arc::new(element)],
         }
     }
 
-    /// Returns the units in document order.
+    /// Returns the elements in document order.
     #[must_use]
-    pub fn units(&self) -> &[Arc<LayoutUnit>] {
+    pub fn elements(&self) -> &[Arc<TextElement>] {
         &self.items
     }
 
-    /// Returns the piece of the block that the units belong to, or `None` for a whole block.
+    /// Returns the piece of the block that the elements belong to, or `None` for a whole block.
     pub(super) fn piece(&self) -> Option<&Piece> {
         self.piece.as_ref()
     }
 
-    /// Makes the units again from the one that holds the record before the first changed record.
+    /// Makes the elements again from the one that holds the record before the first changed record.
     ///
-    /// A change at the first record of a unit can also add to the end of the unit before it, so
-    /// that unit is made again too. The time this takes grows with the records from that unit to
-    /// the end of the block, not with the records before it. The result is `None` when no unit
-    /// differs from before.
+    /// A change at the first record of an element can also add to the end of the element before it,
+    /// so that element is made again too. The time this takes grows with the records from that
+    /// element to the end of the block, not with the records before it. The result is `None` when
+    /// no element differs from before.
     pub(super) fn follow(
         &mut self,
         block: &Block<'_>,
         piece: Option<Piece>,
         record: usize,
-    ) -> Option<ChangedUnits> {
+    ) -> Option<ChangedElements> {
         self.piece = piece;
         let splits = self
             .items
             .first()
-            .is_some_and(|unit| unit.children.is_some());
+            .is_some_and(|element| element.children.is_some());
         let first = if record > 0 && splits {
-            self.unit_holding(record - 1)
+            self.element_holding(record - 1)
         } else {
             0
         };
@@ -611,16 +615,17 @@ impl Units {
         self.keep_same(first, &earlier)
     }
 
-    /// Takes a unit in place of the only one, and returns what [`follow`](Self::follow) returns.
-    pub(super) fn follow_plain_text(&mut self, unit: LayoutUnit) -> Option<ChangedUnits> {
-        let earlier = std::mem::replace(&mut self.items, vec![Arc::new(unit)]);
+    /// Takes an element in place of the only one, and returns what [`follow`](Self::follow)
+    /// returns.
+    pub(super) fn follow_plain_text(&mut self, element: TextElement) -> Option<ChangedElements> {
+        let earlier = std::mem::replace(&mut self.items, vec![Arc::new(element)]);
         self.keep_same(0, &earlier)
     }
 
-    /// Puts back the earlier units from an index on that equal the new ones, up to the first that
-    /// does not and, if the number of units stayed the same, from the end up to the last that does
-    /// not.
-    fn keep_same(&mut self, first: usize, earlier: &[Arc<LayoutUnit>]) -> Option<ChangedUnits> {
+    /// Puts back the earlier elements from an index on that equal the new ones, up to the first
+    /// that does not and, if the number of elements stayed the same, from the end up to the last
+    /// that does not.
+    fn keep_same(&mut self, first: usize, earlier: &[Arc<TextElement>]) -> Option<ChangedElements> {
         let mut same = 0;
         for (now, before) in self.items[first..].iter_mut().zip(earlier) {
             if now != before {
@@ -646,7 +651,7 @@ impl Units {
                 same_count += 1;
             }
         }
-        Some(ChangedUnits {
+        Some(ChangedElements {
             from: (first + same).min(last),
             record: record as usize,
             same_count,
@@ -655,17 +660,20 @@ impl Units {
 
     /// Shows the waiting text that starts at an offset, and returns what [`follow`](Self::follow)
     /// returns.
-    pub(super) fn show_wait(&mut self, wait: u32) -> Option<ChangedUnits> {
+    pub(super) fn show_wait(&mut self, wait: u32) -> Option<ChangedElements> {
         let count = self.items.len();
-        for (index, unit) in self.items.iter_mut().enumerate().rev() {
-            if unit.text_start > wait {
+        for (index, element) in self.items.iter_mut().enumerate().rev() {
+            if element.text_start > wait {
                 continue;
             }
-            let position = unit.records.iter().position(|record| waits(record, wait))?;
-            let shared = unit.containers.len() - unit.card_containers.len();
-            let record = (unit.first_record as usize + position).saturating_sub(shared);
-            Arc::make_mut(unit).records[position].flags |= SHOWS_WAITING_TEXT;
-            return Some(ChangedUnits {
+            let position = element
+                .records
+                .iter()
+                .position(|record| waits(record, wait))?;
+            let shared = element.containers.len() - element.card_containers.len();
+            let record = (element.first_record as usize + position).saturating_sub(shared);
+            Arc::make_mut(element).records[position].flags |= SHOWS_WAITING_TEXT;
+            return Some(ChangedElements {
                 from: index,
                 record,
                 same_count: count - index - 1,
@@ -677,17 +685,17 @@ impl Units {
     /// Returns where the search for code blocks and tables inside the block goes on after a change,
     /// given the last record that stayed as it was.
     ///
-    /// The units before the one that holds that record have no card among their records, or the
+    /// The elements before the one that holds that record have no card among their records, or the
     /// block would have split there.
     pub(super) fn search_start(&self, record: usize) -> SearchStart {
-        let index = self.unit_holding(record);
-        let unit = &self.items[index];
+        let index = self.element_holding(record);
+        let element = &self.items[index];
         if index > 0
             && self.shared.kind == Some(RecordKind::List)
-            && let Some(children) = &unit.children
+            && let Some(children) = &element.children
         {
             return SearchStart {
-                record: unit.first_record as usize,
+                record: element.first_record as usize,
                 containers: vec![ContainerPlace {
                     record: 0,
                     position: children.start,
@@ -702,30 +710,30 @@ impl Units {
             })
     }
 
-    /// Returns the copies of the records around the units' piece, outermost first.
+    /// Returns the copies of the records around the elements' piece, outermost first.
     pub(super) fn container_copies(&self) -> &[Record] {
-        let (Some(unit), Some(piece)) = (self.items.first(), &self.piece) else {
+        let (Some(element), Some(piece)) = (self.items.first(), &self.piece) else {
             return &[];
         };
         match piece.content {
-            PartContent::Card => &unit.card_containers,
-            _ => &unit.records[..piece.containers.len()],
+            PartContent::Card => &element.card_containers,
+            _ => &element.records[..piece.containers.len()],
         }
     }
 
-    fn unit_holding(&self, record: usize) -> usize {
+    fn element_holding(&self, record: usize) -> usize {
         self.items
-            .partition_point(|unit| unit.first_record as usize <= record)
+            .partition_point(|element| element.first_record as usize <= record)
             .saturating_sub(1)
     }
 
-    /// Makes the units from an index to the end, and returns the index of the first unit it made
-    /// with the units that it replaced.
+    /// Makes the elements from an index to the end, and returns the index of the first element it
+    /// made with the elements that it replaced.
     ///
-    /// The units before `first` keep their records, so none of the root's children before the first
-    /// record of unit `first` may have changed. If what the units share changes, it makes every
-    /// unit.
-    fn build(&mut self, block: &Block<'_>, first: usize) -> (usize, Vec<Arc<LayoutUnit>>) {
+    /// The elements before `first` keep their records, so none of the root's children before the
+    /// first record of element `first` may have changed. If what the elements share changes, it
+    /// makes every element.
+    fn build(&mut self, block: &Block<'_>, first: usize) -> (usize, Vec<Arc<TextElement>>) {
         let piece = self.piece.clone();
         let piece = piece.as_ref();
         let goes_on = first.checked_sub(1).map(|before| {
@@ -742,8 +750,8 @@ impl Units {
                 children: None,
                 marker_digits: 0,
             };
-            let units = vec![Arc::new(LayoutUnit::new(block, None, empty))];
-            return (0, std::mem::replace(&mut self.items, units));
+            let elements = vec![Arc::new(TextElement::new(block, None, empty))];
+            return (0, std::mem::replace(&mut self.items, elements));
         };
         let shared = root.shared(piece);
         if first > 0 && shared != self.shared {
@@ -752,7 +760,7 @@ impl Units {
         let marker_digits = shared.marker_digits;
         self.shared = shared;
         let earlier = self.items.split_off(first);
-        let starts = root.unit_starts(block, piece);
+        let starts = root.element_starts(block, piece);
         if starts.is_empty() && first == 0 {
             let whole = Extent {
                 containers: root.containers,
@@ -762,7 +770,7 @@ impl Units {
                 marker_digits,
             };
             self.items
-                .push(Arc::new(LayoutUnit::new(block, piece, whole)));
+                .push(Arc::new(TextElement::new(block, piece, whole)));
         }
         self.items.reserve(starts.len());
         for (index, &start) in starts.iter().enumerate() {
@@ -788,13 +796,13 @@ impl Units {
                 marker_digits,
             };
             self.items
-                .push(Arc::new(LayoutUnit::new(block, piece, part)));
+                .push(Arc::new(TextElement::new(block, piece, part)));
         }
         (first, earlier)
     }
 }
 
-/// The root of a block or of a card, with the part of it that the units to make cover.
+/// The root of a block or of a card, with the part of it that the elements to make cover.
 struct Root<'a> {
     record: &'a Record,
     /// The index of the root's record in the block.
@@ -808,8 +816,8 @@ struct Root<'a> {
     source_end: u32,
     /// The position of the first of `children` among all children of the root.
     first_position: u32,
-    /// The index of the first record of each child that the units to make cover, which is not the
-    /// child's own one when the child starts above the piece.
+    /// The index of the first record of each child that the elements to make cover, which is not
+    /// the child's own one when the child starts above the piece.
     children: Vec<usize>,
 }
 
@@ -883,8 +891,9 @@ impl<'a> Root<'a> {
         }
     }
 
-    /// Returns the indexes of the children that start a unit, or none when the piece is one unit.
-    fn unit_starts(&self, block: &Block<'_>, piece: Option<&Piece>) -> Vec<usize> {
+    /// Returns the indexes of the children that start an element, or none when the piece is one
+    /// element.
+    fn element_starts(&self, block: &Block<'_>, piece: Option<&Piece>) -> Vec<usize> {
         let is_marker = piece.is_some_and(|piece| piece.content == PartContent::Marker);
         let root = self.record;
         match root.kind {
@@ -899,15 +908,15 @@ impl<'a> Root<'a> {
     }
 }
 
-/// Returns the positions among the children that start each run of [`LINES_PER_UNIT`] lines.
+/// Returns the positions among the children that start each run of [`LINES_PER_ELEMENT`] lines.
 ///
 /// A line can hold more than one segment, such as a tab that indentation took only in part followed
 /// by the rest of the line, so a run ends only after a segment that ends a line.
 fn line_run_starts(block: &Block<'_>, children: &[usize]) -> Vec<usize> {
     let mut starts = Vec::new();
-    let mut lines = LINES_PER_UNIT;
+    let mut lines = LINES_PER_ELEMENT;
     for (position, &index) in children.iter().enumerate() {
-        if lines == LINES_PER_UNIT {
+        if lines == LINES_PER_ELEMENT {
             starts.push(position);
             lines = 0;
         }

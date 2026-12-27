@@ -1,4 +1,4 @@
-//! The ink of the glyphs of a unit.
+//! The ink of the glyphs of a fragment.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -10,18 +10,18 @@ use read_fonts::model::glyph::outline::{DrawMemory, DrawOptions, PathSink};
 use read_fonts::types::GlyphId;
 
 use super::text::parts;
-use super::{Line, Rectangle, Unit, run_at};
+use super::{LayoutInput, Line, Rectangle, run_at};
 use crate::display_list::{self, LineGroup, Piece, RectangleKind, Run};
 use crate::font;
 use crate::geometry::LineGroups;
 use crate::shape::{FontInstance, FontMatrix, Ink};
 
-/// How far the ink of a unit's glyphs reaches, and how wide the widest of it is.
+/// How far the ink of a fragment's glyphs reaches, and how wide the widest of it is.
 ///
 /// Each value can come from another glyph.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct GlyphInk {
-    /// The left and right edges of what the unit draws apart from its shapes, or `None` when it
+    /// The left and right edges of what the fragment draws apart from its shapes, or `None` when it
     /// draws nothing.
     ///
     /// It leaves out the lines that scroll on cards of their own, and so do the other values.
@@ -343,24 +343,24 @@ impl PathSink for OutlineSink {
     }
 }
 
-/// Measures the ink of a unit line by line.
+/// Measures the ink of a fragment line by line.
 pub(super) struct InkMeasure<'a, G: ?Sized> {
-    unit: &'a Unit<'a, G>,
+    input: &'a LayoutInput<'a, G>,
     cache: &'a mut GlyphInkCache,
     ink: GlyphInk,
 }
 
 impl<'a, G: LineGroups + ?Sized> InkMeasure<'a, G> {
-    pub(super) fn new(unit: &'a Unit<'a, G>, cache: &'a mut GlyphInkCache) -> Self {
+    pub(super) fn new(input: &'a LayoutInput<'a, G>, cache: &'a mut GlyphInkCache) -> Self {
         Self {
-            unit,
+            input,
             cache,
             ink: GlyphInk::default(),
         }
     }
 
-    /// Sets how far a line reaches and draws, adds it to the ink of the unit, and returns the rules
-    /// of its formulas.
+    /// Sets how far a line reaches and draws, adds it to the ink of the fragment, and returns the
+    /// rules of its formulas.
     ///
     /// `backgrounds` and `decorations` are the edges of what else the line draws.
     pub(super) fn add_line(
@@ -371,8 +371,8 @@ impl<'a, G: LineGroups + ?Sized> InkMeasure<'a, G> {
         backgrounds: &[Rectangle],
         decorations: Option<(f64, f64)>,
     ) -> Vec<Rectangle> {
-        let line_groups = self.unit.paragraphs[line.paragraph].line_groups;
-        let has_own_card = self.unit.scrolls_formulas
+        let line_groups = self.input.paragraphs[line.paragraph].line_groups;
+        let has_own_card = self.input.scrolls_formulas
             && parts(line_groups, line)
                 .any(|(group, part)| group.pieces_of(&part).any(|piece| piece.scrolls));
         let mut ink = GlyphInk {
@@ -391,7 +391,7 @@ impl<'a, G: LineGroups + ?Sized> InkMeasure<'a, G> {
                     continue;
                 }
                 let text_start = paragraph_start + piece.object_text_start;
-                let color = run_at(self.unit.runs, text_start).map_or(0, |run| run.color);
+                let color = run_at(self.input.runs, text_start).map_or(0, |run| run.color);
                 for rule in self.rules(&group, &piece, (index, line), color) {
                     ink.draw(rule.x, rule.x + rule.width);
                     rules.push(rule);
@@ -413,7 +413,7 @@ impl<'a, G: LineGroups + ?Sized> InkMeasure<'a, G> {
     }
 
     fn add_run(&mut self, group: &LineGroup<'_>, run: &Run, total: &mut GlyphInk) {
-        let Some(font) = self.unit.fonts.get(usize::from(run.font)) else {
+        let Some(font) = self.input.fonts.get(usize::from(run.font)) else {
             return;
         };
         for glyph in group.glyphs_of(run) {
@@ -441,7 +441,7 @@ impl<'a, G: LineGroups + ?Sized> InkMeasure<'a, G> {
         for slot in indices(piece.first_run, piece.run_count) {
             let Some((run, font)) = group
                 .run(slot)
-                .and_then(|run| Some((run, self.unit.fonts.get(usize::from(run.font))?)))
+                .and_then(|run| Some((run, self.input.fonts.get(usize::from(run.font))?)))
             else {
                 continue;
             };

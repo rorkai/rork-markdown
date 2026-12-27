@@ -29,16 +29,16 @@ unsafe extern "C" fn stop(_: *mut c_void) -> bool {
     false
 }
 
-/// Calls `body` with the units of a table of three columns whose rows measure as [`TestRow`] does,
-/// and with options in a room of 200 points.
-fn with_table(body: impl FnOnce(&[*const RmdLayoutUnit], &mut RmdTableOptions, &Measured)) {
+/// Calls `body` with the elements of a table of three columns whose rows measure as [`TestRow`]
+/// does, and with options in a room of 200 points.
+fn with_table(body: impl FnOnce(&[*const RmdTextElement], &mut RmdTableOptions, &Measured)) {
     let mut host = Host::with_flags(RMD_PARSER_MATH_ALL);
     let mut content = TestContent::new();
     take_patch(host.append(b"| ab cd | e | |\n| - | - | - |\n| ab cd | e | |\n"));
     assert_eq!(content.update(&mut host).0, RMD_OK);
-    let units = [content.unit(0, 0), content.unit(0, 1)].map(|(status, unit)| {
+    let elements = [content.element(0, 0), content.element(0, 1)].map(|(status, element)| {
         assert_eq!(status, RMD_OK);
-        unit
+        element
     });
     let row = TestRow::new();
     let measured = Measured {
@@ -62,18 +62,19 @@ fn with_table(body: impl FnOnce(&[*const RmdLayoutUnit], &mut RmdTableOptions, &
         should_continue: None,
         can_estimate: false,
     };
-    body(&units.map(<*mut _>::cast_const), &mut options, &measured);
-    units.into_iter().for_each(free);
+    body(&elements.map(<*mut _>::cast_const), &mut options, &measured);
+    elements.into_iter().for_each(free);
     free_row(measured.row);
 }
 
 /// Calls `rmd_table_measures_create` with an output that holds a stale pointer.
 fn create(
-    rows: &[*const RmdLayoutUnit],
+    rows: &[*const RmdTextElement],
     options: Option<&RmdTableOptions>,
 ) -> (RmdStatus, *mut RmdTableMeasures) {
     let mut measures = MaybeUninit::new(ptr::dangling_mut());
-    // SAFETY: The units have not been freed, and the arrays and callbacks of the options are valid.
+    // SAFETY: The elements have not been freed, and the arrays and callbacks of the options are
+    // valid.
     let status = unsafe {
         rmd_table_measures_create(rows.as_ptr(), rows.len(), options, Some(&mut measures))
     };
