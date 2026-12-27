@@ -1,33 +1,126 @@
+import org.gradle.process.ExecOperations
+
 plugins {
     alias(libs.plugins.android.library)
 }
 
-abstract class PatchFixtures : CommandLineArgumentProvider {
+@DisableCachingByDefault(because = "Cargo keeps its own cache.")
+abstract class BuildCore @Inject constructor(
+    private val operations: ExecOperations,
+) : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sources: ConfigurableFileCollection
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val script: RegularFileProperty
+
+    @get:Input
+    abstract val ndkVersion: Property<String>
+
+    @get:Input
+    abstract val minimumApiLevel: Property<Int>
+
+    @get:Internal
+    abstract val ndk: DirectoryProperty
+
+    @get:Internal
+    abstract val cargoBuild: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val libraries: DirectoryProperty
+
+    @TaskAction
+    fun build() {
+        operations.exec {
+            commandLine(
+                script.get(),
+                ndk.get(),
+                minimumApiLevel.get(),
+                cargoBuild.get(),
+                libraries.get(),
+            )
+        }
+    }
+}
+
+abstract class TestArguments : CommandLineArgumentProvider {
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val directory: DirectoryProperty
+    abstract val fixtures: DirectoryProperty
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val coreSources: ConfigurableFileCollection
+
+    @get:Internal
+    abstract val coreLibrary: DirectoryProperty
 
     override fun asArguments(): Iterable<String> =
-        listOf("-Drork.markdown.patchFixtures=${directory.get().asFile.absolutePath}")
+        listOf(
+            "-Drork.markdown.fixtures=${fixtures.get().asFile.absolutePath}",
+            "-Djava.library.path=${coreLibrary.get().asFile.absolutePath}",
+            "-Xcheck:jni",
+        )
+}
+
+val repository = layout.projectDirectory.dir("../..")
+val coreFiles =
+    files(
+        fileTree(repository.dir("crates")) { include("**/*.rs", "**/Cargo.toml") },
+        repository.files("Cargo.toml", "Cargo.lock", "rust-toolchain.toml"),
+    )
+val testCoreBuild = layout.buildDirectory.dir("core/test")
+
+val buildTestCore = tasks.register<Exec>("buildTestCore") {
+    inputs.files(coreFiles).withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(testCoreBuild)
+    workingDir(repository)
+    commandLine(
+        "cargo", "build", "--locked", "--package", "rork-markdown-android", "--target-dir",
+        testCoreBuild.get().asFile,
+    )
 }
 
 android {
     namespace = "com.rork.markdown"
     compileSdk = 37
+    buildToolsVersion = libs.versions.build.tools.get()
+    ndkVersion = libs.versions.ndk.get()
 
     defaultConfig {
-        minSdk = 26
+        minSdk = 29
+        consumerProguardFiles("consumer-rules.pro")
     }
 
     testOptions {
         unitTests.all {
             it.useJUnitPlatform()
+            it.dependsOn(buildTestCore)
             it.jvmArgumentProviders.add(
-                objects.newInstance<PatchFixtures>().apply {
-                    directory = layout.projectDirectory.dir("../../fixtures/patches")
+                objects.newInstance<TestArguments>().apply {
+                    fixtures = repository.dir("fixtures")
+                    coreSources.from(coreFiles)
+                    coreLibrary = testCoreBuild.map { build -> build.dir("debug") }
                 },
             )
         }
+    }
+}
+
+androidComponents {
+    val buildCore =
+        tasks.register<BuildCore>("buildCore") {
+            sources.from(coreFiles, repository.file("scripts/machine-paths.sh"))
+            script = repository.file("android/build-core.sh")
+            ndkVersion = libs.versions.ndk
+            minimumApiLevel = android.defaultConfig.minSdk
+            ndk = sdkComponents.ndkDirectory
+            cargoBuild = layout.buildDirectory.dir("core/release")
+        }
+    onVariants { variant ->
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(buildCore, BuildCore::libraries)
     }
 }
 

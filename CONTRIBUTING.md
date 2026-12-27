@@ -4,7 +4,7 @@ Thank you for helping. The library is in early development, so open an issue bef
 
 ## Set up
 
-You need a Mac with Xcode 27.2 and an iOS 26 or later simulator runtime. The Android library also needs the Android SDK, which Gradle finds through `ANDROID_HOME` or through `sdk.dir` in `android/local.properties`. Once the SDK's licenses are accepted, Gradle installs the SDK platform that the library compiles against. CI lints with Xcode 27.2. swift-format ships with Xcode and its output can change between versions, so format with the same Xcode.
+You need a Mac with Xcode 27.2 and an iOS 26 or later simulator runtime. The Android library also needs the Android SDK, which Gradle finds through `sdk.dir` in `android/local.properties` or through `ANDROID_HOME`. Once the SDK's licenses are accepted, Gradle installs the SDK platform that the library compiles against and the build tools that `android/gradle/libs.versions.toml` pins. It does not install the NDK pinned there, so `make install-ndk` does. CI lints with Xcode 27.2. swift-format ships with Xcode and its output can change between versions, so format with the same Xcode.
 
 The Rust crates also need rustup, which installs the toolchain that `rust-toolchain.toml` pins the first time Cargo runs. Every other command-line tool, including the JDK that Gradle runs on, comes from [mise](https://mise.jdx.dev), which `mise.toml` configures and `mise.lock` pins to exact versions with their checksums. Install mise 2026.11.14 or later. Swift and swift-format still come from Xcode. Gradle comes from the wrapper in `android/`, which downloads the pinned version the first time it runs and checks it against the SHA-256 in `gradle-wrapper.properties`.
 
@@ -34,7 +34,8 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make check-notices` | Fails if `NOTICE` differs from what `make notices` writes, such as after a dependency was added or updated. |
 | `make fuzz` | Streams 1,000 seeded random documents into the core parser in random chunks and fails if a patch does not apply or the model differs from a parse of the text so far, as [Testing.md](docs/Testing.md#fuzzing) describes. `FUZZ_ARGUMENTS` picks the seed and the cases. |
 | `make miri` | Installs the nightly toolchain that the Makefile pins, with Miri, and runs the tests of the FFI crate under Miri, as [Testing.md](docs/Testing.md#miri) describes. |
-| `make check-android` | Builds the Rust core for Android on arm64, 32-bit ARM and x86-64, then the Android library with Gradle. Runs the library's unit tests and Android lint, and fails if the release AAR holds a path of the machine that built it. |
+| `make install-ndk` | Installs the Android NDK that `android/gradle/libs.versions.toml` pins into the Android SDK, unless it is there. It needs the SDK's command-line tools. |
+| `make check-android` | Runs `make install-ndk`. Builds the Rust core for Android on arm64, 32-bit ARM and x86-64, then the Android library with Gradle. Runs the library's unit tests and Android lint, and fails if the release AAR holds a path of the machine that built it or a core that breaks a rule of [Packaging.md](docs/Packaging.md#the-android-library). |
 | `make check-header-import` | Type-checks a Swift file that uses every export and constant of the C header, so a header that Swift imports with the wrong types fails. |
 | `make check-panics` | Makes each export of a Release build of the FFI crate panic once and checks what the export leaves behind, as [Testing.md](docs/Testing.md#panics) describes. |
 | `make check-abi` | Builds its programs with `make check-abi-build`, then streams the shared documents through the C ABI into a Swift program on a simulator and fails if the units that it reads differ from those of a Rust program, as [Testing.md](docs/Testing.md#the-c-abi) describes. |
@@ -103,7 +104,7 @@ cargo xtask pull-request --title "<title>" --body-file <file>
 
 ## Review
 
-CI lints every pull request and every push to `main`. It selects platform checks from the entire pull request or the changes in the push. A change under `docs/` needs no simulator. A change to the Rust core runs the Rust, iOS and Android checks, and a change to the shared patch fixtures runs the Rust and Android checks. An unfamiliar path runs every check.
+CI lints every pull request and every push to `main`. It selects platform checks from the entire pull request or the changes in the push. A change under `docs/` needs no simulator. A change to the Rust core runs the Rust, iOS and Android checks, a change to the shared documents and replies runs the same three, and a change to the shared patch fixtures runs the Rust and Android checks. An unfamiliar path runs every check.
 
 Both required iOS checks report the result of the whole matrix. When iOS checks apply, look at the Tests and Integration jobs for each version to see which step failed. When they do not apply, both required checks confirm that CI skipped the matrix.
 
