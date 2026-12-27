@@ -28,6 +28,8 @@ The script sets the compiler flags itself, so flags from the environment do not 
 - They replace the paths of the machine that built the library, as those for the xcframework do.
 - They pack the list of addresses that Android corrects when it loads the library. That saves 183 KB in a library that also holds the layout and math (2026-12-26).
 
+The script builds at optimization level 2, one below the level of the release profile. The library for arm64 is 151 KB smaller that way. The parser benchmark and the layout tests run at most 3.4 % more instructions on a Mac with Apple silicon (2026-12-27).
+
 The script also sets `LLD_VERSION`. The linker otherwise writes its own version into each library, with a path that differs between the NDK for macOS and the one for Linux, so a Mac and CI would build different files (NDK r30, 2026-12-27). Cargo does not notice a new value of this variable, so a change to it needs a clean build.
 
 `make check-android` runs `scripts/check-android-library.sh` on the release AAR. It prints the size and the SHA-256 of each library, and fails in each of these cases.
