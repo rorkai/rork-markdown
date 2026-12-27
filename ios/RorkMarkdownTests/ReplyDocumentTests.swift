@@ -300,6 +300,7 @@ func waitingTextShowsAfterACheckedTask(pauseEndsFirst: Bool) async throws {
     document.update(text: text, isComplete: false)
     let start = await shownText(of: document)
     #expect(start.last == "It costs")
+    try #require(pauseCount == 1)
 
     if pauseEndsFirst {
         atFirstEnd = { document.update(text: checked, isComplete: false) }
