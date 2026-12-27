@@ -337,7 +337,7 @@ pub(crate) fn size(record: &Record) -> usize {
 }
 
 /// Returns whether a code unit ends a line or a paragraph.
-const fn breaks_line(unit: u16) -> bool {
+pub(crate) const fn breaks_line(unit: u16) -> bool {
     matches!(unit, LINE_FEED | CARRIAGE_RETURN | 0x85 | 0x2029)
 }
 
@@ -352,6 +352,6 @@ pub(crate) fn is_break(unit: &LayoutUnit, html: &Record) -> bool {
 /// Returns whether the address of an image is still arriving.
 ///
 /// The record of such an image ends with the parenthesis that opens the address.
-fn waits_for_address(unit: &LayoutUnit, image: &Record) -> bool {
+pub(crate) fn waits_for_address(unit: &LayoutUnit, image: &Record) -> bool {
     source(unit, image.start..image.end).last() == Some(&0x28)
 }

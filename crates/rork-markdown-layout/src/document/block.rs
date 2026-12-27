@@ -1,0 +1,430 @@
+//! A block of a document with its fragments and its place.
+
+use std::sync::Arc;
+
+use rork_markdown_core::RecordKind;
+
+use super::elements::Elements;
+use super::estimate::EstimatedHeights;
+use super::view::CodeView;
+use super::{DocumentStyle, INK_TOLERANCE, TextElement};
+use crate::reply::PLAIN_TEXT_PART;
+use crate::table::{TableColumns, TableMeasures};
+
+/// The sizes of a laid-out element that decide where it and its neighbors go, in points.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FragmentMetrics {
+    /// The height of the box that holds every line.
+    pub height: f64,
+    /// The distance from the top of the box to where the next element of the block starts.
+    pub advance: f64,
+    /// The space above the element when another one of its block comes before it.
+    pub leading_spacing: f64,
+    /// The heights of the ink, from the top of the box, or `None` without ink.
+    pub ink: Option<(f64, f64)>,
+    /// The heights of the ink that other fragments stay clear of, or `None` without such ink.
+    ///
+    /// It leaves out what glyphs draw past their line to join the lines around it.
+    pub clear_ink: Option<(f64, f64)>,
+    /// Whether ink can reach past the lines that draw it, which is so for all text but that of a
+    /// table row.
+    pub can_overflow: bool,
+    /// The baseline of the first line, or `None` without lines.
+    pub first_baseline: Option<f64>,
+    /// Whether the content is wider than the document, so that a display formula scrolls on a card.
+    pub is_wide: bool,
+    /// The formulas that show their source although they have not closed, by the
+    /// [starts](rork_markdown_core::Record::start) of their records.
+    pub open_formulas: Box<[u32]>,
+}
+
+/// A laid-out element of a block.
+#[derive(Clone, Debug)]
+pub struct Fragment<T> {
+    /// The element that the fragment shows, which can be older than that of the document.
+    pub element: Arc<TextElement>,
+    /// The sizes of the fragment.
+    pub metrics: FragmentMetrics,
+    /// What the host keeps for the fragment, such as the object that draws it.
+    pub value: T,
+}
+
+/// A fragment with its place in its block.
+#[derive(Clone, Debug)]
+pub(super) struct PlacedFragment<T> {
+    pub(super) serial: u64,
+    pub(super) fragment: Fragment<T>,
+    /// The distance from the top of the block.
+    pub(super) offset: f64,
+}
+
+impl<T> PlacedFragment<T> {
+    pub(super) fn metrics(&self) -> &FragmentMetrics {
+        &self.fragment.metrics
+    }
+
+    /// Returns the distance from the top of the block to the bottom of the fragment.
+    pub(super) fn bottom(&self) -> f64 {
+        self.offset + self.metrics().height
+    }
+}
+
+/// Where the card of a code block or a table inside lists and quotes lies.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CardInsets {
+    /// The space between the card and the edge of the document where the text around it starts.
+    pub leading: f64,
+    /// The quotes around the card, by the indexes of their records in the block, and the distances
+    /// of their rules from that edge.
+    pub quote_rules: Vec<(u32, f64)>,
+    /// Whether the text around the card starts at the right.
+    pub is_right_to_left: bool,
+}
+
+impl CardInsets {
+    /// Creates the insets from where the text starts in each list, item and quote around a card.
+    ///
+    /// `starts` holds the distances in the order of
+    /// [`card_containers`](TextElement::card_containers), as
+    /// [`card_insets`](crate::block_text::card_insets) returns them.
+    #[must_use]
+    pub fn new(element: &TextElement, starts: &[f64], is_right_to_left: bool) -> Self {
+        let mut insets = Self {
+            is_right_to_left,
+            ..Self::default()
+        };
+        let containers = element.card_containers.iter().zip(&element.containers);
+        for ((record, container), start) in containers.zip(starts) {
+            if record.kind == RecordKind::Quote {
+                insets.quote_rules.push((container.record, insets.leading));
+            }
+            insets.leading = *start;
+        }
+        insets
+    }
+
+    /// Returns the space to the left of the card.
+    #[must_use]
+    pub fn left(&self) -> f64 {
+        if self.is_right_to_left {
+            0.0
+        } else {
+            self.leading
+        }
+    }
+
+    /// Returns the space to the right of the card.
+    #[must_use]
+    pub fn right(&self) -> f64 {
+        if self.is_right_to_left {
+            self.leading
+        } else {
+            0.0
+        }
+    }
+}
+
+/// The measures of a table with the number of its rows that they still hold for.
+#[derive(Clone, Debug)]
+pub struct MeasuredTable {
+    /// The widths of the rows and the columns that fit them.
+    pub measures: Arc<TableMeasures>,
+    /// The number of rows from the top that did not change since the table was measured.
+    pub unchanged_rows: usize,
+}
+
+/// A block of a document, or one part of a list or a quote that a card divides.
+#[derive(Debug)]
+pub(super) struct Block<T> {
+    pub(super) id: u64,
+    /// Tells the block apart from an earlier one with the same id.
+    pub(super) version: u64,
+    /// Counts the changes after which the block needs another layout, such as new elements, new
+    /// colors of its code or a new width.
+    ///
+    /// A new style does not count. The fragments keep the style that they were laid out in until a
+    /// job replaces them.
+    pub(super) revision: u64,
+    /// The revision that the fragments show, or `None` before the first layout.
+    pub(super) shown_revision: Option<u64>,
+    /// The first revision that the block can show, because some of its text before that is in other
+    /// parts of the same list or quote now.
+    pub(super) first_shown_revision: u64,
+    /// The part whose text can go on in this one, because a change split this one off.
+    pub(super) part_above: Option<u64>,
+    /// The style that the fragments were laid out in.
+    pub(super) fragments_style: Option<Arc<DocumentStyle>>,
+    pub(super) fragments_width: Option<f64>,
+    pub(super) fragments_insets: CardInsets,
+    /// The latest elements, which can be ahead of the fragments.
+    pub(super) elements: Elements,
+    pub(super) estimated_heights: EstimatedHeights,
+    pub(super) fragments: Vec<PlacedFragment<T>>,
+    pub(super) table: Option<MeasuredTable>,
+    pub(super) table_style: Option<Arc<DocumentStyle>>,
+    /// The index of the element that the first fragment shows. The elements before it have only an
+    /// estimated height.
+    pub(super) first_fragment: usize,
+    /// Whether the block has elements without a fragment.
+    pub(super) is_partial: bool,
+    /// The estimated height of the elements below the fragments, or of the whole block before it
+    /// has any.
+    pub(super) estimate: f64,
+    pub(super) top: f64,
+    /// The distance from the top of the card to the end of the markers beside it, or 0 without them.
+    pub(super) marker_height: f64,
+    /// The first element that waits for a layout.
+    pub(super) pending: Option<usize>,
+    /// The number of lines that the latest call of the code highlighter received.
+    pub(super) highlighted_lines: Option<usize>,
+    /// Whether the block shows colors of the code highlighter.
+    pub(super) has_code_colors: bool,
+    /// Whether a later block or the end of the document closed the code block.
+    pub(super) is_closed: bool,
+    pub(super) view: Option<CodeView>,
+}
+
+impl<T> Block<T> {
+    pub(super) fn new(id: u64, version: u64, elements: Elements) -> Self {
+        Self {
+            id,
+            version,
+            revision: 0,
+            shown_revision: None,
+            first_shown_revision: 0,
+            part_above: None,
+            fragments_style: None,
+            fragments_width: None,
+            fragments_insets: CardInsets::default(),
+            elements,
+            estimated_heights: EstimatedHeights::default(),
+            fragments: Vec::new(),
+            table: None,
+            table_style: None,
+            first_fragment: 0,
+            is_partial: false,
+            estimate: 0.0,
+            top: 0.0,
+            marker_height: 0.0,
+            pending: None,
+            highlighted_lines: None,
+            has_code_colors: false,
+            is_closed: false,
+            view: None,
+        }
+    }
+
+    /// Returns whether the block holds text that the parser did not read.
+    pub(super) fn is_plain_text(&self) -> bool {
+        self.id & PLAIN_TEXT_PART != 0
+    }
+
+    /// Returns whether a view of the app shows the block in place of its fragments, which it then
+    /// lacks.
+    pub(super) fn is_in_view(&self) -> bool {
+        self.view.as_ref().is_some_and(CodeView::is_shown)
+    }
+
+    pub(super) fn is_marker(&self) -> bool {
+        self.elements.is_marker()
+    }
+
+    /// Returns the columns of the table that the block shows.
+    pub(super) fn columns(&self) -> Option<&TableColumns> {
+        let table = self.table.as_ref().filter(|_| !self.fragments.is_empty());
+        table.map(|table| table.measures.columns())
+    }
+
+    /// Returns the kind of the card that the fragments draw on, or `None` without a card.
+    pub(super) fn card(&self) -> Option<CardKind> {
+        if self.is_plain_text() || self.is_in_view() {
+            return None;
+        }
+        if self.elements.kind() == Some(RecordKind::Code) {
+            return Some(CardKind::Code);
+        }
+        if self.columns().is_some() {
+            return Some(CardKind::Table);
+        }
+        self.is_wide_formula().then_some(CardKind::Formula)
+    }
+
+    /// Returns whether the block is a display formula that is wider than the document.
+    pub(super) fn is_wide_formula(&self) -> bool {
+        self.elements.kind() == Some(RecordKind::Math)
+            && self
+                .fragments
+                .first()
+                .is_some_and(|first| first.metrics().is_wide)
+    }
+
+    /// Returns the style of the fragments, or `None` without fragments.
+    ///
+    /// The block keeps its place in this style when the document gets another one.
+    pub(super) fn fragments_style(&self) -> Option<&Arc<DocumentStyle>> {
+        let style = self.fragments_style.as_ref();
+        style.filter(|_| !self.fragments.is_empty())
+    }
+
+    /// Returns the height of the view, or of the fragments and the estimate below them.
+    pub(super) fn height(&self) -> f64 {
+        let view = self.view.as_ref().filter(|view| view.is_shown());
+        view.and_then(|view| view.height)
+            .unwrap_or_else(|| self.fragments_height())
+    }
+
+    /// Returns the height of the fragments and the estimated height of the elements below them.
+    pub(super) fn fragments_height(&self) -> f64 {
+        self.fragments.last().map_or(0.0, PlacedFragment::bottom) + self.estimate
+    }
+
+    /// Returns the index of the element after the last one that has a fragment.
+    pub(super) fn fragments_end(&self) -> usize {
+        self.first_fragment + self.fragments.len()
+    }
+
+    /// Returns the fragment of the element at an index.
+    pub(super) fn fragment(&self, element: usize) -> Option<&PlacedFragment<T>> {
+        let position = element.checked_sub(self.first_fragment)?;
+        self.fragments.get(position)
+    }
+
+    /// Returns the position of the first fragment that ends below a height of the document.
+    pub(super) fn first_fragment_below(&self, height: f64) -> usize {
+        self.fragments
+            .partition_point(|placed| self.top + placed.offset + placed.metrics().height <= height)
+    }
+
+    /// Returns whether the fragments show the latest elements.
+    pub(super) fn is_current(&self) -> bool {
+        self.shown_revision == Some(self.revision)
+    }
+
+    /// Asks for a layout from an element on, or from an earlier one that waits already.
+    pub(super) fn wait_from(&mut self, element: usize) {
+        self.pending = Some(self.pending.map_or(element, |first| first.min(element)));
+    }
+
+    /// Records that the elements from an index on need another layout, after something other than
+    /// their text changed.
+    pub(super) fn invalidate(&mut self, element: usize) {
+        if self.is_in_view() {
+            return;
+        }
+        let first = if self.first_fragment == 0 {
+            element.min(self.fragments.len())
+        } else {
+            0
+        };
+        self.revision += 1;
+        self.wait_from(first);
+    }
+
+    /// Replaces the elements from an index on, but not the last `same_count` of them.
+    pub(super) fn replace_elements(
+        &mut self,
+        first: usize,
+        items: &[Arc<TextElement>],
+        same_count: usize,
+    ) {
+        self.elements.replace(first, items, same_count);
+        self.estimated_heights.discard(first);
+        self.discard_rows(first);
+    }
+
+    /// Records that a row of a table and every row after it changed.
+    fn discard_rows(&mut self, first: usize) {
+        if let Some(table) = &mut self.table {
+            table.unchanged_rows = table.unchanged_rows.min(first);
+        }
+    }
+
+    /// Keeps the measures of the rows that the block now shows, of which those from `changed_from`
+    /// on have changed since.
+    pub(super) fn keep_table(
+        &mut self,
+        table: Option<MeasuredTable>,
+        style: &Arc<DocumentStyle>,
+        changed_from: Option<usize>,
+    ) {
+        self.table = table;
+        if let Some(row) = changed_from {
+            self.discard_rows(row);
+        }
+        self.table_style = Some(Arc::clone(style));
+    }
+
+    /// Moves each fragment from a position on to just below the one before it.
+    pub(super) fn stack_fragments(&mut self, start: usize) {
+        for position in start.max(1)..self.fragments.len() {
+            let above = &self.fragments[position - 1];
+            let distance = distance(above.metrics(), self.fragments[position].metrics());
+            self.fragments[position].offset = above.offset + distance;
+        }
+    }
+
+    /// Returns the distance from the top of the block to the top of one of its elements, or to the
+    /// bottom of the last one for the number of elements.
+    ///
+    /// An element that has a fragment of the latest text lies at its exact place. The elements above
+    /// the first fragment share the height above it in proportion to their estimated heights, and
+    /// those below the last one share the rest of the block in the same way. If the fragments show an
+    /// older text, every place is estimated. The estimated heights of all elements must have been
+    /// summed.
+    pub(super) fn element_top(&self, element: usize) -> f64 {
+        let heights = &self.estimated_heights;
+        let count = self.elements.len();
+        let shown = self.fragments.first().zip(self.fragments.last());
+        let Some((first, last)) = shown.filter(|_| self.is_current()) else {
+            let scale = self.height().max(0.0) / heights.before(count).max(1.0);
+            return heights.before(element) * scale;
+        };
+        if element < self.first_fragment {
+            let above = heights.before(self.first_fragment).max(1.0);
+            return heights.before(element) * (first.offset.max(0.0) / above);
+        }
+        if let Some(placed) = self.fragment(element) {
+            return placed.offset;
+        }
+        let end = heights.before(self.fragments_end());
+        let bottom = last.bottom();
+        let scale = (self.height() - bottom).max(0.0) / (heights.before(count) - end).max(1.0);
+        bottom + (heights.before(element) - end) * scale
+    }
+}
+
+/// What lies on the card of a block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CardKind {
+    /// The lines of a code block.
+    Code,
+    /// The rows of a table.
+    Table,
+    /// A display formula that is wider than the document.
+    Formula,
+}
+
+/// Returns the distance from the top of a fragment to the top of the next one in its block.
+///
+/// It grows by whole points where the ink of the lower one would reach more than
+/// [`INK_TOLERANCE`] into the ink of the upper one, unless both are rows of a table.
+fn distance(upper: &FragmentMetrics, lower: &FragmentMetrics) -> f64 {
+    let distance = upper.advance + lower.leading_spacing;
+    if !upper.can_overflow && !lower.can_overflow {
+        return distance;
+    }
+    let ink = upper.clear_ink.zip(lower.clear_ink);
+    distance
+        + ink.map_or(0.0, |((_, bottom), (top, _))| {
+            clearance(bottom - (distance + top))
+        })
+}
+
+/// Returns the whole points that end an overlap of ink, or 0 for one of up to [`INK_TOLERANCE`].
+pub(super) fn clearance(overlap: f64) -> f64 {
+    if overlap > INK_TOLERANCE {
+        (overlap - INK_TOLERANCE).ceil()
+    } else {
+        0.0
+    }
+}
