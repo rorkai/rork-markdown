@@ -15,7 +15,7 @@ extension Bullet {
     }
 }
 
-/// Lays out a reply in the style of an environment.
+/// Lays out a document in the style of an environment.
 @MainActor
 private func laidOutReply(
     of text: String,
@@ -31,7 +31,7 @@ private func laidOutReply(
     return document.layout
 }
 
-/// Returns the units of a reply laid out in the style of an environment.
+/// Returns the units of a document laid out in the style of an environment.
 @MainActor
 private func units(
     of text: String,

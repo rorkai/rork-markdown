@@ -4,7 +4,7 @@ import UIKit
 
 private let momentum = #"\frac{m_1 v_1 + m_2 v_2 + m_3 v_3}{m_1 + m_2 + m_3}"#
 
-/// Lays out a reply with every math delimiter on.
+/// Lays out a document with every math delimiter on.
 @MainActor
 private func mathReply(
     _ text: String,

@@ -140,7 +140,7 @@ func tableElementsOfAnotherReplyAreEmpty() async throws {
     #expect(opened.isEmpty)
 }
 
-/// Shows a reply of which only the last 100 points are laid out until its jobs run.
+/// Shows a document of which only the last 100 points are laid out until its jobs run.
 @MainActor
 private func replyAtItsEnd(
     _ text: String

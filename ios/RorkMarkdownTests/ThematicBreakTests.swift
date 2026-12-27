@@ -80,7 +80,7 @@ func thematicBreakStyleSetsTheSpaceAroundTheRule() async throws {
     #expect(rules[1]?.frame.minX == style.quoteIndent)
 }
 
-/// Returns the layout of the only unit of a reply, and the rule of its only thematic break.
+/// Returns the layout of the only unit of a document, and the rule of its only thematic break.
 @MainActor
 private func layoutAndRule(
     _ text: String,

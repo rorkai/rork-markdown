@@ -12,7 +12,7 @@ private struct TestTableStyle: MarkdownTableStyle {
     }
 }
 
-/// Lays out a reply in the theme of an environment with a table style.
+/// Lays out a document in the theme of an environment with a table style.
 @MainActor
 private func laidOut(
     _ text: String,

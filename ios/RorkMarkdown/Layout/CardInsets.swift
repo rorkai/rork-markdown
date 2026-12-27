@@ -3,8 +3,8 @@ import UIKit
 
 /// Where a card inside lists and quotes lies, and where the rules of the quotes around it do.
 struct CardInsets: Equatable, Sendable {
-    /// The distance in points to the card from the edge of the reply where the lines of its lists
-    /// and quotes start.
+    /// The distance in points to the card from the edge of the document where the lines of its
+    /// lists and quotes start.
     var leading: CGFloat = 0
 
     /// The distances in points from that edge to the rule of each quote, by the index of the
@@ -14,10 +14,10 @@ struct CardInsets: Equatable, Sendable {
     /// Whether that edge is the right one, because the text around the card runs right to left.
     var isRightToLeft = false
 
-    /// The space in points between the left edge of the reply and the card.
+    /// The space in points between the left edge of the document and the card.
     var left: CGFloat { isRightToLeft ? 0 : leading }
 
-    /// The space in points between the card and the right edge of the reply.
+    /// The space in points between the card and the right edge of the document.
     var right: CGFloat { isRightToLeft ? leading : 0 }
 }
 
@@ -28,7 +28,7 @@ extension CardInsets {
     /// - Parameters:
     ///   - unit: Any unit of the card.
     ///   - style: The spacing of the lists and quotes.
-    ///   - width: The width of the reply in points. The card takes at least two fifths of it.
+    ///   - width: The width of the document in points. The card takes at least two fifths of it.
     init(ofCardIn unit: LayoutUnit, style: CoreLayoutStyle, width: CGFloat) {
         self.init(isRightToLeft: unit.isRightToLeft)
         let containers = zip(unit.cardContainers, unit.containers)

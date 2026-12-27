@@ -46,7 +46,7 @@ func scrollAdjustmentEnabledAgainStartsFromTheReader() async throws {
     #expect(chat.scrollView.contentOffset.y > offsetInReply + 10)
 }
 
-/// Two replies in a `ScrollView` whose text, spacing and scroll adjustment a test changes.
+/// Two documents in a `ScrollView` whose text, spacing and scroll adjustment a test changes.
 @MainActor
 private final class HostedChat {
     struct Content {
@@ -101,7 +101,7 @@ private final class HostedChat {
         }
     }
 
-    /// Whether the content is exactly as tall as the replies.
+    /// Whether the content is exactly as tall as the documents.
     private var showsWholeReplies: Bool {
         let heights = surfaces.map(\.intrinsicContentSize.height)
         return abs(scrollView.contentSize.height - heights.reduce(0, +)) < 1
@@ -111,7 +111,7 @@ private final class HostedChat {
         Self.descendants(of: scrollView)
     }
 
-    /// Lays the window out until a condition holds and every reply has its exact height.
+    /// Lays the window out until a condition holds and every document has its exact height.
     private func settle(until condition: () -> Bool) async throws {
         for _ in 0..<1_000 {
             window.layoutIfNeeded()

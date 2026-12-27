@@ -2,12 +2,12 @@
 import Testing
 import UIKit
 
-/// A selection in a reply and the Markdown of the selected part.
+/// A selection in a document and the Markdown of the selected part.
 struct MarkdownSample: CustomTestStringConvertible, Sendable {
     let testDescription: String
     let reply: String
 
-    /// The selected part of the text that the reply shows, or `nil` for all of it.
+    /// The selected part of the text that the document shows, or `nil` for all of it.
     var selection: String?
     let markdown: String
 

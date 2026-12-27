@@ -32,7 +32,7 @@ private struct KeywordHighlighter: MarkdownCodeHighlighter {
     }
 }
 
-/// Returns a reply that shares its code colors and has no text yet.
+/// Returns a document that shares its code colors and has no text yet.
 @MainActor
 private func makeReply(
     sharing colors: RecentCodeColors,
@@ -49,7 +49,7 @@ private func makeReply(
     return document
 }
 
-/// Returns whether the reply draws saturated red with what it can lay out on the main actor.
+/// Returns whether the document draws saturated red with what it can lay out on the main actor.
 @MainActor
 private func drawsRed(_ reply: ReplyLayout) -> Bool {
     reply.ensureLayout(in: 0..<400)

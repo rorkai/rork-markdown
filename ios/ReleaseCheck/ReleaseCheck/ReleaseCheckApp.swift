@@ -5,7 +5,7 @@ import UIKit
 /// An app that depends on a released version of the package and on nothing else in the repository.
 ///
 /// `make check-release` builds it against the package that the release would publish and launches
-/// it on a simulator. The app shows a reply, writes what VoiceOver reads of it to
+/// it on a simulator. The app shows a document, writes what VoiceOver reads of it to
 /// `release-check.txt` in its temporary directory and quits.
 @main
 struct ReleaseCheckApp: App {
@@ -19,8 +19,8 @@ struct ReleaseCheckApp: App {
         }
     }
 
-    /// Waits until the reply has elements for VoiceOver, for at most 10 seconds, and writes their
-    /// labels.
+    /// Waits until the document has elements for VoiceOver, for at most 10 seconds, and writes
+    /// their labels.
     private func writeLabels() async {
         var labels: [String] = []
         for _ in 0..<100 where labels.isEmpty {

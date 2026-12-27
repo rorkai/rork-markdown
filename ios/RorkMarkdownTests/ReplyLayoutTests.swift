@@ -48,7 +48,7 @@ private func lines(of reply: ReplyLayout) -> [CGFloat] {
     reply.allUnits().flatMap { unit in unit.layout.lines.map { unit.top + $0.baseline } }
 }
 
-/// Holds the work that a reply schedules for the next frame until a test runs it.
+/// Holds the work that a document schedules for the next frame until a test runs it.
 @MainActor
 final class Frames {
     private var waiting: [@MainActor () -> Void] = []
@@ -85,7 +85,7 @@ final class Frames {
 }
 
 extension ReplyLayout {
-    /// Returns once the reply reports its next change, even if that change shows nothing new.
+    /// Returns once the document reports its next change, even if that change shows nothing new.
     ///
     /// Call it in the turn of the main actor that starts the work, so that no change comes before
     /// it. A test that counts turns instead can fail on a busy machine, because work on another
@@ -150,7 +150,7 @@ final class HeldJobs {
     }
 }
 
-/// Returns the reply of a document before a job has laid out any of it.
+/// Returns the layout of a document before a job has laid out any of it.
 @MainActor
 func unlaidOut(
     _ document: TestDocument,
@@ -769,7 +769,7 @@ func codeScrollsAsFarAsItsWidestLine() async throws {
     }
 }
 
-/// A reply with a code block between two paragraphs.
+/// A document with a code block between two paragraphs.
 private let codeBetweenParagraphs = TestDocument([
     .paragraph([.text("Opening paragraph.")]),
     .code(info: "swift", lines: ["let x = 1"]),
@@ -1410,7 +1410,7 @@ private func longReplyDocument(addition: String = "") -> TestDocument {
     )
 }
 
-/// Returns a reply of 400 paragraphs that a view drew and shows in the middle, after every job
+/// Returns a document of 400 paragraphs that a view drew and shows in the middle, after every job
 /// for it ended, and the area that the view shows.
 @MainActor
 private func drawnLongReply(jobs: HeldJobs) async -> (ReplyLayout, Range<CGFloat>) {
@@ -1436,7 +1436,7 @@ private func startNextJob(_ jobs: HeldJobs) throws {
     jobs.startNext()
 }
 
-/// Returns after the reply reports its next change.
+/// Returns after the document reports its next change.
 @MainActor
 private func nextChange(of reply: ReplyLayout) async {
     await withCheckedContinuation { continuation in
@@ -1511,15 +1511,15 @@ func replyWithWaitingBlocksTakesTheHeightItAnswered() async throws {
     #expect(abs(reply.height - height) < 1)
 }
 
-/// Where a view shows a reply before it gets a larger width.
+/// Where a view shows a document before it gets a larger width.
 private enum PlaceInReply: CaseIterable {
-    /// The reply begins in the middle of the visible area.
+    /// The document begins in the middle of the visible area.
     case aroundTheStart
 
-    /// The visible area is in the middle of the reply.
+    /// The visible area is in the middle of the document.
     case middle
 
-    /// The visible area ends with the reply, where the scroll view shows the end of its content.
+    /// The visible area ends with the document, where the scroll view shows the end of its content.
     case end
 }
 
@@ -2036,8 +2036,8 @@ func replacingAReplyAboveTheVisibleAreaMovesTheOffsetByTheDifference() throws {
     #expect(abs(try rowDistance(of: row, in: host, view: view, rows: rows) - distance) < 0.5)
 }
 
-/// A reply of short notes above a reply of 70 rows, each in its own Markdown view, scrolled so
-/// that a row of the lower reply is at the top.
+/// A document of short notes above a document of 70 rows, each in its own Markdown view, scrolled
+/// so that a row of the lower document is at the top.
 ///
 /// If `rows` is not `nil`, the lower view shows it in place of the 70 rows.
 @MainActor
@@ -2060,7 +2060,7 @@ private func notesAboveRows(
     return (host, view, below)
 }
 
-/// Returns a laid-out reply of short notes.
+/// Returns a laid-out document of short notes.
 @MainActor
 private func notes(_ count: Int, laidOut: Bool = true) -> ReplyLayout {
     let list = TestList(items: (0..<count).map { (nil, [.paragraph([.text("Note \($0)")])]) })
@@ -2538,7 +2538,7 @@ private final class DraggedScrollView: UIScrollView {
 }
 
 /// A Markdown view that keeps the reader's place in a scroll view whose host gives the view the
-/// reply's height in its next layout pass.
+/// document's height in its next layout pass.
 @MainActor
 private final class ScrolledReply {
     let reply: ReplyLayout
@@ -2614,10 +2614,10 @@ private final class ScrolledReply {
     }
 }
 
-/// Returns a laid-out reply of rows and a code block in a style that pads the bottom of code
+/// Returns a laid-out document of rows and a code block in a style that pads the bottom of code
 /// blocks by `padding` more points, and the standard style with code lines 64 points tall.
 ///
-/// The reply lays out the code lines of the second style in a job of `jobs`. If `codeAbove` is
+/// The document lays out the code lines of the second style in a job of `jobs`. If `codeAbove` is
 /// `true`, a second code block comes before the rows.
 @MainActor
 private func rowsAndCode(
@@ -2738,7 +2738,7 @@ func readerAtTheEndOfAnEmptyReplyFollowsTheTextOfAParse() throws {
     #expect(host.scrollView.contentOffset.y == host.end)
 }
 
-/// Lays out a reply as a view does when it scrolls up from a laid-out unit, and returns the
+/// Lays out a document as a view does when it scrolls up from a laid-out unit, and returns the
 /// distance from the anchor to that unit afterward.
 @MainActor
 private func distanceAfterScrollingUp(
@@ -2783,7 +2783,7 @@ private func longLink() -> [TestInline] {
     [.link("https://example.com/" + String(repeating: "a", count: 2_100), [.text("Link")])]
 }
 
-/// Lays out a reply for a visible area as a view does, which sets the anchor to the top of the
+/// Lays out a document for a visible area as a view does, which sets the anchor to the top of the
 /// area and the visible height, and owns the anchor during the call.
 @MainActor
 private func ensureLayoutAsAView(_ reply: ReplyLayout, in visible: Range<CGFloat>) {

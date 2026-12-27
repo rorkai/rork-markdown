@@ -3,7 +3,7 @@ import UIKit
 @testable import RorkMarkdown
 
 extension TestDocument {
-    /// The parts that a reply stacks for the document, from top to bottom.
+    /// The parts that a layout stacks for the document, from top to bottom.
     ///
     /// A list or a quote with code blocks or tables inside can give several parts, and every other
     /// block gives one.
@@ -68,18 +68,19 @@ extension CoreBlockLayout {
 }
 
 extension ReplyLayout {
-    /// Shows a document in a reply without blocks.
+    /// Shows a document in a layout without blocks.
     func show(_ document: TestDocument, isComplete: Bool = false) {
         precondition(height == 0, "The reply shows blocks already.")
         apply(document.change, startsOver: false, isComplete: isComplete)
     }
 
-    /// Starts the reply over with a document, as new text that does not continue the old text does.
+    /// Starts the layout over with a document, as new text that does not continue the old text
+    /// does.
     func restart(with document: TestDocument) {
         apply(document.change, startsOver: true)
     }
 
-    /// Shows a document in which some blocks differ from those of the document that the reply
+    /// Shows a document in which some blocks differ from those of the document that the layout
     /// shows, and changes only these blocks.
     func update(
         from earlier: TestDocument,

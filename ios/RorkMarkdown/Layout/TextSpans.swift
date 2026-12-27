@@ -32,7 +32,7 @@ package struct TaskBoxSpan: Equatable, Sendable {
 
     package var isChecked: Bool
 
-    /// The UTF-16 offset in the reply's source where the task's marker starts, such as `[ ]`.
+    /// The UTF-16 offset in the source text where the task's marker starts, such as `[ ]`.
     package var markerStart: Int
 
     /// Returns the character that stands for a box in a copy, where other items have their bullet
@@ -45,7 +45,7 @@ struct AttachmentSpan {
     /// The UTF-16 offset in the text of the attachment's U+FFFC.
     var location: Int
 
-    /// The offset of the image's `!` in the reply's source, in UTF-16 code units.
+    /// The offset of the image's `!` in the source text, in UTF-16 code units.
     var identity: UInt32
 
     var image: MarkdownImage

@@ -15,20 +15,20 @@ package struct GlyphRun: Sendable {
     /// The origin on the baseline of the line that holds the run, in points from the top left of
     /// the drawn area.
     ///
-    /// TextKit draws each line from this point, and Core Graphics moves a color glyph's image to
-    /// a whole number of pixels from the point that it draws from, so the image keeps the
-    /// fraction of a pixel that lies between this point and the pixel grid. Drawn at a baseline
-    /// that lies off the grid, the image covers one more row of pixels than the same image
-    /// placed on the grid (iOS 27.2 simulator, 2026-12-19).
+    /// Each line draws from this point, and Core Graphics moves a color glyph's image to a whole
+    /// number of pixels from the point that it draws from, so the image keeps the fraction of a
+    /// pixel that lies between this point and the pixel grid. Drawn at a baseline that lies off the
+    /// grid, the image covers one more row of pixels than the same image placed on the grid (iOS
+    /// 27.2 simulator, 2026-12-19).
     package var lineOrigin: CGPoint
 
     /// The color of outline glyphs.
     ///
-    /// The renderer clamps each component to sRGB, as a Core Graphics context in sRGB does. A
-    /// color without RGB components, such as a pattern color, draws outline glyphs in black with
-    /// the color's alpha. Color glyphs draw opaque whatever the color's alpha, because Core Text
-    /// and TextKit draw an emoji's image opaque in text whose color is translucent, such as
-    /// `secondaryLabel` (iOS 27.2 simulator, 2026-12-19).
+    /// The renderer clamps each component to sRGB, as a Core Graphics context in sRGB does. A color
+    /// without RGB components, such as a pattern color, draws outline glyphs in black with the
+    /// color's alpha. Color glyphs draw opaque whatever the color's alpha, because iOS draws an
+    /// emoji's image opaque in text whose color is translucent, such as `secondaryLabel` (iOS 27.2
+    /// simulator, 2026-12-19).
     package var color: UIColor
 
     /// Creates a run.
@@ -70,7 +70,8 @@ package struct TextRectangle: Equatable, Sendable {
     package enum Kind: Hashable, Sendable {
         /// The background of some text, such as inline code, which draws below the glyphs.
         ///
-        /// Its left and right edges move left to whole pixels, as TextKit draws a background.
+        /// Its left and right edges move left to whole pixels, as those of a background do in a
+        /// `UITextView`.
         case background
 
         /// A rule, such as the one beside a quote, which draws above the glyphs.
@@ -200,13 +201,13 @@ extension TextRectangle.Kind {
 package enum GlyphRenderer {
     /// Draws backgrounds, then the glyphs of some runs, and then every other rectangle.
     ///
-    /// Glyphs draw with `CTFontDrawGlyphs`, as TextKit draws them. Each run draws from its line's
-    /// origin, as TextKit draws a line, so a color glyph's image lands where TextKit puts it. The
-    /// text matrix flips y, so the glyph positions go to Core Text from that origin with y negated.
-    /// If the context neither rotates nor shears user space, the left and right edges of a
-    /// background move left to whole pixels of its device space. Otherwise backgrounds draw where
-    /// the rectangles are. Dynamic colors resolve with the current trait collection, so call this
-    /// method inside `performAsCurrent(_:)` of the traits to draw with.
+    /// Glyphs draw with `CTFontDrawGlyphs`. Each run draws from its line's origin, so a color
+    /// glyph's image lands on the same pixels as in a `UITextView`. The text matrix flips y, so the
+    /// glyph positions go to Core Text from that origin with y negated. If the context neither
+    /// rotates nor shears user space, the left and right edges of a background move left to whole
+    /// pixels of its device space. Otherwise backgrounds draw where the rectangles are. Dynamic
+    /// colors resolve with the current trait collection, so call this method inside
+    /// `performAsCurrent(_:)` of the traits to draw with.
     ///
     /// - Parameters:
     ///   - runs: The runs to draw, in points from the top left of the drawn area.

@@ -45,18 +45,19 @@ package final class CoreFontState: Sendable {
     package struct TabStop: Equatable, Sendable {
         /// The stop's location in points.
         ///
-        /// The stop lies at this location less the distance from the left edge of the width to
-        /// the left edge of the line's box, measured from the start of the line in the paragraph's
-        /// direction, as in TextKit 2. In a left-to-right paragraph it so lies at its location from
-        /// the left edge of the width. In a right-to-left paragraph whose box starts 20 points from
-        /// the left edge of the width, a stop at 30 lies 10 points from the start of the line,
-        /// which is its right edge.
+        /// The stop lies at this location less the distance from the left edge of the width to the
+        /// left edge of the line's box, measured from the start of the line in the paragraph's
+        /// direction. In a left-to-right paragraph it so lies at its location from the left edge of
+        /// the width. In a right-to-left paragraph whose box starts 20 points from the left edge of
+        /// the width, a stop at 30 lies 10 points from the start of the line, which is its right
+        /// edge.
         package var location: CGFloat
 
         /// How the text after a tab lines up at the stop, `.left` or `.natural`.
         package var alignment: NSTextAlignment
 
-        /// TextKit's default tab stops, which align left and lie every 28 points from 28 to 336.
+        /// The tab stops of a default `NSParagraphStyle`, which align left and lie every 28 points
+        /// from 28 to 336.
         package static let defaultStops = (1...12).map {
             TabStop(location: CGFloat($0 * 28), alignment: .left)
         }
@@ -86,10 +87,9 @@ package final class CoreFontState: Sendable {
         /// The distance in points from the start edge of the width to the start of the first line
         /// of each paragraph, where a negative distance counts as 0.
         ///
-        /// The start edge is the right edge when ``baseWritingDirection`` is `.rightToLeft` and
-        /// the left edge otherwise, also for a paragraph whose text runs right to left, as in
-        /// TextKit 2. A paragraph starts the text and follows each line feed, carriage return and
-        /// U+2029.
+        /// The start edge is the right edge when ``baseWritingDirection`` is `.rightToLeft` and the
+        /// left edge otherwise, also for a paragraph whose text runs right to left. A paragraph
+        /// starts the text and follows each line feed, carriage return and U+2029.
         package var firstLineHeadIndent: CGFloat
 
         /// The distance in points from the start edge of the width to the start of every line
@@ -101,31 +101,31 @@ package final class CoreFontState: Sendable {
         /// A positive value is the distance from the start edge of the width, and any other value
         /// is the distance back from the opposite edge, so -10 ends each line 10 points before it.
         /// Lines break to fit before that edge. When the indents leave no room, a line ends at the
-        /// far edge of the width, as in TextKit 2. When the head indent also reaches past the
-        /// width, the line instead spans the width that follows it, unless
-        /// ``baseWritingDirection`` is `.rightToLeft`. A tab can move text past the edge too.
+        /// far edge of the width. When the head indent also reaches past the width, the line
+        /// instead spans the width that follows it, unless ``baseWritingDirection`` is
+        /// `.rightToLeft`. A tab can move text past the edge too.
         package var tailIndent: CGFloat
 
         /// The tab stops.
         ///
         /// A tab moves to the first of them in this order that lies past the text before it by at
-        /// least a thousandth of a point, as in TextKit 2, which does not sort them. When
+        /// least a thousandth of a point, and the core does not sort them. When
         /// ``defaultTabInterval`` is more than 0, the last of them only has to lie past the text by
         /// more than `Float.ulpOfOne` points. A line places at most 256 tabs and breaks before the
-        /// next, which TextKit 2 does not do.
+        /// next.
         package var tabStops: [TabStop]
 
         /// The distance in points between the tab stops that follow the last of ``tabStops``,
         /// which align as `.natural` does, or 0 for no more stops.
         ///
         /// When it is more than 0, a tab takes these stops, and the last of ``tabStops`` too, when
-        /// they lie past the text before it by more than `Float.ulpOfOne` points, as in TextKit 2.
+        /// they lie past the text before it by more than `Float.ulpOfOne` points.
         package var defaultTabInterval: CGFloat
 
         /// The least height of a line box, in points.
         ///
         /// The empty line after a last paragraph that holds nothing but a line end of one Unicode
-        /// scalar, which a carriage return and line feed pair is not, ignores it, as in TextKit 2.
+        /// scalar, which a carriage return and line feed pair is not, ignores it.
         package var minimumLineHeight: CGFloat
 
         /// The space in points between the bottom of one line box and the top of the next.
@@ -133,7 +133,7 @@ package final class CoreFontState: Sendable {
         /// The line box of a paragraph that holds nothing but a line end of one Unicode scalar,
         /// which a carriage return and line feed pair is not, holds the space before it at its
         /// bottom instead, and the empty line after such a last paragraph ignores it and can
-        /// overlap the line before it, as in TextKit 2.
+        /// overlap the line before it.
         package var lineSpacing: CGFloat
 
         /// The space in points above the first line, which a ``CoreUnitLayout`` adds between two
@@ -189,8 +189,8 @@ package final class CoreFontState: Sendable {
         /// separator that ends the paragraph.
         package var range: Range<Int>
 
-        /// The offset of the formula's opening delimiter in the reply's source, in UTF-16 code
-        /// units, which the formula's pieces in the display list keep.
+        /// The offset of the formula's opening delimiter in the source text, in UTF-16 code units,
+        /// which the formula's pieces in the display list keep.
         package var identity: UInt32
 
         /// Whether the formula's closing delimiter has arrived.
@@ -308,7 +308,7 @@ package final class CoreFontState: Sendable {
     }
 
     /// An attachment of a paragraph, a box that takes the place of a U+FFFC in the paragraph's
-    /// text, as `NSTextAttachment` does in TextKit.
+    /// text, as an `NSTextAttachment` does in an attributed string.
     ///
     /// The box sits on the baseline. One wider than its line takes a line of its own and reaches
     /// past the end of that line.
@@ -383,7 +383,7 @@ package final class CoreFontState: Sendable {
     /// the core walks the list from its start for each grapheme cluster that it looks up.
     private let cascades = Mutex([CascadeKey: Cascade]())
 
-    /// The state that a reply lays out its next unit with, or `nil` when the core was built for
+    /// The state that a document lays out its next unit with, or `nil` when the core was built for
     /// another version of the C ABI or cannot create a state.
     ///
     /// Read it once for each layout, because a new state can take its place, as
@@ -595,10 +595,10 @@ package final class CoreFontState: Sendable {
     /// Sets the entry of each code unit of `text` where a line can start to 1 in `starts`, which
     /// holds as many entries.
     ///
-    /// The breaks are those of `CFStringTokenizer`'s line break unit, which are the ones where
-    /// TextKit 2 breaks Thai, Lao, Khmer and Burmese text. Inside a run of these letters the
-    /// tokenizer finds the same breaks in every locale. Beside quotation marks its breaks depend
-    /// on the device's preferred languages, as TextKit 2's do (iOS 26.5 and 27.2 simulators,
+    /// The breaks are those of `CFStringTokenizer`'s line break unit, which are the ones where iOS
+    /// breaks Thai, Lao, Khmer and Burmese text. Inside a run of these letters the tokenizer finds
+    /// the same breaks in every locale. Beside quotation marks its breaks depend on the device's
+    /// preferred languages, as those of a `UITextView` do (iOS 26.5 and 27.2 simulators,
     /// 2026-12-22).
     private static func markLineBreaks(
         in text: UnsafeBufferPointer<UInt16>,
@@ -641,10 +641,10 @@ package final class CoreFontState: Sendable {
     /// The list starts with the fonts that the font's descriptor holds under
     /// `kCTFontCascadeListAttribute`, which `CTFontCopyDefaultCascadeListForLanguages` leaves out,
     /// and goes on with that function's list. In Helvetica Neue whose descriptor lists PingFang SC
-    /// and then Hiragino Mincho W6, TextKit gives 中 followed by U+0301 Hiragino Mincho W6, where
-    /// the default list would give Hiragino Sans. The fonts of the list have no matrix of their
-    /// own, and `CTFontCreateForStringWithLanguage` gives its font the matrix of the font it starts
-    /// from (iOS 27.2 simulator, 2026-12-17).
+    /// and then Hiragino Mincho W6, iOS gives 中 followed by U+0301 Hiragino Mincho W6, where the
+    /// default list would give Hiragino Sans. The fonts of the list have no matrix of their own,
+    /// and `CTFontCreateForStringWithLanguage` gives its font the matrix of the font it starts from
+    /// (iOS 27.2 simulator, 2026-12-17).
     ///
     /// The state keeps one list for each font and language, and the index of each font it gives,
     /// so a list that the system changes while the state lives stays as it was. Layouts that look
@@ -744,10 +744,10 @@ package final class CoreFontState: Sendable {
 
     /// Adds a font to the core and returns the index that the core gave it.
     ///
-    /// The core takes the font's line metrics from UIKit, because TextKit 2 stacks lines with them.
-    /// They hold the leading of the Dynamic Type text styles, which the font's tables lack, and
-    /// UIKit raises the ascender of Helvetica by 0.15 em over the one that Core Text gives, as on
-    /// the iOS 27.2 simulator (2026-12-20).
+    /// The core takes the font's line metrics from UIKit, because a `UITextView` stacks lines with
+    /// them. They hold the leading of the Dynamic Type text styles, which the font's tables lack,
+    /// and UIKit raises the ascender of Helvetica by 0.15 em over the one that Core Text gives, as
+    /// on the iOS 27.2 simulator (2026-12-20).
     private func addToCore(_ font: CTFont) throws(Failure) -> UInt16 {
         var source = RmdFontSource(
             context: Unmanaged.passRetained(font).toOpaque(),
@@ -1235,7 +1235,7 @@ package final class CoreFontState: Sendable {
         return try CoreUnitLayout(taking: layout)
     }
 
-    /// Calls a closure with a text and what the core asks this state for while it lays it out.
+    /// Calls a closure with text and what the core asks this state for while it lays it out.
     private func withUnit(
         of text: CoreUnitText,
         _ body: (inout RmdUnit) -> RmdStatus

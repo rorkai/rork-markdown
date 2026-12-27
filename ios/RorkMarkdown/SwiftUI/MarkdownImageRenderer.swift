@@ -43,8 +43,8 @@ public import SwiftUI
 /// size of every image again, lays out the text around them and makes their views again. Give
 /// Markdown views that share a renderer the same value each time.
 ///
-/// An image in a table cell shows its alternative text. See <doc:ShowingImages> for sizes that the
-/// app learns later, images in a list that scrolls and accessibility.
+/// An image in a table cell shows its alternative text. See [Showing Images](doc:ShowingImages) for
+/// sizes that the app learns later, images in a list that scrolls and accessibility.
 @MainActor
 @preconcurrency
 public protocol MarkdownImageRenderer: Equatable, Sendable {
@@ -214,8 +214,8 @@ extension EnvironmentValues {
     /// alternative text.
     ///
     /// The modifier ``SwiftUICore/View/markdownImageRenderer(_:)`` sets it for the views inside a
-    /// view. Set it here to call ``Markdown/prepareForDisplay(_:width:environment:)`` for texts that
-    /// each have a renderer of their own.
+    /// view. Set it here to call ``Markdown/prepareForDisplay(_:width:environment:)`` for documents
+    /// that each have a renderer of their own.
     public var markdownImageRenderer: (any MarkdownImageRenderer)? {
         get { imageRenderer?.renderer }
         set { imageRenderer = newValue.map { ImageRenderer($0) } }

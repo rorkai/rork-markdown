@@ -579,8 +579,8 @@ private final class TouchedTableView: UITableView {
     }
 }
 
-/// A table view with a reply in its header, which is a little taller than the table view and gets
-/// the reply's height after each change.
+/// A table view with a document in its header, which is a little taller than the table view and
+/// gets the document's height after each change.
 @MainActor
 private struct TableWithReply {
     let view = TouchedTableView(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
@@ -604,12 +604,12 @@ private struct TableWithReply {
         max(0, view.contentSize.height - view.bounds.height)
     }
 
-    /// The end of the table view once the header has the height of the reply's layout.
+    /// The end of the table view once the header has the height of the document's layout.
     var nextEnd: CGFloat {
         max(0, surface.intrinsicContentSize.height - view.bounds.height)
     }
 
-    /// Changes the reply, waits for its layout and gives the header the reply's new height.
+    /// Changes the document, waits for its layout and gives the header the document's new height.
     func change(
         _ update: (ReplyDocument) -> Void,
         beforeResize: () -> Void = {}
@@ -676,10 +676,10 @@ private final class StillTableView: UITableView {
     }
 }
 
-/// A table view with a streaming reply in its second row, which begins on the screen at the end of
-/// the table view.
+/// A table view with a streaming document in its second row, which begins on the screen at the end
+/// of the table view.
 ///
-/// The first row is empty or holds another reply.
+/// The first row is empty or holds another document.
 @MainActor
 private final class TableWithReplyInARow: NSObject, UITableViewDataSource, UITableViewDelegate {
     let view = StillTableView(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
@@ -720,31 +720,32 @@ private final class TableWithReplyInARow: NSObject, UITableViewDataSource, UITab
         view.contentSize.height - view.bounds.height
     }
 
-    /// Changes the text of the reply and gives its view and its row the new height.
+    /// Changes the text of the document and gives its view and its row the new height.
     func stream(_ text: String) async {
         await layOut(text)
         resizeReply()
     }
 
-    /// Changes the text of a reply and waits for its layout, but leaves its view and its row as they
-    /// are.
+    /// Changes the text of a document and waits for its layout, but leaves its view and its row as
+    /// they are.
     func layOut(_ text: String, isComplete: Bool = false, row: Int = 1) async {
         await layOut(row: row) { $0.update(text: text, isComplete: isComplete) }
     }
 
-    /// Shows another reply in the first row, as a cell does that the table view gives to another row.
+    /// Shows another document in the first row, as a cell does that the table view gives to another
+    /// row.
     func showAnotherReplyAbove() {
         documents[0] = ReplyDocument(width: 320, style: TextSize.standard.style)
         surfaces[0]?.reply = documents[0].layout
     }
 
-    /// Changes a reply and waits for its layout, but leaves its view and its row as they are.
+    /// Changes a document and waits for its layout, but leaves its view and its row as they are.
     func layOut(row: Int = 1, _ update: (ReplyDocument) -> Void) async {
         update(documents[row])
         await documents[row].layout.laidOut()
     }
 
-    /// Gives the view of the reply the height of its layout, and then its row.
+    /// Gives the view of the document the height of its layout, and then its row.
     ///
     /// The view of a row that sizes itself lays out at its new height before the row takes it.
     func resizeReply() {
@@ -752,13 +753,14 @@ private final class TableWithReplyInARow: NSObject, UITableViewDataSource, UITab
         resize(row: 1, to: documents[1].layout.height)
     }
 
-    /// Gives the view of a reply the height of its layout, but not its row.
+    /// Gives the view of a document the height of its layout, but not its row.
     func resizeReplyView(row: Int = 1) {
         surfaces[row]?.frame.size.height = documents[row].layout.height
         window.layoutIfNeeded()
     }
 
-    /// Gives the cell of the reply the height of its layout, but not the content of the table view.
+    /// Gives the cell of the document the height of its layout, but not the content of the table
+    /// view.
     func resizeReplyCell() {
         view.cellForRow(at: IndexPath(row: 1, section: 0))?.frame.size.height =
             documents[1].layout.height
@@ -780,7 +782,7 @@ private final class TableWithReplyInARow: NSObject, UITableViewDataSource, UITab
         window.layoutIfNeeded()
     }
 
-    /// Lets the views of the replies set the offset, or makes them leave it alone.
+    /// Lets the views of the documents set the offset, or makes them leave it alone.
     func setScrollAdjustment(_ isOn: Bool) {
         for surface in surfaces.values {
             surface.keepsVisibleContentInPlace = isOn
@@ -801,7 +803,7 @@ private final class TableWithReplyInARow: NSObject, UITableViewDataSource, UITab
         window.layoutIfNeeded()
     }
 
-    /// Adds an empty row once the reply has its next text, right before its view learns of it.
+    /// Adds an empty row once the document has its next text, right before its view learns of it.
     func insertRowWithNextText(height: CGFloat, growthOfFirstRow: CGFloat) {
         let reply = documents[1].layout
         reply.onChange = { [weak self, weak reply] _ in
@@ -845,7 +847,7 @@ private final class TableWithReplyInARow: NSObject, UITableViewDataSource, UITab
     }
 }
 
-/// A table view with a reply in each row, some of them taller than the table view.
+/// A table view with a document in each row, some of them taller than the table view.
 @MainActor
 private final class HostedTable {
     static let rowCount = 6
@@ -884,10 +886,10 @@ private final class HostedTable {
         try await settle()
     }
 
-    /// Changes the text of a row on screen and waits until its reply has its new height.
+    /// Changes the text of a row on screen and waits until its document has its new height.
     ///
     /// It does not check the height of the row. In the test runner a row follows only the first two
-    /// height changes of its reply, as `docs/Testing.md` says. It then keeps the height for the
+    /// height changes of its document, as `docs/Testing.md` says. It then keeps the height for the
     /// earlier text and is too short for the new one, which an app does not do.
     func change(row: Int, _ update: (String) -> String) async throws {
         let height = try #require(replyHeight(inRow: row))
@@ -896,7 +898,7 @@ private final class HostedTable {
         try await settle { (self.replyHeight(inRow: row) ?? height) != height }
     }
 
-    /// Returns the height of the reply in a row, or `nil` if the row is not on screen.
+    /// Returns the height of the document in a row, or `nil` if the row is not on screen.
     private func replyHeight(inRow row: Int) -> CGFloat? {
         view.cellForRow(at: IndexPath(row: row, section: 0)).flatMap {
             surfaces(in: $0).first?.intrinsicContentSize.height
@@ -908,8 +910,8 @@ private final class HostedTable {
         view.contentSize.height - view.bounds.height
     }
 
-    /// Scrolls to the last reply twice, because the rows above it only have their real heights once
-    /// they have been on screen.
+    /// Scrolls to the last document twice, because the rows above it only have their real heights
+    /// once they have been on screen.
     func scrollToEnd() async throws {
         for _ in 0..<2 {
             view.scrollToRow(
@@ -921,8 +923,8 @@ private final class HostedTable {
         }
     }
 
-    /// Adds a row of buttons below the replies, and lets the app scroll in the same turn of the main
-    /// actor.
+    /// Adds a row of buttons below the documents, and lets the app scroll in the same turn of the
+    /// main actor.
     func addButtons(scroll: (UITableView) -> Void = { _ in }) async {
         applySnapshot { $0.appendItems([Self.rowCount]) }
         scroll(view)
@@ -939,10 +941,10 @@ private final class HostedTable {
         }
     }
 
-    /// Lays the window out until a condition holds and every reply on screen shows whole.
+    /// Lays the window out until a condition holds and every document on screen shows whole.
     ///
-    /// A reply that gets another height in a layout pass asks its cell to measure it again at the
-    /// next frame, so each round lasts until then.
+    /// A document that gets another height in a layout pass asks its cell to measure it again at
+    /// the next frame, so each round lasts until then.
     func settle(until condition: () -> Bool = { true }) async throws {
         for _ in 0..<100 {
             window.layoutIfNeeded()

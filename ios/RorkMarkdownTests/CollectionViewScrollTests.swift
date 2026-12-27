@@ -3,8 +3,8 @@ import UIKit
 
 @testable import RorkMarkdown
 
-/// The standard style with 40 points more above each heading, so that a reply gets shorter above the
-/// reader when it takes the standard style again.
+/// The standard style with 40 points more above each heading, so that a document gets shorter above
+/// the reader when it takes the standard style again.
 @MainActor
 private let styleWithSpaceAboveHeadings = {
     var style = TextSize.standard.style
@@ -868,8 +868,8 @@ private func titled(_ count: Int) -> String {
     "# Title\n\n" + (0..<count).map { "Paragraph \($0)" }.joined(separator: "\n\n")
 }
 
-/// A collection view whose only row holds a streaming reply and gets the reply's height after each
-/// change.
+/// A collection view whose only row holds a streaming document and gets the document's height after
+/// each change.
 @MainActor
 private final class ListWithReply {
     let view: UICollectionView
@@ -914,7 +914,7 @@ private final class ListWithReply {
         view.contentSize.height - view.bounds.height
     }
 
-    /// Changes the reply and gives its row the new height.
+    /// Changes the document and gives its row the new height.
     ///
     /// A cell that sizes itself did not follow later heights of its view in the test runner (iOS 26.5
     /// simulator, 2026-12-23). So this does what UIKit does in an app for such a row that begins
@@ -930,15 +930,15 @@ private final class ListWithReply {
         window.layoutIfNeeded()
     }
 
-    /// Changes the reply and gives its view the new height, but not its row.
+    /// Changes the document and gives its view the new height, but not its row.
     func changeView(_ update: (ReplyDocument) -> Void) async {
         update(document)
         await document.layout.laidOut()
         surface.frame.size.height = document.layout.height
     }
 
-    /// Shows the start of the reply in a second view over the collection view, as a screen that opens
-    /// one reply does.
+    /// Shows the start of the document in a second view over the collection view, as a screen that
+    /// opens one document does.
     func showReplyInAnotherView() {
         let scrollView = UIScrollView(frame: view.frame)
         let surface = MarkdownSurfaceView(frame: surface.bounds)
@@ -948,7 +948,7 @@ private final class ListWithReply {
         window.layoutIfNeeded()
     }
 
-    /// Moves the reply to a cell that has no row, as one has none while UIKit prepares it.
+    /// Moves the document to a cell that has no row, as one has none while UIKit prepares it.
     func moveReplyToCellWithoutRow() {
         let cell = UICollectionViewCell(frame: CGRect(origin: .zero, size: layout.itemSize))
         view.addSubview(cell)
@@ -956,7 +956,7 @@ private final class ListWithReply {
         window.layoutIfNeeded()
     }
 
-    /// Gives the collection view, its row and the reply another width.
+    /// Gives the collection view, its row and the document another width.
     func setWidth(_ width: CGFloat) async {
         view.frame.size.width = width
         surface.frame.size.width = width
@@ -979,10 +979,10 @@ private final class ListWithReply {
     }
 }
 
-/// A collection view with a streaming reply in row 2, whose other rows are empty.
+/// A collection view with a streaming document in row 2, whose other rows are empty.
 ///
-/// At its end, row 0 lies above the screen, row 1 at its top edge, and row 3 below the reply. Row 3
-/// can hold another reply.
+/// At its end, row 0 lies above the screen, row 1 at its top edge, and row 3 below the document.
+/// Row 3 can hold another document.
 @MainActor
 private final class ListWithRowsAroundAReply {
     let view: UICollectionView
@@ -994,10 +994,10 @@ private final class ListWithRowsAroundAReply {
     private let documentBelow = ReplyDocument(width: 320, style: TextSize.standard.style)
     private let source: UICollectionViewDiffableDataSource<Int, Int>
 
-    /// The height of the other content in the row of the reply.
+    /// The height of the other content in the row of the document.
     private var heightAroundReply: CGFloat = 0
 
-    /// The top of the reply in its row once the row has taken its height.
+    /// The top of the document in its row once the row has taken its height.
     private var topOfReply: CGFloat = 0
 
     /// Whether the collection view undoes its own move for new heights before the cells take them, as
@@ -1076,7 +1076,7 @@ private final class ListWithRowsAroundAReply {
         view.contentSize.height - view.bounds.height
     }
 
-    /// Scrolls to the end once the reply shows, so that its view sees the reader get there.
+    /// Scrolls to the end once the document shows, so that its view sees the reader get there.
     func scrollToEnd() {
         view.contentOffset.y = end - 50
         window.layoutIfNeeded()
@@ -1101,17 +1101,18 @@ private final class ListWithRowsAroundAReply {
         layout.top(ofRow: row) - view.contentOffset.y
     }
 
-    /// The height of the view of the reply.
+    /// The height of the view of the document.
     var heightOfReply: CGFloat {
         surface.frame.height
     }
 
-    /// The distance of the text of the reply from the top of the screen.
+    /// The distance of the text of the document from the top of the screen.
     var distanceOfReplyFromTop: CGFloat {
         surface.convert(CGPoint.zero, to: view).y - view.contentOffset.y
     }
 
-    /// Gives the collection view and the reply another width and leaves the rows at their heights.
+    /// Gives the collection view and the document another width and leaves the rows at their
+    /// heights.
     func setWidth(_ width: CGFloat) {
         view.frame.size.width = width
         surface.frame.size.width = width
@@ -1138,24 +1139,24 @@ private final class ListWithRowsAroundAReply {
         window.layoutIfNeeded()
     }
 
-    /// Changes the text of the reply and gives its view and its row the new height.
+    /// Changes the text of the document and gives its view and its row the new height.
     func stream(_ text: String) async {
         await change { $0.update(text: text, isComplete: false) }
     }
 
-    /// Changes the reply and gives its view and its row the new height.
+    /// Changes the document and gives its view and its row the new height.
     func change(_ update: (ReplyDocument) -> Void, rowMovesFirst: Bool = false) async {
         await layOut(update)
         resizeReply(rowMovesFirst: rowMovesFirst)
     }
 
-    /// Changes the reply and waits for its layout, but leaves its view and its row as they are.
+    /// Changes the document and waits for its layout, but leaves its view and its row as they are.
     func layOut(_ update: (ReplyDocument) -> Void) async {
         update(document)
         await document.layout.laidOut()
     }
 
-    /// Gives the view of the reply the height of its layout, and then its row.
+    /// Gives the view of the document the height of its layout, and then its row.
     ///
     /// The view of a row that sizes itself lays out at its new height before the row takes it. UIKit
     /// can also move the offset for the row before that.
@@ -1168,21 +1169,21 @@ private final class ListWithRowsAroundAReply {
         resizeReplyRow()
     }
 
-    /// Gives the view of the reply the height of its layout, but not its row.
+    /// Gives the view of the document the height of its layout, but not its row.
     func resizeReplyView() {
         surface.frame.size.height = document.layout.height
         surface.layoutIfNeeded()
     }
 
-    /// Gives the view of the reply the height of its layout, but not its row, and centers it as a
-    /// cell with a hosting configuration does until the row takes the height.
+    /// Gives the view of the document the height of its layout, but not its row, and centers it as
+    /// a cell with a hosting configuration does until the row takes the height.
     func resizeReplyViewInCenter() {
         surface.frame.origin.y -= (document.layout.height - surface.frame.height) / 2
         resizeReplyView()
     }
 
-    /// Makes the row of the reply taller for other content below or above the reply, such as a row
-    /// of buttons.
+    /// Makes the row of the document taller for other content below or above the document, such as
+    /// a row of buttons.
     ///
     /// A cell with a hosting configuration centers the taller content until it takes the new height
     /// itself.
@@ -1195,18 +1196,18 @@ private final class ListWithRowsAroundAReply {
         resizeReplyRow()
     }
 
-    /// Moves the reply below to a cell without a row at the top of the screen.
+    /// Moves the document below to a cell without a row at the top of the screen.
     func moveReplyBelowToCellWithoutRow() {
         move(surfaceBelow, toCellWithoutRowAt: view.contentOffset.y, height: 200)
     }
 
-    /// Moves the reply to a cell in the same place that has no row, as one has none while UIKit
+    /// Moves the document to a cell in the same place that has no row, as one has none while UIKit
     /// prepares it.
     func moveReplyToCellWithoutRow() {
         move(surface, toCellWithoutRowAt: layout.top(ofRow: 2), height: layout.heights[2])
     }
 
-    /// Moves the reply below into the row of the reply, above it.
+    /// Moves the document below into the row of the document, above it.
     func moveReplyBelowIntoRowOfReply() {
         addContentToTheRow(
             height: documentBelow.layout.height,
@@ -1219,7 +1220,7 @@ private final class ListWithRowsAroundAReply {
         window.layoutIfNeeded()
     }
 
-    /// Moves the reply below to the top of the row of the reply and hides it there.
+    /// Moves the document below to the top of the row of the document and hides it there.
     func hideReplyBelowInRowOfReply() {
         surfaceBelow.frame.origin.y = 0
         surface.superview?.addSubview(surfaceBelow)
@@ -1227,14 +1228,14 @@ private final class ListWithRowsAroundAReply {
         surfaceBelow.isHidden = true
     }
 
-    /// Changes the reply in row 3 and waits for its layout, but leaves its view and its row as they
-    /// are.
+    /// Changes the document in row 3 and waits for its layout, but leaves its view and its row as
+    /// they are.
     func layOutReplyBelow(_ update: (ReplyDocument) -> Void) async {
         update(documentBelow)
         await documentBelow.layout.laidOut()
     }
 
-    /// Gives the view of the reply in row 3 the height of its layout, and then its row.
+    /// Gives the view of the document in row 3 the height of its layout, and then its row.
     func resizeReplyBelow() {
         let growth = documentBelow.layout.height - surfaceBelow.frame.height
         surfaceBelow.frame.size.height += growth
@@ -1242,11 +1243,11 @@ private final class ListWithRowsAroundAReply {
         grow([3: growth])
     }
 
-    /// Gives the views of both replies and then their rows the heights of their layouts.
+    /// Gives the views of both documents and then their rows the heights of their layouts.
     ///
-    /// Other rows can take new heights at the same time, and UIKit can move the offset for only some
-    /// of the rows. It can also do so before the views lay out at their new heights. The cells center
-    /// the replies until their rows take the heights.
+    /// Other rows can take new heights at the same time, and UIKit can move the offset for only
+    /// some of the rows. It can also do so before the views lay out at their new heights. The cells
+    /// center the documents until their rows take the heights.
     func resizeBothReplies(
         alongWith otherGrowth: [Int: CGFloat] = [:],
         movingOffsetFor rows: Set<Int> = [2, 3],
@@ -1273,7 +1274,7 @@ private final class ListWithRowsAroundAReply {
         window.layoutIfNeeded()
     }
 
-    /// Changes both replies of the row in the same way and gives their views and the row the new
+    /// Changes both documents of the row in the same way and gives their views and the row the new
     /// heights.
     func growBothRepliesOfRow(_ update: (ReplyDocument) -> Void) async {
         update(documentBelow)
@@ -1288,9 +1289,9 @@ private final class ListWithRowsAroundAReply {
         resizeReply()
     }
 
-    /// Gives the second reply of the row and then the row the new height.
+    /// Gives the second document of the row and then the row the new height.
     ///
-    /// The cell centers both replies until the row takes it.
+    /// The cell centers both documents until the row takes it.
     func resizeSecondReplyOfRowInCenter() {
         surfaceBelow.frame.origin.y -= (document.layout.height - surface.frame.height) / 2
         surfaceBelow.setNeedsLayout()
@@ -1312,7 +1313,7 @@ private final class ListWithRowsAroundAReply {
         window.layoutIfNeeded()
     }
 
-    /// Moves the view of the reply in its cell.
+    /// Moves the view of the document in its cell.
     func moveReplyView(by distance: CGFloat) {
         surface.frame.origin.y += distance
         surface.setNeedsLayout()
@@ -1320,7 +1321,7 @@ private final class ListWithRowsAroundAReply {
         window.layoutIfNeeded()
     }
 
-    /// Gives the row of the reply the height of its layout and of the other content.
+    /// Gives the row of the document the height of its layout and of the other content.
     func resizeReplyRow() {
         grow([2: document.layout.height + heightAroundReply - layout.heights[2]])
         surface.frame.origin.y = topOfReply
@@ -1329,7 +1330,7 @@ private final class ListWithRowsAroundAReply {
     }
 }
 
-/// The order in which two replies and their rows take their new heights.
+/// The order in which two documents and their rows take their new heights.
 private enum GrowthOrder: CaseIterable {
     case bothAtOnce, bothRowsFirst, replyBehindTheBarTwice, replyBehindTheBarFirst
     case replyBelowTheBarFirst

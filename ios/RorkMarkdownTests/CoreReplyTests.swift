@@ -131,7 +131,7 @@ func linkInMixedTextIsFoundUnderItsText() async throws {
     }
 }
 
-/// Returns the heights of a unit's ink in points from the top of the reply.
+/// Returns the heights of a unit's ink in points from the top of the document.
 @MainActor
 private func ink(of unit: PlacedUnit) throws -> ClosedRange<CGFloat> {
     let ink = try #require(unit.layout.verticalInkExtent)
@@ -327,7 +327,7 @@ func headingBackgroundHoldsItsInk() async throws {
     #expect(backgrounds[1].height == units[3].layout.height + 12)
 }
 
-/// Returns the frame of the card of a reply's code block, and the units on it.
+/// Returns the frame of the card of a document's code block, and the units on it.
 @MainActor
 private func codeCard(
     of code: [String],

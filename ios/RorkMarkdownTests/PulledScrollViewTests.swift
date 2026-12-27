@@ -275,7 +275,7 @@ private final class PulledScrollView: UIScrollView {
     }
 }
 
-/// A scroll view at the end of a streaming reply that is taller than it.
+/// A scroll view at the end of a streaming document that is taller than it.
 @MainActor
 private struct PulledChat {
     let scrollView = PulledScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
@@ -303,9 +303,10 @@ private struct PulledChat {
         scrollView.contentSize.height - scrollView.bounds.height
     }
 
-    /// Changes the reply to a number of short paragraphs and gives the view the reply's height.
+    /// Changes the document to a number of short paragraphs and gives the view the document's
+    /// height.
     ///
-    /// Another `name` at the start of the paragraphs replaces the text that the reply had.
+    /// Another `name` at the start of the paragraphs replaces the text that the document had.
     ///
     /// With `showsNewEnd`, the scroll view goes to its new end while its content size changes, as a
     /// SwiftUI `List` at its end does. Without `scrolls`, the view does not get the layout pass in
@@ -326,9 +327,9 @@ private struct PulledChat {
         }
     }
 
-    /// Makes the content taller below the reply, as an app does with a row of buttons.
+    /// Makes the content taller below the document, as an app does with a row of buttons.
     ///
-    /// Without `scrolls`, the reply's view does not get the layout pass in which it scrolls.
+    /// Without `scrolls`, the document's view does not get the layout pass in which it scrolls.
     func addContentBelow(_ height: CGFloat, scrolls: Bool = true) {
         scrollView.contentSize.height += height
         if scrolls {
@@ -336,14 +337,14 @@ private struct PulledChat {
         }
     }
 
-    /// Lays out the same text of the reply again, as a change of its style does.
+    /// Lays out the same text of the document again, as a change of its style does.
     func layOutAgain() async {
         document.layout.setStyle(TextSize.standard.style)
         await document.layout.laidOut()
         surface.layoutIfNeeded()
     }
 
-    /// Gives the reply's view a layout pass.
+    /// Gives the document's view a layout pass.
     func layOut() {
         surface.layoutIfNeeded()
     }
@@ -367,7 +368,7 @@ private struct PulledChat {
         scrollView.isTouched = true
     }
 
-    /// Selects the first characters of the reply.
+    /// Selects the first characters of the document.
     func selectText() throws {
         let start = try #require(document.layout.textStart)
         surface.selection = (start, ReplyTextPosition(unit: start.unit, offset: 5))

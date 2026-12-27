@@ -39,7 +39,7 @@ private struct EnvironmentReader: UIViewRepresentable {
     func updateUIView(_: UIView, context: Context) { onUpdate(context.environment) }
 }
 
-/// A text for each kind of block that could keep an estimated height.
+/// A document for each kind of block that could keep an estimated height.
 private enum Sample: CaseIterable, CustomTestStringConvertible {
     case table, list, code, uncoloredCode, longCode, formula, image, longText
 
@@ -83,7 +83,7 @@ private enum Sample: CaseIterable, CustomTestStringConvertible {
     }
 }
 
-/// A text in the first cell that shows it, and the environment that an app reads elsewhere.
+/// A document in the first cell that shows it, and the environment that an app reads elsewhere.
 @MainActor
 private final class StyledCell {
     static let width: CGFloat = 340
@@ -106,7 +106,7 @@ private final class StyledCell {
         window.isHidden = false
     }
 
-    /// Measures a text in a new cell once, and then shows it at that height.
+    /// Measures a document in a new cell once, and then shows it at that height.
     ///
     /// - Returns: The height, which UIKit rounds up to a whole pixel or point, and the identifiers of
     ///   the layouts that the cell shows.
@@ -132,7 +132,7 @@ private final class StyledCell {
         return (height, reply.layouts)
     }
 
-    /// Returns a text whose every block is laid out.
+    /// Returns a document whose every block is laid out.
     func laidOut(_ text: String) async -> ReplyLayout {
         let document = makeDocument()
         document.update(text: text, isComplete: true)
@@ -140,7 +140,8 @@ private final class StyledCell {
         return document.layout
     }
 
-    /// Returns the layouts that ``Markdown`` made ahead for a text, or none if there are no such.
+    /// Returns the layouts that ``Markdown`` made ahead for a document, or none if there are no
+    /// such.
     func preparedLayouts(of text: String) -> [ObjectIdentifier] {
         let document = makeDocument()
         document.layout.recentBlockLayouts = .shared
@@ -208,7 +209,7 @@ private final class HeldWaits {
     }
 }
 
-/// Lays out texts ahead and shows them in replies that have no time for a layout of their own.
+/// Lays out text ahead and shows it in documents that have no time for a layout of their own.
 @MainActor
 private final class PreparedTexts {
     let store: RecentBlockLayouts
@@ -217,7 +218,7 @@ private final class PreparedTexts {
     /// Holds the work of the next frame.
     let frames = HeldJobs()
 
-    /// Holds the time that each text waits for a view.
+    /// Holds the time that each layout waits for a view.
     let lifetimes = HeldWaits()
     private let style = TextSize.standard.style
     private let codeColors = RecentCodeColors(byteLimit: 1 << 20)
@@ -232,7 +233,7 @@ private final class PreparedTexts {
         )
     }
 
-    /// Lays out a text ahead.
+    /// Lays out text ahead.
     ///
     /// - Returns: The identifiers of the layouts of its units, which are empty if the task was
     ///   canceled.
@@ -252,7 +253,7 @@ private final class PreparedTexts {
         return layout.layouts
     }
 
-    /// Shows a text in a new reply.
+    /// Shows text in a new document.
     func show(
         _ text: String,
         isComplete: Bool = true,

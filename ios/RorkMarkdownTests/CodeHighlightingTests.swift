@@ -25,7 +25,7 @@ private final class RecordingHighlighter: MarkdownCodeHighlighter {
     }
 }
 
-/// A highlighter call with the time it took, or a wait of the reply after a call.
+/// A highlighter call with the time it took, or a wait of the document after a call.
 private enum HighlightEvent {
     case call(text: String, duration: Duration)
     case pause(Duration)

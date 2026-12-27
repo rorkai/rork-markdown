@@ -10,8 +10,8 @@ import UIKit
 /// with a line that gives the device's thermal state and Low Power Mode when the run started and
 /// ended. That line also lists the budgets that the run went over, except for `core-layout`, whose
 /// budget compares two builds. The runs stay on the main actor, where the library appends and lays
-/// out an open paragraph, except the layout of whole replies, which runs where a reply's layout job
-/// runs. They pause between measurements so that the main run loop keeps turning.
+/// out an open paragraph, except the layout of whole documents, which runs where a document's
+/// layout job runs. They pause between measurements so that the main run loop keeps turning.
 @MainActor
 enum CoreBenchmark {
     /// Runs the measurements of `kind`, which is `core-appends`, `core-formulas` or `core-layout`.
@@ -442,7 +442,7 @@ enum CoreBenchmark {
         )
     }
 
-    /// Times the appends that end in the last 512 bytes of a reply whose display formula of
+    /// Times the appends that end in the last 512 bytes of a document whose display formula of
     /// ``openLength`` code units is still open, and the layout of that formula while it is open.
     private static func measureOpen(
         _ pieces: [String],
@@ -518,7 +518,7 @@ enum CoreBenchmark {
 
     /// Lays out each document and prints the medians.
     ///
-    /// The job for the whole reply prepares what drawing reads first, as it does on screen. The
+    /// The job for the whole document prepares what drawing reads first, as it does on screen. The
     /// first screen lays out without any of it.
     private static func measureLayout(_ output: Output) async {
         let style = LayoutStyle.standard(
@@ -552,13 +552,13 @@ enum CoreBenchmark {
         }
     }
 
-    /// Lays out the first screen of a parsed reply on the main actor, then the whole reply of
-    /// another copy in the job that a view's reply runs off the main actor.
+    /// Lays out the first screen of a parsed document on the main actor, then the whole document of
+    /// another copy in the job that a view's document runs off the main actor.
     ///
     /// Neither time includes the parse. Both copies parse on the main actor, so the first screen
-    /// takes the path of a short reply's first draw and not the job that lays out the first screen
-    /// of a long one. The whole reply's time ends when its last result is in place on the main
-    /// actor.
+    /// takes the path of a short document's first draw and not the job that lays out the first
+    /// screen of a long one. The whole document's time ends when its last result is in place on the
+    /// main actor.
     private static func layOut(_ text: String, style: LayoutStyle) async -> LayoutTimes {
         let screen = ReplyDocument(
             width: layoutWidth,
@@ -592,8 +592,8 @@ enum CoreBenchmark {
         )
     }
 
-    /// Holds the layout jobs that a reply schedules until ``start()``, so that a time can start
-    /// after the parse, and runs those it schedules later as a reply's default scheduler does.
+    /// Holds the layout jobs that a document schedules until ``start()``, so that a time can start
+    /// after the parse, and runs those it schedules later as a document's default scheduler does.
     @MainActor
     private final class HeldJobs {
         private var held: [@MainActor @Sendable () -> Void] = []
@@ -758,7 +758,7 @@ private struct FormulaSample {
     }
 }
 
-/// A font state with the system fonts of a reply's text and STIX Two Math at the size that
+/// A font state with the system fonts of a document's text and STIX Two Math at the size that
 /// matches the x-height of the system font.
 private struct FormulaFonts {
     /// The point size of the body text that the formulas sit in.
@@ -778,8 +778,8 @@ private struct FormulaFonts {
         formulas.textFonts.regular
     }
 
-    /// Creates a state that holds the system fonts of a reply's text, which also set the text of
-    /// formulas, and has laid out a paragraph in each, as the state of a reply does once its
+    /// Creates a state that holds the system fonts of a document's text, which also set the text of
+    /// formulas, and has laid out a paragraph in each, as the state of a document does once its
     /// text is on screen.
     static func textState() throws(CoreFontState.Failure) -> (
         state: CoreFontState, textFonts: CoreFontState.FormulaTextFonts

@@ -1,4 +1,4 @@
-/// Synthetic documents with the size and shape of long replies.
+/// Synthetic documents with the size and shape of long ones.
 ///
 /// The text is written for the benchmark. Every document is the same on every run.
 enum BenchmarkDocuments {
@@ -23,7 +23,7 @@ enum BenchmarkDocuments {
         "စာကြောင်းတစ်ကြောင်းစီသည် နောက်စာကြောင်းနှင့် မထိစေရန် နေရာလုံလောက်စွာ ရှိရမည်။",
     ]
 
-    /// A reply of about `length` UTF-16 code units, made of repeating sections with headings,
+    /// A document of about `length` UTF-16 code units, made of repeating sections with headings,
     /// paragraphs, lists, code, quotes, tables and Japanese and Burmese text.
     static func longReply(length: Int = 318_000) -> TestDocument {
         var blocks: [TestBlock] = []
@@ -38,7 +38,7 @@ enum BenchmarkDocuments {
         return TestDocument(blocks)
     }
 
-    /// A reply that is one paragraph of about `length` UTF-16 code units, made of sentences with
+    /// A document that is one paragraph of about `length` UTF-16 code units, made of sentences with
     /// bold, italic and inline code and links.
     static func longParagraph(length: Int = 325_000) -> TestDocument {
         var inlines: [TestInline] = []
@@ -56,21 +56,21 @@ enum BenchmarkDocuments {
     /// The number of sections in ``markers(longSection:sections:)``.
     static let markerSections = 120
 
-    /// Returns a reply of marked sections that a screen recording checks frame by frame.
+    /// Returns a document of marked sections that a screen recording checks frame by frame.
     ///
     /// Each section starts with a paragraph that names it, such as "Section 3.", and holds a red
     /// square emoji right above a block in the link color. If a frame shows the two paragraphs from
     /// different layouts, the two marks move apart, or one shows without the other. A code block
     /// follows with a green square emoji as its code, so a recording also shows whether the code
-    /// card and its code move with the text. The reply opens with a row of blocks in the text color
-    /// above a code block, so a recording also shows whether the text and the code card switch to
-    /// dark mode together.
+    /// card and its code move with the text. The document opens with a row of blocks in the text
+    /// color above a code block, so a recording also shows whether the text and the code card
+    /// switch to dark mode together.
     ///
     /// - Parameters:
     ///   - longSection: The section whose first paragraph holds three sentences instead of one,
     ///     or `nil` for none.
     ///   - sections: The number of sections.
-    /// - Returns: The reply.
+    /// - Returns: The document.
     static func markers(longSection: Int? = nil, sections: Int = markerSections) -> TestDocument {
         var blocks: [TestBlock] = [
             .paragraph([.text(String(repeating: "\u{2588}", count: 12))]),
@@ -90,7 +90,7 @@ enum BenchmarkDocuments {
         return TestDocument(blocks)
     }
 
-    /// The Markdown source of a reply with 150 formulas, 135 of them in its text.
+    /// The Markdown source of a document with 150 formulas, 135 of them in its text.
     ///
     /// Its formulas, list items and paragraphs are about as many and as long as those of the
     /// Claude attempt with the most formulas in s1K, one of the datasets of `docs/Math.md`.
@@ -98,7 +98,7 @@ enum BenchmarkDocuments {
         String(decoding: resource("math-reply", extension: "txt"), as: UTF8.self)
     }
 
-    /// The Markdown source of eight replies with 150 formulas each.
+    /// The Markdown source of eight documents with 150 formulas each.
     ///
     /// Each is the text of ``mathReply()`` with the letters of its formulas moved along the
     /// alphabet by another distance, because the replies of a chat rarely repeat a formula and the
@@ -193,7 +193,7 @@ enum BenchmarkDocuments {
         return text
     }
 
-    /// A reply that holds one code block of `lines` lines.
+    /// A document that holds one code block of `lines` lines.
     static func codeReply(lines: Int = 400) -> TestDocument {
         TestDocument([
             .paragraph([.text("Here is the whole module:")]),
@@ -201,7 +201,7 @@ enum BenchmarkDocuments {
         ])
     }
 
-    /// A reply that is one code block of about `length` UTF-16 code units.
+    /// A document that is one code block of about `length` UTF-16 code units.
     static func longCodeReply(length: Int = 1_048_576) -> TestDocument {
         var lines: [String] = []
         var size = 0
@@ -213,7 +213,7 @@ enum BenchmarkDocuments {
         return TestDocument([.code(info: "swift", lines: lines)])
     }
 
-    /// A reply that is one HTML table of about `length` UTF-16 code units.
+    /// A document that is one HTML table of about `length` UTF-16 code units.
     static func longHTMLReply(length: Int = 65_536) -> TestDocument {
         var lines = ["<table>"]
         var size = 0
@@ -225,7 +225,7 @@ enum BenchmarkDocuments {
         return TestDocument([.html(lines: lines + ["</table>"])])
     }
 
-    /// A reply of Japanese and Burmese paragraphs.
+    /// A document of Japanese and Burmese paragraphs.
     static func scriptsReply() -> TestDocument {
         TestDocument(
             (0..<40).map { index in
@@ -243,7 +243,7 @@ enum BenchmarkDocuments {
         )
     }
 
-    /// A reply that holds a table of 50 rows and 8 columns.
+    /// A document that holds a table of 50 rows and 8 columns.
     static func tableReply() -> TestDocument {
         TestDocument([
             .paragraph([.text("The measurements for each run:")]),
@@ -251,7 +251,7 @@ enum BenchmarkDocuments {
         ])
     }
 
-    /// A reply that holds a table of 1,000 rows, whose last column holds sentences.
+    /// A document that holds a table of 1,000 rows, whose last column holds sentences.
     static func longTableReply(columns: Int) -> TestDocument {
         let rows = table(rows: 1_000, columns: columns - 1).enumerated().map { index, cells in
             cells + [[.text(index == 0 ? "Notes" : sentence(index))]]

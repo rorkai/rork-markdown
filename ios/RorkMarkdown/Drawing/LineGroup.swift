@@ -199,8 +199,8 @@ package struct LineGroup: Sendable {
     /// as the marker of a list item. The piece's box, not its glyphs, gives its caret positions and
     /// hit area, and the runs of a formula and their glyphs may overlap and come in any order.
     package struct Piece: Equatable, Sendable {
-        /// The identity of the formula, which is the offset of its opening delimiter in the reply's
-        /// source, in UTF-16 code units, or the identity that the host gave the attachment.
+        /// The identity of the formula, which is the offset of its opening delimiter in the source
+        /// text, in UTF-16 code units, or the identity that the host gave the attachment.
         package var objectID: Int
 
         /// The text range of the attachment or of the whole formula, which every piece of the

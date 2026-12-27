@@ -1,9 +1,9 @@
 import CRorkMarkdown
 
-/// The selected part of a reply, which the core writes as Markdown or as HTML.
+/// The selected part of a document, which the core writes as Markdown or as HTML.
 ///
 /// The excerpt keeps the units that were on the screen when it was made. It gives the same text
-/// after the reply changes, and any thread can write it.
+/// after the document changes, and any thread can write it.
 struct ReplyExcerpt: Sendable {
     /// The units that hold the part, in document order.
     ///
@@ -11,7 +11,7 @@ struct ReplyExcerpt: Sendable {
     /// only that unit holds the header row or the language.
     let units: [LayoutUnit]
 
-    /// The UTF-16 offsets that the part covers in the source of the reply.
+    /// The UTF-16 offsets that the part covers in the source text.
     ///
     /// The part holds the marker of a list item if the range holds the start of the item.
     let range: Range<UInt32>

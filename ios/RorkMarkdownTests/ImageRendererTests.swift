@@ -3,7 +3,7 @@ import SwiftUI
 import Testing
 import UIKit
 
-/// Returns a reply whose images a renderer draws, once it is laid out.
+/// Returns a document whose images a renderer draws, once it is laid out.
 @MainActor
 private func imageReply(
     _ text: String,

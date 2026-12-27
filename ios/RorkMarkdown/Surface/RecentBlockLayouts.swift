@@ -1,21 +1,21 @@
 package import UIKit
 
-/// The blocks that replies laid out before their first frame, for other views of the same text, and
-/// the whole texts that ``Markdown/prepareForDisplay(_:width:environment:)`` laid out.
+/// The blocks that documents laid out before their first frame, for other views of the same text,
+/// and the documents that ``Markdown/prepareForDisplay(_:width:environment:)`` laid out.
 ///
 /// SwiftUI can create two views for one row of a list in the same frame, one that measures the row
 /// and one that shows it. The first layouts of a frame share ``ReplyLayout/synchronousBudget``, so
 /// the first view can leave no time for the second. The second view takes the finished blocks from
 /// here instead of estimating their heights, so both views have the same height.
 ///
-/// A reply finds only blocks that its own layout would give it, as ``Conditions`` and
+/// A document finds only blocks that its own layout would give it, as ``Conditions`` and
 /// ``Blocks/block(units:codeColors:cardInsets:tableRoom:)`` describe. The next frame drops them
 /// all, so a view that goes away frees its text as soon as it does without them.
 ///
-/// A text that was laid out ahead stays until it is on screen, because a collection view can create a
-/// cell some frames before it shows the row, and then show another cell.
-/// The texts that wait take at most ``byteLimit`` bytes together, and the oldest go first. One that
-/// no view shows within ``lifetime`` goes too, and a memory warning drops them all.
+/// A document that was laid out ahead stays until it is on screen, because a collection view can
+/// create a cell some frames before it shows the row, and then show another cell. The documents
+/// that wait take at most ``byteLimit`` bytes together, and the oldest go first. One that no view
+/// shows within ``lifetime`` goes too, and a memory warning drops them all.
 @MainActor
 package final class RecentBlockLayouts {
     /// The blocks that every SwiftUI view of the app shares.
@@ -23,10 +23,10 @@ package final class RecentBlockLayouts {
         NextFrame.main.schedule($0)
     }
 
-    /// How long a text that was laid out ahead waits for a view.
+    /// How long a document that was laid out ahead waits for a view.
     package static let lifetime = Duration.seconds(5)
 
-    /// What the layouts of all blocks of a reply depend on.
+    /// What the layouts of all blocks of a document depend on.
     ///
     /// The scale of the display is not part of it, because only drawing reads the scale.
     struct Conditions {
@@ -54,7 +54,7 @@ package final class RecentBlockLayouts {
         /// The columns of a table, or `nil` for another block.
         let table: MeasuredTable?
 
-        /// The part of the reply's width that a table could take, or `nil` for another block.
+        /// The part of the document's width that a table could take, or `nil` for another block.
         let tableRoom: TableRoom?
 
         /// The colors of the lines of a code block.
@@ -91,7 +91,7 @@ package final class RecentBlockLayouts {
             self.conditions = conditions
         }
 
-        /// Creates blocks that a reply laid out ahead under the same conditions.
+        /// Creates blocks that a document laid out ahead under the same conditions.
         init(_ laidOut: [Block], under conditions: Conditions) {
             self.conditions = conditions
             laidOut.forEach(keep)
@@ -108,7 +108,7 @@ package final class RecentBlockLayouts {
             blocks.merge(other.blocks) { $0 + $1 }
         }
 
-        /// Adds a block that a reply laid out under these conditions.
+        /// Adds a block that a document laid out under these conditions.
         func keep(_ block: Block) {
             if let first = block.units.first?.shown {
                 blocks[Place(first), default: []].append(block)
@@ -121,8 +121,8 @@ package final class RecentBlockLayouts {
         ///   - units: Every unit of the block.
         ///   - codeColors: The colors of the lines of a code block.
         ///   - cardInsets: Where the card of the block lies.
-        ///   - tableRoom: The part of the reply's width that a table can take, or `nil` for another
-        ///     block.
+        ///   - tableRoom: The part of the document's width that a table can take, or `nil` for
+        ///     another block.
         /// - Returns: The block, or `nil` if no view laid out such a block in this frame.
         func block(
             units: ArraySlice<LayoutUnit>,
@@ -145,7 +145,7 @@ package final class RecentBlockLayouts {
         }
     }
 
-    /// A finished text that was parsed and laid out before a view shows it.
+    /// A finished document that was parsed and laid out before a view shows it.
     package struct PreparedText {
         let text: String
         let mathDelimiters: MarkdownMathDelimiters
@@ -164,7 +164,7 @@ package final class RecentBlockLayouts {
         }
     }
 
-    /// A text that waits for a view.
+    /// A document that waits for a view.
     private struct WaitingText {
         let text: PreparedText
         let byteCount: Int
@@ -174,32 +174,33 @@ package final class RecentBlockLayouts {
     /// The largest value of ``byteCount``.
     package let byteLimit: Int
 
-    /// About how many bytes of memory the texts that wait for a view keep.
+    /// About how many bytes of memory the documents that wait for a view keep.
     package private(set) var byteCount = 0
 
     private let nextFrame: ReplyLayout.FrameScheduler
     private let wait: ReplyLayout.HighlightPause
     private var kept: [Blocks] = []
 
-    /// The texts that wait for a view, from the oldest to the newest.
+    /// The documents that wait for a view, from the oldest to the newest.
     private var waiting: [WaitingText] = []
     private var waitingCount = 0
 
-    /// The numbers of the waiting texts whose blocks the views of this frame share.
+    /// The numbers of the waiting documents whose blocks the views of this frame share.
     private var sharedTexts: Set<Int> = []
 
-    /// The numbers of the waiting texts that a view showed in this frame.
+    /// The numbers of the waiting documents that a view showed in this frame.
     private var shownTexts: Set<Int> = []
 
-    /// Whether the next frame drops what the views of this frame share and the texts that they show.
+    /// Whether the next frame drops what the views of this frame share and the documents that they
+    /// show.
     private var isDropScheduled = false
 
     /// Creates an empty store.
     ///
     /// - Parameters:
-    ///   - byteLimit: The memory in bytes that the texts that wait for a view may take.
+    ///   - byteLimit: The memory in bytes that the documents that wait for a view may take.
     ///   - notificationCenter: The center that posts the memory warnings.
-    ///   - wait: Waits for ``lifetime`` after a text was laid out ahead.
+    ///   - wait: Waits for ``lifetime`` after a document was laid out ahead.
     ///   - nextFrame: Runs work at the start of the next frame, which drops the blocks that the
     ///     views of a frame share.
     package init(
@@ -219,10 +220,10 @@ package final class RecentBlockLayouts {
         )
     }
 
-    /// Keeps a text that was laid out ahead until a view shows it.
+    /// Keeps a document that was laid out ahead until a view shows it.
     ///
-    /// It takes the place of the same text laid out under the same conditions. A text that alone
-    /// takes more than ``byteLimit`` is not kept.
+    /// It takes the place of the same document laid out under the same conditions. A document that
+    /// alone takes more than ``byteLimit`` is not kept.
     package func keep(_ text: PreparedText) {
         removeWaitingTexts {
             $0.text.isText(text.text, with: text.mathDelimiters)
@@ -246,9 +247,10 @@ package final class RecentBlockLayouts {
         }
     }
 
-    /// Returns a text that was laid out ahead, and shares its blocks with the views of this frame.
+    /// Returns a document that was laid out ahead, and shares its blocks with the views of this
+    /// frame.
     ///
-    /// - Returns: The text, or `nil` if it does not wait for a view.
+    /// - Returns: The document, or `nil` if it does not wait for a view.
     func text(_ text: String, mathDelimiters: MarkdownMathDelimiters) -> PreparedText? {
         let found = waiting.filter { $0.text.isText(text, with: mathDelimiters) }
         for text in found where sharedTexts.insert(text.number).inserted {
@@ -257,12 +259,12 @@ package final class RecentBlockLayouts {
         return found.first?.text
     }
 
-    /// Lets go of a text in the next frame, because it is on screen now.
+    /// Lets go of a document in the next frame, because it is on screen now.
     ///
     /// - Parameters:
-    ///   - text: The text.
+    ///   - text: The text of the document.
     ///   - mathDelimiters: The TeX delimiters that the view reads as math.
-    ///   - conditions: The conditions of the view. The same text laid out under others goes on
+    ///   - conditions: The conditions of the view. The same document laid out under others goes on
     ///     waiting.
     func viewDidShow(
         _ text: String,
@@ -287,7 +289,7 @@ package final class RecentBlockLayouts {
         }
     }
 
-    /// Drops every text that waits for a view.
+    /// Drops every document that waits for a view.
     @objc package func removeAllWaitingTexts() {
         removeWaitingTexts { _ in true }
     }
@@ -314,7 +316,7 @@ package final class RecentBlockLayouts {
         }
     }
 
-    /// Drops what the views of a frame shared, and the texts that one of them showed.
+    /// Drops what the views of a frame shared, and the documents that one of them showed.
     private func frameDidEnd() {
         isDropScheduled = false
         let dropped = kept

@@ -331,7 +331,8 @@ func tilesEndOnPixels() async throws {
     }
 }
 
-/// Returns whether a view that fills a window has the pixels that a new view draws for its reply.
+/// Returns whether a view that fills a window has the pixels that a new view draws for its
+/// document.
 @MainActor
 private func showsWhatNewViewDraws(
     _ surface: MarkdownSurfaceView,

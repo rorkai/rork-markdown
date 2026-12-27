@@ -4,7 +4,7 @@ package import UIKit
 
 /// The faces that strong and emphasized text take in the fonts of one layout style.
 ///
-/// The faces stay picked for as long as the style lives, because a reply can hold thousands of
+/// The faces stay picked for as long as the style lives, because a document can hold thousands of
 /// strong runs and picking a face takes several microseconds.
 package final class FontFaces: Equatable, Sendable {
     private let picked = Mutex<[FaceRequest: UIFont]>([:])

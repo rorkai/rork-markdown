@@ -15,7 +15,7 @@ private let gauges = """
     """
 
 /// A table whose first column grows twice for a formula after its cells wrapped, the second time
-/// past the width of the reply.
+/// past the width of the document.
 private let bodies = #"""
     | What to look for in the notes | What to know before you work it out |
     | --- | --- |

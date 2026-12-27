@@ -6,7 +6,7 @@ package struct LaidOutImage: Sendable {
     /// The UTF-16 offset of the U+FFFC in ``UnitLayout/text`` that stands for the image.
     package var offset: Int
 
-    /// The offset of the image's `!` in the reply's source, in UTF-16 code units.
+    /// The offset of the image's `!` in the source text, in UTF-16 code units.
     package var identity: UInt32
 
     package var image: MarkdownImage

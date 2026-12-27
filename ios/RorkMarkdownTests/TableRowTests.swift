@@ -5,7 +5,7 @@ import UIKit
 
 @testable import RorkMarkdown
 
-/// Lays out the rows of a table as a reply does.
+/// Lays out the rows of a table as a document does.
 private struct TableSample {
     let units: LayoutUnits
     var style: LayoutStyle

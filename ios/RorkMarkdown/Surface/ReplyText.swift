@@ -1,8 +1,8 @@
 package import UIKit
 
-/// A place between two characters in the text of a reply's laid-out units.
+/// A place between two characters in the text of a document's laid-out units.
 ///
-/// The text of the reply puts one line break between two units. The position after the last
+/// The text of the document puts one line break between two units. The position after the last
 /// character of a unit and the position before the first character of the next unit are then one
 /// step apart. Units that are not laid out have no text.
 package struct ReplyTextPosition: Hashable, Sendable {
@@ -26,7 +26,7 @@ package struct ReplyTextPosition: Hashable, Sendable {
 /// The text of a unit in one of its layouts, which tells whether a later layout changed the text
 /// before a position.
 package struct ReplyUnitText: Sendable {
-    /// The serial number of the layout, which no other layout of the reply has.
+    /// The serial number of the layout, which no other layout of the document has.
     fileprivate let serial: UInt64
 
     /// The text as the reader saw it in the layout.
@@ -36,9 +36,9 @@ package struct ReplyUnitText: Sendable {
     fileprivate let length: Int
 }
 
-/// A rectangle that a selection covers in a reply.
+/// A rectangle that a selection covers in a document.
 package struct ReplySelectionRect: Equatable, Sendable {
-    /// The rectangle in points from the top-left corner of the reply.
+    /// The rectangle in points from the top-left corner of the document.
     package var rect: CGRect
 
     /// Whether the paragraph of the rectangle runs right to left.
@@ -60,7 +60,7 @@ extension ReplyLayout {
     ///
     /// - Parameter position: A position.
     /// - Returns: The unit and an offset no larger than the length of its text, or `nil` once the
-    ///   reply removed or replaced the unit's block.
+    ///   document removed or replaced the unit's block.
     package func resolve(_ position: ReplyTextPosition) -> (unit: PlacedUnit, offset: Int)? {
         guard let unit = unit(position.unit) else {
             return nil
@@ -71,7 +71,7 @@ extension ReplyLayout {
     /// Returns the text of the unit that holds a position.
     ///
     /// - Parameter position: A position.
-    /// - Returns: The text, or `nil` once the reply removed or replaced the unit's block.
+    /// - Returns: The text, or `nil` once the document removed or replaced the unit's block.
     package func unitText(at position: ReplyTextPosition) -> ReplyUnitText? {
         unit(position.unit).map {
             ReplyUnitText(serial: $0.serial, text: $0.layout.text, length: $0.layout.textLength)
@@ -87,7 +87,7 @@ extension ReplyLayout {
     /// - Parameters:
     ///   - position: A position.
     ///   - earlier: The text of the position's unit in an earlier layout.
-    /// - Returns: `false` if the text before the position changed, or if the reply removed or
+    /// - Returns: `false` if the text before the position changed, or if the document removed or
     ///   replaced the unit's block.
     package func hasSameText(
         before position: ReplyTextPosition,
@@ -109,7 +109,7 @@ extension ReplyLayout {
 
     /// Returns the order of two positions in the text.
     ///
-    /// - Returns: The order, or `nil` once the reply removed or replaced the block of either
+    /// - Returns: The order, or `nil` once the document removed or replaced the block of either
     ///   position.
     package func compare(
         _ first: ReplyTextPosition,
@@ -133,7 +133,7 @@ extension ReplyLayout {
     ///   - position: The position to start from.
     ///   - distance: The number of code units to move, which is negative to move back. The line
     ///     break between two units counts as one.
-    /// - Returns: The position, or `nil` if it lies outside the text or the reply removed or
+    /// - Returns: The position, or `nil` if it lies outside the text or the document removed or
     ///   replaced the block of `position`.
     package func position(
         _ position: ReplyTextPosition,
@@ -177,7 +177,7 @@ extension ReplyLayout {
     ///   - position: The position to start from.
     ///   - count: The number of characters to move, which is negative to move back. The line
     ///     break between two units counts as one.
-    /// - Returns: The position, or `nil` if it lies outside the text or the reply removed or
+    /// - Returns: The position, or `nil` if it lies outside the text or the document removed or
     ///   replaced the block of `position`.
     package func position(
         _ position: ReplyTextPosition,
@@ -226,7 +226,7 @@ extension ReplyLayout {
     ///   - lines: The number of lines to move, which is negative to move up.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
     ///     distance is negative, by its id.
-    /// - Returns: The position, or `nil` if no line lies that far away or the reply removed or
+    /// - Returns: The position, or `nil` if no line lies that far away or the document removed or
     ///   replaced the block of `position`.
     package func position(
         _ position: ReplyTextPosition,
@@ -295,7 +295,7 @@ extension ReplyLayout {
     /// between two units counted as one.
     ///
     /// - Returns: The distance, which is negative if `end` comes before `start`, or 0 once the
-    ///   reply removed or replaced the block of either position.
+    ///   document removed or replaced the block of either position.
     package func distance(from start: ReplyTextPosition, to end: ReplyTextPosition) -> Int {
         guard let order = compare(start, end), order != .orderedSame else {
             return 0
@@ -408,12 +408,12 @@ extension ReplyLayout {
         }
     }
 
-    /// Returns the part of the reply between two positions, which can be written as Markdown or as
-    /// HTML.
+    /// Returns the part of the document between two positions, which can be written as Markdown or
+    /// as HTML.
     ///
-    /// The call builds only the text of the units that the part cuts again, and collects the others.
-    /// It also builds the last one again if that has an image or a waiting formula, because either
-    /// can still be hidden while the reply streams.
+    /// The call builds only the text of the units that the part cuts again, and collects the
+    /// others. It also builds the last one again if that has an image or a waiting formula, because
+    /// either can still be hidden while the document streams.
     ///
     /// - Returns: `nil` if `end` does not come after `start`, and when ``locatedRecords(of:)`` finds
     ///   no records for a unit that the part cuts.
@@ -495,7 +495,7 @@ extension ReplyLayout {
     }
 
     /// Finds what each record of a unit shows in the unit's text, or returns `nil` when a style and
-    /// an image renderer give another text, or the core refuses the text now.
+    /// an image renderer give other text, or the core refuses the text now.
     private func recordRanges(
         of unit: PlacedUnit,
         showing shown: LayoutUnit,
@@ -531,7 +531,7 @@ extension ReplyLayout {
     /// handle of the selection.
     ///
     /// - Parameters:
-    ///   - point: A point in points from the top-left corner of the reply.
+    ///   - point: A point in points from the top-left corner of the document.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
     ///     distance is negative, by its id. A missing block has an offset of 0.
     /// - Returns: The position in the laid-out unit nearest to the point, or `nil` if no unit is
@@ -559,7 +559,7 @@ extension ReplyLayout {
     /// describes for its layout.
     ///
     /// - Parameters:
-    ///   - point: A point in points from the top-left corner of the reply.
+    ///   - point: A point in points from the top-left corner of the document.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
     ///     distance is negative, by its id.
     /// - Returns: The start and the end of the character, or `nil` if the nearest unit has no
@@ -587,7 +587,7 @@ extension ReplyLayout {
     ///   - position: A position.
     ///   - isForward: Whether a formula that starts at the position counts, and not one that ends
     ///     there.
-    /// - Returns: The start and the end of the formula, or `nil` without one and once the reply
+    /// - Returns: The start and the end of the formula, or `nil` without one and once the document
     ///   removed or replaced the unit's block.
     package func formula(
         at position: ReplyTextPosition,
@@ -610,8 +610,8 @@ extension ReplyLayout {
     ///
     /// - Parameters:
     ///   - position: The position that the move starts from, outside the formulas.
-    ///   - limit: The position where the move ends, or `nil` for a move to the end of the reply or
-    ///     back to its start.
+    ///   - limit: The position where the move ends, or `nil` for a move to the end of the document
+    ///     or back to its start.
     ///   - isForward: Whether the move goes forward.
     /// - Returns: The start of a formula in a move forward and the end of one in a move backward,
     ///   which can be `position` itself, or `nil` if the move passes no formula.
@@ -652,7 +652,7 @@ extension ReplyLayout {
     /// A start inside a character moves to the character's start, and an end inside one moves
     /// to its end. An empty range stays empty at the start of its character.
     ///
-    /// - Returns: The range, or `nil` once the reply removed or replaced the block of either
+    /// - Returns: The range, or `nil` once the document removed or replaced the block of either
     ///   position.
     package func characterAlignedRange(
         from start: ReplyTextPosition,
@@ -684,8 +684,8 @@ extension ReplyLayout {
     ///   - position: The position of the caret.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
     ///     distance is negative, by its id.
-    /// - Returns: A rectangle in points from the top-left corner of the reply, or `nil` once the
-    ///   reply removed or replaced the block of `position`.
+    /// - Returns: A rectangle in points from the top-left corner of the document, or `nil` once the
+    ///   document removed or replaced the block of `position`.
     package func caretRect(
         at position: ReplyTextPosition,
         scrolledBy offsets: [CardID: CGFloat] = [:]
@@ -740,7 +740,7 @@ extension ReplyLayout {
     }
 
     /// Returns the rectangles that a selection from one position to another covers on the lines
-    /// whose ``UnitLayout/heights(ofLine:)`` overlap an area of the reply, with the selection's
+    /// whose ``UnitLayout/heights(ofLine:)`` overlap an area of the document, with the selection's
     /// ends.
     ///
     /// The work grows with the lines in the area, not with the selection, so a view can show a
@@ -756,11 +756,11 @@ extension ReplyLayout {
     /// - Parameters:
     ///   - start: The start of the selection.
     ///   - end: The end of the selection.
-    ///   - area: The part of the reply in points from its top-left corner.
+    ///   - area: The part of the document in points from its top-left corner.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
     ///     distance is negative, by its id.
     /// - Returns: The rectangles in the order of the text, or an empty array when `end` does not
-    ///   come after `start` or the reply no longer holds them.
+    ///   come after `start` or the document no longer holds them.
     package func selectionRects(
         from start: ReplyTextPosition,
         to end: ReplyTextPosition,
@@ -814,7 +814,7 @@ extension ReplyLayout {
         )
     }
 
-    /// Appends selection rectangles in a unit's coordinates to rectangles in the reply's.
+    /// Appends selection rectangles in a unit's coordinates to rectangles in the document's.
     private func append(
         _ parts: [UnitSelectionRect],
         of unit: PlacedUnit,
@@ -856,8 +856,8 @@ extension ReplyLayout {
         card(of: unit, formulaCard: unit.layout.formulaCard(at: y))
     }
 
-    /// Returns a point of the reply in a unit's coordinates, moved by the scroll offset of the card
-    /// that the unit draws on at the height of the point.
+    /// Returns a point of the document in a unit's coordinates, moved by the scroll offset of the
+    /// card that the unit draws on at the height of the point.
     ///
     /// The space beside a card does not scroll, so a point there counts as one at the nearest edge
     /// of the card.
@@ -982,7 +982,7 @@ extension ReplyLayout {
         _ = body(unit, lower..<max(lower, last.offset), true)
     }
 
-    /// Returns the laid-out unit nearest to the height of a point in the reply.
+    /// Returns the laid-out unit nearest to the height of a point in the document.
     ///
     /// A unit reaches as far as its box and its ink. Of two units that both reach the height, the
     /// one that ``PlacedUnit/upperUnitHolds(_:upper:lower:)`` gives it to wins. Markers beside a

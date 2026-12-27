@@ -73,12 +73,12 @@ public import CoreGraphics
 
     /// The Markdown text so far.
     ///
-    /// Setting it starts a new text, which stays open until ``finish()``. If the old text was
+    /// Setting it starts a new document, which stays open until ``finish()``. If the old one was
     /// still open and the new text starts with it, the parser reads only what it adds. After
     /// ``finish()``, the parser reads the whole new text.
     ///
     /// If the new text only checks or unchecks tasks of the old one, the blocks that it does not
-    /// change keep their layouts. A finished text then keeps the end that ``finish()`` gave it
+    /// change keep their layouts. A finished document then keeps the end that ``finish()`` gave it
     /// until more text arrives.
     public var text: String {
         get { reply.latestText }
@@ -88,7 +88,7 @@ public import CoreGraphics
         }
     }
 
-    /// Adds text to the end of an open text, as a streamed reply grows.
+    /// Adds text to the end of an open document, as a streamed one grows.
     ///
     /// The parser reads only the added text, so an append costs time that grows with the added
     /// text, not with the document.
@@ -153,11 +153,11 @@ public import CoreGraphics
 
     /// Whether ``height`` can still change without a change to the text, the theme or the width.
     ///
-    /// The height is an estimate before the first layout and while blocks wait for layout work
-    /// off the main thread. A long text that a parse off the main thread reads also keeps an
-    /// estimate until the parse ends. Text after a single `$` that can still be a formula or a
-    /// price is hidden for at most 400 milliseconds, and the height leaves it out. Each change of
-    /// the height reports through ``layoutChangeHandler``.
+    /// The height is an estimate before the first layout and while blocks wait for layout work off
+    /// the main thread. A long document that is parsed off the main thread also keeps an estimate
+    /// until the parse ends. Text after a single `$` that can still be a formula or a price is
+    /// hidden for at most 400 milliseconds, and the height leaves it out. Each change of the height
+    /// reports through ``layoutChangeHandler``.
     public var isHeightEstimated: Bool {
         reply.isHeightEstimated
     }

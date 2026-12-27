@@ -50,9 +50,9 @@ xcrun simctl install "$simulator" "$work/xcode/Build/Products/Release-iphonesimu
 xcrun simctl launch --console-pty "$simulator" "$app" > "$work/launch.txt"
 labels=$(cat "$(xcrun simctl get_app_container "$simulator" "$app" data)/tmp/release-check.txt")
 if ! grep -qx 't equals p dot n' <<< "$labels"; then
-  printf 'The app did not show the formula of its reply. VoiceOver would read:\n%s\n' "$labels" >&2
+  printf 'The app did not show the formula of its text. VoiceOver would read:\n%s\n' "$labels" >&2
   cat "$work/launch.txt" >&2
   exit 1
 fi
 xcrun simctl uninstall "$simulator" "$app"
-echo "An empty app builds with $version for a device and the simulator, shows a reply, and gets both license files."
+echo "An empty app builds with $version for a device and the simulator, shows Markdown text, and gets both license files."
