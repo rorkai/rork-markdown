@@ -112,10 +112,16 @@ impl Page {
         other.layout_rest()?;
         let awaited = self.awaited(whole, change)?;
         let expected = other.blocks();
-        for (name, blocks) in [("streamed", self.blocks()), ("awaited", awaited.blocks())] {
+        for (name, page) in [("streamed", &*self), ("awaited", &awaited)] {
+            let blocks = page.blocks();
             if blocks != expected {
                 return Err(format!(
                     "the {name} document has other blocks than one that is laid out whole.\n  {name}: {blocks:?}\n  whole: {expected:?}"
+                ));
+            }
+            if !page.texts().eq(other.texts()) {
+                return Err(format!(
+                    "the {name} document shows another text than one that is laid out whole"
                 ));
             }
         }
@@ -152,6 +158,12 @@ impl Page {
                 (block.id, block.top, block.height, block.estimate, count)
             })
             .collect()
+    }
+
+    /// Returns the text of every fragment from top to bottom.
+    fn texts(&self) -> impl Iterator<Item = &[u16]> {
+        let fragments = self.layout.fragments(0.0..f64::INFINITY);
+        fragments.map(|place| &*place.fragment.element.text)
     }
 
     fn step(&mut self, content: &ReplyLayout) -> Result<(), String> {

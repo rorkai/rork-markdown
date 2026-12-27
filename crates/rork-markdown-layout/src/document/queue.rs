@@ -115,6 +115,7 @@ impl LayoutJob {
     ///
     /// The results of a job that stopped early are incomplete. A host stops a job only once the
     /// document has another generation, because it then drops the results.
+    #[must_use]
     pub fn run<T>(&self, host: &mut dyn LayoutElements<T>) -> Vec<BlockLayoutResult<T>> {
         let mut results = Vec::with_capacity(self.blocks.len());
         for block in &self.blocks {
@@ -163,6 +164,7 @@ impl<T> DocumentLayout<T> {
     ///
     /// The blocks go on changing while the job runs. A host runs one of these jobs at a time, hands
     /// its results to [`install`](Self::install) and then takes the next one.
+    #[must_use]
     pub fn take_job(&mut self, host: &mut dyn Host) -> Option<LayoutJob> {
         let blocks: Vec<_> = self
             .take_next_blocks()

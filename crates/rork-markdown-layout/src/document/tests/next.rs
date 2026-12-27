@@ -88,6 +88,12 @@ impl Page {
             .install(results, job.generation(), &mut self.app)
     }
 
+    fn finish_taken(&mut self, job: Option<&LayoutJob>) {
+        if let Some(job) = job {
+            self.finish(job);
+        }
+    }
+
     fn finish_every_job(&mut self) {
         while let Some(job) = self.take_job() {
             self.finish(&job);
@@ -296,4 +302,43 @@ fn a_scroll_up_ends_when_the_estimated_places_of_elements_overlap() {
         page.show_area(shown..shown + 100.0);
         assert!(page.has_layout_at(shown), "{shown} after {top}");
     }
+}
+
+#[test]
+fn an_edit_shows_if_an_older_job_ends_before_that_of_the_first_screen() {
+    let above = paragraphs(100);
+    let text = |first: &str, second: &str| format!("{above}\n- {first}\n- {second}\n- end\n");
+    let mut page = Page::new(DocumentOptions::default());
+    page.layout.set_visible_area(0.0, SCREEN);
+    let counts = TextCounts::from_bytes(text("one", "two").as_bytes());
+    let _ = page.layout.wait_for_blocks(counts, &mut page.app);
+    page.push(&text("one", "two"));
+    let top = page.layout.take_first_screen_job(&mut page.app);
+    page.finish_taken(top.as_ref());
+    let near = page.take_job();
+    page.finish_taken(near.as_ref());
+    let older = page.take_job();
+    page.replace(&text("new one", "two"));
+    page.show(page.layout.height() - SCREEN);
+    let first_screen = page.layout.take_first_screen_job(&mut page.app);
+    let list = page.layout.blocks.len() - 1;
+    let id = page.layout.blocks[list].id;
+    for job in [&older, &first_screen] {
+        let blocks = job.as_ref().map_or(&[][..], LayoutJob::blocks);
+        assert!(blocks.iter().any(|block| block.block == id));
+    }
+
+    page.finish_taken(older.as_ref());
+    page.replace(&text("new one", "new two"));
+    let newer = page.take_job();
+    page.finish_taken(newer.as_ref());
+    page.finish_taken(first_screen.as_ref());
+    page.finish_every_job();
+    let block = &page.layout.blocks[list];
+    let shown = block
+        .fragments
+        .iter()
+        .map(|placed| &placed.fragment.element.text);
+    let latest = block.elements.items().iter().map(|element| &element.text);
+    assert!(shown.eq(latest));
 }

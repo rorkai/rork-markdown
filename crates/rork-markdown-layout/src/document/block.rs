@@ -157,7 +157,7 @@ pub(super) struct Block<T> {
     /// The revision that the fragments show, or `None` before the first layout.
     pub(super) shown_revision: Option<u64>,
     /// The first revision that the block can show, because some of its text before that is in other
-    /// parts of the same list or quote now.
+    /// parts of the same list or quote now, or because a job for the first screen has this one.
     pub(super) first_shown_revision: u64,
     /// The part whose text can go on in this one, because a change split this one off.
     pub(super) part_above: Option<u64>,

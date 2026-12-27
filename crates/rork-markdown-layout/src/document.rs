@@ -7,7 +7,8 @@
 //!
 //! # Frames
 //!
-//! A view takes these steps in a frame.
+//! A view takes these steps in a frame. Places and ranges are in points from the top of the
+//! document.
 //!
 //! - It sets the part that it shows with [`set_visible_area`](DocumentLayout::set_visible_area).
 //! - It calls [`layout_visible`](DocumentLayout::layout_visible) if that part
@@ -18,6 +19,14 @@
 //! The rest of the document gets its layout from jobs. While the document
 //! [needs one](DocumentLayout::needs_job) and none runs, the host
 //! [takes a job](DocumentLayout::take_job), runs it on another thread and installs its results.
+//!
+//! A document that [waited for its blocks](DocumentLayout::wait_for_blocks) lays out its first
+//! screen in a job of its own. The host asks for it with
+//! [`take_first_screen_job`](DocumentLayout::take_first_screen_job) after each change of the text
+//! and each call of `layout_visible`. It draws nothing of the document while that job
+//! [runs](DocumentLayout::waits_for_first_screen), hands the results to
+//! [`install_first_screen`](DocumentLayout::install_first_screen) and calls
+//! [`did_show_first_screen`](DocumentLayout::did_show_first_screen) one frame later.
 //!
 //! # Examples
 //!

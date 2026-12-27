@@ -290,6 +290,7 @@ impl<T> DocumentLayout<T> {
     /// arrival. A host asks for it right after [`apply`](Self::apply) and
     /// [`layout_visible`](Self::layout_visible), runs it at once and hands the results to
     /// [`install_first_screen`](Self::install_first_screen).
+    #[must_use]
     pub fn take_first_screen_job(&mut self, host: &mut dyn Host) -> Option<LayoutJob> {
         if std::mem::take(&mut self.first_screen.is_due) {
             let visible = self.anchor..self.anchor + self.visible_height;
@@ -361,7 +362,8 @@ impl<T> DocumentLayout<T> {
     /// out each block from its first element and stops at the end of the area. A block that an area
     /// meets deeper inside keeps its estimated height, and a frame lays out its visible elements once
     /// the job ends. A block that another job lays out already goes into this one too, because that
-    /// job can take much longer.
+    /// job can take much longer. If that job has an earlier text of the block, its result no longer
+    /// counts, because the queue does not hold the changes between the two.
     pub(super) fn prepare_first_screen_job(
         &mut self,
         visible: &Range<f64>,
@@ -390,8 +392,12 @@ impl<T> DocumentLayout<T> {
             return false;
         }
         self.requeue_untaken_blocks();
-        for block in &blocks {
-            self.queue.remove(block.block);
+        for request in &blocks {
+            self.queue.remove(request.block);
+            if let Some(index) = self.index(request.block) {
+                let block = &mut self.blocks[index];
+                block.first_shown_revision = block.revision;
+            }
         }
         self.first_screen.awaited = Some(self.generation);
         self.first_screen.job = Some(LayoutJob {
