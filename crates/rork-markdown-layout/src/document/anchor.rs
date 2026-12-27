@@ -23,6 +23,25 @@ pub(super) enum AnchorPlace {
     Below { height: f64 },
 }
 
+impl AnchorPlace {
+    /// Returns the id of the block whose place the anchor follows, or `None` below the document.
+    pub(super) const fn block(&self) -> Option<u64> {
+        match self {
+            Self::Inside(inside) => Some(inside.block.id),
+            Self::InElement(part) => Some(part.block.id),
+            Self::AboveText { block, .. } => Some(block.id),
+            Self::Below { .. } => None,
+        }
+    }
+
+    /// Returns whether the anchor keeps its distance to the fragments of a block when fragments
+    /// above them change.
+    pub(super) fn follows<T>(&self, block: &Block<T>) -> bool {
+        matches!(self, Self::Inside(inside)
+            if inside.element.is_some() && inside.block == BlockVersion::new(block))
+    }
+}
+
 /// A block, unless another one has taken its id since.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct BlockVersion {

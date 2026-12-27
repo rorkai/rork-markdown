@@ -231,6 +231,11 @@ impl CodeExcerpt {
         }
     }
 
+    /// Copies the language and all lines of a code block.
+    pub(super) fn of_every_line(elements: &Elements) -> Self {
+        Self::new(elements, 0..usize::MAX)
+    }
+
     /// Returns whether some elements are code with the same language and the same lines.
     pub(super) fn matches(&self, elements: &Elements) -> bool {
         elements.kind() == Some(RecordKind::Code)

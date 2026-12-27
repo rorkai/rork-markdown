@@ -8,6 +8,14 @@ use super::{
     LARGEST_FRAME_ELEMENT,
 };
 
+/// The height that a block takes at a new width until it is laid out there.
+#[derive(Clone, Copy, Debug)]
+struct Estimate {
+    height: f64,
+    /// The width that the height belongs to if the block keeps it.
+    earlier_width: Option<f64>,
+}
+
 impl<T> DocumentLayout<T> {
     /// Lays out the whole document again at a new width in points.
     ///
@@ -22,12 +30,7 @@ impl<T> DocumentLayout<T> {
             return self.take_change();
         }
         let estimates = (self.first_layout.has_been_drawn && self.options.estimates_new_widths)
-            .then(|| {
-                let blocks = 0..self.blocks.len();
-                blocks
-                    .map(|index| self.estimate_at_width(index, width, host))
-                    .collect::<Vec<_>>()
-            });
+            .then(|| self.estimates_at_width(width, host));
         let drops_fragments = !self.first_layout.has_been_drawn || estimates.is_some();
         let anchor = if estimates.is_none() {
             self.locate_anchor(None)
@@ -86,25 +89,29 @@ impl<T> DocumentLayout<T> {
 
     /// Drops the fragments at the old width, except those that a block keeps until it is laid out
     /// again.
-    fn drop_fragments_at_old_width(&mut self, estimates: Option<&[f64]>, host: &mut dyn Host) {
+    fn drop_fragments_at_old_width(&mut self, estimates: Option<&[Estimate]>, host: &mut dyn Host) {
         self.ink_overflow = InkOverflow::default();
         for index in 0..self.blocks.len() {
             if self.blocks[index].is_in_view() {
                 continue;
             }
-            if estimates.is_some() && self.keeps_fragments_at_new_width(&self.blocks[index]) {
+            let estimate = estimates.and_then(|estimates| estimates.get(index));
+            if estimate.is_some() && self.keeps_fragments_at_new_width(&self.blocks[index]) {
                 let count = self.blocks[index].fragments.len();
                 self.include_fragments(index, 0..count);
+                self.blocks[index].earlier_width = estimate.and_then(|new| new.earlier_width);
                 continue;
             }
             self.clear_fragments(index);
-            match estimates.and_then(|estimates| estimates.get(index)) {
-                Some(estimate) => self.blocks[index].estimate = *estimate,
-                None => self.estimate_whole_block(index, host),
+            if let Some(estimate) = estimate {
+                self.blocks[index].set_estimate(estimate.height);
+                self.blocks[index].earlier_width = estimate.earlier_width;
+            } else {
+                self.estimate_whole_block(index, host);
             }
         }
         if !self.first_layout.has_been_drawn {
-            self.first_layout.has_fragments = false;
+            self.first_layout.forget_fragments();
         }
     }
 
@@ -116,24 +123,60 @@ impl<T> DocumentLayout<T> {
         {
             return text.estimated_height(&self.style.body, width, 0.0);
         }
-        let mut height = self.height;
-        for (index, block) in self.blocks.iter().enumerate() {
-            if !block.is_in_view() && !block.is_marker() {
-                height =
-                    height + self.estimate_at_width(index, width, host) - block.fragments_height();
-            }
+        let blocks = self.blocks_on_screen(width, host);
+        blocks
+            .unwrap_or(0..self.blocks.len())
+            .fold(self.height, |height, index| {
+                height + self.growth_at_width(index, width, host)
+            })
+    }
+
+    /// Returns the height that a block gains at another width.
+    pub(super) fn growth_at_width(&self, index: usize, width: f64, host: &mut dyn Host) -> f64 {
+        let block = &self.blocks[index];
+        if block.is_in_view() || block.is_marker() {
+            0.0
+        } else {
+            self.estimate_at_width(index, width, host) - block.fragments_height()
         }
-        height
+    }
+
+    /// Estimates the height of each block at another width.
+    ///
+    /// The blocks outside the visible area keep their heights if a host
+    /// [asked for that](Self::keep_heights_off_screen).
+    fn estimates_at_width(&self, width: f64, host: &mut dyn Host) -> Vec<Estimate> {
+        let on_screen = self.blocks_on_screen(width, host);
+        let blocks = self.blocks.iter().enumerate();
+        blocks
+            .map(|(index, block)| {
+                if on_screen
+                    .as_ref()
+                    .is_none_or(|blocks| blocks.contains(&index))
+                {
+                    Estimate {
+                        height: self.estimate_at_width(index, width, host),
+                        earlier_width: None,
+                    }
+                } else {
+                    Estimate {
+                        height: block.fragments_height(),
+                        earlier_width: block.earlier_width.or(Some(self.width)),
+                    }
+                }
+            })
+            .collect()
     }
 
     /// Estimates the height of the fragments of a block at another width.
     ///
-    /// An estimate is off by about as much at one width as at another. The height at the current
-    /// width therefore scales it, so that the text moves little when its exact height arrives.
-    fn estimate_at_width(&self, index: usize, width: f64, host: &mut dyn Host) -> f64 {
+    /// An estimate is off by about as much at one width as at another. The height that the block has
+    /// therefore scales it, so that the text moves little when its exact height arrives.
+    pub(super) fn estimate_at_width(&self, index: usize, width: f64, host: &mut dyn Host) -> f64 {
         let block = &self.blocks[index];
         let elements = 0..block.elements.len();
-        let estimate = self.estimate(index, elements.clone(), self.width, host);
+        let current = block.earlier_width.unwrap_or(self.width);
+        let estimate = self.estimate(index, elements.clone(), current, host);
         if estimate <= 0.0 || self.keeps_fragments_at_new_width(block) {
             return block.fragments_height();
         }
@@ -208,13 +251,14 @@ impl<T> DocumentLayout<T> {
                 continue;
             };
             block.estimated_heights.discard(first);
-            if block.estimate > 0.0 {
+            if block.estimate() > 0.0 {
                 let count = block.elements.len();
                 let elements = block.fragments_end().min(count)..count;
-                self.blocks[index].estimate = self.estimate(index, elements, self.width, host);
+                let estimate = self.estimate(index, elements, self.width, host);
+                self.blocks[index].set_estimate(estimate);
                 first_changed = first_changed.min(index);
             }
-            self.blocks[index].invalidate(first);
+            self.invalidate(index, first);
         }
         self.restack(first_changed);
         self.report(anchor, host);
@@ -224,10 +268,10 @@ impl<T> DocumentLayout<T> {
     /// Lets every block that no view of the app shows wait for a layout from its first element on,
     /// and makes the results of the jobs that run now outdated.
     fn invalidate_all(&mut self) {
-        self.generation += 1;
-        for block in &mut self.blocks {
+        self.start_generation();
+        for block in &self.blocks {
             if !block.is_in_view() {
-                block.pending = Some(0);
+                self.queue.set(block.id, 0);
             }
         }
     }

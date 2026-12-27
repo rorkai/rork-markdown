@@ -13,6 +13,11 @@ extension UIScrollView {
         widthAnimations.contains { $0.distance < 0 }
     }
 
+    /// Whether UIKit is about to animate the scroll view to another width.
+    var startsWidthAnimation: Bool {
+        widthAnimations.contains { $0.animation.isNew }
+    }
+
     /// UIKit's first animation of the scroll view to another width, or `nil` if none runs.
     fileprivate var widthAnimation: CABasicAnimation? {
         widthAnimations.first?.animation
@@ -126,6 +131,21 @@ extension CALayer {
         return animation?.isAdditive == true && animation?.keyPath == keyPath ? animation : nil
     }
 
+    /// Adds up the distances from which the new additive animations of a property start.
+    ///
+    /// - Parameters:
+    ///   - keyPath: The property.
+    ///   - distance: The distance in the value that an animation starts from.
+    /// - Returns: The sum, or 0 if the layer has no new animation of the property.
+    func startOfNewMoves(
+        of keyPath: String,
+        _ distance: KeyPath<NSValue, CGFloat>
+    ) -> CGFloat {
+        additiveAnimations(of: keyPath).filter(\.isNew)
+            .compactMap { ($0.fromValue as? NSValue)?[keyPath: distance] }
+            .reduce(0, +)
+    }
+
     /// Returns the additive animations of a property that move something up or down.
     ///
     /// - Parameters:
@@ -179,5 +199,15 @@ extension CALayer {
         for key in distances.keys {
             removeAnimation(forKey: key)
         }
+    }
+}
+
+extension CAAnimation {
+    /// Whether the animation has not started yet.
+    ///
+    /// Core Animation gives an animation its start time when it commits it, and the time is 0 before
+    /// that (iOS 26.5 and 27.2 simulators, 2026-12-27).
+    fileprivate var isNew: Bool {
+        beginTime == 0
     }
 }

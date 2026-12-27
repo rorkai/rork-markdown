@@ -182,6 +182,27 @@ func liveLinesKeepHeightEstimatedUntilTheirFrame() async throws {
 }
 
 @MainActor
+@Test("A renderer's view of code stays when its task is checked, and goes when the code changes")
+func checkedTaskKeepsTheViewOfItsCode() async {
+    let probe = RendererProbe()
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
+    let text = "- [ ] Pack\n  ```md\n  - [ ] Coat\n  ```\n- [ ] Leave"
+    document.update(text: text, isComplete: true)
+    await document.layout.laidOut()
+    #expect(probe.closedViews == 1)
+
+    document.update(text: text.replacing("[ ] Pack", with: "[x] Pack"), isComplete: true)
+    await document.layout.laidOut()
+    #expect(probe.closedViews == 1)
+
+    document.update(text: text.replacing("[ ] Coat", with: "[x] Coat"), isComplete: true)
+    await document.layout.laidOut()
+    #expect(probe.closedViews == 2)
+    #expect(document.layout.customBlocks(in: wholeReply(of: document)).count == 1)
+}
+
+@MainActor
 @Test("Streamed lines reach a live view in one change per frame")
 func liveLinesChangeOncePerFrame() async throws {
     let frames = Frames()

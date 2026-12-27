@@ -173,7 +173,7 @@ The records section is an array of 36-byte records. An Insert names the records 
 | 2 | `heading` | Bit 0 marks a setext heading | Value 0 is the level, from 1 to 6 |
 | 3 | `quote` | | |
 | 4 | `list` | Bit 0 marks an ordered list and bit 1 a loose list | Value 0 is the start number of an ordered list, and value 1 is the ASCII code of its delimiter |
-| 5 | `item` | Bit 0 marks a task and bit 1 a checked task | |
+| 5 | `item` | Bit 0 marks a task and bit 1 a checked task | Value 0 is the UTF-16 offset in the source where the marker of a task starts, such as `[ ]` |
 | 6 | `code` | Bit 0 marks a fenced block | Values 0 and 1 reference the info string |
 | 7 | `math` | Bit 0 marks a formula that is still open | Value 0 is the opening delimiter, which is 2 for `$$`, 4 for `\[` and 5 for a math fence |
 | 8 | `table` | | Value 0 is the number of columns |

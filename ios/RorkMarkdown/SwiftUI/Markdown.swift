@@ -12,7 +12,8 @@ import UIKit
 /// A text that only checks or unchecks tasks, such as `- [ ] Milk` that becomes `- [x] Milk`, is
 /// parsed again too, but it does not replace the reply. The blocks that it does not change stay
 /// where they are, with the reader's selection in them. The view shows the old text until the new
-/// one is ready, also if the text is long.
+/// one is ready, also if the text is long. To let the reader check tasks, use
+/// ``SwiftUICore/View/markdownTaskAction(_:)``.
 ///
 /// ```swift
 /// Markdown(note.text, isComplete: note.isComplete)
@@ -81,6 +82,10 @@ import UIKit
 /// view draws the text once they have. A block that starts further up lays out its visible part
 /// on the main thread.
 ///
+/// If your app has the whole text before the view appears, lay it out ahead with
+/// ``prepareForDisplay(_:width:environment:)``. The view then has its exact height from its first
+/// frame.
+///
 /// If a scroll view encloses the view and shows the end of its content, it keeps showing the end
 /// as the text grows, until the reader scrolls. Otherwise the view scrolls it by the distance
 /// that a change moves the text at the top of the visible area, so the text the reader sees stays
@@ -100,6 +105,76 @@ public struct Markdown: View {
     ///     once the text stops growing, and the view shows what a parse of the whole text gives.
     public init(_ text: String, isComplete: Bool = true) {
         content = .text(text, isComplete: isComplete)
+    }
+
+    /// Lays out a finished text away from the main thread, so that a view that shows it next has its
+    /// exact height in its first frame.
+    ///
+    /// Call it before the text comes on screen, such as before you push the page that shows it. The
+    /// function returns once every height is exact and code blocks have their colors. A code block of
+    /// more than 16,384 UTF-16 code units has its exact height too, but gets its colors only after a
+    /// view shows it. The next `Markdown` view with the same text takes the finished layout.
+    ///
+    /// ```swift
+    /// struct ArticleRow: View {
+    ///     let article: Article
+    ///     let width: CGFloat
+    ///     @Binding var path: [Article]
+    ///     @Environment(\.self) private var environment
+    ///
+    ///     var body: some View {
+    ///         Button(article.title) {
+    ///             Task {
+    ///                 await Markdown.prepareForDisplay(
+    ///                     article.text,
+    ///                     width: width,
+    ///                     environment: environment
+    ///                 )
+    ///                 path.append(article)
+    ///             }
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// The view takes the layout only if it is exactly as wide as `width` and has the same font,
+    /// styles, math delimiters, highlighter and image renderer. Read `environment` in a view under
+    /// the modifiers that you put on your Markdown, because it carries all of these. A view that
+    /// differs in any of them lays out the text itself, as it does without this call.
+    ///
+    /// The layout waits at most 5 seconds until a view on the screen shows it. All waiting texts
+    /// together take at most 32 MB, which is enough for about 350 KB of text, and the oldest ones go
+    /// first. A single text that needs more than that is not kept. A memory warning drops
+    /// them all. If the task is canceled, the work stops and no layout is kept.
+    ///
+    /// The call does not help with a text that still grows, because a view whose `isComplete` is
+    /// `false` does not take the layout. It also leaves out what a ``MarkdownCodeBlockRenderer``
+    /// draws, because SwiftUI can measure that only on the main thread.
+    ///
+    /// - Parameters:
+    ///   - text: The whole text.
+    ///   - width: The width in points that the view will have.
+    ///   - environment: The environment that the view will have.
+    public static func prepareForDisplay(
+        _ text: String,
+        width: CGFloat,
+        environment: EnvironmentValues
+    ) async {
+        let style = SharedLayoutStyle.of(MarkdownTheme(MarkdownStyleInputs(environment)))
+        let layout = ReplyLayout(width: width, style: style.style, pause: { _ in })
+        layout.recentCodeColors = .shared
+        layout.highlightsLongCode = false
+        layout.codeHighlighter = environment.markdownCodeHighlighter
+        layout.setImageRenderer(environment.imageRenderer)
+        let prepared = await ReplyDocument.prepare(
+            text,
+            mathDelimiters: environment.markdownMathDelimiters,
+            in: layout,
+            style: style
+        )
+        if let prepared {
+            RecentBlockLayouts.shared.keep(prepared)
+        }
     }
 
     /// Creates a view that shows a document that a host keeps.
@@ -157,6 +232,9 @@ private struct MarkdownSurface: UIViewRepresentable {
         view.setRendererEnvironment(Self.rendererEnvironment(from: context.environment))
         view.allowsTextSelection = context.environment.markdownAllowsTextSelection
         view.editMenu = context.environment.markdownEditMenu
+        view.taskResponder = context.environment.markdownTaskAction.map {
+            TaskResponder(document: document, taskAction: $0)
+        }
         view.showsLinkPreviews = context.environment.markdownLinkPreviewBehavior == .enabled
         view.fadesNewContent = context.environment.markdownContentTransition.fadesNewContent
     }
@@ -285,7 +363,7 @@ private final class MarkdownSurfaceCoordinator {
         document.layout.recentBlockLayouts = .shared
         document.layout.codeHighlighter = environment.markdownCodeHighlighter
         document.layout.codeBlockRenderers = environment.markdownCodeBlockRenderers
-        document.layout.setImageRenderer(environment.markdownImageRenderer)
+        document.layout.setImageRenderer(environment.imageRenderer)
         document.update(text: text, isComplete: isComplete)
         return document
     }

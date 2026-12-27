@@ -11,6 +11,7 @@ use rork_markdown_core::{MathDelimiters, Parser, Record};
 use rork_markdown_layout::reply::{LayoutUnit, PartChange, ReplyLayout};
 use rork_markdown_oracle::Consumer;
 
+use super::document::Page;
 use super::text;
 use crate::spec;
 use crate::stream::{apply, consumer_model, deliver, model};
@@ -175,7 +176,7 @@ impl Run {
             self.compare()?;
             self.layout.follow(&mut self.parser)?;
         }
-        Ok(())
+        self.layout.finish(&self.parser)
     }
 
     fn take(&mut self, step: &Step) -> Result<(), String> {
@@ -318,6 +319,7 @@ struct Layout {
     reply: ReplyLayout,
     generation: u64,
     parts: Vec<Part>,
+    page: Page,
 }
 
 /// The id of a part of the reply and its units.
@@ -327,7 +329,8 @@ impl Layout {
     /// Applies what changed in the parser's document, and compares the parts that a host then holds
     /// with those of a layout that reads the document whole.
     fn follow(&mut self, parser: &mut Parser) -> Result<(), String> {
-        if self.generation != parser.generation() {
+        let starts_over = self.generation != parser.generation();
+        if starts_over {
             self.generation = parser.generation();
             self.parts.clear();
         }
@@ -387,7 +390,16 @@ impl Layout {
         if self.reply.hidden_wait() != whole.hidden_wait() {
             return Err("the layout hides other text than one of the whole reply".into());
         }
-        Ok(())
+        let is_complete = parser.is_finished();
+        self.page
+            .follow(&self.reply, &change, starts_over, is_complete)
+    }
+
+    /// Compares the places of the blocks with those of the same text laid out whole.
+    fn finish(&mut self, parser: &Parser) -> Result<(), String> {
+        let mut whole = ReplyLayout::new();
+        let change = whole.update(&mut parser.clone());
+        self.page.finish(&whole, &change)
     }
 }
 

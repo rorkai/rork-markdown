@@ -174,6 +174,50 @@ package struct PlacedLink {
     }
 }
 
+/// The box of a task and where it sits in the reply.
+package struct PlacedTaskBox {
+    /// How far in points a touch area can reach past the left or right edge of the reply.
+    ///
+    /// Rows often have another view 8 points beside the text, such as an avatar. Such a view keeps
+    /// all of its touches.
+    package static let reachPastEdge: CGFloat = 8
+
+    /// The box, with its place in the coordinates of its unit.
+    package let box: TaskBox
+
+    /// The distance in points from the top of the reply to the top of the box's unit.
+    package let unitTop: CGFloat
+
+    /// The width of the reply in points.
+    package let replyWidth: CGFloat
+
+    /// The frame of the box, in points from the top-left corner of the reply.
+    package var frame: CGRect {
+        box.frame.offsetBy(dx: 0, dy: unitTop)
+    }
+
+    /// The area in which a touch can mean the box, in points from the top-left corner of the reply.
+    ///
+    /// It is the ``TaskBox/touchArea`` of the box, cut off where it reaches more than
+    /// ``reachPastEdge`` past the reply.
+    package var touchArea: CGRect {
+        let area = box.touchArea
+        let left = max(area.minX, -Self.reachPastEdge)
+        let right = min(area.maxX, replyWidth + Self.reachPastEdge)
+        return CGRect(
+            x: left,
+            y: unitTop + area.minY,
+            width: max(0, right - left),
+            height: area.height
+        )
+    }
+
+    /// Returns the distance from a point of the reply to the closest point of the box.
+    fileprivate func distance(to point: CGPoint) -> CGFloat {
+        box.distance(to: CGPoint(x: point.x, y: point.y - unitTop))
+    }
+}
+
 /// Names a card of a reply across its layouts.
 package struct CardID: Hashable, Sendable {
     /// The id of the block that lies on the card or holds it.
@@ -743,6 +787,12 @@ package final class ReplyLayout {
         }
     }
 
+    /// Whether the highlighter also colors code that is too long for ``recentCodeColors``.
+    ///
+    /// A reply that lays out a text before a view shows it leaves such code alone, because the view
+    /// would not find the colors and so not take the block.
+    package var highlightsLongCode = true
+
     /// The colors of finished code that this reply shares with other views, or `nil` to always
     /// call the highlighter.
     ///
@@ -754,6 +804,12 @@ package final class ReplyLayout {
     /// The blocks that this reply shares with the other views of a frame before it first shows, or
     /// `nil` to lay out every block itself.
     package var recentBlockLayouts: RecentBlockLayouts?
+
+    /// The text of ``recentBlockLayouts`` that this reply shows, or `nil` once it was on screen.
+    ///
+    /// The layouts of the text stay in the store alone, so that a reply that never comes on screen
+    /// does not keep them.
+    var preparedText: (text: String, mathDelimiters: MarkdownMathDelimiters)?
 
     /// The renderers of the app that draw code blocks in place of the built-in block, the first one
     /// to try first.
@@ -941,7 +997,9 @@ package final class ReplyLayout {
     /// waits for the blocks of a parse off the main actor.
     package private(set) var lastResetRemovedTextAtAnchor = false
 
-    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
+    /// The calls of ``laidOut()`` that wait, from the first to the last, with a number each.
+    private var idleWaiters: [(number: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    private var idleWaiterCount = 0
 
     /// The number of highlighter calls that have not returned yet.
     private var runningHighlights = 0
@@ -988,7 +1046,8 @@ package final class ReplyLayout {
         var laidOutRevision: UInt64?
 
         /// The first revision whose layout the block can show, because some of its text before that
-        /// is now in other parts of the same list or quote.
+        /// is now in other parts of the same list or quote, or because a job for the first screen
+        /// has this revision.
         var firstShownRevision: UInt64 = 0
 
         /// The part of the same list or quote whose text can go on in this one, which a change split
@@ -1724,6 +1783,7 @@ package final class ReplyLayout {
     }
 
     isolated deinit {
+        job?.cancel()
         let dropped = entries
         entries = []
         Self.release(consume dropped)
@@ -1911,14 +1971,71 @@ package final class ReplyLayout {
     }
 
     /// Returns once every change applied so far is laid out, with the colors of every
-    /// highlighter call that started before then.
+    /// highlighter call that started before then, or once the task is canceled.
     ///
     /// It checks again after each wait, because a reply can be idle for a moment between two
     /// changes that one call on the main actor applies.
     package func laidOut() async {
-        while !isIdle {
-            await withCheckedContinuation { idleWaiters.append($0) }
+        while !isIdle, !Task.isCancelled {
+            idleWaiterCount += 1
+            let number = idleWaiterCount
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { idleWaiters.append((number, $0)) }
+            } onCancel: {
+                Task { @MainActor [weak self] in
+                    self?.resumeIdleWaiter(number)
+                }
+            }
         }
+    }
+
+    private func resumeIdleWaiter(_ number: Int) {
+        if let index = idleWaiters.firstIndex(where: { $0.number == number }) {
+            idleWaiters.remove(at: index).continuation.resume()
+        }
+    }
+
+    /// Returns the laid-out blocks for a view that shows the same text.
+    ///
+    /// Call it once ``laidOut()`` has returned. A block with colors that have no runs goes without
+    /// colors, as the view has none when it asks for the block.
+    func finishedBlocks() -> RecentBlockLayouts.Blocks {
+        let blocks = entries.indices.compactMap { index -> RecentBlockLayouts.Block? in
+            let entry = entries[index]
+            guard !entry.isCustom, !entry.isPartial, entry.laidOutRevision == entry.revision else {
+                return nil
+            }
+            return RecentBlockLayouts.Block(
+                units: entry.units.map { ($0.shown, $0.layout, $0.lineRuns) },
+                table: entry.table,
+                tableRoom: work(at: index, fromUnit: 0, sharesUnits: true).table?.room,
+                codeColors: entry.codeColors.hasRuns ? entry.codeColors : CodeColors(),
+                cardInsets: entry.unitsCardInsets
+            )
+        }
+        return RecentBlockLayouts.Blocks(blocks, under: layoutConditions)
+    }
+
+    /// Tells ``recentBlockLayouts`` that the reply is on screen, so that a text that was laid out
+    /// ahead need not wait any longer.
+    package func viewDidShow() {
+        if let preparedText {
+            self.preparedText = nil
+            recentBlockLayouts?.viewDidShow(
+                preparedText.text,
+                mathDelimiters: preparedText.mathDelimiters,
+                under: layoutConditions
+            )
+        }
+    }
+
+    private var layoutConditions: RecentBlockLayouts.Conditions {
+        RecentBlockLayouts.Conditions(
+            width: width,
+            style: style,
+            sourceFormulas: formulasShownAsSource,
+            imageRenderer: imageRenderer
+        )
     }
 
     /// Whether no layout job, highlighter call or build for a renderer runs or waits.
@@ -1934,7 +2051,7 @@ package final class ReplyLayout {
         let waiters = idleWaiters
         idleWaiters.removeAll()
         for waiter in waiters {
-            waiter.resume()
+            waiter.continuation.resume()
         }
     }
 
@@ -2906,6 +3023,55 @@ package final class ReplyLayout {
         return nil
     }
 
+    /// Finds the task box that a touch at a point means.
+    ///
+    /// It is the closest of the boxes whose ``TaskBox/touchArea`` holds the point. A point on text,
+    /// a card or the view of a renderer belongs to no box, because the reader sees something else
+    /// there.
+    ///
+    /// - Parameter point: The point in points from the top-left corner of the reply. It can lie left
+    ///   or right of the reply, as far as ``PlacedTaskBox/reachPastEdge``.
+    /// - Returns: The box, or `nil` when the touch means none.
+    package func taskBox(at point: CGPoint) -> PlacedTaskBox? {
+        let reach = TaskBox.shortestTouchSide / 2
+        let nearby = units(
+            in: CGRect(x: point.x, y: point.y - reach, width: 0, height: 2 * reach)
+        )
+        let closest = nearby.flatMap { unit in
+            unit.layout.taskBoxes.map {
+                PlacedTaskBox(box: $0, unitTop: unit.top, replyWidth: width)
+            }
+        }
+        .filter { $0.touchArea.contains(point) }
+        .min { $0.distance(to: point) < $1.distance(to: point) }
+        guard let closest else {
+            return nil
+        }
+        let place = CGRect(origin: point, size: .zero)
+        let isCovered =
+            nearby.contains {
+                $0.card == nil && $0.layout.hasText(at: CGPoint(x: point.x, y: point.y - $0.top))
+            }
+            || link(at: point) != nil
+            || cards(in: place).contains { $0.frame.contains(point) }
+            || customBlocks(in: place).contains { $0.frame.contains(point) }
+        return isCovered ? nil : closest
+    }
+
+    /// Returns whether the source has a task whose marker starts at an offset.
+    ///
+    /// - Parameter markerStart: The offset in UTF-16 code units.
+    /// - Returns: `true` if the parser found the task in the latest text, even if the task is not
+    ///   laid out yet.
+    func hasTask(markedAt markerStart: Int) -> Bool {
+        entries.contains { entry in
+            sourceRange(of: entry).contains(markerStart)
+                && entry.plan.units(from: 0).contains { unit in
+                    unit.records.contains { $0.taskMarkerStart == markerStart }
+                }
+        }
+    }
+
     /// Returns a unit and where it sits.
     ///
     /// - Parameters:
@@ -2988,12 +3154,16 @@ package final class ReplyLayout {
     /// layout. Its earlier text would otherwise still show beside the new card for a frame.
     ///
     /// A renderer's view keeps the start of its code, because a stream changes code only at its
-    /// end. After an edit, the block gets a new view.
+    /// end. After an edit of the code, the block gets a new view. A block inside a list item whose
+    /// box was checked has the same code as before, so it keeps its view.
     private func updateParts(of change: ReplyChange, isEdit: Bool) -> Int {
         var firstMoved = entries.count
         var shorterParts: Set<Int> = []
         for part in change.parts {
             let framedInk = framesInk(entries[part.index])
+            let customCode =
+                isEdit && entries[part.index].custom != nil
+                ? CodeExcerpt(of: entries[part.index].plan) : nil
             switch part.change {
             case .new:
                 if let above = entries[part.index].partAbove, let index = positions[above] {
@@ -3008,7 +3178,7 @@ package final class ReplyLayout {
             case let .units(from: unit, record: record):
                 update(part, fromUnit: unit, record: record)
             }
-            if isEdit, entries[part.index].custom != nil {
+            if let customCode, !customCode.isAll(of: entries[part.index].plan) {
                 entries[part.index].isClosed = false
                 if dropCustomBlock(at: part.index) {
                     firstMoved = min(firstMoved, part.index)
@@ -3054,9 +3224,7 @@ package final class ReplyLayout {
     /// block.
     private func shownCode(of entry: Entry) -> CodeExcerpt? {
         entry.custom.flatMap { custom in
-            custom.isLive
-                ? nil
-                : CodeExcerpt(of: entry.plan, lines: 0..<entry.plan.codeLineCounts.all)
+            custom.isLive ? nil : CodeExcerpt(of: entry.plan)
         }
     }
 
@@ -3664,14 +3832,7 @@ package final class ReplyLayout {
         let anchorLocation = locateAnchor()
         let clock = ContinuousClock()
         let deadline = firstLayoutDeadline(from: clock.now)
-        let recentBlocks = recentBlockLayouts?.blocks(
-            under: RecentBlockLayouts.Conditions(
-                width: width,
-                style: style,
-                sourceFormulas: formulasShownAsSource,
-                imageRenderer: imageRenderer
-            )
-        )
+        let recentBlocks = recentBlockLayouts?.blocks(under: layoutConditions)
         for index in entries.indices
         where pending[entries[index].key] != nil && entries[index].laidOutRevision == nil
             && !entries[index].isCustom
@@ -3876,7 +4037,9 @@ package final class ReplyLayout {
     /// lays out each block from its first unit and stops at the end of the area. A block that
     /// an area meets deeper inside keeps its estimated height, and the view lays out its visible
     /// units on the main actor once the job ends. A block that the job for the rest of the reply
-    /// lays out already goes into this job too, because that job can take much longer.
+    /// lays out already goes into this job too, because that job can take much longer. If that job
+    /// has an earlier text of the block, the block does not take its layout, because ``pending`` no
+    /// longer holds what changed since.
     ///
     /// - Parameter visible: The visible heights, in points from the top of the reply.
     /// - Returns: Whether a job started, which it does not when no block needs one.
@@ -3920,6 +4083,7 @@ package final class ReplyLayout {
                         )
                     )
                     pending[key] = nil
+                    entries[index].firstShownRevision = entries[index].revision
                 }
                 index += 1
             }
@@ -5262,7 +5426,9 @@ package final class ReplyLayout {
     /// A block whose colors another view shared takes those and needs no call.
     private func highlightIfNeeded(at index: Int) {
         guard let codeHighlighter, entries[index].plan.rootKind == .code,
-            entries[index].showsCodeColors
+            entries[index].showsCodeColors,
+            highlightsLongCode
+                || entries[index].plan.codeSize.length <= RecentCodeColors.maximumCodeLength
         else {
             return
         }

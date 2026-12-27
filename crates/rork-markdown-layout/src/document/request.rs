@@ -1,0 +1,607 @@
+//! The layout of the elements of a block, one after another.
+
+use std::borrow::Cow;
+use std::ops::Range;
+use std::sync::Arc;
+
+use rork_markdown_core::RecordKind;
+
+use super::block::distance;
+use super::{
+    BlockLayoutResult, CardInsets, DocumentLayout, DocumentStyle, Fragment, FragmentMetrics, Host,
+    LARGEST_FRAME_ELEMENT, MeasuredTable, TextElement,
+};
+use crate::display_list::WritingDirection;
+use crate::table::{
+    CellMetrics, CellWidths, MeasureCells, RowWidths, TableMeasures, TableOptions, TableRoom,
+};
+
+/// The most rows that count as a screen when a frame estimates the columns of a table.
+const LARGEST_SAMPLED_SCREEN: f64 = 40.0;
+
+/// Lays out the elements of blocks, in a job or while a frame waits.
+///
+/// `T` is what the host keeps for each fragment.
+pub trait LayoutElements<T> {
+    /// Lays out an element that is not a row of a table.
+    fn element(&mut self, element: &ElementRequest<'_>) -> (FragmentMetrics, T);
+
+    /// Lays out a row of a table in columns.
+    ///
+    /// The row is at least as high as `minimum_height`, so that the text below it does not move up
+    /// while the table grows.
+    fn row(
+        &mut self,
+        row: &ElementRequest<'_>,
+        table: &TableMeasures,
+        minimum_height: f64,
+    ) -> (FragmentMetrics, T);
+
+    /// Returns the widths of the text in every cell of a row on lines that do not wrap, or `None`
+    /// when it cannot lay out.
+    fn row_widths(&mut self, row: &ElementRequest<'_>) -> Option<RowWidths>;
+
+    /// Returns the widths of the text in one cell of a row, or `None` when it cannot lay out.
+    fn cell_widths(&mut self, row: &ElementRequest<'_>, column: usize) -> Option<CellWidths>;
+
+    /// Returns whether columns that were fitted to only some of the rows have room for all the text
+    /// of a row.
+    ///
+    /// The layout stops before a row that they have no room for, and a job lays it out later in
+    /// columns that fit every row.
+    fn has_room(&mut self, row: &ElementRequest<'_>, table: &TableMeasures) -> bool;
+
+    /// Returns a number for how the elements of a block look, which is the same for two blocks of the
+    /// same text only if their layouts are.
+    ///
+    /// It stands for what the layout depends on beyond the request, such as the fonts of the style,
+    /// the colors of code and how the app draws images. Documents that share
+    /// [`RecentLayouts`](super::RecentLayouts) compare it.
+    fn appearance(&mut self, block: &BlockRequest<'_>) -> u64 {
+        let _ = block;
+        0
+    }
+
+    /// Returns whether to go on, which a layout without a visible area to fill asks before each
+    /// element and before each row that it measures.
+    ///
+    /// The first layout of a document stops when its time is up, and a job stops once the document
+    /// drops its results.
+    fn goes_on(&mut self) -> bool {
+        true
+    }
+}
+
+/// A host that also lays out elements at once, for the calls that a frame waits for.
+pub trait FrameHost<T>: Host + LayoutElements<T> {}
+
+impl<T, H: Host + LayoutElements<T> + ?Sized> FrameHost<T> for H {}
+
+/// An element to lay out.
+#[derive(Clone, Copy, Debug)]
+pub struct ElementRequest<'a> {
+    /// The block that holds the element.
+    pub block: &'a BlockRequest<'a>,
+    /// The index of the element in the block.
+    pub index: usize,
+    /// The element.
+    pub element: &'a Arc<TextElement>,
+}
+
+/// Some elements of a block to lay out, with what their layout depends on.
+#[derive(Clone, Debug)]
+pub struct BlockRequest<'a> {
+    /// The id of the block.
+    pub block: u64,
+    /// Tells the block apart from an earlier one with the same id.
+    pub version: u64,
+    /// The width of the document in points.
+    pub width: f64,
+    /// The style of the fragments.
+    pub style: Arc<DocumentStyle>,
+    /// Where the card of the block lies.
+    pub card_insets: CardInsets,
+    /// The formulas that show their source although it may be complete by now, by the offsets of
+    /// their opening delimiters in ascending order.
+    pub source_formulas: Arc<Vec<u32>>,
+    /// Whether a job lays out the elements, which can also do what the first draw of a fragment
+    /// would do.
+    pub is_in_job: bool,
+    revision: u64,
+    earlier_revision: Option<u64>,
+    /// The elements in `range`, or every row of a table.
+    elements: Cow<'a, [Arc<TextElement>]>,
+    /// The index in the block of the first of `elements`.
+    elements_start: usize,
+    /// The number of elements in the block.
+    element_count: usize,
+    pub(super) range: Range<usize>,
+    /// Whether the block keeps the fragments after `range`, whose elements did not change.
+    pub(super) keeps_fragments_after: bool,
+    pub(super) limit: Limit,
+    pub(super) measuring: TableMeasuring,
+    table: Option<TableRequest>,
+}
+
+/// Where a layout stops before the end of its elements.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Limit {
+    /// The place that the heights of the fragments count from.
+    pub(super) start: f64,
+    /// The layout goes on while its fragments end above this place, if it has one.
+    pub(super) end: Option<f64>,
+    pub(super) asks_host: bool,
+}
+
+impl Limit {
+    /// A limit that only the host sets.
+    pub(super) const HOST: Self = Self {
+        start: 0.0,
+        end: None,
+        asks_host: true,
+    };
+
+    /// Returns whether to go on after fragments of a height.
+    fn allows<T>(&self, height: f64, host: &mut dyn LayoutElements<T>) -> bool {
+        self.end.is_none_or(|end| self.start + height < end) && self.host_allows(host)
+    }
+
+    /// Returns whether the host lets the layout go on, or does not limit it.
+    fn host_allows<T>(&self, host: &mut dyn LayoutElements<T>) -> bool {
+        !self.asks_host || host.goes_on()
+    }
+}
+
+/// How a layout finds the columns of a table with more changed rows than a frame has time to
+/// measure.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum TableMeasuring {
+    /// It measures every changed row.
+    EveryRow,
+    /// It estimates the columns from some rows, because a frame waits for the rows that fill a
+    /// height in points.
+    Rows { height: f64 },
+    /// It leaves the table to a later layout.
+    Later,
+}
+
+/// What laying out some rows of a table needs, because the text of every row sets the widths of
+/// the columns.
+#[derive(Clone, Debug)]
+struct TableRequest {
+    /// The part of the width of the document that the table can take.
+    room: TableRoom,
+    /// The measures from the latest layout of the table, or `None` without one in the same style.
+    measured: Option<MeasuredTable>,
+    /// The columns of the rows that stay above the first one to lay out.
+    shown: Option<Arc<TableMeasures>>,
+    /// The heights of the rows that the table shows from `first_shown_row` on.
+    ///
+    /// While a document streams, a row keeps at least this height, so that the text below it never
+    /// moves up.
+    shown_heights: Vec<f64>,
+    first_shown_row: usize,
+}
+
+impl TableRequest {
+    /// Returns the least height of a row in new columns.
+    ///
+    /// It is 0 when the table starts to scroll. Its columns then widen once and the cells need fewer
+    /// lines, so the earlier heights would leave blank space below them.
+    fn minimum_height(&self, row: usize, table: &TableMeasures) -> f64 {
+        let scrolled = self.measured.as_ref().map(|table| table.measures.columns());
+        if table.columns().scrolls && scrolled.is_some_and(|columns| !columns.scrolls) {
+            return 0.0;
+        }
+        let position = row.checked_sub(self.first_shown_row);
+        let height = position.and_then(|position| self.shown_heights.get(position));
+        height.copied().unwrap_or(0.0)
+    }
+}
+
+impl BlockRequest<'_> {
+    /// Returns the request with its own copy of the elements, because those of the document can
+    /// change while a job runs.
+    pub(super) fn for_job(self) -> BlockRequest<'static> {
+        BlockRequest {
+            elements: Cow::Owned(self.elements.into_owned()),
+            is_in_job: true,
+            ..self
+        }
+    }
+
+    /// Returns the room of a table, or `None` for another block.
+    pub(super) fn table_room(&self) -> Option<TableRoom> {
+        self.table.as_ref().map(|table| table.room)
+    }
+
+    /// Returns whether the measures of an earlier layout can decide the columns.
+    pub(super) fn has_measured_table(&self) -> bool {
+        let table = self.table.as_ref();
+        table.is_some_and(|table| table.measured.is_some())
+    }
+
+    /// Returns the elements to lay out.
+    pub(super) fn elements(&self) -> &[Arc<TextElement>] {
+        let start = self.range.start - self.elements_start;
+        self.elements.get(start..).unwrap_or_default()
+    }
+
+    fn element(&self, index: usize) -> ElementRequest<'_> {
+        ElementRequest {
+            block: self,
+            index,
+            element: &self.elements[index - self.elements_start],
+        }
+    }
+
+    /// Returns whether a frame has time for an element, which every element has in a job.
+    fn has_time_for(&self, index: usize) -> bool {
+        self.is_in_job || self.element(index).element.text.len() <= LARGEST_FRAME_ELEMENT
+    }
+
+    /// Returns the result of the layout of some elements from an index on.
+    pub(super) fn result<T>(
+        &self,
+        first: usize,
+        fragments: Vec<Fragment<T>>,
+        table: Option<MeasuredTable>,
+    ) -> BlockLayoutResult<T> {
+        let end = if self.keeps_fragments_after {
+            self.range.end
+        } else {
+            self.element_count
+        };
+        let is_estimate = table
+            .as_ref()
+            .is_some_and(|table| table.measures.is_estimate());
+        BlockLayoutResult {
+            block: self.block,
+            version: self.version,
+            revision: self.revision,
+            earlier_revision: self.earlier_revision,
+            first,
+            is_complete: first + fragments.len() == end && !is_estimate,
+            fragments,
+            table,
+            card_insets: self.card_insets.clone(),
+            keeps_fragments_after: self.keeps_fragments_after,
+        }
+    }
+
+    /// Lays out the elements from the first one down, until the limit or an element that is too long
+    /// for a frame.
+    ///
+    /// With `above`, the elements follow that fragment, and their height counts from its top.
+    ///
+    /// A table measures its changed rows first. If a frame waits for a long table, the columns fit
+    /// some of the rows, and the result is not complete even when it holds every row. Outside a job,
+    /// the layout of a table also stops at the most rows that a frame lays out, of which
+    /// `frame_rows` count already, and the next frame or job goes on from there. It stops before a
+    /// row that the columns have no room for as well, which only a job can lay out.
+    pub(super) fn layout_down<T>(
+        &self,
+        frame_rows: usize,
+        above: Option<&FragmentMetrics>,
+        host: &mut dyn LayoutElements<T>,
+    ) -> BlockLayoutResult<T> {
+        let start = self.range.start;
+        let has_time = self.range.is_empty() || self.has_time_for(start);
+        let table = has_time.then(|| self.measure_table(false, host)).flatten();
+        if !has_time || self.lacks_columns(table.as_ref()) {
+            return self.result(start, Vec::new(), None);
+        }
+        let first = if self.is_in_job && self.has_other_columns(table.as_ref()) {
+            0
+        } else {
+            start
+        };
+        let most = self.largest_count(table.as_ref(), frame_rows);
+        let mut fragments: Vec<Fragment<T>> = Vec::new();
+        let mut height = 0.0;
+        while first + fragments.len() < self.range.end && fragments.len() < most {
+            let index = first + fragments.len();
+            let last = fragments.last().map(|last| &last.metrics);
+            if last.is_some_and(|last| !self.limit.allows(height + last.height, host))
+                || !self.has_time_for(index)
+                || !self.has_room(index, table.as_ref(), host)
+            {
+                break;
+            }
+            let fragment = self.fragment(index, table.as_ref(), host);
+            if let Some(above) = last.or(above) {
+                height += distance(above, &fragment.metrics);
+            }
+            fragments.push(fragment);
+        }
+        self.result(first, fragments, table)
+    }
+
+    /// Lays out the elements from the last one up, until the limit or an element that is too long
+    /// for a frame.
+    ///
+    /// The height of the fragments reaches from the top of the highest one to the top of `below`,
+    /// the fragment after them, or to the bottom of the last one without it. The layout of a table
+    /// stops where [`layout_down`](Self::layout_down) says.
+    pub(super) fn layout_up<T>(
+        &self,
+        frame_rows: usize,
+        below: Option<&FragmentMetrics>,
+        host: &mut dyn LayoutElements<T>,
+    ) -> BlockLayoutResult<T> {
+        let mut first = self.range.end;
+        let has_time = self.range.is_empty() || self.has_time_for(first - 1);
+        let table = has_time.then(|| self.measure_table(true, host)).flatten();
+        if !has_time || self.lacks_columns(table.as_ref()) {
+            return self.result(first, Vec::new(), None);
+        }
+        let most = self.largest_count(table.as_ref(), frame_rows);
+        let mut fragments: Vec<Fragment<T>> = Vec::new();
+        let mut height = 0.0;
+        while first > self.range.start
+            && fragments.len() < most
+            && self.limit.allows(height, host)
+            && self.has_time_for(first - 1)
+            && self.has_room(first - 1, table.as_ref(), host)
+        {
+            first -= 1;
+            let fragment = self.fragment(first, table.as_ref(), host);
+            let below = fragments.last().map(|last| &last.metrics).or(below);
+            height += below.map_or(fragment.metrics.height, |below| {
+                distance(&fragment.metrics, below)
+            });
+            fragments.push(fragment);
+        }
+        fragments.reverse();
+        self.result(first, fragments, table)
+    }
+
+    fn fragment<T>(
+        &self,
+        index: usize,
+        table: Option<&MeasuredTable>,
+        host: &mut dyn LayoutElements<T>,
+    ) -> Fragment<T> {
+        let element = self.element(index);
+        let (metrics, value) = match table.zip(self.table.as_ref()) {
+            Some((table, request)) => {
+                let height = request.minimum_height(index, &table.measures);
+                host.row(&element, &table.measures, height)
+            }
+            None => host.element(&element),
+        };
+        Fragment {
+            element: Arc::clone(element.element),
+            metrics,
+            value,
+        }
+    }
+
+    /// Returns the most elements that the layout adds to the rows that the frame laid out before.
+    fn largest_count(&self, table: Option<&MeasuredTable>, frame_rows: usize) -> usize {
+        let table = table.filter(|_| !self.is_in_job);
+        table.map_or(usize::MAX, |table| {
+            let largest = table.measures.largest_frame_row_count();
+            largest.saturating_sub(frame_rows)
+        })
+    }
+
+    /// Returns whether a table has other columns than the rows that stay above the first one to lay
+    /// out, so that a job starts over from the first row.
+    fn has_other_columns(&self, table: Option<&MeasuredTable>) -> bool {
+        let shown = self.table.as_ref().and_then(|table| table.shown.as_ref());
+        let columns = table.map(|table| table.measures.columns());
+        shown.is_some_and(|shown| Some(shown.columns()) != columns)
+    }
+
+    fn has_room<T>(
+        &self,
+        index: usize,
+        table: Option<&MeasuredTable>,
+        host: &mut dyn LayoutElements<T>,
+    ) -> bool {
+        let table = table.filter(|table| table.measures.is_estimate());
+        table.is_none_or(|table| host.has_room(&self.element(index), &table.measures))
+    }
+
+    /// Returns whether the block is a table whose columns the layout did not find.
+    const fn lacks_columns(&self, table: Option<&MeasuredTable>) -> bool {
+        self.table.is_some() && table.is_none()
+    }
+
+    /// Finds the columns of a table.
+    ///
+    /// An estimate measures as many rows as one line of text in each of them would need to fill the
+    /// height, from the first row to lay out on or up to the last one.
+    ///
+    /// The result is `None` for a long table that the request leaves to a later layout, for one
+    /// whose header row alone is too long for a frame, when the host stops before a row, and for a
+    /// block that is not a table.
+    fn measure_table<T>(
+        &self,
+        shows_end: bool,
+        host: &mut dyn LayoutElements<T>,
+    ) -> Option<MeasuredTable> {
+        let table = self.table.as_ref()?;
+        let text = if self.card_insets.quote_rules.is_empty() {
+            &self.style.table
+        } else {
+            &self.style.quoted_table
+        };
+        let shown = match self.measuring {
+            TableMeasuring::Rows { height } => {
+                let row_height = text.line_height + text.paragraph_spacing;
+                Some(self.shown_rows(height / row_height.max(1.0), shows_end))
+            }
+            TableMeasuring::EveryRow | TableMeasuring::Later => None,
+        };
+        let measures_every_row = self.measuring == TableMeasuring::EveryRow;
+        let options = TableOptions {
+            earlier: table.measured.as_ref().map(|table| &table.measures),
+            unchanged_rows: table
+                .measured
+                .as_ref()
+                .map_or(0, |table| table.unchanged_rows),
+            room: table.room,
+            metrics: CellMetrics {
+                point_size: text.point_size,
+                left_padding: self.style.cell_left_padding,
+                right_padding: self.style.cell_right_padding,
+            },
+            longest_row: (!measures_every_row).then_some(LARGEST_FRAME_ELEMENT),
+            shown_rows: shown.as_deref(),
+        };
+        let rows: Vec<&TextElement> = self.elements.iter().map(Arc::as_ref).collect();
+        let mut cells = Cells {
+            request: self,
+            host,
+        };
+        let measures = TableMeasures::new(&rows, &options, &mut cells)?;
+        Some(MeasuredTable {
+            measures,
+            unchanged_rows: rows.len(),
+        })
+    }
+
+    /// Returns the indexes of the rows that fill a number of lines, the most important first.
+    fn shown_rows(&self, lines: f64, shows_end: bool) -> Vec<usize> {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the number lies between 0 and the largest sampled screen"
+        )]
+        let count = lines.clamp(0.0, LARGEST_SAMPLED_SCREEN).ceil() as usize;
+        let rows = self.range.clone();
+        if shows_end {
+            rows.rev().take(count).collect()
+        } else {
+            rows.take(count).collect()
+        }
+    }
+}
+
+/// The cells of a table that its measures ask for.
+struct Cells<'a, T> {
+    request: &'a BlockRequest<'a>,
+    host: &'a mut dyn LayoutElements<T>,
+}
+
+impl<T> MeasureCells for Cells<'_, T> {
+    fn row(&mut self, row: usize) -> Option<RowWidths> {
+        self.host.row_widths(&self.request.element(row))
+    }
+
+    fn cell(&mut self, row: usize, column: usize) -> Option<CellWidths> {
+        self.host.cell_widths(&self.request.element(row), column)
+    }
+
+    fn should_continue(&mut self) -> bool {
+        self.request.limit.host_allows(self.host)
+    }
+}
+
+impl<T> DocumentLayout<T> {
+    /// Returns what laying out some elements of a block in a style needs.
+    ///
+    /// Only the host limits the layout, which leaves a table that takes long to measure to a later
+    /// one.
+    pub(super) fn request<'a>(
+        &'a self,
+        index: usize,
+        range: Range<usize>,
+        style: &Arc<DocumentStyle>,
+        host: &mut dyn Host,
+    ) -> BlockRequest<'a> {
+        let block = &self.blocks[index];
+        let items = block.elements.items();
+        let end = range.end.min(items.len());
+        let range = range.start.min(end)..end;
+        let card_insets = self.insets(block, style, host);
+        let is_table = !block.is_plain_text() && block.elements.kind() == Some(RecordKind::Table);
+        let (elements, elements_start) = if is_table {
+            (items, 0)
+        } else {
+            (&items[range.clone()], range.start)
+        };
+        BlockRequest {
+            block: block.id,
+            version: block.version,
+            width: self.width,
+            style: Arc::clone(style),
+            source_formulas: Arc::clone(&self.source_formulas),
+            is_in_job: false,
+            revision: block.revision,
+            earlier_revision: block.shown_revision,
+            elements: Cow::Borrowed(elements),
+            elements_start,
+            element_count: items.len(),
+            range,
+            keeps_fragments_after: false,
+            limit: Limit::HOST,
+            measuring: TableMeasuring::Later,
+            table: is_table.then(|| self.table_request(index, &card_insets, style)),
+            card_insets,
+        }
+    }
+
+    /// Returns what laying out rows of a table needs besides the rows themselves.
+    ///
+    /// The rows keep their heights only while the table grows or moves to the other side of the
+    /// document. A new width or style, or a text that replaces the document, lays them out as if
+    /// they had never been shown. Rows in estimated columns keep no height either, because they can
+    /// be too tall.
+    fn table_request(
+        &self,
+        index: usize,
+        card_insets: &CardInsets,
+        style: &Arc<DocumentStyle>,
+    ) -> TableRequest {
+        let block = &self.blocks[index];
+        let is_style = |other: &Option<Arc<DocumentStyle>>| {
+            other
+                .as_ref()
+                .is_some_and(|other| Arc::ptr_eq(other, style))
+        };
+        let measured = block
+            .table
+            .as_ref()
+            .filter(|_| is_style(&block.table_style));
+        let width = block.fragments_width;
+        let keeps_heights = measured.is_some_and(|table| !table.measures.is_estimate())
+            && is_style(&block.fragments_style)
+            && width.is_some_and(|width| width.total_cmp(&self.width).is_eq())
+            && block
+                .fragments_insets
+                .leading
+                .total_cmp(&card_insets.leading)
+                .is_eq();
+        let shown = block.fragments.iter().filter(|_| keeps_heights);
+        let room = if block.elements.has_card_containers() {
+            TableRoom {
+                left: card_insets.left(),
+                right: self.width - card_insets.right(),
+                direction: Some(if card_insets.is_right_to_left {
+                    WritingDirection::RightToLeft
+                } else {
+                    WritingDirection::LeftToRight
+                }),
+            }
+        } else {
+            TableRoom {
+                left: 0.0,
+                right: self.width,
+                direction: None,
+            }
+        };
+        TableRequest {
+            room,
+            measured: measured.cloned(),
+            shown: block
+                .table
+                .as_ref()
+                .map(|table| Arc::clone(&table.measures)),
+            shown_heights: shown.map(|placed| placed.metrics().height).collect(),
+            first_shown_row: block.first_fragment,
+        }
+    }
+}
