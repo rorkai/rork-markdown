@@ -538,7 +538,7 @@ fn literal(shown: &str) -> String {
 /// - Indented code and HTML blocks start at their first byte that is not a space or a tab on
 ///   both sides, because the parser's segments cover the indentation that they keep.
 /// - A code or HTML block whose last line is a content line also covers that line's line ending,
-///   because the line's segment does. When the reply ends such a block, comrak's range stops
+///   because the line's segment does. When the document ends such a block, comrak's range stops
 ///   before the blank lines at its end, though its text holds them, so the range covers them.
 /// - A container ends no earlier than the last block inside it.
 fn expected_blocks(text: &str) -> Vec<String> {

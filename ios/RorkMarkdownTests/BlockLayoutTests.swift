@@ -235,8 +235,8 @@ func codeLinesKeepTheirDistanceBetweenUnits(rule: LineHeightRule) throws {
     }
 }
 
-/// Lays out units below each other as a reply does, and returns the baselines of their lines from
-/// the top of the first unit, and the height that the units take.
+/// Lays out units below each other as a document does, and returns the baselines of their lines
+/// from the top of the first unit, and the height that the units take.
 private func stack(
     _ units: [LayoutUnit],
     style: LayoutStyle

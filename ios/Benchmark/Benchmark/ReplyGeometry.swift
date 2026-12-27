@@ -3,7 +3,7 @@ import Foundation
 import RorkMarkdown
 import UIKit
 
-/// Writes where everything in a reply lies, one text file for each reply and setting.
+/// Writes where everything in a document lies, one text file for each document and setting.
 ///
 /// Two folders of these files, written before and after a change to the layout, show what the
 /// change moved. Each row names an item by its kind and its place, and then gives its values.
@@ -22,13 +22,13 @@ import UIKit
 /// `docs/Testing.md` lists the kinds of rows.
 @MainActor
 enum ReplyGeometry {
-    /// How a file lays out its reply.
+    /// How a file lays out its document.
     private struct Setting {
         var width: CGFloat = 370
         var textSize = TextSize.standard
         var look = Look.standard
 
-        /// Whether the reply arrives in the appends of ``ReplyAppends`` instead of whole.
+        /// Whether the document arrives in the appends of ``ReplyAppends`` instead of whole.
         var isStreamed = false
 
         var name: String {
@@ -58,7 +58,7 @@ enum ReplyGeometry {
     }
 
     private enum Look: String {
-        /// The look of a reply that the app does not style.
+        /// The look of a document that the app does not style.
         case standard
 
         /// Uneven paddings, backgrounds, borders, line heights and fonts, all of which an app can
@@ -66,20 +66,21 @@ enum ReplyGeometry {
         case custom
     }
 
-    /// The settings of the replies in `fixtures/replies`.
+    /// The settings of the documents in `fixtures/replies`.
     private static let replySettings =
         [320, 370, 700].flatMap { width in
             TextSize.allCases.map { Setting(width: width, textSize: $0) }
         } + [Setting(look: .custom), Setting(isStreamed: true)]
 
-    /// The settings of the longer replies in `fixtures/documents`.
+    /// The settings of the longer documents in `fixtures/documents`.
     private static let documentSettings = [
         Setting(), Setting(width: 700), Setting(textSize: .largest), Setting(look: .custom),
     ]
 
-    /// The bytes of the longest reply whose file has carets, selections and glyphs in each setting.
+    /// The bytes of the longest document whose file has carets, selections and glyphs in each
+    /// setting.
     ///
-    /// A longer reply of `fixtures/replies` has them only in the standard setting.
+    /// A longer document of `fixtures/replies` has them only in the standard setting.
     private static let detailedLength = 2_000
 
     private static let allHeights = -CGFloat.infinity..<CGFloat.infinity
@@ -87,7 +88,7 @@ enum ReplyGeometry {
     /// The pixels per point that the rectangles are placed for.
     private static let scale: CGFloat = 3
 
-    /// Writes the files of every reply and setting.
+    /// Writes the files of every document and setting.
     ///
     /// - Parameter path: The path of a folder, which exists. In the simulator it can be any folder
     ///   of the Mac.
@@ -133,7 +134,7 @@ enum ReplyGeometry {
         return files.map { $0.deletingPathExtension().lastPathComponent }.sorted()
     }
 
-    /// Lays out a reply and returns the rows of its file.
+    /// Lays out a document and returns the rows of its file.
     private static func rows(
         of text: [UInt8],
         in setting: Setting,
@@ -173,12 +174,12 @@ enum ReplyGeometry {
         return rows.text
     }
 
-    /// Waits as a reply asks, except where the wait would let the clock decide what a row says.
+    /// Waits as a document asks, except where the wait would let the clock decide what a row says.
     ///
-    /// While a reply streams, text after a single `$` stays hidden for at most 400 ms. How many
-    /// appends fall into that time differs between runs, so the text stays hidden until the
-    /// parser knows what it is. A reply also waits after each call of the highlighter, for as long
-    /// as the call took, and that wait ends at once.
+    /// While a document streams, text after a single `$` stays hidden for at most 400 ms. How many
+    /// appends fall into that time differs between runs, so the text stays hidden until the parser
+    /// knows what it is. A document also waits after each call of the highlighter, for as long as
+    /// the call took, and that wait ends at once.
     private nonisolated static func pause(
         for duration: Duration,
         whileStreaming isStreaming: Bool

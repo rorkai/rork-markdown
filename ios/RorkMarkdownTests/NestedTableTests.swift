@@ -22,7 +22,7 @@ private func cards(of reply: ReplyLayout) -> [PlacedCard] {
     reply.cards(in: CGRect(x: 0, y: -1, width: reply.width, height: reply.height + 2))
 }
 
-/// One part of a reply as the reader sees it.
+/// One part of a document as the reader sees it.
 private struct Part: Equatable {
     let text: String
     let isMarker: Bool

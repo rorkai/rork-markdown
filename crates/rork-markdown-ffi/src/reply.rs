@@ -1,4 +1,4 @@
-//! The exports that split a reply into parts and units, and that lend what a unit holds.
+//! The exports that split a document into parts and units, and that lend what a unit holds.
 
 use std::mem::{self, MaybeUninit, offset_of};
 use std::panic::{self, AssertUnwindSafe};
@@ -143,7 +143,7 @@ const _: () = {
 /// One node of a unit's tree, as `docs/PatchFormat.md` describes a record.
 ///
 /// The records of a unit are in preorder. Offsets count UTF-16 code units from the start of the
-/// reply.
+/// document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct RmdRecord {
@@ -228,10 +228,10 @@ pub const RMD_PART_MARKER: RmdPartContent = 1_u32;
 /// A code block or a table inside a list or a quote, on a card of its own.
 pub const RMD_PART_CARD: RmdPartContent = 2_u32;
 
-/// How a part of a reply changed.
+/// How a part of a document changed.
 pub type RmdPartChange = u32;
 
-/// The reply had no part with this id before.
+/// The document had no part with this id before.
 pub const RMD_PART_NEW: RmdPartChange = 0_u32;
 
 /// The part has another content than before, such as a card in place of text.
@@ -240,13 +240,13 @@ pub const RMD_PART_REPLACED: RmdPartChange = 1_u32;
 /// Units changed, the first of them at `first_unit`.
 pub const RMD_PART_UNITS_CHANGED: RmdPartChange = 2_u32;
 
-/// A part of the reply that a change touched.
+/// A part of the document that a change touched.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct RmdChangedPart {
     /// The id of the part.
     pub id: u64,
-    /// The index of the part among all parts of the reply after the change.
+    /// The index of the part among all parts of the document after the change.
     pub index: usize,
     /// The number of units that the part has after the change, which is at least 1.
     pub unit_count: usize,
@@ -266,11 +266,11 @@ pub struct RmdChangedPart {
     pub same_unit_count: u32,
 }
 
-/// What changed in the parts of a reply.
+/// What changed in the parts of a document.
 ///
-/// The pointers stay valid until the reply layout is freed or a call follows the parser or shows
-/// text again, even one that changes nothing. Reading units keeps them valid. Each pointer is null
-/// when its count is 0.
+/// The pointers stay valid until the layout is freed or a call follows the parser or shows text
+/// again, even one that changes nothing. Reading units keeps them valid. Each pointer is null when
+/// its count is 0.
 #[derive(Debug)]
 #[repr(C)]
 pub struct RmdReplyChange {
@@ -288,7 +288,7 @@ pub struct RmdReplyChange {
     pub waiting_start: u32,
 }
 
-/// The parts of a reply that stack from top to bottom, each split into units.
+/// The parts of a document that stack from top to bottom, each split into units.
 ///
 /// Create one with `rmd_reply_layout_create` and free it with `rmd_reply_layout_free`. A list or a
 /// quote with code blocks or tables inside gives a part for each of its pieces, and every other
@@ -305,8 +305,8 @@ pub struct RmdReplyLayout {
 /// the text that it reads.
 ///
 /// `rmd_reply_layout_unit` gives one, and `rmd_layout_unit_free` frees it. It never changes, and it
-/// stays valid after its reply layout changes or is freed. Several threads can read it at once. The
-/// host never reads the fields.
+/// stays valid after its layout changes or is freed. Several threads can read it at once. The host
+/// never reads the fields.
 #[derive(Debug)]
 pub struct RmdLayoutUnit {
     unit: Arc<LayoutUnit>,
@@ -361,7 +361,7 @@ pub struct RmdLayoutUnitContents {
     pub open_quotes: *const u32,
     /// The number of `open_quotes`.
     pub open_quote_count: usize,
-    /// The offset of `text` in the reply.
+    /// The offset of `text` in the document.
     pub text_start: u32,
     /// The index in the block of the unit's first record that no other unit has.
     pub first_record: u32,
@@ -389,9 +389,9 @@ pub struct RmdLayoutUnitContents {
     pub has_images: bool,
 }
 
-/// Creates the layout of an empty reply.
+/// Creates the layout of an empty document.
 ///
-/// On `RMD_OK`, `*out_layout` holds a reply layout that the caller owns and frees with
+/// On `RMD_OK`, `*out_layout` holds a layout that the caller owns and frees with
 /// `rmd_reply_layout_free`. A null `out_layout` returns `RMD_INVALID_ARGUMENT`. A panic leaves
 /// `*out_layout` null, and there is nothing to free.
 ///
@@ -413,12 +413,12 @@ pub unsafe extern "C" fn rmd_reply_layout_create(
     })
 }
 
-/// Follows the blocks that a parser found and returns what changed in the parts of the reply.
+/// Follows the blocks that a parser found and returns what changed in the parts of the document.
 ///
 /// The host calls it after the calls that change the parser. One call can follow several of them.
-/// The work grows with the end of the reply that changed, as long as the layout follows the same
+/// The work grows with the end of the document that changed, as long as the layout follows the same
 /// parser. A layout can move on to a new parser of the same generation that no layout has followed
-/// yet. It then reads the whole reply and finds what differs.
+/// yet. It then reads the whole document and finds what differs.
 ///
 /// On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says. A
 /// null argument returns `RMD_INVALID_ARGUMENT`, and a parser that an earlier panic poisoned
@@ -427,9 +427,9 @@ pub unsafe extern "C" fn rmd_reply_layout_create(
 ///
 /// # Safety
 ///
-/// `layout` is null or a reply layout from `rmd_reply_layout_create`, and `parser` is null or a
-/// parser from `rmd_parser_create`. No other thread is using either. `out_change` is null or points
-/// to aligned storage for the change, which may be uninitialized.
+/// `layout` is null or a layout from `rmd_reply_layout_create`, and `parser` is null or a parser
+/// from `rmd_parser_create`. No other thread is using either. `out_change` is null or points to
+/// aligned storage for the change, which may be uninitialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_reply_layout_update(
     layout: Option<&mut RmdReplyLayout>,
@@ -459,11 +459,11 @@ pub unsafe extern "C" fn rmd_reply_layout_update(
     })
 }
 
-/// Shows a whole reply as plain text in place of its blocks, after its parser failed.
+/// Shows a whole document as plain text in place of its blocks, after its parser failed.
 ///
-/// `bytes` holds the UTF-8 text of the reply so far. When the reply grows, the host passes all of
-/// it again, and the call splits only the last part again. A text that does not start with the text
-/// of the last call needs a new layout.
+/// `bytes` holds the UTF-8 text of the document so far. When the document grows, the host passes
+/// all of it again, and the call splits only the last part again. If the text does not start with
+/// the text of the last call, it needs a new layout.
 ///
 /// On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says.
 /// `bytes` may be null when `len` is 0. Another null argument returns `RMD_INVALID_ARGUMENT`. The
@@ -471,7 +471,7 @@ pub unsafe extern "C" fn rmd_reply_layout_update(
 ///
 /// # Safety
 ///
-/// `layout` is null or a reply layout from `rmd_reply_layout_create` that no other thread is using.
+/// `layout` is null or a layout from `rmd_reply_layout_create` that no other thread is using.
 /// `bytes` points to `len` readable bytes unless `len` is 0. `out_change` is null or points to
 /// aligned storage for the change, which may be uninitialized.
 #[unsafe(no_mangle)]
@@ -508,7 +508,7 @@ pub unsafe extern "C" fn rmd_reply_layout_show_plain_text(
 ///
 /// # Safety
 ///
-/// `layout` is null or a reply layout from `rmd_reply_layout_create` that no other thread is using.
+/// `layout` is null or a layout from `rmd_reply_layout_create` that no other thread is using.
 /// `out_change` is null or points to aligned storage for the change, which may be uninitialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_reply_layout_show_waiting_text(
@@ -536,9 +536,8 @@ pub unsafe extern "C" fn rmd_reply_layout_show_waiting_text(
 ///
 /// # Safety
 ///
-/// `layout` is null or a reply layout from `rmd_reply_layout_create` that no other thread is
-/// changing. `out_unit` is null or points to aligned storage for a pointer, which may be
-/// uninitialized.
+/// `layout` is null or a layout from `rmd_reply_layout_create` that no other thread is changing.
+/// `out_unit` is null or points to aligned storage for a pointer, which may be uninitialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_reply_layout_unit(
     layout: Option<&RmdReplyLayout>,
@@ -562,7 +561,7 @@ pub unsafe extern "C" fn rmd_reply_layout_unit(
     })
 }
 
-/// Frees a reply layout and sets the caller's pointer to null.
+/// Frees a layout and sets the caller's pointer to null.
 ///
 /// The units that the caller took from it stay valid. A null `layout` returns
 /// `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing and returns `RMD_OK`. If
@@ -570,8 +569,8 @@ pub unsafe extern "C" fn rmd_reply_layout_unit(
 ///
 /// # Safety
 ///
-/// `layout` is null or points to a null pointer or to a reply layout from
-/// `rmd_reply_layout_create` that nothing else frees or uses.
+/// `layout` is null or points to a null pointer or to a layout from `rmd_reply_layout_create` that
+/// nothing else frees or uses.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_reply_layout_free(
     layout: Option<&mut *mut RmdReplyLayout>,
@@ -675,7 +674,7 @@ pub unsafe extern "C" fn rmd_layout_unit_free(unit: Option<&mut *mut RmdLayoutUn
 }
 
 impl RmdReplyLayout {
-    /// Changes the reply and lends what changed, or empties the layout if the work panics.
+    /// Changes the document and lends what changed, or empties the layout if the work panics.
     fn change(
         &mut self,
         function: Function,
@@ -827,8 +826,8 @@ impl RmdLayoutUnitContents {
     }
 }
 
-/// Converts an index to the width that the C ABI gives it. A reply has fewer than 2^32 code units,
-/// so the value never saturates.
+/// Converts an index to the width that the C ABI gives it. A document has fewer than 2^32 code
+/// units, so the value never saturates.
 fn narrow(index: usize) -> u32 {
     u32::try_from(index).unwrap_or(u32::MAX)
 }

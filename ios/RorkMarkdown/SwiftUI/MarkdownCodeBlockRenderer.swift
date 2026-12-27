@@ -43,8 +43,9 @@ public import UIKit
 ///
 /// For code that should stay readable as it streams, the built-in block is the better choice. It
 /// lays out each new line off the main actor in about the time a frame allows, scrolls long lines
-/// sideways, and lets the reader select the code. See <doc:DrawingCodeBlocksWithYourOwnViews> for
-/// how the three kinds of renderer compare.
+/// sideways, and lets the reader select the code. See
+/// [Drawing Code Blocks with Your Own Views](doc:DrawingCodeBlocksWithYourOwnViews) for how the
+/// three kinds of renderer compare.
 @MainActor
 @preconcurrency
 public protocol MarkdownCodeBlockRenderer: Equatable {

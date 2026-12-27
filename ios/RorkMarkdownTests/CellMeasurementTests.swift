@@ -13,9 +13,9 @@ private final class MeasuredCell: UICollectionViewCell {
     }
 }
 
-/// A reply in a cell on screen that lays out only the text in its view and estimates the rest.
+/// A document in a cell on screen that lays out only the text in its view and estimates the rest.
 ///
-/// A layout pass of a taller view therefore changes the height of the reply.
+/// A layout pass of a taller view therefore changes the height of the document.
 @MainActor
 private final class EstimatedReplyInACell {
     let cell = MeasuredCell(frame: CGRect(x: 0, y: 0, width: 320, height: 800))
@@ -47,14 +47,14 @@ private final class EstimatedReplyInACell {
         frames.run()
     }
 
-    /// Replaces the text of the reply without a layout pass.
+    /// Replaces the text of the document without a layout pass.
     func setText(_ text: String) {
         document.update(text: text, isComplete: true)
     }
 
-    /// Lays out more of the reply.
+    /// Lays out more of the document.
     ///
-    /// - Returns: Whether that changed the height of the reply.
+    /// - Returns: Whether that changed the height of the document.
     func show(height: CGFloat) -> Bool {
         let earlier = surface.intrinsicContentSize.height
         surface.frame.size.height = height
@@ -118,7 +118,7 @@ func onlyTheCellThatHoldsTheReplyMeasuresIt() throws {
     #expect(other.measurements == earlier.1 + 1)
 }
 
-/// A cell that is as tall as the reply in it.
+/// A cell that is as tall as the document in it.
 private final class ReplyCell: UICollectionViewListCell {
     let surface = MarkdownSurfaceView(frame: .zero)
     /// Whether the cell drops each request to measure its content again.
@@ -127,11 +127,11 @@ private final class ReplyCell: UICollectionViewListCell {
     /// and 27.2 simulators, 2026-12-26). If the cell tries another width, it still does so, as in a
     /// list that measures its cells but gives them another height.
     var ignoresRequests = false
-    /// The points that the cell adds to the height of the reply in its preferred attributes.
+    /// The points that the cell adds to the height of the document in its preferred attributes.
     var extraHeight: CGFloat = 0
-    /// Whether the cell lays its reply out at another width after it has measured its content.
+    /// Whether the cell lays its document out at another width after it has measured its content.
     var triesAnotherWidth = false
-    /// Whether the cell lays the reply out at its own width again before the measurement ends.
+    /// Whether the cell lays the document out at its own width again before the measurement ends.
     var restoresWidthAtOnce = true
     private(set) var requests = 0
     private(set) var measurements = 0
@@ -184,7 +184,7 @@ private final class ReplyCell: UICollectionViewListCell {
     }
 }
 
-/// A list with a reply that has estimated heights, in its only row or in its header.
+/// A list with a document that has estimated heights, in its only row or in its header.
 @MainActor
 private final class ReplyInAList {
     let list: UICollectionView
@@ -239,7 +239,7 @@ private final class ReplyInAList {
         list.layoutIfNeeded()
     }
 
-    /// The points that the cell is taller than its reply, or shorter if the number is negative.
+    /// The points that the cell is taller than its document, or shorter if the number is negative.
     var extraHeight: CGFloat {
         get throws {
             try cell.frame.height - ceil(reply.layout.height)
@@ -265,7 +265,7 @@ private final class ReplyInAList {
         showFrames()
     }
 
-    /// Gives the reply its exact height.
+    /// Gives the document its exact height.
     func layOutRest() async {
         jobs.isHolding = false
         jobs.startNext()

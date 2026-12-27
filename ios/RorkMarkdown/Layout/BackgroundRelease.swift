@@ -3,22 +3,22 @@ import Synchronization
 
 /// Frees values that the main actor no longer needs on a background queue.
 ///
-/// On the main actor, the time that it takes to free the layouts of a long reply would land in the
-/// frame that lets go of the reply. Freeing many objects also slows down a parse or a layout that
-/// allocates at the same time, even on another core. The queue therefore frees nothing while such
-/// work runs, unless it holds more than its limit or memory runs low.
+/// On the main actor, the time that it takes to free the layouts of a long document would land in
+/// the frame that lets go of the document. Freeing many objects also slows down a parse or a layout
+/// that allocates at the same time, even on another core. The queue therefore frees nothing while
+/// such work runs, unless it holds more than its limit or memory runs low.
 package final class BackgroundRelease: Sendable {
-    /// The instance that replies hand the layouts they drop to.
+    /// The instance that documents hand the layouts they drop to.
     static let shared = makeShared()
 
-    /// The most bytes that the shared instance holds while work pauses it, as the replies estimate
-    /// them.
+    /// The most bytes that the shared instance holds while work pauses it, as the documents
+    /// estimate them.
     ///
-    /// Eight replies of 350 KB came to 238 MB by that estimate, and an iOS 27.2 simulator measured
-    /// 206 MB for them (2026-12-15). The app used that memory while it showed those replies.
-    /// Opening another reply right after them raised the estimate to 288 MB at most. The limit
-    /// leaves room for them and for the next reply, and it keeps a stream whose layout jobs never
-    /// stop from holding more.
+    /// Eight documents of 350 KB came to 238 MB by that estimate, and an iOS 27.2 simulator
+    /// measured 206 MB for them (2026-12-15). The app used that memory while it showed those
+    /// documents. Opening another document right after them raised the estimate to 288 MB at most.
+    /// The limit leaves room for them and for the next document, and it keeps a stream whose layout
+    /// jobs never stop from holding more.
     static let sharedLimit = 300 << 20
 
     private let schedule: @Sendable (@escaping @Sendable () -> Void) -> Void

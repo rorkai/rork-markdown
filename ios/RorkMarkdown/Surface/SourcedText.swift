@@ -1,4 +1,4 @@
-/// The text of a laid-out unit with the places in the reply's source that it comes from.
+/// The text of a laid-out unit with the places in the source text that it comes from.
 ///
 /// The text leaves out marks such as `**` and the addresses of links, and it adds the markers of
 /// list items and the breaks between paragraphs. The unit's records tell which part of the source

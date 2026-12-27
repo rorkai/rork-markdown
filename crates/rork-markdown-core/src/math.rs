@@ -30,7 +30,7 @@ const NAMING: [&[u8]; 6] = [
 
 /// A set of the TeX delimiters that the parser reads as math.
 ///
-/// The empty set, which [`Default`] gives, turns math off, so the parser reads a reply the way
+/// The empty set, which [`Default`] gives, turns math off, so the parser reads a document the way
 /// `CommonMark` and GitHub Flavored Markdown do. `docs/Math.md` describes each delimiter's rules.
 ///
 /// ```

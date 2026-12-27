@@ -16,7 +16,7 @@ struct BoxRenderer: MarkdownImageRenderer {
     }
 }
 
-/// Lays out the first unit of a reply with the core.
+/// Lays out the first unit of a document with the core.
 private func layOutFirstUnit(
     of source: String,
     with renderer: some MarkdownImageRenderer,

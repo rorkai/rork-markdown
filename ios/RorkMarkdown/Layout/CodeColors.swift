@@ -381,7 +381,7 @@ package struct CodePlace: Equatable, Sendable {
     /// The index of the segment among the records of the unit, where the unit's root is 0.
     let record: Int
 
-    /// The offset in the reply where the segment starts, or `nil` before the first segment.
+    /// The offset in the document where the segment starts, or `nil` before the first segment.
     let recordStart: UInt32?
 
     /// The number of the segment's UTF-16 code units before the place.

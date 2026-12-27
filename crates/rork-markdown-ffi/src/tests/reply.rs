@@ -1,8 +1,8 @@
-//! Tests of the exports that split a reply into parts and units.
+//! Tests of the exports that split a document into parts and units.
 
 use super::*;
 
-/// A reply layout from `rmd_reply_layout_create`, which is freed when it is dropped.
+/// A layout from `rmd_reply_layout_create`, which is freed when it is dropped.
 pub(super) struct Reply(*mut RmdReplyLayout);
 
 impl Reply {

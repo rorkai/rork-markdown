@@ -37,7 +37,8 @@ where the text around it does. Give a view without an ideal height, such as a ch
 frame with a height. When Dynamic Type changes, the Markdown view measures your view again.
 
 Your view reads the environment of the Markdown view, with its font and line height. If your view
-opens a sheet or a cover, <doc:ShowingImages#Show-a-picture-full-screen> describes a limit.
+opens a sheet or a cover, the section
+[Show a picture full screen](doc:ShowingImages#Show-a-picture-full-screen) describes a limit.
 
 ### Pick a kind of renderer
 

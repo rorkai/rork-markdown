@@ -194,8 +194,8 @@ func lastRowOfATableViewStaysAboveAKeyboardDuringATurn() async throws {
     #expect(abs(distance + 336) < 1)
 }
 
-/// A table view whose rows size themselves, with a short question above each reply, whose reader is
-/// at the end.
+/// A table view whose rows size themselves, with a short question above each document, whose reader
+/// is at the end.
 @MainActor
 private final class TableOfReplies: NSObject, UITableViewDataSource {
     let view: UITableView
@@ -242,8 +242,8 @@ private final class TableOfReplies: NSObject, UITableViewDataSource {
     /// ran none.
     private(set) var keysAtStartOfTurn: [String]?
 
-    /// The keys of the animations that the container of the last reply ran when the latest turn
-    /// began, or `nil` if the reply was not on screen.
+    /// The keys of the animations that the container of the last document ran when the latest turn
+    /// began, or `nil` if the document was not on screen.
     private(set) var keysOfLastReplyAtStartOfTurn: [String]?
 
     /// The height of the last row when the latest turn began, or `nil` if it was not on screen.
@@ -280,12 +280,12 @@ private final class TableOfReplies: NSObject, UITableViewDataSource {
         await settle()
     }
 
-    /// The view of the last reply, or `nil` if it is not on screen.
+    /// The view of the last document, or `nil` if it is not on screen.
     var lastReply: MarkdownSurfaceView? {
         lastCell.flatMap { surfaces(in: $0).first }
     }
 
-    /// The cell of the last reply, or `nil` if it is not on screen.
+    /// The cell of the last document, or `nil` if it is not on screen.
     var lastCell: UITableViewCell? {
         view.cellForRow(at: lastRow)
     }
@@ -305,7 +305,7 @@ private final class TableOfReplies: NSObject, UITableViewDataSource {
         return rowEnd - visibleEnd
     }
 
-    /// Lays the window out before and after the replies on screen have their layouts.
+    /// Lays the window out before and after the documents on screen have their layouts.
     private func settle() async {
         for _ in 0..<4 {
             window.layoutIfNeeded()
@@ -317,7 +317,7 @@ private final class TableOfReplies: NSObject, UITableViewDataSource {
         window.layoutIfNeeded()
     }
 
-    /// Returns the text of a reply with a number of paragraphs, which all name the row.
+    /// Returns the text of a document with a number of paragraphs, which all name the row.
     static func reply(_ row: Int, of paragraphs: Int) -> String {
         let sentences = String(repeating: "The gauge was clean at the visit. ", count: 12)
         return (0..<paragraphs).map { "Paragraph \($0) of reply \(row). " + sentences }

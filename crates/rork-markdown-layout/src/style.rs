@@ -1,4 +1,4 @@
-//! The look of a reply, as far as the text of its units depends on it.
+//! The look of a document, as far as the text of its units depends on it.
 //!
 //! The host names each font and each color of a [`LayoutStyle`] by a number of its own, so one
 //! style serves every font state, and a color can change with the color scheme without another

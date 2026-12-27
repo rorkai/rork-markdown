@@ -129,15 +129,15 @@ func listThatTheAppScrollsStartsATurnWhereItWas(laysOutFirst: Bool) async throws
     #expect(try #require(list.distanceOfFirstLineFromTop) < -100)
 }
 
-/// What ends the turn of a collection view for a reply before the animation is over.
+/// What ends the turn of a collection view for a document before the animation is over.
 private enum EarlyEnd: CaseIterable {
     /// UIKit or the app removes the animation.
     case animationIsRemoved
 
-    /// The view of the reply leaves the window.
+    /// The view of the document leaves the window.
     case viewLeavesTheWindow
 
-    /// The cell shows another reply.
+    /// The cell shows another document.
     case cellGetsAnotherReply
 
     /// The reader puts a finger on the collection view and lifts it again.
@@ -241,15 +241,15 @@ func readerInsideAReplyKeepsTheirLineInATurn(scrollsMeanwhile: Bool) async throw
     #expect(abs(newPlace.part - place.part) < 1.0 / 6)
 }
 
-/// How much text the replies of a list have.
+/// How much text the documents of a list have.
 ///
 /// ``long`` and ``short`` are taller than the list. A turn to the larger width makes them shorter by
 /// more than the list's height, so the reader at the end is past the new end until a view scrolls.
 private enum ReplyLength {
-    /// So much that a reply first shows with an estimated height.
+    /// So much that a document first shows with an estimated height.
     case long
 
-    /// So little, in a large font, that a reply has its exact height in its first frame.
+    /// So little, in a large font, that a document has its exact height in its first frame.
     case short
 
     /// As much as ``long``, but with a block of code at the end.
@@ -295,7 +295,7 @@ private final class MessageCell: UICollectionViewListCell {
     }
 }
 
-/// A collection view whose rows size themselves, with a short question above each tall reply.
+/// A collection view whose rows size themselves, with a short question above each tall document.
 ///
 /// A test turns it only once, because `docs/Testing.md` says that its cells follow only the first
 /// two changes of their height in the test runner.
@@ -390,16 +390,16 @@ private final class ListOfReplies {
         cell(ofRow: row).flatMap { surfaces(in: $0).first }
     }
 
-    /// Scrolls to the top of a row's reply and returns its layout.
+    /// Scrolls to the top of a row's document and returns its layout.
     func showReply(inRow row: Int) async throws -> ReplyLayout {
         try await scroll(toRow: row, distanceFromTop: 0)
         return try #require(surface(ofRow: row)?.reply)
     }
 
-    /// Gives the cell of a row the long reply two rows below, as a cell that the collection view uses
-    /// again gets the reply of another row.
+    /// Gives the cell of a row the long document two rows below, as a cell that the collection view
+    /// uses again gets the document of another row.
     ///
-    /// - Returns: The layout of the reply that the cell shows then.
+    /// - Returns: The layout of the document that the cell shows then.
     func showOtherReply(inRow row: Int) throws -> ReplyLayout {
         let shownCell = try #require(cell(ofRow: row))
         shownCell.contentConfiguration = Self.content(
@@ -411,32 +411,32 @@ private final class ListOfReplies {
         return try #require(surface(ofRow: row)?.reply)
     }
 
-    /// Returns the content offset of the top of a row's reply, or `nil` if the row has no cell.
+    /// Returns the content offset of the top of a row's document, or `nil` if the row has no cell.
     func top(ofRow row: Int) -> CGFloat? {
         surface(ofRow: row).map { $0.convert($0.bounds.origin, to: view).y }
     }
 
-    /// The distance from the end of the last reply down to the lower edge of the collection view,
-    /// where the animations of both begin, or `nil` if the reply is not on screen.
+    /// The distance from the end of the last document down to the lower edge of the collection
+    /// view, where the animations of both begin, or `nil` if the document is not on screen.
     var distanceOfLastLineFromBottom: CGFloat? {
         startOfAnimations.map { $0.visible.upperBound - $0.top - $0.reply.height }
     }
 
-    /// The distance from the upper edge of the collection view down to the line of the last reply
-    /// that the reader saw there, where the animations of both begin, or `nil` if the reply is not
-    /// on screen.
+    /// The distance from the upper edge of the collection view down to the line of the last
+    /// document that the reader saw there, where the animations of both begin, or `nil` if the
+    /// document is not on screen.
     var distanceOfFirstLineFromTop: CGFloat? {
         startOfAnimations.map { $0.top + $0.reply.anchor - $0.visible.lowerBound }
     }
 
-    /// The distance from the upper edge of the collection view down to the top of the last reply,
-    /// where the animations of both begin, or `nil` if the reply is not on screen.
+    /// The distance from the upper edge of the collection view down to the top of the last
+    /// document, where the animations of both begin, or `nil` if the document is not on screen.
     var distanceOfTextFromTop: CGFloat? {
         startOfAnimations.map { $0.top - $0.visible.lowerBound }
     }
 
-    /// The last reply with the content offsets of its top and of the visible area where their
-    /// animations begin, or `nil` if the reply is not on screen.
+    /// The last document with the content offsets of its top and of the visible area where their
+    /// animations begin, or `nil` if the document is not on screen.
     private var startOfAnimations:
         (reply: ReplyLayout, top: CGFloat, visible: ClosedRange<CGFloat>)?
     {
@@ -460,8 +460,8 @@ private final class ListOfReplies {
         return (reply, top, offset...(offset + height))
     }
 
-    /// Returns the first paragraph of a row's reply on screen and the part of its height that is
-    /// above the screen, or `nil` if the reply is not there.
+    /// Returns the first paragraph of a row's document on screen and the part of its height that is
+    /// above the screen, or `nil` if the document is not there.
     func placeInText(ofRow row: Int) -> (paragraph: ReplyUnitID, part: CGFloat)? {
         guard let reply = surface(ofRow: row)?.reply, let top = top(ofRow: row) else {
             return nil
@@ -504,7 +504,7 @@ private final class ListOfReplies {
         await mainRunLoopSleeps(times: 2)
     }
 
-    /// Scrolls to a distance below the top of a row's reply.
+    /// Scrolls to a distance below the top of a row's document.
     func scroll(toRow row: Int, distanceFromTop distance: CGFloat) async throws {
         view.scrollToItem(at: IndexPath(item: row, section: 0), at: .top, animated: false)
         await settle()
@@ -512,7 +512,7 @@ private final class ListOfReplies {
         await settle()
     }
 
-    /// Lays the window out before and after the replies on screen have their layouts.
+    /// Lays the window out before and after the documents on screen have their layouts.
     func settle() async {
         window.layoutIfNeeded()
         for surface in shownSurfaces {

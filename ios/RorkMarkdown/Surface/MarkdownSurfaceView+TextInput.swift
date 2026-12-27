@@ -46,7 +46,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         SurfaceTextPosition(reply?.textEnd)
     }
 
-    /// Whether the reply has laid-out text.
+    /// Whether the document has laid-out text.
     package var hasText: Bool {
         reply?.firstUnit != nil
     }
@@ -310,8 +310,8 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 
     /// Copies the selected text to the general pasteboard, as HTML and as plain text.
     ///
-    /// The view first shows the reply's latest layout, as ``showLatestLayoutNow()`` does, so that
-    /// it copies the text that the reader then sees.
+    /// The view first shows the document's latest layout, as ``showLatestLayoutNow()`` does, so
+    /// that it copies the text that the reader then sees.
     package override func copy(_ sender: Any?) {
         showLatestLayoutNow()
         if let selection {
@@ -366,8 +366,8 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 
     /// Returns the app's menu for the selected text, or `nil` for the menu of the system.
     ///
-    /// The view first shows the reply's latest layout, as ``showLatestLayoutNow()`` does, so that
-    /// the menu gets the text that the reader then sees.
+    /// The view first shows the document's latest layout, as ``showLatestLayoutNow()`` does, so
+    /// that the menu gets the text that the reader then sees.
     package func editMenu(
         for textRange: UITextRange,
         suggestedActions: [UIMenuElement]
@@ -409,7 +409,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         return super.canPerformAction(action, withSender: sender)
     }
 
-    /// Shows the reply's latest layout and makes the view the first responder.
+    /// Shows the document's latest layout and makes the view the first responder.
     ///
     /// The gesture then finds the text that the reader sees. As the first responder, the view lets
     /// the edit menu copy the selection.
@@ -430,8 +430,8 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         inputDelegate?.selectionDidChange(self)
     }
 
-    /// Ends the selection if the reply removed its text or changed the text before either of its
-    /// ends, and otherwise keeps it on the same text of the reply's latest layout.
+    /// Ends the selection if the document removed its text or changed the text before either of its
+    /// ends, and otherwise keeps it on the same text of the document's latest layout.
     ///
     /// If new text joined a selection's end to the character after it, such as a skin tone
     /// after an emoji, the selection grows to cover the whole character. The view asks UIKit to
@@ -503,7 +503,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 
 /// A position in the text of a ``MarkdownSurfaceView``.
 final class SurfaceTextPosition: UITextPosition {
-    /// The position, or `nil` in a reply without laid-out text.
+    /// The position, or `nil` in a document without laid-out text.
     let position: ReplyTextPosition?
 
     init(_ position: ReplyTextPosition?) {

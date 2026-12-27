@@ -152,7 +152,7 @@ impl Outline {
     /// The lines that stand for a curve where [`Self::extent_between`] looks for its ink.
     ///
     /// The Core Graphics of iOS intersects paths with fewer, which put the ink of a 53-point glyph
-    /// 0.01 points inside where `TextKit` breaks an underline (iOS 27.2 simulator, 2026-12-20).
+    /// 0.01 points inside where iOS breaks an underline (iOS 27.2 simulator, 2026-12-20).
     const LINES_PER_CURVE: u32 = 32;
 
     fn of(font: &FontInstance, glyph: u16) -> Option<Self> {

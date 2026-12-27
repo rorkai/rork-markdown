@@ -10,17 +10,17 @@ struct HostedSurface {
     let document: ReplyDocument
     let surface: MarkdownSurfaceView
 
-    /// Shows a reply in a surface.
+    /// Shows a document in a surface.
     ///
     /// - Parameters:
-    ///   - text: The reply's Markdown.
-    ///   - style: The fonts, colors and spacing of the reply.
-    ///   - isComplete: Whether the reply has all of its text, or more streams in later.
+    ///   - text: The document's Markdown.
+    ///   - style: The fonts, colors and spacing of the document.
+    ///   - isComplete: Whether the document has all of its text, or more streams in later.
     ///   - mathDelimiters: The TeX delimiters that the parser reads as math.
     ///   - viewportHeight: The height of the scroll view that shows the surface, or `nil` for the
     ///     window's height.
     ///   - userInterfaceStyle: The window's appearance.
-    ///   - jobs: Starts the reply's layout jobs, or `nil` to start each one at once.
+    ///   - jobs: Starts the document's layout jobs, or `nil` to start each one at once.
     /// - Throws: The error from `makeWindow()` if UIKit does not create a window.
     init(
         text: String,
@@ -69,13 +69,13 @@ struct HostedSurface {
         CATransaction.flush()
     }
 
-    /// Gives the surface the height of the reply, and the scroll view the size of the surface.
+    /// Gives the surface the height of the document, and the scroll view the size of the surface.
     func fitContent() {
         surface.frame.size.height = document.layout.height
         scrollView.contentSize = surface.frame.size
     }
 
-    /// Replaces the text of the reply, waits until it is laid out and shows it.
+    /// Replaces the text of the document, waits until it is laid out and shows it.
     func update(text: String, isComplete: Bool) async {
         document.update(text: text, isComplete: isComplete)
         await document.layout.laidOut()
@@ -135,8 +135,8 @@ func layerPixels(of surface: MarkdownSurfaceView) -> [UInt8] {
     return pixels
 }
 
-/// Returns the cards that a surface shows, which are the shown subviews of
-/// its subviews in a reply without views of renderers.
+/// Returns the cards that a surface shows, which are the shown subviews of its subviews in a
+/// document without views of renderers.
 @MainActor
 func cards(of surface: MarkdownSurfaceView) -> [UIView] {
     surface.subviews.flatMap(\.subviews).filter { !$0.isHidden }

@@ -153,7 +153,7 @@ unsafe extern "C" fn size_of_image(
     true
 }
 
-/// A font state with one font, a style, and the first unit of a part of a reply.
+/// A font state with one font, a style, and the first unit of a part of a document.
 struct Block {
     fonts: Fonts,
     style: *mut RmdLayoutStyle,

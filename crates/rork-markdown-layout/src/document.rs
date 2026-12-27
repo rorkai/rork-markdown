@@ -1,9 +1,9 @@
 //! Where the blocks of a document lie, while their text changes and is laid out.
 //!
-//! A [`DocumentLayout`] stacks the parts of a text that a [`DocumentContent`] splits into elements.
-//! A block without a layout has an estimated height. A host lays out elements on any thread and
-//! hands the fragments back with [`install`](DocumentLayout::install). Every change keeps the text
-//! at the reader's place where it is and reports how far that place moved.
+//! A [`DocumentLayout`] stacks the elements into which a [`DocumentContent`] splits the text. A
+//! block without a layout has an estimated height. A host lays out elements on any thread and hands
+//! the fragments back with [`install`](DocumentLayout::install). Every change keeps the text at the
+//! reader's place where it is and reports how far that place moved.
 //!
 //! # Frames
 //!
@@ -30,7 +30,7 @@
 //!
 //! # Examples
 //!
-//! The blocks of a text have estimated heights at first.
+//! The blocks of a new document have estimated heights at first.
 //!
 //! ```
 //! use std::sync::Arc;
@@ -485,7 +485,7 @@ impl<T> DocumentLayout<T> {
 
     /// Returns how many times the document got more text or ended since its first text.
     ///
-    /// Checked task boxes, or another text in its place, count only if they end the document.
+    /// Checked task boxes, or other text in its place, count only if they end the document.
     #[must_use]
     pub const fn update_count(&self) -> u64 {
         self.text.update_count

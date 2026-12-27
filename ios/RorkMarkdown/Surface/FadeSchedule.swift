@@ -1,10 +1,10 @@
 import QuartzCore
 
-/// When each word that a reply gains while it streams starts to fade in.
+/// When each word that a document gains while it streams starts to fade in.
 ///
-/// The schedule names a word by its place in the reply's source. The source only grows while the
-/// reply streams, so a word keeps its time in every new layout, and also when later text turns it
-/// into a link or a heading.
+/// The schedule names a word by its place in the source text. The source only grows while the
+/// document streams, so a word keeps its time in every new layout, and also when later text turns
+/// it into a link or a heading.
 struct FadeSchedule {
     /// The time in seconds that a word takes to fade in.
     static let duration: CFTimeInterval = 0.25
@@ -35,7 +35,7 @@ struct FadeSchedule {
     /// The steps that still fade in, in the order of their starts.
     private var steps: [Step] = []
 
-    /// The offset in the source up to which the view has shown the reply.
+    /// The offset in the source up to which the view has shown the document.
     ///
     /// Only text after it fades in.
     private(set) var shownEnd: Int
@@ -87,7 +87,7 @@ struct FadeSchedule {
         latestUpdate = now
     }
 
-    /// Notes that the view has shown the reply up to an offset in the source.
+    /// Notes that the view has shown the document up to an offset in the source.
     mutating func show(through end: Int) {
         shownEnd = max(shownEnd, end)
     }

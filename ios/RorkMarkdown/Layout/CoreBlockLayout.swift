@@ -5,10 +5,9 @@ package import UIKit
 /// One block or one table row laid out by the core at a fixed width, ready to draw, to select in
 /// and to hit-test.
 ///
-/// The core builds the text of the block, lays out its paragraphs and stacks them as TextKit 2
-/// does. A line keeps the space that its paragraph's line spacing adds below it, and a paragraph's
-/// spacing before it lies above its first line. The core picks the fonts of characters that the
-/// style's fonts cannot show.
+/// The core builds the text of the block, lays out its paragraphs and stacks them. A line keeps the
+/// space that its paragraph's line spacing adds below it, and a paragraph's spacing before it lies
+/// above its first line. The core picks the fonts of characters that the style's fonts cannot show.
 ///
 /// The core keeps the ink of each line clear of the ink of the lines above it. A line whose ink
 /// would reach into theirs grows by whole points above its glyphs. Only what box-drawing characters
@@ -41,7 +40,7 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// Whether lines wrap at ``width``.
     ///
-    /// The lines of a code block at the root of the reply do not wrap. A line wraps only past
+    /// The lines of a code block at the root of the document do not wrap. A line wraps only past
     /// ``maximumUnwrappedWidth``.
     package let wrapsLines: Bool
 
@@ -104,9 +103,9 @@ package final class CoreBlockLayout: UnitLayout {
     /// ``width``.
     ///
     /// It is larger than ``width`` only when lines do not wrap and in a display formula at the root
-    /// of the reply that is wider than its line. A line that does not wrap counts the whitespace at
-    /// its end as far as ``maximumUnwrappedWidth``, as in TextKit 2, though ``lines`` leave it out
-    /// of their bounds.
+    /// of the document that is wider than its line. A line that does not wrap counts the whitespace
+    /// at its end as far as ``maximumUnwrappedWidth``, though ``lines`` leave it out of their
+    /// bounds.
     package private(set) var contentWidth: CGFloat = 0
 
     /// The width in points at which a line that does not wrap at ``width`` wraps after all.
@@ -142,12 +141,12 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// The parts of formulas that scroll sideways on cards of their own, from the top.
     ///
-    /// A display formula at the root of the reply has none, because its whole block scrolls on one
-    /// card, across ``contentWidth``.
+    /// A display formula at the root of the document has none, because its whole block scrolls on
+    /// one card, across ``contentWidth``.
     package var formulaCards: [FormulaCard] { blockDrawing.formulaCards }
 
     /// The formulas that show their source and have not closed, by the offsets of their opening
-    /// delimiters in the reply's source.
+    /// delimiters in the source text.
     ///
     /// The core cannot typeset them, or `sourceFormulas` named them. A formula that grows past
     /// what the core typesets is one of them.
@@ -224,17 +223,17 @@ package final class CoreBlockLayout: UnitLayout {
     /// - Parameters:
     ///   - records: The records of the unit.
     ///   - style: The fonts, colors and spacing of the block. The layout does not keep the style,
-    ///     because the hundreds of layouts of a long reply would each hold a copy.
-    ///   - width: The width in points that the text wraps at. A width of 0 or less sets no
-    ///     limit, as it does for TextKit 2.
+    ///     because the hundreds of layouts of a long document would each hold a copy.
+    ///   - width: The width in points that the text wraps at. A width of 0 or less sets no limit.
     ///   - fonts: The font state that the core lays out the paragraphs with. The layout keeps the
     ///     fonts that it draws with, and not the state.
-    ///   - inset: The space in points between the left edge of the reply and a code block's card.
+    ///   - inset: The space in points between the left edge of the document and a code block's
+    ///     card.
     ///   - codeColors: The colors of the lines of a code block. Only a code block at the root
     ///     shows them.
     ///   - firstCodeLine: The index in the whole code block of the first line to lay out.
     ///   - sourceFormulas: The formulas that show their source without the core reading them, by
-    ///     the offsets of their opening delimiters in the reply's source.
+    ///     the offsets of their opening delimiters in the source text.
     ///   - imageRenderer: The renderer that gives the box of each image its size, or `nil` to show
     ///     the alternative text of every image.
     ///   - simplification: What the block gives up of its look.
@@ -287,7 +286,7 @@ package final class CoreBlockLayout: UnitLayout {
     ///   - records: The records of the unit.
     ///   - style: The style that the core built the text in.
     ///   - width: The width in points of the area that the block fills, or the distance from the
-    ///     left edge of the reply to the right edge of the table for a row.
+    ///     left edge of the document to the right edge of the table for a row.
     ///   - fonts: The font state that laid out the text.
     ///   - simplification: What the text gave up of its look.
     ///   - columns: Where the text of each cell of a table row can lie across the row, in points.
@@ -358,7 +357,7 @@ package final class CoreBlockLayout: UnitLayout {
     /// What the block gave up of its look.
     package let simplification: Simplification
 
-    /// The kind of the block at the root of the reply that the text comes from.
+    /// The kind of the block at the root of the document that the text comes from.
     private let rootKind: RecordKind?
 
     /// The space in points to the right of lines that do not wrap and of a wide display formula.
@@ -406,7 +405,7 @@ package final class CoreBlockLayout: UnitLayout {
     }
 
     /// Returns whether a UTF-16 code unit ends a line, so that a paragraph that holds nothing but
-    /// it is empty to TextKit 2.
+    /// it is empty.
     ///
     /// These are the characters after which the core adds an empty line at the end of its text,
     /// which leaves out U+000B.
@@ -420,7 +419,7 @@ package final class CoreBlockLayout: UnitLayout {
     /// Keeps the formulas of the text with whether they show their source.
     ///
     /// - Parameter formulas: The formulas in the order of the text, each with the offset of its
-    ///   opening delimiter in the reply's source.
+    ///   opening delimiter in the source text.
     private func placeFormulas(_ formulas: [(identity: UInt32, formula: LaidOutFormula)]) {
         guard !formulas.isEmpty else {
             return
@@ -1156,8 +1155,8 @@ package final class CoreBlockLayout: UnitLayout {
     ///
     /// Strikethroughs and underlines sit on whole pixels from the baseline on a display with
     /// `scale` pixels per point. An underline that joins fonts whose underlines differ in thickness
-    /// can have its top and bottom on half pixels. TextKit 2 draws both the same way (iOS 27.2
-    /// simulator, 2026-12-25). A rule spans the lines of its quote, also outside `range`.
+    /// can have its top and bottom on half pixels. iOS draws both the same way (iOS 27.2 simulator,
+    /// 2026-12-25). A rule spans the lines of its quote, also outside `range`.
     ///
     /// - Parameters:
     ///   - range: The indices in ``lines``. Indices outside ``lines`` have no rectangles.
@@ -1792,10 +1791,10 @@ package final class CoreBlockLayout: UnitLayout {
     /// line's start to the edge of the width, for a selection that started in an earlier paragraph.
     ///
     /// The core covers that indent before each later line of a paragraph, but it lays out each
-    /// paragraph on its own and cannot tell that the selection started before the paragraph.
-    /// TextKit 2 covers it before the first line too. As in the core, the rectangle at the line's
-    /// start grows when its text runs in the paragraph's direction, and a rectangle of its own
-    /// covers the indent otherwise.
+    /// paragraph on its own and cannot tell that the selection started before the paragraph. A
+    /// selection in a `UITextView` covers it before the first line too. As in the core, the
+    /// rectangle at the line's start grows when its text runs in the paragraph's direction, and a
+    /// rectangle of its own covers the indent otherwise.
     ///
     /// - Parameters:
     ///   - index: The index in ``lines`` of the paragraph's first line.

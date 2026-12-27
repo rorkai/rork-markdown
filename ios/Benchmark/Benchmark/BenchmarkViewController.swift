@@ -50,14 +50,14 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private var textMessages: [TextMessage] = []
     private var transcript: UIHostingController<SwiftUITranscript>?
 
-    /// The finished reply that the run opens once it has measured for half a second, or `nil`
-    /// when the run opens no reply or has opened it.
+    /// The finished document that the run opens once it has measured for half a second, or `nil`
+    /// when the run opens no document or has opened it.
     private var replyToOpen: TextMessage?
 
-    /// When the run opened its reply, or `nil` before it did.
+    /// When the run opened its document, or `nil` before it did.
     private var openTime: CFTimeInterval?
 
-    /// The time between opening a reply and the end of the run.
+    /// The time between opening a document and the end of the run.
     private static let secondsAfterOpening: CFTimeInterval = 3
 
     /// The timestamp of the first frame after the last message streamed all of its text, or `nil`
@@ -68,7 +68,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// last update, in which the last formulas lay out and draw.
     private static let secondsAfterMath: CFTimeInterval = 0.5
 
-    /// The highlighter of the run's streamed reply, or `nil` when the run colors no code.
+    /// The highlighter of the run's streamed document, or `nil` when the run colors no code.
     private var highlighter: BenchmarkHighlighter?
 
     /// The time in seconds from the start of a run until it measures.
@@ -89,14 +89,14 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// The phase that `relayout-markers` runs, or `nil` before its first phase.
     private var markerPhase: MarkerPhase?
 
-    /// The number of changes to the reply's text in the current phase of `relayout-markers`.
+    /// The number of changes to the document's text in the current phase of `relayout-markers`.
     private var markerEdits = 0
 
     /// The section whose first paragraph `relayout-markers` made longer, or `nil` while every
     /// section is short.
     private var longSection: Int?
 
-    /// Whether `relayout-markers` removed the last section of its reply.
+    /// Whether `relayout-markers` removed the last section of its document.
     private var isLastSectionRemoved = false
 
     /// The square that shows the phase of `relayout-markers` in its color.
@@ -870,7 +870,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         message.replace(with: BenchmarkDocuments.markers(longSection: section))
     }
 
-    /// Removes the last section of the marked reply or adds it again.
+    /// Removes the last section of the marked document or adds it again.
     private func setLastSectionRemoved(_ isRemoved: Bool) {
         guard let message = messages.first else {
             return
@@ -883,9 +883,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     }
 
     /// Switches the text size of `restyle-long` or the width of `resize-long`, and measures how
-    /// long the reply takes to show the change and to lay out again.
+    /// long the document takes to show the change and to lay out again.
     ///
-    /// A switch to the width and text size that the reply already has adds no sample.
+    /// A switch to the width and text size that the document already has adds no sample.
     private func relayout(_ kind: Scenario.Kind, step: Int) {
         let documents = messages.compactMap(\.existingDocument)
         let before = documents.map { ($0.width, $0.theme) }
@@ -1087,8 +1087,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         return nil
     }
 
-    /// Returns the place of a unit of a row's reply, or `nil` if the reply has no such laid-out
-    /// unit.
+    /// Returns the place of a unit of a row's document, or `nil` if the document has no such
+    /// laid-out unit.
     private func place(of unit: ReplyUnitID, in item: Int) -> ScreenPlace? {
         guard item < messages.count,
             let reply = messages[item].existingDocument?.reply.layout,
@@ -1294,7 +1294,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// The kind of renderer that drew the run's code blocks, or `nil` for the built-in block.
         var renderer: String?
 
-        /// Whether the run typeset the formulas of its reply, or `nil` when the reply holds none.
+        /// Whether the run typeset the formulas of its document, or `nil` when the document holds
+        /// none.
         var typesetsMath: Bool?
 
         /// The length of the last message's selection when the run ended.
@@ -1337,7 +1338,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         var jumps: VisibleJumps?
 
         /// How long the run's changes of width or text size took to show and to lay out the whole
-        /// reply, or `nil` for a scenario other than `restyle-long` and `resize-long`.
+        /// document, or `nil` for a scenario other than `restyle-long` and `resize-long`.
         var relayouts: RelayoutTimes?
 
         /// How long the code lines that ended during the run waited for a highlighter call to
@@ -1398,7 +1399,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         var item: Int
         var unit: ReplyUnitID
 
-        /// The distance in points from the top of the row's reply to the top of the unit.
+        /// The distance in points from the top of the row's document to the top of the unit.
         var unitTop: CGFloat
 
         /// The distance in points from the top of the collection view's bounds to the top of the
@@ -1693,7 +1694,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
     }
 
-    /// A change of the reply's width or text size, and how long the reply took to follow it.
+    /// A change of the document's width or text size, and how long the document took to follow it.
     private struct Relayout {
         /// When the change came, as `CACurrentMediaTime()` returns it.
         var start: CFTimeInterval
@@ -1702,7 +1703,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// or `nil` before then.
         var visibleMilliseconds: Double?
 
-        /// The time until the whole reply was laid out again, or `nil` before then and if
+        /// The time until the whole document was laid out again, or `nil` before then and if
         /// another change came first.
         var wholeMilliseconds: Double?
     }
@@ -1711,7 +1712,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private struct RelayoutTimes: Encodable {
         var changes: Int
 
-        /// The changes that the screen did not show, or that did not lay out the whole reply,
+        /// The changes that the screen did not show, or that did not lay out the whole document,
         /// before the next change or the end of the run.
         var unfinished: Int
 

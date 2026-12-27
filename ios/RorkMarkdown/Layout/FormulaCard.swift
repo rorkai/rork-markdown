@@ -4,7 +4,7 @@ package import CoreGraphics
 ///
 /// The name stays the same while text streams in after the part and when the width changes.
 package struct FormulaPieceID: Hashable, Sendable {
-    /// The UTF-16 offset of the formula's opening delimiter in the reply's source.
+    /// The UTF-16 offset of the formula's opening delimiter in the source text.
     package let formula: Int
 
     /// The UTF-16 offset of the part in the text of its formula.
@@ -13,7 +13,7 @@ package struct FormulaPieceID: Hashable, Sendable {
     /// Creates a name.
     ///
     /// - Parameters:
-    ///   - formula: The UTF-16 offset of the formula's opening delimiter in the reply's source.
+    ///   - formula: The UTF-16 offset of the formula's opening delimiter in the source text.
     ///   - offset: The UTF-16 offset of the part in the text of its formula.
     package init(formula: Int, offset: Int) {
         self.formula = formula

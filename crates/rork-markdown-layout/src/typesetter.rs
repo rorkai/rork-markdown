@@ -5,55 +5,53 @@
 //! one script and one bidi level. Adjacent style runs with the same font and style count as one run
 //! here, so splitting a run changes no glyphs. It then breaks the shaped text into lines greedily.
 //! A line holds the text up to the last break opportunity at which its content fits the width,
-//! which content does up to a thousandth of a point past the width, as in TextKit.
-//! Whitespace at the end of a line does not count toward the width and hangs past the line's end,
-//! as in TextKit. That covers a no-break space, the invisible characters that rule L1 below treats
-//! as whitespace and the invisible directional marks. A figure space and a narrow no-break space
-//! hang only on a line that ends at a break opportunity, right after a no-break space or at the end
-//! of the text, as in TextKit 2.
-//! On a line that starts and ends at a mandatory break, where the start and the end of the text
-//! count as such breaks, they hang like a space, and elsewhere only when nothing but spaces
-//! follows them. A tab counts, and so does a control character or a
-//! noncharacter such as U+001B or U+FFFF, which draws a glyph here. A grapheme cluster hangs only
-//! when all of its characters do. A line that breaks right after a soft hyphen draws it as the
-//! hyphen U+2010, or as a hyphen-minus when the font lacks that, and counts it toward the width,
-//! as TextKit 2 does. Anywhere else a soft hyphen stays invisible. When no opportunity fits, the
-//! line ends right after the last no-break space that fits, as in TextKit 2. When no such space
-//! fits either, it breaks between grapheme clusters, and it always holds at least one cluster.
-//! That break can pass a soft hyphen whose hyphen alone keeps the line from fitting, and the soft
-//! hyphen then stays invisible, as in TextKit 2. When the line fits up to such a soft hyphen in the
-//! word that it breaks, it ends right after the last no-break space that fits only when that space
-//! comes before the soft hyphen. Otherwise it breaks between grapheme clusters, and the spaces at
-//! its end count toward the width that it has to fit, though its content still ends before them.
-//! The line still ends right after that no-break space when the search checked more than 32
-//! possible line ends for each byte of the line that such a break gives. Only text whose content
-//! grows without growing wider gets there, as with glyphs of no advance or a large negative
-//! kerning, and the bound keeps the time of the layout linear in the length of the text.
+//! which content does up to a thousandth of a point past the width. Whitespace at the end of a line
+//! does not count toward the width and hangs past the line's end. That covers a no-break space, the
+//! invisible characters that rule L1 below treats as whitespace and the invisible directional
+//! marks. A figure space and a narrow no-break space hang only on a line that ends at a break
+//! opportunity, right after a no-break space or at the end of the text. On a line that starts and
+//! ends at a mandatory break, where the start and the end of the text count as such breaks, they
+//! hang like a space, and elsewhere only when nothing but spaces follows them. A tab counts, and so
+//! does a control character or a noncharacter such as U+001B or U+FFFF, which draws a glyph here. A
+//! grapheme cluster hangs only when all of its characters do. A line that breaks right after a soft
+//! hyphen draws it as the hyphen U+2010, or as a hyphen-minus when the font lacks that, and counts
+//! it toward the width. Anywhere else a soft hyphen stays invisible. When no opportunity fits, the
+//! line ends right after the last no-break space that fits. When no such space fits either, it
+//! breaks between grapheme clusters, and it always holds at least one cluster. That break can pass
+//! a soft hyphen whose hyphen alone keeps the line from fitting, and the soft hyphen then stays
+//! invisible. When the line fits up to such a soft hyphen in the word that it breaks, it ends right
+//! after the last no-break space that fits only when that space comes before the soft hyphen.
+//! Otherwise it breaks between grapheme clusters, and the spaces at its end count toward the width
+//! that it has to fit, though its content still ends before them. The line still ends right after
+//! that no-break space when the search checked more than 32 possible line ends for each byte of the
+//! line that such a break gives. Only text whose content grows without growing wider gets there, as
+//! with glyphs of no advance or a large negative kerning, and the bound keeps the time of the
+//! layout linear in the length of the text.
 //!
 //! The text is shaped once as a whole, leaving out each character that ends a line, such as a line
-//! feed or a form feed, which has no glyph, as it has no width in TextKit. A line can end where
-//! HarfRust marks a break unsafe, or inside a shaped cluster such as a ligature. The text on each
-//! side of such a break is then shaped again on its own, so that each line holds the glyphs of its
-//! own text. A line that breaks a word between shaped clusters, where no break opportunity lies,
-//! keeps the whole text's glyphs on each side instead, as TextKit 2 does, unless the line starts
-//! inside a cluster. To find where a line ends, only the text at its unsafe ends is shaped again, and the
-//! whole text's glyphs measure the rest. That text reaches to the nearest shaped cluster boundary
-//! where both sets of glyphs allow them to join, as HarfRust's flags for unsafe concatenation tell,
-//! but at most 16 shaped clusters away. When no such boundary lies that close, the measured width
-//! is only an estimate, and shaping the whole line again checks it. The search for where a line
-//! ends checks only some of the estimates, so a line can end before a later break opportunity that
-//! would fit once shaped again. The checks of estimates that measured as fitting and of those that
-//! measured too wide each cover no more than 32 times the length of the text up to the furthest
-//! line end that the search has measured, so the limit does not depend on the text after it. The
-//! ends right after no-break spaces have two such limits of their own, and the checks of whether
-//! only the hyphen at a soft hyphen keeps a line from fitting have one more, so that neither takes
-//! the checks of the break opportunities. Past its limit an estimate counts as too wide, so a long
-//! line in text whose glyphs seldom join, such as capitals that kern with every neighbor, can end
-//! early. A check of a line that ends at a soft hyphen can shape it three times, once to place a
-//! tab after it and with and without the hyphen. The search also stops after 16 possible line ends
-//! in a row whose content is too wide, and it stops checking the ends after no-break spaces after
-//! 16 such ends in a row. A line can end inside a shaped cluster only at one of the cluster's first
-//! 16 grapheme cluster boundaries. These bounds keep the time linear in the length of the text.
+//! feed or a form feed, which has no glyph and no width. A line can end where HarfRust marks a
+//! break unsafe, or inside a shaped cluster such as a ligature. The text on each side of such a
+//! break is then shaped again on its own, so that each line holds the glyphs of its own text. A
+//! line that breaks a word between shaped clusters, where no break opportunity lies, keeps the
+//! whole text's glyphs on each side instead, unless the line starts inside a cluster. To find where
+//! a line ends, only the text at its unsafe ends is shaped again, and the whole text's glyphs
+//! measure the rest. That text reaches to the nearest shaped cluster boundary where both sets of
+//! glyphs allow them to join, as HarfRust's flags for unsafe concatenation tell, but at most 16
+//! shaped clusters away. When no such boundary lies that close, the measured width is only an
+//! estimate, and shaping the whole line again checks it. The search for where a line ends checks
+//! only some of the estimates, so a line can end before a later break opportunity that would fit
+//! once shaped again. The checks of estimates that measured as fitting and of those that measured
+//! too wide each cover no more than 32 times the length of the text up to the furthest line end
+//! that the search has measured, so the limit does not depend on the text after it. The ends right
+//! after no-break spaces have two such limits of their own, and the checks of whether only the
+//! hyphen at a soft hyphen keeps a line from fitting have one more, so that neither takes the
+//! checks of the break opportunities. Past its limit an estimate counts as too wide, so a long line
+//! in text whose glyphs seldom join, such as capitals that kern with every neighbor, can end early.
+//! A check of a line that ends at a soft hyphen can shape it three times, once to place a tab after
+//! it and with and without the hyphen. The search also stops after 16 possible line ends in a row
+//! whose content is too wide, and it stops checking the ends after no-break spaces after 16 such
+//! ends in a row. A line can end inside a shaped cluster only at one of the cluster's first 16
+//! grapheme cluster boundaries. These bounds keep the time linear in the length of the text.
 //! HarfRust marks no break unsafe across more than 255 glyphs, so a change that shaping a line
 //! again makes there can make the line overflow the width.
 //!
@@ -64,50 +62,50 @@
 //! grapheme cluster counts as whitespace only when all of its characters do. Every other character
 //! that hangs, such as a no-break space, takes the paragraph level too, so all of the whitespace
 //! that hangs lies at the line's visual end. A soft hyphen that a line draws as a hyphen keeps its
-//! own level instead, so that the hyphen stays with the word before it, as in TextKit 2. A line of
-//! a left-to-right paragraph starts its content at the left edge of its box, and a line of a
-//! right-to-left paragraph ends its content at the right edge of its box, so the whitespace that
-//! hangs can lie past an edge. When a line's box has no end, as at an infinite width without a
-//! positive tail indent, the line starts its content at the left edge of its box.
+//! own level instead, so that the hyphen stays with the word before it. A line of a left-to-right
+//! paragraph starts its content at the left edge of its box, and a line of a right-to-left
+//! paragraph ends its content at the right edge of its box, so the whitespace that hangs can lie
+//! past an edge. When a line's box has no end, as at an infinite width without a positive tail
+//! indent, the line starts its content at the left edge of its box.
 //!
-//! When the paragraph style leaves the direction natural, TextKit 2 takes a paragraph's direction
-//! from its text before the first U+0085 alone, and when that text runs right to left, it takes the
-//! direction of the text after each U+0085 from that text alone. A right-to-left mark that starts
-//! a line follows those directions, but the layout still reorders and aligns every line by the
+//! When the paragraph style leaves the direction natural, iOS takes a paragraph's direction from
+//! its text before the first U+0085 alone. When that text runs right to left, iOS takes the
+//! direction of the text after each U+0085 from that text alone. A right-to-left mark that starts a
+//! line follows those directions, but the layout still reorders and aligns every line by the
 //! direction of its whole paragraph.
 //!
-//! The indents of the paragraph style give each line a box inside the width, as in TextKit 2. The
-//! first line of a paragraph starts at the first-line head indent and every other line at the head
-//! indent, where a negative indent counts as 0. A paragraph starts the text and follows each line
-//! feed, carriage return and U+2029, so the line after U+2028, U+0085 or a form feed takes the head
-//! indent. A positive tail indent ends each line that far from the edge that the head indents start
-//! from, and any other tail indent ends it that far before the opposite edge, but never past it.
-//! The indents start from the right edge when the style makes the paragraph right to left, and from
-//! the left edge otherwise, also when the text makes the paragraph right to left. When the box
-//! would hold no width, it ends at the opposite edge instead. When the head indent reaches that
-//! edge too, the box of a paragraph that the style makes right to left covers the width, and the
-//! box of any other paragraph starts at the right edge and is as wide as the width. TextKit 2
-//! differs for a paragraph whose text makes it right to left when that paragraph has a single line
-//! that does not fill its box, which it moves further right. It ends a four-letter Hebrew word in
-//! the 17-point system font 263.23 points from the left edge of a width of 100 points with head
-//! indents of 120, on macOS 27.0.1 (2026-12-18), where the layout ends it at the right edge of the
-//! box. The empty line after a last paragraph that holds nothing but a line end of one character
-//! lies at the left edge of the width whatever the indents and the direction. With an infinite
-//! width, a box ends at infinity unless a positive tail indent ends it. A paragraph that the style
-//! makes right to left then has no right edge to start from, and TextKit 2 puts its text at
-//! infinity. The layout starts its box at the left edge instead, or as far from it as a negative
-//! tail indent reaches, and makes it as wide as the box of a left-to-right paragraph.
+//! The indents of the paragraph style give each line a box inside the width. The first line of a
+//! paragraph starts at the first-line head indent and every other line at the head indent, where a
+//! negative indent counts as 0. A paragraph starts the text and follows each line feed, carriage
+//! return and U+2029, so the line after U+2028, U+0085 or a form feed takes the head indent. A
+//! positive tail indent ends each line that far from the edge that the head indents start from, and
+//! any other tail indent ends it that far before the opposite edge, but never past it. The indents
+//! start from the right edge when the style makes the paragraph right to left, and from the left
+//! edge otherwise, also when the text makes the paragraph right to left. When the box would hold no
+//! width, it ends at the opposite edge instead. When the head indent reaches that edge too, the box
+//! of a paragraph that the style makes right to left covers the width, and the box of any other
+//! paragraph starts at the right edge and is as wide as the width. iOS differs for a paragraph
+//! whose text makes it right to left when that paragraph has a single line that does not fill its
+//! box, which it moves further right. It ends a four-letter Hebrew word in the 17-point system font
+//! 263.23 points from the left edge of a width of 100 points with head indents of 120, on macOS
+//! 27.0.1 (2026-12-18), where the layout ends it at the right edge of the box. The empty line after
+//! a last paragraph that holds nothing but a line end of one character lies at the left edge of the
+//! width whatever the indents and the direction. With an infinite width, a box ends at infinity
+//! unless a positive tail indent ends it. A paragraph that the style makes right to left then has
+//! no right edge to start from, and iOS puts its text at infinity. The layout starts its box at the
+//! left edge instead, or as far from it as a negative tail indent reaches, and makes it as wide as
+//! the box of a left-to-right paragraph.
 //!
 //! A line box holds the largest ascent of the fonts of its text above the baseline. Below the
 //! baseline it holds the largest sum of a font's descent and its leading. A negative leading counts
 //! as 0, and so does a largest ascent, descent or sum below 0. A font instance with
-//! [`FontInstance::metrics`] adds those metrics as they are. On the iOS 26.5 and 27.2 simulators,
-//! TextKit 2 stacks lines this way with the unrounded ascender, descender and leading that UIKit
-//! gives each font that the text's attributes name (2026-12-20). It counts a font that fallback
-//! picks only once the attributes name it, as `fixAttributes(in:)` makes them do. It differs for
-//! a font whose leading is negative, though. Under a minimum line height of the font's
-//! `lineHeight` it ignores the leading as the layout does, but without a minimum it moves the
-//! lines after the first up by it.
+//! [`FontInstance::metrics`] adds those metrics as they are. The iOS 26.5 and 27.2 simulators stack
+//! lines this way with the unrounded ascender, descender and leading that UIKit gives each font
+//! that the text's attributes name (2026-12-20). They count a font that fallback picks only once
+//! the attributes name it, as `fixAttributes(in:)` makes them do. They differ for a font whose
+//! leading is negative, though. Under a minimum line height of the font's `lineHeight` they ignore
+//! the leading as the layout does, but without a minimum they move the lines after the first up by
+//! it.
 //!
 //! An instance without metrics takes them from its font's tables. Its ascent and its descent come
 //! from the font's `hhea` table, where Core Text reads them, each rounded to a whole point, and its
@@ -116,28 +114,26 @@
 //! baseline. Each value in points is u × ((s / e) × |d|), computed in `f64` with that grouping as
 //! Core Text computes it, where u is the value in font units, s the point size, e the units per em
 //! and d the d of the font's matrix. The point size and d are first read as the shortest decimals
-//! that round to their `f32` values. TextKit 2 on macOS 27.0.1 rounds the result, so an ascender of
-//! 750 units in a font of 1,000 units per em rounds to 13 at 18 points, because the product falls
-//! just below 13.5. It stacks lines this way for most fonts there, but it gives some fonts more
-//! height, such as Helvetica and Times. Core Text also enlarges the ascent and descent of the
-//! `AppleColorEmoji` face below 24 points, and from 28 points it sizes that font 0.0001 point
-//! larger, so an ascent of 28.5 points rounds up. The layout does neither. It does draw and advance
-//! the emoji of an instance whose `enlarges_small_emoji` is set as Core Text does, as
-//! `docs/TextEngine.md` says.
+//! that round to their `f32` values. macOS 27.0.1 rounds the result, so an ascender of 750 units in
+//! a font of 1,000 units per em rounds to 13 at 18 points, because the product falls just below
+//! 13.5. It stacks lines this way for most fonts there, but it gives some fonts more height, such
+//! as Helvetica and Times. Core Text also enlarges the ascent and descent of the `AppleColorEmoji`
+//! face below 24 points, and from 28 points it sizes that font 0.0001 point larger, so an ascent of
+//! 28.5 points rounds up. The layout does neither. It does draw and advance the emoji of an
+//! instance whose `enlarges_small_emoji` is set as Core Text does, as `docs/TextEngine.md` says.
 //!
 //! When the largest ascent and the largest descent of a line add up to less than the paragraph's
 //! minimum line height, the line grows by the difference above the glyphs and keeps the rest of its
 //! space below the baseline. In STIX Two Text at 20 points, with 15 points above the baseline, a
 //! descent of 5 and a line gap of 5, a line is 30 points high under a minimum of 25.
 //!
-//! A line that holds more than the characters that end it takes no metrics from their fonts, as in
-//! TextKit 2. Text that ends with a line end ends with an empty line. A line feed, a carriage
-//! return and U+2029 end a paragraph as well as a line, while a form feed, U+0085 and U+2028 end
-//! only a line. The empty line has the direction of the paragraph before it. It starts at the right
-//! edge of its box when the paragraph style makes the paragraph right to left and at the left edge
-//! of its box otherwise, as in TextKit 2. As in TextKit 2 too, the empty line takes the metrics of
-//! the font of the character before the line end when all of these hold, and those of the line
-//! end's own font otherwise.
+//! A line that holds more than the characters that end it takes no metrics from their fonts. Text
+//! that ends with a line end ends with an empty line. A line feed, a carriage return and U+2029 end
+//! a paragraph as well as a line, while a form feed, U+0085 and U+2028 end only a line. The empty
+//! line has the direction of the paragraph before it. It starts at the right edge of its box when
+//! the paragraph style makes the paragraph right to left and at the left edge of its box otherwise.
+//! The empty line takes the metrics of the font of the character before the line end when all of
+//! these hold, and those of the line end's own font otherwise.
 //!
 //! - The text's last paragraph fits on one line.
 //! - The paragraph holds at most 512 characters before its line end, in one font and text style.
@@ -171,7 +167,7 @@
 //! feed in another size on 2026-12-17, in 13 fonts that include Arial, Arial Unicode MS, Apple
 //! Symbols and the system font.
 //!
-//! TextKit 2 also takes the line end's font in these cases, which the layout does not reproduce.
+//! iOS also takes the line end's font in these cases, which the layout does not reproduce.
 //!
 //! - A character before the line end is drawn as more than one glyph, as the system font draws
 //!   U+0132 and U+FB01.
@@ -186,11 +182,11 @@
 //! line after it takes no metrics from a font and ignores the paragraph's minimum line height and
 //! line spacing. It is 14 points high with its baseline 11 points below its top, starts 14 points
 //! below the top of the line before it, which it can overlap, and starts at the left edge in either
-//! direction while keeping the paragraph's direction. TextKit 2 does both on macOS 27.0.1
-//! (2026-12-18). The iOS 26.5 and 27.2 simulators make that empty line 13.8 points high with its
-//! baseline 11.04 points below its top, and they leave the ascent and descent of Arial unrounded
-//! too. TextKit 2 does not end a line at U+000B, which ends a line here, so the layout adds no
-//! empty line after it and counts its font in the line's metrics.
+//! direction while keeping the paragraph's direction. macOS 27.0.1 does both (2026-12-18). The iOS
+//! 26.5 and 27.2 simulators make that empty line 13.8 points high with its baseline 11.04 points
+//! below its top, and they leave the ascent and descent of Arial unrounded too. iOS does not end a
+//! line at U+000B, which ends a line here, so the layout adds no empty line after it and counts its
+//! font in the line's metrics.
 //!
 //! The ink of a line covers the outlines and images of its glyphs where the font places them,
 //! taken as the box around each glyph's bounds once the font's matrix transforms them, except
@@ -210,48 +206,46 @@
 //! as `Å` in the next line. It reaches only as far as the font makes the strokes overlap, and
 //! growing the line would leave a gap in every directory tree with such a name.
 //!
-//! [`Typesetter::lay_out`] gives every character the font of its style run, so a character that
-//! the font lacks shapes to the missing glyph. [`Typesetter::lay_out_with_fallback`] gives a
-//! grapheme cluster that the font of its run cannot show a font that the platform picks, and gives
-//! the characters of a cluster that no font shows as a whole a font each, as TextKit's font fixing
-//! does.
+//! [`Typesetter::lay_out`] gives every character the font of its style run, so a character that the
+//! font lacks shapes to the missing glyph. [`Typesetter::lay_out_with_fallback`] gives a grapheme
+//! cluster that the font of its run cannot show a font that the platform picks, and gives the
+//! characters of a cluster that no font shows as a whole a font each.
 //!
 //! A tab moves the pen to a tab stop of the paragraph style, measured from the start of the line in
-//! the paragraph's direction. As in TextKit 2, it takes the first stop in the style's order that
-//! lies past the pen, so a stop after one that lies further on is never taken. When negative
-//! advances move the pen back before a stop that an earlier tab took, a later tab takes that stop
-//! again, as TextKit 2 does with a font whose kerning gives text a negative advance, observed on
-//! macOS 27.0.1 (2026-12-18). A stop lies at its location less the distance from the left edge of
-//! the width to the left edge of the line's box, measured from the start of the line. In a
-//! left-to-right paragraph, each stop so lies at its location from the left edge of the width. In a
-//! right-to-left paragraph whose box starts 20 points from the left edge, a stop at 30 lies 10
-//! points from the start of the line, which is its right edge. Past the style's stops, more stops
-//! follow every default tab interval, counted from the last stop in the style's order or from 0
-//! without one, and they align as natural alignment does. As in TextKit 2, a line breaks before a
-//! tab whose stop lies past the width of its box, so without an interval a tab past the last stop
-//! starts the next line even at an infinite width. A tab that starts a line without a stop past it
-//! stays on that line and moves the pen by nothing, where TextKit 2 lays out none of the text from
-//! that tab on. A line places at most 256 tabs, and it breaks before the next one in the same way,
-//! which TextKit 2 does not do. Before any other tab, a line breaks only where UAX #14 lets it, and
-//! after a tab it breaks as the text analysis describes.
+//! the paragraph's direction. It takes the first stop in the style's order that lies past the pen,
+//! so a stop after one that lies further on is never taken. When negative advances move the pen
+//! back before a stop that an earlier tab took, a later tab takes that stop again, as in a font
+//! whose kerning gives text a negative advance (macOS 27.0.1, 2026-12-18). A stop lies at its
+//! location less the distance from the left edge of the width to the left edge of the line's box,
+//! measured from the start of the line. In a left-to-right paragraph, each stop so lies at its
+//! location from the left edge of the width. In a right-to-left paragraph whose box starts 20
+//! points from the left edge, a stop at 30 lies 10 points from the start of the line, which is its
+//! right edge. Past the style's stops, more stops follow every default tab interval, counted from
+//! the last stop in the style's order or from 0 without one, and they align as natural alignment
+//! does. A line breaks before a tab whose stop lies past the width of its box, so without an
+//! interval a tab past the last stop starts the next line even at an infinite width. A tab that
+//! starts a line without a stop past it stays on that line and moves the pen by nothing, where iOS
+//! lays out none of the text from that tab on. A line places at most 256 tabs, and it breaks before
+//! the next one in the same way, which iOS does not do. Before any other tab, a line breaks only
+//! where UAX #14 lets it, and after a tab it breaks as the text analysis describes.
 //!
 //! The tabs at the end of a line can hang past the width, together with the whitespace around them,
-//! the figure space and the narrow no-break space included. They hang only in TextKit 2's check of
-//! whether a line holds the rest of its paragraph, which a later paragraph describes, so only on a
-//! line that starts the text or follows a character that ends a line, and that also ends the text
-//! or at such a character. The content before those tabs still has to end within the width itself,
+//! the figure space and the narrow no-break space included. They hang only in the check of whether
+//! a line holds the rest of its paragraph, which a later paragraph describes, so only on a line
+//! that starts the text or follows a character that ends a line, and that also ends the text or at
+//! such a character. The content before those tabs still has to end within the width itself,
 //! without the thousandth of a point that content can otherwise reach past it. Every other line,
 //! and such a line once that check fails, has to fit its tabs, so after a soft break such tabs move
-//! to a line of their own unless their stop fits, as in TextKit 2.
+//! to a line of their own unless their stop fits.
 //!
-//! In a right-to-left paragraph, TextKit 2 ends the text between a tab whose stop aligns left and
-//! the next tab, or the end of the line, at the stop when it fits between the tab and the stop with
-//! room to spare. Otherwise that text starts at the stop, as it always does after a tab whose stop
-//! has natural alignment. The whitespace that hangs at the end of the line counts toward the text
-//! after the last tab with the advances that the whole text's glyphs give it, even where the line's
-//! own glyphs differ.
+//! In a right-to-left paragraph, the text between a tab whose stop aligns left and the next tab, or
+//! the end of the line, ends at the stop when it fits between the tab and the stop with room to
+//! spare. Otherwise that text starts at the stop, as it always does after a tab whose stop has
+//! natural alignment. The whitespace that hangs at the end of the line counts toward the text after
+//! the last tab with the advances that the whole text's glyphs give it, even where the line's own
+//! glyphs differ.
 //!
-//! TextKit 2 checks whether a line with tabs fits in two steps. First, it places the tabs where it
+//! Whether a line with tabs fits takes two checks. The first one places the tabs where the line
 //! draws them. In a right-to-left paragraph, the text after the line's last tab then runs on past
 //! the line, as far as the text from the start of the line fits the width while tabs advance by
 //! nothing, which matters when the stop of that tab aligns left. A line that does not fit that way
@@ -270,20 +264,19 @@
 //! Unlike the whitespace that hangs, the tabs and whitespace at the end of a line's content count
 //! toward the width of the line, but only as far as the end of the line's box. On a left-to-right
 //! line, such a tab or whitespace that no other content follows in visual order still moves the pen
-//! on past the box, as far as a finite width of the paragraph, so that a tab reaches its stop
-//! there, as TextKit 2 selects it. Where rule L2 of UAX #9 puts other content after it, it moves
-//! the pen no further than the end of the box, so that content stays where it is. On a line that
-//! holds a formula, all of them do. A line that ends before a tab past the last stop draws no
-//! hyphen at a soft hyphen. The layout does all of this the same way. It differs from TextKit 2
-//! where TextKit 2 measures a tab by the advance of its glyph, which the layout never does.
-//! TextKit 2 lays out a line that draws a hyphen at a soft hyphen again without tab stops, so that
-//! its tabs advance by their glyphs. It also ends a line before a tab past the last stop whenever
-//! the text before that tab fits the width with every tab at the advance of its glyph, and lets
-//! that line run past the width. The layout keeps the tab stops on the first line and breaks the
-//! second where its tabs fit. On a line that follows a line separator and whose box starts past the
-//! left edge of the width, TextKit 2 also keeps a tab that no stop lies past, at a place that
-//! observations on macOS 27.0.1 (2026-12-18) do not explain. The layout ends the line before that
-//! tab, as TextKit 2 does on the first line of a paragraph.
+//! on past the box, as far as a finite width of the paragraph, so that a tab reaches its stop there
+//! and a selection covers it. Where rule L2 of UAX #9 puts other content after it, it moves the pen
+//! no further than the end of the box, so that content stays where it is. On a line that holds a
+//! formula, all of them do. A line that ends before a tab past the last stop draws no hyphen at a
+//! soft hyphen. The layout differs from iOS where iOS measures a tab by the advance of its glyph,
+//! which the layout never does. iOS lays out a line that draws a hyphen at a soft hyphen again
+//! without tab stops, so that its tabs advance by their glyphs. It also ends a line before a tab
+//! past the last stop whenever the text before that tab fits the width with every tab at the
+//! advance of its glyph, and lets that line run past the width. The layout keeps the tab stops on
+//! the first line and breaks the second where its tabs fit. On a line that follows a line separator
+//! and whose box starts past the left edge of the width, iOS also keeps a tab that no stop lies
+//! past, at a place that observations on macOS 27.0.1 (2026-12-18) do not explain. The layout ends
+//! the line before that tab, as iOS does on the first line of a paragraph.
 //!
 //! An inline formula, which [`InlineFormula`] describes, is a left-to-right isolate. The analysis
 //! keeps its U+2066 and U+2069 and reads every character between them as a neutral one, so the
@@ -307,14 +300,14 @@
 //! piece without glyphs. It has no isolate, so it takes the bidi level and the break opportunities
 //! that the analysis gives its U+FFFC.
 //!
-//! Every behavior of TextKit and Core Text that this module describes is that of macOS 27.0.1,
-//! observed on 2026-12-16, except the behaviors under a font matrix, the grouping and rounding of
-//! line metrics and the size of Apple Color Emoji from 28 points. `docs/TextEngineMeasurements.md`
-//! records those for macOS 27.0.1 and the iOS 27.2 simulator on 2026-12-17. The empty line after a
-//! line end, the minimum line height, the tolerance of the width and the default tab stops were
-//! observed on macOS 27.0.1 on 2026-12-17. The indents, the style's tab stops and the default tab
-//! interval were observed on macOS 27.0.1 on 2026-12-18, and checked in the system font on the iOS
-//! 26.5 and 27.2 simulators the same day.
+//! Every behavior of iOS that this module describes was observed on macOS 27.0.1, which has the
+//! same text system, on 2026-12-16, except the behaviors under a font matrix, the grouping and
+//! rounding of line metrics and the size of Apple Color Emoji from 28 points.
+//! `docs/TextEngineMeasurements.md` records those for macOS 27.0.1 and the iOS 27.2 simulator on
+//! 2026-12-17. The empty line after a line end, the minimum line height, the tolerance of the width
+//! and the default tab stops were observed on macOS 27.0.1 on 2026-12-17. The indents, the style's
+//! tab stops and the default tab interval were observed on macOS 27.0.1 on 2026-12-18, and checked
+//! in the system font on the iOS 26.5 and 27.2 simulators the same day.
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -367,8 +360,8 @@ pub struct StyleRun {
 #[non_exhaustive]
 pub enum TabAlignment {
     /// The text after the tab starts at the stop in a left-to-right paragraph. In a right-to-left
-    /// paragraph it ends at the stop when it fits between the tab and the stop with room to
-    /// spare, and starts at the stop otherwise, as in TextKit 2.
+    /// paragraph it ends at the stop when it fits between the tab and the stop with room to spare,
+    /// and starts at the stop otherwise.
     Left,
     /// The text after the tab starts at the stop in the paragraph's direction.
     Natural,
@@ -384,7 +377,8 @@ pub struct TabStop {
     pub alignment: TabAlignment,
 }
 
-/// TextKit's default tab stops, which align left and lie every 28 points from 28 to 336.
+/// The default tab stops of an `NSParagraphStyle`, which align left and lie every 28 points from 28
+/// to 336.
 pub const DEFAULT_TAB_STOPS: [TabStop; 12] = [
     left_tab_stop(28.0),
     left_tab_stop(56.0),
@@ -408,8 +402,7 @@ const fn left_tab_stop(location: f64) -> TabStop {
     }
 }
 
-/// How the lines of a paragraph fill its width and stack, as an `NSParagraphStyle` sets them in
-/// TextKit.
+/// How the lines of a paragraph fill its width and stack, as an `NSParagraphStyle` sets them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParagraphStyle<'a> {
     /// The width in points that lines break to fit, or infinity for none. Lines then wrap only
@@ -436,16 +429,15 @@ pub struct ParagraphStyle<'a> {
     /// describe the box of a line that the indents leave no room for, which can reach past the
     /// width, and a tab can move text past the edge too.
     pub tail_indent: f64,
-    /// The tab stops. A tab moves to the first of them in this order that lies past the text
-    /// before it by at least a thousandth of a point, as in TextKit 2, which does not sort them.
-    /// When `default_tab_interval` is more than 0, the last of them only has to lie past the text
-    /// by more than `f32::EPSILON` points. A line places at most 256 tabs and breaks before the
-    /// next, which TextKit 2 does not do.
+    /// The tab stops. A tab moves to the first of them in this order that lies past the text before
+    /// it by at least a thousandth of a point. They are not sorted. When `default_tab_interval` is
+    /// more than 0, the last of them only has to lie past the text by more than `f32::EPSILON`
+    /// points. A line places at most 256 tabs and breaks before the next, which iOS does not do.
     pub tab_stops: &'a [TabStop],
     /// The distance in points between the tab stops that follow the last of `tab_stops`, which
     /// align as [`TabAlignment::Natural`] does, or 0 for no more stops. When it is more than 0, a
     /// tab takes these stops, and the last of `tab_stops` too, when they lie past the text before
-    /// it by more than `f32::EPSILON` points, as in TextKit 2.
+    /// it by more than `f32::EPSILON` points.
     pub default_tab_interval: f64,
     /// The least height of a line box without the space below its largest descent, in points.
     /// The empty line after a last paragraph that holds nothing but a line end of one character
@@ -472,10 +464,10 @@ pub struct ParagraphStyle<'a> {
 }
 
 impl Default for ParagraphStyle<'_> {
-    /// Returns a style with an infinite width, no indents and TextKit's default tab stops with no
-    /// interval after them. It has no minimum line height, no line spacing and no language, and it
-    /// leaves the direction natural, so each paragraph takes the direction of its first strong
-    /// character.
+    /// Returns a style with an infinite width, no indents and the default tab stops of an
+    /// `NSParagraphStyle` with no interval after them. It has no minimum line height, no line
+    /// spacing and no language, and it leaves the direction natural, so each paragraph takes the
+    /// direction of its first strong character.
     fn default() -> Self {
         Self {
             width: f64::INFINITY,
@@ -517,7 +509,7 @@ impl InlineObject<'_> {
 }
 
 /// A box that takes the place of a U+FFFC in the text, where the host shows a picture or another
-/// view of its own, as `NSTextAttachment` does in TextKit.
+/// view of its own, as an `NSTextAttachment` does.
 ///
 /// The host gives the size of the box, which sits on the baseline. The box follows the order of the
 /// text around it, and a line can break before it and after it where UAX #14 lets a line break
@@ -561,8 +553,8 @@ pub struct InlineFormula<'a> {
     /// that closes the isolate. An open formula ends the text, and its source can end with a
     /// U+2069 of its own.
     pub closed: bool,
-    /// The formula's identity, which is the offset of its opening delimiter in the reply's
-    /// source, in UTF-16 code units, and which its pieces in the display list keep.
+    /// The formula's identity, which is the offset of its opening delimiter in the source text, in
+    /// UTF-16 code units, and which its pieces in the display list keep.
     pub identity: u32,
     /// The formula typeset from the text between U+2066 and U+2069, whose source offsets count
     /// from the end of U+2066.
@@ -601,8 +593,8 @@ pub struct DisplayFormula<'a> {
     pub range: Range<u32>,
     /// Whether the formula's closing delimiter has arrived.
     pub closed: bool,
-    /// The formula's identity, which is the offset of its opening delimiter in the reply's
-    /// source, in UTF-16 code units, and which its piece in the display list keeps.
+    /// The formula's identity, which is the offset of its opening delimiter in the source text, in
+    /// UTF-16 code units, and which its piece in the display list keeps.
     pub identity: u32,
     /// The formula typeset from the text in `range` in display style, as one piece.
     pub layout: &'a FormulaLayout,
@@ -814,24 +806,23 @@ impl Typesetter {
 
     /// Lays out a paragraph and replaces what `line_groups` held with its display list.
     ///
-    /// `runs` gives each byte of `text` its font instance and text style, and each run's font is
-    /// an index into `fonts`. A run that ends inside a grapheme cluster ends at the cluster's end
+    /// `runs` gives each byte of `text` its font instance and text style, and each run's font is an
+    /// index into `fonts`. A run that ends inside a grapheme cluster ends at the cluster's end
     /// instead, so the cluster takes the font and the style of its first character, and a run that
     /// this leaves without text drops out. A host can find clusters by another rule, as Swift's
     /// `Character` ends one inside the Balinese conjunct U+1B13 U+1B44 U+1B31, which the layout
-    /// keeps whole (iOS 27.2 simulator, 2026-12-20).
-    /// `objects` gives the inline formulas and the attachments in the order of the text, which
-    /// [`InlineObject`] describes. `style` sets the width and how the lines stack. Lines stack
-    /// from y = 0, and each one starts `style.line_spacing` below the bottom of the line before.
-    /// Empty text has no lines. When the last character of `text` ends a line, such as a line
-    /// feed, an empty line follows it, as in TextKit 2. U+000B ends a line inside the text, but a
-    /// final U+000B adds no empty line, because TextKit 2 ends no line at U+000B. The line of a
-    /// paragraph that holds nothing but a line end of one character holds the line spacing
-    /// before it at its bottom instead. When the last paragraph is such a paragraph, the empty
-    /// line after it is 14 points high and starts 14 points below the top of the line before it,
-    /// whatever the minimum line height and line spacing, as the module docs describe. That
-    /// empty line can overlap the line before it, but no line ever starts above the one before
-    /// it.
+    /// keeps whole (iOS 27.2 simulator, 2026-12-20). `objects` gives the inline formulas and the
+    /// attachments in the order of the text, which [`InlineObject`] describes. `style` sets the
+    /// width and how the lines stack. Lines stack from y = 0, and each one starts
+    /// `style.line_spacing` below the bottom of the line before. Empty text has no lines. When the
+    /// last character of `text` ends a line, such as a line feed, an empty line follows it. U+000B
+    /// ends a line inside the text, but a final U+000B adds no empty line, because iOS ends no line
+    /// at U+000B. The line of a paragraph that holds nothing but a line end of one character holds
+    /// the line spacing before it at its bottom instead. When the last paragraph is such a
+    /// paragraph, the empty line after it is 14 points high and starts 14 points below the top of
+    /// the line before it, whatever the minimum line height and line spacing, as the module docs
+    /// describe. That empty line can overlap the line before it, but no line ever starts above the
+    /// one before it.
     ///
     /// Each line group holds at most 32 lines and 4,096 glyphs, and a line with more glyphs
     /// continues into the next line groups. The text ranges of its entries together cover the
@@ -879,11 +870,11 @@ impl Typesetter {
     /// Lays out a paragraph as [`Self::lay_out`] does, but gives each grapheme cluster that the
     /// font of its style run cannot show a font that `provider` picks.
     ///
-    /// The fonts are those that `provider` holds. Clusters take their fonts in order, as TextKit's
-    /// font fixing gives them, and the [`fallback`](crate::fallback) module defines when a font
-    /// covers a cluster or fits its presentation, and what more a font that a cluster keeps
-    /// needs. A cluster keeps the font of its run when that font covers it. Otherwise it keeps the
-    /// font of the cluster before it when all of these hold.
+    /// The fonts are those that `provider` holds. Clusters take their fonts in order, and the
+    /// [`fallback`](crate::fallback) module defines when a font covers a cluster or fits its
+    /// presentation, and what more a font that a cluster keeps needs. A cluster keeps the font of
+    /// its run when that font covers it. Otherwise it keeps the font of the cluster before it when
+    /// all of these hold.
     ///
     /// - Both clusters have the same font in their runs.
     /// - The run's font has no glyph for the cluster's first character.
@@ -1786,10 +1777,10 @@ impl Typesetter {
     }
 
     /// Records for each break opportunity, and for the end of the text after the last one, the
-    /// index of the first opportunity at or after it where a line can end, as
-    /// [`Self::can_end_at`] tells, and keeps only the ends after no-break spaces where a line can
-    /// end. Of the ends after no-break spaces in a row, it keeps only the last, where TextKit 2
-    /// ends a line that fits up to any of them, because the spaces before that end hang.
+    /// index of the first opportunity at or after it where a line can end, as [`Self::can_end_at`]
+    /// tells, and keeps only the ends after no-break spaces where a line can end. Of the ends after
+    /// no-break spaces in a row, it keeps only the last, where a line ends that fits up to any of
+    /// them, because the spaces before that end hang.
     ///
     /// It then records for each kept end the index after the last of the ends from it on that hold
     /// the same content as it does on a line from the start of the text, which ends at the smaller
@@ -1856,21 +1847,21 @@ impl Typesetter {
     /// The line ends at the last break opportunity whose content fits, looking no further than
     /// [`MAX_REACH`] opportunities in a row whose content is too wide, as [`Self::check`] counts
     /// them. It skips an opportunity before a tab that UAX #14 does not have when the tab's stop
-    /// fits after the line, as [`before_tab`](crate::analysis::BreakOpportunity::before_tab)
-    /// tells. When none fits, the line breaks inside the word that ends at the first opportunity
-    /// it looked at. A soft hyphen whose hyphen alone keeps the content from fitting does not end
-    /// that word, as in TextKit 2. The line's own glyphs tell whether only the hyphen keeps it from
-    /// fitting when the whole text's glyphs measured it. A line that breaks inside the word right
-    /// after a soft hyphen draws it as a hyphen when the hyphen fits, and a line that holds all of
-    /// the word also holds the text that hangs after it.
+    /// fits after the line, as [`before_tab`](crate::analysis::BreakOpportunity::before_tab) tells.
+    /// When none fits, the line breaks inside the word that ends at the first opportunity it looked
+    /// at. A soft hyphen whose hyphen alone keeps the content from fitting does not end that word.
+    /// The line's own glyphs tell whether only the hyphen keeps it from fitting when the whole
+    /// text's glyphs measured it. A line that breaks inside the word right after a soft hyphen
+    /// draws it as a hyphen when the hyphen fits, and a line that holds all of the word also holds
+    /// the text that hangs after it.
     ///
     /// A line that breaks inside that word ends right after the last no-break space in it that
-    /// fits, as TextKit 2 ends it before it breaks between grapheme clusters, and the spaces before
-    /// that end hang as at a break opportunity. In Arial at 17 points and 60 points wide,
-    /// `"aaaa\u{A0}bbbbbbbbbbbb"` ends its first line after the no-break space though a `b` still
-    /// fits, as on macOS 27.0.1 (2026-12-18). Other characters that forbid a break there, such as
-    /// the figure space and the word joiner, give no such end. The search checks these ends as
-    /// candidates in the text's order with the opportunities before the end of that word, as
+    /// fits, and only otherwise between grapheme clusters, and the spaces before that end hang as
+    /// at a break opportunity. In Arial at 17 points and 60 points wide, `"aaaa\u{A0}bbbbbbbbbbbb"`
+    /// ends its first line after the no-break space though a `b` still fits, as on macOS 27.0.1
+    /// (2026-12-18). Other characters that forbid a break there, such as the figure space and the
+    /// word joiner, give no such end. The search checks these ends as candidates in the text's
+    /// order with the opportunities before the end of that word, as
     /// [`Self::check_no_break_space_ends`] does, so an opportunity that fits always ends the line
     /// past them. When the last of them that fits comes after a soft hyphen whose hyphen alone
     /// keeps the content from fitting, the line breaks between grapheme clusters instead, as
@@ -2140,11 +2131,11 @@ impl Typesetter {
         })
     }
 
-    /// Returns whether the line from `start` ends at the break opportunity at `index` before a
-    /// tab whose stop fits `width` after the line, together with the marks that stay with the tab,
-    /// as [`Analysis::keeps_with_tab`] tells, where TextKit 2 does not end a line unless UAX #14
-    /// lets it. The text is `length` long. The marks are looked for only once the tab fits, which
-    /// it does for at most one line before it.
+    /// Returns whether the line from `start` ends at the break opportunity at `index` before a tab
+    /// whose stop fits `width` after the line, together with the marks that stay with the tab, as
+    /// [`Analysis::keeps_with_tab`] tells, where a line does not end unless UAX #14 lets it. The
+    /// text is `length` long. The marks are looked for only once the tab fits, which it does for at
+    /// most one line before it.
     fn ends_before_fitting_tab(
         &mut self,
         text: &str,
@@ -2204,10 +2195,10 @@ impl Typesetter {
         )
     }
 
-    /// Returns whether the line from `start` to `end` ends right before a tab that no tab stop
-    /// lies past once `glyphs` move the pen, where TextKit 2 draws no hyphen at a soft hyphen, as
-    /// it draws none at an infinite width. [`Glyphs::Own`] shapes the line again, so only a line
-    /// whose end is chosen or whose check is budgeted measures it that way.
+    /// Returns whether the line from `start` to `end` ends right before a tab that no tab stop lies
+    /// past once `glyphs` move the pen, where the line draws no hyphen at a soft hyphen, as it
+    /// draws none at an infinite width. [`Glyphs::Own`] shapes the line again, so only a line whose
+    /// end is chosen or whose check is budgeted measures it that way.
     fn ends_before_unplaced_tab(
         &mut self,
         text: &str,
@@ -2684,7 +2675,7 @@ impl Typesetter {
     /// [`shape::leading_mark`] finds there in the font of the item at `start`. The line must also
     /// draw a hyphen at a soft hyphen, as `hyphenated` tells, or hold a tab before `content_end`,
     /// or end its content right before a tab, with at most invisible characters that hang, such as
-    /// U+200E, in between. TextKit 2 measures such a line with the mark where it draws it, as
+    /// U+200E, in between. Such a line is measured with the mark where it draws it, as
     /// [`Self::build_portions`] describes.
     fn checked_line_start(
         &self,
@@ -2899,10 +2890,10 @@ impl Typesetter {
     ///
     /// A line that starts the text or follows a break where a line must end, and that ends at such
     /// a break, also fits when its content fits with its tab stops measured from the left edge of
-    /// the width, as [`TabOrigin::Width`] places them, because TextKit 2 first checks whether the
-    /// rest of the paragraph fits that way. That check grants the content no tolerance past
-    /// `width`, as observed on macOS 27.0.1 (2026-12-18). A right-to-left line then fits with all
-    /// of the text after its last tab, whitespace included.
+    /// the width, as [`TabOrigin::Width`] places them, because iOS measures them from there when it
+    /// checks whether the rest of a paragraph fits on one line. That check grants the content no
+    /// tolerance past `width`, as observed on macOS 27.0.1 (2026-12-18). A right-to-left line then
+    /// fits with all of the text after its last tab, whitespace included.
     #[expect(
         clippy::too_many_arguments,
         reason = "the check needs the line, its measured advance, the width and the glyphs that measure it"
@@ -2978,10 +2969,10 @@ impl Typesetter {
     /// where the line draws it, whatever `origin` is.
     ///
     /// In a right-to-left paragraph, the text after the line's last tab runs on past the line, as
-    /// far as [`Self::following_end`] tells for `width`, because TextKit 2 places that tab with the
-    /// text that follows it when it checks whether the line fits, which changes where the tab goes
-    /// when its stop aligns left. With [`TabOrigin::Width`], the tabs and whitespace at the end of
-    /// the content that hang, as [`Self::hanging_tabs`] finds them, still need tab stops, but the
+    /// far as [`Self::following_end`] tells for `width`, because the check of whether the line fits
+    /// places that tab with the text that follows it, which changes where the tab goes when its
+    /// stop aligns left. With [`TabOrigin::Width`], the tabs and whitespace at the end of the
+    /// content that hang, as [`Self::hanging_tabs`] finds them, still need tab stops, but the
     /// content ends before them. The pen then adds the advances of the tabs to the advance of the
     /// glyphs, whether or not anything hangs, so that both sums round alike.
     #[expect(
@@ -3093,13 +3084,13 @@ impl Typesetter {
         Ok(pen)
     }
 
-    /// Returns where the text that follows the content of the line from `start` to
-    /// `content_end` ends for its last tab, when TextKit 2 checks whether the line fits `width`
-    /// in a right-to-left paragraph. That text ends at the next tab or at the characters that end
-    /// the line where it must end, and never before the content ends. It runs only as far as the
-    /// text from `start`, measured as [`Self::measure`] measures it, fits `width` while tabs
-    /// advance by nothing. That measure grows with the text, so the furthest end that fits is
-    /// found once for the line and the text up to the next tab, and kept in [`Self::following`].
+    /// Returns where the text that follows the content of the line from `start` to `content_end`
+    /// ends for its last tab, for the check of whether the line fits `width` in a right-to-left
+    /// paragraph. That text ends at the next tab or at the characters that end the line where it
+    /// must end, and never before the content ends. It runs only as far as the text from `start`,
+    /// measured as [`Self::measure`] measures it, fits `width` while tabs advance by nothing. That
+    /// measure grows with the text, so the furthest end that fits is found once for the line and
+    /// the text up to the next tab, and kept in [`Self::following`].
     fn following_end(
         &mut self,
         text: &str,
@@ -3175,11 +3166,11 @@ impl Typesetter {
     /// Returns where the tabs and whitespace at the end of the content of the line from `start`
     /// to `candidate.end` start, when they hold a tab and hang, or `None`.
     ///
-    /// In TextKit 2 they hang on a line that starts the text or follows a break where a line
-    /// must end, and that ends the text or at such a break, when it checks whether the line holds
-    /// the rest of the paragraph, as [`TabOrigin::Width`] places the tabs. Every other line has to
-    /// fit its tabs, so a tab at the end of a line that follows a soft break moves to a line of its
-    /// own unless its tab stop fits, as [`Self::tab_pen`] places it.
+    /// They hang on a line that starts the text or follows a break where a line must end, and that
+    /// ends the text or at such a break, in the check of whether the line holds the rest of the
+    /// paragraph, as [`TabOrigin::Width`] places the tabs. Every other line has to fit its tabs, so
+    /// a tab at the end of a line that follows a soft break moves to a line of its own unless its
+    /// tab stop fits, as [`Self::tab_pen`] places it.
     fn hanging_tabs(&self, text: &str, start: u32, candidate: LineEnd) -> Option<u32> {
         let LineEnd { end, content_end } = candidate;
         if !self.must_break(text, start) || !self.must_break(text, end) {
@@ -3540,12 +3531,12 @@ impl Typesetter {
     /// character sequence, the line ends at `word.end`. `length` is the length of the text.
     ///
     /// When `spaces_hang` is false, a space counts toward the width wherever it lies, and the line
-    /// takes no space after its end. TextKit 2 so breaks a line that fits up to a soft hyphen in
-    /// the word that it breaks but not with the hyphen drawn there, when the last no-break space
-    /// after which the line fits comes after that soft hyphen or there is none. In Arial at 17
-    /// points and 26 points wide, `"a\u{A0}b\u{AD}\u{A0}c"` ends its first line at the soft
-    /// hyphen, and at 29 points after the second no-break space, while `"a\u{A0}b\u{AD}a"` ends it
-    /// after the first no-break space at 26 points, as on macOS 27.0.1 (2026-12-18).
+    /// takes no space after its end. This is how a line breaks that fits up to a soft hyphen in the
+    /// word that it breaks but not with the hyphen drawn there, when the last no-break space after
+    /// which the line fits comes after that soft hyphen or there is none. In Arial at 17 points and
+    /// 26 points wide, `"a\u{A0}b\u{AD}\u{A0}c"` ends its first line at the soft hyphen, and at 29
+    /// points after the second no-break space, while `"a\u{A0}b\u{AD}a"` ends it after the first
+    /// no-break space at 26 points, as on macOS 27.0.1 (2026-12-18).
     #[expect(
         clippy::too_many_arguments,
         reason = "the break needs the line, the word it breaks, the width and whether spaces hang"
@@ -3952,13 +3943,13 @@ impl Typesetter {
     /// at the start of a shaped cluster where no break opportunity lies, where a line ends only
     /// when it breaks a word.
     ///
-    /// TextKit 2 draws such a line with the glyphs of the paragraph's shaping on both sides of the
-    /// break and measures it with them. In Helvetica at 40 points and 105 points wide, the line
-    /// `AVAV` of `AVAVAVAVAV` keeps the kerning of its last `V` against the `A` after it and is
-    /// 94.92 points wide. In Geeza Pro at 53 points and 172 points wide, `می‌خواهیم` breaks before
-    /// its last letter, and both lines keep the forms that join the two letters, so the first line
-    /// is 166.76 points wide. Inside a shaped cluster, as inside the ligature of `fi`, TextKit 2
-    /// shapes the line again (macOS 27.0.1, 2026-12-20).
+    /// Such a line draws with the glyphs of the paragraph's shaping on both sides of the break and
+    /// is measured with them. In Helvetica at 40 points and 105 points wide, the line `AVAV` of
+    /// `AVAVAVAVAV` keeps the kerning of its last `V` against the `A` after it and is 94.92 points
+    /// wide. In Geeza Pro at 53 points and 172 points wide, `می‌خواهیم` breaks before its last
+    /// letter, and both lines keep the forms that join the two letters, so the first line is 166.76
+    /// points wide. Inside a shaped cluster, as inside the ligature of `fi`, the line is shaped
+    /// again (macOS 27.0.1, 2026-12-20).
     fn keeps_glyphs(&self, offset: u32) -> bool {
         self.boundary(offset).is_some_and(|boundary| {
             boundary.offset == offset
@@ -3988,16 +3979,16 @@ impl Typesetter {
     /// those characters. A soft hyphen counts among them only when the line is not `hyphenated`,
     /// since a line draws its hyphen otherwise.
     ///
-    /// TextKit 2 shapes a line that starts inside a cluster again as a whole. In Helvetica at 40
-    /// points and 106 points wide, `ddddfiAVAVAVAVAV` breaks inside the ligature of `fi`, and the
-    /// next line, `iAVA`, is 83.03 points wide without the kerning of its last `A` against the `V`
-    /// after it, while the line after that, `VAVA`, keeps the kerning and is 94.92 points wide. A
-    /// line that starts at the U+200C of `"b \u{200C}AVAVAVAVAV"` at 95 points wide loses it the
-    /// same way. A line that ends after a zero-width space keeps the kerning across it, so at 100
-    /// points wide, the first line of `"AVAV\u{200B}AVAV"` keeps the kerning of its last `V`
-    /// against the `A` after the space and is 94.92 points wide. At 95 points wide,
-    /// `"AVAV\u{AD}AVAV"` breaks after its soft hyphen without drawing the hyphen, and its first
-    /// line is as wide (macOS 27.0.1, 2026-12-20).
+    /// A line that starts inside a cluster is shaped again as a whole. In Helvetica at 40 points
+    /// and 106 points wide, `ddddfiAVAVAVAVAV` breaks inside the ligature of `fi`, and the next
+    /// line, `iAVA`, is 83.03 points wide without the kerning of its last `A` against the `V` after
+    /// it, while the line after that, `VAVA`, keeps the kerning and is 94.92 points wide. A line
+    /// that starts at the U+200C of `"b \u{200C}AVAVAVAVAV"` at 95 points wide loses it the same
+    /// way. A line that ends after a zero-width space keeps the kerning across it, so at 100 points
+    /// wide, the first line of `"AVAV\u{200B}AVAV"` keeps the kerning of its last `V` against the
+    /// `A` after the space and is 94.92 points wide. At 95 points wide, `"AVAV\u{AD}AVAV"` breaks
+    /// after its soft hyphen without drawing the hyphen, and its first line is as wide (macOS
+    /// 27.0.1, 2026-12-20).
     fn keeps_line_end(&self, text: &str, (start, end): (u32, u32), hyphenated: bool) -> bool {
         self.is_safe(end)
             || self.starts_cluster(start)
@@ -4049,34 +4040,33 @@ impl Typesetter {
     /// a part again with `line_start` and `line_end` as the start and the end of its line, which
     /// draws the soft hyphen before that end as a hyphen when it is `hyphenated`.
     ///
-    /// TextKit 2 places a mark that starts a line by the text after the line while it chooses
-    /// where the line ends, and only the line that it draws stops at that end. In Arial at 17
+    /// While the layout chooses where a line ends, the text after the line decides the place of a
+    /// mark that starts the line, and only the line that it draws stops at that end. In Arial at 17
     /// points, U+0591, U+2007 and U+05D0 in a right-to-left paragraph break after the mark at a
     /// width of 11 points, as the mark and U+2007 take 11.02 points with the mark moved, though
     /// they take 9.45 on the line that a width of 11.1 gives them. So the checks that choose where
     /// a line ends pass no line end, other than for a line that draws a hyphen, which moves the
     /// mark whatever follows the line, so that the check never measures the line narrower than it
-    /// is drawn. [`Self::write_line`] passes the end that the checks chose. With a line end, a
-    /// part is shaped again too when it holds the mark whose place the line's end decides, because
-    /// no glyph of the item tells that. A part that stops before the end of its item holds such a
-    /// mark when the line ends within the reach of a mark in the part, as
-    /// [`shape::line_end_reach`] finds it, whether the item records that mark or the part starts
-    /// the line with it.
+    /// is drawn. [`Self::write_line`] passes the end that the checks chose. With a line end, a part
+    /// is shaped again too when it holds the mark whose place the line's end decides, because no
+    /// glyph of the item tells that. A part that stops before the end of its item holds such a mark
+    /// when the line ends within the reach of a mark in the part, as [`shape::line_end_reach`]
+    /// finds it, whether the item records that mark or the part starts the line with it.
     ///
-    /// TextKit 2 also measures a mark that starts a line after a space where the paragraph's
-    /// shaping puts it, beside the space, and moves it only on the line that it draws. A mark after
-    /// U+200B, which starts a cluster of its own, stays in place on a line that starts at it. In
-    /// Arial at 17 points and 24 points wide, `"ab \u{323}ab"` breaks after the space, and the
-    /// second line keeps `b` though the mark moves it to 25.41 points. Marks that the font
-    /// attaches to one another stay in place on that line, as [`shape::shape_line`] describes.
+    /// A mark that starts a line after a space is also measured where the paragraph's shaping puts
+    /// it, beside the space, and moves only on the line that is drawn. A mark after U+200B, which
+    /// starts a cluster of its own, stays in place on a line that starts at it. In Arial at 17
+    /// points and 24 points wide, `"ab \u{323}ab"` breaks after the space, and the second line
+    /// keeps `b` though the mark moves it to 25.41 points. Marks that the font attaches to one
+    /// another stay in place on that line, as [`shape::shape_line`] describes.
     ///
-    /// TextKit 2 measures the line with the mark where it draws it when the line holds a tab,
-    /// ends right before one or draws a hyphen. At 25 points wide, `"ab \u{301}ab\u{AD}cd"` draws
-    /// no hyphen after `b`, because the hyphen would end at 27.72 points. At 42 points wide,
-    /// `"abcd \u{301}abc\tx"` breaks before the tab. At 28 points wide, `"W \u{301}aa i\t!"` moves
-    /// `i` to the tab's line, because `i` would end at 30.56 points. TextKit 2 does all of this on
-    /// macOS 27.0.1 (2026-12-18). Arial attaches U+0301 to U+0308, so `"abcd \u{308}\u{301}abc\tx"`
-    /// keeps the tab on its second line (macOS 27.0.1, 2026-12-19).
+    /// The line is measured with the mark where it draws it when the line holds a tab, ends right
+    /// before one or draws a hyphen. At 25 points wide, `"ab \u{301}ab\u{AD}cd"` draws no hyphen
+    /// after `b`, because the hyphen would end at 27.72 points. At 42 points wide, `"abcd
+    /// \u{301}abc\tx"` breaks before the tab. At 28 points wide, `"W \u{301}aa i\t!"` moves `i` to
+    /// the tab's line, because `i` would end at 30.56 points (macOS 27.0.1, 2026-12-18). Arial
+    /// attaches U+0301 to U+0308, so `"abcd \u{308}\u{301}abc\tx"` keeps the tab on its second line
+    /// (macOS 27.0.1, 2026-12-19).
     ///
     /// So the checks pass the start of a line that starts inside a grapheme cluster only for such
     /// a line, as [`Self::checked_line_start`] tells, while [`Self::write_line`] passes it for
@@ -4317,17 +4307,17 @@ impl Typesetter {
     /// which only a line that cannot end before it holds, advances by nothing.
     ///
     /// The tabs and whitespace at the end of the line's content, when they hold a tab, count toward
-    /// the width of the line only as far as the end of `frame`, as in TextKit 2, which tabs that
-    /// hang, tabs that start a line and the last tab of a right-to-left line can need. On a
-    /// left-to-right line, such a tab or whitespace that no other content follows in visual order
-    /// still moves the pen on past `frame`, as far as a finite width of the paragraph, so a tab
-    /// still reaches its stop and whitespace that hangs after it starts there, as TextKit 2 selects
-    /// them. Where rule L2 of UAX #9 puts other content after it, it moves the pen no further than
-    /// the end of `frame`, so that content stays where it is. A hyphen that the line draws at its
-    /// end, as `hyphenated` tells, is such content. On a line that holds a formula, none of them
-    /// moves the pen past `frame`, because the box of a formula can move the line's start, and the
-    /// stops do not move with it. The next tab in the text that no content follows takes back what
-    /// it lost, so that tab still reaches its stop. They stay in [`Self::suffix`] for staging.
+    /// the width of the line only as far as the end of `frame`, which tabs that hang, tabs that
+    /// start a line and the last tab of a right-to-left line can need. On a left-to-right line,
+    /// such a tab or whitespace that no other content follows in visual order still moves the pen
+    /// on past `frame`, as far as a finite width of the paragraph, so a tab still reaches its stop
+    /// and whitespace that hangs after it starts there, so a selection covers both. Where rule L2
+    /// of UAX #9 puts other content after it, it moves the pen no further than the end of `frame`,
+    /// so that content stays where it is. A hyphen that the line draws at its end, as `hyphenated`
+    /// tells, is such content. On a line that holds a formula, none of them moves the pen past
+    /// `frame`, because the box of a formula can move the line's start, and the stops do not move
+    /// with it. The next tab in the text that no content follows takes back what it lost, so that
+    /// tab still reaches its stop. They stay in [`Self::suffix`] for staging.
     fn place_tabs(
         &mut self,
         text: &str,
@@ -4580,13 +4570,13 @@ impl Typesetter {
     /// up to the end of the next U+0085 or of the paragraph, with the direction of its lines.
     /// `before` is the part that this returned before `start`.
     ///
-    /// When the paragraph's direction is not `natural`, every line takes it. Otherwise TextKit 2
-    /// resolves the paragraph's direction from its text before the first U+0085 alone, by the first
-    /// strong character that rule P2 of UAX #9 finds there, and runs left to right without one.
-    /// When that direction is right to left, it resolves the text after each U+0085 the same way,
-    /// and otherwise all of the paragraph runs left to right. In Arial at 17 points on a line 10
-    /// points wide, U+0591 alone on its line moves after U+05D0 and U+0085 when `a` follows it, and
-    /// stays in place when U+05D0 does, as it stays in a right-to-left paragraph.
+    /// When the paragraph's direction is not `natural`, every line takes it. Otherwise the
+    /// paragraph's direction comes from its text before the first U+0085 alone, by the first strong
+    /// character that rule P2 of UAX #9 finds there, and is left to right without one. When that
+    /// direction is right to left, the text after each U+0085 gets its direction the same way, and
+    /// otherwise all of the paragraph runs left to right. In Arial at 17 points on a line 10 points
+    /// wide, U+0591 alone on its line moves after U+05D0 and U+0085 when `a` follows it, and stays
+    /// in place when U+05D0 does, as it stays in a right-to-left paragraph.
     fn line_part(&self, text: &str, start: u32, natural: bool, before: LinePart) -> LinePart {
         let paragraphs = self.analysis.paragraph_directions();
         let Some(paragraph) =
@@ -4669,8 +4659,8 @@ impl Typesetter {
     }
 
     /// Returns the direction of the paragraph that holds `offset`, or of the last paragraph at the
-    /// end of the text, as TextKit 2 gives the empty line after a line end the direction of the
-    /// text before it.
+    /// end of the text, because the empty line after a line end has the direction of the text
+    /// before it.
     fn direction_at(&self, offset: u32) -> WritingDirection {
         let paragraphs = self.analysis.paragraph_directions();
         let index = paragraphs.partition_point(|paragraph| paragraph.range.end <= offset);
@@ -4682,10 +4672,10 @@ impl Typesetter {
             })
     }
 
-    /// Collects the ranges of the line in `range` that rule L1 gives the paragraph's level,
-    /// taking each grapheme cluster as a whole, and gives that level to the whitespace that
-    /// hangs from `content_end` on too. When the line is `hyphenated`, the soft hyphen at its
-    /// end keeps its level, so that the hyphen follows the text before it, as in TextKit 2.
+    /// Collects the ranges of the line in `range` that rule L1 gives the paragraph's level, taking
+    /// each grapheme cluster as a whole, and gives that level to the whitespace that hangs from
+    /// `content_end` on too. When the line is `hyphenated`, the soft hyphen at its end keeps its
+    /// level, so that the hyphen follows the text before it.
     fn find_separators(
         &mut self,
         text: &str,
@@ -5445,20 +5435,20 @@ const MAX_REACH: usize = 16;
 const INK_TOLERANCE: f64 = 1.0 / 64.0;
 
 /// The most tabs that a line places at their tab stops. A line breaks before the next tab as it
-/// breaks before a tab past the last stop, which TextKit 2 does not do, so that the time that
-/// checking where a line ends takes stays in proportion to the length of the line.
+/// breaks before a tab past the last stop, which iOS does not do, so that the time that checking
+/// where a line ends takes stays in proportion to the length of the line.
 const MAX_LINE_TABS: usize = 256;
 
-/// How far in points content can reach past the width and still fit it, as in TextKit 2, where
-/// five glyphs of 10-point Courier New that advance by 30.0049 points fit a width of 30.0039
-/// points but not one of 30.0038.
+/// How far in points content can reach past the width and still fit it. On macOS 27.0.1, five
+/// glyphs of 10-point Courier New that advance by 30.0049 points fit a width of 30.0039 points but
+/// not one of 30.0038.
 const FIT_TOLERANCE: f64 = 0.001;
 
 /// How far in points one of the style's tab stops has to lie past a pen for a tab to move the pen
-/// there, as in TextKit 2, where `AN` in Trebuchet MS ends 1/1024 point before the first stop at
-/// 22.8 points and the tab after it moves on to the second stop, while a stop 0.001 point past the
-/// pen takes the tab, as observed on macOS 27.0.1 (2026-12-17). The gap is compared on its own,
-/// because adding the tolerance to the pen can round the sum onto the stop.
+/// there. `AN` in Trebuchet MS ends 1/1024 point before the first stop at 22.8 points and the tab
+/// after it moves on to the second stop, while a stop 0.001 point past the pen takes the tab, as
+/// observed on macOS 27.0.1 (2026-12-17). The gap is compared on its own, because adding the
+/// tolerance to the pen can round the sum onto the stop.
 const TAB_TOLERANCE: f64 = 0.001;
 
 /// The count of a tab interval's stops at which `f64` stops holding every whole number, 2^53, so
@@ -5466,20 +5456,20 @@ const TAB_TOLERANCE: f64 = 0.001;
 const MAX_STOP_COUNT: f64 = 9_007_199_254_740_992.0;
 
 /// How far in points a stop that the default tab interval adds, or the last of the style's stops
-/// that they count from, has to lie past a pen for a tab to move the pen there. TextKit 2 skips
-/// such a stop 1.18e-7 point past the pen and takes one 1.2e-7 point past it, whether the pen is
-/// at 21, 40 or 4,000 points, as observed on macOS 27.0.1 (2026-12-18), which matches the machine
-/// epsilon of `f32`. So the tab after `bear` in Helvetica Neue at 10 points, which ends exactly at
-/// 20 points, moves on to the stop at 40.
+/// that they count from, has to lie past a pen for a tab to move the pen there. macOS skips such a
+/// stop 1.18e-7 point past the pen and takes one 1.2e-7 point past it, whether the pen is at 21, 40
+/// or 4,000 points, as observed on macOS 27.0.1 (2026-12-18), which matches the machine epsilon of
+/// `f32`. So the tab after `bear` in Helvetica Neue at 10 points, which ends exactly at 20 points,
+/// moves on to the stop at 40.
 const INTERVAL_TOLERANCE: f64 = f32::EPSILON as f64;
 
-/// How high TextKit 2 makes the empty line after a last paragraph that holds nothing but a line
-/// end of one character, and how far below the top of that paragraph's line it starts the empty
-/// line, whatever the fonts and the paragraph style (macOS 27.0.1, 2026-12-18).
+/// How high the empty line after a last paragraph is that holds nothing but a line end of one
+/// character, and how far below the top of that paragraph's line it starts, whatever the fonts and
+/// the paragraph style (macOS 27.0.1, 2026-12-18).
 const EMPTY_PARAGRAPH_LINE_HEIGHT: f32 = 14.0;
 
-/// How far below its top TextKit 2 sets the baseline of the empty line that
-/// [`EMPTY_PARAGRAPH_LINE_HEIGHT`] describes (macOS 27.0.1, 2026-12-18).
+/// How far below its top the baseline lies in the empty line that [`EMPTY_PARAGRAPH_LINE_HEIGHT`]
+/// describes (macOS 27.0.1, 2026-12-18).
 const EMPTY_PARAGRAPH_BASELINE: f32 = 11.0;
 
 /// What gives a line its height.
@@ -5490,8 +5480,8 @@ enum LineHeight {
     /// The same, with the paragraph's line spacing added at the bottom, because the line holds a
     /// paragraph that is nothing but a line end of one character.
     EmptyParagraph(Range<u32>),
-    /// Neither, because the line is the empty line after a last paragraph that holds nothing but
-    /// a line end of one character, which TextKit 2 stacks and sizes by
+    /// Neither, because the line is the empty line after a last paragraph that holds nothing but a
+    /// line end of one character, which stacks and has its height by
     /// [`EMPTY_PARAGRAPH_LINE_HEIGHT`] and starts at the left edge in either direction.
     AfterEmptyParagraph,
 }
@@ -5582,8 +5572,8 @@ impl Indents {
     /// paragraph.
     ///
     /// The box of a right-to-left paragraph lies between edges measured from the left edge of the
-    /// width, as in TextKit 2. It is as wide as its right edge less its left edge, and it has no
-    /// room when that leaves no width, which rounds differently from its end less its start.
+    /// width. It is as wide as its right edge less its left edge, and it has no room when that
+    /// leaves no width, which rounds differently from its end less its start.
     pub(crate) fn frame(&self, starts_paragraph: bool) -> Frame {
         let Indents {
             width,
@@ -5660,9 +5650,9 @@ struct LineTabs<'a> {
     maxima: &'a [f64],
     /// The distance in points between the stops after the last of `stops`, or 0 for none.
     interval: f64,
-    /// The distance in points from the left edge of the width to the edge that the stops'
-    /// locations count from, which TextKit 2 takes from each location. That edge is the left edge
-    /// of the line's box where TextKit 2 draws the tabs.
+    /// The distance in points from the left edge of the width to the edge that the stops' locations
+    /// count from, which is taken from each location. That edge is the left edge of the line's box
+    /// where the line draws its tabs.
     origin: f64,
     /// Whether a tab starts the line, so that the line keeps it with no advance when no stop lies
     /// past it.
@@ -5673,16 +5663,15 @@ impl LineTabs<'_> {
     /// Returns the first tab stop in the style's order that lies at least [`TAB_TOLERANCE`] past
     /// `pen`, or else the first stop of the interval that lies more than [`INTERVAL_TOLERANCE`]
     /// past it, as its distance from the start of the line in the paragraph's direction and its
-    /// alignment, or `None` when none lies past it. The last of the style's stops counts among
-    /// the stops of the interval. Each stop is compared after the start of the line is taken
-    /// from it, as in TextKit 2, so that adding the start does not round away the gap to the pen.
-    /// The last stop can lie so far before the pen that `f64` cannot count the interval's stops
-    /// up to it one by one. The count then starts from the interval's stop that lies within one
-    /// interval of the edge the stops count from, which the remainder of the last stop's location
-    /// over the interval gives exactly. Negative advances can pull the pen back past that edge, so
-    /// this count can also run backward. An interval so small that `f64` still cannot count its
-    /// stops puts the stop at the next `f64` past the tolerance, because its stops lie closer
-    /// together than `f64` can tell.
+    /// alignment, or `None` when none lies past it. The last of the style's stops counts among the
+    /// stops of the interval. Each stop is compared after the start of the line is taken from it,
+    /// so that adding the start does not round away the gap to the pen. The last stop can lie so
+    /// far before the pen that `f64` cannot count the interval's stops up to it one by one. The
+    /// count then starts from the interval's stop that lies within one interval of the edge the
+    /// stops count from, which the remainder of the last stop's location over the interval gives
+    /// exactly. Negative advances can pull the pen back past that edge, so this count can also run
+    /// backward. An interval so small that `f64` still cannot count its stops puts the stop at the
+    /// next `f64` past the tolerance, because its stops lie closer together than `f64` can tell.
     fn next(self, pen: f64) -> Option<(f64, TabAlignment)> {
         let found = self
             .maxima
@@ -5719,10 +5708,10 @@ impl LineTabs<'_> {
 /// The edge that a fit check measures the locations of a line's tab stops from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TabOrigin {
-    /// The left edge of the line's box, where TextKit 2 draws the tabs.
+    /// The left edge of the line's box, for the tabs that the line draws.
     LineBox,
-    /// The left edge of the width, where TextKit 2 measures the tabs when it checks whether the
-    /// rest of a paragraph fits on one line.
+    /// The left edge of the width, for the check of whether the rest of a paragraph fits on one
+    /// line.
     Width,
 }
 
@@ -5731,8 +5720,8 @@ enum TabOrigin {
 enum TabPen {
     /// The pen at the end of the content.
     Placed(f64),
-    /// The pen where the tabs and whitespace that hang at the end of the content start, which
-    /// TextKit 2 lets reach no further than the width, without the tolerance that content has.
+    /// The pen where the tabs and whitespace that hang at the end of the content start, which can
+    /// reach no further than the width, without the tolerance that content has.
     Hanging(f64),
     /// The offset of the line's first tab that no tab stop lies past.
     Unplaced(u32),
@@ -7557,17 +7546,16 @@ fn retain_clusters(glyphs: &mut Vec<ShapedGlyph>, first: usize, range: Range<u32
 /// [`shape_with_line_end`] shapes them.
 ///
 /// A tab, which ends the item that holds it, shapes with the glyphs before it, so that they keep
-/// their kerning against the tab's glyph, as in TextKit 2. Shaping can give part of that kerning
-/// to the tab's own advance and offset, as it gives half of the kerning of `A` and a space in
-/// Times New Roman to the space, and the glyph before the tab takes that part, so that the tab's
-/// stop counts from where the kerned glyphs end. The part is what the tab's glyphs advance beyond
-/// the same glyphs shaped alone, which keeps the tracking that every glyph of the font takes.
-/// TextKit 2 puts the `b` of `AA\tb` in 20-point Times New Roman at 28 points, where the glyphs
-/// before the tab end 0.552 point before the stop after the space's share and 0.335 point past it
-/// without that share, as observed on macOS 27.0.1 (2026-12-17).
-/// When shaping joins the tab to the glyphs before it, as a ligature of a letter and a space
-/// would, the text before the tab and the tab are shaped apart, so that the tab keeps a glyph of
-/// its own to move the pen to its tab stop.
+/// their kerning against the tab's glyph. Shaping can give part of that kerning to the tab's own
+/// advance and offset, as it gives half of the kerning of `A` and a space in Times New Roman to the
+/// space, and the glyph before the tab takes that part, so that the tab's stop counts from where
+/// the kerned glyphs end. The part is what the tab's glyphs advance beyond the same glyphs shaped
+/// alone, which keeps the tracking that every glyph of the font takes. macOS puts the `b` of
+/// `AA\tb` in 20-point Times New Roman at 28 points, where the glyphs before the tab end 0.552
+/// point before the stop after the space's share and 0.335 point past it without that share, as
+/// observed on macOS 27.0.1 (2026-12-17). When shaping joins the tab to the glyphs before it, as a
+/// ligature of a letter and a space would, the text before the tab and the tab are shaped apart, so
+/// that the tab keeps a glyph of its own to move the pen to its tab stop.
 fn shape_text(
     instance: &FontInstance,
     text: &str,
@@ -7704,15 +7692,14 @@ fn joined_tab(text: &str, range: Range<u32>, glyphs: &[ShapedGlyph]) -> Option<u
 /// stop lies past `pen`.
 ///
 /// The tab moves the pen to the next tab stop, as [`LineTabs::next`] finds it, and the text after
-/// it starts at that stop, not at the sum of `pen` and the advance, which can round. When that
-/// stop aligns left in a right-to-left paragraph, TextKit 2 instead ends the text after the tab
-/// at the stop when that text, starting at `pen`, would end short of the stop by any distance,
-/// and otherwise starts it at the stop. So the comparison is between where the text ends and the
-/// stop, with no rounding between `pen` and `following`, not between the text and the room
-/// before the stop. In Helvetica Neue at 10 points, TextKit 2 starts 33 copies of `bear`, which
-/// advance by exactly 660 points, at a left-aligned stop at 660 points after a tab at the start of
-/// the line, and it ends one `bear` at a stop 1e-14 point past 20 points, as observed on macOS
-/// 27.0.1 (2026-12-18).
+/// it starts at that stop, not at the sum of `pen` and the advance, which can round. When that stop
+/// aligns left in a right-to-left paragraph, the text after the tab instead ends at the stop when
+/// that text, starting at `pen`, would end short of the stop by any distance, and otherwise starts
+/// at the stop. So the comparison is between where the text ends and the stop, with no rounding
+/// between `pen` and `following`, not between the text and the room before the stop. In Helvetica
+/// Neue at 10 points, macOS starts 33 copies of `bear`, which advance by exactly 660 points, at a
+/// left-aligned stop at 660 points after a tab at the start of the line, and it ends one `bear` at
+/// a stop 1e-14 point past 20 points, as observed on macOS 27.0.1 (2026-12-18).
 fn tab_advance(
     tabs: LineTabs<'_>,
     pen: Advance,
@@ -7734,10 +7721,10 @@ fn tab_advance(
 /// of the first tab that no tab stop lies past. A tab that starts the line without a stop past it
 /// advances by 0 instead, so that every line holds some text.
 ///
-/// `fields[0]` is the advance of the line's glyphs before its first tab, and each later entry
-/// is that of its glyphs after a tab, up to the next tab or the end of its content. `trailing`
-/// is the advance of the text after the content that counts toward the text after the last tab
-/// in TextKit 2, such as the whitespace that hangs there.
+/// `fields[0]` is the advance of the line's glyphs before its first tab, and each later entry is
+/// that of its glyphs after a tab, up to the next tab or the end of its content. `trailing` is the
+/// advance of the text after the content that counts toward the text after the last tab, such as
+/// the whitespace that hangs there.
 fn tab_advances(
     tabs: LineTabs<'_>,
     fields: &[Advance],
@@ -7856,9 +7843,9 @@ fn transformed_height(matrix: FontMatrix, x: [f32; 2], y: [f32; 2], scale: f32) 
     )
 }
 
-/// Returns the text whose fonts give the line in `range` its metrics, which is the line without
-/// the characters at its end that end a line in TextKit 2, or the whole line when it holds nothing
-/// else. U+000B counts, as TextKit 2 does not end a line there.
+/// Returns the text whose fonts give the line in `range` its metrics, which is the line without the
+/// characters at its end that end a line on iOS, or the whole line when it holds nothing else.
+/// U+000B counts, as iOS does not end a line there.
 fn metrics_range(text: &str, range: Range<u32>) -> Range<u32> {
     let line_ends: usize = text[bytes(&range)]
         .chars()
@@ -7875,7 +7862,7 @@ fn metrics_range(text: &str, range: Range<u32>) -> Range<u32> {
 }
 
 /// Returns whether a line that starts at `offset` starts a paragraph, as a line does at the start
-/// of the text and after a line feed, a carriage return or U+2029, as in TextKit.
+/// of the text and after a line feed, a carriage return or U+2029.
 fn starts_paragraph(text: &str, offset: u32) -> bool {
     text[..index(offset)]
         .chars()
@@ -7897,8 +7884,8 @@ fn is_separator_or_empty(text: &str) -> bool {
 
 /// Returns whether `range` holds a whole paragraph of `text` that is nothing but a line end of one
 /// character. A line feed, U+2029 and a carriage return that no line feed follows end a paragraph,
-/// while a form feed, U+0085 and U+2028 end only a line, as in TextKit 2, so such a paragraph is
-/// one of the first three or ends the text.
+/// while a form feed, U+0085 and U+2028 end only a line, so such a paragraph is one of the first
+/// three or ends the text.
 fn holds_empty_paragraph(text: &str, range: Range<u32>) -> bool {
     let ends_paragraph = |character: char, next: Option<char>| match character {
         '\n' | '\u{2029}' => true,
@@ -7923,10 +7910,10 @@ fn last_start(text: &str) -> u32 {
         .map_or(0, |(index, _)| offset_of(index))
 }
 
-/// Returns the character whose font gives the empty line at the end of `text` its metrics. That
-/// is the character before the text's last character when `font_before` is set and that
-/// character does not end a line in TextKit 2, and the last character otherwise, so a carriage
-/// return and line feed pair takes the line feed's font.
+/// Returns the character whose font gives the empty line at the end of `text` its metrics. That is
+/// the character before the text's last character when `font_before` is set and that character does
+/// not end a line on iOS, and the last character otherwise, so a carriage return and line feed pair
+/// takes the line feed's font.
 fn empty_line_metrics(text: &str, font_before: bool) -> Range<u32> {
     let mut characters = text.char_indices().rev();
     let Some((last, _)) = characters.next() else {
@@ -7941,16 +7928,16 @@ fn empty_line_metrics(text: &str, font_before: bool) -> Range<u32> {
 }
 
 /// How many characters the last paragraph can hold before its line end and still give the empty
-/// line after it the font of the last of them, as in TextKit 2.
+/// line after it the font of the last of them.
 const EMPTY_LINE_FONT_REACH: usize = 512;
 
 /// The smallest size, in points scaled by the font matrix's vertical factor, at which the text
-/// before the last line end can give the empty line after it its font, as in TextKit 2.
+/// before the last line end can give the empty line after it its font.
 const EMPTY_LINE_FONT_MINIMUM_SIZE: f32 = 8.0;
 
-/// Returns whether TextKit 2 can give the empty line after a paragraph that holds `character` in
-/// `font` the font of the character before the paragraph's line end, by the character rules in
-/// the module documentation.
+/// Returns whether the empty line after a paragraph that holds `character` in `font` can take the
+/// font of the character before the paragraph's line end, by the character rules in the module
+/// documentation.
 fn keeps_font_before_line_end(font: &Font, character: char) -> bool {
     let category = CodePointMapData::<GeneralCategory>::new().get(character);
     if character == '\u{AD}' || category == GeneralCategory::Control {
@@ -8057,10 +8044,10 @@ pub(crate) fn vertical_metrics(model: &model::Font) -> (f64, f64, f64) {
 }
 
 /// Whether `character` can stand among the tabs and whitespace at the end of a line's content that
-/// hang or count toward the width of the line only as far as the end of its box, as in TextKit 2.
-/// Besides a tab and the characters that hang, these are the figure space, the narrow no-break
-/// space, and the nonspacing marks that shaping hides because they are default ignorable code
-/// points, such as U+034F and the variation selectors.
+/// hang or count toward the width of the line only as far as the end of its box. Besides a tab and
+/// the characters that hang, these are the figure space, the narrow no-break space, and the
+/// nonspacing marks that shaping hides because they are default ignorable code points, such as
+/// U+034F and the variation selectors.
 pub(crate) fn is_tab_whitespace(character: char) -> bool {
     matches!(character, '\t' | '\u{2007}' | '\u{202F}')
         || hangs(character)
@@ -8072,12 +8059,11 @@ pub(crate) fn is_tab_whitespace(character: char) -> bool {
 /// Whether a character can hang past the end of a line, as it does at the end of a line that
 /// starts and ends at a mandatory break when only such characters follow it.
 ///
-/// These are the characters that [`hangs`] tells, the figure space and the narrow no-break
-/// space. TextKit 2 hangs those two on such a line even before a word joiner, but not on a line
-/// that starts at a soft break. A line separator, U+0085 and a form feed end such a line as a
-/// line feed does. In Arial at 17 points and 38 points wide, `"aaaa\u{2007}\u{2060}"` stays on
-/// one line, while `"xxx aaaa\u{2007}\u{2060}"` breaks before the figure space, as on macOS
-/// 27.0.1 (2026-12-18).
+/// These are the characters that [`hangs`] tells, the figure space and the narrow no-break space.
+/// Those two hang on such a line even before a word joiner, but not on a line that starts at a soft
+/// break. A line separator, U+0085 and a form feed end such a line as a line feed does. In Arial at
+/// 17 points and 38 points wide, `"aaaa\u{2007}\u{2060}"` stays on one line, while `"xxx
+/// aaaa\u{2007}\u{2060}"` breaks before the figure space, as on macOS 27.0.1 (2026-12-18).
 pub(crate) fn can_hang(character: char) -> bool {
     matches!(character, '\u{2007}' | '\u{202F}') || hangs(character)
 }
@@ -8085,16 +8071,16 @@ pub(crate) fn can_hang(character: char) -> bool {
 /// Whether a character is a space that hangs past the end of a line that ends at a break
 /// opportunity or at the end of the text, when only such spaces follow it.
 ///
-/// These are the characters with the Unicode `White_Space` property other than the tab, so they
-/// add the figure space and the narrow no-break space to the spaces that [`hangs`] tells.
-/// TextKit 2 hangs those two at such a break before such spaces, while a word joiner or U+200D
-/// after them keeps them counted. It hangs them before a zero-width space too, but keeps a narrow
-/// no-break space there at the bidi level of the text before it, while a line here draws the text
-/// that hangs at the paragraph's level, so they count before a zero-width space. TextKit 2 also
-/// counts them where a line breaks between grapheme clusters right after them, while a no-break
-/// space hangs there. In Arial at 17 points and 38 points wide, `"aaaa\u{2007} b"` keeps the
-/// figure space on the first line, while `"aaaa\u{2007}b"` and `"aaaa\u{2007}\u{2060} b"`
-/// break before it, as on macOS 27.0.1 (2026-12-18).
+/// These are the characters with the Unicode `White_Space` property other than the tab, so they add
+/// the figure space and the narrow no-break space to the spaces that [`hangs`] tells. iOS hangs
+/// those two at such a break before such spaces, while a word joiner or U+200D after them keeps
+/// them counted. It hangs them before a zero-width space too, but keeps a narrow no-break space
+/// there at the bidi level of the text before it, while a line here draws the text that hangs at
+/// the paragraph's level, so they count before a zero-width space. iOS also counts them where a
+/// line breaks between grapheme clusters right after them, while a no-break space hangs there. In
+/// Arial at 17 points and 38 points wide, `"aaaa\u{2007} b"` keeps the figure space on the first
+/// line, while `"aaaa\u{2007}b"` and `"aaaa\u{2007}\u{2060} b"` break before it, as on macOS 27.0.1
+/// (2026-12-18).
 fn hangs_as_space(character: char) -> bool {
     character != '\t' && character.is_whitespace()
 }
@@ -8125,12 +8111,12 @@ fn invisible_suffix(text: &str, range: Range<u32>) -> Option<u32> {
 /// Whether a character hangs past the end of any line when only such characters follow it.
 ///
 /// These are the characters with the Unicode `White_Space` property other than the tab, which
-/// TextKit counts toward the width, and the figure space and the narrow no-break space, which
-/// hang only as [`can_hang`] and [`hangs_as_space`] tell. They also include the
-/// invisible characters that rule L1 treats as whitespace, such as a zero-width space, and the
-/// directional marks U+061C, U+200E and U+200F, which are invisible too. A boundary neutral hangs
-/// only when it is a default ignorable code point, which shaping hides, so a control character
-/// such as U+001B or a noncharacter such as U+FFFF does not, because it shapes to a glyph.
+/// counts toward the width, and the figure space and the narrow no-break space, which hang only as
+/// [`can_hang`] and [`hangs_as_space`] tell. They also include the invisible characters that rule
+/// L1 treats as whitespace, such as a zero-width space, and the directional marks U+061C, U+200E
+/// and U+200F, which are invisible too. A boundary neutral hangs only when it is a default
+/// ignorable code point, which shaping hides, so a control character such as U+001B or a
+/// noncharacter such as U+FFFF does not, because it shapes to a glyph.
 pub(crate) fn hangs(character: char) -> bool {
     match character {
         '\u{0A}'..='\u{0D}'
@@ -8327,7 +8313,7 @@ fn first_strong_direction(text: &str) -> Option<WritingDirection> {
     None
 }
 
-/// Whether TextKit 2 adds an empty line after `character` when it ends the text.
+/// Whether an empty line follows `character` when it ends the text.
 fn adds_empty_line(character: char) -> bool {
     ends_line(character) && character != '\u{0B}'
 }

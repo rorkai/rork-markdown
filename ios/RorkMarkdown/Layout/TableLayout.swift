@@ -80,10 +80,10 @@ package struct TableLayout {
     ///   - units: Every unit of the table, each of which holds one row.
     ///   - earlier: The measures from the table's latest layout in the same style, or `nil` to
     ///     measure every row.
-    ///   - room: The part of the reply's width that the columns can take.
+    ///   - room: The part of the document's width that the columns can take.
     ///   - style: The style of the text.
     ///   - sourceFormulas: The formulas that show their source without the core reading them, by
-    ///     the offsets of their opening delimiters in the reply's source.
+    ///     the offsets of their opening delimiters in the source text.
     ///   - shown: The rows that show, the most important first, or `nil` to get no estimate.
     ///   - maximumRowLength: The most UTF-16 code units of source in a row to measure, or `nil` to
     ///     measure every row however long that takes.

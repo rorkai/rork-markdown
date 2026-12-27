@@ -88,7 +88,7 @@ package struct UnitSelectionRect {
     }
 }
 
-/// The laid-out text of one unit of a block, which a reply stacks and a view draws, selects and
+/// The laid-out text of one unit of a block, which a document stacks and a view draws, selects and
 /// reads to VoiceOver.
 ///
 /// Offsets count UTF-16 code units of ``text``. Points are in the unit's coordinates, which start
@@ -158,7 +158,7 @@ package protocol UnitLayout: AnyObject {
     var formulas: [LaidOutFormula] { get }
 
     /// The formulas that show their source and have not closed, by the offsets of their opening
-    /// delimiters in the reply's source.
+    /// delimiters in the source text.
     var openFormulasShownAsSource: [UInt32] { get }
 
     /// The images that have boxes of their own, in the order of the text.
@@ -194,7 +194,7 @@ package protocol UnitLayout: AnyObject {
     /// has ink, or `nil` without lines. The ink counts the backgrounds and the rules that the unit
     /// draws as well as its glyphs.
     ///
-    /// The ink can reach above the top of the unit and below its ``height``. A reply keeps the
+    /// The ink can reach above the top of the unit and below its ``height``. A document keeps the
     /// ink of a unit clear of the ink around it, as ``CoreBlockLayout`` keeps the ink of its
     /// paragraphs apart, and draws and finds the unit wherever its ink lies.
     var verticalInkExtent: ClosedRange<CGFloat>? { get }

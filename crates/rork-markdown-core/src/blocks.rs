@@ -1,4 +1,4 @@
-//! Splits a reply into blocks one line at a time while the reply streams in.
+//! Splits a document into blocks one line at a time while it streams in.
 //!
 //! A line first passes the markers of the quotes and list items that it continues, then the
 //! markers of the containers that it starts, and then the start of its leaf block. A small
@@ -48,15 +48,15 @@ const TABLE_LEVELS: usize = 5;
 /// a text segment.
 const DISPLAY_LEVELS: usize = 3;
 
-/// The number of empty cells that short table rows may add to a reply, unless the reply has
+/// The number of empty cells that short table rows may add to a document, unless the document has
 /// more bytes up to the row, which then bound the cells instead.
 const PADDING_FLOOR: usize = 10_000;
 
 /// A streaming Markdown parser for callers that read the [`Document`] directly.
 ///
-/// Keep one [`Source`] and one `Blocks` for the life of a reply. After each [`Source::push`],
+/// Keep one [`Source`] and one `Blocks` for the life of a document. After each [`Source::push`],
 /// call [`advance`](Self::advance) to read the new text. After [`Source::finish`], call
-/// [`finish`](Self::finish) once to settle the reply. A caller that needs only the finished
+/// [`finish`](Self::finish) once to settle the document. A caller that needs only the finished
 /// document can skip every call to `advance`.
 ///
 /// Use [`crate::Parser`] when the renderer needs a patch for each update. Reading the document
@@ -69,12 +69,12 @@ pub struct Blocks {
     stack: Vec<Container>,
     /// The open leaf block of the innermost container.
     open: Open,
-    /// Whether the reply nests deeper than records may, so that the rest of it shows as plain
+    /// Whether the document nests deeper than records may, so that the rest of it shows as plain
     /// text.
     plain: bool,
-    /// The link reference definitions that the reply holds so far.
+    /// The link reference definitions that the document holds so far.
     references: References,
-    /// The number of empty cells that short table rows added to the reply so far.
+    /// The number of empty cells that short table rows added to the document so far.
     padded: usize,
     /// For `$$` and then `\[`, the offset before which a line that starts with the delimiter
     /// reads as text, because a display formula that one of them opened there fell back.
@@ -545,22 +545,22 @@ struct Closing {
 }
 
 impl Blocks {
-    /// Starts with an empty reply.
+    /// Starts with an empty document.
     #[must_use]
     pub fn new() -> Self {
         Self::with_math(MathDelimiters::default())
     }
 
-    /// Starts an empty reply that reads the TeX delimiters in `math` as math.
+    /// Starts an empty document that reads the TeX delimiters in `math` as math.
     ///
     /// `$` and `\(` open an inline formula. `$$`, `\[` and a fenced code block whose info string
     /// is `math` open a display formula, which is a block of its own in any container.
     ///
-    /// A blank line, the end of the container or the end of the reply can come before the
+    /// A blank line, the end of the container or the end of the document can come before the
     /// closing delimiter of a display formula that `$$` or `\[` opened. The formula then falls
-    /// back. Its opening delimiter becomes text, or the escape of a bracket for `\[`, and its
-    /// lines are read again as Markdown, so an unclosed `$$*x*` shows x in emphasis.
-    /// `docs/Math.md` describes each rule, and `docs/PatchFormat.md` the records.
+    /// back. Its opening delimiter becomes text, or the escape of a bracket for `\[`, and its lines
+    /// are read again as Markdown, so an unclosed `$$*x*` shows x in emphasis. `docs/Math.md`
+    /// describes each rule, and `docs/PatchFormat.md` the records.
     #[must_use]
     pub fn with_math(math: MathDelimiters) -> Self {
         let mut model = Model::new();
@@ -583,7 +583,7 @@ impl Blocks {
         *self = Self::with_math(self.model.math);
     }
 
-    /// Returns the document that shows the reply so far.
+    /// Returns the model of the document so far.
     #[must_use]
     pub fn document(&self) -> &Document {
         self.model.document()
@@ -735,9 +735,9 @@ impl Blocks {
         math
     }
 
-    /// Ends the reply, so that its last line ends and every open block closes.
+    /// Ends the document, so that its last line ends and every open block closes.
     ///
-    /// When a link looked up a label that only a later definition holds, the reply is read again
+    /// When a link looked up a label that only a later definition holds, the document is read again
     /// from its start with every definition known, and the model notes that every block may have
     /// changed.
     ///
@@ -757,7 +757,7 @@ impl Blocks {
         }
     }
 
-    /// Reads the rest of the reply and closes every open block.
+    /// Reads the rest of the document and closes every open block.
     fn close_all(&mut self, source: &Source) {
         let end = source.text().len();
         loop {
@@ -1487,10 +1487,10 @@ impl Blocks {
     /// Closes the containers that the line does not continue and opens the first `kept` of the
     /// containers that it starts.
     ///
-    /// `below` counts the levels of records that the line adds under those containers, and
-    /// `child` says what it adds to the innermost one. `blank` says that nothing follows the
-    /// markers of the containers that it starts. Returns false when the records would nest deeper
-    /// than the model allows, once the rest of the reply shows as plain text.
+    /// `below` counts the levels of records that the line adds under those containers, and `child`
+    /// says what it adds to the innermost one. `blank` says that nothing follows the markers of the
+    /// containers that it starts. Returns false when the records would nest deeper than the model
+    /// allows, once the rest of the document shows as plain text.
     fn enter(
         &mut self,
         source: &Source,
@@ -1604,7 +1604,7 @@ impl Blocks {
         self.model.change(index, |list| list.flags |= 2);
     }
 
-    /// Closes every block and shows the rest of the reply from the current line on as plain
+    /// Closes every block and shows the rest of the document from the current line on as plain
     /// text.
     fn plain_text(&mut self, source: &Source) {
         self.close_leaf(source);
@@ -1724,7 +1724,7 @@ impl Blocks {
         }
     }
 
-    /// Ends the current line at its line ending, which is empty at the end of the reply.
+    /// Ends the current line at its line ending, which is empty at the end of the document.
     fn end_line(&mut self, source: &Source, ending: Range<usize>) {
         if self.plain {
             return;
@@ -3025,11 +3025,11 @@ impl Row {
     /// Ends the row at the end of its line, which fills it with empty cells up to the table's
     /// columns.
     ///
-    /// `padded` counts the empty cells that rows added to the reply so far. They stay within the
-    /// bytes of the reply up to the row, or within [`PADDING_FLOOR`] when that is more, so that
-    /// many short rows under many columns cannot make the records grow faster than the reply. A
-    /// short row that would go past that bound keeps only its own cells. Returns false when the
-    /// row holds no cell, so that the line is no row at all.
+    /// `padded` counts the empty cells that rows added to the document so far. They stay within the
+    /// bytes of the document up to the row, or within [`PADDING_FLOOR`] when that is more, so that
+    /// many short rows under many columns cannot make the records grow faster than the document. A
+    /// short row that would go past that bound keeps only its own cells. Returns false when the row
+    /// holds no cell, so that the line is no row at all.
     fn end(
         &mut self,
         model: &mut Model,

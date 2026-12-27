@@ -547,9 +547,9 @@ impl<T> DocumentLayout<T> {
     /// Returns what laying out rows of a table needs besides the rows themselves.
     ///
     /// The rows keep their heights only while the table grows or moves to the other side of the
-    /// document. A new width or style, or a text that replaces the document, lays them out as if
-    /// they had never been shown. Rows in estimated columns keep no height either, because they can
-    /// be too tall.
+    /// document. A new width or style, or new text in place of the whole document, lays them out as
+    /// if they had never been shown. Rows in estimated columns keep no height either, because they
+    /// can be too tall.
     fn table_request(
         &self,
         index: usize,

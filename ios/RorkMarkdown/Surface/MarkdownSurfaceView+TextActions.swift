@@ -1,6 +1,6 @@
 import UIKit
 
-/// The text between two positions of a reply.
+/// The text between two positions of a document.
 typealias ReplyTextRange = (start: ReplyTextPosition, end: ReplyTextPosition)
 
 /// What the menu of selected text offers, as actions of the VoiceOver elements.
@@ -32,9 +32,10 @@ extension MarkdownSurfaceView {
 
     /// Copies the latest text of an element and tells VoiceOver so.
     ///
-    /// The reply can go on growing after VoiceOver asked for the actions. The paragraph can then be
-    /// longer, and in rare cases the element reads another one or is gone. The reader heard the first
-    /// text, so that text is copied, without its formatting, if the latest one does not go on from it.
+    /// The document can go on growing after VoiceOver asked for the actions. The paragraph can then
+    /// be longer, and in rare cases the element reads another one or is gone. The reader heard the
+    /// first text, so that text is copied, without its formatting, if the latest one does not go on
+    /// from it.
     ///
     /// - Parameters:
     ///   - element: The element that VoiceOver asked, or `nil` when it is gone.

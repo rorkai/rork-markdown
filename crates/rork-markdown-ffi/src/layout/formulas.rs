@@ -17,9 +17,9 @@ use rork_markdown_math::Mode;
 
 /// The most bytes that the boxes a font state keeps take, which hold about 300 formulas.
 ///
-/// A streamed reply lays out its last paragraph again with each update, so the cache has to hold
-/// the formulas of the replies in progress. Those of the benchmark's reply with 150 formulas take
-/// 92 KB. A cache of 1 MB made no layout at a new width faster.
+/// A streamed document lays out its last paragraph again with each update, so the cache has to hold
+/// the formulas of the documents in progress. Those of the benchmark document with 150 formulas
+/// take 92 KB. A cache of 1 MB made no layout at a new width faster.
 const BOX_CACHE_LIMIT: usize = 1 << 18;
 
 /// The bytes of UTF-8 of U+2066 and of U+2069, which open and close the isolate of a formula.
@@ -36,8 +36,8 @@ pub struct RmdFormula {
     /// open formula and a display formula that is the whole paragraph end at the end of the text or
     /// before the separator that ends the paragraph there.
     pub end: u32,
-    /// The formula's identity, which is the offset of its opening delimiter in the reply's source,
-    /// in UTF-16 code units, and which its pieces in the display list keep.
+    /// The formula's identity, which is the offset of its opening delimiter in the source text, in
+    /// UTF-16 code units, and which its pieces in the display list keep.
     pub identity: u32,
     /// Whether the formula's closing delimiter has arrived.
     pub closed: bool,
@@ -296,7 +296,7 @@ pub(crate) struct BoxCache {
     limit: usize,
 }
 
-/// Prints none of the cached formulas, so that text from an earlier reply never reaches a log.
+/// Prints none of the cached formulas, so that text from an earlier document never reaches a log.
 impl fmt::Debug for BoxCache {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter

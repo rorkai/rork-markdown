@@ -1,16 +1,16 @@
 package import CoreGraphics
 
-/// The part of the reply's width that a table can take.
+/// The part of the document's width that a table can take.
 package struct TableRoom: Equatable, Sendable {
-    /// The distance in points from the left edge of the reply to the left edge of the room.
+    /// The distance in points from the left edge of the document to the left edge of the room.
     package let left: CGFloat
 
-    /// The distance in points from the left edge of the reply to the right edge of the room.
+    /// The distance in points from the left edge of the document to the right edge of the room.
     package let right: CGFloat
 
     /// Whether a table that is narrower than the room lies at its right edge.
     ///
-    /// It is `nil` when the direction of the table decides, as at the root of the reply.
+    /// It is `nil` when the direction of the table decides, as at the root of the document.
     package let isFilledFromRight: Bool?
 
     /// The width of the room in points.
@@ -19,7 +19,7 @@ package struct TableRoom: Equatable, Sendable {
     /// Creates the room beside the text of lists and quotes.
     ///
     /// - Parameters:
-    ///   - left: The distance in points from the left edge of the reply to the left edge of the
+    ///   - left: The distance in points from the left edge of the document to the left edge of the
     ///     room.
     ///   - right: The distance to the right edge of the room, which is not smaller than `left`.
     ///   - isFilledFromRight: Whether a table that is narrower than the room lies at its right
@@ -30,9 +30,9 @@ package struct TableRoom: Equatable, Sendable {
         self.isFilledFromRight = isFilledFromRight
     }
 
-    /// Creates the room of a table at the root of the reply, which is the whole reply.
+    /// Creates the room of a table at the root of the document, which is the whole document.
     ///
-    /// - Parameter width: The width of the reply in points.
+    /// - Parameter width: The width of the document in points.
     package init(width: CGFloat) {
         left = 0
         right = width
@@ -55,7 +55,7 @@ package struct TableColumns: Equatable, Sendable {
     package let isRightToLeft: Bool
 
     /// Where the columns lie with the padding of their cells, in points from the left edge of the
-    /// reply.
+    /// document.
     ///
     /// Columns that are wider together than their room go on past its right edge, or past its left
     /// edge in a right-to-left table.
@@ -64,10 +64,10 @@ package struct TableColumns: Equatable, Sendable {
     /// Whether the columns are wider together than their room, so that the table scrolls sideways.
     package let scrolls: Bool
 
-    /// The distances in points from the left edge of the reply to the text of each column.
+    /// The distances in points from the left edge of the document to the text of each column.
     let textEdges: [CGFloat]
 
-    /// Returns the distance in points from the left edge of the reply to the text of a column.
+    /// Returns the distance in points from the left edge of the document to the text of a column.
     package func textEdge(ofColumn column: Int) -> CGFloat {
         textEdges[column]
     }
@@ -76,7 +76,7 @@ package struct TableColumns: Equatable, Sendable {
     /// horizontal places.
     ///
     /// - Parameters:
-    ///   - left: The distance in points from the left edge of the reply to the first place.
+    ///   - left: The distance in points from the left edge of the document to the first place.
     ///   - right: The distance to the second place, which does not lie left of the first.
     /// - Returns: The columns in the order of the source, without one that starts at a place itself.
     package func columns(startingBetween left: CGFloat, and right: CGFloat) -> Range<Int> {
@@ -95,7 +95,7 @@ package struct TableColumns: Equatable, Sendable {
     /// Returns the column nearest to a horizontal place.
     ///
     /// - Parameters:
-    ///   - x: The distance in points from the left edge of the reply.
+    ///   - x: The distance in points from the left edge of the document.
     ///   - count: The number of columns to look at, from the first one on.
     /// - Returns: A column below `count`, or 0 when the table has no columns.
     package func column(nearestTo x: CGFloat, among count: Int) -> Int {

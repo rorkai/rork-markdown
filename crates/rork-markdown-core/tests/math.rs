@@ -4,8 +4,8 @@
 //! push and a finish, and the model that the reference consumer builds from the patches must match
 //! the transcript after the example's `.` line, which has the form of the patch fixtures. An
 //! `unfinished` example leaves out the line ending of its last line and the finish, so that it
-//! shows a formula while the reply streams. The isolates around an inline formula show as `<LRI>`
-//! and `<PDI>`, the abbreviations that Unicode gives them.
+//! shows a formula while the document streams. The isolates around an inline formula show as
+//! `<LRI>` and `<PDI>`, the abbreviations that Unicode gives them.
 //!
 //! Every example also streams. After each byte the consumer's model must equal the model of one
 //! push of the text so far, and a parse that splits the text in two at any byte must end with the

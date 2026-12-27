@@ -12,59 +12,58 @@
 //!
 //! A caret lies on an edge of the glyphs of a grapheme cluster. When one shaped cluster holds
 //! several grapheme clusters, as the ligature of the Arabic lam and alef does, its advance is
-//! divided evenly among them in their logical order. TextKit 2 divides it the same way in a font
-//! without a ligature caret table, and none of the system fonts of iOS checked has one. In a font
-//! that has one, TextKit 2 places the carets by the table, as it does with the `lcar` table of
-//! Hoefler Text (macOS 27.0.1, 2026-12-18). These queries read no font tables, so their carets
-//! inside such a ligature differ from TextKit's.
+//! divided evenly among them in their logical order. iOS divides it the same way in a font without
+//! a ligature caret table, and none of its system fonts checked has one. In a font that has one,
+//! iOS places the carets by the table, as it does with the `lcar` table of Hoefler Text (macOS
+//! 27.0.1, 2026-12-18). These queries read no font tables, so their carets inside such a ligature
+//! differ.
 //!
-//! Between two glyphs that kern, the caret lies on the edge where the kerning put the second
-//! glyph. TextKit 2 does the same in a line of one font, but in a line that holds right-to-left
-//! text, a combining mark or text in a fallback font, it puts the caret where the edge would lie
-//! without the kerning. That lay up to 0.33 points away in the system font at 17 points (iOS 27.2
+//! Between two glyphs that kern, the caret lies on the edge where the kerning put the second glyph.
+//! iOS does the same in a line of one font, but in a line that holds right-to-left text, a
+//! combining mark or text in a fallback font, it puts the caret where the edge would lie without
+//! the kerning. That lay up to 0.33 points away in the system font at 17 points (iOS 27.2
 //! simulator, 2026-12-18).
 //!
 //! When the width is finite, a selection that started on an earlier line covers a line's indent
-//! from the line's text to the edge of the width. TextKit 2 covers it from the edge of the line's
-//! layout fragment, which in the lines compared lay at the text except in some right-to-left lines
-//! under a tail indent. There the fragment ended past the text and left part of the indent
+//! from the line's text to the edge of the width. iOS covers it from the edge of the line's
+//! `NSTextLayoutFragment`, which in the lines compared lay at the text except in some right-to-left
+//! lines under a tail indent. There the fragment ended past the text and left part of the indent
 //! unselected, around a tab in the last paragraph of the text and around whitespace that ends a
 //! paragraph whose text makes it run right to left. In 17-point system text at width 200, with a
-//! first-line head indent of 16 and a tail indent of -16, TextKit 2 stops at 184 on a last
-//! paragraph of a bullet, a tab and a Hebrew word, where the text ends, and covers the same
-//! paragraph to 200 when another one follows it (macOS 27.0.1, 2026-12-19). The core covers the
-//! whole indent in each case.
+//! first-line head indent of 16 and a tail indent of -16, iOS stops at 184 on a last paragraph of a
+//! bullet, a tab and a Hebrew word, where the text ends, and covers the same paragraph to 200 when
+//! another one follows it (macOS 27.0.1, 2026-12-19). The core covers the whole indent in each
+//! case.
 //!
 //! Whitespace that hangs at the end of a left-to-right line has its carets no further right than
-//! the end of the line's box, where the tail indent puts it, as TextKit 2 does, while its selection
-//! runs on as far as the width. So the edge of a selection that ends in that whitespace can lie
-//! past the caret of its end. When the width is finite, a selection that goes on to the next line
-//! covers that whitespace from its caret at the end of the box on to the width, as TextKit 2
-//! selects it (iOS 27.2 simulator, 2026-12-19). So does a selection that holds a line feed, a
-//! carriage return or U+2029 at the line's end, which end a paragraph there, but not one that ends
-//! at U+2028, which ends only the line. When a head indent puts the box past the width, the carets
-//! reach no further than the width. On a right-to-left line, the carets and the selection of such
-//! whitespace reach no further left than the left edge when the width is finite. In either
-//! direction they never move back past the edge of the line's content or a formula on the line, so
-//! where the content reaches past these limits, they stay at its edge. Whitespace that the line
-//! counts toward its content, as it counts a figure space before a break between grapheme clusters,
-//! keeps its edges.
+//! the end of the line's box, where the tail indent puts it, while its selection runs on as far as
+//! the width. So the edge of a selection that ends in that whitespace can lie past the caret of its
+//! end. When the width is finite, a selection that goes on to the next line covers that whitespace
+//! from its caret at the end of the box on to the width (iOS 27.2 simulator, 2026-12-19). So does a
+//! selection that holds a line feed, a carriage return or U+2029 at the line's end, which end a
+//! paragraph there, but not one that ends at U+2028, which ends only the line. When a head indent
+//! puts the box past the width, the carets reach no further than the width. On a right-to-left
+//! line, the carets and the selection of such whitespace reach no further left than the left edge
+//! when the width is finite. In either direction they never move back past the edge of the line's
+//! content or a formula on the line, so where the content reaches past these limits, they stay at
+//! its edge. Whitespace that the line counts toward its content, as it counts a figure space before
+//! a break between grapheme clusters, keeps its edges.
 //!
 //! When the width is finite, a tab at the end of a left-to-right line's content reaches its stop
-//! also past the line's box, as far as the width, as TextKit 2 places it, so its selection runs on
-//! to the stop and whitespace that hangs after it starts there. Its carets and those of the tabs
-//! and whitespace around it stop at the end of the box, and their selection at the width, as for
-//! whitespace that hangs. In 10-point Courier New at width 60 under a tail indent of -15, TextKit 2
-//! selects `ab` and a tab to a stop at 55 as far as 55 and puts the caret after the tab at 45, and
-//! with the stop at 70 it selects as far as the width (iOS 27.2 simulator, 2026-12-19). The
-//! typesetter keeps such a tab inside the box instead where other content follows it in visual
-//! order, before a hyphen that the line draws, and on a line that holds a formula.
+//! also past the line's box, as far as the width, so its selection runs on to the stop and
+//! whitespace that hangs after it starts there. Its carets and those of the tabs and whitespace
+//! around it stop at the end of the box, and their selection at the width, as for whitespace that
+//! hangs. In 10-point Courier New at width 60 under a tail indent of -15, the selection of `ab` and
+//! a tab to a stop at 55 reaches 55 and the caret after the tab lies at 45, and with the stop at 70
+//! the selection reaches the width (iOS 27.2 simulator, 2026-12-19). The typesetter keeps such a
+//! tab inside the box instead where other content follows it in visual order, before a hyphen that
+//! the line draws, and on a line that holds a formula.
 //!
-//! TextKit 2 instead puts every caret past the box of a left-to-right line at the box's end, inside
-//! the text, as it puts the caret after a 6-point letter at 4 points under a box that ends there
-//! (macOS 27.0.1, 2026-12-19). On a right-to-left line it lets the carets of hanging whitespace run
-//! past the left edge, and under a tail indent it also moves the carets of other text on the line
-//! away from that text. In 10-point Courier New at width 50 under a tail indent of -20, it puts the
+//! iOS instead puts every caret past the box of a left-to-right line at the box's end, inside the
+//! text, as it puts the caret after a 6-point letter at 4 points under a box that ends there (macOS
+//! 27.0.1, 2026-12-19). On a right-to-left line it lets the carets of hanging whitespace run past
+//! the left edge, and under a tail indent it also moves the carets of other text on the line away
+//! from that text. In 10-point Courier New at width 50 under a tail indent of -20, it puts the
 //! carets of three Hebrew letters before six spaces all at 30, while the letters lie from 32 to 50
 //! (iOS 27.2 simulator, 2026-12-19).
 //!
@@ -482,10 +481,10 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     /// box, as the module docs describe, but not across other text that it leaves out. When the
     /// range started on an earlier line and the width is finite, the selection also runs back from
     /// the line's start to the left edge, or to that width on a right-to-left line, so it covers an
-    /// indent before the line's text as TextKit 2 does. It does so in the rectangle at the line's
-    /// start, or in a rectangle of its own when text that is not selected, text in the other
-    /// direction or text that a negative advance reverses lies at the line's start. An empty range
-    /// gives no rectangles.
+    /// indent before the line's text. It does so in the rectangle at the line's start, or in a
+    /// rectangle of its own when text that is not selected, text in the other direction or text
+    /// that a negative advance reverses lies at the line's start. An empty range gives no
+    /// rectangles.
     pub fn selection_rects(&self, range: Range<u32>, visible: Rect, out: &mut Vec<SelectionRect>) {
         out.clear();
         let range = self.clamp(range);
@@ -679,9 +678,9 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     /// line's text, so that the selection covers no text that it does not hold and the edge of a
     /// rectangle in the other direction stays where its text ends. On a left-to-right line, the
     /// rectangle at the index that `line_end` holds in `out` grows to the width instead, also
-    /// across whitespace that reaches past the box, because TextKit 2 runs the selection on from
-    /// the caret across that whitespace. [`Self::selection_rects`] sets `line_end` to the rectangle
-    /// that holds the line's last character when the selection goes on past it, or a line feed, a
+    /// across whitespace that reaches past the box, because the selection runs on from the caret
+    /// across that whitespace. [`Self::selection_rects`] sets `line_end` to the rectangle that
+    /// holds the line's last character when the selection goes on past it, or a line feed, a
     /// carriage return or U+2029 at the line's end, and only when no other text of the line reaches
     /// past that character's left edge, as a negative advance or bidirectional reordering can make
     /// it. The rectangle grows only when it runs in the line's direction.
@@ -1208,15 +1207,14 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     /// keep their edges, and their right edges count as other text. On a left-to-right line, when
     /// `runs_on` tells that a selection goes on past the line's end or holds a line feed, a
     /// carriage return or U+2029 there, the rest of that whitespace moves back further, to its
-    /// caret at the end of the line's box, because TextKit 2 then selects it from there. Where
-    /// other text on the line reaches past that caret, the whitespace stops at that text's right
-    /// edge instead, or at the width when that edge lies past the width and the line's content does
-    /// not. Other whitespace that the line counts toward the width, as it counts a figure space
-    /// before a break between grapheme clusters, lies inside the line's content and keeps its
-    /// edges. A space that other text follows keeps its edges, also where a negative advance after
-    /// it brings the line back inside the width. The edges never move back past the edge of the
-    /// line's content, which can lie past the width, or past a formula that scrolls sideways beyond
-    /// that edge.
+    /// caret at the end of the line's box, because the selection then starts there. Where other
+    /// text on the line reaches past that caret, the whitespace stops at that text's right edge
+    /// instead, or at the width when that edge lies past the width and the line's content does not.
+    /// Other whitespace that the line counts toward the width, as it counts a figure space before a
+    /// break between grapheme clusters, lies inside the line's content and keeps its edges. A space
+    /// that other text follows keeps its edges, also where a negative advance after it brings the
+    /// line back inside the width. The edges never move back past the edge of the line's content,
+    /// which can lie past the width, or past a formula that scrolls sideways beyond that edge.
     fn hold_end_whitespace(&self, graphemes: &mut [Grapheme], line: &LineView, runs_on: bool) {
         if !self.width.is_finite() {
             return;
@@ -1259,9 +1257,9 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
 
     /// Returns the grapheme clusters of a line as [`Self::graphemes`] does, with the edges of the
     /// whitespace at the end of a left-to-right line, which hangs or reaches a tab's stop, moved
-    /// back to the end of the line's box, where TextKit 2 puts its carets. The selection of that
-    /// whitespace still reaches the width, as TextKit 2 draws it. The edges never move back past
-    /// the edge of the line's content or past a formula that scrolls sideways beyond it.
+    /// back to the end of the line's box, where its carets lie. The selection of that whitespace
+    /// still reaches the width. The edges never move back past the edge of the line's content or
+    /// past a formula that scrolls sideways beyond it.
     fn caret_graphemes(&self, line: &LineView) -> Vec<Grapheme> {
         let mut graphemes = self.graphemes(line);
         if line.direction == WritingDirection::LeftToRight {

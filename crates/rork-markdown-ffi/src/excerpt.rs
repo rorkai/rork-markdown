@@ -16,7 +16,7 @@ use crate::{
 /// A format that `rmd_layout_units_export` writes.
 pub type RmdExportFormat = u32;
 
-/// Markdown that shows the selection as the reply does.
+/// Markdown that shows the selection as the document does.
 ///
 /// Its blocks have an empty line between them, and none follows the last one.
 pub const RMD_EXPORT_MARKDOWN: RmdExportFormat = 0_u32;
@@ -27,14 +27,14 @@ pub const RMD_EXPORT_MARKDOWN: RmdExportFormat = 0_u32;
 /// plain text then pastes the same.
 pub const RMD_EXPORT_HTML: RmdExportFormat = 1_u32;
 
-/// Writes the selected part of a reply as Markdown or as HTML.
+/// Writes the selected part of a document as Markdown or as HTML.
 ///
-/// `units` holds each unit that the selection touches, in the order of the reply. The first unit
+/// `units` holds each unit that the selection touches, in the order of the document. The first unit
 /// of a table or a code block comes with the others of its block even if the selection does not
 /// touch it, because only that unit holds the header row or the language. `start` and `end` are the
-/// UTF-16 offsets of the selection in the source of the reply, which includes `start` and not
-/// `end`. It holds the marker of a list item if it holds the start of the item. An offset inside a
-/// grapheme cluster splits the cluster, so the host moves it to an edge first.
+/// UTF-16 offsets of the selection in the source text, which includes `start` and not `end`. It
+/// holds the marker of a list item if it holds the start of the item. An offset inside a grapheme
+/// cluster splits the cluster, so the host moves it to an edge first.
 ///
 /// A selection inside a single block leaves out the lists, quotes and tables around it that it does
 /// not need. A formula comes whole. `format` is `RMD_EXPORT_MARKDOWN` or `RMD_EXPORT_HTML`. The

@@ -8,7 +8,7 @@ import CoreText
 /// it, and links the second library from its own xcframework. Both libraries carry a Rust
 /// runtime, so each call shows that its library still runs its own.
 enum LinkCheck {
-    /// The reply that the check streams through the core, in three pieces that each end in the
+    /// The document that the check streams through the core, in three pieces that each end in the
     /// middle of a line.
     static let pieces = [
         "# Release notes\n\nThe build now ", "finishes sooner.\n\n- Faster ",

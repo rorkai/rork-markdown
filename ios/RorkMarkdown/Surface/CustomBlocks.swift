@@ -1,19 +1,19 @@
 package import SwiftUI
 import UIKit
 
-/// A code block of a reply that a renderer of the app draws, and where its view goes.
+/// A code block of a document that a renderer of the app draws, and where its view goes.
 package struct PlacedCustomBlock {
     /// The id of the block.
     package let id: UInt64
 
-    /// A number that no other content of the reply has, which changes when the block gets a new
+    /// A number that no other content of the document has, which changes when the block gets a new
     /// view, so a host knows when to replace the view it shows.
     package let serial: UInt64
 
     /// Where the block's view goes, as wide as the card of the built-in block, in points from the
-    /// top-left corner of the reply.
+    /// top-left corner of the document.
     ///
-    /// Until the view has a height, it is the area of the built-in block that the reply shows in
+    /// Until the view has a height, it is the area of the built-in block that the document shows in
     /// its place.
     package let frame: CGRect
 
@@ -24,7 +24,7 @@ package struct PlacedCustomBlock {
     /// its code.
     package let needsHeight: Bool
 
-    /// Whether the reply shows the view in place of the built-in block.
+    /// Whether the document shows the view in place of the built-in block.
     package let isShown: Bool
 
     /// Whether the view shows the block's code as it streams.
@@ -37,7 +37,7 @@ package struct PlacedCustomBlock {
     /// Counts the updates of a streaming block's code, which change at most once in each frame.
     package let revision: UInt64
 
-    /// A height that the view asked for at the width of ``frame`` before the reply took it, or
+    /// A height that the view asked for at the width of ``frame`` before the document took it, or
     /// `nil` if the view was not measured ahead at this width.
     package let heightAhead: CGFloat?
 }
@@ -61,14 +61,14 @@ struct CustomBlock {
     /// The measured heights of the view, by the widths they were measured at.
     var heights: [CGFloat: CGFloat] = [:]
 
-    /// The height that the reply gives the view, which is the latest measurement, or `nil`
+    /// The height that the document gives the view, which is the latest measurement, or `nil`
     /// before the first.
     var height: CGFloat?
 
-    /// Heights that the view asked for before the reply took them, by the widths they were
+    /// Heights that the view asked for before the document took them, by the widths they were
     /// measured at.
     ///
-    /// The reply drops them together with ``heights``, and keeps them while no surface holds the
+    /// The document drops them together with ``heights``, and keeps them while no surface holds the
     /// view, so the view is measured once for each width.
     var heightsAhead: [CGFloat: CGFloat] = [:]
 
@@ -133,7 +133,7 @@ struct CustomBlock {
 /// Runs work on the main actor at the start of the next frame.
 @MainActor
 final class NextFrame: NSObject {
-    /// The schedule that every reply shares unless a test passes its own.
+    /// The schedule that every document shares unless a test passes its own.
     static let main = NextFrame()
 
     private var link: CADisplayLink?

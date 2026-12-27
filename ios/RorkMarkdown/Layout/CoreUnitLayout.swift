@@ -78,7 +78,7 @@ final class CoreUnitLayout: Sendable {
     }
 
     /// The formulas that lay out as their source, by the offsets of their opening delimiters in the
-    /// reply's source.
+    /// source text.
     var sourceFormulas: Values<UInt32> {
         Values(owner: self, base: contents.source_formulas, count: contents.source_formula_count)
     }

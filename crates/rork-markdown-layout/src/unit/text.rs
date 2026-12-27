@@ -187,13 +187,13 @@ impl<'a, G: LineGroups + ?Sized> Text<'a, G> {
         hull(&self.extents(range, index, lines))
     }
 
-    /// Returns the largest ascent and the largest descent of the fonts on a line, as `TextKit`
-    /// sizes a background.
+    /// Returns the largest ascent and the largest descent of the fonts on a line, which give a
+    /// background its height.
     ///
     /// The fonts are those of the glyphs, apart from the glyphs of line breaks and formulas,
-    /// because `TextKit` counts the font that a character falls back to. The font that the text
-    /// asks for counts where a grapheme cluster draws nothing, such as a right-to-left mark or one
-    /// of the isolates around a formula.
+    /// because the font that a character falls back to counts. The font that the text asks for
+    /// counts where a grapheme cluster draws nothing, such as a right-to-left mark or one of the
+    /// isolates around a formula.
     pub(super) fn background_heights(&mut self, index: usize, lines: &[Line]) -> (f64, f64) {
         let line = &lines[index];
         let fonts = self.fonts;

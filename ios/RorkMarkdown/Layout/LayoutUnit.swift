@@ -3,7 +3,7 @@ import CRorkMarkdown
 /// One part of a block that lays out on its own, with its own copy of the records, the strings and
 /// the text that it reads.
 ///
-/// The core splits a block into units. A layout job can read a unit while the reply goes on
+/// The core splits a block into units. A layout job can read a unit while the document goes on
 /// changing.
 ///
 /// It is `Sendable`, with its pointers `nonisolated(unsafe)`, because the core never changes a unit
@@ -142,19 +142,19 @@ package final class LayoutUnit: Sendable {
         }
     }
 
-    /// Returns the text between two offsets of the reply, leaving out the part outside the unit.
+    /// Returns the text between two offsets of the document, leaving out the part outside the unit.
     func text(from lower: UInt32, to upper: UInt32) -> String {
         withText(from: lower, to: upper) { String(decoding: $0, as: UTF16.self) }
     }
 
-    /// Returns the UTF-16 code units between two offsets of the reply, leaving out the part outside
-    /// the unit.
+    /// Returns the UTF-16 code units between two offsets of the document, leaving out the part
+    /// outside the unit.
     func codeUnits(from lower: UInt32, to upper: UInt32) -> [UInt16] {
         withText(from: lower, to: upper) { Array($0) }
     }
 
-    /// Returns the UTF-16 code unit just before an offset of the reply, or `nil` when the unit does
-    /// not hold it.
+    /// Returns the UTF-16 code unit just before an offset of the document, or `nil` when the unit
+    /// does not hold it.
     func codeUnit(before offset: UInt32) -> UInt16? {
         offset == 0 ? nil : withText(from: offset - 1, to: offset) { $0.first }
     }
@@ -201,7 +201,7 @@ package struct PartContent: RawRepresentable, Hashable, Sendable {
 
     /// The markers of the list items whose first content is the card in the next part.
     ///
-    /// The reply places the markers beside the card instead of above it.
+    /// The layout places the markers beside the card instead of above it.
     package static let marker = Self(rawValue: RMD_PART_MARKER)
 
     /// A code block or a table that lies on a card inside a list or a quote.
@@ -210,8 +210,8 @@ package struct PartContent: RawRepresentable, Hashable, Sendable {
 
 /// One node of a unit's tree, as `docs/PatchFormat.md` describes a record.
 ///
-/// The range from `start` up to but not including `end` counts UTF-16 code units of the reply's
-/// source.
+/// The range from `start` up to but not including `end` counts UTF-16 code units of the source
+/// text.
 package struct UnitRecord: Equatable, Sendable {
     package let kind: RecordKind
 

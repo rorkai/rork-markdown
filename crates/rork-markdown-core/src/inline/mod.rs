@@ -237,7 +237,7 @@ enum Pending {
 
 /// The text inside the brackets of the latest bracket.
 ///
-/// The buffer outlives each bracket, so a reply with many brackets reuses one allocation.
+/// The buffer outlives each bracket, so a document with many brackets reuses one allocation.
 #[derive(Clone, Debug, Default)]
 struct Label {
     /// The index of the bracket that the text follows, or `None` when the latest bracket cannot

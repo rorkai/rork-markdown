@@ -838,7 +838,7 @@ enum PanicChecks {
         }
     }
 
-    /// Checks a call that changes a reply layout and empties it when it panics.
+    /// Checks a call that changes a layout and empties it when it panics.
     private static func replyLayoutCall(
         named export: String,
         _ call: (OpaquePointer?, inout RmdReplyChange) -> RmdStatus
@@ -966,7 +966,7 @@ enum PanicChecks {
         return check.result
     }
 
-    /// Returns a reply layout that holds the text of the checks as plain text.
+    /// Returns a layout that holds the text of the checks as plain text.
     private static func plainTextLayout() -> OpaquePointer? {
         var layout: OpaquePointer?
         var change = RmdReplyChange()

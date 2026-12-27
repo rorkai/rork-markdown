@@ -1,14 +1,13 @@
 //! The C ABI of the rork-markdown core.
 //!
-//! A host app creates a parser, appends the UTF-8 text of a streamed reply as it arrives and
-//! applies the patches that the parser returns. Every patch and every export comes back in a
-//! buffer that owns its bytes until the host frees it.
+//! A host app creates a parser, appends the UTF-8 bytes of a document as they arrive and applies
+//! the patches that the parser returns. Every patch and every export comes back in a buffer that
+//! owns its bytes until the host frees it.
 //!
-//! A host that shows the reply also creates a reply layout and updates it with the parser after
-//! each append. The layout splits the reply into parts, one for most blocks and one for each piece
-//! of a long list or quote, and each part into units that are laid out on their own. An update
-//! says which parts and units changed, and the host takes those units and reads their records and
-//! text.
+//! A host that shows the text also creates a layout and updates it with the parser after each
+//! append. The layout splits the document into parts, one for most blocks and one for each piece of
+//! a long list or quote, and each part into units that are laid out on their own. An update says
+//! which parts and units changed, and the host takes those units and reads their records and text.
 //!
 //! A host lays out each paragraph into a display list, with the fonts that it adds to a font
 //! state, and draws the display list's line groups, whose bytes `docs/DisplayList.md` specifies.
@@ -16,22 +15,20 @@
 //! for. It measures the cells of a table and takes the widths of the table's columns.
 //!
 //! Every symbol starts with the prefix rmd. A function that acts on an object is named
-//! `rmd_<object>_<verb>`, such as `rmd_parser_append`. A host creates a parser, a reply layout, a
-//! font state, a display list or a formula's accessibility with its `_create` function. It frees
-//! it, like the buffers that a parser returns and the units of a reply layout, with its `_free`
-//! function.
+//! `rmd_<object>_<verb>`, such as `rmd_parser_append`. A host creates a parser, a layout, a font
+//! state, a display list or a formula's accessibility with its `_create` function. It frees it,
+//! like the buffers that a parser returns and the units of a layout, with its `_free` function.
 //!
 //! An export borrows its pointer inputs only while it runs and keeps no pointer to them. The free
 //! functions are the exception, because they take ownership of the object that their argument
 //! points to. So are `rmd_font_state_add_font`, `rmd_font_state_set_fallback_provider` and
 //! `rmd_font_state_set_break_iterator`, which take ownership of the context of their source,
-//! provider or iterator, whatever status they return.
-//! An object that a call returns with `RMD_OK` belongs to the host, and the call's documentation
-//! names the function that frees it. The bytes that `rmd_buffer_bytes` and
-//! `rmd_display_list_line_group_bytes` return stay their object's, and so do the nodes, tokens
-//! and text that a formula's accessibility lends and the records and text that a unit lends. They
-//! are valid until the host frees the object. What an update of a reply layout lends is valid for as
-//! long as `RmdReplyChange` says.
+//! provider or iterator, whatever status they return. An object that a call returns with `RMD_OK`
+//! belongs to the host, and the call's documentation names the function that frees it. The bytes
+//! that `rmd_buffer_bytes` and `rmd_display_list_line_group_bytes` return stay their object's, and
+//! so do the nodes, tokens and text that a formula's accessibility lends and the records and text
+//! that a unit lends. They are valid until the host frees the object. What an update of a layout
+//! lends is valid for as long as `RmdReplyChange` says.
 //!
 //! Every export except `rmd_abi_version` returns a status code. Before an export does anything
 //! else, it sets each output pointer and length to null or zero, so an output the call did not
@@ -40,17 +37,17 @@
 //! `rmd_parser_last_error` is written only when the whole message fits.
 //!
 //! A parser allows one buffer out at a time, so a call that would return a second one returns
-//! `RMD_BUSY` until the host frees the first. Each export catches a panic inside itself and
-//! returns `RMD_PANIC` with empty outputs, so a panic never unwinds into the caller. A panic in a
-//! call that takes a parser poisons that parser, and a panic in a call that changes a reply layout
-//! empties that layout.
+//! `RMD_BUSY` until the host frees the first. Each export catches a panic inside itself and returns
+//! `RMD_PANIC` with empty outputs, so a panic never unwinds into the caller. A panic in a call that
+//! takes a parser poisons that parser, and a panic in a call that changes a layout empties that
+//! layout.
 //!
-//! A parser and a reply layout are not thread-safe, so the host calls each of them from one thread
-//! at a time. A unit of a reply layout and a formula's accessibility never change once they are
-//! created, so several threads may read one at once. Several threads may also call into one font
-//! state or display list at once. A panic in such a call leaves the object usable, because a layout
-//! that panics drops the scratch memory it used. A free function is the exception, and the host
-//! calls it only once every other call with the object has returned.
+//! A parser and a layout are not thread-safe, so the host calls each of them from one thread at a
+//! time. A unit of a layout and a formula's accessibility never change once they are created, so
+//! several threads may read one at once. Several threads may also call into one font state or
+//! display list at once. A panic in such a call leaves the object usable, because a layout that
+//! panics drops the scratch memory it used. A free function is the exception, and the host calls it
+//! only once every other call with the object has returned.
 //!
 //! With the `panic-injection` feature, an export panics while the `RMD_INJECT_PANIC` environment
 //! variable holds its name, such as `rmd_parser_append`. The panic comes where the export's own
@@ -237,7 +234,7 @@ const _: () = assert!(
             | RMD_PARSER_MATH_FENCE
 );
 
-/// A streaming parser for one reply.
+/// A streaming parser for one document.
 ///
 /// Create one with `rmd_parser_create` and destroy it with `rmd_parser_free`. The host never reads
 /// its fields.
@@ -259,7 +256,7 @@ pub struct RmdBuffer {
     _lease: Option<Lease>,
 }
 
-/// The core parser of a reply, with what keeps it busy while a buffer is out.
+/// The core parser of a document, with what keeps it busy while a buffer is out.
 #[derive(Debug)]
 struct State {
     parser: Parser,
@@ -387,7 +384,7 @@ pub unsafe extern "C" fn rmd_parser_create(
     })
 }
 
-/// Appends UTF-8 bytes to the reply and returns a patch for what changed.
+/// Appends UTF-8 bytes to the document and returns a patch for what changed.
 ///
 /// On `RMD_OK`, `*out_buffer` holds a buffer that the caller owns and frees with
 /// `rmd_buffer_free`. An append that changes nothing visible, including an empty one,
@@ -426,11 +423,11 @@ pub unsafe extern "C" fn rmd_parser_append(
     })
 }
 
-/// Ends the reply and returns a patch that resolves every marker the parser still withholds.
+/// Ends the document and returns a patch that resolves every marker the parser still withholds.
 ///
-/// After this call, the visible model equals a fresh parse of the whole reply. If an input limit
+/// After this call, the visible model equals a fresh parse of the whole document. If an input limit
 /// tripped earlier, the text it covers keeps the plain-text form that earlier patches gave it, and
-/// the rest of the reply follows a fresh parse. A finish that changes nothing visible returns
+/// the rest of the document follows a fresh parse. A finish that changes nothing visible returns
 /// `RMD_NO_CHANGE`, and so does a second finish.
 ///
 /// On `RMD_OK`, `*out_buffer` holds a buffer that the caller owns and frees with
@@ -454,10 +451,10 @@ pub unsafe extern "C" fn rmd_parser_finish(
     })
 }
 
-/// Replaces the reply with a full text under a newer generation.
+/// Replaces the whole text of the document under a newer generation.
 ///
 /// The result is a full replacement for `generation` at revision 1. The parser frees the old
-/// generation before it reads the new text, and the new reply stays open for more appends, even
+/// generation before it reads the new text, and the new document stays open for more appends, even
 /// after `rmd_parser_finish`. A generation that is not newer than the parser's returns
 /// `RMD_INVALID_ARGUMENT`.
 ///
@@ -673,7 +670,7 @@ pub unsafe extern "C" fn rmd_parser_free(parser: Option<&mut *mut RmdParser>) ->
     })
 }
 
-/// The counts of a text that estimate its height before its blocks are known.
+/// The counts of a document's text that estimate its height before its blocks are known.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RmdTextCounts {
@@ -691,12 +688,12 @@ pub struct RmdTextCounts {
 
 /// Counts the width, the lines and the paragraphs of UTF-8 text.
 ///
-/// A host estimates the height of a reply from these counts before it parses the reply. Each
+/// A host estimates the height of a document from these counts before it parses the document. Each
 /// character counts as it counts in the widths that a patch's segments carry. The count reads the
-/// Markdown source, so it also counts the syntax that segments leave out. Bytes that are not UTF-8 count one half em for each byte
-/// that does not continue a character. `bytes` may be null when `len` is 0. A null `out_counts`
-/// returns `RMD_INVALID_ARGUMENT`. The call reads `bytes` only while it runs, and a panic leaves
-/// `*out_counts` at zeros.
+/// Markdown source, so it also counts the syntax that segments leave out. Bytes that are not UTF-8
+/// count one half em for each byte that does not continue a character. `bytes` may be null when
+/// `len` is 0. A null `out_counts` returns `RMD_INVALID_ARGUMENT`. The call reads `bytes` only
+/// while it runs, and a panic leaves `*out_counts` at zeros.
 ///
 /// # Safety
 ///

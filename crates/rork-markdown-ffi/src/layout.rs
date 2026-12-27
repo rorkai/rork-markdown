@@ -6,11 +6,11 @@
 //! `docs/DisplayList.md` specifies. The font state can be shared by every thread, and a display
 //! list never changes once it is created.
 //!
-//! A paragraph can hold formulas, which the core reads from its text and typesets with a math
-//! font of the state. A formula that cannot be typeset, such as one past a limit of
-//! `docs/Math.md` or one with a `\tag` on a row of a matrix, lays out its text as the rest of the
-//! paragraph does, so its TeX shows. The display list names those formulas, so that the host
-//! can keep a streaming formula as its source for the rest of the reply.
+//! A paragraph can hold formulas, which the core reads from its text and typesets with a math font
+//! of the state. A formula that cannot be typeset, such as one past a limit of `docs/Math.md` or
+//! one with a `\tag` on a row of a matrix, lays out its text as the rest of the paragraph does, so
+//! its TeX shows. The display list names those formulas, so that the host can keep a streaming
+//! formula as its source for the rest of the document.
 
 mod block_text;
 pub(crate) mod formulas;
@@ -115,7 +115,7 @@ pub struct RmdFontState {
 ///
 /// A typesetter keeps buffers sized to the longest paragraph it has laid out, which took at most
 /// 323 bytes for each byte of text in the cases measured, so one that laid out at most 1,024 bytes
-/// keeps about 330 KB at most. Most paragraphs of the benchmark replies are shorter, and a longer
+/// keeps about 330 KB at most. Most paragraphs of the benchmark documents are shorter, and a longer
 /// one lays out about 2% slower or less with a fresh typesetter.
 const POOLED_TEXT_LIMIT: usize = 1024;
 
@@ -641,8 +641,8 @@ pub const RMD_WRITING_DIRECTION_NATURAL: RmdWritingDirection = 2_u32;
 pub type RmdTabAlignment = u32;
 
 /// The text after the tab starts at the stop in a left-to-right paragraph. In a right-to-left
-/// paragraph it ends at the stop when it fits between the tab and the stop with room to spare,
-/// and starts at the stop otherwise, as in TextKit 2.
+/// paragraph it ends at the stop when it fits between the tab and the stop with room to spare, and
+/// starts at the stop otherwise.
 pub const RMD_TAB_ALIGNMENT_LEFT: RmdTabAlignment = 0_u32;
 
 /// The text after the tab starts at the stop in the paragraph's direction.
@@ -654,10 +654,10 @@ pub const RMD_TAB_ALIGNMENT_NATURAL: RmdTabAlignment = 1_u32;
 pub struct RmdTabStop {
     /// The stop's location in points. The stop lies at this location less the distance from the
     /// left edge of the width to the left edge of the line's box, measured from the start of the
-    /// line in the paragraph's direction, as in TextKit 2. In a left-to-right paragraph it so lies
-    /// at its location from the left edge of the width. In a right-to-left paragraph whose box
-    /// starts 20 points from the left edge of the width, a stop at 30 lies 10 points from the start
-    /// of the line, which is its right edge.
+    /// line in the paragraph's direction. In a left-to-right paragraph it so lies at its location
+    /// from the left edge of the width. In a right-to-left paragraph whose box starts 20 points
+    /// from the left edge of the width, a stop at 30 lies 10 points from the start of the line,
+    /// which is its right edge.
     pub location: f64,
     /// How the text after a tab lines up at the stop.
     pub alignment: RmdTabAlignment,
@@ -676,46 +676,45 @@ pub struct RmdParagraphStyle {
     /// The direction of every paragraph of the text.
     pub direction: RmdWritingDirection,
     /// The distance in points from the start edge of the width to the start of the first line of
-    /// each paragraph, where a negative distance counts as 0. The start edge is the right edge
-    /// when `direction` is right to left and the left edge otherwise, also for a paragraph whose
-    /// text runs right to left, as in TextKit 2. A paragraph starts the text and follows each
-    /// line feed, carriage return and U+2029.
+    /// each paragraph, where a negative distance counts as 0. The start edge is the right edge when
+    /// `direction` is right to left and the left edge otherwise, also for a paragraph whose text
+    /// runs right to left. A paragraph starts the text and follows each line feed, carriage return
+    /// and U+2029.
     pub first_line_head_indent: f64,
     /// The distance in points from the start edge of the width to the start of every line other
     /// than the first of a paragraph, where a negative distance counts as 0.
     pub head_indent: f64,
-    /// Where each line ends, in points. A positive value is the distance from the start edge of
-    /// the width, and any other value is the distance back from the opposite edge, so -10 ends
-    /// each line 10 points before it. Lines break to fit before that edge. When the indents leave
-    /// no room, a line ends at the far edge of the width, as in TextKit 2. When the head indent
-    /// also reaches past the width, the line instead spans the width that follows it, unless
-    /// `direction` is right to left. A tab can move text past the edge too.
+    /// Where each line ends, in points. A positive value is the distance from the start edge of the
+    /// width, and any other value is the distance back from the opposite edge, so -10 ends each
+    /// line 10 points before it. Lines break to fit before that edge. When the indents leave no
+    /// room, a line ends at the far edge of the width. When the head indent also reaches past the
+    /// width, the line instead spans the width that follows it, unless `direction` is right to
+    /// left. A tab can move text past the edge too.
     pub tail_indent: f64,
     /// The tab stops. A tab moves to the first of them in this order that lies past the text before
-    /// it by at least a thousandth of a point, as in TextKit 2, which does not sort them. When
-    /// `default_tab_interval` is more than 0, the last of them only has to lie past the text by
-    /// more than `FLT_EPSILON` points. A host that wants TextKit's default stops sets 12 stops that
+    /// it by at least a thousandth of a point. They are not sorted. When `default_tab_interval` is
+    /// more than 0, the last of them only has to lie past the text by more than `FLT_EPSILON`
+    /// points. A host that wants the default stops of an `NSParagraphStyle` sets 12 stops that
     /// align left every 28 points from 28 to 336. A line places at most 256 tabs and breaks before
-    /// the next, which TextKit 2 does not do.
+    /// the next.
     pub tab_stops: *const RmdTabStop,
     /// The number of `tab_stops`.
     pub tab_stop_count: usize,
     /// The distance in points between the tab stops that follow the last of `tab_stops`, which
     /// align as `RMD_TAB_ALIGNMENT_NATURAL` does, or 0 for no more stops, so that a line breaks
-    /// before a tab past the last stop. A tab that starts a line with no stop past it stays on
-    /// that line instead and advances by 0, where TextKit 2 lays out none of the text from it on.
-    /// When it is more than 0, a tab takes these stops, and the last of `tab_stops` too, when they
-    /// lie past the text before it by more than `FLT_EPSILON` points, as in TextKit 2.
+    /// before a tab past the last stop. A tab that starts a line with no stop past it stays on that
+    /// line instead and advances by 0. When it is more than 0, a tab takes these stops, and the
+    /// last of `tab_stops` too, when they lie past the text before it by more than `FLT_EPSILON`
+    /// points.
     pub default_tab_interval: f64,
-    /// The least height of a line box, in points. The empty line after a last paragraph that
-    /// holds nothing but a line end of one Unicode scalar, which a carriage return and line feed
-    /// pair is not, ignores it, as in TextKit 2.
+    /// The least height of a line box, in points. The empty line after a last paragraph that holds
+    /// nothing but a line end of one Unicode scalar, which a carriage return and line feed pair is
+    /// not, ignores it.
     pub minimum_line_height: f64,
-    /// The space in points between the bottom of one line box and the top of the next. The line
-    /// box of a paragraph that holds nothing but a line end of one Unicode scalar, which a
-    /// carriage return and line feed pair is not, holds the space before it at its bottom
-    /// instead, and the empty line after such a last paragraph ignores it and can overlap the line
-    /// before it, as in TextKit 2.
+    /// The space in points between the bottom of one line box and the top of the next. The line box
+    /// of a paragraph that holds nothing but a line end of one Unicode scalar, which a carriage
+    /// return and line feed pair is not, holds the space before it at its bottom instead, and the
+    /// empty line after such a last paragraph ignores it and can overlap the line before it.
     pub line_spacing: f64,
     /// The space in points above the first line, which `rmd_unit_layout_create` adds between two
     /// paragraphs. `rmd_display_list_create` does not add it, because it lays out one text alone.
@@ -830,7 +829,7 @@ pub struct RmdStyleRun {
 }
 
 /// A box that takes the place of a U+FFFC in a paragraph's text, where the host shows a picture or
-/// another view of its own, as `NSTextAttachment` does in TextKit.
+/// another view of its own, as an `NSTextAttachment` does.
 ///
 /// The box sits on the baseline and follows the order of the text around it. A line can break
 /// before it and after it where UAX #14 lets a line break around U+FFFC, and each line grows to the
@@ -866,8 +865,8 @@ impl From<&RmdAttachment> for InlineAttachment {
     }
 }
 
-/// Which of the two caret positions of an offset a text position means, as TextKit's
-/// `NSTextSelection.Affinity` names them.
+/// Which of the two caret positions of an offset a text position means, with the names of
+/// `NSTextSelection.Affinity`.
 ///
 /// An offset has two caret positions at a boundary between two directions and at the end of a
 /// line that wraps.
@@ -1022,15 +1021,14 @@ pub unsafe extern "C" fn rmd_font_state_create(
 /// `metrics` points to the ascent, descent and leading that the platform gives the instance. A line
 /// holds the largest ascent of its fonts above the baseline and the largest sum of a descent and a
 /// leading below it. A negative leading counts as 0, and so does a largest ascent, descent or sum
-/// below 0. A line box takes the metrics of an instance as they are, as TextKit 2 does on the iOS
-/// 26.5 and 27.2 simulators (2026-12-20). TextKit 2 there ignores a negative leading only under a
-/// minimum line height of the font's `lineHeight`, and without one it moves the lines after the
-/// first up by it. A null `metrics` takes the values from the font's `hhea`
-/// table instead, or from its `OS/2` table or its glyphs' bounds, with the ascent and the descent
-/// rounded to whole points, as TextKit 2 rounds them on macOS 27.0.1 (2026-12-17). Those values
-/// leave out what a platform adds to a font, such as the leading of a Dynamic Type text style,
-/// which UIKit gives the system font's body style at the default size as 1.71 points on the iOS
-/// 27.2 simulator (2026-12-19).
+/// below 0. A line box takes the metrics of an instance as they are, as on the iOS 26.5 and 27.2
+/// simulators (2026-12-20). These ignore a negative leading only under a minimum line height of the
+/// font's `lineHeight`, and without one they move the lines after the first up by it. A null
+/// `metrics` takes the values from the font's `hhea` table instead, or from its `OS/2` table or its
+/// glyphs' bounds, with the ascent and the descent rounded to whole points, as on macOS 27.0.1
+/// (2026-12-17). Those values leave out what a platform adds to a font, such as the leading of a
+/// Dynamic Type text style, which UIKit gives the system font's body style at the default size as
+/// 1.71 points on the iOS 27.2 simulator (2026-12-19).
 ///
 /// Shaping applies the features after its own defaults. As Core Text does in horizontal text, it
 /// ignores `falt` and most features for vertical text only, such as `vert`. As Core Text does,

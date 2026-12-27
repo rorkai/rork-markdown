@@ -1,10 +1,10 @@
-//! A selected part of a reply, written as Markdown or as HTML.
+//! A selected part of a document, written as Markdown or as HTML.
 //!
-//! Both show the same text with the same formatting as the reply. They are written from the records
-//! of the units and not cut out of the source, because the source of a selection can start inside
-//! bold text or below the header row of its table, and would then mean something else.
+//! Both show the same text with the same formatting as the document. They are written from the
+//! records of the units and not cut out of the source, because the source of a selection can start
+//! inside bold text or below the header row of its table, and would then mean something else.
 //!
-//! A selection is the units that it touches, in the order of the reply, with a range of UTF-16
+//! A selection is the units that it touches, in the order of the document, with a range of UTF-16
 //! offsets in the source. The first unit of a table or a code block always comes with the others of
 //! its block, because only that unit holds the header row or the language. The range holds the
 //! marker of a list item if it holds the start of the item. The work grows with the length of the
@@ -33,7 +33,7 @@ use markdown::MarkdownWriter;
 /// itself.
 ///
 /// The Markdown is empty when the range is empty or holds only white space of one block, apart from
-/// a block that the reply shows as its source.
+/// a block that the document shows as its source.
 #[must_use]
 pub fn markdown(units: &[&LayoutUnit], range: &Range<u32>) -> String {
     if range.is_empty() {
@@ -84,7 +84,7 @@ pub fn html(units: &[&LayoutUnit], range: &Range<u32>) -> Option<String> {
     html.contains('<').then_some(html)
 }
 
-/// Returns the records of each block, and whether the reply shows its source as it is.
+/// Returns the records of each block, and whether the document shows its source as it is.
 fn joined_blocks<'a>(units: &[&'a LayoutUnit]) -> Vec<(JoinedRecords<'a>, bool)> {
     units
         .chunk_by(|above, below| above.block == below.block)

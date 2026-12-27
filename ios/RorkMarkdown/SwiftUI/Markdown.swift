@@ -9,8 +9,8 @@ import UIKit
 /// the two apart, the view compares the bytes of the previous text, which takes about 6 µs for a
 /// document of 300 KB on a Mac with an M5 Max.
 ///
-/// A text that only checks or unchecks tasks, such as `- [ ] Milk` that becomes `- [x] Milk`, is
-/// parsed again too, but it does not replace the reply. The blocks that it does not change stay
+/// New text that only checks or unchecks tasks, such as `- [ ] Milk` that becomes `- [x] Milk`, is
+/// parsed again too, but it does not replace the document. The blocks that it does not change stay
 /// where they are, with the reader's selection in them. The view shows the old text until the new
 /// one is ready, also if the text is long. To let the reader check tasks, use
 /// ``SwiftUICore/View/markdownTaskAction(_:)``.
@@ -46,7 +46,8 @@ import UIKit
 ///
 /// The view typesets TeX math between the delimiters that
 /// ``SwiftUICore/View/markdownMathDelimiters(_:)`` sets, which are all of them by default.
-/// <doc:ShowingMath> lists the commands that it reads and the formulas that show their source.
+/// [Showing Math](doc:ShowingMath) lists the commands that it reads and the formulas that show
+/// their source.
 ///
 /// While the text is not complete, some marks stay hidden, and the text after them shows in its
 /// style before the mark that closes it arrives. They are a `*`, `**`, `***` or `~~` that starts a
@@ -73,14 +74,13 @@ import UIKit
 /// within a few milliseconds has its exact height in its first frame. A longer one lays out what is
 /// on screen first and estimates the rest, then swaps in the exact heights at once.
 ///
-/// A text of 40 KB or more that replaces the text before it, such as a finished reply that a
-/// conversation opens, is parsed away from the main thread. Until the parse ends, the
-/// view is as tall as an estimate from the width and the lines of the text. The
-/// blocks keep that height when they arrive, unless the spacing between them alone is taller,
-/// until their exact heights replace it. If the view was on screen during the parse, the blocks
-/// that start around its visible area then lay out away from the main thread as well, and the
-/// view draws the text once they have. A block that starts further up lays out its visible part
-/// on the main thread.
+/// If text of 40 KB or more replaces the text before it, as when an app opens a saved note, the
+/// view parses it away from the main thread. Until the parse ends, the view is as tall as an
+/// estimate from the width and the lines of the text. The blocks keep that height when they arrive,
+/// unless the spacing between them alone is taller, until their exact heights replace it. If the
+/// view was on screen during the parse, the blocks that start around its visible area then lay out
+/// away from the main thread as well, and the view draws the text once they have. A block that
+/// starts further up lays out its visible part on the main thread.
 ///
 /// If your app has the whole text before the view appears, lay it out ahead with
 /// ``prepareForDisplay(_:width:environment:)``. The view then has its exact height from its first
@@ -107,13 +107,14 @@ public struct Markdown: View {
         content = .text(text, isComplete: isComplete)
     }
 
-    /// Lays out a finished text away from the main thread, so that a view that shows it next has its
-    /// exact height in its first frame.
+    /// Lays out a finished document away from the main thread, so that a view that shows it next
+    /// has its exact height in its first frame.
     ///
-    /// Call it before the text comes on screen, such as before you push the page that shows it. The
-    /// function returns once every height is exact and code blocks have their colors. A code block of
-    /// more than 16,384 UTF-16 code units has its exact height too, but gets its colors only after a
-    /// view shows it. The next `Markdown` view with the same text takes the finished layout.
+    /// Call it before the document comes on screen, such as before you push the page that shows it.
+    /// The function returns once every height is exact and code blocks have their colors. A code
+    /// block of more than 16,384 UTF-16 code units has its exact height too, but gets its colors
+    /// only after a view shows it. The next `Markdown` view with the same text takes the finished
+    /// layout.
     ///
     /// ```swift
     /// struct ArticleRow: View {
@@ -142,13 +143,13 @@ public struct Markdown: View {
     /// the modifiers that you put on your Markdown, because it carries all of these. A view that
     /// differs in any of them lays out the text itself, as it does without this call.
     ///
-    /// The layout waits at most 5 seconds until a view on the screen shows it. All waiting texts
-    /// together take at most 32 MB, which is enough for about 350 KB of text, and the oldest ones go
-    /// first. A single text that needs more than that is not kept. A memory warning drops
-    /// them all. If the task is canceled, the work stops and no layout is kept.
+    /// The layout waits at most 5 seconds until a view on the screen shows it. All waiting
+    /// documents together take at most 32 MB, which is enough for about 350 KB of text, and the
+    /// oldest ones go first. A single document that needs more than that is not kept. A memory
+    /// warning drops them all. If the task is canceled, the work stops and no layout is kept.
     ///
-    /// The call does not help with a text that still grows, because a view whose `isComplete` is
-    /// `false` does not take the layout. It also leaves out what a ``MarkdownCodeBlockRenderer``
+    /// The call does not help with a document that still grows, because a view whose `isComplete`
+    /// is `false` does not take the layout. It also leaves out what a ``MarkdownCodeBlockRenderer``
     /// draws, because SwiftUI can measure that only on the main thread.
     ///
     /// - Parameters:

@@ -330,9 +330,9 @@ impl<T> DocumentLayout<T> {
 
     /// Returns whether the height of the document can still change without a new change of the text.
     ///
-    /// That is so while the document waits for the blocks of a text, for an edit or for the results
-    /// of a job, and while a view of the app did not report its height at the width that it has. A
-    /// host adds what it waits for itself, such as a job that runs or a view that it builds.
+    /// That is so while the document waits for its blocks, for an edit or for the results of a job,
+    /// and while a view of the app did not report its height at the width that it has. A host adds
+    /// what it waits for itself, such as a job that runs or a view that it builds.
     pub fn is_height_estimated(&self, host: &mut dyn Host) -> bool {
         self.text.awaited.is_some()
             || self.text.awaits_edit

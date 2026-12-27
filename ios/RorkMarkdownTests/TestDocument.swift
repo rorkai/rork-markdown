@@ -49,11 +49,11 @@ struct TestList {
 /// Markdown source with the blocks that the core parser reads in it.
 ///
 /// Tests write a document as a tree of blocks. The document writes that tree as Markdown and hands
-/// the text to the parser, so a test lays out only what a reply can hold.
+/// the text to the parser, so a test lays out only what the parser can give.
 struct TestDocument: Sendable {
     let source: [UInt16]
 
-    /// What shows the document in a reply without blocks.
+    /// What shows the document in a layout without blocks.
     let change: ReplyChange
 
     private let mathDelimiters: MarkdownMathDelimiters
@@ -80,7 +80,7 @@ struct TestDocument: Sendable {
     /// - Parameters:
     ///   - markdown: The source.
     ///   - mathDelimiters: The TeX delimiters that the parser reads as math.
-    ///   - isComplete: Whether the reply ends after the source.
+    ///   - isComplete: Whether the document ends after the source.
     init(
         markdown: String,
         mathDelimiters: MarkdownMathDelimiters = [],
@@ -102,10 +102,10 @@ struct TestDocument: Sendable {
         TestDocument([.paragraph([.text(text)])])
     }
 
-    /// Returns what an update of a reply from an earlier document to this one changes.
+    /// Returns what an update of a layout from an earlier document to this one changes.
     ///
     /// The change leaves out the parts that only moved in the source, because a change to a
-    /// streamed reply never moves the text after it.
+    /// streamed document never moves the text after it.
     func change(since earlier: TestDocument) -> ReplyChange {
         let (before, now) = (earlier.unitsByPart, unitsByPart)
         let stream = earlier.stream()

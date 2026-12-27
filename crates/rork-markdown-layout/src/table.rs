@@ -4,27 +4,28 @@
 //! measures its text, its words and the pieces of its formulas. [`column_widths`] takes these
 //! widths in reading order and follows five rules.
 //!
-//! - A table whose cells all fit on one line within the width of the reply takes just the width
+//! - A table whose cells all fit on one line within the width of the document takes just the width
 //!   that its text needs.
-//! - In a wider table, columns with little text keep the width of their text, and the others
-//!   share the rest of the reply's width equally and wrap.
+//! - In a wider table, columns with little text keep the width of their text, and the others share
+//!   the rest of the document's width equally and wrap.
 //! - A column that wraps stays at least 8 em wide, and as wide as the words that
-//!   [`CellWidths::word`] describes, but never wider than the reply. Half the width of the reply
-//!   is enough when it holds 6 em, so that two columns fit side by side in larger text too.
-//! - When even these least widths do not fit, the table is wider than the reply and scrolls. Each
-//!   column then takes the width of its text up to 16 em before it wraps, so that the cells stay
-//!   short. The limit is lower in a narrow reply, where at least 3 em of the next column stay in
-//!   view beside such a column, but never below the least width.
+//!   [`CellWidths::word`] describes, but never wider than the document. Half the width of the
+//!   document is enough when it holds 6 em, so that two columns fit side by side in larger text
+//!   too.
+//! - When even these least widths do not fit, the table is wider than the document and scrolls.
+//!   Each column then takes the width of its text up to 16 em before it wraps, so that the cells
+//!   stay short. The limit is lower in a narrow document, where at least 3 em of the next column
+//!   stay in view beside such a column, but never below the least width.
 //! - A column is at least as wide as each piece of a formula in its cells, which no line can break.
-//!   A piece that is wider than the reply makes the table scroll, so that no cell has to cut the
+//!   A piece that is wider than the document makes the table scroll, so that no cell has to cut the
 //!   formula off or scroll on its own.
 //!
-//! While a reply streams, its cells arrive in reading order. Text that arrives at the end of the
+//! While a document streams, its cells arrive in reading order. Text that arrives at the end of the
 //! table makes no column wider while an earlier cell of the column wraps, because a wider column
-//! would put that cell back on fewer lines, and the table would get shorter while someone reads
-//! it. There are two exceptions.
+//! would put that cell back on fewer lines, and the table would get shorter while someone reads it.
+//! There are two exceptions.
 //!
-//! - The cell that makes the table wider than the reply changes the columns once, all together,
+//! - The cell that makes the table wider than the document changes the columns once, all together,
 //!   because a table that scrolls and wraps all the same would cost its reader both. The rules for
 //!   a table that scrolls then hold for its earlier cells too. No column of such a table gets
 //!   narrower.
@@ -41,7 +42,7 @@
 //! after the first word joins it once a letter follows the space. The widths then follow the new
 //! text, and a column can get wider.
 //!
-//! The rules and their lengths come from comparisons on tables of real replies, which
+//! The rules and their lengths come from comparisons on tables of real documents, which
 //! `docs/TextEngineMeasurements.md` describes.
 
 mod columns;
@@ -69,13 +70,13 @@ const STEP: f64 = 8.0;
 /// The least width of a column that wraps, in em.
 const LEAST_EMS: f64 = 8.0;
 
-/// The least width in em of a column that takes half the width of the reply.
+/// The least width in em of a column that takes half the width of the document.
 const LEAST_EMS_OF_HALF: f64 = 6.0;
 
 /// The width in em that a column of a table that scrolls takes before its text wraps.
 const SCROLLING_EMS: f64 = 16.0;
 
-/// The width in em that such a column leaves of the reply, which shows a part of the next column
+/// The width in em that such a column leaves of the document, which shows a part of the next column
 /// and so tells the reader that the table goes on.
 const NEXT_COLUMN_EMS: f64 = 3.0;
 
@@ -358,7 +359,7 @@ struct Table {
     /// The least width of a column that wraps, unless a word needs more.
     least: f64,
     /// The most that a column's least width can be unless a piece of a formula needs more, so that
-    /// one column of text always fits the reply.
+    /// one column of text always fits the document.
     most: f64,
     /// The most that a column of a table that scrolls takes for its text, unless a word needs more.
     scrolling: f64,
@@ -439,7 +440,7 @@ impl Table {
         self.columns[cell.column] = new;
     }
 
-    /// Returns whether the table is wider than the reply even with the least widths.
+    /// Returns whether the table is wider than the document even with the least widths.
     fn scrolls(&self) -> bool {
         self.always_scrolls || self.least_total > self.room
     }
@@ -466,7 +467,7 @@ impl Table {
         column.text.min(self.least_width(column).max(share))
     }
 
-    /// Returns whether the table fits the reply when the columns that wrap get `share` points
+    /// Returns whether the table fits the document when the columns that wrap get `share` points
     /// each.
     fn fits(&self, share: f64) -> bool {
         self.total(share) <= self.room
@@ -498,8 +499,8 @@ impl Table {
         widths.collect()
     }
 
-    /// Finds the most that each column that wraps can take while the table fits the reply, or the
-    /// limit of a table that scrolls.
+    /// Finds the most that each column that wraps can take while the table fits the document, or
+    /// the limit of a table that scrolls.
     ///
     /// The table's width grows with the share along straight lines that meet where a column
     /// leaves its least width or reaches the width of its text, so the share lies on the line

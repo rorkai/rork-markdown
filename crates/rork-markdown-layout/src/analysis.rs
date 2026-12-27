@@ -1,51 +1,50 @@
 //! Text analysis with `parley_engine`, which finds where the lines of a text can break, the bidi
 //! level and script of each character, and the text's grapheme clusters.
 //!
-//! Break opportunities follow UAX #14 through ICU4X's line segmenter, with two changes. One keeps
-//! a Korean word whole, as TextKit's Hangul word priority does. A Hangul character has no
-//! opportunity before it when the grapheme cluster before it starts with a Hangul character. The
-//! other follows TextKit 2 around tabs. After a tab, a line can break wherever UAX #14 lets a
-//! line break after a character of the class Break After. That holds even after a Hebrew letter,
-//! where UAX #14 keeps a tab with the text after it, and after the combining marks that follow a
-//! tab, such as a right-to-left mark, which take the tab's class by UAX #14. Before a tab where
-//! UAX #14 has no opportunity, the analysis adds one that a line takes only when the tab's stop
-//! does not fit, as [`BreakOpportunity::before_tab`] tells.
+//! Break opportunities follow UAX #14 through ICU4X's line segmenter, with two changes. One keeps a
+//! Korean word whole, as UIKit's `hangulWordPriority` line break strategy does. A Hangul character
+//! has no opportunity before it when the grapheme cluster before it starts with a Hangul character.
+//! The other follows iOS around tabs. After a tab, a line can break wherever UAX #14 lets a line
+//! break after a character of the class Break After. That holds even after a Hebrew letter, where
+//! UAX #14 keeps a tab with the text after it, and after the combining marks that follow a tab,
+//! such as a right-to-left mark, which take the tab's class by UAX #14. Before a tab where UAX #14
+//! has no opportunity, the analysis adds one that a line takes only when the tab's stop does not
+//! fit, as [`BreakOpportunity::before_tab`] tells.
 //!
 //! Every opportunity lies between grapheme clusters but one. A combining mark or a joiner right
 //! after a space shares the space's grapheme cluster, yet UAX #14 gives it the class of a letter
-//! and so lets a line break before it. TextKit 2 takes that opportunity and starts the next line
-//! with the mark on macOS 27.0.1 and on the iOS 26.5 and 27.2 simulators (2026-12-18), so the
-//! analysis keeps it.
+//! and so lets a line break before it. The analysis keeps that opportunity, and the next line
+//! starts with the mark (macOS 27.0.1 and the iOS 26.5 and 27.2 simulators, 2026-12-18).
 //!
 //! `parley_engine` offers only the rules of Unicode 15.1, so the analysis takes the opportunities
 //! from ICU4X's segmenter for Unicode 18 instead. Those let a line end after the slash in `km/24h`,
 //! before the number in `costs .50` and between East Asian text and a quotation mark, and they keep
 //! the hyphen of a flag such as `-v` with its letter. Beside the U+00B7 in a name such as `多·达`,
 //! the opportunities stay those of Unicode 15.1, because the later rules let no line break before
-//! it, where TextKit 2 breaks on macOS 27.0.1 and on the iOS 26.5 and 27.2 simulators (2026-12-21).
-//! So do those beside U+0387, the Greek character that is equivalent to it. After a soft hyphen, a
-//! line can start where either set of rules lets it.
+//! it, where iOS breaks (macOS 27.0.1 and the iOS 26.5 and 27.2 simulators, 2026-12-21). So do
+//! those beside U+0387, the Greek character that is equivalent to it. After a soft hyphen, a line
+//! can start where either set of rules lets it.
 //!
-//! TextKit 2 also breaks at some quotation marks beside other characters, such as before the
-//! opening one in `里“word”中`. It picks those marks by the reader's preferred languages, which
-//! the analysis does not know, so the analysis follows UAX #14 there.
+//! iOS also breaks at some quotation marks beside other characters, such as before the opening one
+//! in `里“word”中`. It picks those marks by the reader's preferred languages, which the analysis does
+//! not know, so the analysis follows UAX #14 there.
 //!
 //! UAX #14 leaves the words of scripts such as Thai, Lao, Khmer and Myanmar to a dictionary, and
 //! gives their letters and marks the class SA. The analysis carries no dictionary, so it takes the
-//! opportunities between two characters of the class SA from the platform's [`BreakIterator`]. In
-//! a paragraph with such characters it also takes the opportunities at quotation marks from there,
-//! because TextKit 2 breaks on the outer side of the marks around a word, where UAX #14 does not.
-//! Without a break iterator, two characters of the class SA have no opportunity between them, and
-//! such text breaks only where other rules allow, such as after a space or a punctuation mark. A
-//! mark of the class SA right after a tab is the one exception, because it takes the tab's class
-//! as any combining mark does. ICU4X alone would break around a few of them, such as the Lao
-//! letter U+0EA3.
+//! opportunities between two characters of the class SA from the platform's [`BreakIterator`]. In a
+//! paragraph with such characters it also takes the opportunities at quotation marks from there,
+//! because iOS breaks on the outer side of the marks around a word, where UAX #14 does not. Without
+//! a break iterator, two characters of the class SA have no opportunity between them, and such text
+//! breaks only where other rules allow, such as after a space or a punctuation mark. A mark of the
+//! class SA right after a tab is the one exception, because it takes the tab's class as any
+//! combining mark does. ICU4X alone would break around a few of them, such as the Lao letter
+//! U+0EA3.
 //!
-//! TextKit 2 fits such text by the composed character sequences of `NSString`, which can be longer
-//! than grapheme clusters. In text of the class SA, a composed character sequence also holds every
-//! mark after a letter or a digit, such as U+102C, and the letter after a virama that follows a
-//! letter or a mark, such as the letter after U+103A or U+17D2, also with a U+200D between them. A
-//! virama after a digit and its marks joins no letter. A line ends at an opportunity inside such a
+//! iOS fits such text by the composed character sequences of `NSString`, which can be longer than
+//! grapheme clusters. In text of the class SA, a composed character sequence also holds every mark
+//! after a letter or a digit, such as U+102C, and the letter after a virama that follows a letter
+//! or a mark, such as the letter after U+103A or U+17D2, also with a U+200D between them. A virama
+//! after a digit and its marks joins no letter. A line ends at an opportunity inside such a
 //! sequence only when the whole sequence fits, and a line that breaks inside a word does not split
 //! one, on the iOS 26.5 and 27.2 simulators (2026-12-22). When not even the sequence that starts a
 //! line fits, the core ends the line at the first opportunity inside it, or after it when it has
@@ -57,13 +56,13 @@
 //! place. By UAX #29, a combining mark after it would join it, and so would a character before it
 //! that joins the next one, such as the Arabic number sign U+0600.
 //!
-//! Bidi levels follow UAX #9. A line feed, a carriage return or the paragraph separator U+2029
-//! ends a paragraph, as in TextKit, and each paragraph takes its own direction. UAX #9 bounds its
-//! own work, with at most 125 levels of embedding and 63 bracket pairs open at once. The analysis
-//! adds one bound of the same kind, because `parley_engine` takes time quadratic in the number of
-//! isolates inside directional overrides. A paragraph whose overrides hold more than 64 isolates
-//! treats each of its overrides as an embedding of the same direction, so the characters inside
-//! keep their own directions instead of taking the override's.
+//! Bidi levels follow UAX #9. A line feed, a carriage return or the paragraph separator U+2029 ends
+//! a paragraph, and each paragraph takes its own direction. UAX #9 bounds its own work, with at
+//! most 125 levels of embedding and 63 bracket pairs open at once. The analysis adds one bound of
+//! the same kind, because `parley_engine` takes time quadratic in the number of isolates inside
+//! directional overrides. A paragraph whose overrides hold more than 64 isolates treats each of its
+//! overrides as an embedding of the same direction, so the characters inside keep their own
+//! directions instead of taking the override's.
 //!
 //! Each character takes a script by UAX #24, and a character whose script is Common, Inherited or
 //! Unknown takes the script of the character before it in its paragraph, or of the first character
@@ -73,9 +72,9 @@
 //! circle, so the shaping of one cluster never splits between two scripts.
 //!
 //! Every behavior of `parley_engine` and ICU4X that this module describes is that of
-//! `parley_engine` 0.14.0 and `icu_segmenter` 2.4.0, and TextKit's paragraphs are those that
-//! `NSString` finds on macOS 27.0.1, all observed on 2026-12-16. TextKit 2's breaks around tabs
-//! are those of macOS 27.0.1, observed on 2026-12-17.
+//! `parley_engine` 0.14.0 and `icu_segmenter` 2.4.0, and paragraphs end where `NSString` ends them
+//! on macOS 27.0.1, all observed on 2026-12-16. The breaks around tabs were observed on macOS
+//! 27.0.1 on 2026-12-17.
 
 use std::iter::{Peekable, from_fn};
 use std::ops::Range;
@@ -98,7 +97,7 @@ pub struct BreakOpportunity {
     /// Whether the line before it must end there, as after a line feed.
     pub mandatory: bool,
     /// Whether it lies before a tab where UAX #14 has no opportunity, so that a line ends there
-    /// only when the tab's stop does not fit after the line, as in TextKit 2.
+    /// only when the tab's stop does not fit after the line.
     pub before_tab: bool,
 }
 
@@ -187,9 +186,9 @@ impl Analysis {
     /// The paragraphs of the text in order, each with its direction, which together cover all of
     /// it. Empty text has none.
     ///
-    /// A line feed, a carriage return or the paragraph separator U+2029 ends a paragraph, as in
-    /// TextKit, and belongs to the paragraph that it ends. A carriage return and the line feed
-    /// after it end one paragraph together.
+    /// A line feed, a carriage return or the paragraph separator U+2029 ends a paragraph and
+    /// belongs to the paragraph that it ends. A carriage return and the line feed after it end one
+    /// paragraph together.
     #[must_use]
     pub fn paragraph_directions(&self) -> &[ParagraphDirection] {
         &self.paragraph_directions
@@ -236,12 +235,12 @@ impl Analysis {
         has_bit(&self.grapheme_boundaries, offset)
     }
 
-    /// Whether a grapheme cluster that UAX #14 keeps with the tab before it and that holds a
-    /// mark starts at `offset`, as U+17B6 after a tab does, or U+0301 after a tab and U+200D.
-    /// A grapheme cluster starts there, but Core Text holds the mark in the tab's cluster, and
-    /// TextKit 2 never ends a line before it, even where the tab and the mark overflow the line
-    /// together. A directional mark such as U+200F also takes the tab's class by UAX #14, but
-    /// it is a format character rather than a mark, and Core Text gives it a cluster of its own.
+    /// Whether a grapheme cluster that UAX #14 keeps with the tab before it and that holds a mark
+    /// starts at `offset`, as U+17B6 after a tab does, or U+0301 after a tab and U+200D. A grapheme
+    /// cluster starts there, but Core Text holds the mark in the tab's cluster, and iOS never ends
+    /// a line before it, even where the tab and the mark overflow the line together. A directional
+    /// mark such as U+200F also takes the tab's class by UAX #14, but it is a format character
+    /// rather than a mark, and Core Text gives it a cluster of its own.
     pub(crate) fn keeps_with_tab(&self, offset: u32) -> bool {
         has_bit(&self.tab_marks, offset)
     }
@@ -415,7 +414,7 @@ pub fn grapheme_cluster_ends(text: &str) -> impl Iterator<Item = usize> + '_ {
 }
 
 /// U+FFFC OBJECT REPLACEMENT CHARACTER, which holds the place of an attachment in the text, as
-/// `NSTextAttachment.character` does in TextKit.
+/// `NSTextAttachment.character` does.
 pub(crate) const OBJECT_REPLACEMENT: char = '\u{FFFC}';
 
 /// ICU4X's line segmenter for the rules of Unicode 18.
@@ -1126,10 +1125,10 @@ impl AfterTab {
     }
 }
 
-/// Returns whether a line can break between a tab and `character` after it, whose class is
-/// `class`. That is where UAX #14 lets a line break after a character of the class Break After,
-/// and before the opening quotation marks U+2018 and U+201C, where TextKit 2 also breaks a line
-/// after a tab, though not before other opening quotation marks such as guillemets.
+/// Returns whether a line can break between a tab and `character` after it, whose class is `class`.
+/// That is where UAX #14 lets a line break after a character of the class Break After, and before
+/// the opening quotation marks U+2018 and U+201C, where iOS also breaks a line after a tab, though
+/// not before other opening quotation marks such as guillemets.
 fn breaks_after_tab(character: char, class: LineBreak) -> bool {
     if class == LineBreak::Quotation {
         return matches!(character, '\u{2018}' | '\u{201C}');

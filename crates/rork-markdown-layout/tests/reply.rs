@@ -1,5 +1,5 @@
-//! Follows streamed replies as a host does, from what each change says alone, and checks the parts
-//! and units that the host then holds.
+//! Follows streamed documents as a host does, from what each change says alone, and checks the
+//! parts and units that the host then holds.
 
 use std::sync::Arc;
 
@@ -10,7 +10,7 @@ use rork_markdown_layout::reply::{
     SHOWS_WAITING_TEXT,
 };
 
-/// A reply with the parts that a host holds of it.
+/// A document with the parts that a host holds of it.
 struct Host {
     parser: Parser,
     layout: ReplyLayout,
@@ -82,7 +82,8 @@ fn parts(text: &str) -> Vec<(u64, Vec<Arc<LayoutUnit>>)> {
     Host::of(text).parts
 }
 
-/// Returns the units of a part without the id of their block, which depends on how a reply streams.
+/// Returns the units of a part without the id of their block, which depends on how a document
+/// streams.
 fn without_ids((_, units): &(u64, Vec<Arc<LayoutUnit>>)) -> Vec<LayoutUnit> {
     let mut units: Vec<LayoutUnit> = units.iter().map(|unit| (**unit).clone()).collect();
     for unit in &mut units {

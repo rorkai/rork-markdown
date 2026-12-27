@@ -1,4 +1,4 @@
-//! Checks what the platform sees while a reply streams through the parser.
+//! Checks what the platform sees while a document streams through the parser.
 //!
 //! A comparison of finished blocks cannot see the model between chunks. A line stays out of the
 //! model until more text can no longer change its kind, and a part of a block that later text
@@ -65,7 +65,7 @@ fn streamed(text: &str) -> Parser {
     parser
 }
 
-/// Returns a parser that read all of a reply that is `text`.
+/// Returns a parser that read all of `text`.
 fn finished(text: &str) -> Parser {
     let mut parser = streamed(text);
     let _ = parser.finish();
@@ -96,7 +96,7 @@ fn styled(parser: &Parser) -> Vec<(u16, Vec<RecordKind>)> {
     shown
 }
 
-/// Returns the text of the reply that shows.
+/// Returns the text that shows.
 fn visible(parser: &Parser) -> String {
     let units: Vec<u16> = styled(parser).into_iter().map(|(unit, _)| unit).collect();
     String::from_utf16_lossy(&units)

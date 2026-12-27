@@ -34,7 +34,7 @@ struct OpenContainer {
 }
 
 impl<'a> JoinedRecords<'a> {
-    /// Joins units of one block, which come in the order of the reply.
+    /// Joins units of one block, which come in the order of the document.
     pub(super) fn new(units: &[&'a LayoutUnit]) -> Self {
         let mut joined = Self {
             records: Vec::new(),
@@ -141,13 +141,13 @@ impl<'a> JoinedRecords<'a> {
         self.unit(index).string(value).unwrap_or("")
     }
 
-    /// Returns the part of the reply's source in a range that the unit of a record holds.
+    /// Returns the part of the source text in a range that the unit of a record holds.
     pub(super) fn source(&self, index: usize, range: Range<u32>) -> &'a [u16] {
         source(self.unit(index), range)
     }
 
-    /// Returns the number that the reply shows for an item of an ordered list, also when the list
-    /// starts above the units.
+    /// Returns the number that the document shows for an item of an ordered list, also when the
+    /// list starts above the units.
     ///
     /// `position` is the place of the item among the children of the list in the units.
     pub(super) fn number(&self, position: usize, list: usize) -> u64 {
@@ -157,7 +157,7 @@ impl<'a> JoinedRecords<'a> {
 
     /// Returns whether an item starts in the units, and not above them.
     ///
-    /// The reply shows no marker beside the rest of an item that starts above.
+    /// The document shows no marker beside the rest of an item that starts above.
     pub(super) fn has_marker(&self, item: usize) -> bool {
         self.first_position(item).is_none()
     }

@@ -167,9 +167,9 @@ impl MeasuredLine {
 ///
 /// The text of a list starts after the widest number that can stand before it. That changes only
 /// when the last number gains or loses a digit past [`MIN_DIGITS`], so the items that a streamed
-/// list adds line up with those before them. A set keeps the widths, because a reply lays out each
-/// of its units apart and finding a width lays out a line of text. Several threads can use a set at
-/// the same time, and it holds no lock while it asks the host for a line or a bullet.
+/// list adds line up with those before them. A set keeps the widths, because each unit of a
+/// document is laid out apart and finding a width lays out a line of text. Several threads can use
+/// a set at the same time, and it holds no lock while it asks the host for a line or a bullet.
 #[derive(Default)]
 pub struct MarkerWidths {
     known: Mutex<Known>,

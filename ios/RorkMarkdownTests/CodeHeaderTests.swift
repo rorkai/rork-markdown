@@ -97,7 +97,8 @@ struct CodeHeaderTests {
         return MarkdownTheme(environment: environment).layoutStyle()
     }
 
-    /// Returns the card of a reply that starts with a code block, or `nil` for a reply without one.
+    /// Returns the card of a document that starts with a code block, or `nil` for a document
+    /// without one.
     private func card(
         of text: String,
         isComplete: Bool = true,

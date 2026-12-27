@@ -146,7 +146,7 @@ impl Error for InvalidRecordKind {}
 
 /// One node of a block's tree, laid out as patch format 1.0 lays out a record.
 ///
-/// Offsets count UTF-16 code units from the start of the reply, and a range runs from `start` up
+/// Offsets count UTF-16 code units from the start of the document, and a range runs from `start` up
 /// to but not including `end`. `size` counts the record and all of its descendants, so it is at
 /// least 1, and `depth` is 0 for a block's root.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -173,7 +173,7 @@ pub struct Record {
     pub values: [u32; 4],
 }
 
-/// One top-level block of the reply.
+/// One top-level block of the document.
 ///
 /// `records` holds the block's tree in preorder, so the root comes first. A block always has a
 /// root.
@@ -292,7 +292,7 @@ impl Default for Strings {
     }
 }
 
-/// The model of a reply that a [`Writer`](crate::Writer) describes to the platform.
+/// The model of a Markdown document that a [`Writer`](crate::Writer) describes to the platform.
 ///
 /// A writer relies on every document it gets to keep these rules, which `docs/PatchFormat.md`
 /// sets for the model.
@@ -311,7 +311,7 @@ impl Default for Strings {
 pub struct Document {
     /// The blocks in source order.
     pub blocks: Vec<Block>,
-    /// The UTF-16 offset from which the reply shows as plain text, if any.
+    /// The UTF-16 offset from which the document shows as plain text, if any.
     pub plain_text_from: Option<u32>,
     /// The strings that the records reference.
     pub strings: Strings,

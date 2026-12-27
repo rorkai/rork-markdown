@@ -1,14 +1,14 @@
 import CRorkMarkdown
 
-/// The parts of a reply that stack from top to bottom, each split into units, as the core follows
-/// them while the reply grows.
+/// The parts of a document that stack from top to bottom, each split into units, as the core
+/// follows them while the document grows.
 ///
 /// The layout is not thread-safe, so one owner calls it from one actor at a time, as it calls the
 /// ``CoreParser`` that the layout follows.
 package final class CoreReplyLayout {
     private var layout: OpaquePointer?
 
-    /// Creates the layout of an empty reply.
+    /// Creates the layout of an empty document.
     ///
     /// - Throws: ``CoreParser/Failure`` if the core was built for another version of the C ABI or
     ///   cannot create a layout.
@@ -28,24 +28,24 @@ package final class CoreReplyLayout {
 
     /// Follows the blocks that a parser found.
     ///
-    /// One call can follow several calls of the parser. The work grows with the end of the reply
+    /// One call can follow several calls of the parser. The work grows with the end of the document
     /// that changed.
     ///
-    /// - Parameter parser: The parser of the reply. A layout can move on to a new parser of the same
-    ///   generation that no layout has followed yet, and then compares the whole reply with the one
-    ///   that it had.
+    /// - Parameter parser: The parser of the document. A layout can move on to a new parser of the
+    ///   same generation that no layout has followed yet, and then compares the whole document with
+    ///   the one that it had.
     /// - Returns: What changed since the last call.
-    /// - Throws: ``CoreParser/Failure`` if the core fails. The reply needs a new layout then.
+    /// - Throws: ``CoreParser/Failure`` if the core fails. The document needs a new layout then.
     package func update(to parser: CoreParser) throws(CoreParser.Failure) -> ReplyChange {
         try parser.withPointer { parser throws(CoreParser.Failure) in
             try change { rmd_reply_layout_update($0, parser, &$1) }
         }
     }
 
-    /// Shows a whole reply as plain text in place of its blocks, after its parser failed.
+    /// Shows a whole document as plain text in place of its blocks, after its parser failed.
     ///
-    /// - Parameter text: The whole text of the reply so far, which starts with the text of the last
-    ///   call. The call splits only the last part again.
+    /// - Parameter text: The whole text of the document so far, which starts with the text of the
+    ///   last call. The call splits only the last part again.
     /// - Returns: What changed since the last call.
     /// - Throws: ``CoreParser/Failure`` if the core fails.
     package func showPlainText(_ text: String) throws(CoreParser.Failure) -> ReplyChange {
@@ -122,7 +122,7 @@ package final class CoreReplyLayout {
     }
 }
 
-/// Reads the ids that the core gives the parts of a reply.
+/// Reads the ids that the core gives the parts of a document.
 ///
 /// The first piece of a block has the id of its block. Another piece holds its position among the
 /// pieces of the block in the bits above.
@@ -144,9 +144,9 @@ package enum PartID {
     }
 }
 
-/// What changed in the parts of a reply.
+/// What changed in the parts of a document.
 package struct ReplyChange: Sendable {
-    /// A part of the reply that changed.
+    /// A part of the document that changed.
     package struct Part: Sendable {
         /// How a part changed.
         enum Change: Equatable, Sendable {
@@ -163,7 +163,7 @@ package struct ReplyChange: Sendable {
         /// The id of the part, which ``PartID`` describes.
         package let id: UInt64
 
-        /// The index of the part among all parts of the reply after the change.
+        /// The index of the part among all parts of the document after the change.
         let index: Int
 
         let change: Change

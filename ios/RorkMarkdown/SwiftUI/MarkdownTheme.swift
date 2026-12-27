@@ -402,8 +402,8 @@ struct MarkdownStyleInputs: Equatable {
 /// Each new view needs a style in its first frame, and building one resolves every font of the
 /// theme. The views of a conversation usually share a few themes, so a view takes the style that
 /// another view with an equal theme has. A view can also show blocks that were laid out ahead only
-/// in the same style. Only the views and the texts that were laid out ahead hold the style, so it
-/// goes away with the last of them.
+/// in the same style. Only the views and the documents that were laid out ahead hold the style, so
+/// it goes away with the last of them.
 @MainActor
 final class SharedLayoutStyle {
     /// The theme that the style comes from.

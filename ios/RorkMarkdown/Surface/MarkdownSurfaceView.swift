@@ -9,21 +9,21 @@ import UIKit.UIGestureRecognizerSubclass
 /// reaches far past its box can be, draws in rows of tiles, and only the rows near the visible area
 /// get one. It finds the visible area through the nearest enclosing scroll view, so it can sit
 /// inside a scroll view or a collection view cell many screens tall. Its intrinsic height is the
-/// reply's height.
+/// document's height.
 ///
-/// A tile on screen draws in the frame that first shows it. The tiles in the half screen around
-/// it wait in a ``SpareTimeQueue``, nearest first, for main run loop turns with time to spare.
-/// A waiting tile that comes on screen draws at once. A cell that scrolls in then draws only its
+/// A tile on screen draws in the frame that first shows it. The tiles in the half screen around it
+/// wait in a ``SpareTimeQueue``, nearest first, for main run loop turns with time to spare. A
+/// waiting tile that comes on screen draws at once. A cell that scrolls in then draws only its
 /// visible tiles in the frame that adds it. The views that renderers of the app draw for closed
 /// code blocks in that half screen wait in the same queue to be made and measured. A live view,
 /// which shows a block's code as it streams, is made, fed and measured in the layout pass. If a
-/// view that the reply shows needs a new height, for example after a change of width, the layout
+/// view that the document shows needs a new height, for example after a change of width, the layout
 /// pass measures it too.
 ///
-/// The views of closed blocks on screen whose height the reply already knows come first,
-/// because those blocks show no built-in text. A layout pass makes them while the main run loop
-/// turn has run for less than about 5 ms. If any are left, each shows the card box of a built-in
-/// code block, at the height that the reply gives the view, until a later turn makes its view.
+/// The views of closed blocks on screen whose height the document already knows come first, because
+/// those blocks show no built-in text. A layout pass makes them while the main run loop turn has
+/// run for less than about 5 ms. If any are left, each shows the card box of a built-in code block,
+/// at the height that the document gives the view, until a later turn makes its view.
 ///
 /// Block backgrounds are layers below the tiles, one for each block near the visible area. Colors
 /// resolve when a tile draws, so a change of appearance or contrast draws the tiles again and
@@ -31,17 +31,17 @@ import UIKit.UIGestureRecognizerSubclass
 /// press or a right click opens its ``LinkMenu``. VoiceOver reads each unit as one element, with
 /// headings marked as headers and links that can be activated.
 ///
-/// Each code block, each table and each formula wider than its line near the visible area sits on
-/// a ``CardView`` card. The card of a code block shows the block's language and a copy button. The
+/// Each code block, each table and each formula wider than its line near the visible area sits on a
+/// ``CardView`` card. The card of a code block shows the block's language and a copy button. The
 /// tiles of a card scroll sideways when its content is wider than the card. The view keeps the
 /// horizontal offset of each card, so the selection moves with the content. VoiceOver reads each
-/// unit of a code block or a table in a frame as wide as the reply.
+/// unit of a code block or a table in a frame as wide as the document.
 ///
 /// If ``allowsTextSelection`` is on, the reader selects text with a long press or a double tap
 /// and copies it from the edit menu, as in a text view that cannot be edited.
 @MainActor
 package final class MarkdownSurfaceView: UIView {
-    /// The reply that the view draws.
+    /// The document that the view draws.
     package var reply: ReplyLayout? {
         didSet {
             guard reply !== oldValue else {
@@ -85,26 +85,26 @@ package final class MarkdownSurfaceView: UIView {
     /// destination of an email autolink starts with `mailto:`.
     package var onOpenLink: ((String) -> Void)?
 
-    /// Called after the reply changes, with the distance in points that the content at the top of
-    /// the visible area moved down.
+    /// Called after the document changes, with the distance in points that the content at the top
+    /// of the visible area moved down.
     ///
     /// A scroll view that adds the distance to its content offset keeps that content in place.
     package var onAnchorShift: ((CGFloat) -> Void)?
 
-    /// Whether the view sets the reply's width to its own width when it lays out.
+    /// Whether the view sets the document's width to its own width when it lays out.
     ///
-    /// A view that owns its reply keeps the reply at its width. A view of a host's document
-    /// leaves the width to the host, so two views of one document at different widths never
-    /// resize it in turn.
+    /// A view that owns its document keeps the document at its width. A view of a host's document
+    /// leaves the width to the host, so two views of one document at different widths never resize
+    /// it in turn.
     package var setsReplyWidth = true
 
-    /// Whether the view scrolls the enclosing scroll view after a change to the reply, so that
+    /// Whether the view scrolls the enclosing scroll view after a change to the document, so that
     /// the reader keeps their place or keeps following the end.
     ///
     /// The section Keeping the reader's place in `docs/TextEngine.md` gives the rule. The view
-    /// scrolls in the layout pass that gives it the reply's new height, so the text stays where
-    /// it is in every frame. Turn this on when the host sizes the view to its intrinsic height,
-    /// as SwiftUI does, unless the host sets the content offset itself.
+    /// scrolls in the layout pass that gives it the document's new height, so the text stays where
+    /// it is in every frame. Turn this on when the host sizes the view to its intrinsic height, as
+    /// SwiftUI does, unless the host sets the content offset itself.
     package var keepsVisibleContentInPlace = false {
         didSet {
             guard keepsVisibleContentInPlace != oldValue else {
@@ -116,16 +116,16 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Whether the view lays out the reply or updates its layers, so that it reports a change of the
-    /// reply once that work is done.
+    /// Whether the view lays out the document or updates its layers, so that it reports a change of
+    /// the document once that work is done.
     private var isUpdatingLayers = false
 
-    /// The layout that the layers show and the traits that resolved their colors, or `nil` before
-    /// a layout pass shows the reply.
+    /// The layout that the layers show and the traits that resolved their colors, or `nil` before a
+    /// layout pass shows the document.
     private var presentation: Presentation?
 
-    /// The height of the reply after the latest layout pass, or `nil` before the first pass since
-    /// the view came on screen or got another reply.
+    /// The height of the document after the latest layout pass, or `nil` before the first pass
+    /// since the view came on screen or got another document.
     private var heightAfterLatestPass: CGFloat?
 
     /// The check of the height of the view's row.
@@ -136,11 +136,11 @@ package final class MarkdownSurfaceView: UIView {
 
     /// A comparison of the height of the view's row with the height that the content needs.
     private struct RowHeightCheck {
-        /// The requests that the view makes for one height of the reply.
+        /// The requests that the view makes for one height of the document.
         ///
         /// A host can give a cell another height on purpose, so the view stops asking at some
         /// point. With a limit of three, some rows kept a wrong height while the scroll bar was
-        /// dragged through long replies (iOS 27.2 simulator, 2026-12-26).
+        /// dragged through long documents (iOS 27.2 simulator, 2026-12-26).
         static let mostRequests = 10
 
         /// The largest difference that the view accepts between the heights, in points.
@@ -151,17 +151,17 @@ package final class MarkdownSurfaceView: UIView {
         /// Whether the view still has to compare the heights.
         var isPending = false
 
-        /// Whether the reply changed its height since the heights were last the same.
+        /// Whether the document changed its height since the heights were last the same.
         ///
         /// It is also `false` once the view has asked a cell for that change without a comparison.
         var followsChange = false
 
-        /// The height of the reply at the latest check.
+        /// The height of the document at the latest check.
         var height: CGFloat?
 
         /// How often the view has asked the cell to measure its content again for ``height``.
         ///
-        /// New text starts the count over, even if the reply ends at the same height.
+        /// New text starts the count over, even if the document ends at the same height.
         var requests = 0
     }
 
@@ -169,24 +169,24 @@ package final class MarkdownSurfaceView: UIView {
     /// comparisons.
     ///
     /// A cell can lay out its Markdown views while it measures its content, for example at another
-    /// width. The heights that the replies have in between start no check. A view that keeps such a
-    /// height starts one in its next layout pass.
+    /// width. The heights that the documents have in between start no check. A view that keeps such
+    /// a height starts one in its next layout pass.
     private static weak var measuredCell: UIView?
 
     /// The distance that the content at the anchor has moved since the view last called
     /// ``onAnchorShift``.
     private var unreportedAnchorShift: CGFloat = 0
 
-    /// Whether the reply changed since the view last reported its height, moved its selection and
-    /// reported the distance that the content at the anchor moved.
+    /// Whether the document changed since the view last reported its height, moved its selection
+    /// and reported the distance that the content at the anchor moved.
     private var hasChangeToShow = false
 
     /// The layout that the layers of a view show.
     private struct Presentation {
-        /// The reply's ``ReplyLayout/revision`` when the layers showed it.
+        /// The document's ``ReplyLayout/revision`` when the layers showed it.
         var revision: UInt64
 
-        /// The reply's height then, in points.
+        /// The document's height then, in points.
         var height: CGFloat
 
         /// The traits that resolved the colors of the tiles, backgrounds and cards.
@@ -233,7 +233,7 @@ package final class MarkdownSurfaceView: UIView {
     /// Whether the menu of a link to a web page shows a preview, which loads the page.
     package var showsLinkPreviews = false
 
-    /// Whether content fades in that the reply gains after the view first shows it.
+    /// Whether content fades in that the document gains after the view first shows it.
     package var fadesNewContent = false {
         didSet {
             if fadesNewContent != oldValue {
@@ -243,10 +243,11 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// When the content that the reply gained fades in, or `nil` before the view shows the reply.
+    /// When the content that the document gained fades in, or `nil` before the view shows the
+    /// document.
     private var fades: FadeSchedule?
 
-    /// The changes and the resets of the reply that ``fades`` counts in.
+    /// The changes and the resets of the document that ``fades`` counts in.
     private var fadesVersion: (revision: UInt64, resets: UInt64) = (0, 0)
 
     /// The texts of the units that fade in.
@@ -334,11 +335,11 @@ package final class MarkdownSurfaceView: UIView {
     /// or `nil` if no change waits for a scroll.
     private var pendingShift: CGFloat?
 
-    /// Where the view was before a reply in its cell got a height that the cell has not taken yet,
-    /// or `nil` before a reply has changed in a cell.
+    /// Where the view was before a document in its cell got a height that the cell has not taken
+    /// yet, or `nil` before a document has changed in a cell.
     private var placeBeforeGrowth: PlaceBeforeGrowth?
 
-    /// Where a view was before a reply in its cell grew, and how far it has scrolled for that.
+    /// Where a view was before a document in its cell grew, and how far it has scrolled for that.
     private struct PlaceBeforeGrowth {
         let cellHeight: CGFloat
         let height: CGFloat
@@ -346,8 +347,8 @@ package final class MarkdownSurfaceView: UIView {
         var scrolledDistance: CGFloat = 0
     }
 
-    /// Where the view was when it last set the anchor of its reply, or `nil` if it has not set it or
-    /// is in no cell of a collection view.
+    /// Where the view was when it last set the anchor of its document, or `nil` if it has not set
+    /// it or is in no cell of a collection view.
     private var positionAtAnchor: PositionInCell?
 
     /// The reader's place in the enclosing scroll view, or `nil` while
@@ -357,10 +358,10 @@ package final class MarkdownSurfaceView: UIView {
     /// them, so a view that turns it on again never scrolls to where the reader was before.
     private var readerPlace: ReaderPlace?
 
-    /// The reply's ``ReplyLayout/resets`` when the view last saw a change of it.
+    /// The document's ``ReplyLayout/resets`` when the view last saw a change of it.
     private var shownResets: UInt64 = 0
 
-    /// The reply's ``ReplyLayout/updateCount`` when the view last saw a change of it.
+    /// The document's ``ReplyLayout/updateCount`` when the view last saw a change of it.
     private var shownUpdateCount: UInt64 = 0
 
     /// Opens links and runs the action of tasks.
@@ -394,13 +395,13 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// A card keeps its offset while it leaves the visible area and comes back. The offsets of
     /// blocks and parts of formulas that no longer have a card stay until the view shows another
-    /// reply or the reply resets.
+    /// document or the document resets.
     private(set) var cardOffsets: [CardID: CGFloat] = [:]
 
     /// The waits that end the check marks of copy buttons, by the ids of their blocks.
     private var copyConfirmations: [UInt64: Task<Void, Never>] = [:]
 
-    /// The reply's ``ReplyLayout/resets`` when the view last dropped the state of its cards.
+    /// The document's ``ReplyLayout/resets`` when the view last dropped the state of its cards.
     private var cardResets: UInt64 = 0
 
     /// The views of the code blocks near the visible area that renderers of the app draw, by the
@@ -425,7 +426,7 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Whether the view of a closed block near the visible area waits to be made or measured.
     ///
-    /// Until it is measured, the reply shows the built-in block, or the view keeps its height.
+    /// Until it is measured, the document shows the built-in block, or the view keeps its height.
     private var hasWaitingBlocks = false
 
     /// Whether the view of an image near the visible area waits to be made.
@@ -459,7 +460,7 @@ package final class MarkdownSurfaceView: UIView {
     /// What VoiceOver reads for the units outside tables.
     private var spokenUnits: [ReplyUnitID: SpokenUnit] = [:]
 
-    /// The first words of a reply with tasks, or `nil` for a reply without tasks.
+    /// The first words of a document with tasks, or `nil` for a document without tasks.
     private var taskWords: SpokenUnit.Words? {
         didSet {
             if taskWords?.serials != oldValue?.serials {
@@ -484,8 +485,8 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Observes the enclosing scroll view's content offset, moves the reply's anchor and asks for
-    /// a layout pass, which updates the tiles.
+    /// Observes the enclosing scroll view's content offset, moves the document's anchor and asks
+    /// for a layout pass, which updates the tiles.
     ///
     /// The view does not draw when the offset changes. A collection view that sizes a cell above
     /// the visible area changes its content offset first and then moves the cells below in the
@@ -623,7 +624,7 @@ package final class MarkdownSurfaceView: UIView {
         fatalError("MarkdownSurfaceView is created in code only.")
     }
 
-    /// The reply's height, rounded up to whole pixels.
+    /// The document's height, rounded up to whole pixels.
     package override var intrinsicContentSize: CGSize {
         let scale = max(1, traitCollection.displayScale)
         let height = ((reply?.height ?? 0) * scale).rounded(.up) / scale
@@ -670,7 +671,7 @@ package final class MarkdownSurfaceView: UIView {
         addTextInteractionAtNextFrame()
     }
 
-    /// Lays the reply out at the view's width and draws the visible tiles.
+    /// Lays the document out at the view's width and draws the visible tiles.
     ///
     /// The card of a table keeps an earlier width until its rows are laid out again. The view cuts
     /// it off at its bounds.
@@ -734,12 +735,12 @@ package final class MarkdownSurfaceView: UIView {
     /// Compares the height of the row with the height that the content needs at the next frame, and
     /// makes the cell measure its content again if they differ.
     ///
-    /// SwiftUI asks its cell to do that too, but the list can ignore the request. UIKit measures the
-    /// cells of a list again at most twice between two commits and ignores every further request (iOS
-    /// 26.5 and 27.2 simulators, 2026-12-26). A jump can use up both, because the replies that it
-    /// shows get their exact heights in steps. In a cell with Auto Layout, or in a cell whose view
-    /// has the exact height from the start, nothing else asks. The row would keep the earlier height
-    /// in all of these cases.
+    /// SwiftUI asks its cell to do that too, but the list can ignore the request. UIKit measures
+    /// the cells of a list again at most twice between two commits and ignores every further
+    /// request (iOS 26.5 and 27.2 simulators, 2026-12-26). A jump can use up both, because the
+    /// documents that it shows get their exact heights in steps. In a cell with Auto Layout, or in
+    /// a cell whose view has the exact height from the start, nothing else asks. The row would keep
+    /// the earlier height in all of these cases.
     ///
     /// The list can ignore the request of the view for the same reason, so the view compares the
     /// heights again at the frame after each request.
@@ -760,10 +761,10 @@ package final class MarkdownSurfaceView: UIView {
     /// content.
     ///
     /// The check waits for a later layout pass while the cell has no row yet. It also waits while
-    /// the row is under the status bar. UIKit adds the safe area to the margins there, so the height
-    /// depends on the place of the row. If the reply changed its height, the view asks the cell once
-    /// without a comparison. It also asks a header or a footer of a collection view once, because
-    /// the height that the list gives it is not known.
+    /// the row is under the status bar. UIKit adds the safe area to the margins there, so the
+    /// height depends on the place of the row. If the document changed its height, the view asks
+    /// the cell once without a comparison. It also asks a header or a footer of a collection view
+    /// once, because the height that the list gives it is not known.
     private func checkRowHeight() {
         let isInHeaderOrFooter = isInHeaderOrFooter
         guard rowHeightCheck.isPending, window != nil, let cell = enclosingCell,
@@ -834,9 +835,9 @@ package final class MarkdownSurfaceView: UIView {
     /// A collection view asks its cell for its preferred attributes, and a subclass can return
     /// another height there than the one that its content needs.
     ///
-    /// If the cell leaves the reply at the width of another attempt, the view lays the cell out
+    /// If the cell leaves the document at the width of another attempt, the view lays the cell out
     /// again. The next measurement of the list then starts at the width of the row. The view also
-    /// takes another layout pass, which starts a check if the reply has kept another height.
+    /// takes another layout pass, which starts a check if the document has kept another height.
     private func missingHeight(of cell: UIView) -> CGFloat? {
         let earlierHeight = intrinsicContentSize.height
         Self.measuredCell = cell
@@ -868,9 +869,9 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Keeps the text on screen where it is while an animation gives the view a new width.
     ///
-    /// The text is at its new place in the reply at once, but the animation scrolls there from the
-    /// old place. The view therefore starts the animation as far away from its place as the text
-    /// moved. Without an animation, the call only moves the areas that the reader still sees.
+    /// The text is at its new place in the document at once, but the animation scrolls there from
+    /// the old place. The view therefore starts the animation as far away from its place as the
+    /// text moved. Without an animation, the call only moves the areas that the reader still sees.
     ///
     /// The text on screen changes its height too, so only one line of it can stay in place. For a
     /// reader at the end that is the last one, because the end stays at the bottom of the screen. If
@@ -888,11 +889,11 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Starts the turn of a collection view with the line at the reader's place where it was.
     ///
-    /// ``moveText(by:)`` corrects the start for the new width of the reply, but the text can move
-    /// again before the turn starts. A later layout pass can give the blocks above it their exact
-    /// heights. The row takes its new height in two steps, and SwiftUI animates only the position of
-    /// the view for the second one, not its size. The text would start up to 111 points from its
-    /// place (iOS 26.5 simulator, 2026-12-27).
+    /// ``moveText(by:)`` corrects the start for the new width of the document, but the text can
+    /// move again before the turn starts. A later layout pass can give the blocks above it their
+    /// exact heights. The row takes its new height in two steps, and SwiftUI animates only the
+    /// position of the view for the second one, not its size. The text would start up to 111 points
+    /// from its place (iOS 26.5 simulator, 2026-12-27).
     ///
     /// The view therefore adds up the distances from which UIKit is about to animate the list, the
     /// row and the text, and moves the start to where the line was. Every layout pass of the turn
@@ -941,23 +942,23 @@ package final class MarkdownSurfaceView: UIView {
         self.center = center
     }
 
-    /// Makes the reply keep the heights of its blocks off screen while UIKit animates the enclosing
-    /// collection view to a larger width.
+    /// Makes the document keep the heights of its blocks off screen while UIKit animates the
+    /// enclosing collection view to a larger width.
     ///
-    /// Without that, a long reply takes its whole new height in the animation. If the content gets
-    /// shorter by more than a screen, the collection view drops the rows below the reader. It puts
-    /// them at their new places at once, while the offset still has thousands of points to go. Part
-    /// of the screen then stays blank for most of the animation (iOS 26.5 and 27.2 simulators,
+    /// Without that, a long document takes its whole new height in the animation. If the content
+    /// gets shorter by more than a screen, the collection view drops the rows below the reader. It
+    /// puts them at their new places at once, while the offset still has thousands of points to go.
+    /// Part of the screen then stays blank for most of the animation (iOS 26.5 and 27.2 simulators,
     /// 2026-12-26). At a smaller width, the content gets longer and the screen stays filled.
     ///
     /// The heights follow in ``updateHeightsOffScreen()`` once the animation has ended, or before that
     /// if a finger lands on the list or the view leaves its window.
     ///
-    /// The reply takes all its heights at once while a finger is on the list or the list slows down.
-    /// A block that comes on screen takes its new height, and the views don't keep the text under the
-    /// finger for so large a change (iOS 26.5 and 27.2 simulators, 2026-12-27). It also does if
-    /// ``keepsVisibleContentInPlace`` is off. The host then sets the content offset by the heights that
-    /// it finds during the animation.
+    /// The document takes all its heights at once while a finger is on the list or the list slows
+    /// down. A block that comes on screen takes its new height, and the views don't keep the text
+    /// under the finger for so large a change (iOS 26.5 and 27.2 simulators, 2026-12-27). It also
+    /// does if ``keepsVisibleContentInPlace`` is off. The host then sets the content offset by the
+    /// heights that it finds during the animation.
     package func keepHeightsOffScreenDuringWidthAnimation() {
         if window != nil, keepsVisibleContentInPlace,
             let list = scrollView as? UICollectionView, list.animatesToLargerWidth,
@@ -967,8 +968,8 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Whether the reply still keeps heights off screen, although the animation has ended or a finger
-    /// has landed on the list.
+    /// Whether the document still keeps heights off screen, although the animation has ended or a
+    /// finger has landed on the list.
     var canUpdateHeightsOffScreen: Bool {
         guard reply?.keepsHeightsOffScreen == true else {
             return false
@@ -979,8 +980,8 @@ package final class MarkdownSurfaceView: UIView {
         return !scrollView.animatesWidth || scrollView.isTracking
     }
 
-    /// Gives the blocks of the reply off screen the heights that they waited with, and the row its
-    /// new height without an animation.
+    /// Gives the blocks of the document off screen the heights that they waited with, and the row
+    /// its new height without an animation.
     ///
     /// UIKit animates the new height of a row unless animations are off when the cell is first told
     /// to measure its content again (iOS 27.2 simulator, 2026-12-26). SwiftUI tells the cell later,
@@ -1012,7 +1013,7 @@ package final class MarkdownSurfaceView: UIView {
     /// UIKit lays the view out when its own size changes, but not when a view around it moves. A
     /// cell that takes a new height in steps can move the view by more than a screen, for example.
     /// A view that is more than half a screen away from the visible area before and after a move
-    /// needs no pass, and the move then only updates the reply's anchor.
+    /// needs no pass, and the move then only updates the document's anchor.
     ///
     /// While an animation shows the move, the reader still sees the part that was visible before,
     /// and a pass can drop text there that is not visible at the new place. The view then needs the
@@ -1083,8 +1084,8 @@ package final class MarkdownSurfaceView: UIView {
             .contains(where: includes)
     }
 
-    /// Scrolls the enclosing scroll view as ``keepsVisibleContentInPlace`` describes, once the
-    /// view has the reply's height.
+    /// Scrolls the enclosing scroll view as ``keepsVisibleContentInPlace`` describes, once the view
+    /// has the document's height.
     ///
     /// Until the host gives the view its new height, the content below the view has not moved, so
     /// scrolling earlier would move the visible text for a frame. A collection view that scrolled
@@ -1152,7 +1153,7 @@ package final class MarkdownSurfaceView: UIView {
         growthBeforeCell == 0 ? 0 : placeBeforeGrowth?.scrolledDistance ?? 0
     }
 
-    /// Notes where the view is before a reply in its cell grows.
+    /// Notes where the view is before a document in its cell grows.
     fileprivate func notePlaceBeforeGrowth(in cell: UIView) {
         placeBeforeGrowth = PlaceBeforeGrowth(
             cellHeight: cell.bounds.height,
@@ -1172,9 +1173,9 @@ package final class MarkdownSurfaceView: UIView {
     /// The distance that the view will move down in its cell when the cell takes its height.
     ///
     /// A cell with a hosting configuration centers content that is taller than the cell, so the
-    /// content first sticks out at both ends. The view then goes back to where it was before a reply
-    /// in the cell grew, or below that if a Markdown view above it grew. In a cell that keeps the
-    /// content at the top, the view is already there.
+    /// content first sticks out at both ends. The view then goes back to where it was before a
+    /// document in the cell grew, or below that if a Markdown view above it grew. In a cell that
+    /// keeps the content at the top, the view is already there.
     fileprivate var moveWithCellHeight: CGFloat {
         guard let cell = enclosingCell, let readerPlace else {
             return 0
@@ -1185,7 +1186,8 @@ package final class MarkdownSurfaceView: UIView {
     /// The distance that the view has moved down in its cell for a height that the cell has not taken
     /// yet.
     ///
-    /// The height can be that of a reply in the cell or of other content, such as a row of buttons.
+    /// The height can be that of a document in the cell or of other content, such as a row of
+    /// buttons.
     private var moveInCell: CGFloat {
         guard let cell = enclosingCell else {
             return 0
@@ -1217,13 +1219,14 @@ package final class MarkdownSurfaceView: UIView {
         return nil
     }
 
-    /// Scrolls to the reader's place in the next layout pass at the reply's height.
+    /// Scrolls to the reader's place in the next layout pass at the document's height.
     fileprivate func returnToReaderPlace() {
         pendingShift = pendingShift ?? 0
         setNeedsLayout()
     }
 
-    /// Whether the view sets the offset of the enclosing scroll view after a change of the reply.
+    /// Whether the view sets the offset of the enclosing scroll view after a change of the
+    /// document.
     private var movesOffset: Bool {
         guard keepsVisibleContentInPlace, let scrollView, let readerPlace else {
             return false
@@ -1337,12 +1340,12 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Asks for a layout pass, which draws the tiles once the view has its new size and place.
     ///
-    /// A collection view sets a cell's reply before it gives the cell its frame, so drawing here
+    /// A collection view sets a cell's document before it gives the cell its frame, so drawing here
     /// would lay out the first screen of the wrong area.
     ///
     /// - Parameters:
     ///   - anchorShift: The distance that the change moved the text at the anchor.
-    ///   - startsOver: Whether the view shows another reply in place of the one that held the
+    ///   - startsOver: Whether the view shows another document in place of the one that held the
     ///     reader's place. A reset that removes the text at the place starts over too.
     private func replyDidChange(anchorShift: CGFloat, startsOver: Bool = false) {
         cachedElements = nil
@@ -1386,7 +1389,7 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Lays out the visible part of the reply where it has only estimated heights.
+    /// Lays out the visible part of the document where it has only estimated heights.
     ///
     /// The view lays out the part that will be visible once it shows the latest layout and makes
     /// the scroll that it waits for, and the anchor moves to the top of that part.
@@ -1412,13 +1415,13 @@ package final class MarkdownSurfaceView: UIView {
         )
     }
 
-    /// Returns the part of the view that will be visible once the view shows the reply's latest
+    /// Returns the part of the view that will be visible once the view shows the document's latest
     /// layout.
     ///
     /// The part moves where ``performPendingScroll()`` will scroll if
     /// ``keepsVisibleContentInPlace`` is on, and it follows the text if ``onAnchorShift`` scrolls
     /// by the distance that the text moved. The content then has grown by the difference between
-    /// the reply's latest height and the shown one.
+    /// the document's latest height and the shown one.
     private func latestVisibleRect(of reply: ReplyLayout) -> CGRect {
         var visible = visibleRect()
         if movesOffset, let shift = pendingShift, let scrollView, let readerPlace {
@@ -1457,7 +1460,7 @@ package final class MarkdownSurfaceView: UIView {
     /// If the place lies below `oldReply`, the anchor of ``reply`` lies the same distance below
     /// it from then on, so that its later changes of height move the place too.
     ///
-    /// - Parameter oldReply: The reply that the view showed.
+    /// - Parameter oldReply: The document that the view showed.
     /// - Returns: The distance that the text below the view moves if the place lies below
     ///   `oldReply`, and whether the place lay in the text of `oldReply`.
     private func placeChange(
@@ -1481,8 +1484,8 @@ package final class MarkdownSurfaceView: UIView {
         return (reply.height - oldReply.height, false)
     }
 
-    /// The distance from the reader's place down to the reply, which is 0 if the place is in the
-    /// reply, or `nil` if the reader saw none of the reply at the place or below it.
+    /// The distance from the reader's place down to the document, which is 0 if the place is in the
+    /// document, or `nil` if the reader saw none of the document at the place or below it.
     ///
     /// A collection view hides the cells that it keeps for other rows, so a view in one of them has
     /// no distance.
@@ -1501,11 +1504,11 @@ package final class MarkdownSurfaceView: UIView {
         sequence(first: self as UIView, next: \.superview).contains(where: \.isHidden)
     }
 
-    /// The distance from a content offset down to the first text of the reply before the rows on
-    /// screen got other heights, or `nil` if the reader saw none of the reply there or below.
+    /// The distance from a content offset down to the first text of the document before the rows on
+    /// screen got other heights, or `nil` if the reader saw none of the document there or below.
     ///
-    /// Text that the reply got since its cell took its height does not count, because the reader has
-    /// not seen it yet.
+    /// Text that the document got since its cell took its height does not count, because the reader
+    /// has not seen it yet.
     fileprivate func distanceOfText(
         below offset: CGFloat,
         in scrollView: UIScrollView
@@ -1521,14 +1524,14 @@ package final class MarkdownSurfaceView: UIView {
         return max(0, top - offset)
     }
 
-    /// Whether the reply's anchor is the one that this view set, and not that of another view that
-    /// shows the same reply.
+    /// Whether the document's anchor is the one that this view set, and not that of another view
+    /// that shows the same document.
     fileprivate var ownsAnchor: Bool {
         reply?.anchorOwner === self
     }
 
-    /// Sets the reply's anchor to the text that was at a content offset before the rows on screen got
-    /// other heights.
+    /// Sets the document's anchor to the text that was at a content offset before the rows on
+    /// screen got other heights.
     fileprivate func setAnchor(toOffset offset: CGFloat, in scrollView: UIScrollView) {
         let shift = (pendingShift ?? 0) + distanceScrolledBeforeCell
         reply?.anchor = offset - topBeforeGrowth(in: scrollView) + shift
@@ -1540,7 +1543,7 @@ package final class MarkdownSurfaceView: UIView {
         convert(CGPoint.zero, to: scrollView).y - moveInCell
     }
 
-    /// The content offset at which the reply is where it was when the view last set its anchor.
+    /// The content offset at which the document is where it was when the view last set its anchor.
     ///
     /// The scroll that the view still has to make is not part of the offset.
     fileprivate func offsetOfReaderPlace(in scrollView: UIScrollView) -> CGFloat {
@@ -1576,7 +1579,7 @@ package final class MarkdownSurfaceView: UIView {
     /// Returns whether drawn tiles cover the content of a card within the visible area, or `nil`
     /// for a card that the view does not show.
     ///
-    /// The method returns true from a change of the reply until the layout pass that shows it,
+    /// The method returns true from a change of the document until the layout pass that shows it,
     /// because the tiles still show the layout before the change.
     package func tilesCoverContent(of card: CardView) -> Bool? {
         guard let id = cardViews.first(where: { $0.value === card })?.key else {
@@ -1764,8 +1767,8 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Returns the heights of the reply that the view shows when the enclosing scroll view shows
-    /// the end of its content, or `nil` when it then shows none of the reply.
+    /// Returns the heights of the document that the view shows when the enclosing scroll view shows
+    /// the end of its content, or `nil` when it then shows none of the document.
     private func scrollEndArea(of reply: ReplyLayout) -> Range<CGFloat>? {
         guard let scrollView else {
             return nil
@@ -1787,7 +1790,7 @@ package final class MarkdownSurfaceView: UIView {
         return max(0, shown.minY)..<shown.maxY
     }
 
-    /// Sets the reply's anchor, visible height and scroll end area from the visible area.
+    /// Sets the document's anchor, visible height and scroll end area from the visible area.
     ///
     /// The anchor goes to the top of the part that will be visible once the view shows the latest
     /// layout and makes the scroll that it waits for. A change before the host resizes the view
@@ -1807,13 +1810,13 @@ package final class MarkdownSurfaceView: UIView {
         reply.scrollEndArea = scrollEndArea(of: reply)
     }
 
-    /// Sets the reply's anchor to the text at the reader's place, unless the place moves with that text
-    /// or the view has only moved in its cell since it last set the anchor.
+    /// Sets the document's anchor to the text at the reader's place, unless the place moves with
+    /// that text or the view has only moved in its cell since it last set the anchor.
     ///
     /// A cell with a hosting configuration centers content that is taller than the cell. If the app
-    /// adds a row of buttons below the reply, the view therefore moves up until the cell takes its
-    /// height in the same layout pass (iOS 26.5 and 27.2 simulators, 2026-12-25). The reader never
-    /// sees that, so the text from before the move is still at the place.
+    /// adds a row of buttons below the document, the view therefore moves up until the cell takes
+    /// its height in the same layout pass (iOS 26.5 and 27.2 simulators, 2026-12-25). The reader
+    /// never sees that, so the text from before the move is still at the place.
     private func setAnchor(of reply: ReplyLayout) {
         let isOwner = reply.anchorOwner === self
         reply.anchorOwner = self
@@ -1859,7 +1862,7 @@ package final class MarkdownSurfaceView: UIView {
         )
     }
 
-    /// Shows the reply's latest layout near the visible area.
+    /// Shows the document's latest layout near the visible area.
     ///
     /// The pass first gives the views of renderers the environment that
     /// ``setRendererEnvironment(_:)`` set last, so that it measures them in that environment.
@@ -2016,17 +2019,17 @@ package final class MarkdownSurfaceView: UIView {
         )
     }
 
-    /// Finds the content that the reply gained since the last pass, and schedules its fade.
+    /// Finds the content that the document gained since the last pass, and schedules its fade.
     ///
-    /// The first pass that shows the reply only notes where its text ends, because nothing in it is
-    /// new to the reader. Blocks that arrive further than half a screen from the visible area do not
-    /// fade in either. A row that joins a table fades in as one piece, and so does a card that the
-    /// view did not show before. The text of a block that waits for its layout stays new when a view
-    /// of the app below it shows first.
+    /// The first pass that shows the document only notes where its text ends, because nothing in it
+    /// is new to the reader. Blocks that arrive further than half a screen from the visible area do
+    /// not fade in either. A row that joins a table fades in as one piece, and so does a card that
+    /// the view did not show before. The text of a block that waits for its layout stays new when a
+    /// view of the app below it shows first.
     ///
     /// - Parameters:
-    ///   - reply: The reply that the view shows.
-    ///   - area: The part of the reply that the view draws.
+    ///   - reply: The document that the view shows.
+    ///   - area: The part of the document that the view draws.
     private func updateFades(of reply: ReplyLayout, in area: CGRect) {
         guard fadesNewContent else {
             return
@@ -2103,10 +2106,10 @@ package final class MarkdownSurfaceView: UIView {
         waitForFadeEnd()
     }
 
-    /// Returns the offset in the source up to which the view shows the reply when it first shows
+    /// Returns the offset in the source up to which the view shows the document when it first shows
     /// it.
     ///
-    /// Blocks that wait for their first layout count, because the reply had them before the view
+    /// Blocks that wait for their first layout count, because the document had them before the view
     /// showed it. Text at the end that the parser holds back does not.
     private func shownEnd(of reply: ReplyLayout, in area: CGRect) -> Int {
         guard !reply.isComplete, area.maxY >= reply.height,
@@ -2208,7 +2211,7 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns the areas of a unit that fade in, in the coordinates of the unit.
     ///
-    /// The areas cover the lines of every tile that reaches into the drawn part of the reply.
+    /// The areas cover the lines of every tile that reaches into the drawn part of the document.
     ///
     /// A unit that is new fades in with its first word, except for the words that start later. What
     /// starts with the unit's card fades in with the card, so it gives no area.
@@ -2248,17 +2251,17 @@ package final class MarkdownSurfaceView: UIView {
         )
     }
 
-    /// Returns the whole pixel on which tiles, backgrounds and cards place a height of a reply.
+    /// Returns the whole pixel on which tiles, backgrounds and cards place a height of a document.
     ///
     /// The method rounds ``ReplyLayout/pixelOrigin`` and the height's distance from it, each half
     /// up, and adds them. When the origin moves with the text, every height moves by the same number
     /// of pixels.
     ///
     /// - Parameters:
-    ///   - height: The distance in points from the reply's top.
-    ///   - reply: The reply whose origin the pixels follow.
+    ///   - height: The distance in points from the document's top.
+    ///   - reply: The document whose origin the pixels follow.
     ///   - scale: The number of pixels in a point.
-    /// - Returns: The distance in points from the reply's top to that pixel.
+    /// - Returns: The distance in points from the document's top to that pixel.
     private static func pixelAligned(_ height: CGFloat, in reply: ReplyLayout, scale: CGFloat)
         -> CGFloat
     {
@@ -2266,7 +2269,7 @@ package final class MarkdownSurfaceView: UIView {
         return (origin + ((height - reply.pixelOrigin) * scale + 0.5).rounded(.down)) / scale
     }
 
-    /// Returns the part of the reply within half a screen of the visible area.
+    /// Returns the part of the document within half a screen of the visible area.
     private func nearArea(of visible: CGRect, in reply: ReplyLayout) -> CGRect {
         visible.insetBy(dx: 0, dy: -visible.height / 2).intersection(
             CGRect(x: bounds.minX, y: 0, width: bounds.width, height: reply.height)
@@ -2595,7 +2598,7 @@ package final class MarkdownSurfaceView: UIView {
         return true
     }
 
-    /// Returns whether the reply shows a block's view and the surface has the view.
+    /// Returns whether the document shows a block's view and the surface has the view.
     private func showsView(of block: PlacedCustomBlock) -> Bool {
         block.isShown && customHosts[block.id]?.serial == block.serial
     }
@@ -2673,10 +2676,10 @@ package final class MarkdownSurfaceView: UIView {
         return blockHost
     }
 
-    /// Gives the SwiftUI views of renderers the environment of the view that shows the reply.
+    /// Gives the SwiftUI views of renderers the environment of the view that shows the document.
     ///
-    /// New views get it at once. The views that exist get it in the next layout pass that shows
-    /// the reply's latest layout, before that pass measures them. Until then, spare time neither
+    /// New views get it at once. The views that exist get it in the next layout pass that shows the
+    /// document's latest layout, before that pass measures them. Until then, spare time neither
     /// makes nor measures a view.
     ///
     /// - Parameter environment: The environment that the views read.
@@ -2958,7 +2961,7 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Starts loading the copy button's symbols off the main actor if the reply's code blocks
+    /// Starts loading the copy button's symbols off the main actor if the document's code blocks
     /// have a row with the language, so that the first card that the view configures finds them.
     private func loadCopySymbols(for reply: ReplyLayout) {
         if let header = reply.style.codeHeader {
@@ -2966,9 +2969,9 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Builds hidden cards, one at each frame from the next, for the cards within a screen
-    /// of the visible area and of the scroll view's end, while a job lays out the first screen of
-    /// a reply.
+    /// Builds hidden cards, one at each frame from the next, for the cards within a screen of the
+    /// visible area and of the scroll view's end, while a job lays out the first screen of a
+    /// document.
     ///
     /// Building a card and loading the copy symbol for the first time take a few milliseconds,
     /// which the frame that shows the first screen has no room for. Each frame that starts while
@@ -3094,9 +3097,9 @@ package final class MarkdownSurfaceView: UIView {
     /// button for ``CardView/copyConfirmation``.
     ///
     /// An empty block leaves the pasteboard as it is. So does every block while the view still
-    /// shows the cards from before the reply reset, because the id may then name another
-    /// block. Otherwise the view first shows the reply's latest layout, as
-    /// ``showLatestLayoutNow()`` does, so that it copies the code that the reader then sees.
+    /// shows the cards from before the document reset, because the id may then name another block.
+    /// Otherwise the view first shows the document's latest layout, as ``showLatestLayoutNow()``
+    /// does, so that it copies the code that the reader then sees.
     func copyCode(of id: UInt64) {
         guard let reply, reply.resets == cardResets else {
             return
@@ -3122,7 +3125,7 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Shows the reply's latest layout in a layout pass now.
+    /// Shows the document's latest layout in a layout pass now.
     ///
     /// A copy and a selection gesture call it first, so that the text they find is the text on
     /// screen from this frame on.
@@ -3330,7 +3333,7 @@ package final class MarkdownSurfaceView: UIView {
     /// Always `false`, so that VoiceOver finds the elements inside the view.
     ///
     /// UIKit otherwise takes a view that adopts `UITextInput` as one element once an assistive
-    /// technology runs (iOS 27.2, 2026-12-22). VoiceOver then reads the whole reply at once and
+    /// technology runs (iOS 27.2, 2026-12-22). VoiceOver then reads the whole document at once and
     /// reaches none of its headings, links or buttons.
     package override var isAccessibilityElement: Bool {
         get { false }
@@ -3341,7 +3344,7 @@ package final class MarkdownSurfaceView: UIView {
     /// for each table.
     ///
     /// Each heading and each item of a list in a unit has an element, and so has each formula and
-    /// each run of text between two of them. The elements stay while the reply has the unit, so
+    /// each run of text between two of them. The elements stay while the document has the unit, so
     /// that VoiceOver keeps its place while text streams in. The number of an item whose text turns
     /// into a table keeps the element of the item. An image that a renderer draws is part of the
     /// text around it, as its alternative text, and has an element of its own after the links of
@@ -3360,8 +3363,8 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Lets go of the elements, because the view shows another text whose blocks can have the same
-    /// ids.
+    /// Lets go of the elements, because the view shows another document whose blocks can have the
+    /// same ids.
     private func forgetElements() {
         spokenUnits = [:]
         codeHeaders = [:]
@@ -3455,9 +3458,9 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// Returns the words that tell the language of a formula with no words above it, or `nil` for a
-    /// reply without words.
+    /// document without words.
     ///
-    /// They are the first words outside code and tables. In a reply without such words, they are
+    /// They are the first words outside code and tables. In a document without such words, they are
     /// those of its first 32 table rows together, because one row often has too few of them to tell
     /// a language. The limit keeps an update of a long table of numbers fast.
     private static func openingWords(of units: [PlacedUnit]) -> SpokenUnit.Words? {
@@ -3482,8 +3485,8 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns what VoiceOver says after the text of a task.
     ///
-    /// All the tasks of a reply have one language, which its first words tell together, because a
-    /// task of one word has too few of them.
+    /// All the tasks of a document have one language, which its first words tell together, because
+    /// a task of one word has too few of them.
     func state(ofTaskThatIsDone isDone: Bool) -> String {
         let language = taskLanguage ?? FormulaAccessibility.Language(of: taskWords?.text ?? "")
         taskLanguage = language
@@ -3697,7 +3700,7 @@ private final class CopyCodeElement: CardContentElement {
     }
 }
 
-/// A VoiceOver element for a part of the reply, which can lie on cards that scroll sideways.
+/// A VoiceOver element for a part of the document, which can lie on cards that scroll sideways.
 ///
 /// A swipe left or right with three fingers scrolls the element's card.
 package class CardContentElement: UIAccessibilityElement {
@@ -3739,8 +3742,8 @@ package class CardContentElement: UIAccessibilityElement {
 
     /// Takes the text that arrived since VoiceOver last read the elements of the view.
     ///
-    /// VoiceOver can ask an element that it holds without asking the view for its elements. The view
-    /// makes them again only once after a change of the reply.
+    /// VoiceOver can ask an element that it holds without asking the view for its elements. The
+    /// view makes them again only once after a change of the document.
     func takeLatestText() {
         _ = surface?.accessibilityElements
     }
@@ -3768,7 +3771,7 @@ package class CardContentElement: UIAccessibilityElement {
     /// Scrolls the first of the element's cards whose content goes on in the direction.
     ///
     /// The answer is `false` for a swipe up or down and at the end of the content, so that UIKit
-    /// goes on to the scroll view that shows the reply.
+    /// goes on to the scroll view that shows the document.
     package override func accessibilityScroll(
         _ direction: UIAccessibilityScrollDirection
     ) -> Bool {
@@ -4187,9 +4190,9 @@ private final class ReaderPlace {
     /// The recognizer that tells when a finger lands on the scroll view and when the last one lifts.
     private weak var touchRecognizer: TouchDownRecognizer?
 
-    /// Whether the next change of a reply takes the place from the scroll view.
+    /// Whether the next change of a document takes the place from the scroll view.
     ///
-    /// A new place takes it so, and so does the change after a reply starts over, because no
+    /// A new place takes it so, and so does the change after a document starts over, because no
     /// scroll by the reader or the app has set the place for the text it shows.
     private var takesNextChange = true
 
@@ -4240,17 +4243,17 @@ private final class ReaderPlace {
     /// that work.
     ///
     /// A reader at the end then follows every change of the content's height. A row can get another
-    /// cell for the new width, and that cell can measure its reply twice before it is on screen,
+    /// cell for the new width, and that cell can measure its document twice before it is on screen,
     /// first at an estimated height and then at the exact one (iOS 27.2 simulator, 2026-12-26). The
     /// content takes both heights, but no view on screen changes its own, so none would scroll.
     private var isSettlingAtNewWidth = false
 
     /// Whether the views also scroll to the end when the app adds other content, such as a row of
-    /// buttons below a finished reply.
+    /// buttons below a finished document.
     ///
-    /// They do so once a reply has got more text or has ended, until the reader touches the scroll
-    /// view. A section that opens under a tap and a feed that loads its next page therefore stay in
-    /// place.
+    /// They do so once a document has got more text or has ended, until the reader touches the
+    /// scroll view. A section that opens under a tap and a feed that loads its next page therefore
+    /// stay in place.
     private var followsOtherContent = false
 
     /// Whether the views scroll to the end when the content of a table view changes its height.
@@ -4368,15 +4371,15 @@ private final class ReaderPlace {
     /// UIKit moves the offset up when the message is shorter than estimated. The row above then takes
     /// its own exact height, which moves the message.
     ///
-    /// The place moves with the text until the reader or the app scrolls, the app adds or removes rows,
-    /// or the reply gets more text and does not end. That text arrives below the reader, and the cell
-    /// centers the taller reply until it takes the height. A place that still moved with the text would
-    /// go up and back in every update. The update that ends the reply does not count, because an app can
-    /// add a row of buttons with it. The cell centers them too, and an offset taken then would be wrong
-    /// once the cell has its height.
+    /// The place moves with the text until the reader or the app scrolls, the app adds or removes
+    /// rows, or the document gets more text and does not end. That text arrives below the reader,
+    /// and the cell centers the taller document until it takes the height. A place that still moved
+    /// with the text would go up and back in every update. The update that ends the document does
+    /// not count, because an app can add a row of buttons with it. The cell centers them too, and
+    /// an offset taken then would be wrong once the cell has its height.
     private weak var viewWithText: MarkdownSurfaceView?
 
-    /// The number of rows in the collection view when the place started to move with a text.
+    /// The number of rows in the collection view when the place started to move with its text.
     private var rowCount = 0
 
     /// The Markdown views that share the place.
@@ -4455,7 +4458,7 @@ private final class ReaderPlace {
     /// reader did not leave the end.
     ///
     /// No view scrolls if the reader is still at the end. A scroll while text is selected would end
-    /// following, although the reply has not changed.
+    /// following, although the document has not changed.
     private func readerLetGo(of scrollView: UIScrollView) {
         let end = Self.end(of: scrollView, growth: 0)
         isAboveEndAfterTouch = scrollView.contentOffset.y < end - 1
@@ -4475,9 +4478,10 @@ private final class ReaderPlace {
 
     /// Scrolls to the end in the next layout pass if the reader has not left it.
     ///
-    /// Every view does so, because a table view can hide the cell of the changed reply before the
-    /// content grows, and a view in a hidden cell may never take the height of its reply. The content
-    /// can also grow under a finger, and no later change has to come after the finger lifts.
+    /// Every view does so, because a table view can hide the cell of the changed document before
+    /// the content grows, and a view in a hidden cell may never take the height of its document.
+    /// The content can also grow under a finger, and no later change has to come after the finger
+    /// lifts.
     private func returnToEnd() {
         guard followsEnd else {
             return
@@ -4495,16 +4499,16 @@ private final class ReaderPlace {
         scrollView.isListOrTable && width.map { $0 != scrollView.bounds.width } ?? false
     }
 
-    /// Moves the place with the reply that it was in or above, after a list or a table view took a
-    /// new width and moved its rows.
+    /// Moves the place with the document that it was in or above, after a list or a table view took
+    /// a new width and moved its rows.
     ///
-    /// The reply is the first one that the reader saw, and it stays at its distance from the place.
-    /// Its view scrolls there even if the reply keeps its width, as one at its largest width does.
-    /// Without such a reply, the place becomes the offset that UIKit chose, and so does the place
-    /// in a table view for a reader above the end. A reader who followed the end still does, and so
-    /// does one who was there before any reply changed. For them, any view scrolls to the end if
-    /// the list has hidden every reply, because all rows end above the visible area at their new
-    /// heights. Under a finger, the list stays where UIKit put it.
+    /// The document is the first one that the reader saw, and it stays at its distance from the
+    /// place. Its view scrolls there even if the document keeps its width, as one at its largest
+    /// width does. Without such a document, the place becomes the offset that UIKit chose, and so
+    /// does the place in a table view for a reader above the end. A reader who followed the end
+    /// still does, and so does one who was there before any document changed. For them, any view
+    /// scrolls to the end if the list has hidden every document, because all rows end above the
+    /// visible area at their new heights. Under a finger, the list stays where UIKit put it.
     ///
     /// A new width can also take a reader above the end of a table view to its end, because the
     /// content gets shorter. At the next width, that reader is one at the end.
@@ -4581,8 +4585,8 @@ private final class ReaderPlace {
 
     /// Makes the place move with the first text that the reader sees, unless they follow the end.
     ///
-    /// Call this before a reply changes its height a lot. The collection view then moves the offset
-    /// too, so an offset alone would not tell the text at the place.
+    /// Call this before a document changes its height a lot. The collection view then moves the
+    /// offset too, so an offset alone would not tell the text at the place.
     func startMovingWithVisibleText(in scrollView: UIScrollView) {
         if !followsEnd, viewWithText == nil, let view = firstViewWithVisibleText(in: scrollView) {
             startMovingWithText(of: view, in: scrollView)
@@ -4637,8 +4641,8 @@ private final class ReaderPlace {
         }
     }
 
-    /// Makes the place an offset again if another view that shows the same reply has set the anchor
-    /// since, because the anchor then no longer tells the text at the place.
+    /// Makes the place an offset again if another view that shows the same document has set the
+    /// anchor since, because the anchor then no longer tells the text at the place.
     private func stopMovingWithTextOfOtherView() {
         if let viewWithText, !viewWithText.ownsAnchor {
             self.viewWithText = nil
@@ -4801,8 +4805,9 @@ private final class ReaderPlace {
     /// Returns the place before a move of the offset, or `nil` if the reader makes the move or the
     /// place is only an offset.
     ///
-    /// A reader inside a reply keeps that text as the place, because other content of its row, such as
-    /// a row of buttons, can grow below them. UIKit then moves the offset as if it grew above them.
+    /// A reader inside a document keeps that text as the place, because other content of its row,
+    /// such as a row of buttons, can grow below them. UIKit then moves the offset as if it grew
+    /// above them.
     ///
     /// Several moves without a change of the content size in between count as one. A scroll by the app
     /// that took the reader to the end does not count with the moves after it.
@@ -4851,7 +4856,7 @@ private final class ReaderPlace {
     }
 
     /// Returns the Markdown view whose text a reader at the place saw first below the top of the
-    /// visible area, or `nil` if the reader saw no reply.
+    /// visible area, or `nil` if the reader saw no document.
     private func firstViewWithVisibleText(in scrollView: UIScrollView) -> MarkdownSurfaceView? {
         let top = offsetBeforeGrowth + scrollView.adjustedContentInset.top
         let distances = views.allObjects.compactMap { view in
@@ -4977,10 +4982,10 @@ private final class ReaderPlace {
     /// estimate.
     ///
     /// A `LazyVStack` gives a row that appears with an animation the height of an average row. A
-    /// scroll to that end builds the row, the content shrinks at once, and the row leaves the screen
-    /// again. The stack then goes back to its estimate, so it would never settle (iOS 27.2 simulator,
-    /// 2026-12-24). The views therefore leave content that shrinks right after they scrolled to its
-    /// end alone until a reply changes.
+    /// scroll to that end builds the row, the content shrinks at once, and the row leaves the
+    /// screen again. The stack then goes back to its estimate, so it would never settle (iOS 27.2
+    /// simulator, 2026-12-24). The views therefore leave content that shrinks right after they
+    /// scrolled to its end alone until a document changes.
     private func followOtherContent(in scrollView: UIScrollView, growth: CGFloat) {
         guard !(scrollView is UITableView) else {
             return
@@ -5008,10 +5013,10 @@ private final class ReaderPlace {
     /// views then scroll once more in the same way. The task keeps the place alive, because no row
     /// with a Markdown view may be on screen by then.
     ///
-    /// The app can add a row in the same moment as the text of a reply, and the views learn of the
-    /// text only after the content has changed its height. So whether they follow the end is known
-    /// only once the main actor has finished. UIKit also does not report every move of the offset, so
-    /// the place takes the offset as seen once the row turns out to be in place.
+    /// The app can add a row in the same moment as the text of a document, and the views learn of
+    /// the text only after the content has changed its height. So whether they follow the end is
+    /// known only once the main actor has finished. UIKit also does not report every move of the
+    /// offset, so the place takes the offset as seen once the row turns out to be in place.
     private func returnToEndAfterLayout(of table: UITableView) {
         guard pendingLayout == nil, followsEnd, !isTouched(table), !table.isDecelerating else {
             return
@@ -5040,8 +5045,8 @@ private final class ReaderPlace {
     /// in its place. The offset has then changed since the row was out of place. If UIKit has moved
     /// the rows instead, the offset is still the same.
     ///
-    /// The table view also lays out its rows if a reply has started over meanwhile, because the next
-    /// change of a reply then takes the place from the offset that this pass leaves.
+    /// The table view also lays out its rows if a document has started over meanwhile, because the
+    /// next change of a document then takes the place from the offset that this pass leaves.
     private func layOutRows(of table: UITableView) -> Bool {
         guard hasFollowedHeight, !table.isDecelerating else {
             return false
@@ -5068,7 +5073,7 @@ private final class ReaderPlace {
     /// rows that begin at or above the top of the visible area take new heights.
     ///
     /// UIKit moves the offset by the whole difference of the heights before it resizes the rows, as
-    /// if the change were above the reader. In a long reply, the change can lie below them. The
+    /// if the change were above the reader. In a long document, the change can lie below them. The
     /// views know where it lies, so they return to the reader's place and scroll by the distance
     /// that the text there moved.
     ///
@@ -5082,8 +5087,9 @@ private final class ReaderPlace {
     /// yet, although views above it can already have scrolled for their growth.
     ///
     /// The place stays an offset if only the row of that text got taller, as the row of a streaming
-    /// reply does. Its cell first centers the taller reply. A place that moved with the text would
-    /// go up by half of the growth and back, which can bring the row above on screen for a moment.
+    /// document does. Its cell first centers the taller document. A place that moved with the text
+    /// would go up by half of the growth and back, which can bring the row above on screen for a
+    /// moment.
     ///
     /// Every view reports each move. After the first report the offset has not moved any more, so
     /// the other reports return `true` and change nothing.
@@ -5166,8 +5172,8 @@ private final class ReaderPlace {
     ///
     /// A SwiftUI `List` undoes its own move for the new height of a row before the cell takes that
     /// height, and UIKit reports it (iOS 26.5 and 27.2 simulators, 2026-12-26). An app that scrolls
-    /// back by the growth of a reply does so once the cell has its height, so that counts as a scroll.
-    /// A second move back at the same height of the content counts as one too.
+    /// back by the growth of a document does so once the cell has its height, so that counts as a
+    /// scroll. A second move back at the same height of the content counts as one too.
     ///
     /// A table view moves without a report before its content grows, sometimes twice. The views do
     /// not answer the second move at once, because that could go on forever. They scroll again
@@ -5199,21 +5205,21 @@ private final class ReaderPlace {
         return true
     }
 
-    /// Updates the place for a change of a reply, before the host gives the views their new
+    /// Updates the place for a change of a document, before the host gives the views their new
     /// heights.
     ///
     /// While a table view takes a new width, it gives cells to other rows, and their views start
-    /// over with the replies of those rows. That is no change to the conversation, so it leaves the
-    /// place to ``takeNewWidth(of:)``.
+    /// over with the documents of those rows. That is no change to the conversation, so it leaves
+    /// the place to ``takeNewWidth(of:)``.
     ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
-    ///   - startsOver: Whether the reply that holds the place starts over, which leaves the
+    ///   - startsOver: Whether the document that holds the place starts over, which leaves the
     ///     reader no place in it. The scroll after this change starts from the current offset and
     ///     does not follow the end, and the next change takes the place from the scroll view.
     ///   - hasSelection: Whether the reader has selected text, which ends following the end.
-    ///   - isUpdate: Whether the reply got more text or ended, as
-    ///     ``ReplyLayout/updateCount`` counts it.
+    ///   - isUpdate: Whether the document got more text or ended, as ``ReplyLayout/updateCount``
+    ///     counts it.
     func changeDidArrive(
         in scrollView: UIScrollView,
         startsOver: Bool,
@@ -5407,7 +5413,7 @@ private final class ReaderPlace {
     /// does when the app sets the bounds of the scroll view.
     ///
     /// Before the place has seen the scroll view, it only notes the offset, because the first
-    /// change of a reply sets the place.
+    /// change of a document sets the place.
     func takeUnobservedScroll(in scrollView: UIScrollView) {
         if let observedOffset, scrollView.contentOffset.y != observedOffset,
             !isAtOtherWidth(than: scrollView), !undidMove(scrollView, isReported: false)
@@ -5516,9 +5522,9 @@ extension MarkdownSurfaceView: SpareTimeWork {
     /// ``order(of:visible:)``, or makes the view of the nearest waiting image when no block waits.
     ///
     /// A view takes one step in each turn. The queue makes the view, then measures it. If the
-    /// reply does not show the view yet, the queue next lays it out hidden at that height. The
-    /// last step gives the reply the height. A turn then pays for at most one of these costs of a
-    /// new view, unless a layout pass in it also brings a view on screen up to date.
+    /// document does not show the view yet, the queue next lays it out hidden at that height. The
+    /// last step gives the document the height. A turn then pays for at most one of these costs of
+    /// a new view, unless a layout pass in it also brings a view on screen up to date.
     ///
     /// The view takes no step while the views wait for the environment that
     /// ``setRendererEnvironment(_:)`` set last, so that no view is measured in the environment that it

@@ -1,4 +1,4 @@
-//! The changes of a text, which replace, add and remove blocks.
+//! The changes of the text, which replace, add and remove blocks.
 
 use std::sync::Arc;
 
@@ -41,8 +41,9 @@ impl<'a> PartUpdate<'a> {
 impl<T> DocumentLayout<T> {
     /// Applies a change of the text, which `content` holds right after the change.
     ///
-    /// If `starts_over` is `true`, the change comes from another text whose every part is new, and
-    /// the document drops the blocks that it has. `is_complete` tells whether the text is final now.
+    /// Set `starts_over` to `true` if the change replaces the whole text and names every part as
+    /// new. The document then drops the blocks that it has. `is_complete` tells whether the text is
+    /// final now.
     ///
     /// The first blocks after [`wait_for_blocks`](Self::wait_for_blocks) need a job for the visible
     /// area, which [`take_first_screen_job`](Self::take_first_screen_job) gives.
@@ -98,13 +99,13 @@ impl<T> DocumentLayout<T> {
         self.take_change()
     }
 
-    /// Drops every block, and keeps a height estimated from a text until the blocks of the text
-    /// arrive.
+    /// Drops every block, and keeps a height estimated from the new text until its blocks arrive.
     ///
-    /// A host calls it when it starts to parse a long text on another thread. The next
+    /// A host calls it when it starts to parse a long document on another thread. The next
     /// [`apply`](Self::apply) scales the estimated heights of the blocks so that the document keeps
-    /// its height, and the content around it stays where it is. The document takes another height if
-    /// the text has no blocks, or if their padding and spacing alone need all of the height or more.
+    /// its height, and the content around it stays where it is. The document takes another height
+    /// if the text has no blocks, or if their padding and spacing alone need all of the height or
+    /// more.
     pub fn wait_for_blocks(
         &mut self,
         text: TextCounts,

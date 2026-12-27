@@ -7,12 +7,12 @@ package import UIKit
 /// has thousands of cells. The cells come in the order of the source, and the links of a cell
 /// follow it. A cell whose whole text is one link is a link itself.
 ///
-/// The view keeps the container while the table stays in the reply. An element belongs to its row
-/// and column and reads their latest layout, so VoiceOver keeps its place in a table while text
-/// streams in. The container holds no layout, because it can outlive the one that the reply shows.
-/// The elements of a table that is gone read nothing and open nothing.
+/// The view keeps the container while the table stays in the document. An element belongs to its
+/// row and column and reads their latest layout, so VoiceOver keeps its place in a table while text
+/// streams in. The container holds no layout, because it can outlive the one that the document
+/// shows. The elements of a table that is gone read nothing and open nothing.
 ///
-/// A reply that opens at its end shows the last rows of a long table before the rows above them
+/// A document that opens at its end shows the last rows of a long table before the rows above them
 /// are laid out. The headers of the columns then read the text of the first row.
 ///
 /// Formulas read in words, in the language of the text near the table, because the words of a cell
@@ -38,7 +38,7 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     private var links: [TablePart: LinkArea] = [:]
     private var elements: [TablePart: TablePartElement] = [:]
 
-    /// The text near the table, or `nil` if the reply has none.
+    /// The text near the table, or `nil` if the document has none.
     private var words: SpokenUnit.Words? {
         didSet {
             if words?.serials != oldValue?.serials {
@@ -48,7 +48,7 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     }
     private var language: FormulaAccessibility.Language?
 
-    /// Creates the container of a table in the reply that a view shows.
+    /// Creates the container of a table in the document that a view shows.
     init(surface: MarkdownSurfaceView) {
         self.surface = surface
         super.init(accessibilityContainer: surface)
@@ -58,7 +58,7 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
 
     /// Empties the container for good, because the view no longer shows its table.
     ///
-    /// Another reply can have rows with the same IDs, so the elements that VoiceOver still holds
+    /// Another document can have rows with the same IDs, so the elements that VoiceOver still holds
     /// must not look for them there.
     func retire() {
         surface = nil
@@ -184,7 +184,7 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     /// Takes the rows that arrived since VoiceOver last read the elements of the view.
     ///
     /// The view updates each table when it makes its elements again, which it does only once after
-    /// a change of the reply.
+    /// a change of the document.
     private func takeLatestRows() {
         _ = surface?.accessibilityElements
     }
@@ -220,15 +220,15 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
         return surface?.reply?.headerText(ofColumn: part.column, inTableWithRow: row)
     }
 
-    /// Returns the link of a part in the latest layout of the reply, or `nil` if the part has none
-    /// or its row is not laid out.
+    /// Returns the link of a part in the latest layout of the document, or `nil` if the part has
+    /// none or its row is not laid out.
     ///
     /// Looking a link up takes the same time however many links the cell has.
     fileprivate func link(of part: TablePart) -> LinkArea? {
         row(part.row) == nil ? nil : links[part]
     }
 
-    /// Returns a row in the latest layout of the reply, or `nil` if it is not laid out.
+    /// Returns a row in the latest layout of the document, or `nil` if it is not laid out.
     fileprivate func row(_ index: Int) -> (unit: PlacedUnit, layout: TableRowLayout)? {
         takeLatestRows()
         guard let first = rows.first?.index, rows.indices.contains(index - first),
@@ -377,7 +377,7 @@ package class TablePartElement: CardContentElement {
     ///
     /// The scroll posts no notification, because VoiceOver finds the new frame of the element on
     /// its own. After a `layoutChanged` notification with the element, VoiceOver moved back to it
-    /// once the reader had scrolled the table and then the reply, and the table scrolled back
+    /// once the reader had scrolled the table and then the document, and the table scrolled back
     /// (iOS 27.0.1, 2026-12-23).
     package override func accessibilityElementDidBecomeFocused() {
         let areas = areas
