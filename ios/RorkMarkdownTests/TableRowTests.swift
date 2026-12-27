@@ -1,3 +1,4 @@
+import CRorkMarkdown
 import Foundation
 import Testing
 import UIKit
@@ -58,6 +59,23 @@ private struct TableSample {
         let table = try table()
         return (table.measured.columns, (0..<units.count).map { table.row($0) })
     }
+}
+
+/// Returns columns without padding that lie side by side.
+private func columns(widths: [CGFloat]) -> TableColumns {
+    var end: CGFloat = 0
+    let edges = widths.map { width in
+        defer { end += width }
+        return end
+    }
+    return TableColumns(
+        widths: widths,
+        padding: .zero,
+        isRightToLeft: false,
+        extent: 0..<end,
+        scrolls: false,
+        textEdges: edges
+    )
 }
 
 private let sentence = "A long sentence that needs more than one line in every column of a phone"
@@ -331,18 +349,11 @@ func accentsDrawOverTheBackgroundAbove() throws {
 func widestHeaderWordCountsOnAnyLine() throws {
     let header = String(repeating: "数字列", count: 60)
     let sample = try TableSample("| \(header)<br>Donau 1 |\n|---|")
-    var row = try sample.row(0)
-    let measures = row.measure()
-    let columns = TableColumns(
-        widths: [measures.cells[0].text],
-        padding: .zero,
-        isRightToLeft: false,
-        room: TableRoom(width: 370)
-    )
-    let layout = row.layout(in: columns, measures: measures)
+    let cell = try #require(sample.table().measured.cells(ofRow: 0).first)
+    let layout = try sample.row(0).layout(in: columns(widths: [CGFloat(cell.text)]), cells: [cell])
     let word = try #require(layout.text.range(of: "Donau"))
     let rects = layout.selectionRects(in: try #require(Range(NSRange(word, in: layout.text))))
-    #expect(measures.cells[0].word == rects.first?.rect.width.rounded(.up))
+    #expect(CGFloat(cell.word) == rects.first?.rect.width.rounded(.up))
 }
 
 @Test(
@@ -350,8 +361,7 @@ func widestHeaderWordCountsOnAnyLine() throws {
 )
 func wordOfBothDirectionsIsNarrow() throws {
     let sample = try TableSample("| USD:שלום | USD:שלום חברים יקרים |\n|---|---|")
-    var row = try sample.row(0)
-    let cells = row.measure().cells
+    let cells = try sample.table().measured.cells(ofRow: 0)
     #expect(abs(cells[0].word - cells[1].word) <= 1)
     #expect(cells[1].word < cells[1].text)
 }
@@ -442,25 +452,17 @@ func measuresTellWhenACellWraps() throws {
             """,
             size: size
         )
+        let table = try sample.table().measured
         for index in 0..<sample.units.count {
-            var row = try sample.row(index)
-            let rowMeasures = row.measure()
-            for (column, measures) in rowMeasures.cells.enumerated() {
+            let row = try sample.row(index)
+            let cells = table.cells(ofRow: index)
+            for column in cells.indices {
                 for (extra, wraps) in [(CGFloat(0), false), (-3, true)] {
-                    let widths = rowMeasures.cells.indices.map {
-                        $0 == column ? measures.text + extra : 9_000
+                    let widths = cells.indices.map {
+                        $0 == column ? CGFloat(cells[column].text) + extra : 9_000
                     }
-                    let columns = TableColumns(
-                        widths: widths,
-                        padding: .zero,
-                        isRightToLeft: false,
-                        room: TableRoom(width: 370)
-                    )
-                    let lines = row.layout(in: columns, measures: rowMeasures).lines.count
-                    #expect(
-                        (lines > rowMeasures.cells.count) == wraps,
-                        "\(size) \(index) \(column)"
-                    )
+                    let lines = row.layout(in: columns(widths: widths), cells: cells).lines.count
+                    #expect((lines > cells.count) == wraps, "\(size) \(index) \(column)")
                 }
             }
         }
@@ -491,18 +493,22 @@ func rowsKeepBaselinesAndHeights() throws {
 @Test("A table that grows keeps the widths of its unchanged rows and of the earlier text of others")
 func growingTableKeepsItsMeasures() throws {
     let header = "| Name | Link |\n|---|---|\n| one | two |\n"
-    let link = "| a | [link](https://example.com/docs) |"
-    var earlier = try TableSample(header + link.dropLast(3)).table().measured
+    let row = "| a | [link](https://example.com/docs) |"
+    var earlier = try TableSample(header + row.dropLast(3)).table().measured
     earlier.discardRows(from: 2)
-    let sample = try TableSample(header + link)
+    let sample = try TableSample(header + row)
     let mirrored = TableRoom(left: 0, right: sample.width, isFilledFromRight: true)
     let moved = try sample.table(after: earlier, in: mirrored).measured
-    #expect(moved.rows[2].cells[1].text == earlier.rows[2].cells[1].text)
+    let link = { (table: MeasuredTable) in table.cells(ofRow: 2).last?.text ?? 0 }
+    #expect(link(moved) == link(earlier))
     let grown = try sample.table(after: earlier).measured
     let direct = try sample.table().measured
-    #expect(grown.rows.prefix(2) == direct.rows.prefix(2))
-    #expect(grown.rows[2].cells[1].text == earlier.rows[2].cells[1].text)
-    #expect(direct.rows[2].cells[1].text < grown.rows[2].cells[1].text)
+    for row in 0..<2 {
+        let words = [grown, direct].map { $0.cells(ofRow: row).map(\.word) }
+        #expect(words[0] == words[1])
+    }
+    #expect(link(grown) == link(earlier))
+    #expect(link(direct) < link(grown))
 }
 
 @Test("A layout in a frame leaves a table with too much to measure to a later one")

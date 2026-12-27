@@ -31,7 +31,7 @@ enum PanicChecks {
             + [displayListSelectionRects(), displayListLineRects()]
             + [displayListGraphemeEdges(), displayListFormulasShownAsSource()]
             + [displayListFree()]
-            + [tableRowCreate(), tableRowWidths(), tableRowFree(), unitLayoutCreateRow()]
+            + [tableRowCreate(), tableRowFree(), unitLayoutCreateRow()]
             + [unitLayoutCreate(), unitLayoutContents()]
             + [unitLayoutParagraph(), unitLayoutDecorations(), unitLayoutFree()]
             + [replyLayoutCreate(), replyLayoutUpdate()]
@@ -46,7 +46,10 @@ enum PanicChecks {
             + [formulaAccessibilityCreate(), formulaAccessibilityExpression()]
             + [formulaAccessibilitySpokenForm(), formulaAccessibilityText()]
             + [formulaAccessibilityFree(), textCounts(), estimatedHeight()]
-            + [tableColumnWidths()]
+            + [
+                tableMeasuresCreate(), tableMeasuresContents(), tableMeasuresRow(),
+                tableMeasuresFree(),
+            ]
     }
 
     private typealias ParserCall = (OpaquePointer?, inout OpaquePointer?) -> RmdStatus
@@ -664,24 +667,6 @@ enum PanicChecks {
         )
         _ = rmd_table_row_free(&row)
         _ = rmd_font_state_free(&state)
-        return check.result
-    }
-
-    private static func tableRowWidths() -> PanicCheck {
-        var check = Expectations(export: "rmd_table_row_widths")
-        var row = laidOutRow()
-        guard row != nil else {
-            return check.failing("could not lay out a table row before the check")
-        }
-        var count = 99
-        let status = panicking(in: check.export) { rmd_table_row_widths(row, nil, 0, &count) }
-        check.expect(status, RMD_PANIC)
-        check.expect(count == 0, "left the count \(count) in its output")
-        check.expect(
-            rmd_table_row_widths(row, nil, 0, &count) == RMD_OK && count == 1,
-            "gave the widths of \(count) cells once the panic was over"
-        )
-        _ = rmd_table_row_free(&row)
         return check.result
     }
 
@@ -1515,25 +1500,86 @@ enum PanicChecks {
         return check.result
     }
 
-    private static func tableColumnWidths() -> PanicCheck {
-        var check = Expectations(export: "rmd_table_column_widths")
-        let cells = [
-            RmdCellWidths(column: 0, text: 30, word: 30, piece: 0),
-            RmdCellWidths(column: 1, text: 50, word: 20, piece: 0),
-        ]
-        let metrics = RmdTableMetrics(width: 370, point_size: 17, cell_padding: 24)
-        var widths: [Float] = [99, 99]
+    private static func tableMeasuresCreate() -> PanicCheck {
+        var check = Expectations(export: "rmd_table_measures_create")
+        var measures = unwritten
+        let status = panicking(in: check.export) { measureTable(into: &measures) }
+        check.expect(status, RMD_PANIC)
+        check.expect(measures == nil, "left the measures of a table in its output")
+        check.expect(
+            measureTable(into: &measures) == RMD_OK && measures != nil,
+            "failed once the panic was over"
+        )
+        _ = rmd_table_measures_free(&measures)
+        return check.result
+    }
+
+    private static func tableMeasuresContents() -> PanicCheck {
+        var check = Expectations(export: "rmd_table_measures_contents")
+        var measures: OpaquePointer?
+        guard measureTable(into: &measures) == RMD_OK else {
+            return check.failing("could not measure a table before the check")
+        }
+        var contents = RmdTableContents()
+        contents.largest_frame_row_count = 99
         let status = panicking(in: check.export) {
-            rmd_table_column_widths(cells, cells.count, widths.count, metrics, &widths)
+            rmd_table_measures_contents(measures, &contents)
         }
         check.expect(status, RMD_PANIC)
-        check.expect(widths == [0, 0], "left the widths \(widths) in its output")
+        check.expect(contents.largest_frame_row_count == 1, "left a count in its output")
         check.expect(
-            rmd_table_column_widths(cells, cells.count, widths.count, metrics, &widths) == RMD_OK
-                && widths == [32, 56],
-            "gave the widths \(widths) once the panic was over"
+            rmd_table_measures_contents(measures, &contents) == RMD_OK
+                && contents.largest_frame_row_count > 1,
+            "failed once the panic was over"
         )
+        _ = rmd_table_measures_free(&measures)
         return check.result
+    }
+
+    private static func tableMeasuresRow() -> PanicCheck {
+        var check = Expectations(export: "rmd_table_measures_row")
+        var measures: OpaquePointer?
+        guard measureTable(into: &measures) == RMD_OK else {
+            return check.failing("could not measure a table before the check")
+        }
+        var count = 99
+        let status = panicking(in: check.export) {
+            rmd_table_measures_row(measures, 0, nil, 0, &count)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(count == 0, "left the count \(count) in its output")
+        check.expect(
+            rmd_table_measures_row(measures, 0, nil, 0, &count) == RMD_OK && count == 0,
+            "gave the widths of \(count) cells once the panic was over"
+        )
+        _ = rmd_table_measures_free(&measures)
+        return check.result
+    }
+
+    private static func tableMeasuresFree() -> PanicCheck {
+        var check = Expectations(export: "rmd_table_measures_free")
+        var measures: OpaquePointer?
+        guard measureTable(into: &measures) == RMD_OK else {
+            return check.failing("could not measure a table before the check")
+        }
+        let status = panicking(in: check.export) { rmd_table_measures_free(&measures) }
+        check.expect(status, RMD_PANIC)
+        check.expect(measures == nil, "left the caller's pointer to the measures set")
+        check.expect(rmd_table_measures_free(&measures) == RMD_OK, "failed on a cleared pointer")
+        return check.result
+    }
+
+    /// Measures a table whose only row has no cells.
+    private static func measureTable(into measures: inout OpaquePointer?) -> RmdStatus {
+        var unit = plainTextUnit()
+        var options = RmdTableOptions()
+        options.right = 370
+        options.direction = RMD_WRITING_DIRECTION_NATURAL
+        options.point_size = 17
+        options.measure_cells = { _, _, _ in nil }
+        let status = rmd_table_measures_create([unit], 1, &options, &measures)
+        _ = rmd_layout_unit_free(&unit)
+        return status
     }
 
     private static func panicking<Result>(in export: String, _ body: () -> Result) -> Result {

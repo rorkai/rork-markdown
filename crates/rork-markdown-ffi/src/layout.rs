@@ -59,7 +59,7 @@ pub use block_text::{
 pub use formulas::{RmdFormula, RmdFormulas, RmdSizedFontCallback, RmdTextFonts};
 pub use row::{
     RmdCellPlacement, RmdRowPlacement, RmdTableRow, rmd_table_row_create, rmd_table_row_free,
-    rmd_table_row_widths, rmd_unit_layout_create_row,
+    rmd_unit_layout_create_row,
 };
 pub(crate) use unit::pointer;
 pub use unit::{

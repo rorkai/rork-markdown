@@ -5,7 +5,7 @@ use super::*;
 
 /// A row with the cells `ab cd` and `e` and one without text, in the font that [`tables`] describes
 /// at 10 points. The tail indent of its style would wrap every line.
-struct TestRow {
+pub(in crate::tests) struct TestRow {
     fonts: Fonts,
     text: Vec<u16>,
     paragraphs: [RmdStyledParagraphs; 1],
@@ -33,7 +33,7 @@ const PLACES: [RmdCellPlacement; 3] = [
 ];
 
 impl TestRow {
-    fn new() -> Self {
+    pub(in crate::tests) fn new() -> Self {
         let fonts = Fonts::new();
         let source = TestSource::new(tables());
         assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
@@ -76,7 +76,7 @@ impl TestRow {
         }
     }
 
-    fn measure(&self) -> *mut RmdTableRow {
+    pub(in crate::tests) fn measure(&self) -> *mut RmdTableRow {
         let (status, row) = create_row(self.fonts.state(), Some(&self.unit()));
         assert_eq!(status, RMD_OK);
         row
@@ -134,32 +134,18 @@ fn place(
     (status, unsafe { layout.assume_init() })
 }
 
-/// Returns the widths of the text, the word and the piece of up to `capacity` cells, and the number
-/// of cells.
-fn widths(row: *mut RmdTableRow, capacity: usize) -> (RmdStatus, Vec<[f32; 3]>, usize) {
-    let mut widths = Vec::with_capacity(capacity);
-    let mut count = MaybeUninit::new(usize::MAX);
-    // SAFETY: The row is null or has not been freed, and the vector has room for `capacity` values.
-    let status = unsafe {
-        rmd_table_row_widths(
-            row.as_ref(),
-            widths.as_mut_ptr(),
-            capacity,
-            Some(&mut count),
-        )
-    };
-    // SAFETY: `rmd_table_row_widths` writes `*out_count` before anything else.
-    let count = unsafe { count.assume_init() };
-    // SAFETY: The call wrote as many values as it counted, up to the capacity.
-    unsafe { widths.set_len(count.min(capacity)) };
-    let widths = widths
+/// Returns the widths of the text, the word and the piece of each cell.
+fn widths(row: *mut RmdTableRow) -> Vec<[f32; 3]> {
+    // SAFETY: The row came from `rmd_table_row_create` and has not been freed.
+    let widths = unsafe { row.as_ref() }.map(RmdTableRow::widths);
+    let cells = widths.map_or_default(|widths| widths.cells);
+    cells
         .iter()
-        .map(|cell: &RmdCellWidths| [cell.text, cell.word, cell.piece])
-        .collect();
-    (status, widths, count)
+        .map(|cell| [cell.text, cell.word, cell.piece])
+        .collect()
 }
 
-fn free_row(mut row: *mut RmdTableRow) {
+pub(in crate::tests) fn free_row(mut row: *mut RmdTableRow) {
     // SAFETY: The row came from `rmd_table_row_create`, and nothing reads it any more.
     let status = unsafe { rmd_table_row_free(Some(&mut row)) };
     assert_eq!((status, row), (RMD_OK, ptr::null_mut()));
@@ -182,9 +168,7 @@ fn a_row_lies_in_its_columns_with_and_without_its_measured_cells() {
     let _exclusive = exclusive();
     let test = TestRow::new();
     let row = test.measure();
-    let measured = vec![[25.0, 10.0, 0.0], [5.0, 5.0, 0.0], [0.0; 3]];
-    assert_eq!(widths(row, 3), (RMD_OK, measured, 3));
-    assert_eq!(widths(row, 0), (RMD_OK, Vec::new(), 3));
+    assert_eq!(widths(row), [[25.0, 10.0, 0.0], [5.0, 5.0, 0.0], [0.0; 3]]);
     let mut narrow = PLACES;
     narrow[0].width = 10.0;
     let wide_lines = vec![(10.0, 10.0, 0), (65.0, 10.0, 6), (92.5, 10.0, 8)];
@@ -230,7 +214,7 @@ fn a_cell_without_text_has_no_width_in_plain_text() {
     };
     let (status, row) = create_row(test.fonts.state(), Some(&unit));
     assert_eq!(status, RMD_OK);
-    assert_eq!(widths(row, 3).1[2], [0.0; 3]);
+    assert_eq!(widths(row)[2], [0.0; 3]);
     free_row(row);
 }
 
@@ -346,13 +330,9 @@ fn the_row_exports_need_their_outputs() {
     let state = test.fonts.state();
     let unit = test.unit();
     let row = test.measure();
-    let rejected = (RMD_INVALID_ARGUMENT, Vec::new(), 0);
-    assert_eq!(widths(ptr::null_mut(), 1), rejected);
     // SAFETY: The row has not been freed, and each output can be null.
     unsafe {
         let row = row.as_ref();
-        let status = rmd_table_row_widths(row, ptr::null_mut(), 0, None);
-        assert_eq!(status, RMD_INVALID_ARGUMENT);
         assert_eq!(rmd_table_row_free(None), RMD_INVALID_ARGUMENT);
         assert_eq!(rmd_table_row_free(Some(&mut ptr::null_mut())), RMD_OK);
         let status = rmd_table_row_create(state, Some(&unit), None);
@@ -374,8 +354,6 @@ fn an_injected_panic_in_a_row_export_empties_its_outputs() {
     let outcome = inject(Function::TableRowCreate, || create_row(state, Some(&unit)));
     assert_eq!(outcome, (RMD_PANIC, ptr::null_mut()));
     let mut row = test.measure();
-    let outcome = inject(Function::TableRowWidths, || widths(row, 3));
-    assert_eq!(outcome, (RMD_PANIC, Vec::new(), 0));
     let outcome = inject(Function::UnitLayoutCreateRow, || {
         test.place(row, &placement(&PLACES))
     });
