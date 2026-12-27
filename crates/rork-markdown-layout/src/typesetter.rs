@@ -5296,7 +5296,7 @@ impl Typesetter {
         }
         let first_use = |font| used_fonts.iter().position(|&used| used == font);
         self.formula_glyphs
-            .sort_by_key(|&glyph| (first_use(input.glyph_fonts[glyph]), style(glyph)));
+            .sort_by_cached_key(|&glyph| (first_use(input.glyph_fonts[glyph]), style(glyph)));
         let first_run = self.staged_runs.len();
         for (nth, &glyph) in self.formula_glyphs.iter().enumerate() {
             let math = &input.layout.glyphs[glyph];

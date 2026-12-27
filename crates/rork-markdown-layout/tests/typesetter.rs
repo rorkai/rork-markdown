@@ -15,7 +15,7 @@ use rork_markdown_layout::display_list::{
 };
 use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{self, Font, TableData};
-use rork_markdown_layout::math::{self, FormulaLayout, MathGlyph, MathRule};
+use rork_markdown_layout::math::{self, FormulaLayout, GlyphFont, MathGlyph, MathRule};
 use rork_markdown_layout::shape::{
     FontInstance, FontMatrix, FontMetrics, SegmentProperties, shape,
 };
@@ -9600,12 +9600,14 @@ fn a_formula_piece_longer_than_a_line_group_repeats_in_each_group()
 #[test]
 fn a_formula_draws_its_glyphs_in_one_order_whichever_font_was_added_first()
 -> Result<(), Box<dyn std::error::Error>> {
-    let layout = formula_of_glyphs(4);
     let text = "\u{2066}x\u{2069}";
     let mut drawn = Vec::new();
     for [text_font, math, script] in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
         let mut fonts = vec![TestFont::new(&[("a", 500)]).instance()?; 3];
         fonts[usize::from(script)].point_size = 7.0;
+        let mut layout = formula_of_glyphs(4);
+        layout.glyphs[1].point_size = 7.0;
+        layout.glyphs[2].font = GlyphFont::Text(text_font);
         let glyph_fonts = [math, script, text_font, math];
         let runs = [StyleRun {
             font: text_font,
