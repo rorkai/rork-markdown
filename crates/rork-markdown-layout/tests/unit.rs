@@ -308,8 +308,11 @@ fn an_underline_breaks_around_a_subscript_without_descenders() -> Result {
     assert_breaks_around_the_last_glyph_of_a_formula(3, 2.0)
 }
 
-/// Asserts that the underline of a formula breaks around its last glyph, which lies `y` points
-/// below the baseline in a smaller font, whichever of the two fonts comes first.
+/// Asserts that the underline of a formula and the letter after it breaks around the formula's last
+/// glyph, which lies `y` points below the baseline in a smaller font, whichever of the two fonts
+/// comes first.
+///
+/// The indent makes the letter start a rounding error before the end of the formula.
 fn assert_breaks_around_the_last_glyph_of_a_formula(id: u16, y: f32) -> Result {
     let first = MathGlyph {
         id: 3,
@@ -340,7 +343,7 @@ fn assert_breaks_around_the_last_glyph_of_a_formula(id: u16, y: f32) -> Result {
         }],
         rows: Vec::new(),
     };
-    let text = "\u{2066}x\u{2069}";
+    let text = "\u{2066}x\u{2069}a";
     let script = FontInstance {
         point_size: 9.0,
         ..font()?
@@ -361,11 +364,14 @@ fn assert_breaks_around_the_last_glyph_of_a_formula(id: u16, y: f32) -> Result {
             rule_color: 0,
         });
         let run = StyleRun {
-            range: 0..7,
+            range: 0..8,
             font: glyph_fonts[0],
             style: 0,
         };
-        let style = ParagraphStyle::default();
+        let style = ParagraphStyle {
+            first_line_head_indent: 5.03,
+            ..ParagraphStyle::default()
+        };
         let mut groups = Vec::new();
         Typesetter::new().lay_out(text, &[run], &[object], &fonts, &style, &mut groups)?;
         let bytes = groups[0].to_bytes()?;
@@ -377,7 +383,7 @@ fn assert_breaks_around_the_last_glyph_of_a_formula(id: u16, y: f32) -> Result {
         let look = TextRun {
             font: glyph_fonts[0],
             is_underlined: true,
-            ..plain(3)
+            ..plain(4)
         };
         let unit = Unit {
             paragraphs: &[paragraph],
@@ -390,7 +396,7 @@ fn assert_breaks_around_the_last_glyph_of_a_formula(id: u16, y: f32) -> Result {
         let [(_, [.., end, _]), (_, [start, ..])] = drawn.as_slice() else {
             return Err(format!("{drawn:?} is not an underline in two").into());
         };
-        assert!(*end < 6.0 && 7.0 < *start, "{glyph_fonts:?}");
+        assert!(*end < 11.0 && 12.0 < *start, "{glyph_fonts:?}");
     }
     Ok(())
 }
