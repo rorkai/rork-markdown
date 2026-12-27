@@ -83,6 +83,22 @@ final class Frames {
     }
 }
 
+extension ReplyLayout {
+    /// Returns once the reply reports its next change, even if that change shows nothing new.
+    ///
+    /// Call it in the turn of the main actor that starts the work, so that no change comes before
+    /// it. A test that counts turns instead can fail on a busy machine, because work on another
+    /// thread can take any number of them.
+    func nextChange() async {
+        await withCheckedContinuation { waiter in
+            onChange = { _ in
+                self.onChange = nil
+                waiter.resume()
+            }
+        }
+    }
+}
+
 /// Holds the start of each layout job until the test lets it run.
 @MainActor
 final class HeldJobs {

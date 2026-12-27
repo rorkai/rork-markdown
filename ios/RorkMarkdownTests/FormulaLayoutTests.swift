@@ -239,11 +239,10 @@ func waitingTextShowsAfterThePause() async throws {
     document.append(" + c")
     #expect(await text() == ["The sum "])
     #expect(document.isHeightEstimated)
+    try #require(pauses == [.milliseconds(400)])
 
     end.yield()
-    for _ in 0..<1_000 where await text() == ["The sum "] {
-        await Task.yield()
-    }
+    await document.layout.nextChange()
     #expect(await text() == ["The sum $a + b + c"])
     #expect(!document.isHeightEstimated)
     #expect(pauses == [.milliseconds(400)])
