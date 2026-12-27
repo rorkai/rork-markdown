@@ -20,22 +20,22 @@ pub(super) fn indent(text: &str, first: &str, others: &str) -> String {
 
 /// Puts the marker of a list item before its text.
 ///
-/// A first line of three or more equal bullets would be a thematic break and not a list. Empty items
-/// inside each other can make one, such as `- - -`, and so does an item that starts with a break,
-/// such as `- ---`. The last bullet, or the whole break, then goes on the next line.
+/// A first line of three or more equal `-` or `*` marks would be a thematic break and not a list. In
+/// the `- - -` of empty items inside each other, the last bullet goes on the next line. In the
+/// `- ---` of an item that starts with a break, the break gets other marks.
 pub(super) fn list_item(text: &str, marker: &str) -> String {
     let indentation = " ".repeat(marker.len());
-    let first_line = text.split('\n').next().unwrap_or_default();
+    let (first_line, others) = text.split_at(text.find('\n').unwrap_or(text.len()));
     if !is_thematic_break(&format!("{marker} {first_line}")) {
         return indent(text, marker, &indentation);
     }
-    let end = if is_thematic_break(first_line) {
-        0
+    let text = if is_thematic_break(first_line) {
+        format!("___{others}")
     } else {
-        first_line.rfind(marker).unwrap_or(0)
+        let (above, last) = first_line.split_at(first_line.rfind(marker).unwrap_or(0));
+        let above_last = " ".repeat(above.len());
+        format!("{}\n{above_last}{last}{others}", above.trim_end())
     };
-    let (above, below) = text.split_at(end);
-    let text = format!("{}\n{}{below}", above.trim_end(), " ".repeat(above.len()));
     indent(&text, marker, &indentation)
 }
 

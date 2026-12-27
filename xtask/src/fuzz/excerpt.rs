@@ -910,10 +910,10 @@ mod tests {
         }
     }
 
-    /// Three equal bullets on one line, or a bullet beside a thematic break of the same mark, are a
-    /// break and not a list.
+    /// Three equal `-` or `*` bullets on one line, or one beside a thematic break of the same mark,
+    /// are a break and not a list.
     #[test]
-    fn bullets_that_would_be_a_thematic_break_go_on_two_lines() {
+    fn bullets_that_would_be_a_thematic_break_stay_a_list() {
         let cases = [
             (
                 "- Monday\n  - Morning\n\n    -\n\n    Call Anna\n- Tuesday",
@@ -928,7 +928,7 @@ mod tests {
             (
                 "-\n  ---\n  Monday\n- Tuesday",
                 "-\n  ---\n  Monday\n- Tuesday",
-                "-\n  ---\n  Monday\n- Tuesday",
+                "- ___\n  Monday\n- Tuesday",
             ),
             ("- ***\n- Tuesday", "- ***\n- Tuesday", "- ***\n- Tuesday"),
         ];
