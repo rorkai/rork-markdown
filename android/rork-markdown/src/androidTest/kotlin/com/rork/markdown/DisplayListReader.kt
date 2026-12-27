@@ -3,7 +3,7 @@ package com.rork.markdown
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/** Reads the lines and the glyphs that a test compares from what [FontState.layOut] returns. */
+/** Reads the lines and the glyphs that a test compares from what [FontState.layout] returns. */
 internal class DisplayListReader(bytes: ByteArray) {
     class Line(val start: Int, val baseline: Float, val height: Float, val right: Float)
 

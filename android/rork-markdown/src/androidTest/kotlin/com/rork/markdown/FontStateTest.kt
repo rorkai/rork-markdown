@@ -21,7 +21,7 @@ internal class FontStateTest {
         val differences =
             forEachSample { sample, face ->
                 val expected = AndroidText.glyphs(sample.text, face.paint(sample.language))
-                val actual = layOut(sample.text, face, sample.language).glyphs
+                val actual = layout(sample.text, face, sample.language).glyphs
                 val androidGlyphs = expected.map { "${it.id} of ${it.font.file?.name} ${it.font.ttcIndex}" }
                 val coreGlyphs = actual.map { "${it.id} of ${name(state, it.font)}" }
                 if (coreGlyphs == androidGlyphs) null else "$coreGlyphs instead of $androidGlyphs"
@@ -39,7 +39,7 @@ internal class FontStateTest {
         val differences =
             forEachWord { word, sample, face ->
                 val expected = AndroidText.glyphs(word, face.paint(sample.language))
-                val actual = layOut(word, face, sample.language).glyphs
+                val actual = layout(word, face, sample.language).glyphs
                 assertEquals(expected.size, actual.size, "$word of $sample in $face")
                 val distances = expected.zip(actual) { a, b -> maxOf(abs(a.x - b.x), abs(a.y - b.y)) }
                 distances.max().takeIf { it > TOLERANCE }?.let { "$it pixels apart" }
@@ -52,7 +52,7 @@ internal class FontStateTest {
         val differences =
             forEachWord { word, sample, face ->
                 val expected = androidLayout(word, face, sample.language, width = 5000).getLineWidth(0)
-                val actual = layOut(word, face, sample.language).lines.single().right
+                val actual = layout(word, face, sample.language).lines.single().right
                 if (abs(actual - expected) <= TOLERANCE) null else "$actual pixels instead of $expected"
             }
         assertEquals(emptyList(), differences)
@@ -66,7 +66,7 @@ internal class FontStateTest {
                 val changed =
                     sample.clusters.filter { cluster ->
                         val expected = SystemFont.pick(face.family, face.weight, face.isItalic, languages, cluster)
-                        val actual = state.font(layOut(cluster, face, sample.language).glyphs.first().font)
+                        val actual = state.font(layout(cluster, face, sample.language).glyphs.first().font)
                         actual.size != SIZE || properties(actual.font) != properties(expected)
                     }
                 if (changed.isEmpty()) null else "$changed"
@@ -79,7 +79,7 @@ internal class FontStateTest {
         val differences =
             forEachSample { sample, face ->
                 val expected = androidLayout(sample.text, face, sample.language, width = 5000)
-                val actual = layOut(sample.text, face, sample.language).lines.single()
+                val actual = layout(sample.text, face, sample.language).lines.single()
                 val androidLine = listOf(-expected.getLineAscent(0), expected.getLineBottom(0)).map(Int::toFloat)
                 val coreLine = listOf(actual.baseline, actual.height)
                 if (coreLine == androidLine) null else "$coreLine instead of $androidLine"
@@ -102,7 +102,7 @@ internal class FontStateTest {
                 val expected = androidLayout(text, face, language, width)
                 assertEquals(
                     List(expected.lineCount, expected::getLineStart),
-                    layOut(text, face, language, width.toDouble()).lines.map { it.start },
+                    layout(text, face, language, width.toDouble()).lines.map { it.start },
                     "$language in $width pixels",
                 )
             }
@@ -114,7 +114,7 @@ internal class FontStateTest {
         val face = Face.all.first()
         for (text in listOf("WWWW\tA", "Hello\t\tA")) {
             val expected = androidLayout(text, face, "en", width = 5000).getLineWidth(0)
-            assertEquals(expected, layOut(text, face, "en").lines.single().right, TOLERANCE, text)
+            assertEquals(expected, layout(text, face, "en").lines.single().right, TOLERANCE, text)
         }
     }
 
@@ -124,7 +124,7 @@ internal class FontStateTest {
         val font = japanese.addFont("sans-serif", 400, isItalic = false, SIZE)
         val (unknown, sameAsDevice, chinese) =
             listOf(null, "ja", "zh-Hans").map { language ->
-                val bytes = japanese.layOut(listOf(TextRun("骨", font, 0)), Double.POSITIVE_INFINITY, language)
+                val bytes = japanese.layout(listOf(TextRun("骨", font, 0)), Double.POSITIVE_INFINITY, language)
                 name(japanese, DisplayListReader(bytes).glyphs.single().font)
             }
         assertEquals(sameAsDevice, unknown)
@@ -144,7 +144,7 @@ internal class FontStateTest {
     @Test
     fun aRunWithAnUnknownFontThrows() {
         assertFailsWith<IllegalArgumentException> {
-            state.layOut(listOf(TextRun("a", font = 500, style = 0)), Double.POSITIVE_INFINITY)
+            state.layout(listOf(TextRun("a", font = 500, style = 0)), Double.POSITIVE_INFINITY)
         }
         assertFailsWith<IllegalArgumentException> { state.font(500) }
     }
@@ -154,20 +154,20 @@ internal class FontStateTest {
             val font = state.addFont(face.family, face.weight, face.isItalic, SIZE)
             Sample.all.flatMap { sample ->
                 val runs = listOf(TextRun(sample.text, font, 0))
-                DisplayListReader(state.layOut(runs, width = 300.0, sample.language)).glyphs.map {
+                DisplayListReader(state.layout(runs, width = 300.0, sample.language)).glyphs.map {
                     "${it.id} of ${name(state, it.font)} at ${it.x}, ${it.y}"
                 }
             }
         }
 
-    private fun layOut(
+    private fun layout(
         text: String,
         face: Face,
         language: String,
         width: Double = Double.POSITIVE_INFINITY,
     ): DisplayListReader {
         val font = state.addFont(face.family, face.weight, face.isItalic, SIZE)
-        return DisplayListReader(state.layOut(listOf(TextRun(text, font, 0)), width, language))
+        return DisplayListReader(state.layout(listOf(TextRun(text, font, 0)), width, language))
     }
 
     private fun androidLayout(text: String, face: Face, language: String, width: Int): StaticLayout =

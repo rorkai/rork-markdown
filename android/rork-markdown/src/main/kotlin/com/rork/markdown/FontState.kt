@@ -61,7 +61,7 @@ internal class FontState(languages: LocaleList) {
      * @throws IllegalArgumentException A run names a font that the state does not have, or a number
      *   lies outside the range that this class and [TextRun] give for it.
      */
-    fun layOut(runs: List<TextRun>, width: Double, language: String? = null): ByteArray {
+    fun layout(runs: List<TextRun>, width: Double, language: String? = null): ByteArray {
         val text = ByteArrayOutputStream()
         val numbers =
             runs.filter { it.text.isNotEmpty() }.flatMap { run ->
@@ -70,7 +70,7 @@ internal class FontState(languages: LocaleList) {
                 listOf(bytes.size, run.font, run.style)
             }
         return call {
-            CoreLibrary.fontStateLayOut(
+            CoreLibrary.fontStateLayout(
                 it,
                 text.toByteArray(),
                 numbers.toIntArray(),

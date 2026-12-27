@@ -27,7 +27,7 @@ pub fn functions() -> [NativeMethod; 5] {
         NativeMethod::new(c"fontStateCreate", c"([B)J", create as *const _),
         NativeMethod::new(c"fontStateAddFont", c"(J[BIZF)I", add_font as *const _),
         NativeMethod::new(c"fontStateFont", c"(JI)[B", font as *const _),
-        NativeMethod::new(c"fontStateLayOut", c"(J[B[ID[B)[B", lay_out as *const _),
+        NativeMethod::new(c"fontStateLayout", c"(J[B[ID[B)[B", layout as *const _),
         NativeMethod::new(c"fontStateFree", c"(J)V", free_state as *const _),
     ]
 }
@@ -53,7 +53,7 @@ impl FontState {
     }
 
     /// Lays out a paragraph and returns the line groups of its display list, one after another.
-    fn lay_out(
+    fn layout(
         &self,
         text: &str,
         runs: &[StyleRun],
@@ -110,11 +110,11 @@ struct SystemFonts {
     state: Weak<font_state::FontState>,
     /// The languages of the device, as BCP 47 tags with commas between them.
     languages: String,
-    added: Mutex<Added>,
+    added: Mutex<AddedFonts>,
 }
 
 #[derive(Default)]
-struct Added {
+struct AddedFonts {
     /// Each font at the index that it has in the state.
     fonts: Vec<AddedFont>,
     indices: HashMap<AddedFont, u16>,
@@ -169,7 +169,7 @@ impl SystemFonts {
     }
 }
 
-impl Added {
+impl AddedFonts {
     /// Returns a font at its place on its axes.
     ///
     /// Each file is mapped only once, because the file of the Chinese, Japanese and Korean fonts
@@ -358,7 +358,7 @@ unsafe extern "system" fn font(
     }
 }
 
-unsafe extern "system" fn lay_out(
+unsafe extern "system" fn layout(
     environment: *mut RawEnvironment,
     _library: Reference,
     state: i64,
@@ -380,7 +380,7 @@ unsafe extern "system" fn lay_out(
                 Failure::IllegalArgument("A run has a number that is out of range.".to_owned())
             })?;
             let state = share::<FontState>(state);
-            environment.byte_array(&state.lay_out(&text, &runs, width, language.as_deref())?)
+            environment.byte_array(&state.layout(&text, &runs, width, language.as_deref())?)
         })
     }
 }
