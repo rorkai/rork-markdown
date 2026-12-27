@@ -1,13 +1,15 @@
 //! Which blocks a document lays out next.
 
 use std::fmt::Write;
+use std::ops::Range;
+use std::sync::Arc;
 
 use rork_markdown_core::TextCounts;
 
 use super::{App, LINE_HEIGHT, Page, assert_near, height};
 use crate::document::{
-    DocumentLayoutChange, DocumentOptions, ElementRequest, FragmentMetrics, LayoutElements,
-    LayoutJob, RecentLayouts, VisibleAreaOptions,
+    DocumentLayoutChange, DocumentOptions, DocumentStyle, ElementRequest, FragmentMetrics,
+    LayoutElements, LayoutJob, RecentLayouts, VisibleAreaOptions,
 };
 use crate::table::{CellWidths, RowWidths, TableMeasures};
 
@@ -61,13 +63,17 @@ impl Page {
 
     /// Lays out the visible area that starts at a height, as a view does before it draws.
     fn show(&mut self, top: f64) -> DocumentLayoutChange {
-        self.layout.set_visible_area(top, SCREEN);
+        self.show_area(top..top + SCREEN)
+    }
+
+    fn show_area(&mut self, visible: Range<f64>) -> DocumentLayoutChange {
+        let height = visible.end - visible.start;
+        self.layout.set_visible_area(visible.start, height);
         let options = VisibleAreaOptions {
             follows_anchor: true,
             is_shared: false,
         };
-        self.layout
-            .layout_visible(top..top + SCREEN, options, &mut self.app)
+        self.layout.layout_visible(visible, options, &mut self.app)
     }
 
     fn take_job(&mut self) -> Option<LayoutJob> {
@@ -190,6 +196,17 @@ fn a_second_view_of_a_text_takes_the_layouts_of_the_first_one() {
     assert_eq!(laid_out(&second), 10);
     assert_near(first.layout.height(), second.layout.height());
     assert!(first.layout.needs_first_layout());
+
+    let mut other = Page::of(&text);
+    let style = DocumentStyle {
+        letter_height: 14.0,
+        ..DocumentStyle::clone(&other.layout.style)
+    };
+    let _ = other.layout.set_style(Arc::new(style), &mut other.app);
+    other
+        .layout
+        .layout_from_top(Some(&mut recent), &mut other.app);
+    assert_eq!(laid_out(&other), 0);
 }
 
 #[test]
@@ -236,4 +253,47 @@ fn a_shorter_result_leaves_the_fragments_after_it_in_place() {
         .install(vec![shorter], generation, &mut page.app);
     assert_near(page.layout.height(), expected);
     assert_eq!(page.blocks()[0].fragment_count, 3);
+}
+
+#[test]
+fn blocks_of_a_first_screen_that_the_host_did_not_take_still_get_a_layout() {
+    let mut page = Page::new(DocumentOptions::default());
+    let text = paragraphs(300);
+    page.layout.set_visible_area(0.0, SCREEN);
+    let _ = page
+        .layout
+        .wait_for_blocks(TextCounts::from_bytes(text.as_bytes()), &mut page.app);
+    page.push(&text);
+    let job = page.layout.take_first_screen_job(&mut page.app);
+    let generation = job.map_or(0, |job| job.generation());
+    page.layout
+        .install_first_screen(Vec::new(), generation, &mut page.app);
+
+    page.show(page.layout.height() / 2.0);
+    page.show(page.layout.height() - SCREEN);
+    while let Some(job) = page.layout.take_first_screen_job(&mut page.app) {
+        page.finish(&job);
+    }
+    page.finish_every_job();
+    let middle = page.layout.height() / 2.0;
+    assert!(page.layout.has_current_layout(middle..middle + SCREEN));
+}
+
+#[test]
+fn a_scroll_up_ends_when_the_estimated_places_of_elements_overlap() {
+    let long = format!("- {}\n", "a".repeat(55));
+    let text = format!("{}- a\n{}", long.repeat(4), long.repeat(3));
+    for top in 0..150 {
+        let mut page = Page::new(DocumentOptions::default());
+        let mut style = DocumentStyle::clone(&page.layout.style);
+        style.body.paragraph_spacing = -25.0;
+        let _ = page.layout.set_style(Arc::new(style), &mut page.app);
+        page.push(&text);
+        let top = f64::from(top);
+        page.show_area(top..top + 1.0);
+        let first = page.layout.fragments(0.0..f64::INFINITY).next();
+        let shown = first.map_or(top, |first| first.top);
+        page.show_area(shown..shown + 100.0);
+        assert!(page.has_layout_at(shown), "{shown} after {top}");
+    }
 }

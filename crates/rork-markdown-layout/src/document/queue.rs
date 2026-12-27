@@ -1,11 +1,10 @@
 //! The blocks that wait for a layout, and those that a job takes next.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 
 use rork_markdown_core::RecordKind;
 
-use super::block::Block;
 use super::request::{BlockRequest, TableMeasuring};
 use super::{BlockLayoutResult, DocumentLayout, Host, LayoutElements};
 
@@ -35,7 +34,7 @@ const GROUP_COUNT: usize = 1_024;
 #[derive(Debug, Default)]
 pub(super) struct Queue {
     /// The first element that waits in each block, by the id of the block.
-    first_elements: HashMap<u64, usize>,
+    first_elements: BTreeMap<u64, usize>,
     /// The blocks that waited away from the visible area when the current round of jobs began and
     /// that no job has taken since.
     due: HashSet<u64>,
@@ -149,7 +148,7 @@ impl<T> DocumentLayout<T> {
         let mut waiting = self.queue.first_elements.keys();
         waiting.any(|&id| {
             let block = self.index(id).map(|index| &self.blocks[index]);
-            !block.is_some_and(Block::keeps_earlier_height)
+            block.is_some_and(|block| !block.keeps_earlier_height())
         })
     }
 
@@ -187,6 +186,7 @@ impl<T> DocumentLayout<T> {
     pub(super) fn start_generation(&mut self) {
         self.generation += 1;
         self.queue.start_again();
+        self.first_screen.forget_job();
     }
 
     /// Records that something other than the text of a block changed from an element on, so that the

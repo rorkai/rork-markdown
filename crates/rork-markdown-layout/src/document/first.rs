@@ -7,8 +7,8 @@ use std::sync::Arc;
 use super::queue::LayoutJob;
 use super::request::{BlockRequest, Limit, TableMeasuring};
 use super::{
-    BlockLayoutResult, CardInsets, DocumentLayout, DocumentLayoutChange, Fragment, FrameHost, Host,
-    MeasuredTable, TextElement,
+    BlockLayoutResult, CardInsets, DocumentLayout, DocumentLayoutChange, DocumentStyle, Fragment,
+    FrameHost, Host, MeasuredTable, TextElement,
 };
 use crate::table::TableRoom;
 
@@ -66,6 +66,13 @@ pub(super) struct FirstScreen {
     unseen: Option<u64>,
 }
 
+impl FirstScreen {
+    /// Drops the job that the host did not take, because its results would be outdated.
+    pub(super) fn forget_job(&mut self) {
+        self.job = None;
+    }
+}
+
 /// The blocks that documents laid out before their first frame, for other documents with the same
 /// text.
 ///
@@ -94,6 +101,7 @@ impl<T> Default for RecentLayouts<T> {
 #[derive(Debug)]
 struct RecentBlock<T> {
     width: f64,
+    style: Arc<DocumentStyle>,
     appearance: u64,
     source_formulas: Arc<Vec<u32>>,
     card_insets: CardInsets,
@@ -115,6 +123,7 @@ impl<T: Clone> RecentLayouts<T> {
         let found = self.blocks.get(&request.block)?.iter().find(|block| {
             block.appearance == appearance
                 && block.width.total_cmp(&request.width).is_eq()
+                && (Arc::ptr_eq(&block.style, &request.style) || block.style == request.style)
                 && block.source_formulas == request.source_formulas
                 && block.card_insets == request.card_insets
                 && block.table_room == request.table_room()
@@ -142,6 +151,7 @@ impl<T: Clone> RecentLayouts<T> {
         let blocks = self.blocks.entry(request.block).or_default();
         blocks.push(RecentBlock {
             width: request.width,
+            style: Arc::clone(&request.style),
             appearance,
             source_formulas: Arc::clone(&request.source_formulas),
             card_insets: request.card_insets.clone(),
@@ -320,13 +330,13 @@ impl<T> DocumentLayout<T> {
     /// Returns whether the height of the document can still change without a new change of the text.
     ///
     /// That is so while the document waits for the blocks of a text, for an edit or for the results
-    /// of a job, and while a view of the app did not tell its height at the width that it has. A host
-    /// adds what it waits for itself, such as a job that runs or a view that it builds.
+    /// of a job, and while a view of the app did not report its height at the width that it has. A
+    /// host adds what it waits for itself, such as a job that runs or a view that it builds.
     pub fn is_height_estimated(&self, host: &mut dyn Host) -> bool {
         self.text.awaited.is_some()
             || self.text.awaits_edit
             || !self.queue.is_empty()
-            || self.first_screen.awaited.is_some()
+            || self.waits_for_first_screen()
             || (0..self.blocks.len()).any(|index| {
                 let block = &self.blocks[index];
                 match block.view.as_ref().filter(|view| view.is_hosted()) {
@@ -367,11 +377,10 @@ impl<T> DocumentLayout<T> {
                     let mut request = self.request(index, 0..usize::MAX, &self.style, host);
                     request.measuring = TableMeasuring::Rows { height };
                     request.limit = Limit {
-                        end: height,
+                        end: Some(height),
                         ..Limit::HOST
                     };
                     blocks.push(request.for_job());
-                    self.queue.remove(self.blocks[index].id);
                 }
                 index += 1;
             }
@@ -380,12 +389,28 @@ impl<T> DocumentLayout<T> {
         if blocks.is_empty() {
             return false;
         }
+        self.requeue_untaken_blocks();
+        for block in &blocks {
+            self.queue.remove(block.block);
+        }
         self.first_screen.awaited = Some(self.generation);
         self.first_screen.job = Some(LayoutJob {
             generation: self.generation,
             blocks,
         });
         true
+    }
+
+    /// Lets the blocks of a job for an earlier first screen that the host did not take wait for the
+    /// next jobs.
+    fn requeue_untaken_blocks(&mut self) {
+        let untaken = self.first_screen.job.take();
+        for request in untaken.into_iter().flat_map(|job| job.blocks) {
+            let block = self.index(request.block).map(|index| &self.blocks[index]);
+            if block.is_some_and(|block| !block.is_in_view() && block.shown_revision.is_none()) {
+                self.queue.add(request.block, 0);
+            }
+        }
     }
 
     /// Returns the visible area and that at the end of the scroll view with a screen above and below

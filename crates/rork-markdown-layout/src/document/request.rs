@@ -72,7 +72,7 @@ pub trait LayoutElements<T> {
     }
 }
 
-/// A host that answers a document and lays out its elements while a frame waits.
+/// A host that also lays out elements at once, for the calls that a frame waits for.
 pub trait FrameHost<T>: Host + LayoutElements<T> {}
 
 impl<T, H: Host + LayoutElements<T> + ?Sized> FrameHost<T> for H {}
@@ -128,8 +128,8 @@ pub struct BlockRequest<'a> {
 pub(super) struct Limit {
     /// The place that the heights of the fragments count from.
     pub(super) start: f64,
-    /// The layout goes on while its fragments end above this place.
-    pub(super) end: f64,
+    /// The layout goes on while its fragments end above this place, if it has one.
+    pub(super) end: Option<f64>,
     pub(super) asks_host: bool,
 }
 
@@ -137,13 +137,18 @@ impl Limit {
     /// A limit that only the host sets.
     pub(super) const HOST: Self = Self {
         start: 0.0,
-        end: f64::INFINITY,
+        end: None,
         asks_host: true,
     };
 
     /// Returns whether to go on after fragments of a height.
     fn allows<T>(&self, height: f64, host: &mut dyn LayoutElements<T>) -> bool {
-        self.start + height < self.end && (!self.asks_host || host.goes_on())
+        self.end.is_none_or(|end| self.start + height < end) && self.host_allows(host)
+    }
+
+    /// Returns whether the host lets the layout go on, or does not limit it.
+    fn host_allows<T>(&self, host: &mut dyn LayoutElements<T>) -> bool {
+        !self.asks_host || host.goes_on()
     }
 }
 
@@ -491,7 +496,7 @@ impl<T> MeasureCells for Cells<'_, T> {
     }
 
     fn should_continue(&mut self) -> bool {
-        self.request.limit.allows(f64::NEG_INFINITY, self.host)
+        self.request.limit.host_allows(self.host)
     }
 }
 

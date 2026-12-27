@@ -32,7 +32,9 @@ pub struct Page {
     layout: DocumentLayout<()>,
     platform: Platform,
     job: Option<LayoutJob>,
-    first_screen_job: Option<LayoutJob>,
+    first_screen_jobs: Vec<LayoutJob>,
+    /// The generation of the first screen that no frame has shown yet.
+    unseen: Option<u64>,
     random: Random,
 }
 
@@ -46,7 +48,8 @@ impl Default for Page {
             layout: DocumentLayout::new(LAST_WIDTH, Arc::new(style()), options),
             platform: Platform::default(),
             job: None,
-            first_screen_job: None,
+            first_screen_jobs: Vec::new(),
+            unseen: None,
             random: Random::for_case(0, 0),
         }
     }
@@ -66,12 +69,7 @@ impl Page {
     ) -> Result<(), String> {
         self.random = Random::for_case(self.layout.revision(), self.layout.height().to_bits());
         if starts_over && self.random.one_in(2) {
-            let text = TextCounts {
-                half_ems: self.random.below(4_000),
-                lines: 1,
-                paragraphs: 1,
-            };
-            let _ = self.layout.wait_for_blocks(text, &mut self.platform);
+            self.wait();
         }
         let before = self.anchored();
         let applied = self.layout.apply(
@@ -82,15 +80,27 @@ impl Page {
             &mut self.platform,
         );
         self.check("a change of the text", content, before, applied)?;
-        self.keep_first_screen_job();
+        self.take_first_screen_job();
         for _ in 0..self.random.below(5) {
             self.step(content)?;
         }
         Ok(())
     }
 
+    fn wait(&mut self) {
+        let text = TextCounts {
+            half_ems: self.random.below(4_000),
+            lines: 1,
+            paragraphs: 1,
+        };
+        let height = *self.random.pick(&[100.0, 700.0]);
+        self.layout.set_visible_area(0.0, height);
+        let _ = self.layout.wait_for_blocks(text, &mut self.platform);
+    }
+
     /// Lays out the rest of the document, and compares its blocks with those of the same text laid
-    /// out whole.
+    /// out whole, and with those of a document that waited for the text and scrolled before its
+    /// first frame.
     pub fn finish(&mut self, whole: &ReplyLayout, change: &ReplyChange) -> Result<(), String> {
         let _ = self.layout.set_width(LAST_WIDTH, &mut self.platform);
         let _ = self.layout.update_heights_off_screen(&mut self.platform);
@@ -100,14 +110,38 @@ impl Page {
             .layout
             .apply(whole, change, true, false, &mut other.platform);
         other.layout_rest()?;
-        let (blocks, expected) = (self.blocks(), other.blocks());
-        if blocks == expected {
-            Ok(())
-        } else {
-            Err(format!(
-                "the streamed document has other blocks than one that is laid out whole.\n  streamed: {blocks:?}\n  whole: {expected:?}"
-            ))
+        let awaited = self.awaited(whole, change)?;
+        let expected = other.blocks();
+        for (name, blocks) in [("streamed", self.blocks()), ("awaited", awaited.blocks())] {
+            if blocks != expected {
+                return Err(format!(
+                    "the {name} document has other blocks than one that is laid out whole.\n  {name}: {blocks:?}\n  whole: {expected:?}"
+                ));
+            }
         }
+        Ok(())
+    }
+
+    /// Returns a document that waited for a text and scrolled before its first frame.
+    fn awaited(&self, whole: &ReplyLayout, change: &ReplyChange) -> Result<Self, String> {
+        let mut page = Self {
+            random: Random::for_case(self.layout.revision(), self.layout.height().to_bits()),
+            ..Self::default()
+        };
+        page.wait();
+        let _ = page
+            .layout
+            .apply(whole, change, true, false, &mut page.platform);
+        page.take_first_screen_job();
+        for _ in 0..page.random.below(8) {
+            page.scroll();
+            let _ = page.draw();
+            if page.random.one_in(4) {
+                let _ = page.finish_first_screen_job();
+            }
+        }
+        page.layout_rest()?;
+        Ok(page)
     }
 
     fn blocks(&self) -> Vec<(u64, f64, f64, f64, usize)> {
@@ -122,7 +156,7 @@ impl Page {
 
     fn step(&mut self, content: &ReplyLayout) -> Result<(), String> {
         let before = self.anchored();
-        let (name, change) = match self.random.below(9) {
+        let (name, change) = match self.random.below(10) {
             0 | 1 => {
                 self.scroll();
                 return Ok(());
@@ -144,6 +178,7 @@ impl Page {
                 "new heights off screen",
                 self.layout.update_heights_off_screen(&mut self.platform),
             ),
+            8 => ("a measurement", self.measure()),
             _ => ("a new width", self.resize()),
         };
         self.check(name, content, before, change)
@@ -173,20 +208,32 @@ impl Page {
             follows_anchor: true,
             is_shared: false,
         };
-        let change = if self.layout.needs_layout(visible.clone()) {
-            self.layout
-                .layout_visible(visible, options, &mut self.platform)
-        } else {
-            self.layout.layout_from_top(None, &mut self.platform)
-        };
-        self.keep_first_screen_job();
+        let mut change = DocumentLayoutChange::default();
+        if self.layout.needs_layout(visible.clone()) || self.random.one_in(4) {
+            change = self
+                .layout
+                .layout_visible(visible, options, &mut self.platform);
+        }
+        if self.random.one_in(2) {
+            self.take_first_screen_job();
+        }
         self.layout.did_draw();
+        if self.random.one_in(2)
+            && let Some(generation) = self.unseen.take()
+        {
+            self.layout.did_show_first_screen(generation);
+        }
         change
     }
 
-    fn keep_first_screen_job(&mut self) {
+    fn measure(&mut self) -> DocumentLayoutChange {
+        self.platform.time = self.random.below(20);
+        self.layout.layout_from_top(None, &mut self.platform)
+    }
+
+    fn take_first_screen_job(&mut self) {
         let job = self.layout.take_first_screen_job(&mut self.platform);
-        self.first_screen_job = job.or_else(|| self.first_screen_job.take());
+        self.first_screen_jobs.extend(job);
     }
 
     fn finish_job(&mut self) -> DocumentLayoutChange {
@@ -200,21 +247,22 @@ impl Page {
     }
 
     fn finish_first_screen_job(&mut self) -> DocumentLayoutChange {
-        let Some(job) = self.first_screen_job.take() else {
+        if self.first_screen_jobs.is_empty() {
             return DocumentLayoutChange::default();
-        };
+        }
+        let job = self.first_screen_jobs.remove(0);
         self.platform.time = usize::MAX;
         let results = job.run(&mut self.platform);
-        let generation = job.generation();
-        let change = self
-            .layout
-            .install_first_screen(results, generation, &mut self.platform);
-        self.layout.did_show_first_screen(generation);
-        change
+        self.unseen = Some(job.generation());
+        self.layout
+            .install_first_screen(results, job.generation(), &mut self.platform)
     }
 
     fn layout_rest(&mut self) -> Result<(), String> {
-        let _ = self.finish_first_screen_job();
+        self.take_first_screen_job();
+        while !self.first_screen_jobs.is_empty() {
+            let _ = self.finish_first_screen_job();
+        }
         let _ = self.finish_job();
         for _ in 0..LARGEST_JOB_COUNT {
             self.job = self.layout.take_job(&mut self.platform);
@@ -267,11 +315,11 @@ impl Page {
             }
             bottom = block.top + block.height + block.bottom_padding;
         }
-        let told = change.anchor_shift.unwrap_or(0.0);
+        let reported = change.anchor_shift.unwrap_or(0.0);
         let moved = self.layout.anchor() - before.anchor;
-        if (moved - told).abs() > 1e-6 {
+        if (moved - reported).abs() > 1e-6 {
             return Err(format!(
-                "the anchor moved by {moved} after {name}, but the document tells of {told}"
+                "the anchor moved by {moved} after {name}, but the document reports {reported}"
             ));
         }
         let Some((serial, top)) = before.fragment else {
@@ -282,9 +330,9 @@ impl Page {
             return Ok(());
         };
         let moved = place.top - top;
-        if (moved - told).abs() > 1e-6 {
+        if (moved - reported).abs() > 1e-6 {
             return Err(format!(
-                "the text at the anchor moved by {moved} after {name}, but the document tells of {told}"
+                "the text at the anchor moved by {moved} after {name}, but the document reports {reported}"
             ));
         }
         Ok(())

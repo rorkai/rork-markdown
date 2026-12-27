@@ -16,7 +16,7 @@ pub struct VisibleAreaOptions {
     /// area or below it.
     ///
     /// Only a view that scrolls by the distance that
-    /// [`anchor_shift`](DocumentLayoutChange::anchor_shift) tells sets it.
+    /// [`anchor_shift`](DocumentLayoutChange::anchor_shift) reports sets it.
     pub follows_anchor: bool,
     /// Whether several views on the screen show the document.
     ///
@@ -143,7 +143,7 @@ impl<T> DocumentLayout<T> {
     /// [goes on](super::LayoutElements::goes_on). A view calls this before it first draws the
     /// document, so that its first frame shows text. The rest of the document keeps its estimated
     /// height until a job lays it out. If a scroll shows a block with an estimated height before
-    /// then, the view calls this again for the new area. Such a call tells of a change only if it
+    /// then, the view calls this again for the new area. Such a call reports a change only if it
     /// laid out anything.
     ///
     /// If the visible area follows the anchor, elements above the text at the anchor go in from the
@@ -409,7 +409,8 @@ impl<T> DocumentLayout<T> {
         self.layout_elements_down(index, start, side, visible, pass, host)
     }
 
-    /// Lays out more elements of a block after its fragments, to the end of the visible area.
+    /// Lays out more elements of a block after its fragments, to the end of the visible area, and
+    /// returns whether the block got new ones.
     ///
     /// Nothing is laid out when the fragments start below the visible area, which only the ink that
     /// rises from them then reaches.
@@ -423,8 +424,12 @@ impl<T> DocumentLayout<T> {
         let block = &self.blocks[index];
         let first = block.fragments.first().map_or(0.0, |first| first.offset);
         let start = visible.start.max((block.top + first).min(visible.end));
-        let mut below = start..visible.end;
-        !below.is_empty() && self.layout_visible_elements(index, &mut below, pass, host)
+        let below = start..visible.end;
+        if below.is_empty() || !block.shows_estimate(&below) {
+            return false;
+        }
+        let end = block.fragments_end();
+        self.layout_elements_down(index, end, Side::Below, &below, pass, host)
     }
 
     /// Lays out the elements of a block from an index to the end of the visible area, after its
@@ -452,7 +457,7 @@ impl<T> DocumentLayout<T> {
         request.measuring = Self::table_measuring(block, visible.end - top);
         request.limit = Limit {
             start: top,
-            end: visible.end,
+            end: Some(visible.end),
             asks_host: false,
         };
         let result = request.layout_down(pass.rows(id), above.map(PlacedFragment::metrics), host);
@@ -526,7 +531,7 @@ impl<T> DocumentLayout<T> {
         request.measuring = Self::table_measuring(block, space);
         request.limit = Limit {
             start: 0.0,
-            end: space,
+            end: Some(space),
             asks_host: false,
         };
         let result = request.layout_up(pass.rows(id), below.map(PlacedFragment::metrics), host);

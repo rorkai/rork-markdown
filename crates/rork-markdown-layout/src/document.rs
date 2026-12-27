@@ -3,13 +3,13 @@
 //! A [`DocumentLayout`] stacks the parts of a text that a [`DocumentContent`] splits into elements.
 //! A block without a layout has an estimated height. A host lays out elements on any thread and
 //! hands the fragments back with [`install`](DocumentLayout::install). Every change keeps the text
-//! at the reader's place where it is and tells how far that place moved.
+//! at the reader's place where it is and reports how far that place moved.
 //!
 //! # Frames
 //!
 //! A view takes these steps in a frame.
 //!
-//! - It tells the part that it shows with [`set_visible_area`](DocumentLayout::set_visible_area).
+//! - It sets the part that it shows with [`set_visible_area`](DocumentLayout::set_visible_area).
 //! - It calls [`layout_visible`](DocumentLayout::layout_visible) if that part
 //!   [needs a layout](DocumentLayout::needs_layout).
 //! - It draws the [`fragments`](DocumentLayout::fragments) there and calls
@@ -275,7 +275,7 @@ pub struct DocumentLayout<T> {
     /// The height of that area when the blocks outside it began to keep their heights at a new width,
     /// or `None` if they do not.
     ///
-    /// A list can ask for the height at the new width before it tells the visible height there.
+    /// A list can ask for the height at the new width before it sets the visible height there.
     /// Without this one, more blocks would keep their heights once the document has the width than
     /// when the list asked.
     earlier_visible_height: Option<f64>,
@@ -468,7 +468,7 @@ impl<T> DocumentLayout<T> {
         self.generation
     }
 
-    /// Returns how many changes the document has told its views of.
+    /// Returns how many changes the document has reported to its views.
     #[must_use]
     pub const fn revision(&self) -> u64 {
         self.revision
