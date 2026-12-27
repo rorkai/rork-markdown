@@ -787,6 +787,12 @@ package final class ReplyLayout {
         }
     }
 
+    /// Whether the highlighter also colors code that is too long for ``recentCodeColors``.
+    ///
+    /// A reply that lays out a text before a view shows it leaves such code alone, because the view
+    /// would not find the colors and so not take the block.
+    package var highlightsLongCode = true
+
     /// The colors of finished code that this reply shares with other views, or `nil` to always
     /// call the highlighter.
     ///
@@ -798,6 +804,12 @@ package final class ReplyLayout {
     /// The blocks that this reply shares with the other views of a frame before it first shows, or
     /// `nil` to lay out every block itself.
     package var recentBlockLayouts: RecentBlockLayouts?
+
+    /// The text of ``recentBlockLayouts`` that this reply shows, or `nil` once it was on screen.
+    ///
+    /// The layouts of the text stay in the store alone, so that a reply that never comes on screen
+    /// does not keep them.
+    var preparedText: (text: String, mathDelimiters: MarkdownMathDelimiters)?
 
     /// The renderers of the app that draw code blocks in place of the built-in block, the first one
     /// to try first.
@@ -985,7 +997,9 @@ package final class ReplyLayout {
     /// waits for the blocks of a parse off the main actor.
     package private(set) var lastResetRemovedTextAtAnchor = false
 
-    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
+    /// The calls of ``laidOut()`` that wait, from the first to the last, with a number each.
+    private var idleWaiters: [(number: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    private var idleWaiterCount = 0
 
     /// The number of highlighter calls that have not returned yet.
     private var runningHighlights = 0
@@ -1768,6 +1782,7 @@ package final class ReplyLayout {
     }
 
     isolated deinit {
+        job?.cancel()
         let dropped = entries
         entries = []
         Self.release(consume dropped)
@@ -1955,14 +1970,71 @@ package final class ReplyLayout {
     }
 
     /// Returns once every change applied so far is laid out, with the colors of every
-    /// highlighter call that started before then.
+    /// highlighter call that started before then, or once the task is canceled.
     ///
     /// It checks again after each wait, because a reply can be idle for a moment between two
     /// changes that one call on the main actor applies.
     package func laidOut() async {
-        while !isIdle {
-            await withCheckedContinuation { idleWaiters.append($0) }
+        while !isIdle, !Task.isCancelled {
+            idleWaiterCount += 1
+            let number = idleWaiterCount
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { idleWaiters.append((number, $0)) }
+            } onCancel: {
+                Task { @MainActor [weak self] in
+                    self?.resumeIdleWaiter(number)
+                }
+            }
         }
+    }
+
+    private func resumeIdleWaiter(_ number: Int) {
+        if let index = idleWaiters.firstIndex(where: { $0.number == number }) {
+            idleWaiters.remove(at: index).continuation.resume()
+        }
+    }
+
+    /// Returns the laid-out blocks for a view that shows the same text.
+    ///
+    /// Call it once ``laidOut()`` has returned. A block with colors that have no runs goes without
+    /// colors, as the view has none when it asks for the block.
+    func finishedBlocks() -> RecentBlockLayouts.Blocks {
+        let blocks = entries.indices.compactMap { index -> RecentBlockLayouts.Block? in
+            let entry = entries[index]
+            guard !entry.isCustom, !entry.isPartial, entry.laidOutRevision == entry.revision else {
+                return nil
+            }
+            return RecentBlockLayouts.Block(
+                units: entry.units.map { ($0.shown, $0.layout, $0.lineRuns) },
+                table: entry.table,
+                tableRoom: work(at: index, fromUnit: 0, sharesUnits: true).table?.room,
+                codeColors: entry.codeColors.hasRuns ? entry.codeColors : CodeColors(),
+                cardInsets: entry.unitsCardInsets
+            )
+        }
+        return RecentBlockLayouts.Blocks(blocks, under: layoutConditions)
+    }
+
+    /// Tells ``recentBlockLayouts`` that the reply is on screen, so that a text that was laid out
+    /// ahead need not wait any longer.
+    package func viewDidShow() {
+        if let preparedText {
+            self.preparedText = nil
+            recentBlockLayouts?.viewDidShow(
+                preparedText.text,
+                mathDelimiters: preparedText.mathDelimiters,
+                under: layoutConditions
+            )
+        }
+    }
+
+    private var layoutConditions: RecentBlockLayouts.Conditions {
+        RecentBlockLayouts.Conditions(
+            width: width,
+            style: style,
+            sourceFormulas: formulasShownAsSource,
+            imageRenderer: imageRenderer
+        )
     }
 
     /// Whether no layout job, highlighter call or build for a renderer runs or waits.
@@ -1978,7 +2050,7 @@ package final class ReplyLayout {
         let waiters = idleWaiters
         idleWaiters.removeAll()
         for waiter in waiters {
-            waiter.resume()
+            waiter.continuation.resume()
         }
     }
 
@@ -3759,14 +3831,7 @@ package final class ReplyLayout {
         let anchorLocation = locateAnchor()
         let clock = ContinuousClock()
         let deadline = firstLayoutDeadline(from: clock.now)
-        let recentBlocks = recentBlockLayouts?.blocks(
-            under: RecentBlockLayouts.Conditions(
-                width: width,
-                style: style,
-                sourceFormulas: formulasShownAsSource,
-                imageRenderer: imageRenderer
-            )
-        )
+        let recentBlocks = recentBlockLayouts?.blocks(under: layoutConditions)
         for index in entries.indices
         where pending[entries[index].key] != nil && entries[index].laidOutRevision == nil
             && !entries[index].isCustom
@@ -5357,7 +5422,9 @@ package final class ReplyLayout {
     /// A block whose colors another view shared takes those and needs no call.
     private func highlightIfNeeded(at index: Int) {
         guard let codeHighlighter, entries[index].plan.rootKind == .code,
-            entries[index].showsCodeColors
+            entries[index].showsCodeColors,
+            highlightsLongCode
+                || entries[index].plan.codeSize.length <= RecentCodeColors.maximumCodeLength
         else {
             return
         }

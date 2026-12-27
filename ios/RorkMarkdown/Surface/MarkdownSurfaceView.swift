@@ -1344,6 +1344,11 @@ package final class MarkdownSurfaceView: UIView {
         }
         let visible = latestVisibleRect(of: reply)
         let shown = includingAreaBeforeResize(visible)
+        if reply.preparedText != nil, shown.intersects(bounds), !isInHiddenView,
+            !isInCellWithoutRow
+        {
+            reply.viewDidShow()
+        }
         let heights = max(0, shown.minY)..<max(0, shown.maxY)
         guard reply.needsLayout(in: heights) else {
             return
