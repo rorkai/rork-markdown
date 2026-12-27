@@ -337,14 +337,20 @@ package final class ReplyDocument {
     ///   - previous: The text before it.
     /// - Returns: Whether the texts differ only in task boxes, or not at all.
     private static func isEdit(_ text: String, of previous: String) -> Bool {
-        guard text.utf8.count == previous.utf8.count else {
+        text.utf8.count == previous.utf8.count && isContinuation(text, of: previous)
+    }
+
+    /// Returns whether a text starts with the text before it, where only the characters in task
+    /// boxes can differ, as ``isEdit(_:of:)`` describes them.
+    private static func isContinuation(_ text: String, of previous: String) -> Bool {
+        guard text.utf8.count >= previous.utf8.count else {
             return false
         }
         var text = text
         var previous = previous
         return text.withUTF8 { text in
             previous.withUTF8 { previous in
-                text.indices.allSatisfy { index in
+                previous.indices.allSatisfy { index in
                     text[index] == previous[index]
                         || isInTaskBox(index, of: text) && isInTaskBox(index, of: previous)
                 }
@@ -387,12 +393,18 @@ package final class ReplyDocument {
 
     /// Returns a task of an earlier text as the newest text has it.
     ///
+    /// The earlier text still has to be there, with other boxes checked or more text after it at
+    /// most. Another text can have the same marker in the same place, such as the next message that
+    /// a view shows, and its task is not the one that the reader saw.
+    ///
     /// - Parameter task: The task.
-    /// - Returns: The task with its place in ``latestText``, or `nil` if that text differs before the
-    ///   end of the task's line or no longer has a task there.
+    /// - Returns: The task with its place in ``latestText``, or `nil` if that text does not go on
+    ///   from the earlier one, has another box up to the end of the marker, or no longer has a task
+    ///   there.
     func latest(_ task: MarkdownTask) -> MarkdownTask? {
         let latestText = latestText
-        guard task.hasSameLine(in: latestText), let latest = task.located(in: latestText),
+        guard Self.isContinuation(latestText, of: task.text),
+            let latest = task.located(in: latestText),
             layout.hasTask(markedAt: latest.markerRange.lowerBound.utf16Offset(in: latestText))
         else {
             return nil

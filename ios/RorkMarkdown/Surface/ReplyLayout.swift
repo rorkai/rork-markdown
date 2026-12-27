@@ -2876,7 +2876,9 @@ package final class ReplyLayout {
         }
         let place = CGRect(origin: point, size: .zero)
         let isCovered =
-            nearby.contains { $0.layout.hasText(at: CGPoint(x: point.x, y: point.y - $0.top)) }
+            nearby.contains {
+                $0.card == nil && $0.layout.hasText(at: CGPoint(x: point.x, y: point.y - $0.top))
+            }
             || link(at: point) != nil
             || cards(in: place).contains { $0.frame.contains(point) }
             || customBlocks(in: place).contains { $0.frame.contains(point) }

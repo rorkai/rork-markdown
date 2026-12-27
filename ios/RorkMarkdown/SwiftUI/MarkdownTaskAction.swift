@@ -14,6 +14,9 @@ public struct MarkdownTask: Equatable, Sendable {
     /// The text up to the end of the marker.
     private let textThroughMarker: Substring
 
+    /// The whole text that the task is in.
+    var text: String { textThroughMarker.base }
+
     /// Creates a task from its place in a text, such as for a test of your action.
     ///
     /// The result is `nil` if the range holds something other than the characters `[ ]`, `[x]` or
@@ -66,21 +69,6 @@ public struct MarkdownTask: Equatable, Sendable {
         }
         let end = text.utf8.index(text.startIndex, offsetBy: textThroughMarker.utf8.count)
         return MarkdownTask(markerRange: text.utf8.index(end, offsetBy: -3)..<end, in: text)
-    }
-
-    /// Returns whether a text starts like the text that the reader saw, up to the end of the line
-    /// with the task.
-    ///
-    /// The last line of a text can be longer by now, because it grows while the text streams in. Any
-    /// other line has to end where it did. Another text can have the same marker in the same place,
-    /// such as the next message that a view shows, and its line then differs.
-    func hasSameLine(in text: String) -> Bool {
-        let shown = textThroughMarker.base
-        let lineBreak = shown.utf8[markerRange.upperBound...].firstIndex {
-            $0 == UInt8(ascii: "\n") || $0 == UInt8(ascii: "\r")
-        }
-        let end = lineBreak.map(shown.utf8.index(after:)) ?? shown.endIndex
-        return ReplyDocument.utf8(of: text, startsWith: shown[..<end])
     }
 
     /// Returns whether two tasks have the same place after the same text and are both checked or both

@@ -166,6 +166,21 @@ func touchesFindTheBoxOfRightToLeftText() async throws {
     #expect(reply.task(at: box.frame.midX, box.frame.midY) == nil)
 }
 
+@MainActor
+@Test("A wide table beside a box right of it covers the box only inside its card")
+func touchesFindTheBoxBesideAWideTable() async throws {
+    let cells =
+        "| a long heading | another heading | a third heading | a fourth one | the last one |"
+    let reply = try await ReactingReply(
+        "- [ ]\n  \(cells)\n  |---|---|---|---|---|\n  | 1 | 2 | 3 | 4 | 5 |\n- [ ] \u{05E9}\u{05DC}"
+    )
+    let box = try #require(reply.boxes.first)
+    let card = try #require(reply.hosted.document.layout.cards(in: .infinite).first)
+    #expect(card.frame.maxX < box.frame.minX)
+    #expect(reply.task(at: box.frame.midX, box.frame.midY) != nil)
+    #expect(reply.task(at: card.frame.maxX - 1, box.frame.midY) == nil)
+}
+
 /// The event with which UIKit looks for the view under the pointer.
 private final class HoverEvent: UIEvent {
     override var type: EventType { .hover }
@@ -238,17 +253,22 @@ func voiceOverTogglesTasks() async throws {
 }
 
 @MainActor
-@Test("A line can grow under the finger only at the end of the text")
-func actionSkipsATaskWhoseLineEndedAndChanged() async throws {
-    let reply = try await ReactingReply("- [ ] Pay\n- [ ] Call")
+@Test("A touch counts only while the whole text that the reader saw is still there")
+func actionSkipsATaskOfAnotherText() async throws {
+    let reply = try await ReactingReply("- [ ]\n  Pay\n- [ ] Call")
     let responder = try #require(reply.hosted.surface.taskResponder)
     let touched = try reply.boxes.map {
         try #require(responder.task(markedAt: $0.box.markerStart, isChecked: false))
     }
-    reply.hosted.document.update(text: "- [ ] Pay rent\n- [ ] Call", isComplete: true)
-    #expect(touched.map(responder.perform) == [false, false])
-    reply.hosted.document.update(text: "- [ ] Pay\n- [ ] Call home", isComplete: true)
-    #expect(touched.map(responder.perform) == [true, true])
+    let texts = [
+        "- [ ]\n  Buy\n- [ ] Call", "- [ ]\n  Pay rent\n- [ ] Call", "- [ ]\n  Pay\n- [ ] Cook",
+    ]
+    for text in texts {
+        reply.hosted.document.update(text: text, isComplete: true)
+        #expect(touched.map(responder.perform) == [false, false])
+    }
+    reply.hosted.document.update(text: "- [ ]\n  Pay\n- [x] Call home", isComplete: true)
+    #expect(touched.map(responder.perform) == [true, false])
 }
 
 @MainActor
