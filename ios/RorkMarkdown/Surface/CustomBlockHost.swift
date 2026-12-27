@@ -27,7 +27,7 @@ final class CustomBlockHost {
     private let renderer: CodeBlockRenderer?
 
     /// The end of the block's code that the UIKit view received.
-    private var received = CodePlace.start
+    private var received = CodeLocation.start
 
     /// Whether that code ends with a line break that the view gets only once more code follows.
     private var holdsLineBreak = false

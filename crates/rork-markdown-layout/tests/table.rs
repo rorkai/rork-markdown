@@ -8,8 +8,8 @@ use rork_markdown_layout::analysis::{Analysis, Analyzer};
 use rork_markdown_layout::content::DocumentContent;
 use rork_markdown_layout::display_list::WritingDirection;
 use rork_markdown_layout::table::{
-    CellMetrics, CellWidths, Error, MeasureCells, MeasuredWords, RowWidths, TableColumns,
-    TableMeasures, TableMetrics, TableOptions, TableRoom, column_widths, row_direction,
+    AvailableTableWidth, CellMetrics, CellWidths, Error, MeasureCells, MeasuredWords, RowWidths,
+    TableColumns, TableMeasures, TableMetrics, TableOptions, column_widths, row_direction,
     word_ranges,
 };
 
@@ -471,7 +471,7 @@ fn columns(
         left_padding: padding,
         right_padding: padding,
     };
-    let room = TableRoom {
+    let room = AvailableTableWidth {
         left: 0.0,
         right: width,
         direction: None,
@@ -588,7 +588,7 @@ fn a_table_measures_the_rows_that_changed_and_those_that_an_estimate_passed_over
         let options = TableOptions {
             earlier,
             unchanged_rows: unchanged,
-            room: TableRoom {
+            room: AvailableTableWidth {
                 left: 0.0,
                 right: 370.0,
                 direction: None,

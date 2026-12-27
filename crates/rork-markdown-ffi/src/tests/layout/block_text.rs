@@ -1,4 +1,4 @@
-//! Tests of the exports that build the text of a block in the look of a style.
+//! Tests of the exports that build the text of a block with the attributes of a style.
 
 use super::fragment::{contents as layout_contents, create, free as free_layout};
 use super::*;
@@ -234,7 +234,7 @@ fn contents(text: *mut RmdAttributedText) -> (RmdStatus, RmdAttributedTextConten
 }
 
 /// Returns the values that a text lends, which stay valid until it is freed.
-unsafe fn lent<'a, T>(values: *const T, count: usize) -> &'a [T] {
+unsafe fn borrowed<'a, T>(values: *const T, count: usize) -> &'a [T] {
     if values.is_null() {
         assert_eq!(count, 0);
         return &[];
@@ -273,9 +273,9 @@ fn a_block_of_code_lends_its_text_to_the_layout_fragment() {
     // SAFETY: The text keeps what it lends until it is freed below.
     let (characters, runs, paragraphs) = unsafe {
         (
-            lent(input.text, input.text_length),
-            lent(input.runs, input.run_count),
-            lent(input.styled_paragraphs, input.styled_paragraph_count),
+            borrowed(input.text, input.text_length),
+            borrowed(input.runs, input.run_count),
+            borrowed(input.styled_paragraphs, input.styled_paragraph_count),
         )
     };
     assert_eq!(String::from_utf16_lossy(characters), "ab\n\ta");
@@ -285,7 +285,7 @@ fn a_block_of_code_lends_its_text_to_the_layout_fragment() {
     let style = &paragraphs[0].style;
     assert_eq!((paragraphs.len(), paragraphs[0].end), (1, 5));
     // SAFETY: The tab stops belong to the text too.
-    let stops = unsafe { lent(style.tab_stops, style.tab_stop_count) };
+    let stops = unsafe { borrowed(style.tab_stops, style.tab_stop_count) };
     assert_eq!((stops.len(), stops[0].location), (64, 22.0));
     let (status, layout) = create(block.fonts.state(), Some(&input));
     assert_eq!(status, RMD_OK);
@@ -303,7 +303,7 @@ fn a_row_lends_the_places_of_its_cells() {
     assert_eq!(status, RMD_OK);
     let (_, held) = contents(text);
     // SAFETY: The text keeps what it lends until it is freed below.
-    let cells = unsafe { lent(held.input.cells, held.input.cell_count) };
+    let cells = unsafe { borrowed(held.input.cells, held.input.cell_count) };
     let cell = |start, end, alignment| RmdCellText {
         start,
         end,
@@ -327,8 +327,8 @@ fn a_thematic_break_comes_with_the_shape_that_keeps_room_for_it() {
     // SAFETY: The text keeps what it lends until it is freed below.
     let (breaks, shapes) = unsafe {
         (
-            lent(held.thematic_breaks, held.thematic_break_count),
-            lent(held.input.shapes, held.input.shape_count),
+            borrowed(held.thematic_breaks, held.thematic_break_count),
+            borrowed(held.input.shapes, held.input.shape_count),
         )
     };
     let places: Vec<_> = breaks
@@ -371,11 +371,11 @@ fn a_heading_lends_its_links_formulas_and_images() {
     // SAFETY: The text keeps what it lends until it is freed below.
     let (links, formulas, delimiters, attachments, headings) = unsafe {
         (
-            lent(held.links, held.link_count),
-            lent(input.formulas, input.formula_count),
-            lent(held.delimiters, held.delimiter_count),
-            lent(input.attachments, input.attachment_count),
-            lent(held.headings, held.heading_count),
+            borrowed(held.links, held.link_count),
+            borrowed(input.formulas, input.formula_count),
+            borrowed(held.delimiters, held.delimiter_count),
+            borrowed(input.attachments, input.attachment_count),
+            borrowed(held.headings, held.heading_count),
         )
     };
     let links: Vec<_> = links
@@ -397,8 +397,8 @@ fn a_heading_lends_its_links_formulas_and_images() {
     // SAFETY: The delimiters belong to the text too.
     let (opening, closing) = unsafe {
         (
-            lent(delimiters[0].opening, delimiters[0].opening_length),
-            lent(delimiters[0].closing, delimiters[0].closing_length),
+            borrowed(delimiters[0].opening, delimiters[0].opening_length),
+            borrowed(delimiters[0].closing, delimiters[0].closing_length),
         )
     };
     assert_eq!((opening, closing), (&[0x5C, 0x28][..], &[0x5C, 0x29][..]));
@@ -424,8 +424,8 @@ fn without_callbacks_a_formula_shows_its_source_and_an_image_its_alternative_tex
     // SAFETY: The text keeps what it lends until it is freed below.
     let (characters, formulas) = unsafe {
         (
-            lent(input.text, input.text_length),
-            lent(input.formulas, input.formula_count),
+            borrowed(input.text, input.text_length),
+            borrowed(input.formulas, input.formula_count),
         )
     };
     let characters = String::from_utf16_lossy(characters);
@@ -456,12 +456,12 @@ fn a_list_lends_its_markers_with_the_shapes_that_keep_room_for_them() {
     // SAFETY: The text keeps what it lends until it is freed below.
     let (markers, shapes, quotes, quoted_text, items, ranges) = unsafe {
         (
-            lent(held.list_markers, held.list_marker_count),
-            lent(held.input.shapes, held.input.shape_count),
-            lent(held.quotes, held.quote_count),
-            lent(held.quoted_text, held.quoted_text_count),
-            lent(held.list_item_starts, held.list_item_start_count),
-            lent(held.record_ranges, held.record_range_count),
+            borrowed(held.list_markers, held.list_marker_count),
+            borrowed(held.input.shapes, held.input.shape_count),
+            borrowed(held.quotes, held.quote_count),
+            borrowed(held.quoted_text, held.quoted_text_count),
+            borrowed(held.list_item_starts, held.list_item_start_count),
+            borrowed(held.record_ranges, held.record_range_count),
         )
     };
     let bounds = RmdGlyphBounds {

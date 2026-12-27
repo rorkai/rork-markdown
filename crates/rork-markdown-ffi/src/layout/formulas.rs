@@ -37,7 +37,7 @@ pub struct RmdFormula {
     /// before the separator that ends the paragraph there.
     pub end: u32,
     /// The formula's identity, which is the offset of its opening delimiter in the source text, in
-    /// UTF-16 code units, and which its pieces in the display list keep.
+    /// UTF-16 code units, and which its inline boxes in the display list keep.
     pub identity: u32,
     /// Whether the formula's closing delimiter has arrived.
     pub closed: bool,

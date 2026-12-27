@@ -476,7 +476,7 @@ func voiceOverReadsNumbersBesideTables() async throws {
     let elements = hosted.surface.accessibilityElements ?? []
     try #require(elements.count == 3)
     #expect((elements[0] as? UIAccessibilityElement)?.accessibilityLabel == "1.")
-    let element = try #require(elements[1] as? TableElement)
+    let element = try #require(elements[1] as? TableAccessibilityElement)
     #expect(element.accessibilityRowCount() == 2)
     #expect(element.accessibilityColumnCount() == 2)
 }

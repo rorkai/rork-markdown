@@ -3,9 +3,11 @@ import Testing
 import UIKit
 
 @MainActor
-private func table(of hosted: HostedSurface) throws -> TableElement {
+private func table(of hosted: HostedSurface) throws -> TableAccessibilityElement {
     try #require(
-        (hosted.surface.accessibilityElements ?? []).lazy.compactMap { $0 as? TableElement }.first
+        (hosted.surface.accessibilityElements ?? []).lazy.compactMap {
+            $0 as? TableAccessibilityElement
+        }.first
     )
 }
 
@@ -90,7 +92,7 @@ func tableElementsStayWhileTextStreamsIn() async throws {
     var opened: [String] = []
     hosted.surface.onOpenLink = { opened.append($0) }
     let table = try table(of: hosted)
-    let cell = try #require(table.accessibilityElement(at: 3) as? TableCellElement)
+    let cell = try #require(table.accessibilityElement(at: 3) as? TableCellAccessibilityElement)
     let link = try #require(table.accessibilityElement(at: 4) as? UIAccessibilityElement)
     #expect(link.accessibilityLabel == "guide")
     let height = table.accessibilityFrame.height
@@ -103,7 +105,7 @@ func tableElementsStayWhileTextStreamsIn() async throws {
     #expect(table.accessibilityFrame.height > height)
     #expect(table.accessibilityRowCount() == 3)
     #expect(table.accessibilityDataTableCellElement(forRow: 2, column: 0) != nil)
-    #expect(table.accessibilityElement(at: 3) as? TableCellElement === cell)
+    #expect(table.accessibilityElement(at: 3) as? TableCellAccessibilityElement === cell)
     #expect(cell.accessibilityLabel == "See this or the guide")
     #expect(table.index(ofAccessibilityElement: link) == 5)
     #expect(link.accessibilityLabel == "guide")
@@ -124,7 +126,8 @@ func tableElementsOfAnotherDocumentAreEmpty() async throws {
     hosted.surface.onOpenLink = { opened.append($0) }
     let table = try table(of: hosted)
     let cells = [0, 1].compactMap {
-        table.accessibilityDataTableCellElement(forRow: 1, column: $0) as? TableCellElement
+        table.accessibilityDataTableCellElement(forRow: 1, column: $0)
+            as? TableCellAccessibilityElement
     }
     #expect(cells.map(\.accessibilityLabel) == ["Tipping", "Guide"])
 
@@ -175,11 +178,11 @@ func headersComeWithTheLastRows() async throws {
     let rows = (1...40).map { "| Row \($0) | \($0) € | Dry | Slow | None | None |" }
     let text = ([header, "| --- | --: | --- | --- | --- | --- |"] + rows).joined(separator: "\n")
     let (layout, surface, jobs) = documentAtItsEnd(text)
-    let table = try #require(surface.accessibilityElements?.first as? TableElement)
+    let table = try #require(surface.accessibilityElements?.first as? TableAccessibilityElement)
     #expect(table.accessibilityDataTableCellElement(forRow: 40, column: 0) != nil)
     #expect(table.accessibilityDataTableCellElement(forRow: 0, column: 0) == nil)
     let headers = (0..<7).map {
-        table.accessibilityHeaderElements(forColumn: $0)?.first as? TableCellElement
+        table.accessibilityHeaderElements(forColumn: $0)?.first as? TableCellAccessibilityElement
     }
     let names = [
         "Gauge", "Price", "Notes and more", "Speed v superscript 2 baseline", "Force upper F", "",
@@ -205,9 +208,9 @@ func laterRowsTellTheLanguage() async throws {
         ["| Длина и ширина комнаты |", "| --- |"] + rows + ["", "| cm |", "| --- |", "| $x$ |"]
     let (layout, surface, jobs) = documentAtItsEnd(text.joined(separator: "\n"))
     func language() -> String? {
-        let table = surface.accessibilityElements?.last as? TableElement
+        let table = surface.accessibilityElements?.last as? TableAccessibilityElement
         let cell = table?.accessibilityDataTableCellElement(forRow: 1, column: 0)
-        return (cell as? TableCellElement)?.accessibilityLanguage
+        return (cell as? TableCellAccessibilityElement)?.accessibilityLanguage
     }
     #expect(language() == "en")
     jobs.isHolding = false
@@ -247,7 +250,7 @@ func emptyCellOfOneColumnHasNoText(cell: String) async throws {
     let table = try table(of: hosted)
     #expect(table.accessibilityElementCount() == 2)
     let cell = table.accessibilityDataTableCellElement(forRow: 1, column: 0)
-    #expect((cell as? TableCellElement)?.accessibilityLabel == "")
+    #expect((cell as? TableCellAccessibilityElement)?.accessibilityLabel == "")
 }
 
 @MainActor
@@ -265,16 +268,18 @@ func focusedCellScrollsIntoItsTable(isRightToLeft: Bool, item: String?) async th
             ?? [row, separator, row].joined(separator: "\n")
     )
     let table = try #require(
-        hosted.surface.accessibilityElements?.lazy.compactMap { $0 as? TableElement }.first
+        hosted.surface.accessibilityElements?.lazy.compactMap { $0 as? TableAccessibilityElement }
+            .first
     )
     let card = try #require(cards(of: hosted.surface).first)
     let shown = UIAccessibility.convertToScreenCoordinates(
         card.convert(card.bounds, to: hosted.surface),
         in: hosted.surface
     )
-    func cell(_ column: Int) throws -> TableCellElement {
+    func cell(_ column: Int) throws -> TableCellAccessibilityElement {
         try #require(
-            table.accessibilityDataTableCellElement(forRow: 1, column: column) as? TableCellElement
+            table.accessibilityDataTableCellElement(forRow: 1, column: column)
+                as? TableCellAccessibilityElement
         )
     }
     let first = try cell(0)

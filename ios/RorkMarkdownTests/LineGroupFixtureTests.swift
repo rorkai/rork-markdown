@@ -44,7 +44,7 @@ private func describe(_ group: LineGroup) -> String {
         "group version=\(LineGroup.majorVersion).\(group.minorVersion) lines=\(group.lineCount)"
         + " runs=\(group.runCount) glyphs=\(group.glyphCount) offsets=\(group.verticalOffsetCount)"
         + " rectangles=\(group.rectangleCount) strokes=\(group.strokeCount)"
-        + " pieces=\(group.pieceCount) top=\(decimal(group.top)) bottom=\(decimal(group.bottom))"
+        + " pieces=\(group.inlineBoxCount) top=\(decimal(group.top)) bottom=\(decimal(group.bottom))"
     if group.continuesFromPrevious {
         text += " continues-from-previous"
     }
@@ -81,19 +81,20 @@ private func describe(_ group: LineGroup) -> String {
                 text += "\n"
             }
         }
-        for index in line.pieceIndices {
-            let piece = group.piece(at: index)
+        for index in line.inlineBoxIndices {
+            let inlineBox = group.inlineBox(at: index)
             text +=
-                "  piece object=\(piece.objectID)"
-                + " object-text=\(piece.objectTextRange.lowerBound)..\(piece.objectTextRange.upperBound)"
-                + " text=\(piece.textRange.lowerBound)..\(piece.textRange.upperBound)"
-                + " level=\(piece.bidiLevel)"
-                + " edges=\(decimal(piece.left))..\(decimal(piece.right))"
-                + " height=\(decimal(piece.height)) depth=\(decimal(piece.depth))"
-                + " runs=\(piece.runIndices.lowerBound)..\(piece.runIndices.upperBound)"
-                + " rectangles=\(piece.rectangleIndices.lowerBound)..\(piece.rectangleIndices.upperBound)"
-                + " strokes=\(piece.strokeIndices.lowerBound)..\(piece.strokeIndices.upperBound)"
-                + (piece.scrolls ? " scrolls" : "") + (piece.isAttachment ? " attachment" : "")
+                "  piece object=\(inlineBox.objectID)"
+                + " object-text=\(inlineBox.objectTextRange.lowerBound)..\(inlineBox.objectTextRange.upperBound)"
+                + " text=\(inlineBox.textRange.lowerBound)..\(inlineBox.textRange.upperBound)"
+                + " level=\(inlineBox.bidiLevel)"
+                + " edges=\(decimal(inlineBox.left))..\(decimal(inlineBox.right))"
+                + " height=\(decimal(inlineBox.height)) depth=\(decimal(inlineBox.depth))"
+                + " runs=\(inlineBox.runIndices.lowerBound)..\(inlineBox.runIndices.upperBound)"
+                + " rectangles=\(inlineBox.rectangleIndices.lowerBound)..\(inlineBox.rectangleIndices.upperBound)"
+                + " strokes=\(inlineBox.strokeIndices.lowerBound)..\(inlineBox.strokeIndices.upperBound)"
+                + (inlineBox.scrolls ? " scrolls" : "")
+                + (inlineBox.isAttachment ? " attachment" : "")
                 + "\n"
         }
     }

@@ -74,8 +74,8 @@
 /**
  * The number of low bits of a part's id that hold the id of its block.
  *
- * The bits above them hold the position of the part among the pieces of its block, which is 0 for
- * a block that stays whole.
+ * The bits above them hold the position of the part among the parts of its block, which is 0 for a
+ * block that stays whole.
  */
 #define RMD_PART_BLOCK_BITS 40u
 
@@ -85,7 +85,7 @@
 #define RMD_PLAIN_TEXT_PART (1ull << 63)
 
 /**
- * The text of a unit in the look of a style.
+ * The text of an element with the attributes of a style.
  *
  * Create one with `rmd_attributed_text_create` and free it with `rmd_attributed_text_free`. It
  * never changes, so several threads can read it at once. The host never reads the fields.
@@ -787,7 +787,7 @@ typedef struct {
   uint32_t end;
   /**
    * The formula's identity, which is the offset of its opening delimiter in the source text, in
-   * UTF-16 code units, and which its pieces in the display list keep.
+   * UTF-16 code units, and which its inline boxes in the display list keep.
    */
   uint32_t identity;
   /**
@@ -922,8 +922,8 @@ typedef struct {
    */
   uint32_t start;
   /**
-   * The attachment's identity, which its piece in the display list keeps, so that the host can
-   * tell which of its views belongs there.
+   * The attachment's identity, which its inline box in the display list keeps, so that the host
+   * can tell which of its views belongs there.
    */
   uint32_t identity;
   /**
@@ -1608,7 +1608,7 @@ typedef struct {
 } RmdAttributedTextOptions;
 
 /**
- * A stretch of a unit's text in one look.
+ * A stretch of a fragment's text with the same attributes.
  *
  * The host names colors and links by numbers of its own. Two stretches of text have one color
  * exactly when their numbers are equal.
@@ -1713,7 +1713,7 @@ typedef struct {
    */
   uint32_t offset;
   /**
-   * The attachment's identity, which its piece in the display list keeps.
+   * The attachment's identity, which its inline box in the display list keeps.
    */
   uint32_t identity;
   /**
@@ -1797,16 +1797,17 @@ typedef struct {
 } RmdCellText;
 
 /**
- * Tells whether the host's own text engine starts a glyph at a change of look, as Core Text does
- * where it splits a ligature.
+ * Tells whether the host's own text engine starts a glyph at a change of attributes, as Core Text
+ * does where it splits a ligature.
  *
- * The core calls it for a glyph whose characters differ in look. `font` is the index of the font
- * that draws the glyph. `text` holds `length` UTF-16 code units, which are the glyph's characters
- * and the letters around them, up to a space, the end of a line or 16 code units on each side. The
- * form of an Arabic ligature can depend on those letters. `offset` is where the look changes in
- * `text`. When the callback returns true, the core shapes the letters on both sides apart, and
- * otherwise the glyph stays whole in the look of its first character. The text is valid only
- * during the call, and the core holds no lock of the state while the callback runs.
+ * The core calls it for a glyph whose characters differ in attributes. `font` is the index of the
+ * font that draws the glyph. `text` holds `length` UTF-16 code units, which are the glyph's
+ * characters and the letters around them, up to a space, the end of a line or 16 code units on
+ * each side. The form of an Arabic ligature can depend on those letters. `offset` is where the
+ * attributes change in `text`. When the callback returns true, the core shapes the letters on both
+ * sides apart, and otherwise the glyph stays whole with the attributes of its first character. The
+ * text is valid only during the call, and the core holds no lock of the state while the callback
+ * runs.
  */
 typedef bool (*RmdSplitsLigatureCallback)(void *context,
                                           uint16_t font,
@@ -4251,20 +4252,21 @@ RmdStatus rmd_grapheme_cluster_ends(const uint8_t *text,
  * as the marker of a list item, lies between U+2066 and U+2069 as an inline formula does. It
  * typesets in display style as one piece on the line of that text, or on the next line when it is
  * wider than the room there. The runs give the content the font whose metrics its lines hold. A
- * formula that typesets lays out as its pieces, which the display list names by the formula's
- * identity. Its glyphs take the `math` text style, the glyphs that show source which could not be
- * typeset take the `mathError` one, and its rules take the color role that `formulas` names. A
- * formula that cannot be typeset lays out its text as the rest of the paragraph does, so its TeX
- * shows in the style of its runs. That holds for a formula past a limit of `docs/Math.md`, one
- * that holds something that the core does not typeset, such as a `\tag` on a row of a matrix, and
- * one whose glyphs need a font at a point size that `sized_font` does not give. It also holds for
- * a display formula with a `\tag` after other text. A formula whose `shows_source` is set lays out
- * as its text too, without the core parsing it, looking up its box or typesetting it.
+ * formula that typesets lays out as its inline boxes, which the display list names by the
+ * formula's identity. Its glyphs take the `math` text style, the glyphs that show source which
+ * could not be typeset take the `mathError` one, and its rules take the color role that `formulas`
+ * names. A formula that cannot be typeset lays out its text as the rest of the paragraph does, so
+ * its TeX shows in the style of its runs. That holds for a formula past a limit of `docs/Math.md`,
+ * one that holds something that the core does not typeset, such as a `\tag` on a row of a matrix,
+ * and one whose glyphs need a font at a point size that `sized_font` does not give. It also holds
+ * for a display formula with a `\tag` after other text. A formula whose `shows_source` is set lays
+ * out as its text too, without the core parsing it, looking up its box or typesetting it.
  * `rmd_display_list_formulas_shown_as_source` names the formulas that show their TeX.
  *
  * `attachments` gives the box of each attachment, in the order of the text. Each one lies at a
- * U+FFFC of the text outside the formulas, and the display list holds its box as a piece with the
- * attachment's identity. A U+FFFC that no attachment names lays out as any other character.
+ * U+FFFC of the text outside the formulas, and the display list holds its box as an inline box
+ * with the attachment's identity. A U+FFFC that no attachment names lays out as any other
+ * character.
  *
  * On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
  * `rmd_display_list_free`. The call borrows `state`, `text`, `runs`, `formulas`, `attachments` and
@@ -4514,8 +4516,8 @@ RmdStatus rmd_display_list_line_rects(const RmdDisplayList *display_list,
  * name. The rectangles that `rmd_display_list_selection_rects` gives for a range on the line lie
  * at these edges when the range leaves out the character that ends the line. So one call tells
  * what every link, background and strikethrough on the line covers, where a selection for each
- * would walk the line each time. A piece of a formula counts as one cluster, and so does the part
- * of a cluster after a line start inside it.
+ * would walk the line each time. An inline box of a formula counts as one cluster, and so does the
+ * part of a cluster after a line start inside it.
  *
  * The call writes up to `capacity` clusters to `out_edges` and sets `*out_count` to the number of
  * clusters that the line has, which can exceed `capacity`. That number is at most the line's
@@ -4620,7 +4622,7 @@ RmdStatus rmd_layout_style_create(const RmdLayoutStyleValues *values, RmdLayoutS
 RmdStatus rmd_layout_style_free(RmdLayoutStyle **style);
 
 /**
- * Builds the text of an element or of a table cell in the look of a style.
+ * Builds the text of an element or of a table cell with the attributes of a style.
  *
  * The text of a table row has a tab between two cells, and its `cells` tell where each of them
  * lies. It does not depend on the widths in `options`. The text of a single cell has one of

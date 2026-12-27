@@ -5,8 +5,9 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use rork_markdown_layout::attributed_text::{
-    Paragraph, SplitGlyph, StyledParagraphs, TextFont, TextShape, Utf8Offsets, divide, fonts,
-    look_changes, paragraphs, right_to_left, split_glyphs, text_runs, typesetter_text, word_around,
+    Paragraph, SplitGlyph, StyledParagraphs, TextFont, TextShape, Utf8Offsets, attribute_changes,
+    divide, fonts, paragraphs, right_to_left, split_glyphs, text_runs, typesetter_text,
+    word_around,
 };
 use rork_markdown_layout::display_list::{Glyph, LineGroupContents, Run, WritingDirection};
 use rork_markdown_layout::fragment::{Shape, TextRun};
@@ -146,7 +147,7 @@ const RUN: TextRun = TextRun {
 };
 
 #[test]
-fn a_replaced_font_joins_the_runs_of_its_font_and_changes_no_look() {
+fn a_replaced_font_joins_the_runs_of_its_font_and_changes_no_attribute() {
     let runs = [
         TextRun { end: 4, ..RUN },
         TextRun {
@@ -160,7 +161,7 @@ fn a_replaced_font_joins_the_runs_of_its_font_and_changes_no_look() {
             ..RUN
         },
     ];
-    assert_eq!(look_changes(&runs), [6]);
+    assert_eq!(attribute_changes(&runs), [6]);
     let ends = |replacements: &[(Range<u32>, u16)], part: Range<u32>| -> Vec<(u32, u16)> {
         fonts(&runs, replacements, &part)
             .iter()
@@ -186,7 +187,7 @@ fn runs_divide_inside_and_between_them() {
 }
 
 #[test]
-fn a_change_of_look_finds_the_glyph_that_it_lies_inside() {
+fn a_change_of_attributes_finds_the_glyph_that_it_lies_inside() {
     let glyph = |cluster| Glyph {
         cluster,
         ..Glyph::default()

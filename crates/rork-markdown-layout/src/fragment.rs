@@ -8,8 +8,8 @@
 //! fragments of their own, side by side.
 //!
 //! The paragraphs share one text, in which each of them holds the separator that ends it.
-//! [`TextRun`]s tell the look of that text, which the typesetter does not know, because a change of
-//! color alone keeps the kerning and the ligatures across it.
+//! [`TextRun`]s tell the attributes of that text, which the typesetter does not know, because a
+//! change of color alone keeps the kerning and the ligatures across it.
 //!
 //! Distances are in points from the top left corner of the fragment, with y growing down. Offsets
 //! count UTF-16 code units from the start of the fragment's text. Places are `f64` values, because
@@ -69,7 +69,7 @@ impl<G: ?Sized> Clone for Paragraph<'_, G> {
 
 impl<G: ?Sized> Copy for Paragraph<'_, G> {}
 
-/// A stretch of a unit's text in one look.
+/// A stretch of a fragment's text with the same attributes.
 ///
 /// The host names the colors and the links by numbers of its own. Two stretches of text have one
 /// color exactly when their numbers are equal.
@@ -140,7 +140,7 @@ pub struct LayoutInput<'a, G: ?Sized> {
     ///
     /// Each ends with a line feed or U+2029, apart from the last one, which may end with neither.
     pub paragraphs: &'a [Paragraph<'a, G>],
-    /// The looks of the text, which cover it in order.
+    /// The attributes of the text, which cover it in order.
     pub runs: &'a [TextRun],
     /// The fonts that the display lists and `runs` name.
     pub fonts: &'a [FontInstance],

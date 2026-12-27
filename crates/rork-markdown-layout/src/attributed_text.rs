@@ -1,8 +1,8 @@
 //! The text of an element before the typesetter lays it out.
 //!
 //! The paragraphs of an element share one text, in which each of them holds the separator that ends
-//! it. [`TextRun`]s tell the look of the text, and the [typesetter](crate::typesetter) takes one
-//! paragraph at a time with nothing but its fonts. This module turns the one into the other.
+//! it. [`TextRun`]s tell the attributes of the text, and the [typesetter](crate::typesetter) takes
+//! one paragraph at a time with nothing but its fonts. This module turns the one into the other.
 //! [`paragraphs`] cuts the text, [`typesetter_text`] replaces the characters that the typesetter
 //! would read in another way, and [`fonts`] finds the fonts of a paragraph.
 //!
@@ -59,10 +59,10 @@ pub struct TextFont {
     pub font: u16,
 }
 
-/// A glyph whose characters differ in look.
+/// A glyph whose characters differ in attributes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SplitGlyph {
-    /// The offset of a change of look inside the glyph.
+    /// The offset of a change of attributes inside the glyph.
     pub change: u32,
     /// The offsets of the glyph's characters.
     pub range: Range<u32>,
@@ -278,11 +278,11 @@ impl<'a> Utf8Offsets<'a> {
     }
 }
 
-/// Returns the offsets inside an element's text where its look apart from the font changes, in
+/// Returns the offsets inside an element's text where its attributes apart from the font change, in
 /// order.
 #[must_use]
-pub fn look_changes(runs: &[TextRun]) -> Vec<u32> {
-    let look = |run: &TextRun| {
+pub fn attribute_changes(runs: &[TextRun]) -> Vec<u32> {
+    let run = |run: &TextRun| {
         (
             run.color,
             run.background,
@@ -292,7 +292,7 @@ pub fn look_changes(runs: &[TextRun]) -> Vec<u32> {
         )
     };
     runs.windows(2)
-        .filter(|pair| look(&pair[0]) != look(&pair[1]))
+        .filter(|pair| run(&pair[0]) != run(&pair[1]))
         .map(|pair| pair[0].end)
         .collect()
 }
@@ -373,7 +373,8 @@ pub fn right_to_left<'a>(
     }
 }
 
-/// Finds the glyphs of a paragraph that changes of look lie inside, in the order of the changes.
+/// Finds the glyphs of a paragraph that changes of attributes lie inside, in the order of the
+/// changes.
 ///
 /// `start` is the offset of the paragraph, and `changes` hold the offsets of the changes in order.
 #[must_use]
@@ -478,11 +479,11 @@ pub fn divide(runs: &[StyleRun], offsets: &[u32]) -> Vec<StyleRun> {
     parts
 }
 
-/// Returns the runs that tell the look of an element's text to
+/// Returns the runs that tell the attributes of an element's text to
 /// [`fragment::layout`](crate::fragment::layout), and the indices of the runs under each shape.
 ///
-/// The runs end wherever the look or the font changes and at the edges of formulas and shapes. A
-/// run under several shapes keeps clear of all of them.
+/// The runs end wherever the attributes or the font changes and at the edges of formulas and
+/// shapes. A run under several shapes keeps clear of all of them.
 ///
 /// A glyph has the color of its first character. A link that holds that character and ends inside
 /// the glyph therefore covers the rest of the glyph too, up to the next link in it.

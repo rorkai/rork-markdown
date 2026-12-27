@@ -7,7 +7,7 @@ use crate::display_list::WritingDirection;
 use crate::fragment::TextRun;
 use crate::style::{LineHeight, TextStyle};
 
-use super::inline::{Inline, ParagraphLooks, descendants};
+use super::inline::{Inline, ParagraphAttributes, descendants};
 use super::{
     Builder, CARRIAGE_RETURN, Context, Formula, FormulaKind, LINE_FEED, lines, segment_text, source,
 };
@@ -44,7 +44,7 @@ impl Builder<'_> {
             paragraph.direction = Some(WritingDirection::LeftToRight);
         }
         let is_open = self.element.records[index].flags & IS_OPEN != 0;
-        self.add_paragraph(&paragraph, |builder, looks, _| {
+        self.add_paragraph(&paragraph, |builder, attributes, _| {
             let source = builder.formula_text(index);
             let mut shown = Vec::with_capacity(source.len() + 2);
             if follows_marker {
@@ -63,9 +63,9 @@ impl Builder<'_> {
             if follows_marker && !is_open {
                 shown.push(POP_DIRECTIONAL_ISOLATE);
             }
-            let look = builder.look(Inline::default(), &formula)?;
+            let run = builder.run(Inline::default(), &formula)?;
             let start = builder.block.len();
-            builder.add_text(&shown, look, Inline::default(), looks);
+            builder.add_text(&shown, run, Inline::default(), attributes);
             let kind = if follows_marker {
                 FormulaKind::DisplayAfterMarker
             } else {
@@ -85,25 +85,25 @@ impl Builder<'_> {
         index: usize,
         inline: Inline,
         text: &TextStyle,
-        looks: &mut ParagraphLooks,
+        attributes: &mut ParagraphAttributes,
     ) -> Option<()> {
         let flags = self.element.records[index].flags;
         let source = self.formula_text(index);
         if flags & WAITS != 0 {
             if flags & SHOWS_WAITING_TEXT != 0 {
-                let look = self.look(inline, text)?;
-                self.add_text(&source, look, inline, looks);
+                let run = self.run(inline, text)?;
+                self.add_text(&source, run, inline, attributes);
             }
             return Some(());
         }
-        let look = self.colors(inline, text);
-        let look = TextRun {
+        let run = self.colors(inline, text);
+        let run = TextRun {
             font: self.font(text.font)?.index(),
-            color: self.style.inline_formula_color.unwrap_or(look.color),
-            ..look
+            color: self.style.inline_formula_color.unwrap_or(run.color),
+            ..run
         };
         let start = self.block.len();
-        self.add_text(&source, look, inline, looks);
+        self.add_text(&source, run, inline, attributes);
         let source_font = self.style.code_span.font.unwrap_or(text.font);
         self.end_formula(
             index,

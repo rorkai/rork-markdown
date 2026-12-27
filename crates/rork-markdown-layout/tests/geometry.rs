@@ -3,7 +3,7 @@
 
 use rork_markdown_layout::analysis::grapheme_cluster_ends;
 use rork_markdown_layout::display_list::{
-    Glyph, Line, LineGroup, LineGroupContents, Piece, Run, WritingDirection,
+    Glyph, InlineBox, Line, LineGroup, LineGroupContents, Run, WritingDirection,
 };
 use rork_markdown_layout::geometry::{
     Affinity, Geometry, GraphemeEdges, LineGroups, Point, Position, Rect, SelectionRect,
@@ -59,7 +59,7 @@ struct TestLine {
     top: f32,
     direction: WritingDirection,
     runs: Vec<TestRun>,
-    pieces: Vec<Piece>,
+    inline_boxes: Vec<InlineBox>,
     hangs_from: Option<u32>,
 }
 
@@ -77,7 +77,7 @@ fn line(text: std::ops::Range<u32>, top: f32, runs: Vec<TestRun>) -> TestLine {
         top,
         direction: WritingDirection::LeftToRight,
         runs,
-        pieces: Vec::new(),
+        inline_boxes: Vec::new(),
         hangs_from: None,
     }
 }
@@ -109,9 +109,9 @@ fn contents(lines: Vec<TestLine>) -> LineGroupContents {
                 ..Run::default()
             });
         }
-        let first_piece = u32::try_from(contents.pieces.len()).unwrap_or(0);
-        let piece_count = u32::try_from(test.pieces.len()).unwrap_or(0);
-        contents.pieces.extend(test.pieces);
+        let first_inline_box = u32::try_from(contents.inline_boxes.len()).unwrap_or(0);
+        let inline_box_count = u32::try_from(test.inline_boxes.len()).unwrap_or(0);
+        contents.inline_boxes.extend(test.inline_boxes);
         contents.lines.push(Line {
             top: test.top,
             height: 20.0,
@@ -126,8 +126,8 @@ fn contents(lines: Vec<TestLine>) -> LineGroupContents {
             text_length: test.text.end - test.text.start,
             first_run,
             run_count: u32::try_from(test.runs.len()).unwrap_or(u32::MAX),
-            first_piece,
-            piece_count,
+            first_inline_box,
+            inline_box_count,
             direction: test.direction,
         });
     }
@@ -438,7 +438,7 @@ fn a_formula_has_caret_stops_only_at_its_ends() {
             run(6..7, false, 40.0, 10.0),
         ],
     );
-    formula_line.pieces.push(Piece {
+    formula_line.inline_boxes.push(InlineBox {
         object_text_start: 1,
         object_text_length: 5,
         text_start: 1,
@@ -448,7 +448,7 @@ fn a_formula_has_caret_stops_only_at_its_ends() {
         height: 12.0,
         first_run: 1,
         run_count: 1,
-        ..Piece::default()
+        ..InlineBox::default()
     });
     let bytes = bytes(vec![contents(vec![formula_line])]);
     let groups = readers(&bytes);
@@ -478,7 +478,7 @@ fn an_attachment_among_right_to_left_text_starts_at_its_right_edge() {
     );
     attachment_line.direction = WritingDirection::RightToLeft;
     attachment_line.runs.insert(1, run(2..3, true, 10.0, 0.0));
-    attachment_line.pieces.push(Piece {
+    attachment_line.inline_boxes.push(InlineBox {
         object_text_start: 1,
         object_text_length: 1,
         text_start: 1,
@@ -489,7 +489,7 @@ fn an_attachment_among_right_to_left_text_starts_at_its_right_edge() {
         first_run: 2,
         bidi_level: 1,
         is_attachment: true,
-        ..Piece::default()
+        ..InlineBox::default()
     });
     let bytes = bytes(vec![contents(vec![attachment_line])]);
     let groups = readers(&bytes);
@@ -1560,7 +1560,7 @@ fn a_formula_without_width_before_a_trailing_tab_keeps_its_carets_at_the_box() {
         }
         runs.push(run(4..5, false, 35.0, 5.0));
         let mut first = line(0..6, 0.0, runs);
-        first.pieces.push(Piece {
+        first.inline_boxes.push(InlineBox {
             object_text_start: 1,
             object_text_length: 3,
             text_start: 1,
@@ -1570,7 +1570,7 @@ fn a_formula_without_width_before_a_trailing_tab_keeps_its_carets_at_the_box() {
             height: 12.0,
             first_run: 1,
             run_count: glyphs,
-            ..Piece::default()
+            ..InlineBox::default()
         });
         let mut groups = contents(vec![
             first,
@@ -2366,7 +2366,7 @@ fn an_invisible_character_that_hangs_with_whitespace_keeps_its_caret_at_the_widt
 #[test]
 fn a_formula_that_wraps_has_caret_stops_only_at_its_outer_edges() {
     let text = utf16("a$x+y$b");
-    let piece = |text: std::ops::Range<u32>, left: f32, first_run: u32| Piece {
+    let inline_box = |text: std::ops::Range<u32>, left: f32, first_run: u32| InlineBox {
         object_text_start: 1,
         object_text_length: 5,
         text_start: text.start,
@@ -2376,21 +2376,21 @@ fn a_formula_that_wraps_has_caret_stops_only_at_its_outer_edges() {
         height: 12.0,
         first_run,
         run_count: 1,
-        ..Piece::default()
+        ..InlineBox::default()
     };
     let mut first = line(
         0..3,
         0.0,
         vec![run(0..1, false, 0.0, 10.0), run(1..3, false, 10.0, 10.0)],
     );
-    first.pieces.push(piece(1..3, 10.0, 1));
+    first.inline_boxes.push(inline_box(1..3, 10.0, 1));
     let mut second = line(
         3..7,
         20.0,
         vec![run(3..6, false, 0.0, 10.0), run(6..7, false, 30.0, 10.0)],
     );
-    second.pieces.push(piece(3..6, 0.0, 2));
-    second.pieces[0].right = 30.0;
+    second.inline_boxes.push(inline_box(3..6, 0.0, 2));
+    second.inline_boxes[0].right = 30.0;
     let bytes = bytes(vec![contents(vec![first, second])]);
     let groups = readers(&bytes);
     let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(100.0));
@@ -2418,7 +2418,7 @@ fn a_formula_that_wraps_has_caret_stops_only_at_its_outer_edges() {
 #[test]
 fn a_line_that_goes_on_with_a_formula_takes_the_box_of_a_later_line() {
     let text = utf16("ax\ny    ");
-    let piece = |text: std::ops::Range<u32>, left: f32, first_run: u32| Piece {
+    let inline_box = |text: std::ops::Range<u32>, left: f32, first_run: u32| InlineBox {
         object_text_start: 1,
         object_text_length: 3,
         text_start: text.start,
@@ -2428,21 +2428,21 @@ fn a_line_that_goes_on_with_a_formula_takes_the_box_of_a_later_line() {
         height: 12.0,
         first_run,
         run_count: 1,
-        ..Piece::default()
+        ..InlineBox::default()
     };
     let mut first = line(
         0..3,
         0.0,
         vec![run(0..1, false, 0.0, 10.0), run(1..3, false, 10.0, 5.0)],
     );
-    first.pieces.push(piece(1..3, 10.0, 1));
+    first.inline_boxes.push(inline_box(1..3, 10.0, 1));
     let mut second = line(
         3..8,
         20.0,
         vec![run(3..4, false, 18.0, 10.0), run(4..8, false, 28.0, 5.0)],
     )
     .hanging_from(4);
-    second.pieces.push(piece(3..4, 18.0, 2));
+    second.inline_boxes.push(inline_box(3..4, 18.0, 2));
     let mut groups = contents(vec![first, second]);
     groups.lines[1].right = 28.0;
     let bytes = bytes(vec![groups]);
@@ -2470,7 +2470,7 @@ fn whitespace_after_a_formula_that_scrolls_keeps_its_carets_past_the_formula() {
         ],
     )
     .hanging_from(3);
-    first.pieces.push(Piece {
+    first.inline_boxes.push(InlineBox {
         object_text_start: 0,
         object_text_length: 3,
         text_start: 0,
@@ -2481,7 +2481,7 @@ fn whitespace_after_a_formula_that_scrolls_keeps_its_carets_past_the_formula() {
         first_run: 0,
         run_count: 1,
         scrolls: true,
-        ..Piece::default()
+        ..InlineBox::default()
     });
     let mut groups = contents(vec![first]);
     groups.lines[0].right = 30.0;
@@ -2601,7 +2601,7 @@ fn a_point_over_a_formula_finds_the_nearer_of_its_outer_edges() {
         vec![run(1..6, false, 0.0, 4.0), run(0..1, false, 20.0, 10.0)],
     );
     formula_line.direction = WritingDirection::RightToLeft;
-    formula_line.pieces.push(Piece {
+    formula_line.inline_boxes.push(InlineBox {
         object_text_start: 1,
         object_text_length: 5,
         text_start: 1,
@@ -2611,7 +2611,7 @@ fn a_point_over_a_formula_finds_the_nearer_of_its_outer_edges() {
         height: 12.0,
         first_run: 0,
         run_count: 1,
-        ..Piece::default()
+        ..InlineBox::default()
     });
     let bytes = bytes(vec![contents(vec![formula_line])]);
     let groups = readers(&bytes);
@@ -2636,7 +2636,7 @@ fn a_formula_whose_source_starts_with_a_line_feed_keeps_its_box() {
         0.0,
         vec![run(0..1, false, 0.0, 10.0), run(1..3, false, 10.0, 10.0)],
     );
-    formula_line.pieces.push(Piece {
+    formula_line.inline_boxes.push(InlineBox {
         object_text_start: 1,
         object_text_length: 2,
         text_start: 1,
@@ -2646,7 +2646,7 @@ fn a_formula_whose_source_starts_with_a_line_feed_keeps_its_box() {
         height: 12.0,
         first_run: 1,
         run_count: 1,
-        ..Piece::default()
+        ..InlineBox::default()
     });
     let bytes = bytes(vec![contents(vec![formula_line])]);
     let groups = readers(&bytes);

@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use super::inline::{Inline, ParagraphLooks, Place};
+use super::inline::{Inline, ParagraphAttributes, Place};
 use super::{BlockText, Builder, Context, LINE_SEPARATOR, ROW};
 use super::{add_run, children, descendants, to_u32};
 use crate::fragment::TextRun;
@@ -18,7 +18,7 @@ pub struct CellText {
     /// The offsets of the text, which are equal for a cell without text beside other cells.
     pub range: Range<u32>,
     /// The look of the line of a cell without text.
-    pub look: TextRun,
+    pub run: TextRun,
     /// Where the lines lie in the column.
     pub alignment: CellAlignment,
     /// The words that the column should be wide enough for.
@@ -29,13 +29,13 @@ impl Builder<'_> {
     /// Adds the text of a table row, with a tab between the texts of two cells.
     pub(super) fn add_row(&mut self) -> Option<()> {
         let (context, inline) = self.cell_context()?;
-        let look = self.look(Inline::default(), &context.text)?;
+        let run = self.run(Inline::default(), &context.text)?;
         let cells: Vec<usize> = children(&self.element.records, ROW).collect();
         for (column, &cell) in cells.iter().enumerate() {
             if column > 0 {
-                self.block.separate_cells(look);
+                self.block.separate_cells(run);
             }
-            self.add_cell_paragraph(cell, &context, inline, look, cells.len() == 1)?;
+            self.add_cell_paragraph(cell, &context, inline, run, cells.len() == 1)?;
         }
         self.locate(ROW, 0);
         self.locate(0, 0);
@@ -45,8 +45,8 @@ impl Builder<'_> {
     /// Adds the text of a table cell.
     pub(super) fn add_cell(&mut self, cell: usize) -> Option<()> {
         let (context, inline) = self.cell_context()?;
-        let look = self.look(Inline::default(), &context.text)?;
-        self.add_cell_paragraph(cell, &context, inline, look, true)
+        let run = self.run(Inline::default(), &context.text)?;
+        self.add_cell_paragraph(cell, &context, inline, run, true)
     }
 
     /// Returns the context and the inline elements of the text in the cells of the row.
@@ -81,16 +81,16 @@ impl Builder<'_> {
         cell: usize,
         context: &Context,
         inline: Inline,
-        look: TextRun,
+        run: TextRun,
         fills_empty_text: bool,
     ) -> Option<()> {
         let start = self.block.len();
-        self.add_paragraph_text(context, fills_empty_text, |builder, looks, _| {
-            builder.add_cell_text(cell, context, inline, looks)
+        self.add_paragraph_text(context, fills_empty_text, |builder, attributes, _| {
+            builder.add_cell_text(cell, context, inline, attributes)
         })?;
         self.block.cells.push(CellText {
             range: start..self.block.len(),
-            look,
+            run,
             alignment: match self.element.records.get(cell)?.values[0] {
                 1 => CellAlignment::Left,
                 2 => CellAlignment::Center,
@@ -115,10 +115,10 @@ impl Builder<'_> {
         cell: usize,
         context: &Context,
         inline: Inline,
-        looks: &mut ParagraphLooks,
+        attributes: &mut ParagraphAttributes,
     ) -> Option<()> {
         let start = self.block.text.len();
-        self.add_inlines(cell, inline, &context.text, looks)?;
+        self.add_inlines(cell, inline, &context.text, attributes)?;
         let block = &mut self.block;
         let formulas = block
             .formulas
@@ -138,10 +138,10 @@ impl Builder<'_> {
 
 impl BlockText {
     /// Adds the tab between two cells, which belongs to no link.
-    fn separate_cells(&mut self, look: TextRun) {
+    fn separate_cells(&mut self, run: TextRun) {
         self.text.push(TAB);
         let end = self.len();
-        add_run(&mut self.runs, end, &look);
+        add_run(&mut self.runs, end, &run);
         if let Some(paragraphs) = self.paragraphs.last_mut() {
             paragraphs.end = end;
         }

@@ -37,7 +37,8 @@ package struct MeasuredTable: Sendable {
 /// The widths of the columns depend on the text of every row. A view that has to show the first
 /// rows of a long table at once cannot wait for that, so the core can also estimate the columns
 /// from a few rows, as
-/// ``init(elements:earlier:room:style:sourceFormulas:showing:maximumRowLength:while:)`` describes.
+/// ``init(elements:earlier:availableWidth:style:sourceFormulas:showing:maximumRowLength:while:)``
+/// describes.
 package struct TableLayout {
     /// The widths and the columns that the rows lie in.
     package let measured: MeasuredTable
@@ -80,7 +81,7 @@ package struct TableLayout {
     ///   - elements: Every element of the table, each of which holds one row.
     ///   - earlier: The measures from the table's latest layout in the same style, or `nil` to
     ///     measure every row.
-    ///   - room: The part of the document's width that the columns can take.
+    ///   - availableWidth: The part of the document's width that the columns can take.
     ///   - style: The style of the text.
     ///   - sourceFormulas: The formulas that show their source without the core reading them, by
     ///     the offsets of their opening delimiters in the source text.
@@ -92,7 +93,7 @@ package struct TableLayout {
     package init?(
         elements: ArraySlice<TextElement>,
         earlier: MeasuredTable?,
-        room: TableRoom,
+        availableWidth: AvailableTableWidth,
         style: CoreLayoutStyle,
         sourceFormulas: Set<UInt32> = [],
         showing shown: [Int]? = nil,
@@ -102,10 +103,10 @@ package struct TableLayout {
         let table = style.style.table
         var options = RmdTableOptions()
         options.unchanged_row_count = earlier?.unchangedRowCount ?? 0
-        options.left = room.left
-        options.right = room.right
+        options.left = availableWidth.left
+        options.right = availableWidth.right
         options.direction =
-            room.isFilledFromRight.map {
+            availableWidth.isFilledFromRight.map {
                 $0 ? RMD_WRITING_DIRECTION_RIGHT_TO_LEFT : RMD_WRITING_DIRECTION_LEFT_TO_RIGHT
             } ?? RMD_WRITING_DIRECTION_NATURAL
         options.point_size = style.style.tableText.font.pointSize
@@ -144,7 +145,7 @@ package struct TableLayout {
                     widths: [],
                     padding: table.cellPadding,
                     isRightToLeft: false,
-                    extent: room.left..<room.left,
+                    extent: availableWidth.left..<availableWidth.left,
                     scrolls: false,
                     textEdges: []
                 ),

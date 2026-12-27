@@ -43,11 +43,11 @@ private func hostedBlock(
     edges: Edge.Set?,
     direction: LayoutDirection = .leftToRight
 ) async throws -> HostedSurface {
-    let look = BorderedBlockStyle(edges: edges)
+    let style = BorderedBlockStyle(edges: edges)
     var environment = EnvironmentValues()
     environment.layoutDirection = direction
-    environment.markdownHeadingStyle = MarkdownHeadingStyleBox(look)
-    environment.markdownMathBlockStyle = MarkdownMathBlockStyleBox(look)
+    environment.markdownHeadingStyle = MarkdownHeadingStyleBox(style)
+    environment.markdownMathBlockStyle = MarkdownMathBlockStyleBox(style)
     return try await HostedSurface(
         text: text,
         style: MarkdownTheme(environment: environment).layoutStyle(),

@@ -29,7 +29,7 @@ struct LinkName: Hashable {
 /// place while the text around it or the text itself changes. It does not hold the layout, so a
 /// layout that the document replaces goes even if VoiceOver never asks for elements again.
 @MainActor
-final class SpokenUnit {
+final class FragmentAccessibility {
     /// The text of some fragments beside their formulas, which tells the language that formulas
     /// read in.
     struct Words {
@@ -97,20 +97,20 @@ final class SpokenUnit {
 
     /// The ``PlacedFragment/serial`` of the layout that the elements read.
     private var serial: UInt64
-    private var text: SpokenText
+    private var text: AccessibilityText
     private var characters: NSString
     private var headings: [HeadingSpan] = []
     private var tasks: [TaskBoxSpan] = []
     private var listItemStarts: [ListItemStart] = []
     private var quotedText: [QuotedText] = []
     private var language: FormulaAccessibility.Language?
-    private var textElements: [SpokenUnitElement] = []
+    private var textElements: [FragmentAccessibilityElement] = []
 
     /// The element of the first part that the latest layout no longer has.
-    private var spareElement: SpokenUnitElement?
+    private var spareElement: FragmentAccessibilityElement?
     private var linkNames: [LinkName] = []
     private var linkRanges: [Range<Int>] = []
-    private var linkElements: [LinkName: SpokenUnitElement] = [:]
+    private var linkElements: [LinkName: FragmentAccessibilityElement] = [:]
 
     /// Creates what VoiceOver reads for a fragment in a view.
     ///
@@ -122,11 +122,11 @@ final class SpokenUnit {
     init(
         _ fragment: PlacedFragment,
         in view: MarkdownSurfaceView,
-        splitFrom earlier: SpokenUnit? = nil
+        splitFrom earlier: FragmentAccessibility? = nil
     ) {
         id = fragment.id
         serial = fragment.serial
-        text = SpokenText(fragment.layout)
+        text = AccessibilityText(fragment.layout)
         characters = fragment.layout.text as NSString
         if let element = earlier?.spareElement {
             earlier?.spareElement = nil
@@ -163,7 +163,7 @@ final class SpokenUnit {
         of fragment: PlacedFragment,
         in view: MarkdownSurfaceView,
         frame: CGRect
-    ) -> [SpokenUnitElement] {
+    ) -> [FragmentAccessibilityElement] {
         let elements = textElements + linkNames.compactMap { linkElements[$0] }
         for element in elements {
             switch element.place {
@@ -185,7 +185,7 @@ final class SpokenUnit {
         let layout = fragment.layout
         id = fragment.id
         serial = fragment.serial
-        text = SpokenText(layout)
+        text = AccessibilityText(layout)
         characters = layout.text as NSString
         tasks = layout.tasks
         listItemStarts = layout.listItemStarts
@@ -203,7 +203,7 @@ final class SpokenUnit {
         textElements =
             textElements.prefix(parts.count)
             + (0..<max(0, parts.count - textElements.count)).map { _ in
-                SpokenUnitElement(in: view, spoken: self)
+                FragmentAccessibilityElement(in: view, accessibility: self)
             }
         for (element, (part, place)) in zip(textElements, zip(parts, places(of: parts, in: layout)))
         {
@@ -224,7 +224,7 @@ final class SpokenUnit {
         for (name, link) in zip(linkNames, links) {
             let element =
                 linksThatAreGone.removeValue(forKey: name)
-                ?? SpokenUnitElement(in: view, spoken: self)
+                ?? FragmentAccessibilityElement(in: view, accessibility: self)
             linkElements[name] = element
             element.show(
                 link.range,
@@ -241,8 +241,8 @@ final class SpokenUnit {
     ///
     /// Only a part that shares a line needs its rectangles, which take the core far longer than the
     /// heights of lines.
-    private func places(of parts: [Part], in layout: any LayoutFragment) -> [SpokenUnitElement
-        .Place]
+    private func places(of parts: [Part], in layout: any LayoutFragment)
+        -> [FragmentAccessibilityElement.Place]
     {
         guard parts.count > 1 else {
             return parts.map { _ in .fragment }
@@ -461,7 +461,7 @@ final class SpokenUnit {
 ///
 /// Its words come from the core when VoiceOver first asks for them, because a document can hold
 /// many formulas. An element of a fragment or a part that is gone reads nothing and opens nothing.
-final class SpokenUnitElement: CardContentElement {
+final class FragmentAccessibilityElement: CardContentAccessibilityElement {
     /// Where a part lies in its fragment.
     enum Place {
         /// The part is the whole text of the fragment.
@@ -485,7 +485,7 @@ final class SpokenUnitElement: CardContentElement {
 
     /// What VoiceOver reads for the fragment, which holds the element while the fragment has the
     /// part.
-    private weak var spoken: SpokenUnit?
+    private weak var accessibility: FragmentAccessibility?
 
     /// The UTF-16 offsets of the part in the text of the fragment.
     private var range = 0..<0
@@ -498,14 +498,14 @@ final class SpokenUnitElement: CardContentElement {
     private var headingLevel: Int?
 
     /// What VoiceOver says about the part after its words.
-    private var spokenDescription = SpokenUnit.Description()
+    private var accessibilityDescription = FragmentAccessibility.Description()
 
     /// The words of the part once VoiceOver has asked for them.
     private var label: String?
 
     /// Creates an element of a fragment that a view shows.
-    init(in view: MarkdownSurfaceView, spoken: SpokenUnit) {
-        self.spoken = spoken
+    init(in view: MarkdownSurfaceView, accessibility: FragmentAccessibility) {
+        self.accessibility = accessibility
         super.init(accessibilityContainer: view)
     }
 
@@ -517,27 +517,27 @@ final class SpokenUnitElement: CardContentElement {
         at place: Place,
         traits: UIAccessibilityTraits,
         headingLevel: Int? = nil,
-        description: SpokenUnit.Description = SpokenUnit.Description(),
+        description: FragmentAccessibility.Description = FragmentAccessibility.Description(),
         destination: String? = nil
     ) {
         self.range = range
         self.paragraph = paragraph
         self.place = place
         self.headingLevel = headingLevel
-        spokenDescription = description
+        accessibilityDescription = description
         self.destination = destination
         accessibilityTraits = traits
         label = nil
     }
 
     /// Makes the element read a part of another fragment.
-    func move(to spoken: SpokenUnit) {
-        self.spoken = spoken
+    func move(to accessibility: FragmentAccessibility) {
+        self.accessibility = accessibility
     }
 
     /// Lets go of the fragment, because its text no longer has the part.
     func retire() {
-        spoken = nil
+        accessibility = nil
         label = nil
     }
 
@@ -549,20 +549,20 @@ final class SpokenUnitElement: CardContentElement {
     /// The whole paragraph, heading, list item or quote that the part belongs to, or the whole block
     /// of code, math or HTML.
     override var textRange: DocumentTextRange? {
-        guard let spoken, let paragraph else {
+        guard let accessibility, let paragraph else {
             return nil
         }
-        return surface?.layout?.wholeText(around: paragraph, in: spoken.id)
+        return surface?.layout?.wholeText(around: paragraph, in: accessibility.id)
     }
 
     override var accessibilityLabel: String? {
         get {
             takeLatestText()
-            guard let spoken else {
+            guard let accessibility else {
                 return nil
             }
             if label == nil {
-                let words = spoken.words(in: range)
+                let words = accessibility.words(in: range)
                 label = words.isEmpty ? destination : words
             }
             return label
@@ -587,17 +587,17 @@ final class SpokenUnitElement: CardContentElement {
     override var accessibilityValue: String? {
         get {
             takeLatestText()
-            guard spoken != nil, let surface else {
+            guard accessibility != nil, let surface else {
                 return nil
             }
             var words: [String] = []
-            if let task = spokenDescription.task {
+            if let task = accessibilityDescription.task {
                 words.append(surface.state(ofTaskThatIsDone: task.isChecked))
             }
-            if let level = spokenDescription.listLevel {
+            if let level = accessibilityDescription.listLevel {
                 words.append(String(localized: "Level \(level)", bundle: #bundle))
             }
-            if spokenDescription.startsQuote {
+            if accessibilityDescription.startsQuote {
                 words.append(String(localized: "Blockquote", bundle: #bundle))
             }
             return words.isEmpty ? nil : words.joined(separator: ", ")
@@ -608,7 +608,7 @@ final class SpokenUnitElement: CardContentElement {
     override var accessibilityLanguage: String? {
         get {
             takeLatestText()
-            return spoken?.language(of: range)
+            return accessibility?.language(of: range)
         }
         set {}
     }
@@ -633,7 +633,7 @@ final class SpokenUnitElement: CardContentElement {
     /// The task that the reader checks or unchecks with the element, or `nil` for a part that starts
     /// no task and in a view whose boxes do not react.
     private var reactingTask: TaskBoxSpan? {
-        spoken == nil || surface?.taskResponder == nil ? nil : spokenDescription.task
+        accessibility == nil || surface?.taskResponder == nil ? nil : accessibilityDescription.task
     }
 
     /// The traits of the part, where a task that reacts is a toggle.
@@ -663,7 +663,7 @@ final class SpokenUnitElement: CardContentElement {
     /// - Returns: Whether the element did one of them.
     override func accessibilityActivate() -> Bool {
         takeLatestText()
-        guard spoken != nil, let surface else {
+        guard accessibility != nil, let surface else {
             return false
         }
         if let destination {

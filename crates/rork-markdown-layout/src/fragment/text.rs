@@ -207,13 +207,20 @@ impl<'a, G: LineGroups + ?Sized> Text<'a, G> {
             }
         };
         for (group, part) in parts(paragraph.line_groups, line) {
-            let mut pieces = group
-                .pieces_of(&part)
-                .map(|piece| piece.first_run..piece.first_run.saturating_add(piece.run_count))
+            let mut inline_boxes = group
+                .inline_boxes_of(&part)
+                .map(|inline_box| {
+                    inline_box.first_run..inline_box.first_run.saturating_add(inline_box.run_count)
+                })
                 .peekable();
             for (run, slot) in group.runs_of(&part).zip(part.first_run..) {
-                while pieces.next_if(|piece| piece.end <= slot).is_some() {}
-                if !pieces.peek().is_some_and(|piece| piece.contains(&slot))
+                while inline_boxes
+                    .next_if(|inline_box| inline_box.end <= slot)
+                    .is_some()
+                {}
+                if !inline_boxes
+                    .peek()
+                    .is_some_and(|inline_box| inline_box.contains(&slot))
                     && !holds_only_line_ends(paragraph.text, &run)
                 {
                     add(run.font);

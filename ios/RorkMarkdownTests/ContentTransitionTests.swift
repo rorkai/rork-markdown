@@ -159,13 +159,13 @@ private func findsAddedText(growth: Growth) async throws {
         style: TextSize.standard.style,
         pause: { _ in await suspendForever() }
     )
-    func show(_ text: String) async throws -> [(text: String, source: SourcedText)] {
+    func show(_ text: String) async throws -> [(text: String, source: SourceMappedText)] {
         document.update(text: text, isComplete: false)
         await document.layout.waitForLayout()
         return try document.layout.allFragments().map { fragment in
             let (shown, ranges) = try #require(document.layout.locatedRecords(of: fragment))
             let text = fragment.layout.text
-            return (text, SourcedText(text, of: shown, ranges: ranges))
+            return (text, SourceMappedText(text, of: shown, ranges: ranges))
         }
     }
     let shownEnd = try await show(growth.text).compactMap(\.source.sourceEnd).max() ?? 0

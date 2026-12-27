@@ -46,7 +46,10 @@ impl TextWidths {
             widths.text = widths.text.max(line.reach).max(line.left + line.width);
             let mut piece_starts = Vec::new();
             for (group, part) in parts(text.line_groups(line.paragraph), line) {
-                for piece in group.pieces_of(&part).filter(|piece| !piece.is_attachment) {
+                for piece in group
+                    .inline_boxes_of(&part)
+                    .filter(|piece| !piece.is_attachment)
+                {
                     widths.piece = widths.piece.max(f64::from(piece.right - piece.left));
                     if piece.text_start > piece.object_text_start {
                         piece_starts.push(piece.text_start);

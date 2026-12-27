@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use rork_markdown_layout::analysis::BreakIterator;
 use rork_markdown_layout::display_list::{
-    LineGroup, LineGroupContents, MAX_GLYPHS, Piece, WritingDirection,
+    InlineBox, LineGroup, LineGroupContents, MAX_GLYPHS, WritingDirection,
 };
 use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{self, Font, TableData};
@@ -6948,7 +6948,7 @@ fn text_that_ends_with_a_line_end_ends_with_an_empty_line() -> Result<(), Box<dy
 }
 
 #[test]
-fn the_empty_line_after_an_empty_last_paragraph_has_the_height_and_place_textkit_gives_it()
+fn the_empty_line_after_a_last_paragraph_without_text_is_14_points_high()
 -> Result<(), Box<dyn std::error::Error>> {
     let style = ParagraphStyle {
         line_spacing: 4.0,
@@ -7027,7 +7027,7 @@ fn the_empty_line_after_an_empty_last_paragraph_has_the_height_and_place_textkit
 }
 
 #[test]
-fn the_empty_line_takes_the_font_before_the_line_end_only_where_textkit_does()
+fn the_empty_line_takes_the_font_before_the_line_end_only_when_all_conditions_hold()
 -> Result<(), Box<dyn std::error::Error>> {
     let boxes = |text: &str, split: u32| split_line_boxes(text, split, &width(30.0));
     let font_before = [(0.0, 10.0, 8.0), (10.0, 10.0, 18.0)];
@@ -9483,7 +9483,8 @@ fn a_cluster_that_shapes_to_glyphs_of_the_wrong_presentation_takes_the_font_for_
     Ok(())
 }
 
-/// Returns a formula of one piece that holds `count` glyphs 5 points apart and a rule under them.
+/// Returns a formula of one inline box that holds `count` glyphs 5 points apart and a rule under
+/// them.
 fn formula_of_glyphs(count: u16) -> FormulaLayout {
     let width = f32::from(count) * 5.0;
     FormulaLayout {
@@ -9552,18 +9553,25 @@ fn a_formula_piece_longer_than_a_line_group_repeats_in_each_group()
         &ParagraphStyle::default(),
         &mut groups,
     )?;
-    let pieces: Vec<&Piece> = groups.iter().flat_map(|group| &group.pieces).collect();
-    let boxes: Vec<(u32, u32, u32, f32, f32, u32)> = pieces
+    let inline_boxes: Vec<&InlineBox> = groups
         .iter()
-        .map(|piece| {
-            let ranges = (piece.object_id, piece.text_start, piece.text_length);
+        .flat_map(|group| &group.inline_boxes)
+        .collect();
+    let boxes: Vec<(u32, u32, u32, f32, f32, u32)> = inline_boxes
+        .iter()
+        .map(|inline_box| {
+            let ranges = (
+                inline_box.object_id,
+                inline_box.text_start,
+                inline_box.text_length,
+            );
             (
                 ranges.0,
                 ranges.1,
                 ranges.2,
-                piece.left,
-                piece.right,
-                piece.rectangle_count,
+                inline_box.left,
+                inline_box.right,
+                inline_box.rectangle_count,
             )
         })
         .collect();
@@ -9572,8 +9580,9 @@ fn a_formula_piece_longer_than_a_line_group_repeats_in_each_group()
     let piece_glyphs: usize = groups
         .iter()
         .flat_map(|group| {
-            group.pieces.iter().flat_map(|piece| {
-                let runs = piece.first_run as usize..(piece.first_run + piece.run_count) as usize;
+            group.inline_boxes.iter().flat_map(|inline_box| {
+                let runs = inline_box.first_run as usize
+                    ..(inline_box.first_run + inline_box.run_count) as usize;
                 group.runs[runs].iter().map(|run| run.glyph_count as usize)
             })
         })
@@ -9713,17 +9722,17 @@ fn an_attachment_lies_beside_a_formula_and_a_mark_after_it_stays_text()
         &ParagraphStyle::default(),
         &mut groups,
     )?;
-    let pieces: Vec<_> = groups[0]
-        .pieces
+    let inline_boxes: Vec<_> = groups[0]
+        .inline_boxes
         .iter()
-        .map(|piece| {
+        .map(|inline_box| {
             (
-                piece.object_id,
-                piece.text_start..piece.text_start + piece.text_length,
+                inline_box.object_id,
+                inline_box.text_start..inline_box.text_start + inline_box.text_length,
             )
         })
         .collect();
-    assert_eq!(pieces, [(7, 1..4), (9, 4..5)]);
+    assert_eq!(inline_boxes, [(7, 1..4), (9, 4..5)]);
     let last = groups[0].runs.last().ok_or("no runs")?;
     assert_eq!((last.x, last.text_start, last.text_length), (30.0, 5, 2));
     Ok(())
@@ -9749,7 +9758,7 @@ fn an_attachment_wider_than_its_line_takes_a_line_of_its_own()
         .map(|line| (line.text_start, line.left, line.right))
         .collect();
     assert_eq!(lines, [(0, 0.0, 5.0), (1, 0.0, 20.0), (2, 0.0, 10.0)]);
-    assert!(!groups[0].pieces[0].scrolls);
+    assert!(!groups[0].inline_boxes[0].scrolls);
     Ok(())
 }
 
@@ -9775,7 +9784,7 @@ fn an_attachment_keeps_its_own_level_and_leaves_a_mark_after_it_its_own_font()
         &width(100.0),
         &mut groups,
     )?;
-    assert_eq!(groups[0].pieces[0].bidi_level, 1);
+    assert_eq!(groups[0].inline_boxes[0].bidi_level, 1);
     let mark = groups[0].runs.iter().find(|run| run.text_start == 3);
     assert_eq!(mark.map(|run| (run.font, run.style)), Some((1, 1)));
     assert!(groups[0].glyphs.iter().all(|glyph| glyph.id != 0));
@@ -9798,7 +9807,10 @@ fn an_attachment_after_a_run_that_fills_a_line_group_lies_in_the_next_one()
         &mut groups,
     )?;
     assert_eq!(line_ranges(&groups), [(0, 4096), (4096, 3)]);
-    assert_eq!((groups[0].pieces.len(), groups[1].pieces.len()), (0, 1));
+    assert_eq!(
+        (groups[0].inline_boxes.len(), groups[1].inline_boxes.len()),
+        (0, 1)
+    );
     Ok(())
 }
 
@@ -9862,8 +9874,8 @@ fn an_attachment_that_no_box_can_show_is_an_error() -> Result<(), Box<dyn std::e
     Ok(())
 }
 
-/// Returns the layout of `x+y`, whose pieces `x+` and `y` are 10 and 5 points wide with 2 points
-/// between them.
+/// Returns the layout of `x+y`, whose inline boxes `x+` and `y` are 10 and 5 points wide with 2
+/// points between them.
 fn sum_of_two_pieces() -> FormulaLayout {
     let glyph = |x: f32| MathGlyph {
         id: 1,
@@ -9916,15 +9928,19 @@ fn a_formula_inside_the_deepest_isolates_keeps_its_pieces_left_to_right()
             },
             &mut groups,
         )?;
-        let pieces: Vec<&Piece> = groups.iter().flat_map(|group| &group.pieces).collect();
-        assert_eq!(pieces.len(), 2);
+        let inline_boxes: Vec<&InlineBox> = groups
+            .iter()
+            .flat_map(|group| &group.inline_boxes)
+            .collect();
+        assert_eq!(inline_boxes.len(), 2);
         if width.is_infinite() {
-            assert!(pieces[0].right <= pieces[1].left);
+            assert!(inline_boxes[0].right <= inline_boxes[1].left);
         }
         for group in &groups {
             LineGroup::new(&group.to_bytes()?)?;
-            for piece in &group.pieces {
-                let runs = piece.first_run as usize..(piece.first_run + piece.run_count) as usize;
+            for inline_box in &group.inline_boxes {
+                let runs = inline_box.first_run as usize
+                    ..(inline_box.first_run + inline_box.run_count) as usize;
                 assert!(group.runs[runs].iter().all(|run| run.bidi_level == 126));
             }
         }
@@ -10041,7 +10057,7 @@ fn a_display_formula_is_centered_once_it_closes_and_starts_at_the_start_edge_whi
         (true, rtl, 10.0, (0.0, 20.0, true), (0.0, 10.0)),
         (true, None, f64::INFINITY, (0.0, 20.0, false), (0.0, 20.0)),
     ];
-    for (closed, direction, width, piece_box, line_edges) in cases {
+    for (closed, direction, width, inline_box_extent, line_edges) in cases {
         let mut groups = Vec::new();
         Typesetter::new().layout_display(
             text,
@@ -10061,14 +10077,20 @@ fn a_display_formula_is_centered_once_it_closes_and_starts_at_the_start_edge_whi
         let [line] = group.lines.as_slice() else {
             panic!("{} lines", group.lines.len());
         };
-        let [piece] = group.pieces.as_slice() else {
-            panic!("{} pieces", group.pieces.len());
+        let [inline_box] = group.inline_boxes.as_slice() else {
+            panic!("{} inline boxes", group.inline_boxes.len());
         };
         assert_eq!((line.text_start, line.text_length), (0, 4));
         assert_eq!((line.left, line.right), line_edges);
-        assert_eq!((piece.text_start, piece.text_length), (0, 4));
-        assert_eq!((piece.object_text_start, piece.object_text_length), (0, 4));
-        assert_eq!((piece.left, piece.right, piece.scrolls), piece_box);
+        assert_eq!((inline_box.text_start, inline_box.text_length), (0, 4));
+        assert_eq!(
+            (inline_box.object_text_start, inline_box.object_text_length),
+            (0, 4)
+        );
+        assert_eq!(
+            (inline_box.left, inline_box.right, inline_box.scrolls),
+            inline_box_extent
+        );
         assert_eq!(group.rectangles.len(), 1);
     }
     Ok(())
@@ -10095,7 +10117,7 @@ fn a_formula_that_reaches_the_end_of_its_paragraph_leaves_out_the_separator()
         let line = &groups[0].lines[0];
         assert_eq!(line.text_length as usize, text.encode_utf16().count());
         assert_eq!((line.left, line.right), (40.0, 60.0));
-        assert_eq!(groups[0].pieces[0].text_length, 4);
+        assert_eq!(groups[0].inline_boxes[0].text_length, 4);
 
         for content in ["x", "x\n"] {
             let formula = format!("a\u{2066}{content}");
@@ -10117,9 +10139,9 @@ fn a_formula_that_reaches_the_end_of_its_paragraph_leaves_out_the_separator()
                 groups.iter().map(|group| group.lines.len()).sum::<usize>(),
                 2
             );
-            let piece = &groups[0].pieces[0];
-            assert_eq!(piece.text_length as usize, 1 + content.len());
-            assert_eq!(piece.object_text_length, piece.text_length);
+            let inline_box = &groups[0].inline_boxes[0];
+            assert_eq!(inline_box.text_length as usize, 1 + content.len());
+            assert_eq!(inline_box.object_text_length, inline_box.text_length);
         }
     }
     Ok(())
@@ -10190,7 +10212,7 @@ fn a_display_formulas_tag_sits_at_the_right_edge_and_moves_below_when_the_line_h
         (false, rtl, 30.0, (10.0, 30.0, false), (30.0, 0.0)),
     ];
     let empty = empty.map(|case| (&empty_tag, case));
-    for (layout, (closed, direction, width, piece_box, (tag_x, tag_y))) in
+    for (layout, (closed, direction, width, inline_box_extent, (tag_x, tag_y))) in
         cases.into_iter().chain(empty)
     {
         let mut groups = Vec::new();
@@ -10209,8 +10231,8 @@ fn a_display_formulas_tag_sits_at_the_right_edge_and_moves_below_when_the_line_h
         let [group] = groups.as_slice() else {
             panic!("{} line groups", groups.len());
         };
-        let [piece] = group.pieces.as_slice() else {
-            panic!("{} pieces", group.pieces.len());
+        let [inline_box] = group.inline_boxes.as_slice() else {
+            panic!("{} inline boxes", group.inline_boxes.len());
         };
         let [run] = group.runs.as_slice() else {
             panic!("{} runs", group.runs.len());
@@ -10219,10 +10241,13 @@ fn a_display_formulas_tag_sits_at_the_right_edge_and_moves_below_when_the_line_h
             panic!("no glyphs");
         };
         let offset = group.vertical_offsets.last().copied().unwrap_or_default();
-        assert_eq!((piece.left, piece.right, piece.scrolls), piece_box);
-        assert_eq!(run.x + group.glyphs[0].x, piece_box.0);
+        assert_eq!(
+            (inline_box.left, inline_box.right, inline_box.scrolls),
+            inline_box_extent
+        );
+        assert_eq!(run.x + group.glyphs[0].x, inline_box_extent.0);
         assert_eq!((run.x + tag.x, offset), (tag_x, tag_y));
-        assert_eq!((piece.height, piece.depth), (7.0, 2.0 + tag_y));
+        assert_eq!((inline_box.height, inline_box.depth), (7.0, 2.0 + tag_y));
     }
     Ok(())
 }
@@ -10357,12 +10382,13 @@ fn the_tags_of_rows_sit_beside_them_or_move_below_and_push_the_next_rows_down()
             (tag, last_tag),
         ];
         assert_eq!(placed, expected, "{case:?} {centers}");
-        let ([rule], [piece]) = (group.rectangles.as_slice(), group.pieces.as_slice()) else {
-            panic!("{} pieces", group.pieces.len());
+        let ([rule], [inline_box]) = (group.rectangles.as_slice(), group.inline_boxes.as_slice())
+        else {
+            panic!("{} inline boxes", group.inline_boxes.len());
         };
         let rule = (rule.x, rule.y - group.lines[0].baseline);
         assert_eq!(rule, (lefts[2], 11.0 + shift));
-        assert_eq!(piece.depth, last_tag + 2.0);
+        assert_eq!(inline_box.depth, last_tag + 2.0);
     }
     Ok(())
 }

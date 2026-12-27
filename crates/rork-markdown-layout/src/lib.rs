@@ -10,14 +10,14 @@
 //! [`typesetter`] module puts these together, breaking a paragraph into lines at a width and
 //! writing the lines as line groups. The [`geometry`] module finds where carets, selections and
 //! ranges of text lie in those lines. The [`mod@block_text`] module builds the text of an element
-//! in the look of a [`mod@style`]. The [`attributed_text`] module cuts the text of an element into
-//! its paragraphs and gives each of them the form that the typesetter takes. The [`mod@fragment`]
-//! module stacks the paragraphs and finds where their backgrounds, links, strikethroughs and
-//! underlines lie. The [`mod@document`] module places the blocks of a whole document while its text
-//! changes and is laid out. The [`excerpt`] module writes the selected part of some elements as
-//! Markdown or as HTML. The [`table`] module sets the widths of a table's columns from the measures
-//! of its cells. The [`math`] module typesets the formulas that the math crate reads, by TeX's
-//! rules and the math font's `MATH` table.
+//! with the attributes of a [`mod@style`]. The [`attributed_text`] module cuts the text of an
+//! element into its paragraphs and gives each of them the form that the typesetter takes. The
+//! [`mod@fragment`] module stacks the paragraphs and finds where their backgrounds, links,
+//! strikethroughs and underlines lie. The [`mod@document`] module places the blocks of a whole
+//! document while its text changes and is laid out. The [`excerpt`] module writes the selected part
+//! of some elements as Markdown or as HTML. The [`table`] module sets the widths of a table's
+//! columns from the measures of its cells. The [`math`] module typesets the formulas that the math
+//! crate reads, by TeX's rules and the math font's `MATH` table.
 //!
 //! # Examples
 //!

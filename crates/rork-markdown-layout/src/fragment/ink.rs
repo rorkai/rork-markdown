@@ -11,7 +11,7 @@ use read_fonts::types::GlyphId;
 
 use super::text::parts;
 use super::{LayoutInput, Line, Rectangle, run_at};
-use crate::display_list::{self, LineGroup, Piece, RectangleKind, Run};
+use crate::display_list::{self, InlineBox, LineGroup, RectangleKind, Run};
 use crate::font;
 use crate::geometry::LineGroups;
 use crate::shape::{FontInstance, FontMatrix, Ink};
@@ -373,8 +373,11 @@ impl<'a, G: LineGroups + ?Sized> InkMeasure<'a, G> {
     ) -> Vec<Rectangle> {
         let line_groups = self.input.paragraphs[line.paragraph].line_groups;
         let has_own_card = self.input.scrolls_formulas
-            && parts(line_groups, line)
-                .any(|(group, part)| group.pieces_of(&part).any(|piece| piece.scrolls));
+            && parts(line_groups, line).any(|(group, part)| {
+                group
+                    .inline_boxes_of(&part)
+                    .any(|inline_box| inline_box.scrolls)
+            });
         let mut ink = GlyphInk {
             drawn: decorations,
             ..GlyphInk::default()
@@ -385,14 +388,14 @@ impl<'a, G: LineGroups + ?Sized> InkMeasure<'a, G> {
                 line.reach = line.reach.max(f64::from(run.x + run.advance));
                 self.add_run(&group, &run, &mut ink);
             }
-            for piece in group.pieces_of(&part) {
-                ink.draw(f64::from(piece.left), f64::from(piece.right));
-                if piece.rectangle_count == 0 {
+            for inline_box in group.inline_boxes_of(&part) {
+                ink.draw(f64::from(inline_box.left), f64::from(inline_box.right));
+                if inline_box.rectangle_count == 0 {
                     continue;
                 }
-                let text_start = paragraph_start + piece.object_text_start;
+                let text_start = paragraph_start + inline_box.object_text_start;
                 let color = run_at(self.input.runs, text_start).map_or(0, |run| run.color);
-                for rule in self.rules(&group, &piece, (index, line), color) {
+                for rule in self.rules(&group, &inline_box, (index, line), color) {
                     ink.draw(rule.x, rule.x + rule.width);
                     rules.push(rule);
                 }
@@ -432,13 +435,13 @@ impl<'a, G: LineGroups + ?Sized> InkMeasure<'a, G> {
     fn rules(
         &mut self,
         group: &LineGroup<'_>,
-        piece: &Piece,
+        inline_box: &InlineBox,
         (index, line): (usize, &Line),
         color: u32,
     ) -> Vec<Rectangle> {
         let baseline = line.baseline - line.y_offset;
         let mut tops: Vec<GlyphTop> = Vec::new();
-        for slot in indices(piece.first_run, piece.run_count) {
+        for slot in indices(inline_box.first_run, inline_box.run_count) {
             let Some((run, font)) = group
                 .run(slot)
                 .and_then(|run| Some((run, self.input.fonts.get(usize::from(run.font))?)))
@@ -465,7 +468,7 @@ impl<'a, G: LineGroups + ?Sized> InkMeasure<'a, G> {
                 .partial_cmp(&(second.step, second.x))
                 .unwrap_or(Ordering::Equal)
         });
-        indices(piece.first_rectangle, piece.rectangle_count)
+        indices(inline_box.first_rectangle, inline_box.rectangle_count)
             .filter_map(|index| group.rectangle(index))
             .map(|rectangle| Rectangle {
                 kind: RectangleKind::Rule,

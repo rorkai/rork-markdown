@@ -1,9 +1,9 @@
 import QuartzCore
 import UIKit
 
-/// Work that a ``SpareTimeQueue`` does piece by piece.
+/// Work that an ``IdleQueue`` does piece by piece.
 @MainActor
-protocol SpareTimeWork: AnyObject {
+protocol IdleWork: AnyObject {
     /// Whether a piece of the work is left to do.
     var isWaiting: Bool { get }
 
@@ -15,7 +15,7 @@ protocol SpareTimeWork: AnyObject {
     func doNextPiece()
 }
 
-extension SpareTimeWork {
+extension IdleWork {
     var isUrgent: Bool {
         false
     }
@@ -33,9 +33,9 @@ extension SpareTimeWork {
 /// Surface views draw their tiles that are not on screen yet in these pieces, and they make and
 /// measure the views of renderers.
 @MainActor
-package final class SpareTimeQueue {
+package final class IdleQueue {
     /// The queue that the surface views on the main thread share.
-    package static let main = SpareTimeQueue()
+    package static let main = IdleQueue()
 
     /// How long a turn may have run for the queue to start another piece of work in it.
     static let turnLimit: CFTimeInterval = 0.003
@@ -52,7 +52,7 @@ package final class SpareTimeQueue {
     /// Whether the turns of the main run loop start and end the queue's turns.
     private let followsMainRunLoop: Bool
 
-    private var waiting: [any SpareTimeWork] = []
+    private var waiting: [any IdleWork] = []
     private var queued: Set<ObjectIdentifier> = []
     private var turnStart: CFTimeInterval
 
@@ -134,7 +134,7 @@ package final class SpareTimeQueue {
     /// happens when the queue installs its observers in Core Animation's commit, and when the work
     /// arrives after the queue's observer has run. The queue therefore wakes the run loop after
     /// about one frame, so the work never waits for an unrelated event.
-    func add(_ work: any SpareTimeWork) {
+    func add(_ work: any IdleWork) {
         guard queued.insert(ObjectIdentifier(work)).inserted else {
             return
         }

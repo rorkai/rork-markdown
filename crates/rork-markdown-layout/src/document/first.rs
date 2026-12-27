@@ -10,7 +10,7 @@ use super::{
     BlockLayoutResult, CardInsets, DocumentLayout, DocumentLayoutChange, DocumentStyle, Fragment,
     FrameHost, Host, MeasuredTable, TextElement,
 };
-use crate::table::TableRoom;
+use crate::table::AvailableTableWidth;
 
 /// How much of a document has been laid out and shown.
 #[derive(Debug, Default)]
@@ -105,7 +105,7 @@ struct RecentBlock<T> {
     appearance: u64,
     source_formulas: Arc<Vec<u32>>,
     card_insets: CardInsets,
-    table_room: Option<TableRoom>,
+    table_room: Option<AvailableTableWidth>,
     fragments: Vec<Fragment<T>>,
     table: Option<MeasuredTable>,
 }

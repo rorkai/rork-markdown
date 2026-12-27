@@ -12,9 +12,9 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use rork_markdown_layout::display_list::{
-    GLYPH_LENGTH, Glyph, HEADER_LENGTH, LINE_LENGTH, Line, LineGroup, LineGroupContents,
-    PIECE_LENGTH, Piece, RECTANGLE_LENGTH, RUN_LENGTH, Rectangle, RectangleKind, Run,
-    STROKE_LENGTH, Stroke, VERTICAL_OFFSET_LENGTH, WritingDirection,
+    GLYPH_LENGTH, Glyph, HEADER_LENGTH, INLINE_BOX_LENGTH, InlineBox, LINE_LENGTH, Line, LineGroup,
+    LineGroupContents, RECTANGLE_LENGTH, RUN_LENGTH, Rectangle, RectangleKind, Run, STROKE_LENGTH,
+    Stroke, VERTICAL_OFFSET_LENGTH, WritingDirection,
 };
 use rork_markdown_layout::font::{Font, TableData};
 use rork_markdown_layout::math::{self, FormulaLayout, GlyphFont, MathGlyph, MathRule};
@@ -59,8 +59,8 @@ fn line(
         text_length: text.1 - text.0,
         first_run: runs.0,
         run_count: runs.1 - runs.0,
-        first_piece: 0,
-        piece_count: 0,
+        first_inline_box: 0,
+        inline_box_count: 0,
         direction: WritingDirection::LeftToRight,
     }
 }
@@ -407,7 +407,7 @@ fn task_boxes() -> LineGroupContents {
 /// The formula's numerator and denominator are runs that overlap, its fraction bar is a rule and
 /// the line through its `x` is a stroke. The paragraph's source starts at offset 120 in the
 /// document, so the formula's `$` lies at 124.
-fn formula_pieces() -> LineGroupContents {
+fn formula_inline_boxes() -> LineGroupContents {
     let mut glyphs = spaced_glyphs(40, 4, 7.5);
     glyphs.extend([
         math_glyph(20, 0.0),
@@ -416,7 +416,7 @@ fn formula_pieces() -> LineGroupContents {
         math_glyph(23, 0.0),
     ]);
     glyphs.extend(spaced_glyphs(50, 3, 7.5));
-    let piece = |text: (u32, u32), edges: (f32, f32), height: f32, depth: f32| Piece {
+    let inline_box = |text: (u32, u32), edges: (f32, f32), height: f32, depth: f32| InlineBox {
         object_id: 124,
         object_text_start: 4,
         object_text_length: 20,
@@ -426,17 +426,17 @@ fn formula_pieces() -> LineGroupContents {
         right: edges.1,
         height,
         depth,
-        ..Piece::default()
+        ..InlineBox::default()
     };
     LineGroupContents {
         lines: vec![
             Line {
-                piece_count: 1,
+                inline_box_count: 1,
                 ..line(0.0, 30.0, 20.0, (0.0, 49.0), (0, 13), (0, 4))
             },
             Line {
-                first_piece: 1,
-                piece_count: 1,
+                first_inline_box: 1,
+                inline_box_count: 1,
                 ..line(30.0, 26.0, 48.0, (0.0, 32.5), (13, 27), (4, 6))
             },
         ],
@@ -466,26 +466,26 @@ fn formula_pieces() -> LineGroupContents {
             end_y: 41.0,
             thickness: 0.75,
         }],
-        pieces: vec![
-            Piece {
+        inline_boxes: vec![
+            InlineBox {
                 first_run: 1,
                 run_count: 3,
                 rectangle_count: 1,
-                ..piece((4, 13), (30.0, 49.0), 12.0, 8.0)
+                ..inline_box((4, 13), (30.0, 49.0), 12.0, 8.0)
             },
-            Piece {
+            InlineBox {
                 first_run: 4,
                 run_count: 1,
                 first_rectangle: 1,
                 stroke_count: 1,
-                ..piece((13, 24), (0.0, 10.0), 9.0, 4.0)
+                ..inline_box((13, 24), (0.0, 10.0), 9.0, 4.0)
             },
         ],
         ..LineGroupContents::default()
     }
 }
 
-/// The paragraph that `$\boxed{\quad}$` renders, whose one piece draws only the four rules of
+/// The paragraph that `$\boxed{\quad}$` renders, whose one inline box draws only the four rules of
 /// its frame.
 fn formula_without_glyphs() -> LineGroupContents {
     LineGroupContents {
@@ -494,7 +494,7 @@ fn formula_without_glyphs() -> LineGroupContents {
             ink_bottom: 19.0,
             clear_ink_top: 3.0,
             clear_ink_bottom: 19.0,
-            piece_count: 1,
+            inline_box_count: 1,
             ..line(0.0, 22.0, 16.0, (0.0, 20.0), (0, 15), (0, 0))
         }],
         rectangles: vec![
@@ -503,7 +503,7 @@ fn formula_without_glyphs() -> LineGroupContents {
             rectangle(RectangleKind::Rule, 0, 1.0, 3.0, 0.5, 16.0),
             rectangle(RectangleKind::Rule, 0, 18.5, 3.0, 0.5, 16.0),
         ],
-        pieces: vec![Piece {
+        inline_boxes: vec![InlineBox {
             object_id: 0,
             object_text_length: 15,
             text_length: 15,
@@ -511,7 +511,7 @@ fn formula_without_glyphs() -> LineGroupContents {
             height: 13.0,
             depth: 3.0,
             rectangle_count: 4,
-            ..Piece::default()
+            ..InlineBox::default()
         }],
         ..LineGroupContents::default()
     }
@@ -521,12 +521,12 @@ fn formula_without_glyphs() -> LineGroupContents {
 fn scrolling_formula() -> LineGroupContents {
     LineGroupContents {
         lines: vec![Line {
-            piece_count: 1,
+            inline_box_count: 1,
             ..line(0.0, 30.0, 20.0, (0.0, 300.0), (0, 56), (0, 1))
         }],
         runs: vec![run(4, (0, 56), 0.0, 420.0, (0, 56))],
         glyphs: spaced_glyphs(100, 56, 7.5),
-        pieces: vec![Piece {
+        inline_boxes: vec![InlineBox {
             object_id: 31,
             object_text_length: 56,
             text_length: 56,
@@ -535,16 +535,16 @@ fn scrolling_formula() -> LineGroupContents {
             depth: 6.0,
             run_count: 1,
             scrolls: true,
-            ..Piece::default()
+            ..InlineBox::default()
         }],
         ..LineGroupContents::default()
     }
 }
 
-/// A piece whose line continues into the next line group, so each group repeats its entry with the
-/// runs that lie in that group.
+/// An inline box whose line continues into the next line group, so each group repeats its entry
+/// with the runs that lie in that group.
 fn continued_formula() -> Vec<LineGroupContents> {
-    let piece = Piece {
+    let inline_box = InlineBox {
         object_id: 8,
         object_text_length: 9,
         text_length: 9,
@@ -552,10 +552,10 @@ fn continued_formula() -> Vec<LineGroupContents> {
         height: 10.0,
         depth: 4.0,
         run_count: 1,
-        ..Piece::default()
+        ..InlineBox::default()
     };
     let line = Line {
-        piece_count: 1,
+        inline_box_count: 1,
         ..line(0.0, 22.0, 17.0, (0.0, 60.0), (0, 9), (0, 1))
     };
     let first = LineGroupContents {
@@ -563,7 +563,7 @@ fn continued_formula() -> Vec<LineGroupContents> {
         lines: vec![line],
         runs: vec![run(4, (1, 5), 0.0, 30.0, (0, 4))],
         glyphs: spaced_glyphs(80, 4, 7.5),
-        pieces: vec![piece],
+        inline_boxes: vec![inline_box],
         ..LineGroupContents::default()
     };
     let second = LineGroupContents {
@@ -660,7 +660,7 @@ fn sum() -> FormulaLayout {
     }
 }
 
-/// The layout of a single letter, which has one piece.
+/// The layout of a single letter, which has one inline box.
 fn letter(id: u16) -> FormulaLayout {
     FormulaLayout {
         width: 5.0,
@@ -784,10 +784,11 @@ fn typeset_display(
     Ok(groups)
 }
 
-/// `a $x+y$$\frac zz$ $$b $y^2$ $u+v` on one line, where two formulas touch and the third is
-/// empty, so it lays out as its isolates and has no pieces. The fraction is taller and deeper than
-/// the font, so the line grows to hold it. The fourth formula's piece has a run for each size of
-/// its glyphs, and the last formula is still open, so its last piece ends at the end of the text.
+/// `a $x+y$$\frac zz$ $$b $y^2$ $u+v` on one line, where two formulas touch and the third is empty,
+/// so it lays out as its isolates and has no inline boxes. The fraction is taller and deeper than
+/// the font, so the line grows to hold it. The fourth formula's inline box has a run for each size
+/// of its glyphs, and the last formula is still open, so its last inline box ends at the end of the
+/// text.
 fn inline_formulas() -> Outcome<Vec<LineGroupContents>> {
     let fraction = FormulaLayout {
         width: 3.5,
@@ -834,8 +835,8 @@ fn wrapped_formula() -> Outcome<Vec<LineGroupContents>> {
 }
 
 /// `אב $x+y=z$ גד $a$$b$` 30 points wide, a right-to-left paragraph whose formulas keep their
-/// pieces left to right on each line. The two formulas that touch take their order from the text
-/// around them, so the first lies right of the second.
+/// inline boxes left to right on each line. The two formulas that touch take their order from the
+/// text around them, so the first lies right of the second.
 fn right_to_left_formula() -> Outcome<Vec<LineGroupContents>> {
     typeset(
         "אב \u{2066}x+y=z\u{2069} גד \u{2066}a\u{2069}\u{2066}b\u{2069}",
@@ -845,7 +846,7 @@ fn right_to_left_formula() -> Outcome<Vec<LineGroupContents>> {
 }
 
 /// `a $\boxed{\quad}$ b $u+v$`, whose first formula draws only the four rules of its frame, so its
-/// piece has no runs and its run index is that of the runs after it.
+/// inline box has no runs and its run index is that of the runs after it.
 fn formula_of_rules() -> Outcome<Vec<LineGroupContents>> {
     let side = |x: f32, y: f32, width: f32, height: f32| MathRule {
         x,
@@ -874,9 +875,9 @@ fn formula_of_rules() -> Outcome<Vec<LineGroupContents>> {
     )
 }
 
-/// `a $X$, b` 30 points wide, whose formula is one piece 50 points wide, so it takes a line of its
-/// own and scrolls sideways there.
-fn scrolled_formula_piece() -> Outcome<Vec<LineGroupContents>> {
+/// `a $X$, b` 30 points wide, whose formula is one inline box 50 points wide, so it takes a line of
+/// its own and scrolls sideways there.
+fn scrolled_formula_inline_box() -> Outcome<Vec<LineGroupContents>> {
     let glyphs = (0..10_u16)
         .map(|index| symbol(40 + index, f32::from(index) * 5.0, 0.0, false))
         .collect();
@@ -924,7 +925,7 @@ fn display_fraction(whole: bool) -> FormulaLayout {
 }
 
 /// `$$\frac ab` and `= c$$` on two lines of source, a closed display formula that lays out as one
-/// piece centered on a line 60 points wide, which grows to hold the fraction.
+/// inline box centered on a line 60 points wide, which grows to hold the fraction.
 fn display_formula() -> Outcome<Vec<LineGroupContents>> {
     typeset_display(
         ("\\frac ab\n= c", true),
@@ -961,7 +962,7 @@ fn typeset_cases() -> Outcome<Vec<(&'static str, Vec<LineGroupContents>)>> {
         ("wrapped-formula", wrapped_formula()?),
         ("right-to-left-formula", right_to_left_formula()?),
         ("formula-of-rules", formula_of_rules()?),
-        ("scrolled-formula-piece", scrolled_formula_piece()?),
+        ("scrolled-formula-piece", scrolled_formula_inline_box()?),
         ("display-formula", display_formula()?),
         ("open-display-formula", open_display_formula()?),
         ("attachments", attachments()?),
@@ -981,41 +982,41 @@ fn run_at(contents: &LineGroupContents, index: usize) -> usize {
     line_at(contents.lines.len()) + index * RUN_LENGTH
 }
 
-/// A piece whose depth lies below the negative of its height, on a baseline so far down that
+/// An inline box whose depth lies below the negative of its height, on a baseline so far down that
 /// both edges of its box round to the same float.
 fn inverted_box() -> Outcome<Vec<u8>> {
     let top = 16_777_216.0;
     let contents = LineGroupContents {
         lines: vec![Line {
-            piece_count: 1,
+            inline_box_count: 1,
             ..line(top, 32.0, top + 16.0, (0.0, 20.0), (0, 3), (0, 0))
         }],
-        pieces: vec![Piece {
+        inline_boxes: vec![InlineBox {
             object_text_length: 3,
             text_length: 3,
             right: 20.0,
             height: 3.0,
             depth: 1.0,
-            ..Piece::default()
+            ..InlineBox::default()
         }],
         ..LineGroupContents::default()
     };
     let mut group = contents.to_bytes()?;
     put_u32(
         &mut group,
-        formula_piece_at(&contents, 0) + 32,
+        formula_inline_box_at(&contents, 0) + 32,
         (-5.0_f32).to_bits(),
     );
     Ok(group)
 }
 
-fn formula_piece_at(contents: &LineGroupContents, index: usize) -> usize {
+fn formula_inline_box_at(contents: &LineGroupContents, index: usize) -> usize {
     run_at(contents, contents.runs.len())
         + contents.glyphs.len() * GLYPH_LENGTH
         + contents.vertical_offsets.len() * VERTICAL_OFFSET_LENGTH
         + contents.rectangles.len() * RECTANGLE_LENGTH
         + contents.strokes.len() * STROKE_LENGTH
-        + index * PIECE_LENGTH
+        + index * INLINE_BOX_LENGTH
 }
 
 fn newer_minor_version() -> Outcome<Vec<u8>> {
@@ -1052,16 +1053,16 @@ fn rejections() -> Outcome<Vec<Vec<u8>>> {
     put_u32(&mut too_many_lines, 12, length);
     let longer = u32::try_from(valid.len() + 4)?;
     let glyphs_at = run_at(&styles, styles.runs.len());
-    let formula = formula_pieces();
+    let formula = formula_inline_boxes();
     let formula_valid = formula.to_bytes()?;
     let formula_changed = |change: &dyn Fn(&mut Vec<u8>)| {
         let mut group = formula_valid.clone();
         change(&mut group);
         group
     };
-    let first_piece_at = formula_piece_at(&formula, 0);
-    let second_piece_at = formula_piece_at(&formula, 1);
-    let stroke_at = first_piece_at - STROKE_LENGTH;
+    let first_inline_box_at = formula_inline_box_at(&formula, 0);
+    let second_inline_box_at = formula_inline_box_at(&formula, 1);
+    let stroke_at = first_inline_box_at - STROKE_LENGTH;
     Ok(vec![
         valid[..40].to_vec(),
         changed(&|group| group[0] = b'X'),
@@ -1077,12 +1078,12 @@ fn rejections() -> Outcome<Vec<Vec<u8>>> {
         wrong_offset,
         changed(&|group| group[run_at(&styles, 1) + 4] = 127),
         changed(&|group| group[glyphs_at + 2] = 5),
-        formula_changed(&|group| put_u32(group, second_piece_at + 36, 3)),
-        formula_changed(&|group| put_u32(group, first_piece_at + 44, 1)),
-        formula_changed(&|group| put_u32(group, first_piece_at + 12, 3)),
-        formula_changed(&|group| group[first_piece_at + 61] = 127),
+        formula_changed(&|group| put_u32(group, second_inline_box_at + 36, 3)),
+        formula_changed(&|group| put_u32(group, first_inline_box_at + 44, 1)),
+        formula_changed(&|group| put_u32(group, first_inline_box_at + 12, 3)),
+        formula_changed(&|group| group[first_inline_box_at + 61] = 127),
         changed(&|group| put_u32(group, 52, 30.0_f32.to_bits())),
-        formula_changed(&|group| put_u32(group, first_piece_at + 28, 30.0_f32.to_bits())),
+        formula_changed(&|group| put_u32(group, first_inline_box_at + 28, 30.0_f32.to_bits())),
         formula_changed(&|group| put_u32(group, stroke_at + 16, 70.0_f32.to_bits())),
         inverted_box()?,
         changed(&|group| put_u32(group, line_at(0) + 60, 90.0_f32.to_bits())),
@@ -1101,7 +1102,7 @@ fn valid_cases() -> Vec<(&'static str, Vec<LineGroupContents>)> {
         ("color-and-outline-glyphs", vec![color_and_outline_glyphs()]),
         ("decorations", vec![decorations()]),
         ("task-boxes", vec![task_boxes()]),
-        ("formula-pieces", vec![formula_pieces()]),
+        ("formula-pieces", vec![formula_inline_boxes()]),
         ("formula-without-glyphs", vec![formula_without_glyphs()]),
         ("scrolling-formula", vec![scrolling_formula()]),
         ("continued-formula", continued_formula()),
@@ -1154,7 +1155,7 @@ fn describe(transcript: &mut String, group: &LineGroup<'_>) {
         group.vertical_offset_count(),
         group.rectangle_count(),
         group.stroke_count(),
-        group.piece_count(),
+        group.inline_box_count(),
         group.top(),
         group.bottom(),
     );
@@ -1194,8 +1195,8 @@ fn describe(transcript: &mut String, group: &LineGroup<'_>) {
         for run in group.runs_of(&line) {
             describe_run(transcript, group, &run);
         }
-        for piece in group.pieces_of(&line) {
-            describe_piece(transcript, &piece);
+        for inline_box in group.inline_boxes_of(&line) {
+            describe_piece(transcript, &inline_box);
         }
     }
     for rectangle in group.rectangles() {
@@ -1257,31 +1258,31 @@ fn describe_run(transcript: &mut String, group: &LineGroup<'_>, run: &Run) {
     }
 }
 
-fn describe_piece(transcript: &mut String, piece: &Piece) {
+fn describe_piece(transcript: &mut String, inline_box: &InlineBox) {
     let _ = write!(
         transcript,
         "  piece object={} object-text={}..{} text={}..{} level={} edges={}..{} height={} depth={} runs={}..{} rectangles={}..{} strokes={}..{}",
-        piece.object_id,
-        piece.object_text_start,
-        u64::from(piece.object_text_start) + u64::from(piece.object_text_length),
-        piece.text_start,
-        u64::from(piece.text_start) + u64::from(piece.text_length),
-        piece.bidi_level,
-        piece.left,
-        piece.right,
-        piece.height,
-        piece.depth,
-        piece.first_run,
-        u64::from(piece.first_run) + u64::from(piece.run_count),
-        piece.first_rectangle,
-        u64::from(piece.first_rectangle) + u64::from(piece.rectangle_count),
-        piece.first_stroke,
-        u64::from(piece.first_stroke) + u64::from(piece.stroke_count),
+        inline_box.object_id,
+        inline_box.object_text_start,
+        u64::from(inline_box.object_text_start) + u64::from(inline_box.object_text_length),
+        inline_box.text_start,
+        u64::from(inline_box.text_start) + u64::from(inline_box.text_length),
+        inline_box.bidi_level,
+        inline_box.left,
+        inline_box.right,
+        inline_box.height,
+        inline_box.depth,
+        inline_box.first_run,
+        u64::from(inline_box.first_run) + u64::from(inline_box.run_count),
+        inline_box.first_rectangle,
+        u64::from(inline_box.first_rectangle) + u64::from(inline_box.rectangle_count),
+        inline_box.first_stroke,
+        u64::from(inline_box.first_stroke) + u64::from(inline_box.stroke_count),
     );
-    if piece.scrolls {
+    if inline_box.scrolls {
         transcript.push_str(" scrolls");
     }
-    if piece.is_attachment {
+    if inline_box.is_attachment {
         transcript.push_str(" attachment");
     }
     transcript.push('\n');

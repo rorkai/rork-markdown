@@ -3,7 +3,7 @@
 /// The text leaves out marks such as `**` and the addresses of links, and it adds the markers of
 /// list items and the breaks between paragraphs. The fragment's records tell which part of the
 /// source each part of the text shows.
-struct SourcedText {
+struct SourceMappedText {
     private let text: [UInt16]
 
     /// The UTF-16 offset in the source that each code unit of the text comes from.

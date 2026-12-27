@@ -305,23 +305,24 @@ impl Collector<'_> {
         for is_underline in [false, true] {
             let mut offsets = group.vertical_offsets_of(run);
             let mut is_open = false;
-            let mut look: Option<TextRun> = None;
-            let mut look_start = 0;
+            let mut text_run: Option<TextRun> = None;
+            let mut text_run_start = 0;
             for glyph in group.glyphs_of(run) {
                 let down = offsets.next().unwrap_or(0.0);
                 let offset = start + u32::from(glyph.cluster);
-                if look.is_none_or(|look| offset >= look.end || offset < look_start) {
+                if text_run.is_none_or(|text_run| offset >= text_run.end || offset < text_run_start)
+                {
                     let index = text.runs.partition_point(|run| run.end <= offset);
-                    look = text.runs.get(index).copied();
-                    look_start = index
+                    text_run = text.runs.get(index).copied();
+                    text_run_start = index
                         .checked_sub(1)
                         .map_or(0, |previous| text.runs[previous].end);
                 }
-                let Some(look) = look.filter(|look| {
+                let Some(text_run) = text_run.filter(|text_run| {
                     if is_underline {
-                        look.is_underlined
+                        text_run.is_underlined
                     } else {
-                        look.is_struck
+                        text_run.is_struck
                     }
                 }) else {
                     is_open = false;
@@ -331,14 +332,14 @@ impl Collector<'_> {
                 let x = f64::from(run.x + glyph.x);
                 is_open = is_open
                     && self.found.segments.last().is_some_and(|segment| {
-                        segment.color == look.color && segment.is_trailing == is_trailing
+                        segment.color == text_run.color && segment.is_trailing == is_trailing
                     });
                 if !is_open {
                     let next = self.found.glyphs.len();
                     self.found.segments.push(Segment {
                         is_underline,
                         is_trailing,
-                        color: look.color,
+                        color: text_run.color,
                         font: metrics,
                         left: x,
                         right: x,

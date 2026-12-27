@@ -8,7 +8,8 @@ use std::sync::Arc;
 use rork_markdown_layout::content::TextElement;
 use rork_markdown_layout::display_list::WritingDirection;
 use rork_markdown_layout::table::{
-    CellMetrics, CellWidths, MeasureCells, RowWidths, TableMeasures, TableOptions, TableRoom,
+    AvailableTableWidth, CellMetrics, CellWidths, MeasureCells, RowWidths, TableMeasures,
+    TableOptions,
 };
 
 use crate::content::RmdTextElement;
@@ -335,7 +336,7 @@ pub unsafe extern "C" fn rmd_table_measures_free(
 
 impl RmdTableOptions {
     /// Returns the room of the table, or `None` when it is not valid.
-    fn room(&self) -> Option<TableRoom> {
+    fn room(&self) -> Option<AvailableTableWidth> {
         let direction = match self.direction {
             RMD_WRITING_DIRECTION_LEFT_TO_RIGHT => Some(WritingDirection::LeftToRight),
             RMD_WRITING_DIRECTION_RIGHT_TO_LEFT => Some(WritingDirection::RightToLeft),
@@ -343,7 +344,7 @@ impl RmdTableOptions {
             _ => return None,
         };
         let is_valid = self.left.is_finite() && self.right.is_finite() && self.left <= self.right;
-        is_valid.then_some(TableRoom {
+        is_valid.then_some(AvailableTableWidth {
             left: self.left,
             right: self.right,
             direction,

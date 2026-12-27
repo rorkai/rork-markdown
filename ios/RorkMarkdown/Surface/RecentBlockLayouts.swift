@@ -9,8 +9,8 @@ package import UIKit
 /// from here instead of estimating their heights, so both views have the same height.
 ///
 /// A document finds only blocks that its own layout would give it, as ``Conditions`` and
-/// ``Blocks/block(elements:codeColors:cardInsets:tableRoom:)`` describe. The next frame drops them
-/// all, so a view that goes away frees its text as soon as it does without them.
+/// ``Blocks/block(elements:codeColors:cardInsets:availableTableWidth:)`` describe. The next frame
+/// drops them all, so a view that goes away frees its text as soon as it does without them.
 ///
 /// A document that was laid out ahead stays until it is on screen, because a collection view can
 /// create a cell some frames before it shows the row, and then show another cell. The documents
@@ -55,7 +55,7 @@ package final class RecentBlockLayouts {
         let table: MeasuredTable?
 
         /// The part of the document's width that a table could take, or `nil` for another block.
-        let tableRoom: TableRoom?
+        let availableTableWidth: AvailableTableWidth?
 
         /// The colors of the lines of a code block.
         let codeColors: CodeColors
@@ -123,18 +123,18 @@ package final class RecentBlockLayouts {
         ///   - elements: Every element of the block.
         ///   - codeColors: The colors of the lines of a code block.
         ///   - cardInsets: Where the card of the block lies.
-        ///   - tableRoom: The part of the document's width that a table can take, or `nil` for
-        ///     another block.
+        ///   - availableTableWidth: The part of the document's width that a table can take, or
+        ///     `nil` for another block.
         /// - Returns: The block, or `nil` if no view laid out such a block in this frame.
         func block(
             elements: ArraySlice<TextElement>,
             codeColors: CodeColors,
             cardInsets: CardInsets,
-            tableRoom: TableRoom?
+            availableTableWidth: AvailableTableWidth?
         ) -> Block? {
             elements.first.flatMap { blocks[Place($0)] }?.first { block in
                 block.fragments.count == elements.count && block.cardInsets == cardInsets
-                    && block.tableRoom == tableRoom
+                    && block.availableTableWidth == availableTableWidth
                     && zip(block.fragments, elements).allSatisfy { $0.shown == $1 }
                     && block.codeColors == codeColors
             }

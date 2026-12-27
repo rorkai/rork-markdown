@@ -30,7 +30,7 @@ struct FadeArea: Equatable {
         elementStart: CFTimeInterval?,
         in layout: any LayoutFragment,
         lines: RangeSet<Int>,
-        text: SourcedText
+        text: SourceMappedText
     ) -> [FadeArea] {
         let ranges = ranges.filter { $0.start != elementStart }
         var areas: [FadeArea] = []

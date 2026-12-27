@@ -2,7 +2,7 @@ import CRorkMarkdown
 import SwiftUI
 import UIKit
 
-/// The text of a unit that the core builds in the look of a style.
+/// The text of an element that the core builds with the attributes of a style.
 ///
 /// It is `Sendable`, with its pointers `nonisolated(unsafe)`, because the core never changes the
 /// text once it creates it, and every call on it except the free call may run on any thread at the
@@ -425,7 +425,7 @@ extension RmdFormulaFonts {
 }
 
 extension CoreFontState {
-    /// Builds the text of an element or of one table cell in the look of a style.
+    /// Builds the text of an element or of one table cell with the attributes of a style.
     ///
     /// The text of a table row holds the texts of its cells with a tab between two of them.
     ///

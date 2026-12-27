@@ -1,11 +1,11 @@
-//! Splits blocks and their pieces into the elements that lay out on their own.
+//! Splits blocks and their parts into the elements that lay out on their own.
 
 use std::ops::Range;
 use std::sync::Arc;
 
 use rork_markdown_core::{Record, RecordKind};
 
-use super::piece::{ContainerPlace, PartContent, Piece, SearchStart};
+use super::part::{ContainerPlace, Part, PartContent, SearchStart};
 use super::{
     Block, PartChange, SHOWS_WAITING_TEXT, WAITS, is_numbered, marker_digits, narrow, size,
 };
@@ -70,7 +70,7 @@ pub struct CutContainer {
 pub struct TextElement {
     /// The id of the block that holds the element.
     pub block: u64,
-    /// What the element's piece of the block holds.
+    /// What the element's part of the block holds.
     pub content: PartContent,
     /// The direction of the text around a card, which decides the side that the card leaves free
     /// and that its markers lie on, or `None` when no text gives one and in an element of text.
@@ -88,7 +88,7 @@ pub struct TextElement {
     /// The offset of `text` in the source.
     pub text_start: u32,
     /// The positions of the element's children among the children of the root of the block or of
-    /// the card, or `None` when the element is the whole block or a piece that does not split into
+    /// the card, or `None` when the element is the whole block or a part that does not split into
     /// its root's children.
     ///
     /// The first child comes right after the root in `records`.
@@ -141,7 +141,7 @@ struct Extent<'a> {
 }
 
 impl TextElement {
-    fn new(block: &Block<'_>, piece: Option<&Piece>, extent: Extent<'_>) -> Self {
+    fn new(block: &Block<'_>, part: Option<&Part>, extent: Extent<'_>) -> Self {
         let Extent {
             containers: places,
             records: own,
@@ -187,10 +187,10 @@ impl TextElement {
             _ => 0,
         };
         let strings = take_strings(block, &mut records, repeated);
-        let content = piece.map_or(PartContent::Text, |piece| piece.content);
-        let around = piece
-            .filter(|piece| piece.content == PartContent::Card)
-            .map_or(&[][..], |piece| &piece.containers);
+        let content = part.map_or(PartContent::Text, |part| part.content);
+        let around = part
+            .filter(|part| part.content == PartContent::Card)
+            .map_or(&[][..], |part| &part.containers);
         let card_containers = around
             .iter()
             .enumerate()
@@ -204,15 +204,15 @@ impl TextElement {
         Self {
             block: block.id,
             content,
-            direction: piece.and_then(|piece| piece.direction),
+            direction: part.and_then(|part| part.direction),
             has_images: records
                 .first()
                 .is_some_and(|root| root.kind != RecordKind::Table)
                 && records
                     .iter()
                     .any(|record| record.kind == RecordKind::Image),
-            cuts: piece.map_or_else(Box::default, |piece| cuts(piece, places, &own)),
-            open_quotes: piece.map_or_else(Box::default, |piece| open_quotes(piece, places, &own)),
+            cuts: part.map_or_else(Box::default, |part| cuts(part, places, &own)),
+            open_quotes: part.map_or_else(Box::default, |part| open_quotes(part, places, &own)),
             records: records.into(),
             strings,
             text: block.text(range.clone()).encode_utf16().collect(),
@@ -220,7 +220,7 @@ impl TextElement {
             children,
             marker_digits,
             first_record: narrow(own.start),
-            containers: containers(piece, around, places, marker_digits),
+            containers: containers(part, around, places, marker_digits),
             card_containers,
             counts,
         }
@@ -424,7 +424,7 @@ fn take_strings(block: &Block<'_>, records: &mut [Record], repeated: usize) -> S
 /// Returns the containers around a card, then those that an element's records start with, the first
 /// of which is the root.
 fn containers(
-    piece: Option<&Piece>,
+    part: Option<&Part>,
     around: &[ContainerPlace],
     places: &[ContainerPlace],
     root_digits: u32,
@@ -435,7 +435,7 @@ fn containers(
         .map(|place| Container {
             record: place.record,
             position: place.position,
-            marker_digits: piece.map_or(0, |piece| piece.marker_digits(place.record as usize)),
+            marker_digits: part.map_or(0, |part| part.marker_digits(place.record as usize)),
         })
         .collect();
     if let Some(root) = containers.get_mut(around.len()) {
@@ -444,21 +444,21 @@ fn containers(
     containers
 }
 
-fn cuts(piece: &Piece, containers: &[ContainerPlace], own: &Range<usize>) -> Box<[CutContainer]> {
+fn cuts(part: &Part, containers: &[ContainerPlace], own: &Range<usize>) -> Box<[CutContainer]> {
     let mut cuts = Vec::new();
-    if piece.content == PartContent::Card {
+    if part.content == PartContent::Card {
         return cuts.into();
     }
-    if own.start == piece.records.start {
+    if own.start == part.records.start {
         for (record, container) in (0..).zip(containers) {
             cuts.push(CutContainer {
                 record,
                 first_position: container.position,
-                marker_digits: piece.marker_digits(container.record as usize),
+                marker_digits: part.marker_digits(container.record as usize),
             });
         }
     }
-    let lists = piece.numbered_lists.iter();
+    let lists = part.numbered_lists.iter();
     for list in lists.filter(|list| own.contains(&list.record)) {
         cuts.push(CutContainer {
             record: narrow(containers.len() + list.record - own.start),
@@ -469,11 +469,11 @@ fn cuts(piece: &Piece, containers: &[ContainerPlace], own: &Range<usize>) -> Box
     cuts.into()
 }
 
-fn open_quotes(piece: &Piece, containers: &[ContainerPlace], own: &Range<usize>) -> Box<[u32]> {
-    if own.end != piece.records.end {
+fn open_quotes(part: &Part, containers: &[ContainerPlace], own: &Range<usize>) -> Box<[u32]> {
+    if own.end != part.records.end {
         return Box::default();
     }
-    let quotes = piece.open_quotes.iter();
+    let quotes = part.open_quotes.iter();
     quotes
         .map(|&quote| {
             let container = containers
@@ -524,7 +524,7 @@ struct Shared {
     marker_digits: u32,
 }
 
-/// The elements of a block, or of a piece of one, that a change touched.
+/// The elements of a block, or of a part of one, that a change touched.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ChangedElements {
     /// The index of the first element that differs, or of the last one if the block only lost
@@ -545,7 +545,7 @@ impl ChangedElements {
     }
 }
 
-/// The elements of a block, or of a piece of one, in document order.
+/// The elements of a block, or of a part of one, in document order.
 ///
 /// A block that grows at its end is laid out again only from the element that changed. A list
 /// splits into its items, a table into its rows, and code and HTML into runs of whole lines, as
@@ -554,15 +554,15 @@ impl ChangedElements {
 #[derive(Clone, Debug)]
 pub struct Elements {
     shared: Shared,
-    piece: Option<Piece>,
+    part: Option<Part>,
     items: Vec<Arc<TextElement>>,
 }
 
 impl Elements {
-    pub(super) fn new(block: &Block<'_>, piece: Option<Piece>) -> Self {
+    pub(super) fn new(block: &Block<'_>, part: Option<Part>) -> Self {
         let mut elements = Self {
             shared: Shared::default(),
-            piece,
+            part,
             items: Vec::new(),
         };
         elements.build(block, 0);
@@ -573,7 +573,7 @@ impl Elements {
     pub(super) fn plain_text(element: TextElement) -> Self {
         Self {
             shared: Shared::default(),
-            piece: None,
+            part: None,
             items: vec![Arc::new(element)],
         }
     }
@@ -584,9 +584,9 @@ impl Elements {
         &self.items
     }
 
-    /// Returns the piece of the block that the elements belong to, or `None` for a whole block.
-    pub(super) fn piece(&self) -> Option<&Piece> {
-        self.piece.as_ref()
+    /// Returns the part of the block that the elements belong to, or `None` for a whole block.
+    pub(super) fn part(&self) -> Option<&Part> {
+        self.part.as_ref()
     }
 
     /// Makes the elements again from the one that holds the record before the first changed record.
@@ -598,10 +598,10 @@ impl Elements {
     pub(super) fn follow(
         &mut self,
         block: &Block<'_>,
-        piece: Option<Piece>,
+        part: Option<Part>,
         record: usize,
     ) -> Option<ChangedElements> {
-        self.piece = piece;
+        self.part = part;
         let splits = self
             .items
             .first()
@@ -702,22 +702,22 @@ impl Elements {
                 }],
             };
         }
-        self.piece
+        self.part
             .as_ref()
-            .map_or_else(SearchStart::default, |piece| SearchStart {
-                record: piece.records.start,
-                containers: piece.containers.clone(),
+            .map_or_else(SearchStart::default, |part| SearchStart {
+                record: part.records.start,
+                containers: part.containers.clone(),
             })
     }
 
-    /// Returns the copies of the records around the elements' piece, outermost first.
+    /// Returns the copies of the records around the elements' part, outermost first.
     pub(super) fn container_copies(&self) -> &[Record] {
-        let (Some(element), Some(piece)) = (self.items.first(), &self.piece) else {
+        let (Some(element), Some(part)) = (self.items.first(), &self.part) else {
             return &[];
         };
-        match piece.content {
+        match part.content {
             PartContent::Card => &element.card_containers,
-            _ => &element.records[..piece.containers.len()],
+            _ => &element.records[..part.containers.len()],
         }
     }
 
@@ -734,14 +734,14 @@ impl Elements {
     /// first record of element `first` may have changed. If what the elements share changes, it
     /// makes every element.
     fn build(&mut self, block: &Block<'_>, first: usize) -> (usize, Vec<Arc<TextElement>>) {
-        let piece = self.piece.clone();
-        let piece = piece.as_ref();
+        let part = self.part.clone();
+        let part = part.as_ref();
         let goes_on = first.checked_sub(1).map(|before| {
             let above = self.items[before].children.as_ref();
             let position = above.map_or(0, |children| children.end);
             (position, self.items[first].first_record as usize)
         });
-        let Some(root) = Root::new(block, piece, goes_on) else {
+        let Some(root) = Root::new(block, part, goes_on) else {
             self.shared = Shared::default();
             let empty = Extent {
                 containers: &[],
@@ -753,24 +753,24 @@ impl Elements {
             let elements = vec![Arc::new(TextElement::new(block, None, empty))];
             return (0, std::mem::replace(&mut self.items, elements));
         };
-        let shared = root.shared(piece);
+        let shared = root.shared(part);
         if first > 0 && shared != self.shared {
             return self.build(block, 0);
         }
         let marker_digits = shared.marker_digits;
         self.shared = shared;
         let earlier = self.items.split_off(first);
-        let starts = root.element_starts(block, piece);
+        let starts = root.element_starts(block, part);
         if starts.is_empty() && first == 0 {
             let whole = Extent {
                 containers: root.containers,
-                records: piece.map_or(0..block.records.len(), |piece| piece.records.clone()),
+                records: part.map_or(0..block.records.len(), |part| part.records.clone()),
                 end: root.source_end,
                 children: None,
                 marker_digits,
             };
             self.items
-                .push(Arc::new(TextElement::new(block, piece, whole)));
+                .push(Arc::new(TextElement::new(block, part, whole)));
         }
         self.items.reserve(starts.len());
         for (index, &start) in starts.iter().enumerate() {
@@ -781,9 +781,9 @@ impl Elements {
                 record: narrow(root.index),
                 position: first_child,
             }];
-            let starts_piece = first == 0 && index == 0 && !root.containers.is_empty();
-            let part = Extent {
-                containers: if starts_piece {
+            let starts_part = first == 0 && index == 0 && !root.containers.is_empty();
+            let extent = Extent {
+                containers: if starts_part {
                     root.containers
                 } else {
                     &around
@@ -796,7 +796,7 @@ impl Elements {
                 marker_digits,
             };
             self.items
-                .push(Arc::new(TextElement::new(block, piece, part)));
+                .push(Arc::new(TextElement::new(block, part, extent)));
         }
         (first, earlier)
     }
@@ -807,44 +807,44 @@ struct Root<'a> {
     record: &'a Record,
     /// The index of the root's record in the block.
     index: usize,
-    /// The records that start before the piece and hold its first record, outermost first, or none
-    /// when the piece starts with the root.
+    /// The records that start before the part and hold its first record, outermost first, or none
+    /// when the part starts with the root.
     containers: &'a [ContainerPlace],
-    /// The index of the first record after the piece.
+    /// The index of the first record after the part.
     end: usize,
-    /// The offset in the source where the piece ends.
+    /// The offset in the source where the part ends.
     source_end: u32,
     /// The position of the first of `children` among all children of the root.
     first_position: u32,
     /// The index of the first record of each child that the elements to make cover, which is not
-    /// the child's own one when the child starts above the piece.
+    /// the child's own one when the child starts above the part.
     children: Vec<usize>,
 }
 
 impl<'a> Root<'a> {
-    /// Finds the root of a piece, or of a whole block for `None`, and the children to cover.
+    /// Finds the root of a part, or of a whole block for `None`, and the children to cover.
     ///
     /// `goes_on` holds the position and the record of the child to start at, or is `None` for the
-    /// first one of the piece. A block without records has no root.
+    /// first one of the part. A block without records has no root.
     fn new(
         block: &Block<'a>,
-        piece: Option<&'a Piece>,
+        part: Option<&'a Part>,
         goes_on: Option<(u32, usize)>,
     ) -> Option<Self> {
         let records = block.records;
-        let card = piece.filter(|piece| piece.content == PartContent::Card);
+        let card = part.filter(|part| part.content == PartContent::Card);
         let index = card.map_or(0, |card| card.records.start);
         let record = records.get(index)?;
         let root_end = (index + size(record)).min(records.len());
-        let end = piece.map_or(root_end, |piece| piece.records.end.min(root_end));
-        let containers = match (piece, card) {
-            (Some(piece), None) => piece.containers.as_slice(),
+        let end = part.map_or(root_end, |part| part.records.end.min(root_end));
+        let containers = match (part, card) {
+            (Some(part), None) => part.containers.as_slice(),
             _ => &[],
         };
-        let (first_position, mut position, mut child) = match (goes_on, containers, piece) {
+        let (first_position, mut position, mut child) = match (goes_on, containers, part) {
             (Some((position, record)), ..) => (position, record, record),
-            (None, [root, rest @ ..], Some(piece)) => {
-                let start = piece.records.start;
+            (None, [root, rest @ ..], Some(part)) => {
+                let start = part.records.start;
                 let child = rest.first().map_or(start, |child| child.record as usize);
                 (root.position, start, child)
             }
@@ -871,7 +871,7 @@ impl<'a> Root<'a> {
         })
     }
 
-    fn shared(&self, piece: Option<&Piece>) -> Shared {
+    fn shared(&self, part: Option<&Part>) -> Shared {
         let root = self.record;
         let count = self.first_position as usize + self.children.len();
         Shared {
@@ -883,7 +883,7 @@ impl<'a> Root<'a> {
                 root.values
             },
             marker_digits: if is_numbered(root) {
-                let digits = piece.map_or(0, |piece| piece.marker_digits(self.index));
+                let digits = part.map_or(0, |part| part.marker_digits(self.index));
                 digits.max(marker_digits(root, count))
             } else {
                 0
@@ -891,10 +891,10 @@ impl<'a> Root<'a> {
         }
     }
 
-    /// Returns the indexes of the children that start an element, or none when the piece is one
+    /// Returns the indexes of the children that start an element, or none when the part is one
     /// element.
-    fn element_starts(&self, block: &Block<'_>, piece: Option<&Piece>) -> Vec<usize> {
-        let is_marker = piece.is_some_and(|piece| piece.content == PartContent::Marker);
+    fn element_starts(&self, block: &Block<'_>, part: Option<&Part>) -> Vec<usize> {
+        let is_marker = part.is_some_and(|part| part.content == PartContent::Marker);
         let root = self.record;
         match root.kind {
             RecordKind::List if is_marker => Vec::new(),

@@ -95,9 +95,9 @@ fn change(
     let output = unsafe { output.assume_init() };
     let change = Change {
         // SAFETY: The content keeps what it lends until the next call that takes it.
-        parts: unsafe { lent(output.parts, output.part_count) },
+        parts: unsafe { borrowed(output.parts, output.part_count) },
         // SAFETY: As above.
-        removed: unsafe { lent(output.removed, output.removed_count) },
+        removed: unsafe { borrowed(output.removed, output.removed_count) },
         waiting_start: output.waiting_start,
     };
     (status, change)
@@ -108,7 +108,7 @@ fn change(
 /// # Safety
 ///
 /// `values` points to `count` readable values unless `count` is 0.
-unsafe fn lent<T: Clone>(values: *const T, count: usize) -> Vec<T> {
+unsafe fn borrowed<T: Clone>(values: *const T, count: usize) -> Vec<T> {
     assert_eq!(values.is_null(), count == 0);
     if count == 0 {
         return Vec::new();
@@ -185,10 +185,10 @@ fn an_element_outlives_its_layout_and_lends_what_it_holds() {
     // SAFETY: The element keeps what it lends until it is freed below.
     let (records, strings, ends, text) = unsafe {
         (
-            lent(held.records, held.record_count),
-            lent(held.strings, held.strings_length),
-            lent(held.string_ends, held.string_count),
-            lent(held.text, held.text_length),
+            borrowed(held.records, held.record_count),
+            borrowed(held.strings, held.strings_length),
+            borrowed(held.string_ends, held.string_count),
+            borrowed(held.text, held.text_length),
         )
     };
     let kinds: Vec<_> = records.iter().map(|record| record.kind).collect();
@@ -211,7 +211,7 @@ fn an_element_outlives_its_layout_and_lends_what_it_holds() {
         (RMD_PART_CARD, 2)
     );
     // SAFETY: As above.
-    let containers = unsafe { lent(held.containers, held.container_count) };
+    let containers = unsafe { borrowed(held.containers, held.container_count) };
     assert_eq!(
         containers[0],
         RmdContainer {
@@ -248,7 +248,7 @@ fn a_change_names_the_elements_that_changed_and_the_parts_that_are_gone() {
     let (_, element) = content.element(1, 0);
     let (_, held) = contents(element);
     // SAFETY: The element keeps its records until it is freed below.
-    let records = unsafe { lent(held.records, held.record_count) };
+    let records = unsafe { borrowed(held.records, held.record_count) };
     assert!(
         records
             .iter()

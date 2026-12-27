@@ -1,7 +1,7 @@
 //! The parts of a document that lay out on their own, which follow the text as it streams.
 //!
 //! A [`DocumentContent`] reads the blocks that a [`Parser`] found. It splits lists and quotes at
-//! the code blocks and tables inside them, and splits each piece into [`TextElement`]s that hold
+//! the code blocks and tables inside them, and splits each part into [`TextElement`]s that hold
 //! copies of what they read. A host lays out the elements and stacks them.
 //!
 //! # Example
@@ -25,7 +25,7 @@
 
 mod direction;
 mod elements;
-mod piece;
+mod part;
 mod plain_text;
 
 use std::collections::HashMap;
@@ -38,16 +38,16 @@ use rork_markdown_core::{
 pub use elements::{
     Container, CutContainer, ElementCounts, Elements, LINES_PER_ELEMENT, TextElement,
 };
-pub use piece::PartContent;
+pub use part::PartContent;
 
 pub(crate) use direction::FirstLetter;
-pub(crate) use piece::is_line_break;
-use piece::{Piece, SearchStart};
+pub(crate) use part::is_line_break;
+use part::{Part, SearchStart};
 use plain_text::PlainText;
 
 /// The number of low bits of a part's id that hold the id of its block.
 ///
-/// The bits above them hold the position of the part among the pieces of its block. The parser
+/// The bits above them hold the position of the part among the parts of its block. The parser
 /// counts the ids of blocks up from 1, so they never reach those bits.
 pub const PART_BLOCK_BITS: u32 = 40;
 
@@ -197,9 +197,8 @@ impl DocumentContent {
 
     /// Returns a part by its index from the top, with its id.
     ///
-    /// The first piece of a block has the id of its block, and [`PART_BLOCK_BITS`] says where the
-    /// id of another piece holds its position. The id of plain text has the bit
-    /// [`PLAIN_TEXT_PART`].
+    /// The first part of a block has the id of its block, and [`PART_BLOCK_BITS`] says where the id
+    /// of another part holds its position. The id of plain text has the bit [`PLAIN_TEXT_PART`].
     #[must_use]
     pub fn part(&self, index: usize) -> Option<(u64, &Elements)> {
         match index.checked_sub(self.parts.len()) {
@@ -317,11 +316,11 @@ impl DocumentContent {
             self.parts.extend(
                 (0..)
                     .zip(parts)
-                    .map(|(piece, elements)| (part_id(block.id, piece), elements)),
+                    .map(|(part, elements)| (part_id(block.id, part), elements)),
             );
         }
         for (block, parts) in earlier {
-            let ids = (0..parts.len()).map(|piece| part_id(block, piece));
+            let ids = (0..parts.len()).map(|part| part_id(block, part));
             change.removed.extend(ids);
         }
         change.removed.sort_unstable();
@@ -354,8 +353,8 @@ fn wait_start(document: &Document) -> Option<u32> {
         .map(|record| record.start)
 }
 
-fn part_id(block: u64, piece: usize) -> u64 {
-    block | (piece as u64) << PART_BLOCK_BITS
+fn part_id(block: u64, part: usize) -> u64 {
+    block | (part as u64) << PART_BLOCK_BITS
 }
 
 fn block_id(part: u64) -> u64 {
@@ -372,28 +371,26 @@ fn update_block(
     change: &mut DocumentContentChange,
 ) -> Vec<Elements> {
     let hint = first_changed_record(block, &parts, hint);
-    let pieces = split(block, &parts, hint).map_or_else(
-        || vec![None],
-        |pieces| pieces.into_iter().map(Some).collect(),
-    );
-    let gone = pieces.len()..parts.len();
+    let new_parts = split(block, &parts, hint)
+        .map_or_else(|| vec![None], |parts| parts.into_iter().map(Some).collect());
+    let gone = new_parts.len()..parts.len();
     change
         .removed
-        .extend(gone.map(|piece| part_id(block.id, piece)));
-    parts.truncate(pieces.len());
-    let content = |piece: Option<&Piece>| piece.map_or(PartContent::Text, |piece| piece.content);
-    for (position, piece) in pieces.into_iter().enumerate() {
+        .extend(gone.map(|part| part_id(block.id, part)));
+    parts.truncate(new_parts.len());
+    let content = |part: Option<&Part>| part.map_or(PartContent::Text, |part| part.content);
+    for (position, part) in new_parts.into_iter().enumerate() {
         let part_change = match parts.get_mut(position) {
             None => {
-                parts.push(Elements::new(block, piece));
+                parts.push(Elements::new(block, part));
                 Some((PartChange::New, 0))
             }
-            Some(elements) if content(piece.as_ref()) != content(elements.piece()) => {
-                *elements = Elements::new(block, piece);
+            Some(elements) if content(part.as_ref()) != content(elements.part()) => {
+                *elements = Elements::new(block, part);
                 Some((PartChange::Replaced, 0))
             }
-            Some(elements) => piece::first_change(piece.as_ref(), elements.piece(), hint)
-                .and_then(|record| elements.follow(block, piece, record))
+            Some(elements) => part::first_change(part.as_ref(), elements.part(), hint)
+                .and_then(|record| elements.follow(block, part, record))
                 .map(|elements| (elements.change(), elements.same_count)),
         };
         if let Some((part_change, same_element_count)) = part_change {
@@ -411,19 +408,18 @@ fn update_block(
 /// Returns the first record whose change can reach more elements than the one that holds it.
 ///
 /// The parser keeps the start of the record before `hint` and of the records around it, but their
-/// looks can change, as those of a list do that turns loose. The elements of the block's root
-/// notice such a change of the root. The pieces of a block hold copies of the lists, items and
+/// attributes can change, as those of a list do that turns loose. The elements of the block's root
+/// notice such a change of the root. The parts of a block hold copies of the lists, items and
 /// quotes around them, so the first of these that looks different lowers the hint.
 fn first_changed_record(block: &Block<'_>, earlier: &[Elements], hint: usize) -> usize {
     let held = earlier.partition_point(|elements| part_start(elements) < hint);
     let Some(elements) = held.checked_sub(1).map(|held| &earlier[held]) else {
         return hint;
     };
-    let Some(piece) = elements.piece() else {
+    let Some(part) = elements.part() else {
         return hint;
     };
-    piece
-        .containers
+    part.containers
         .iter()
         .map(|container| container.record as usize)
         .zip(elements.container_copies())
@@ -435,30 +431,30 @@ fn first_changed_record(block: &Block<'_>, earlier: &[Elements], hint: usize) ->
 }
 
 fn part_start(elements: &Elements) -> usize {
-    elements.piece().map_or(0, |piece| piece.records.start)
+    elements.part().map_or(0, |part| part.records.start)
 }
 
 /// Splits a block at the cards inside it, and looks only at the part of it that can have changed.
-fn split(block: &Block<'_>, earlier: &[Elements], hint: usize) -> Option<Vec<Piece>> {
+fn split(block: &Block<'_>, earlier: &[Elements], hint: usize) -> Option<Vec<Part>> {
     let unchanged = hint.checked_sub(1);
     let kept = earlier
         .partition_point(|elements| part_start(elements) < hint)
         .checked_sub(1);
     let (Some(unchanged), Some(kept)) = (unchanged, kept) else {
         let start = SearchStart::default();
-        return piece::split(block, Vec::new(), start.clone(), &start);
+        return part::split(block, Vec::new(), start.clone(), &start);
     };
     let first = earlier[kept]
-        .piece()
-        .map_or_else(SearchStart::default, |piece| SearchStart {
-            record: piece.records.start,
-            containers: piece.containers.clone(),
+        .part()
+        .map_or_else(SearchStart::default, |part| SearchStart {
+            record: part.records.start,
+            containers: part.containers.clone(),
         });
-    piece::split(
+    part::split(
         block,
         earlier[..kept]
             .iter()
-            .filter_map(|elements| elements.piece().cloned())
+            .filter_map(|elements| elements.part().cloned())
             .collect(),
         first,
         &earlier[kept].search_start(unchanged),

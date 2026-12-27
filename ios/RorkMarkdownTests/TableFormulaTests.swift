@@ -230,7 +230,9 @@ func cellsReadTheirFormulasInWords() async throws {
         mathDelimiters: .all
     )
     let table = try #require(
-        (hosted.surface.accessibilityElements ?? []).lazy.compactMap { $0 as? TableElement }.first
+        (hosted.surface.accessibilityElements ?? []).lazy.compactMap {
+            $0 as? TableAccessibilityElement
+        }.first
     )
     let elements = (0..<table.accessibilityElementCount())
         .compactMap { table.accessibilityElement(at: $0) as? UIAccessibilityElement }

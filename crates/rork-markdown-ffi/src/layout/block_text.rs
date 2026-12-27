@@ -1,4 +1,4 @@
-//! The exports that build the text of a block in the look of a style.
+//! The exports that build the text of a block with the attributes of a style.
 //!
 //! A host copies its style into an `RmdLayoutStyle` once. `rmd_attributed_text_create` then builds
 //! the text of an element, and `rmd_attributed_text_contents` gives it in the form that
@@ -216,7 +216,7 @@ pub struct RmdLayoutStyle {
     style: LayoutStyle,
 }
 
-/// The text of a unit in the look of a style.
+/// The text of an element with the attributes of a style.
 ///
 /// Create one with `rmd_attributed_text_create` and free it with `rmd_attributed_text_free`. It
 /// never changes, so several threads can read it at once. The host never reads the fields.
@@ -637,7 +637,7 @@ pub unsafe extern "C" fn rmd_layout_style_free(
     })
 }
 
-/// Builds the text of an element or of a table cell in the look of a style.
+/// Builds the text of an element or of a table cell with the attributes of a style.
 ///
 /// The text of a table row has a tab between two cells, and its `cells` tell where each of them
 /// lies. It does not depend on the widths in `options`. The text of a single cell has one of

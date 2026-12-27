@@ -30,7 +30,7 @@ import UIKit
 /// also draws the content of the card. The pool releases a card that it has not finished once it
 /// holds ``spareCount`` cards or loses the surface that builds it.
 @MainActor
-final class CardPool: SpareTimeWork {
+final class CardPool: IdleWork {
     /// The largest number of cards that a pool holds.
     ///
     /// A hidden card kept 100 to 120 KB of memory at 3x scale on the iOS 27.2 simulator on
@@ -50,10 +50,10 @@ final class CardPool: SpareTimeWork {
     private var spareCard: CardView?
 
     /// The queue that does the pieces of the spare cards.
-    private weak var spareQueue: SpareTimeQueue?
+    private weak var idleQueue: IdleQueue?
 
-    /// The turn of ``spareQueue`` in which a surface last showed a card that it did not show
-    /// before, or `nil` if no surface did.
+    /// The turn of ``idleQueue`` in which a surface last showed a card that it did not show before,
+    /// or `nil` if no surface did.
     private var showTurn: UInt64?
 
     private weak var window: UIWindow?
@@ -119,11 +119,11 @@ final class CardPool: SpareTimeWork {
     ///     before.
     func buildSpareCards(
         in surface: MarkdownSurfaceView,
-        queue: SpareTimeQueue,
+        queue: IdleQueue,
         showedCard: Bool
     ) {
         spareBuilder = surface
-        spareQueue = queue
+        idleQueue = queue
         if showedCard {
             showTurn = queue.currentTurn
         }
@@ -138,7 +138,7 @@ final class CardPool: SpareTimeWork {
 
     func doNextPiece() {
         guard let window, let surface = spareBuilder, surface.window === window,
-            let queue = spareQueue, cards.count < Self.spareCount
+            let queue = idleQueue, cards.count < Self.spareCount
         else {
             spareBuilder = nil
             releaseSpareCard()

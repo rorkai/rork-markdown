@@ -6,7 +6,7 @@ import UIKit
 @MainActor
 private func elements(of surface: MarkdownSurfaceView) -> [UIAccessibilityElement] {
     (surface.accessibilityElements ?? []).flatMap { element -> [UIAccessibilityElement] in
-        guard let table = element as? TableElement else {
+        guard let table = element as? TableAccessibilityElement else {
             return [element as? UIAccessibilityElement].compactMap(\.self)
         }
         return (0..<table.accessibilityElementCount())

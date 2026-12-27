@@ -13,7 +13,8 @@ use super::{
 };
 use crate::display_list::WritingDirection;
 use crate::table::{
-    CellMetrics, CellWidths, MeasureCells, RowWidths, TableMeasures, TableOptions, TableRoom,
+    AvailableTableWidth, CellMetrics, CellWidths, MeasureCells, RowWidths, TableMeasures,
+    TableOptions,
 };
 
 /// The most rows that count as a screen when a frame estimates the columns of a table.
@@ -170,7 +171,7 @@ pub(super) enum TableMeasuring {
 #[derive(Clone, Debug)]
 struct TableRequest {
     /// The part of the width of the document that the table can take.
-    room: TableRoom,
+    room: AvailableTableWidth,
     /// The measures from the latest layout of the table, or `None` without one in the same style.
     measured: Option<MeasuredTable>,
     /// The columns of the rows that stay above the first one to lay out.
@@ -211,7 +212,7 @@ impl BlockRequest<'_> {
     }
 
     /// Returns the room of a table, or `None` for another block.
-    pub(super) fn table_room(&self) -> Option<TableRoom> {
+    pub(super) fn table_room(&self) -> Option<AvailableTableWidth> {
         self.table.as_ref().map(|table| table.room)
     }
 
@@ -577,7 +578,7 @@ impl<T> DocumentLayout<T> {
                 .is_eq();
         let shown = block.fragments.iter().filter(|_| keeps_heights);
         let room = if block.elements.has_card_containers() {
-            TableRoom {
+            AvailableTableWidth {
                 left: card_insets.left(),
                 right: self.width - card_insets.right(),
                 direction: Some(if card_insets.is_right_to_left {
@@ -587,7 +588,7 @@ impl<T> DocumentLayout<T> {
                 }),
             }
         } else {
-            TableRoom {
+            AvailableTableWidth {
                 left: 0.0,
                 right: self.width,
                 direction: None,

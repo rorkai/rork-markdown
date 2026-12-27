@@ -711,7 +711,7 @@ func rendererViewMeasuresAtANewTextSize() async throws {
     let window = try makeWindow()
     window.isHidden = false
     let surface = MarkdownSurfaceView(frame: window.bounds)
-    surface.spareTimeQueue = SpareTimeQueue(now: { 0 })
+    surface.idleQueue = IdleQueue(now: { 0 })
     surface.setRendererEnvironment(EnvironmentValues())
     surface.layout = document.layout
     window.addSubview(surface)
@@ -748,13 +748,13 @@ private func placeholderFrames(in surface: MarkdownSurfaceView) -> [CGRect] {
 @Test("A layout pass past its frame budget makes one card view and puts boxes in place of the rest")
 func layoutPassLeavesViewsForSpareTime() async throws {
     let time = TestTime()
-    let queue = SpareTimeQueue(now: { time.now })
+    let queue = IdleQueue(now: { time.now })
     let document = await cachedCardDocument(count: 12)
     let window = try makeWindow()
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 4_000)
     )
-    surface.spareTimeQueue = queue
+    surface.idleQueue = queue
     surface.layout = document.layout
 
     time.now = 1
@@ -817,12 +817,12 @@ private func shownCardViews(in view: UIView) -> [UIView] {
 private func tallSurface(
     showing layout: DocumentLayout,
     in window: UIWindow,
-    queue: SpareTimeQueue
+    queue: IdleQueue
 ) -> MarkdownSurfaceView {
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 4_000)
     )
-    surface.spareTimeQueue = queue
+    surface.idleQueue = queue
     surface.layout = layout
     window.addSubview(surface)
     surface.layoutIfNeeded()
@@ -833,7 +833,7 @@ private func tallSurface(
 @Test("A renderer's old views go away while the new renderer's views wait for spare time")
 func replacedViewsGoWhileNewViewsWait() async throws {
     let time = TestTime()
-    let queue = SpareTimeQueue(now: { time.now })
+    let queue = IdleQueue(now: { time.now })
     let document = await cachedCardDocument(count: 3)
     let window = try makeWindow()
     window.isHidden = false
@@ -856,7 +856,7 @@ func replacedViewsGoWhileNewViewsWait() async throws {
 @Test("Views that spare time makes for a measured document show once the surface lays out")
 func viewsMadeInSpareTimeShow() async throws {
     let time = TestTime()
-    let queue = SpareTimeQueue(now: { time.now })
+    let queue = IdleQueue(now: { time.now })
     let document = await cachedCardDocument(count: 3)
     let window = try makeWindow()
     window.isHidden = false
@@ -887,7 +887,7 @@ func viewsMadeInSpareTimeShow() async throws {
 private final class DocumentAboveBlock {
     let document: DocumentStorage
     let frames = Frames()
-    let queue: SpareTimeQueue
+    let queue: IdleQueue
     let scrollView: UIScrollView
     let surface: MarkdownSurfaceView
     let offsetAboveBlock: CGFloat
@@ -896,7 +896,7 @@ private final class DocumentAboveBlock {
 
     init(renderer: CodeBlockRenderer, isStreaming: Bool = false) async throws {
         let time = TestTime()
-        queue = SpareTimeQueue(now: { time.now })
+        queue = IdleQueue(now: { time.now })
         self.isStreaming = isStreaming
         if isStreaming {
             let frames = frames
@@ -922,7 +922,7 @@ private final class DocumentAboveBlock {
         surface = MarkdownSurfaceView(
             frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: document.layout.height)
         )
-        surface.spareTimeQueue = queue
+        surface.idleQueue = queue
         surface.layout = document.layout
         scrollView.addSubview(surface)
         scrollView.contentSize = surface.frame.size
@@ -1068,7 +1068,7 @@ func shownViewOffScreenMeasuresAtNewWidth() async throws {
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: document.layout.height)
     )
-    surface.spareTimeQueue = SpareTimeQueue(now: { 0 })
+    surface.idleQueue = IdleQueue(now: { 0 })
     surface.layout = document.layout
     scrollView.addSubview(surface)
     scrollView.contentSize = surface.frame.size
@@ -1178,7 +1178,7 @@ func slowClosedViewLeavesLiveViewsTheirBudget() async throws {
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
     )
-    surface.spareTimeQueue = SpareTimeQueue(now: { time.now })
+    surface.idleQueue = IdleQueue(now: { time.now })
     surface.layout = document.layout
     window.addSubview(surface)
     surface.layoutIfNeeded()
@@ -1192,7 +1192,7 @@ func slowClosedViewLeavesLiveViewsTheirBudget() async throws {
 @Test("Surfaces that share a queue make one view on screen in a turn past its frame budget")
 func surfacesShareTheViewOfALongTurn() async throws {
     let time = TestTime()
-    let queue = SpareTimeQueue(now: { time.now })
+    let queue = IdleQueue(now: { time.now })
     let first = await cachedCardDocument(count: 3)
     let second = await cachedCardDocument(count: 3)
     let window = try makeWindow()

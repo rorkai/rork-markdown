@@ -190,7 +190,7 @@ package final class CoreFontState: Sendable {
         package var range: Range<Int>
 
         /// The offset of the formula's opening delimiter in the source text, in UTF-16 code units,
-        /// which the formula's pieces in the display list keep.
+        /// which the formula's inline boxes in the display list keep.
         package var identity: UInt32
 
         /// Whether the formula's closing delimiter has arrived.
@@ -316,7 +316,7 @@ package final class CoreFontState: Sendable {
         /// The offset of the attachment's U+FFFC in the paragraph's UTF-8 text.
         package var offset: Int
 
-        /// The attachment's identity, which its piece in the display list keeps.
+        /// The attachment's identity, which its inline box in the display list keeps.
         package var identity: UInt32
 
         /// The width of the box in points, at least 0.
@@ -1014,9 +1014,9 @@ package final class CoreFontState: Sendable {
     ///
     /// The runs cover the text in order without gaps, and each names a font that ``add(_:)``
     /// added to this state. Empty text gives a display list without line groups. A paragraph with
-    /// formulas lays each one out as pieces of its display list, or as its text when the core
+    /// formulas lays each one out as inline boxes of its display list, or as its text when the core
     /// cannot typeset it, which ``CoreDisplayList/formulasShownAsSource()`` then names. Each
-    /// attachment is one piece. The attachments come in the order of the text, outside the
+    /// attachment is one inline box. The attachments come in the order of the text, outside the
     /// formulas.
     ///
     /// - Throws: ``Failure/status(_:)`` if the core refuses the runs, the formulas, the

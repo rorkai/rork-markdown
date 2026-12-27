@@ -27,15 +27,15 @@ enum DocumentGeometry {
     private struct Setting {
         var width: CGFloat = 370
         var textSize = TextSize.standard
-        var look = Look.standard
+        var style = Style.standard
 
         /// Whether the document arrives in the appends of ``DocumentAppends`` instead of whole.
         var isStreamed = false
 
         var name: String {
             var parts = ["\(Int(width))", textSize.rawValue]
-            if look == .custom {
-                parts.append(look.rawValue)
+            if style == .custom {
+                parts.append(style.rawValue)
             }
             if isStreamed {
                 parts.append("streamed")
@@ -58,7 +58,7 @@ enum DocumentGeometry {
         }
     }
 
-    private enum Look: String {
+    private enum Style: String {
         /// The look of a document that the app does not style.
         case standard
 
@@ -71,11 +71,11 @@ enum DocumentGeometry {
     private static let shortDocumentSettings =
         [320, 370, 700].flatMap { width in
             TextSize.allCases.map { Setting(width: width, textSize: $0) }
-        } + [Setting(look: .custom), Setting(isStreamed: true)]
+        } + [Setting(style: .custom), Setting(isStreamed: true)]
 
     /// The settings of the longer documents in `fixtures/documents`.
     private static let documentSettings = [
-        Setting(), Setting(width: 700), Setting(textSize: .largest), Setting(look: .custom),
+        Setting(), Setting(width: 700), Setting(textSize: .largest), Setting(style: .custom),
     ]
 
     /// The bytes of the longest document whose file has carets, selections and glyphs in each
@@ -148,7 +148,7 @@ enum DocumentGeometry {
         let standard = LayoutStyle.standard(for: traits)
         let storage = DocumentStorage(
             width: setting.width,
-            style: setting.look == .custom ? customStyle(from: standard) : standard,
+            style: setting.style == .custom ? customStyle(from: standard) : standard,
             pause: { duration in
                 await pause(for: duration, whileStreaming: setting.isStreamed)
             },

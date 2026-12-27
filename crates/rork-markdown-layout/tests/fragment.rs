@@ -277,12 +277,12 @@ fn a_line_grows_where_its_background_reaches_into_the_ink_above() -> Result {
 
 #[test]
 fn an_underline_breaks_around_descenders_and_a_strikethrough_does_not() -> Result {
-    let look = TextRun {
+    let run = TextRun {
         is_struck: true,
         is_underlined: true,
         ..plain(3)
     };
-    let layout = fragment("apa", &[look], &ParagraphStyle::default())?;
+    let layout = fragment("apa", &[run], &ParagraphStyle::default())?;
     assert!(layout.is_decorated());
     let drawn = edges(&layout.decorations(0..1, 1.0));
     let [struck, first, second] = drawn.as_slice() else {
@@ -297,11 +297,11 @@ fn an_underline_breaks_around_descenders_and_a_strikethrough_does_not() -> Resul
 
 #[test]
 fn decorations_of_some_lines_leave_out_the_others() -> Result {
-    let look = TextRun {
+    let run = TextRun {
         is_struck: true,
         ..plain(6)
     };
-    let layout = fragment("a\na\na\n", &[look], &ParagraphStyle::default())?;
+    let layout = fragment("a\na\na\n", &[run], &ParagraphStyle::default())?;
     let lines = |lines| {
         let drawn = layout.decorations(lines, 1.0);
         drawn.iter().map(|it| it.line).collect::<Vec<_>>()
@@ -318,11 +318,11 @@ fn a_strikethrough_narrower_than_its_thickness_draws() -> Result {
     if let Some(metrics) = &mut font.metrics {
         metrics.underline_thickness = 8.0;
     }
-    let look = TextRun {
+    let run = TextRun {
         is_struck: true,
         ..plain(1)
     };
-    let layout = fragment_in(font, "a", &[look], &ParagraphStyle::default())?;
+    let layout = fragment_in(font, "a", &[run], &ParagraphStyle::default())?;
     let drawn = edges(&layout.decorations(0..1, 1.0));
     let [(RectangleKind::Strikethrough, [left, _, right, _])] = drawn.as_slice() else {
         return Err(format!("{drawn:?} is not one strikethrough").into());
@@ -463,7 +463,7 @@ fn a_first_word_counts_with_the_text_before_it_on_its_line() -> Result {
 /// and are 20 points wide.
 fn row(is_right_to_left: bool, second: CellAlignment) -> Result<LayoutFragment> {
     let style = ParagraphStyle::default();
-    let look = TextRun {
+    let run = TextRun {
         background: Some(1),
         link: Some(0),
         is_underlined: true,
@@ -476,7 +476,7 @@ fn row(is_right_to_left: bool, second: CellAlignment) -> Result<LayoutFragment> 
         is_right_to_left,
     };
     with_fragment(font()?, "a\u{2028}p", &[plain(3)], &style, |first| {
-        with_fragment(font()?, "T ", &[look], &style, |other| {
+        with_fragment(font()?, "T ", &[run], &style, |other| {
             let mut cache = GlyphInkCache::default();
             let layouts = [layout(first, &mut cache), layout(other, &mut cache)];
             let cell = |layout, paragraphs, range, alignment, left| RowCell {

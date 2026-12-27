@@ -440,8 +440,8 @@ extension DocumentLayout {
         guard let first = selected.first, let last = selected.last else {
             return nil
         }
-        lazy var firstText = sourcedText(of: first.fragment)
-        lazy var lastText = selected.count == 1 ? firstText : sourcedText(of: last.fragment)
+        lazy var firstText = sourceMappedText(of: first.fragment)
+        lazy var lastText = selected.count == 1 ? firstText : sourceMappedText(of: last.fragment)
         let lower =
             first.range.lowerBound > 0
             ? firstText?.sourceStart(at: first.range.lowerBound)
@@ -473,9 +473,9 @@ extension DocumentLayout {
 
     /// Returns the text of a fragment with its places in the source, or `nil` when
     /// ``locatedRecords(of:)`` finds none.
-    private func sourcedText(of fragment: PlacedFragment) -> SourcedText? {
+    private func sourceMappedText(of fragment: PlacedFragment) -> SourceMappedText? {
         locatedRecords(of: fragment).map { shown, ranges in
-            SourcedText(fragment.layout.text, of: shown, ranges: ranges)
+            SourceMappedText(fragment.layout.text, of: shown, ranges: ranges)
         }
     }
 

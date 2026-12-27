@@ -14,7 +14,7 @@ const LEAST_TEXT_EMS: f64 = 6.0;
 /// The part of the width of a document that a table can take, in points from the left edge of the
 /// document.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct TableRoom {
+pub struct AvailableTableWidth {
     /// The left edge of the room.
     pub left: f64,
     /// The right edge of the room, which does not lie left of the left one.
@@ -26,7 +26,7 @@ pub struct TableRoom {
     pub direction: Option<WritingDirection>,
 }
 
-impl TableRoom {
+impl AvailableTableWidth {
     /// Returns the width of the room.
     #[must_use]
     pub fn width(&self) -> f64 {
@@ -87,7 +87,7 @@ impl TableColumns {
         count: usize,
         is_right_to_left: bool,
         metrics: &CellMetrics,
-        room: &TableRoom,
+        room: &AvailableTableWidth,
     ) -> Self {
         let mut texts = vec![0.0_f64; count];
         let mut pieces = texts.clone();
@@ -135,7 +135,7 @@ impl TableColumns {
         widths: Vec<f64>,
         is_right_to_left: bool,
         metrics: &CellMetrics,
-        room: &TableRoom,
+        room: &AvailableTableWidth,
     ) -> Self {
         let sides = metrics.left_padding + metrics.right_padding;
         let total = total(widths.iter().copied(), sides);

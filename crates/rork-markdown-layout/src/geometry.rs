@@ -73,10 +73,10 @@
 //! glyph's cluster, as a zero-width space does in a font without a glyph for it. A character that
 //! ends a line lies at the line's end in the paragraph's direction.
 //!
-//! A formula has caret stops only at its outer edges, which the boxes of its pieces place, also
-//! when it wraps onto several lines. A query that takes an offset inside a formula treats it as
-//! the formula's start, and a selection that holds part of a formula holds all of it. An attachment
-//! has a caret stop at each edge of its box. Its U+FFFC is a grapheme cluster of its own, as
+//! A formula has caret stops only at its outer edges, which its inline boxes place, also when it
+//! wraps onto several lines. A query that takes an offset inside a formula treats it as the
+//! formula's start, and a selection that holds part of a formula holds all of it. An attachment has
+//! a caret stop at each edge of its box. Its U+FFFC is a grapheme cluster of its own, as
 //! [`analysis`] describes, also where a combining mark follows it.
 //!
 //! At a boundary between two directions, and at the end of a line that wraps, one offset has two
@@ -129,7 +129,7 @@ use std::ops::Range;
 use icu_segmenter::GraphemeClusterSegmenter;
 
 use crate::analysis;
-use crate::display_list::{Line, LineGroup, LineGroupContents, Piece, WritingDirection};
+use crate::display_list::{InlineBox, Line, LineGroup, LineGroupContents, WritingDirection};
 use crate::shape::{narrow, shaping_hides};
 use crate::typesetter::{self, Indents, ParagraphStyle, ends_paragraph, is_tab_whitespace};
 
@@ -646,9 +646,9 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     /// indices name. The rectangles that [`Self::selection_rects`] gives for a range on the line
     /// lie at these edges when the range leaves out the character that ends the line. So one call
     /// tells what every such range covers, where a selection for each would walk the line each
-    /// time. A piece of a formula counts as one cluster, although a selection covers every piece of
-    /// a formula that it starts or ends inside. The part of a cluster after a line start inside it
-    /// counts as one too. When the paragraph has no such line, `out` ends up empty.
+    /// time. An inline box of a formula counts as one cluster, although a selection covers every
+    /// inline box of a formula that it starts or ends inside. The part of a cluster after a line
+    /// start inside it counts as one too. When the paragraph has no such line, `out` ends up empty.
     pub fn grapheme_edges(&self, group: usize, line: usize, out: &mut Vec<GraphemeEdges>) {
         out.clear();
         let Some(line) = self
@@ -892,7 +892,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
         if line
             .entries
             .iter()
-            .any(|(_, _, entry)| entry.piece_count > 0)
+            .any(|(_, _, entry)| entry.inline_box_count > 0)
         {
             let graphemes = self.graphemes(line);
             let index = graphemes.partition_point(|grapheme| grapheme.text.end <= offset);
@@ -1140,12 +1140,12 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     /// Returns the grapheme clusters of a line in the order of the text, each with the edges of
     /// its glyphs.
     ///
-    /// The work is linear in the length of the line. Boundaries, shaped clusters and pieces all
-    /// come in the order of the text, so each is visited once.
+    /// The work is linear in the length of the line. Boundaries, shaped clusters and inline boxes
+    /// all come in the order of the text, so each is visited once.
     fn graphemes(&self, line: &LineView) -> Vec<Grapheme> {
         let clusters = self.clusters(line);
         let text = self.line_units(line);
-        let mut pieces = clusters
+        let mut inline_boxes = clusters
             .iter()
             .filter(|span| span.object.is_some())
             .peekable();
@@ -1156,10 +1156,13 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
             .filter_map(|boundary| u32::try_from(boundary).ok())
             .map(|boundary| line.text.start + boundary)
         {
-            while let Some(piece) = pieces.next_if(|span| span.text.end <= boundary) {
-                boundaries.extend([piece.text.start, piece.text.end]);
+            while let Some(inline_box) = inline_boxes.next_if(|span| span.text.end <= boundary) {
+                boundaries.extend([inline_box.text.start, inline_box.text.end]);
             }
-            if pieces.peek().is_none_or(|span| span.text.start >= boundary) {
+            if inline_boxes
+                .peek()
+                .is_none_or(|span| span.text.start >= boundary)
+            {
                 boundaries.push(boundary);
             }
         }
@@ -1223,7 +1226,9 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
         let (text, whitespace, inside) = self.split_end_whitespace(graphemes, line);
         match line.direction {
             WritingDirection::LeftToRight => {
-                let content = pieces(text).map(Grapheme::right).fold(line.right, f32::max);
+                let content = inline_boxes(text)
+                    .map(Grapheme::right)
+                    .fold(line.right, f32::max);
                 let width = self.width.max(content);
                 let selection_start = text
                     .iter()
@@ -1238,7 +1243,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                 }
             }
             WritingDirection::RightToLeft => {
-                let limit = pieces(text)
+                let limit = inline_boxes(text)
                     .map(Grapheme::left)
                     .fold(line.left.min(0.0), f32::min);
                 for grapheme in whitespace {
@@ -1265,7 +1270,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
         if line.direction == WritingDirection::LeftToRight {
             let box_end = self.box_end(line, &graphemes);
             let (text, whitespace, _) = self.split_end_whitespace(&mut graphemes, line);
-            let limit = pieces(text)
+            let limit = inline_boxes(text)
                 .map(Grapheme::right)
                 .fold(box_end.max(line.right), f32::max);
             for grapheme in whitespace {
@@ -1282,7 +1287,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     ///
     /// The text that hangs starts where the first run of the line that the display list marks as
     /// hanging starts, or earlier where text that no glyph holds, such as a line feed, follows the
-    /// text that the line's other runs and its pieces hold. Whitespace that the line counts
+    /// text that the line's other runs and its inline boxes hold. Whitespace that the line counts
     /// toward its content never hangs, as a figure space before a break between grapheme clusters
     /// does not. The tabs and whitespace before it are those that [`is_tab_whitespace`] tells,
     /// whose advances reach the tabs' stops past the content's edge, as the typesetter places them.
@@ -1333,8 +1338,8 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                     content = content.max(run.text_start.saturating_add(run.text_length.into()));
                 }
             }
-            for piece in group.pieces_of(entry) {
-                content = content.max(piece.text_start.saturating_add(piece.text_length));
+            for inline_box in group.inline_boxes_of(entry) {
+                content = content.max(inline_box.text_start.saturating_add(inline_box.text_length));
             }
         }
         let start = hanging.min(content);
@@ -1383,25 +1388,28 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     /// The content is the text of the line before `suffix`. Its runs follow one another in visual
     /// order, so a run from `suffix` on comes before content when a run of content follows it, or
     /// when it runs from right to left and holds content too, because rule L2 of UAX #9 then puts
-    /// that content after it, as the typesetter finds it. A piece takes the place of its runs in
-    /// that order, and one without runs sits where its first run would be.
+    /// that content after it, as the typesetter finds it. An inline box takes the place of its runs
+    /// in that order, and one without runs sits where its first run would be.
     fn text_before_content(&self, line: &LineView, suffix: u32) -> Vec<Range<u32>> {
         let mut items = Vec::new();
         for (group_index, _, entry) in &line.entries {
             let Some(group) = self.group(*group_index) else {
                 continue;
             };
-            let mut pieces = group
-                .pieces_of(entry)
-                .map(|piece| {
-                    let runs = piece.first_run..piece.first_run.saturating_add(piece.run_count);
-                    let text = piece.text_start..piece.text_start.saturating_add(piece.text_length);
+            let mut inline_boxes = group
+                .inline_boxes_of(entry)
+                .map(|inline_box| {
+                    let runs = inline_box.first_run
+                        ..inline_box.first_run.saturating_add(inline_box.run_count);
+                    let text = inline_box.text_start
+                        ..inline_box.text_start.saturating_add(inline_box.text_length);
                     (runs, text)
                 })
                 .peekable();
             let mut held_until = entry.first_run;
             for (index, run) in (entry.first_run..).zip(group.runs_of(entry)) {
-                while let Some((runs, text)) = pieces.next_if(|(runs, _)| runs.start <= index) {
+                while let Some((runs, text)) = inline_boxes.next_if(|(runs, _)| runs.start <= index)
+                {
                     held_until = held_until.max(runs.end);
                     items.push((text, false));
                 }
@@ -1410,7 +1418,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                     items.push((run.text_start..end, run.bidi_level % 2 == 1));
                 }
             }
-            items.extend(pieces.map(|(_, text)| (text, false)));
+            items.extend(inline_boxes.map(|(_, text)| (text, false)));
         }
         let mut before = Vec::new();
         let mut content_after = false;
@@ -1444,8 +1452,8 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                 .is_none_or(|&unit| char::from_u32(u32::from(unit)).is_some_and(ends_paragraph))
     }
 
-    /// Returns the shaped clusters and pieces of a line in the order of the text, each with the
-    /// edges where its text starts and ends.
+    /// Returns the shaped clusters and inline boxes of a line in the order of the text, each with
+    /// the edges where its text starts and ends.
     ///
     /// A shaped cluster starts at the smallest pen position among its glyphs, which the line
     /// groups give. The first glyph's pen would not do, because a mark can have a negative advance
@@ -1460,15 +1468,19 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                 continue;
             };
             let pen_positions = self.groups.pen_positions(*group_index);
-            let mut piece_runs = Vec::new();
-            for piece in group.pieces_of(entry) {
-                spans.push(Span::from(&piece));
-                piece_runs.push(piece.first_run..piece.first_run + piece.run_count);
+            let mut inline_box_runs = Vec::new();
+            for inline_box in group.inline_boxes_of(entry) {
+                spans.push(Span::from(&inline_box));
+                inline_box_runs
+                    .push(inline_box.first_run..inline_box.first_run + inline_box.run_count);
             }
-            let mut piece_runs = piece_runs.into_iter().peekable();
+            let mut inline_box_runs = inline_box_runs.into_iter().peekable();
             for (run_index, run) in (entry.first_run..).zip(group.runs_of(entry)) {
-                while piece_runs.next_if(|runs| runs.end <= run_index).is_some() {}
-                if piece_runs
+                while inline_box_runs
+                    .next_if(|runs| runs.end <= run_index)
+                    .is_some()
+                {}
+                if inline_box_runs
                     .peek()
                     .is_some_and(|runs| runs.start <= run_index)
                 {
@@ -1806,35 +1818,35 @@ fn place_text_without_glyphs(graphemes: &mut [Grapheme], line: &LineView) {
     }
 }
 
-/// A shaped cluster or a piece, with the text it holds and the edges where that text starts and
-/// ends.
+/// A shaped cluster or an inline box, with the text it holds and the edges where that text starts
+/// and ends.
 #[derive(Debug)]
 struct Span {
     text: Range<u32>,
     start: f32,
     end: f32,
     direction: WritingDirection,
-    /// The text of the formula or the attachment that a piece belongs to.
+    /// The text of the formula or the attachment that an inline box belongs to.
     object: Option<Range<u32>>,
 }
 
-impl From<&Piece> for Span {
-    fn from(piece: &Piece) -> Self {
-        let (left, right) = (piece.left, piece.right.max(piece.left));
-        let (start, end, direction) = if piece.bidi_level % 2 == 1 {
+impl From<&InlineBox> for Span {
+    fn from(inline_box: &InlineBox) -> Self {
+        let (left, right) = (inline_box.left, inline_box.right.max(inline_box.left));
+        let (start, end, direction) = if inline_box.bidi_level % 2 == 1 {
             (right, left, WritingDirection::RightToLeft)
         } else {
             (left, right, WritingDirection::LeftToRight)
         };
-        let object_end = piece
+        let object_end = inline_box
             .object_text_start
-            .saturating_add(piece.object_text_length);
+            .saturating_add(inline_box.object_text_length);
         Self {
-            text: piece.text_start..piece.text_start + piece.text_length,
+            text: inline_box.text_start..inline_box.text_start + inline_box.text_length,
             start,
             end,
             direction,
-            object: Some(piece.object_text_start..object_end),
+            object: Some(inline_box.object_text_start..object_end),
         }
     }
 }
@@ -1861,9 +1873,9 @@ fn right_edge_before(graphemes: &[Grapheme], end: u32) -> f32 {
         .fold(f32::NEG_INFINITY, f32::max)
 }
 
-/// Returns the grapheme clusters of pieces among `graphemes`, whose boxes can reach past the
+/// Returns the grapheme clusters of inline boxes among `graphemes`, whose boxes can reach past the
 /// content edges of their line where they scroll sideways.
-fn pieces(graphemes: &[Grapheme]) -> impl Iterator<Item = &Grapheme> {
+fn inline_boxes(graphemes: &[Grapheme]) -> impl Iterator<Item = &Grapheme> {
     graphemes
         .iter()
         .filter(|grapheme| grapheme.object.is_some())

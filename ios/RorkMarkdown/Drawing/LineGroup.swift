@@ -20,12 +20,12 @@ package struct LineGroup: Sendable {
         /// The baseline, on which the glyphs of the line's runs sit.
         package var baseline: Float
 
-        /// The top of what the line's glyphs and the boxes of its pieces cover, which can lie above
-        /// the line box.
+        /// The top of what the line's glyphs and its inline boxes cover, which can lie above the
+        /// line box.
         package var inkTop: Float
 
-        /// The bottom of what the line's glyphs and the boxes of its pieces cover, which can lie
-        /// below the line box.
+        /// The bottom of what the line's glyphs and its inline boxes cover, which can lie below the
+        /// line box.
         package var inkBottom: Float
 
         /// The top of the ink that the lines around stay clear of, or ``inkTop`` in a line without
@@ -41,22 +41,22 @@ package struct LineGroup: Sendable {
         package var clearInkBottom: Float
 
         /// The left edge of the line's content, without the whitespace at the line's logical end
-        /// and with every piece that does not scroll.
+        /// and with every inline box that does not scroll.
         package var left: Float
 
         /// The right edge of the line's content, without the whitespace at the line's logical end
-        /// and with every piece that does not scroll.
+        /// and with every inline box that does not scroll.
         package var right: Float
 
         /// The line's text range.
         package var textRange: Range<Int>
 
         /// The indices of the line's runs in the line group, in visual order apart from the runs
-        /// inside a formula piece.
+        /// inside a formula inline box.
         package var runIndices: Range<Int>
 
-        /// The indices of the line's pieces in the line group, in visual order.
-        package var pieceIndices: Range<Int>
+        /// The indices of the line's inline boxes in the line group, in visual order.
+        package var inlineBoxIndices: Range<Int>
 
         /// The paragraph's direction.
         package var writingDirection: NSWritingDirection
@@ -98,7 +98,7 @@ package struct LineGroup: Sendable {
         package var advance: Float
 
         /// The indices of the run's glyphs in the line group, in visual order unless the run lies
-        /// inside a formula piece.
+        /// inside a formula inline box.
         package var glyphIndices: Range<Int>
 
         /// The indices of the run's vertical offsets in the line group.
@@ -195,41 +195,42 @@ package struct LineGroup: Sendable {
     /// line may break.
     ///
     /// An attachment is a box in which the host shows a picture or another view of its own. A
-    /// display formula is one piece, which has a line of its own unless it follows other text, such
-    /// as the marker of a list item. The piece's box, not its glyphs, gives its caret positions and
-    /// hit area, and the runs of a formula and their glyphs may overlap and come in any order.
-    package struct Piece: Equatable, Sendable {
+    /// display formula is one inline box, which has a line of its own unless it follows other text,
+    /// such as the marker of a list item. The inline box, not its glyphs, gives its caret positions
+    /// and hit area, and the runs of a formula and their glyphs may overlap and come in any order.
+    package struct InlineBox: Equatable, Sendable {
         /// The identity of the formula, which is the offset of its opening delimiter in the source
         /// text, in UTF-16 code units, or the identity that the host gave the attachment.
         package var objectID: Int
 
-        /// The text range of the attachment or of the whole formula, which every piece of the
+        /// The text range of the attachment or of the whole formula, which every inline box of the
         /// formula repeats.
         package var objectTextRange: Range<Int>
 
-        /// The piece's text range, at least one code unit long, inside the object's and the line's.
+        /// The inline box's text range, at least one code unit long, inside the object's and the
+        /// line's.
         package var textRange: Range<Int>
 
-        /// The left edge of the piece's box, at or left of its right edge.
+        /// The left edge of the inline box, at or left of its right edge.
         package var left: Float
 
-        /// The right edge of the piece's box.
+        /// The right edge of the inline box.
         package var right: Float
 
-        /// The height of the piece's box above the line's baseline.
+        /// The height of the inline box above the line's baseline.
         package var height: Float
 
-        /// The depth of the piece's box below the line's baseline, which can be negative but not
+        /// The depth of the inline box below the line's baseline, which can be negative but not
         /// below the negative of the height.
         package var depth: Float
 
-        /// The indices of the piece's runs in the line group, inside its line's runs.
+        /// The indices of the inline box's runs in the line group, inside its line's runs.
         package var runIndices: Range<Int>
 
-        /// The indices of the piece's rectangles in the line group.
+        /// The indices of the inline box's rectangles in the line group.
         package var rectangleIndices: Range<Int>
 
-        /// The indices of the piece's strokes in the line group.
+        /// The indices of the inline box's strokes in the line group.
         package var strokeIndices: Range<Int>
 
         /// The bidi level, at most 126, which is even for left to right and odd for right to left.
@@ -237,11 +238,11 @@ package struct LineGroup: Sendable {
         /// The content of a formula always runs from left to right.
         package var bidiLevel: UInt8
 
-        /// Whether the piece is an attachment, which has no runs, rectangles or strokes and does
-        /// not scroll.
+        /// Whether the inline box is an attachment, which has no runs, rectangles or strokes and
+        /// does not scroll.
         package var isAttachment: Bool
 
-        /// Whether the piece is wider than its line and scrolls sideways in a view of its own,
+        /// Whether the inline box is wider than its line and scrolls sideways in a view of its own,
         /// where a renderer draws its runs, rectangles and strokes.
         package var scrolls: Bool
     }
@@ -305,8 +306,8 @@ package struct LineGroup: Sendable {
     /// The number of strokes, which can be 0.
     package let strokeCount: Int
 
-    /// The number of pieces, which can be 0.
-    package let pieceCount: Int
+    /// The number of inline boxes, which can be 0.
+    package let inlineBoxCount: Int
 
     private let linesStart: Int
     private let runsStart: Int
@@ -314,7 +315,7 @@ package struct LineGroup: Sendable {
     private let verticalOffsetsStart: Int
     private let rectanglesStart: Int
     private let strokesStart: Int
-    private let piecesStart: Int
+    private let inlineBoxesStart: Int
 
     /// Reads a copy of a line group's bytes after checking every rule of the format.
     ///
@@ -340,7 +341,7 @@ package struct LineGroup: Sendable {
         }
         self.init(reading: bytes)
         guard Int(bytes.uint32(at: 12)) == bytes.count,
-            piecesStart + pieceCount * Self.pieceLength == bytes.count
+            inlineBoxesStart + inlineBoxCount * Self.pieceLength == bytes.count
         else {
             throw .length
         }
@@ -349,15 +350,15 @@ package struct LineGroup: Sendable {
         }
         try checkFloats()
         try checkLineRuns()
-        try checkLinePieces()
+        try checkLineInlineBoxes()
         try checkLineText()
         try checkRunGlyphs()
         try checkRunVerticalOffsets()
         try checkRunText()
         try checkClusters()
-        try checkPieceRuns()
-        try checkPieceDecorations()
-        try checkPieceText()
+        try checkInlineBoxRuns()
+        try checkInlineBoxDecorations()
+        try checkInlineBoxText()
         try checkBounds()
     }
 
@@ -378,14 +379,14 @@ package struct LineGroup: Sendable {
         verticalOffsetCount = Int(bytes.uint32(at: 28))
         rectangleCount = Int(bytes.uint32(at: 32))
         strokeCount = Int(bytes.uint32(at: 36))
-        pieceCount = Int(bytes.uint32(at: 40))
+        inlineBoxCount = Int(bytes.uint32(at: 40))
         linesStart = Int(bytes.uint32(at: 8))
         runsStart = linesStart + lineCount * Self.lineLength
         glyphsStart = runsStart + runCount * Self.runLength
         verticalOffsetsStart = glyphsStart + glyphCount * Self.glyphLength
         rectanglesStart = verticalOffsetsStart + verticalOffsetCount * Self.verticalOffsetLength
         strokesStart = rectanglesStart + rectangleCount * Self.rectangleLength
-        piecesStart = strokesStart + strokeCount * Self.strokeLength
+        inlineBoxesStart = strokesStart + strokeCount * Self.strokeLength
     }
 
     /// The lines in order from the top.
@@ -414,7 +415,7 @@ package struct LineGroup: Sendable {
         let start = linesStart + index * Self.lineLength
         let textStart = Int(uint32(at: start + 28))
         let firstRun = Int(uint32(at: start + 36))
-        let firstPiece = Int(uint32(at: start + 44))
+        let firstInlineBox = Int(uint32(at: start + 44))
         return Line(
             top: float(at: start),
             height: float(at: start + 4),
@@ -427,7 +428,7 @@ package struct LineGroup: Sendable {
             right: float(at: start + 24),
             textRange: textStart..<(textStart + Int(uint32(at: start + 32))),
             runIndices: firstRun..<(firstRun + Int(uint32(at: start + 40))),
-            pieceIndices: firstPiece..<(firstPiece + Int(uint32(at: start + 48))),
+            inlineBoxIndices: firstInlineBox..<(firstInlineBox + Int(uint32(at: start + 48))),
             writingDirection: bytes[start + 52] == 1 ? .rightToLeft : .leftToRight
         )
     }
@@ -534,20 +535,20 @@ package struct LineGroup: Sendable {
         )
     }
 
-    /// Returns a piece.
+    /// Returns an inline box.
     ///
-    /// - Parameter index: The piece's index, less than ``pieceCount``.
-    /// - Returns: The piece at `index`. A line's ``Line/pieceIndices`` give the indices of
-    ///   its pieces.
-    package func piece(at index: Int) -> Piece {
-        let start = piecesStart + index * Self.pieceLength
+    /// - Parameter index: The inline box's index, less than ``inlineBoxCount``.
+    /// - Returns: The inline box at `index`. A line's ``Line/inlineBoxIndices`` give the indices of
+    ///   its inline boxes.
+    package func inlineBox(at index: Int) -> InlineBox {
+        let start = inlineBoxesStart + index * Self.pieceLength
         let objectStart = Int(uint32(at: start + 4))
         let textStart = Int(uint32(at: start + 12))
         let firstRun = Int(uint32(at: start + 36))
         let firstRectangle = Int(uint32(at: start + 44))
         let firstStroke = Int(uint32(at: start + 52))
         let flags = bytes[start + 60]
-        return Piece(
+        return InlineBox(
             objectID: Int(uint32(at: start)),
             objectTextRange: objectStart..<(objectStart + Int(uint32(at: start + 8))),
             textRange: textStart..<(textStart + Int(uint32(at: start + 16))),
@@ -584,8 +585,8 @@ package struct LineGroup: Sendable {
         for stroke in 0..<strokeCount {
             offsets += (1..<6).map { strokesStart + stroke * Self.strokeLength + $0 * 4 }
         }
-        for piece in 0..<pieceCount {
-            offsets += (5..<9).map { piecesStart + piece * Self.pieceLength + $0 * 4 }
+        for piece in 0..<inlineBoxCount {
+            offsets += (5..<9).map { inlineBoxesStart + piece * Self.pieceLength + $0 * 4 }
         }
         guard offsets.allSatisfy({ float(at: $0).isFinite }) else {
             throw .float
@@ -606,17 +607,17 @@ package struct LineGroup: Sendable {
         }
     }
 
-    private func checkLinePieces() throws(LineGroupError) {
+    private func checkLineInlineBoxes() throws(LineGroupError) {
         var next = 0
         for index in 0..<lineCount {
             let pieces = rawRange(at: linesStart + index * Self.lineLength + 44)
-            guard pieces.first == next, let end = pieces.end, end <= pieceCount else {
-                throw .linePieces
+            guard pieces.first == next, let end = pieces.end, end <= inlineBoxCount else {
+                throw .lineInlineBoxes
             }
             next = end
         }
-        guard next == pieceCount else {
-            throw .linePieces
+        guard next == inlineBoxCount else {
+            throw .lineInlineBoxes
         }
     }
 
@@ -690,57 +691,57 @@ package struct LineGroup: Sendable {
         }
     }
 
-    private func checkPieceRuns() throws(LineGroupError) {
+    private func checkInlineBoxRuns() throws(LineGroupError) {
         var previousEnd = 0
         for line in lines {
-            for index in line.pieceIndices {
-                let start = piecesStart + index * Self.pieceLength
+            for index in line.inlineBoxIndices {
+                let start = inlineBoxesStart + index * Self.pieceLength
                 let runs = rawRange(at: start + 36)
                 guard runs.first >= max(previousEnd, line.runIndices.lowerBound),
                     let end = runs.end, end <= line.runIndices.upperBound
                 else {
-                    throw .pieceRuns
+                    throw .inlineBoxRuns
                 }
                 previousEnd = end
             }
         }
     }
 
-    private func checkPieceDecorations() throws(LineGroupError) {
+    private func checkInlineBoxDecorations() throws(LineGroupError) {
         var rectanglesEnd = 0
         var strokesEnd = 0
-        for index in 0..<pieceCount {
-            let start = piecesStart + index * Self.pieceLength
+        for index in 0..<inlineBoxCount {
+            let start = inlineBoxesStart + index * Self.pieceLength
             let rectangles = rawRange(at: start + 44)
             let strokes = rawRange(at: start + 52)
             guard rectangles.first >= rectanglesEnd, let rectangleEnd = rectangles.end,
                 rectangleEnd <= rectangleCount, strokes.first >= strokesEnd,
                 let strokeEnd = strokes.end, strokeEnd <= strokeCount
             else {
-                throw .pieceDecorations
+                throw .inlineBoxDecorations
             }
             rectanglesEnd = rectangleEnd
             strokesEnd = strokeEnd
         }
     }
 
-    private func checkPieceText() throws(LineGroupError) {
+    private func checkInlineBoxText() throws(LineGroupError) {
         for line in lines {
-            for index in line.pieceIndices {
-                let piece = piece(at: index)
-                let text = piece.textRange
-                let runsInside = piece.runIndices.allSatisfy { runIndex in
+            for index in line.inlineBoxIndices {
+                let inlineBox = inlineBox(at: index)
+                let text = inlineBox.textRange
+                let runsInside = inlineBox.runIndices.allSatisfy { runIndex in
                     let runText = run(at: runIndex).textRange
                     return runText.lowerBound >= text.lowerBound
                         && runText.upperBound <= text.upperBound
                 }
-                guard !text.isEmpty, text.lowerBound >= piece.objectTextRange.lowerBound,
-                    text.upperBound <= piece.objectTextRange.upperBound,
+                guard !text.isEmpty, text.lowerBound >= inlineBox.objectTextRange.lowerBound,
+                    text.upperBound <= inlineBox.objectTextRange.upperBound,
                     text.lowerBound >= line.textRange.lowerBound,
                     text.upperBound <= line.textRange.upperBound,
-                    piece.bidiLevel <= Self.maximumBidiLevel, runsInside
+                    inlineBox.bidiLevel <= Self.maximumBidiLevel, runsInside
                 else {
-                    throw .pieceText
+                    throw .inlineBoxText
                 }
             }
         }
@@ -779,14 +780,14 @@ package struct LineGroup: Sendable {
             }
         }
         for line in lines {
-            for index in line.pieceIndices {
-                let piece = piece(at: index)
-                let pieceTop = line.baseline - piece.height
-                let pieceBottom = line.baseline + piece.depth
-                let insideEdges = piece.left >= line.left && piece.right <= line.right
-                guard piece.left <= piece.right, -piece.height <= piece.depth,
-                    pieceTop >= line.clearInkTop,
-                    pieceBottom <= line.clearInkBottom, piece.scrolls || insideEdges
+            for index in line.inlineBoxIndices {
+                let inlineBox = inlineBox(at: index)
+                let inlineBoxTop = line.baseline - inlineBox.height
+                let inlineBoxBottom = line.baseline + inlineBox.depth
+                let insideEdges = inlineBox.left >= line.left && inlineBox.right <= line.right
+                guard inlineBox.left <= inlineBox.right, -inlineBox.height <= inlineBox.depth,
+                    inlineBoxTop >= line.clearInkTop,
+                    inlineBoxBottom <= line.clearInkBottom, inlineBox.scrolls || insideEdges
                 else {
                     throw .bounds
                 }
@@ -843,8 +844,8 @@ package enum LineGroupError: Error, Equatable, Sendable {
     /// A line's runs do not follow the previous line's runs, or the lines miss a run.
     case lineRuns
 
-    /// A line's pieces do not follow the previous line's pieces, or the lines miss one.
-    case linePieces
+    /// A line's inline boxes do not follow the previous line's inline boxes, or the lines miss one.
+    case lineInlineBoxes
 
     /// A line's text starts before the previous line's ends, or its direction is unknown.
     case lineText
@@ -861,24 +862,24 @@ package enum LineGroupError: Error, Equatable, Sendable {
     /// A glyph's cluster starts at or after the end of its run's text range.
     case cluster
 
-    /// A piece's runs lie outside its line's runs or start before the end of the previous piece's
-    /// runs.
-    case pieceRuns
+    /// An inline box's runs lie outside its line's runs or start before the end of the previous
+    /// inline box's runs.
+    case inlineBoxRuns
 
-    /// A piece's rectangles or strokes lie outside their arrays or start before the end of the
-    /// previous piece's.
-    case pieceDecorations
+    /// An inline box's rectangles or strokes lie outside their arrays or start before the end of
+    /// the previous inline box's.
+    case inlineBoxDecorations
 
-    /// A piece's text range is empty or outside its object's or its line's, one of its runs has a
-    /// text range outside the piece's, or its bidi level is above 126.
-    case pieceText
+    /// An inline box's text range is empty or outside its object's or its line's, one of its runs
+    /// has a text range outside the inline box's, or its bidi level is above 126.
+    case inlineBoxText
 
     /// The header's top or bottom does not contain a line, a rectangle or a stroke, a size is
     /// negative, or a range of heights is inverted or reaches outside the one that holds it.
     ///
-    /// The ink that the lines around stay clear of lies inside a line's ink, and the boxes of the
-    /// line's pieces lie inside the ink that the lines around stay clear of. A piece's box also lies
-    /// inside the line's content edges when the piece does not scroll.
+    /// The ink that the lines around stay clear of lies inside a line's ink, and the line's inline
+    /// boxes lie inside the ink that the lines around stay clear of. An inline box also lies inside
+    /// the line's content edges when the inline box does not scroll.
     case bounds
 
     /// The check's name in `docs/DisplayList.md`, such as `header-length`.
@@ -892,15 +893,15 @@ package enum LineGroupError: Error, Equatable, Sendable {
         case .limit: "limit"
         case .float: "float"
         case .lineRuns: "line-runs"
-        case .linePieces: "line-pieces"
+        case .lineInlineBoxes: "line-pieces"
         case .lineText: "line-text"
         case .runGlyphs: "run-glyphs"
         case .runOffsets: "run-offsets"
         case .runText: "run-text"
         case .cluster: "cluster"
-        case .pieceRuns: "piece-runs"
-        case .pieceDecorations: "piece-decorations"
-        case .pieceText: "piece-text"
+        case .inlineBoxRuns: "piece-runs"
+        case .inlineBoxDecorations: "piece-decorations"
+        case .inlineBoxText: "piece-text"
         case .bounds: "bounds"
         }
     }

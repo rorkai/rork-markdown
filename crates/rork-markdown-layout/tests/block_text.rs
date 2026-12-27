@@ -486,8 +486,8 @@ fn a_row_joins_the_texts_of_its_cells_with_tabs() -> Result {
             assert_eq!(own.cells.len(), 1);
             assert_eq!(own.cells[0].range.end as usize, own.text.len());
             let shown = if text(own) == "\u{200B}" {
-                let look = own.runs.first().ok_or("no run")?;
-                assert_eq!(cell.look, TextRun { end: 0, ..*look });
+                let run = own.runs.first().ok_or("no run")?;
+                assert_eq!(cell.run, TextRun { end: 0, ..*run });
                 &[]
             } else {
                 &own.text[..]
@@ -530,7 +530,7 @@ fn a_font_that_the_state_lacks_leaves_no_text() {
 }
 
 /// Returns the text of each run with its font, its color and its link.
-fn looks(block: &BlockText) -> Vec<(String, u16, u32, Option<u32>)> {
+fn attributes(block: &BlockText) -> Vec<(String, u16, u32, Option<u32>)> {
     let mut start = 0;
     let runs = block.runs.iter().map(|run| {
         let text = &block.text[start..run.end as usize];
@@ -576,7 +576,7 @@ fn cell(row: &str, before: usize) -> Result<BlockText> {
 }
 
 #[test]
-fn emphasis_code_spans_and_links_change_the_look_of_their_text() -> Result {
+fn emphasis_code_spans_and_links_change_the_attributes_of_their_text() -> Result {
     let (_, block) = built("a **b *c*** `d` [e *f*](x)\n", None)?;
     let expected = [
         ("a ", 10, 0, None),
@@ -588,9 +588,9 @@ fn emphasis_code_spans_and_links_change_the_look_of_their_text() -> Result {
         ("e ", 10, 4, Some(0)),
         ("f", 210, 4, Some(0)),
     ];
-    let looks = looks(&block);
+    let attributes = attributes(&block);
     assert_eq!(
-        looks,
+        attributes,
         expected.map(|(text, font, color, link)| (text.into(), font, color, link))
     );
     assert_eq!(block.runs[4].background, Some(3));

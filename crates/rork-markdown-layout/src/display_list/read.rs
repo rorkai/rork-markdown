@@ -1,9 +1,10 @@
 use std::fmt;
 
 use super::{
-    GLYPH_LENGTH, Glyph, HEADER_LENGTH, LINE_LENGTH, Line, LineGroupContents, MAGIC, MAJOR_VERSION,
-    MAX_BIDI_LEVEL, MAX_GLYPHS, MAX_LINES, PIECE_LENGTH, Piece, RECTANGLE_LENGTH, RUN_LENGTH,
-    Rectangle, RectangleKind, Run, STROKE_LENGTH, Stroke, VERTICAL_OFFSET_LENGTH, WritingDirection,
+    GLYPH_LENGTH, Glyph, HEADER_LENGTH, INLINE_BOX_LENGTH, InlineBox, LINE_LENGTH, Line,
+    LineGroupContents, MAGIC, MAJOR_VERSION, MAX_BIDI_LEVEL, MAX_GLYPHS, MAX_LINES,
+    RECTANGLE_LENGTH, RUN_LENGTH, Rectangle, RectangleKind, Run, STROKE_LENGTH, Stroke,
+    VERTICAL_OFFSET_LENGTH, WritingDirection,
 };
 
 const FLAG_CONTINUES_FROM_PREVIOUS: u32 = 1;
@@ -11,8 +12,8 @@ const FLAG_CONTINUES_INTO_NEXT: u32 = 1 << 1;
 const RUN_FLAG_VERTICAL_OFFSETS: u8 = 1;
 const RUN_FLAG_COLOR_GLYPHS: u8 = 1 << 1;
 const RUN_FLAG_HANGS: u8 = 1 << 2;
-const PIECE_FLAG_SCROLLS: u8 = 1;
-const PIECE_FLAG_ATTACHMENT: u8 = 1 << 1;
+const INLINE_BOX_FLAG_SCROLLS: u8 = 1;
+const INLINE_BOX_FLAG_ATTACHMENT: u8 = 1 << 1;
 
 /// The check of `docs/DisplayList.md` that a line group fails.
 ///
@@ -37,8 +38,8 @@ pub enum Error {
     Float,
     /// The lines do not cover the runs in order.
     LineRuns,
-    /// The lines do not cover the pieces in order.
-    LinePieces,
+    /// The lines do not cover the inline boxes in order.
+    LineInlineBoxes,
     /// A line's text range starts before the previous line's ends, or its direction is unknown.
     LineText,
     /// A run has no glyph, or the runs do not cover the glyphs in order.
@@ -49,23 +50,23 @@ pub enum Error {
     RunText,
     /// A glyph's cluster starts at or after the end of its run's text range.
     Cluster,
-    /// A piece's runs lie outside its line's runs or start before the end of the previous piece's
-    /// runs.
-    PieceRuns,
-    /// A piece's rectangles or strokes lie outside their arrays or start before the end of the
-    /// previous piece's.
-    PieceDecorations,
-    /// A piece's text range is empty or lies outside its object's or its line's, one of its runs
-    /// has a text range outside the piece's, or the piece's bidi level is more than
+    /// An inline box's runs lie outside its line's runs or start before the end of the previous
+    /// inline box's runs.
+    InlineBoxRuns,
+    /// An inline box's rectangles or strokes lie outside their arrays or start before the end of
+    /// the previous inline box's.
+    InlineBoxDecorations,
+    /// An inline box's text range is empty or lies outside its object's or its line's, one of its
+    /// runs has a text range outside the inline box's, or the inline box's bidi level is more than
     /// [`MAX_BIDI_LEVEL`].
-    PieceText,
+    InlineBoxText,
     /// The header's top and bottom do not contain every line, rectangle and stroke, a size is
     /// negative, or a range of heights is inverted or reaches outside the one that holds it.
     ///
     /// A size is a line's height, a rectangle's width or height, or a stroke's thickness. The ink
-    /// that the lines around stay clear of lies inside a line's ink, and the boxes of the line's
-    /// pieces lie inside the ink that the lines around stay clear of. A piece's box also lies inside
-    /// the line's content edges when the piece does not scroll.
+    /// that the lines around stay clear of lies inside a line's ink, and the line's inline boxes
+    /// lie inside the ink that the lines around stay clear of. An inline box also lies inside the
+    /// line's content edges when the inline box does not scroll.
     Bounds,
 }
 
@@ -82,15 +83,15 @@ impl Error {
             Self::Limit => "limit",
             Self::Float => "float",
             Self::LineRuns => "line-runs",
-            Self::LinePieces => "line-pieces",
+            Self::LineInlineBoxes => "line-pieces",
             Self::LineText => "line-text",
             Self::RunGlyphs => "run-glyphs",
             Self::RunOffsets => "run-offsets",
             Self::RunText => "run-text",
             Self::Cluster => "cluster",
-            Self::PieceRuns => "piece-runs",
-            Self::PieceDecorations => "piece-decorations",
-            Self::PieceText => "piece-text",
+            Self::InlineBoxRuns => "piece-runs",
+            Self::InlineBoxDecorations => "piece-decorations",
+            Self::InlineBoxText => "piece-text",
             Self::Bounds => "bounds",
         }
     }
@@ -143,14 +144,14 @@ pub struct LineGroup<'a> {
     vertical_offset_count: usize,
     rectangle_count: usize,
     stroke_count: usize,
-    piece_count: usize,
+    inline_box_count: usize,
     lines_at: usize,
     runs_at: usize,
     glyphs_at: usize,
     vertical_offsets_at: usize,
     rectangles_at: usize,
     strokes_at: usize,
-    pieces_at: usize,
+    inline_boxes_at: usize,
 }
 
 impl<'a> LineGroup<'a> {
@@ -183,7 +184,7 @@ impl<'a> LineGroup<'a> {
         let vertical_offset_count = u32_at(bytes, 28) as usize;
         let rectangle_count = u32_at(bytes, 32) as usize;
         let stroke_count = u32_at(bytes, 36) as usize;
-        let piece_count = u32_at(bytes, 40) as usize;
+        let inline_box_count = u32_at(bytes, 40) as usize;
         let lines_at = header_length;
         let runs_at = array_end(lines_at, line_count, LINE_LENGTH);
         let glyphs_at = runs_at.and_then(|at| array_end(at, run_count, RUN_LENGTH));
@@ -192,22 +193,22 @@ impl<'a> LineGroup<'a> {
             .and_then(|at| array_end(at, vertical_offset_count, VERTICAL_OFFSET_LENGTH));
         let strokes_at =
             rectangles_at.and_then(|at| array_end(at, rectangle_count, RECTANGLE_LENGTH));
-        let pieces_at = strokes_at.and_then(|at| array_end(at, stroke_count, STROKE_LENGTH));
-        let end = pieces_at.and_then(|at| array_end(at, piece_count, PIECE_LENGTH));
+        let inline_boxes_at = strokes_at.and_then(|at| array_end(at, stroke_count, STROKE_LENGTH));
+        let end = inline_boxes_at.and_then(|at| array_end(at, inline_box_count, INLINE_BOX_LENGTH));
         let (
             Some(runs_at),
             Some(glyphs_at),
             Some(vertical_offsets_at),
             Some(rectangles_at),
             Some(strokes_at),
-            Some(pieces_at),
+            Some(inline_boxes_at),
         ) = (
             runs_at,
             glyphs_at,
             vertical_offsets_at,
             rectangles_at,
             strokes_at,
-            pieces_at,
+            inline_boxes_at,
         )
         else {
             return Err(Error::Length);
@@ -230,26 +231,26 @@ impl<'a> LineGroup<'a> {
             vertical_offset_count,
             rectangle_count,
             stroke_count,
-            piece_count,
+            inline_box_count,
             lines_at,
             runs_at,
             glyphs_at,
             vertical_offsets_at,
             rectangles_at,
             strokes_at,
-            pieces_at,
+            inline_boxes_at,
         };
         group.check_floats()?;
         group.check_line_runs()?;
-        group.check_line_pieces()?;
+        group.check_line_inline_boxes()?;
         group.check_line_text()?;
         group.check_run_glyphs()?;
         group.check_run_offsets()?;
         group.check_run_text()?;
         group.check_clusters()?;
-        group.check_piece_runs()?;
-        group.check_piece_decorations()?;
-        group.check_piece_text()?;
+        group.check_inline_box_runs()?;
+        group.check_inline_box_decorations()?;
+        group.check_inline_box_text()?;
         group.check_bounds()?;
         Ok(group)
     }
@@ -328,10 +329,10 @@ impl<'a> LineGroup<'a> {
         self.stroke_count
     }
 
-    /// Returns the number of pieces.
+    /// Returns the number of inline boxes.
     #[must_use]
-    pub fn piece_count(&self) -> usize {
-        self.piece_count
+    pub fn inline_box_count(&self) -> usize {
+        self.inline_box_count
     }
 
     /// Returns the line at an index, or `None` past the last line.
@@ -370,10 +371,10 @@ impl<'a> LineGroup<'a> {
         (index < self.stroke_count).then(|| self.decode_stroke(index))
     }
 
-    /// Returns the piece at an index, or `None` past the last piece.
+    /// Returns the inline box at an index, or `None` past the last inline box.
     #[must_use]
-    pub fn piece(&self, index: usize) -> Option<Piece> {
-        (index < self.piece_count).then(|| self.decode_piece(index))
+    pub fn inline_box(&self, index: usize) -> Option<InlineBox> {
+        (index < self.inline_box_count).then(|| self.decode_inline_box(index))
     }
 
     /// Returns the lines in the order they are stored, which a writer keeps from top to bottom.
@@ -381,8 +382,8 @@ impl<'a> LineGroup<'a> {
         (0..self.line_count).map(|index| self.decode_line(index))
     }
 
-    /// Returns a line's runs in visual order, apart from the runs inside a formula piece, which
-    /// come in the order the writer chose.
+    /// Returns a line's runs in visual order, apart from the runs inside a formula inline box,
+    /// which come in the order the writer chose.
     ///
     /// The line comes from this line group. For any other line, the iterator stops at the last
     /// run of this line group.
@@ -391,7 +392,7 @@ impl<'a> LineGroup<'a> {
         indices.map(|index| self.decode_run(index))
     }
 
-    /// Returns a run's glyphs in visual order, unless the run lies inside a formula piece.
+    /// Returns a run's glyphs in visual order, unless the run lies inside a formula inline box.
     ///
     /// The run comes from this line group. For any other run, the iterator stops at the last
     /// glyph of this line group.
@@ -424,14 +425,18 @@ impl<'a> LineGroup<'a> {
         (0..self.stroke_count).map(|index| self.decode_stroke(index))
     }
 
-    /// Returns a line's pieces in visual order.
+    /// Returns a line's inline boxes in visual order.
     ///
     /// The line comes from this line group. For any other line, the iterator stops at the last
-    /// piece of this line group. A piece's runs, rectangles and strokes are ranges of indices that
-    /// [`LineGroup::run`], [`LineGroup::rectangle`] and [`LineGroup::stroke`] read.
-    pub fn pieces_of(&self, line: &Line) -> impl Iterator<Item = Piece> + '_ {
-        let indices = bounded(line.first_piece, line.piece_count, self.piece_count);
-        indices.map(|index| self.decode_piece(index))
+    /// inline box of this line group. An inline box's runs, rectangles and strokes are ranges of
+    /// indices that [`LineGroup::run`], [`LineGroup::rectangle`] and [`LineGroup::stroke`] read.
+    pub fn inline_boxes_of(&self, line: &Line) -> impl Iterator<Item = InlineBox> + '_ {
+        let indices = bounded(
+            line.first_inline_box,
+            line.inline_box_count,
+            self.inline_box_count,
+        );
+        indices.map(|index| self.decode_inline_box(index))
     }
 
     /// Returns what the line group holds that this version of the format defines, as values.
@@ -456,8 +461,8 @@ impl<'a> LineGroup<'a> {
                 .collect(),
             rectangles: self.rectangles().collect(),
             strokes: self.strokes().collect(),
-            pieces: (0..self.piece_count)
-                .map(|index| self.decode_piece(index))
+            inline_boxes: (0..self.inline_box_count)
+                .map(|index| self.decode_inline_box(index))
                 .collect(),
             pen_positions: Vec::new(),
         }
@@ -480,8 +485,8 @@ impl<'a> LineGroup<'a> {
             text_length: u32_at(bytes, at + 32),
             first_run: u32_at(bytes, at + 36),
             run_count: u32_at(bytes, at + 40),
-            first_piece: u32_at(bytes, at + 44),
-            piece_count: u32_at(bytes, at + 48),
+            first_inline_box: u32_at(bytes, at + 44),
+            inline_box_count: u32_at(bytes, at + 48),
             direction: if u8_at(bytes, at + 52) == 1 {
                 WritingDirection::RightToLeft
             } else {
@@ -558,11 +563,11 @@ impl<'a> LineGroup<'a> {
         }
     }
 
-    fn decode_piece(&self, index: usize) -> Piece {
-        let at = self.pieces_at + index * PIECE_LENGTH;
+    fn decode_inline_box(&self, index: usize) -> InlineBox {
+        let at = self.inline_boxes_at + index * INLINE_BOX_LENGTH;
         let bytes = self.bytes;
         let flags = u8_at(bytes, at + 60);
-        Piece {
+        InlineBox {
             object_id: u32_at(bytes, at),
             object_text_start: u32_at(bytes, at + 4),
             object_text_length: u32_at(bytes, at + 8),
@@ -579,8 +584,8 @@ impl<'a> LineGroup<'a> {
             first_stroke: u32_at(bytes, at + 52),
             stroke_count: u32_at(bytes, at + 56),
             bidi_level: u8_at(bytes, at + 61),
-            is_attachment: flags & PIECE_FLAG_ATTACHMENT != 0,
-            scrolls: flags & PIECE_FLAG_SCROLLS != 0,
+            is_attachment: flags & INLINE_BOX_FLAG_ATTACHMENT != 0,
+            scrolls: flags & INLINE_BOX_FLAG_SCROLLS != 0,
         }
     }
 
@@ -618,9 +623,14 @@ impl<'a> LineGroup<'a> {
                 stroke.thickness,
             ]
         });
-        let pieces = (0..self.piece_count).flat_map(|index| {
-            let piece = self.decode_piece(index);
-            [piece.left, piece.right, piece.height, piece.depth]
+        let inline_boxes = (0..self.inline_box_count).flat_map(|index| {
+            let inline_box = self.decode_inline_box(index);
+            [
+                inline_box.left,
+                inline_box.right,
+                inline_box.height,
+                inline_box.depth,
+            ]
         });
         let mut floats = header
             .into_iter()
@@ -630,7 +640,7 @@ impl<'a> LineGroup<'a> {
             .chain(offsets)
             .chain(rectangles)
             .chain(strokes)
-            .chain(pieces);
+            .chain(inline_boxes);
         if floats.all(f32::is_finite) {
             Ok(())
         } else {
@@ -655,20 +665,20 @@ impl<'a> LineGroup<'a> {
         }
     }
 
-    fn check_line_pieces(&self) -> Result<(), Error> {
+    fn check_line_inline_boxes(&self) -> Result<(), Error> {
         let mut next = 0;
         for line in self.lines() {
-            let first = line.first_piece as usize;
-            let end = first.checked_add(line.piece_count as usize);
-            if first != next || end.is_none_or(|end| end > self.piece_count) {
-                return Err(Error::LinePieces);
+            let first = line.first_inline_box as usize;
+            let end = first.checked_add(line.inline_box_count as usize);
+            if first != next || end.is_none_or(|end| end > self.inline_box_count) {
+                return Err(Error::LineInlineBoxes);
             }
             next = end.unwrap_or(next);
         }
-        if next == self.piece_count {
+        if next == self.inline_box_count {
             Ok(())
         } else {
-            Err(Error::LinePieces)
+            Err(Error::LineInlineBoxes)
         }
     }
 
@@ -758,16 +768,17 @@ impl<'a> LineGroup<'a> {
         Ok(())
     }
 
-    fn check_piece_runs(&self) -> Result<(), Error> {
+    fn check_inline_box_runs(&self) -> Result<(), Error> {
         let mut previous_end = 0;
         for line in self.lines() {
             let line_start = line.first_run as usize;
             let line_end = line_start + line.run_count as usize;
-            for piece in self.pieces_of(&line) {
+            for inline_box in self.inline_boxes_of(&line) {
                 let after = previous_end.max(line_start);
-                let Some(end) = span_after(piece.first_run, piece.run_count, after, line_end)
+                let Some(end) =
+                    span_after(inline_box.first_run, inline_box.run_count, after, line_end)
                 else {
-                    return Err(Error::PieceRuns);
+                    return Err(Error::InlineBoxRuns);
                 };
                 previous_end = end;
             }
@@ -775,25 +786,25 @@ impl<'a> LineGroup<'a> {
         Ok(())
     }
 
-    fn check_piece_decorations(&self) -> Result<(), Error> {
+    fn check_inline_box_decorations(&self) -> Result<(), Error> {
         let mut rectangles_end = 0;
         let mut strokes_end = 0;
-        for index in 0..self.piece_count {
-            let piece = self.decode_piece(index);
+        for index in 0..self.inline_box_count {
+            let inline_box = self.decode_inline_box(index);
             let rectangles = span_after(
-                piece.first_rectangle,
-                piece.rectangle_count,
+                inline_box.first_rectangle,
+                inline_box.rectangle_count,
                 rectangles_end,
                 self.rectangle_count,
             );
             let strokes = span_after(
-                piece.first_stroke,
-                piece.stroke_count,
+                inline_box.first_stroke,
+                inline_box.stroke_count,
                 strokes_end,
                 self.stroke_count,
             );
             let (Some(rectangles), Some(strokes)) = (rectangles, strokes) else {
-                return Err(Error::PieceDecorations);
+                return Err(Error::InlineBoxDecorations);
             };
             rectangles_end = rectangles;
             strokes_end = strokes;
@@ -801,29 +812,29 @@ impl<'a> LineGroup<'a> {
         Ok(())
     }
 
-    fn check_piece_text(&self) -> Result<(), Error> {
+    fn check_inline_box_text(&self) -> Result<(), Error> {
         for line in self.lines() {
             let line_start = u64::from(line.text_start);
             let line_end = line_start + u64::from(line.text_length);
-            for piece in self.pieces_of(&line) {
-                let start = u64::from(piece.text_start);
-                let end = start + u64::from(piece.text_length);
-                let object_start = u64::from(piece.object_text_start);
-                let object_end = object_start + u64::from(piece.object_text_length);
-                let runs = bounded(piece.first_run, piece.run_count, self.run_count);
+            for inline_box in self.inline_boxes_of(&line) {
+                let start = u64::from(inline_box.text_start);
+                let end = start + u64::from(inline_box.text_length);
+                let object_start = u64::from(inline_box.object_text_start);
+                let object_end = object_start + u64::from(inline_box.object_text_length);
+                let runs = bounded(inline_box.first_run, inline_box.run_count, self.run_count);
                 let runs_inside = runs.map(|index| self.decode_run(index)).all(|run| {
                     let run_start = u64::from(run.text_start);
                     run_start >= start && run_start + u64::from(run.text_length) <= end
                 });
-                if piece.text_length == 0
+                if inline_box.text_length == 0
                     || start < object_start
                     || end > object_end
                     || start < line_start
                     || end > line_end
-                    || piece.bidi_level > MAX_BIDI_LEVEL
+                    || inline_box.bidi_level > MAX_BIDI_LEVEL
                     || !runs_inside
                 {
-                    return Err(Error::PieceText);
+                    return Err(Error::InlineBoxText);
                 }
             }
         }
@@ -860,19 +871,19 @@ impl<'a> LineGroup<'a> {
             .chain(rectangles)
             .chain(strokes)
             .all(|(top, bottom, sized)| sized && top >= self.top && bottom <= self.bottom);
-        let pieces_fit = self.lines().all(|line| {
-            self.pieces_of(&line).all(|piece| {
-                let top = line.baseline - piece.height;
-                let bottom = line.baseline + piece.depth;
-                let inside_edges = piece.left >= line.left && piece.right <= line.right;
-                piece.left <= piece.right
-                    && -piece.height <= piece.depth
+        let inline_boxes_fit = self.lines().all(|line| {
+            self.inline_boxes_of(&line).all(|inline_box| {
+                let top = line.baseline - inline_box.height;
+                let bottom = line.baseline + inline_box.depth;
+                let inside_edges = inline_box.left >= line.left && inline_box.right <= line.right;
+                inline_box.left <= inline_box.right
+                    && -inline_box.height <= inline_box.depth
                     && top >= line.clear_ink_top
                     && bottom <= line.clear_ink_bottom
-                    && (piece.scrolls || inside_edges)
+                    && (inline_box.scrolls || inside_edges)
             })
         });
-        if contained && pieces_fit {
+        if contained && inline_boxes_fit {
             Ok(())
         } else {
             Err(Error::Bounds)

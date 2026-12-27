@@ -143,7 +143,7 @@ func reloadedViewsKeepTheirCodeCards() async throws {
 @MainActor
 @Test("A pool whose window went away builds no spare card in a view outside every window")
 func poolOfReleasedWindowBuildsNoSpareCard() throws {
-    let queue = SpareTimeQueue(now: { 0 })
+    let queue = IdleQueue(now: { 0 })
     let surface = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
     weak var released: UIWindow?
     let pool = try autoreleasepool {
@@ -229,7 +229,8 @@ func voiceOverPagesACard(text: String) async throws {
     try #require(end > page)
     let last = hosted.surface.accessibilityElements?.last
     let element = try #require(
-        ((last as? TableElement)?.accessibilityElement(at: 0) ?? last) as? UIAccessibilityElement
+        ((last as? TableAccessibilityElement)?.accessibilityElement(at: 0) ?? last)
+            as? UIAccessibilityElement
     )
 
     #expect(card.pageOffset(.left) == page)
@@ -285,7 +286,7 @@ private func surfaceShowingCode(in window: UIWindow) async -> MarkdownSurfaceVie
     document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
     await document.layout.waitForLayout()
     let surface = MarkdownSurfaceView(frame: window.bounds)
-    surface.spareTimeQueue = SpareTimeQueue(now: { 0 })
+    surface.idleQueue = IdleQueue(now: { 0 })
     window.addSubview(surface)
     surface.layout = document.layout
     surface.layoutIfNeeded()

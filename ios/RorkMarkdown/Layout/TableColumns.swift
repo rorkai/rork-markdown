@@ -1,7 +1,7 @@
 package import CoreGraphics
 
 /// The part of the document's width that a table can take.
-package struct TableRoom: Equatable, Sendable {
+package struct AvailableTableWidth: Equatable, Sendable {
     /// The distance in points from the left edge of the document to the left edge of the room.
     package let left: CGFloat
 

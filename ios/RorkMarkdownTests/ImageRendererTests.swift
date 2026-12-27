@@ -187,7 +187,7 @@ func cachedImageShowsAtOnce() async throws {
 @MainActor
 @Test("Images near the screen get their views in spare time, and images far from it have none")
 func imagesOffScreenGetViewsInSpareTime() async throws {
-    let queue = SpareTimeQueue(now: { 0 })
+    let queue = IdleQueue(now: { 0 })
     let paragraphs = (0..<20).map { "![\($0)](\($0).png)" }
     let size = CGSize(width: 100, height: 200)
     let document = await imageDocument(
@@ -202,7 +202,7 @@ func imagesOffScreenGetViewsInSpareTime() async throws {
     let surface = MarkdownSurfaceView(
         frame: CGRect(origin: .zero, size: scrollView.contentSize)
     )
-    surface.spareTimeQueue = queue
+    surface.idleQueue = queue
     surface.layout = document.layout
     scrollView.addSubview(surface)
     func shownImages() -> [CGFloat] {

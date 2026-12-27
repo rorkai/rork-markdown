@@ -14,7 +14,8 @@ extension MarkdownSurfaceView {
     /// The app's menu gets the text that the element reads now, with Copy as the only suggested
     /// action. The entries are in the category of edit actions. VoiceOver lists those in its Edit
     /// rotor, as Apple advises for actions that go with selected text (WWDC 2026).
-    func textActions(of element: CardContentElement) -> [UIAccessibilityCustomAction]? {
+    func textActions(of element: CardContentAccessibilityElement) -> [UIAccessibilityCustomAction]?
+    {
         guard allowsTextSelection, let range = element.textRange,
             let selection = markdownSelection(from: range.start, to: range.end)
         else {
@@ -40,7 +41,7 @@ extension MarkdownSurfaceView {
     /// - Parameters:
     ///   - element: The element that VoiceOver asked, or `nil` when it is gone.
     ///   - text: The text of the element when VoiceOver asked for the actions.
-    private func copyText(of element: CardContentElement?, thatRead text: String) {
+    private func copyText(of element: CardContentAccessibilityElement?, thatRead text: String) {
         element?.takeLatestText()
         if let range = element?.textRange,
             let latest = layout?.copiedText(from: range.start, to: range.end),

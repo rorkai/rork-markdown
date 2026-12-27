@@ -17,7 +17,7 @@ const MAX_CARD_DEPTH: u16 = 32;
 pub enum PartContent {
     /// The text of lists and quotes, without any code block or table on a card.
     Text,
-    /// The markers of the list items whose first content is the card in the next piece.
+    /// The markers of the list items whose first content is the card in the next part.
     ///
     /// The layout places the markers beside the card instead of above it.
     Marker,
@@ -25,7 +25,7 @@ pub enum PartContent {
     Card,
 }
 
-/// The place of the first record of a piece in a list, an item or a quote around it.
+/// The place of the first record of a part in a list, an item or a quote around it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ContainerPlace {
     /// The index of the container's record in the block.
@@ -34,7 +34,7 @@ pub(super) struct ContainerPlace {
     pub(super) position: u32,
 }
 
-/// An ordered list that a piece holds only a part of.
+/// An ordered list that a part holds only some items of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct NumberedList {
     /// The index of the list's record in the block.
@@ -47,35 +47,35 @@ pub(super) struct NumberedList {
 ///
 /// A code block or a table inside a list or a quote sits on a card, as one at the root of the
 /// document does. The list or the quote therefore splits at each of them into the text above the
-/// card, the card and the text below it. The pieces follow each other in document order, and each
-/// of them is laid out, estimated and scrolled apart.
+/// card, the card and the text below it. The parts follow each other in document order, and each of
+/// them is laid out, estimated and scrolled apart.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Piece {
-    /// What the piece holds.
+pub(super) struct Part {
+    /// What the part holds.
     pub(super) content: PartContent,
-    /// The indexes in the block of the records that belong to this piece alone.
+    /// The indexes in the block of the records that belong to this part alone.
     pub(super) records: Range<usize>,
-    /// The lists, items and quotes that start before the piece and hold its first record,
-    /// outermost first.
+    /// The lists, items and quotes that start before the part and hold its first record, outermost
+    /// first.
     pub(super) containers: Vec<ContainerPlace>,
-    /// The ordered lists among `containers`, and those that start in the piece and go on after it.
+    /// The ordered lists among `containers`, and those that start in the part and go on after it.
     pub(super) numbered_lists: Vec<NumberedList>,
-    /// The indexes in the block of the quotes that hold both the end of a piece of text and the
-    /// card below it.
+    /// The indexes in the block of the quotes that hold both the end of a part of text and the card
+    /// below it.
     pub(super) open_quotes: Vec<usize>,
     /// The direction of the text around a card, which decides the side that the card leaves free
     /// and that its markers lie on.
     ///
     /// It is that of the nearest paragraph with a letter above the card in the block, or below it
     /// when none lies above. In a block without such a paragraph, it is that of the first header
-    /// row with a letter. It is `None` when no text gives a direction, and in a piece of text.
+    /// row with a letter. It is `None` when no text gives a direction, and in a part of text.
     pub(super) direction: Option<WritingDirection>,
     /// Whether no paragraph with a letter lies above a card, so that text below it can still
     /// change its direction.
     follows_text_below: bool,
 }
 
-impl Piece {
+impl Part {
     /// Returns the number of digits that a list keeps room for when it is one of the numbered
     /// lists, or 0.
     pub(super) fn marker_digits(&self, list: usize) -> u32 {
@@ -85,61 +85,61 @@ impl Piece {
             .map_or(0, |numbered| numbered.marker_digits)
     }
 
-    /// Whether the piece starts with the block, as the text of a whole block does.
+    /// Whether the part starts with the block, as the text of a whole block does.
     fn starts_block(&self) -> bool {
         self.content == PartContent::Text && self.records.start == 0
     }
 }
 
-/// Returns the first record from which the elements of a piece differ from those of the piece that
+/// Returns the first record from which the elements of a part differ from those of the part that
 /// stood at the same position before a change to the block, or `None` when no element differs.
 ///
-/// A piece is `None` for a whole block. `record` is the index of the first changed record of the
+/// A part is `None` for a whole block. `record` is the index of the first changed record of the
 /// block, and the record right before it can have a new end. The result is 0 when every element
 /// differs.
 pub(super) fn first_change(
-    piece: Option<&Piece>,
-    earlier: Option<&Piece>,
+    part: Option<&Part>,
+    earlier: Option<&Part>,
     record: usize,
 ) -> Option<usize> {
-    let Some(piece) = piece else {
-        return Some(if earlier.is_none_or(Piece::starts_block) {
+    let Some(part) = part else {
+        return Some(if earlier.is_none_or(Part::starts_block) {
             record
         } else {
             0
         });
     };
-    let last = piece.records.end - 1;
+    let last = part.records.end - 1;
     let Some(earlier) = earlier else {
-        return Some(match (piece.starts_block(), piece.open_quotes.is_empty()) {
+        return Some(match (part.starts_block(), part.open_quotes.is_empty()) {
             (false, _) => 0,
             (true, true) => record,
             (true, false) => record.min(last),
         });
     };
-    if piece.content != earlier.content
-        || piece.records.start != earlier.records.start
-        || piece.containers != earlier.containers
-        || piece.direction != earlier.direction
+    if part.content != earlier.content
+        || part.records.start != earlier.records.start
+        || part.containers != earlier.containers
+        || part.direction != earlier.direction
     {
         return Some(0);
     }
-    let mut first = (piece.records != earlier.records || piece.records.end >= record)
-        .then(|| record.max(piece.records.start));
+    let mut first = (part.records != earlier.records || part.records.end >= record)
+        .then(|| record.max(part.records.start));
     let mut change = |record: usize| first = Some(first.map_or(record, |first| first.min(record)));
-    for list in &piece.numbered_lists {
+    for list in &part.numbered_lists {
         let before = earlier
             .numbered_lists
             .iter()
             .find(|before| before.record == list.record);
         if before.is_some_and(|before| before.marker_digits != list.marker_digits) {
-            if list.record < piece.records.start {
+            if list.record < part.records.start {
                 return Some(0);
             }
             change(list.record);
         }
     }
-    if piece.open_quotes != earlier.open_quotes {
+    if part.open_quotes != earlier.open_quotes {
         change(last);
     }
     first
@@ -164,19 +164,19 @@ pub(super) fn can_split(block: &Block<'_>) -> bool {
 
 /// Splits a block at the code blocks and tables inside its lists and quotes.
 ///
-/// The search keeps the pieces in `kept`, collects the next piece from `first` and looks at the
+/// The search keeps the parts in `kept`, collects the next part from `first` and looks at the
 /// records from `start` on, so that a change near the end of a block costs little. The result is
 /// `None` when the block stays whole.
 pub(super) fn split(
     block: &Block<'_>,
-    kept: Vec<Piece>,
+    kept: Vec<Part>,
     first: SearchStart,
     start: &SearchStart,
-) -> Option<Vec<Piece>> {
+) -> Option<Vec<Part>> {
     if !can_split(block) {
         return None;
     }
-    CardSearch::new(block, kept, first, start).pieces()
+    CardSearch::new(block, kept, first, start).parts()
 }
 
 /// A list, an item or a quote whose children the search looks at.
@@ -193,22 +193,17 @@ struct CardSearch<'a> {
     block: &'a Block<'a>,
     records: &'a [Record],
     end: usize,
-    found: Vec<Piece>,
+    found: Vec<Part>,
     open: Vec<OpenContainer>,
     index: usize,
-    /// The first record of the piece that the search collects, with the containers around it.
+    /// The first record of the part that the search collects, with the containers around it.
     start: SearchStart,
     /// The number of children of each container that ended during the search, by its record.
     child_counts: HashMap<usize, usize>,
 }
 
 impl<'a> CardSearch<'a> {
-    fn new(
-        block: &'a Block<'a>,
-        kept: Vec<Piece>,
-        first: SearchStart,
-        start: &SearchStart,
-    ) -> Self {
+    fn new(block: &'a Block<'a>, kept: Vec<Part>, first: SearchStart, start: &SearchStart) -> Self {
         let records = block.records;
         let mut open: Vec<OpenContainer> = start
             .containers
@@ -237,7 +232,7 @@ impl<'a> CardSearch<'a> {
         }
     }
 
-    fn pieces(mut self) -> Option<Vec<Piece>> {
+    fn parts(mut self) -> Option<Vec<Part>> {
         let kept = self.found.len();
         while self.index < self.end {
             while self.open.last().is_some_and(|last| last.end <= self.index) {
@@ -365,7 +360,7 @@ impl<'a> CardSearch<'a> {
                 marker_digits: 0,
             })
             .collect();
-        self.found.push(Piece {
+        self.found.push(Part {
             content,
             records,
             containers,
@@ -384,20 +379,19 @@ impl<'a> CardSearch<'a> {
         }
     }
 
-    /// Gives the ordered lists of the pieces their digits.
+    /// Gives the ordered lists of the parts their digits.
     ///
-    /// A list that ended before the search began keeps its digits, which a piece below takes from
-    /// the piece above it. The lists that hold the start of the search can have changed below it,
-    /// so the pieces above it get their new digits too.
+    /// A list that ended before the search began keeps its digits, which a part below takes from
+    /// the part above it. The lists that hold the start of the search can have changed below it, so
+    /// the parts above it get their new digits too.
     fn number_lists(&mut self) {
         for index in 0..self.found.len() {
             let (above, rest) = self.found.split_at_mut(index);
             for list in &mut rest[0].numbered_lists {
                 if let Some(&count) = self.child_counts.get(&list.record) {
                     list.marker_digits = marker_digits(&self.records[list.record], count);
-                } else if let Some(known) = above.last().and_then(|piece| {
-                    piece
-                        .numbered_lists
+                } else if let Some(known) = above.last().and_then(|part| {
+                    part.numbered_lists
                         .iter()
                         .find(|known| known.record == list.record)
                 }) {
@@ -408,18 +402,18 @@ impl<'a> CardSearch<'a> {
     }
 
     /// Gives the cards and their markers the direction of the text around them, as
-    /// [`Piece::direction`] describes.
+    /// [`Part::direction`] describes.
     ///
-    /// The first `kept` pieces keep theirs, unless it comes from text below them. The search looks
+    /// The first `kept` parts keep theirs, unless it comes from text below them. The search looks
     /// at each record at most once, so its time grows with the block even when many cards have no
     /// text between them.
     fn direct_cards(&mut self, kept: usize) {
         let last_kept = self.found[..kept]
             .iter()
-            .rfind(|piece| piece.content != PartContent::Text)
-            .filter(|piece| !piece.follows_text_below);
+            .rfind(|part| part.content != PartContent::Text)
+            .filter(|part| !part.follows_text_below);
         let (first, mut searched, mut above) = match last_kept {
-            Some(piece) => (kept, piece.records.end, piece.direction),
+            Some(part) => (kept, part.records.end, part.direction),
             None => (0, 0, None),
         };
         let mut undirected = 0;
@@ -444,9 +438,9 @@ impl<'a> CardSearch<'a> {
         let below = self
             .direction_of_text(self.found[last].records.end..self.end)
             .or_else(|| self.direction_of_header_rows(undirected));
-        for piece in &mut self.found[..undirected] {
-            if piece.follows_text_below {
-                piece.direction = below;
+        for part in &mut self.found[..undirected] {
+            if part.follows_text_below {
+                part.direction = below;
             }
         }
     }
@@ -464,12 +458,12 @@ impl<'a> CardSearch<'a> {
     }
 
     /// Returns the direction of the first header row with a letter in the tables among the first
-    /// pieces.
-    fn direction_of_header_rows(&self, pieces: usize) -> Option<WritingDirection> {
-        self.found[..pieces]
+    /// parts.
+    fn direction_of_header_rows(&self, parts: usize) -> Option<WritingDirection> {
+        self.found[..parts]
             .iter()
-            .filter(|piece| piece.content == PartContent::Card)
-            .map(|piece| piece.records.start)
+            .filter(|part| part.content == PartContent::Card)
+            .map(|part| part.records.start)
             .filter(|&table| {
                 self.records[table].kind == RecordKind::Table
                     && self

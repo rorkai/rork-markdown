@@ -54,11 +54,11 @@ struct TableRow {
     ///   - element: An element of a table, which holds the table's record and one row.
     ///   - style: The look of the text.
     /// - Returns: The text of the cell, or `nil` if the row has no such cell.
-    static func spokenText(
+    static func accessibilityText(
         ofColumn column: Int,
         in element: TextElement,
         style: CoreLayoutStyle
-    ) -> SpokenText? {
+    ) -> AccessibilityText? {
         let row = TableRow(element: element, style: style)
         guard let records = row.records(ofColumn: column) else {
             return nil
@@ -66,7 +66,7 @@ struct TableRow {
         let text = CoreFontState.simplifyingOnFailure { fonts, simplification in
             try row.text(of: records, fonts: fonts, simplification: simplification)
         }
-        return text.map(SpokenText.init(ofCell:))
+        return text.map(AccessibilityText.init(ofCell:))
     }
 
     /// The index of the row among the records of the element.

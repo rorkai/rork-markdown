@@ -32,13 +32,13 @@ private struct TableSample {
 
     func table(
         after earlier: MeasuredTable? = nil,
-        in room: TableRoom? = nil
+        in availableWidth: AvailableTableWidth? = nil
     ) throws -> TableLayout {
         try #require(
             TableLayout(
                 elements: elements.sharedElements(from: 0, to: .max),
                 earlier: earlier,
-                room: room ?? TableRoom(width: width),
+                availableWidth: availableWidth ?? AvailableTableWidth(width: width),
                 style: CoreLayoutStyle(style)
             )
         )
@@ -48,7 +48,7 @@ private struct TableSample {
         TableLayout(
             elements: elements.sharedElements(from: 0, to: .max),
             earlier: nil,
-            room: TableRoom(width: width),
+            availableWidth: AvailableTableWidth(width: width),
             style: CoreLayoutStyle(style),
             showing: shown,
             maximumRowLength: 2_048
@@ -497,7 +497,7 @@ func growingTableKeepsItsMeasures() throws {
     var earlier = try TableSample(header + row.dropLast(3)).table().measured
     earlier.discardRows(from: 2)
     let sample = try TableSample(header + row)
-    let mirrored = TableRoom(left: 0, right: sample.width, isFilledFromRight: true)
+    let mirrored = AvailableTableWidth(left: 0, right: sample.width, isFilledFromRight: true)
     let moved = try sample.table(after: earlier, in: mirrored).measured
     let link = { (table: MeasuredTable) in table.cells(ofRow: 2).last?.text ?? 0 }
     #expect(link(moved) == link(earlier))
@@ -526,7 +526,7 @@ func tableWithTooMuchToMeasureWaits() throws {
         let table = TableLayout(
             elements: sample.elements.sharedElements(from: 0, to: .max),
             earlier: nil,
-            room: TableRoom(width: sample.width),
+            availableWidth: AvailableTableWidth(width: sample.width),
             style: CoreLayoutStyle(sample.style),
             maximumRowLength: 2_048
         )

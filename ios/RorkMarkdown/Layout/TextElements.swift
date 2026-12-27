@@ -1,6 +1,6 @@
 import CRorkMarkdown
 
-/// The elements of a block, or of a piece of one, in document order.
+/// The elements of a block, or of a part of one, in document order.
 ///
 /// The core splits a list into its items, a table into its rows, and code and HTML into runs of
 /// whole lines, as it does with a display formula that is too long to typeset. Every other block is

@@ -890,7 +890,7 @@ impl State {
             );
         }
         let patch = self.parser.push(bytes);
-        self.lend_or_no_change(patch)
+        self.borrow_or_no_change(patch)
     }
 
     fn finish(&mut self) -> Outcome {
@@ -898,7 +898,7 @@ impl State {
             return busy;
         }
         let patch = self.parser.finish();
-        self.lend_or_no_change(patch)
+        self.borrow_or_no_change(patch)
     }
 
     fn reset(&mut self, generation: u64, bytes: &[u8]) -> Outcome {
@@ -906,7 +906,7 @@ impl State {
             return busy;
         }
         match self.parser.reset(generation, bytes) {
-            Ok(patch) => self.lend(patch),
+            Ok(patch) => self.borrow(patch),
             Err(error) => Outcome::Failure(
                 RMD_INVALID_ARGUMENT,
                 format!("rmd_parser_reset failed because {error}. Pass a newer generation."),
@@ -919,7 +919,7 @@ impl State {
             return busy;
         }
         match self.parser.snapshot() {
-            Some(patch) => self.lend(patch),
+            Some(patch) => self.borrow(patch),
             None => Outcome::Failure(
                 RMD_SNAPSHOT_SERVED,
                 format!(
@@ -945,12 +945,12 @@ impl State {
     }
 
     /// Returns a buffer for a patch, or `RMD_NO_CHANGE` when the parser wrote none.
-    fn lend_or_no_change(&self, patch: Option<Vec<u8>>) -> Outcome {
-        patch.map_or(Outcome::Status(RMD_NO_CHANGE), |patch| self.lend(patch))
+    fn borrow_or_no_change(&self, patch: Option<Vec<u8>>) -> Outcome {
+        patch.map_or(Outcome::Status(RMD_NO_CHANGE), |patch| self.borrow(patch))
     }
 
     /// Returns a buffer that holds `bytes` and keeps the parser busy until it is freed.
-    fn lend(&self, bytes: Vec<u8>) -> Outcome {
+    fn borrow(&self, bytes: Vec<u8>) -> Outcome {
         self.buffer_out.store(true, Ordering::Release);
         Outcome::Buffer(Box::new(RmdBuffer {
             bytes: bytes.into_boxed_slice(),

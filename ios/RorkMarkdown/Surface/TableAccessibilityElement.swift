@@ -17,7 +17,9 @@ package import UIKit
 ///
 /// Formulas read in words, in the language of the text near the table, because the words of a cell
 /// are often too few to tell a language.
-package final class TableElement: UIAccessibilityElement, UIAccessibilityContainerDataTable {
+package final class TableAccessibilityElement: UIAccessibilityElement,
+    UIAccessibilityContainerDataTable
+{
     /// The view that shows the table, or `nil` once the view has let go of the container.
     fileprivate private(set) weak var surface: MarkdownSurfaceView?
 
@@ -39,7 +41,7 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     private var elements: [TablePart: TablePartElement] = [:]
 
     /// The text near the table, or `nil` if the document has none.
-    private var words: SpokenUnit.Words? {
+    private var words: FragmentAccessibility.Words? {
         didSet {
             if words?.serials != oldValue?.serials {
                 language = nil
@@ -78,7 +80,11 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     ///   - rows: The rows that are laid out, from top to bottom.
     ///   - rowCount: The number of rows with those that are not laid out yet.
     ///   - words: The text near the table, which tells the language that formulas read in.
-    func update(rows: ArraySlice<PlacedFragment>, rowCount: Int, words: SpokenUnit.Words?) {
+    func update(
+        rows: ArraySlice<PlacedFragment>,
+        rowCount: Int,
+        words: FragmentAccessibility.Words?
+    ) {
         self.rowCount = rowCount
         self.words = words
         let serials = rows.map(\.serial)
@@ -167,7 +173,7 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     ) -> (any UIAccessibilityContainerDataTableCell)? {
         takeLatestRows()
         let cell = TablePart(row: row, column: column)
-        return positions[cell] == nil ? nil : element(for: cell) as? TableCellElement
+        return positions[cell] == nil ? nil : element(for: cell) as? TableCellAccessibilityElement
     }
 
     package func accessibilityHeaderElements(
@@ -175,7 +181,8 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     ) -> [any UIAccessibilityContainerDataTableCell]? {
         takeLatestRows()
         let header = TablePart(row: 0, column: column)
-        guard isHeader(header), let cell = element(for: header) as? TableCellElement else {
+        guard isHeader(header), let cell = element(for: header) as? TableCellAccessibilityElement
+        else {
             return nil
         }
         return [cell]
@@ -199,7 +206,7 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
         }
         let element =
             part.link == nil
-            ? TableCellElement(part, of: self) : TablePartElement(part, of: self)
+            ? TableCellAccessibilityElement(part, of: self) : TablePartElement(part, of: self)
         elements[part] = element
         return element
     }
@@ -213,7 +220,7 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
 
     /// Returns the text of a header cell, which can come before the layout of its row, or `nil` for
     /// any other part and for a table that is gone.
-    fileprivate func headerText(of part: TablePart) -> SpokenText? {
+    fileprivate func headerText(of part: TablePart) -> AccessibilityText? {
         guard isHeader(part), let row = rows.first else {
             return nil
         }
@@ -272,16 +279,16 @@ private struct TablePart: Hashable {
 }
 
 /// A cell of a table or a link in one, whose place follows the sideways scroll of the table.
-package class TablePartElement: CardContentElement {
+package class TablePartElement: CardContentAccessibilityElement {
     fileprivate let part: TablePart
 
-    fileprivate init(_ part: TablePart, of table: TableElement) {
+    fileprivate init(_ part: TablePart, of table: TableAccessibilityElement) {
         self.part = part
         super.init(accessibilityContainer: table)
     }
 
-    private var table: TableElement? {
-        accessibilityContainer as? TableElement
+    private var table: TableAccessibilityElement? {
+        accessibilityContainer as? TableAccessibilityElement
     }
 
     override var surface: MarkdownSurfaceView? {
@@ -303,12 +310,12 @@ package class TablePartElement: CardContentElement {
 
     /// The text that holds the element's words and their UTF-16 offsets in it, or `nil` if the table
     /// no longer has the part.
-    private var words: (text: SpokenText, range: Range<Int>)? {
+    private var words: (text: AccessibilityText, range: Range<Int>)? {
         guard let row else {
             return table?.headerText(of: part).map { ($0, 0..<$0.length) }
         }
         let range = part.link == nil ? row.layout.textRange(ofColumn: part.column) : link?.range
-        return range.map { (SpokenText(row.layout), $0) }
+        return range.map { (AccessibilityText(row.layout), $0) }
     }
 
     /// The text of the cell, or `nil` for a link beside other text, which the cell holds too.
@@ -398,7 +405,9 @@ package class TablePartElement: CardContentElement {
 }
 
 /// A cell of a table, which tells VoiceOver its row and its column.
-package final class TableCellElement: TablePartElement, UIAccessibilityContainerDataTableCell {
+package final class TableCellAccessibilityElement: TablePartElement,
+    UIAccessibilityContainerDataTableCell
+{
     package func accessibilityRowRange() -> NSRange {
         NSRange(location: part.row, length: 1)
     }

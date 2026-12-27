@@ -323,27 +323,27 @@ extension TextElements {
     ///
     /// The time this takes grows with the code after the place, not with the block.
     ///
-    /// - Parameter place: The end of the code that the caller already has, or
-    ///   ``CodePlace/start``.
+    /// - Parameter location: The end of the code that the caller already has, or
+    ///   ``CodeLocation/start``.
     /// - Returns: The code after the place and the place where it ends, or `nil` if the segment
     ///   that holds the place is gone or no longer starts where it did.
-    package func code(after place: CodePlace) -> (text: String, end: CodePlace)? {
-        guard place.element < count else {
+    package func code(after location: CodeLocation) -> (text: String, end: CodeLocation)? {
+        guard location.element < count else {
             return nil
         }
         var text = ""
-        var end = place
-        var firstRecord = place.record
-        var offset = place.offset
-        if let start = place.recordStart {
-            let records = self[place.element].records
-            guard place.record < records.count, records[place.record].start == start,
-                self[place.element].codeLength(of: records[place.record]) >= place.offset
+        var end = location
+        var firstRecord = location.record
+        var offset = location.offset
+        if let start = location.recordStart {
+            let records = self[location.element].records
+            guard location.record < records.count, records[location.record].start == start,
+                self[location.element].codeLength(of: records[location.record]) >= location.offset
             else {
                 return nil
             }
         }
-        for index in place.element..<count {
+        for index in location.element..<count {
             let element = self[index]
             let records = element.records
             for position in firstRecord..<max(firstRecord, records.count) {
@@ -357,7 +357,7 @@ extension TextElements {
                 default:
                     continue
                 }
-                end = CodePlace(
+                end = CodeLocation(
                     element: index,
                     record: position,
                     recordStart: record.start,
@@ -373,9 +373,9 @@ extension TextElements {
 }
 
 /// A place in the code of a code block, after some UTF-16 code units of one of its segments.
-package struct CodePlace: Equatable, Sendable {
+package struct CodeLocation: Equatable, Sendable {
     /// The place before the first segment of a block.
-    package static let start = CodePlace(element: 0, record: 1, recordStart: nil, offset: 0)
+    package static let start = CodeLocation(element: 0, record: 1, recordStart: nil, offset: 0)
 
     /// The index of the element that holds the segment.
     let element: Int

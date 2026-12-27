@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use rork_markdown_core::{Record, RecordKind};
 
-use super::{CellMetrics, CellWidths, TableColumns, TableRoom};
+use super::{AvailableTableWidth, CellMetrics, CellWidths, TableColumns};
 use crate::block_text::{children, descendants, is_break, size};
 use crate::content::{FirstLetter, TextElement};
 use crate::display_list::WritingDirection;
@@ -85,7 +85,7 @@ pub struct TableOptions<'a> {
     /// The number of rows from the top that did not change since `earlier`.
     pub unchanged_rows: usize,
     /// The part of the width of the text that the columns can take.
-    pub room: TableRoom,
+    pub room: AvailableTableWidth,
     /// The size of the text and the space beside it.
     pub metrics: CellMetrics,
     /// The most UTF-16 code units of source in a row to measure, or `None` to measure every row
@@ -116,7 +116,7 @@ pub struct TableMeasures {
     /// The columns that fit the rows.
     columns: TableColumns,
     /// The room that the columns were fitted to.
-    room: TableRoom,
+    room: AvailableTableWidth,
     is_estimate: bool,
 }
 

@@ -845,8 +845,8 @@ pub struct RmdStyleRun {
 pub struct RmdAttachment {
     /// The byte offset of the attachment's U+FFFC in the paragraph's UTF-8 text.
     pub start: u32,
-    /// The attachment's identity, which its piece in the display list keeps, so that the host can
-    /// tell which of its views belongs there.
+    /// The attachment's identity, which its inline box in the display list keeps, so that the host
+    /// can tell which of its views belongs there.
     pub identity: u32,
     /// The width of the box in points, at least 0.
     pub width: f32,
@@ -1399,20 +1399,21 @@ pub unsafe extern "C" fn rmd_grapheme_cluster_ends(
 /// as the marker of a list item, lies between U+2066 and U+2069 as an inline formula does. It
 /// typesets in display style as one piece on the line of that text, or on the next line when it is
 /// wider than the room there. The runs give the content the font whose metrics its lines hold. A
-/// formula that typesets lays out as its pieces, which the display list names by the formula's
-/// identity. Its glyphs take the `math` text style, the glyphs that show source which could not be
-/// typeset take the `mathError` one, and its rules take the color role that `formulas` names. A
-/// formula that cannot be typeset lays out its text as the rest of the paragraph does, so its TeX
-/// shows in the style of its runs. That holds for a formula past a limit of `docs/Math.md`, one
-/// that holds something that the core does not typeset, such as a `\tag` on a row of a matrix, and
-/// one whose glyphs need a font at a point size that `sized_font` does not give. It also holds for
-/// a display formula with a `\tag` after other text. A formula whose `shows_source` is set lays out
-/// as its text too, without the core parsing it, looking up its box or typesetting it.
+/// formula that typesets lays out as its inline boxes, which the display list names by the
+/// formula's identity. Its glyphs take the `math` text style, the glyphs that show source which
+/// could not be typeset take the `mathError` one, and its rules take the color role that `formulas`
+/// names. A formula that cannot be typeset lays out its text as the rest of the paragraph does, so
+/// its TeX shows in the style of its runs. That holds for a formula past a limit of `docs/Math.md`,
+/// one that holds something that the core does not typeset, such as a `\tag` on a row of a matrix,
+/// and one whose glyphs need a font at a point size that `sized_font` does not give. It also holds
+/// for a display formula with a `\tag` after other text. A formula whose `shows_source` is set lays
+/// out as its text too, without the core parsing it, looking up its box or typesetting it.
 /// `rmd_display_list_formulas_shown_as_source` names the formulas that show their TeX.
 ///
 /// `attachments` gives the box of each attachment, in the order of the text. Each one lies at a
-/// U+FFFC of the text outside the formulas, and the display list holds its box as a piece with the
-/// attachment's identity. A U+FFFC that no attachment names lays out as any other character.
+/// U+FFFC of the text outside the formulas, and the display list holds its box as an inline box
+/// with the attachment's identity. A U+FFFC that no attachment names lays out as any other
+/// character.
 ///
 /// On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
 /// `rmd_display_list_free`. The call borrows `state`, `text`, `runs`, `formulas`, `attachments` and
@@ -1863,8 +1864,8 @@ pub unsafe extern "C" fn rmd_display_list_line_rects(
 /// name. The rectangles that `rmd_display_list_selection_rects` gives for a range on the line lie
 /// at these edges when the range leaves out the character that ends the line. So one call tells
 /// what every link, background and strikethrough on the line covers, where a selection for each
-/// would walk the line each time. A piece of a formula counts as one cluster, and so does the part
-/// of a cluster after a line start inside it.
+/// would walk the line each time. An inline box of a formula counts as one cluster, and so does the
+/// part of a cluster after a line start inside it.
 ///
 /// The call writes up to `capacity` clusters to `out_edges` and sets `*out_count` to the number of
 /// clusters that the line has, which can exceed `capacity`. That number is at most the line's

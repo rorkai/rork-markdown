@@ -984,7 +984,7 @@ package final class DocumentLayout {
     ///
     /// It only grows until the document drops every fragment, so a search may look at more
     /// fragments than reach the area, but never misses one.
-    private var inkReach = InkReach()
+    private var inkOverflow = InkOverflow()
 
     /// The formulas that showed their source while they were open, by the offsets of their opening
     /// delimiters in the source text.
@@ -1437,7 +1437,7 @@ package final class DocumentLayout {
     /// How far ink reaches past the boxes of fragments, in points.
     ///
     /// The reach below a fragment of the core counts ``drawingShift`` too.
-    private struct InkReach {
+    private struct InkOverflow {
         var above: CGFloat = 0
         var below: CGFloat = 0
 
@@ -1554,7 +1554,7 @@ package final class DocumentLayout {
         let rows: ArraySlice<TextElement>
 
         /// The part of the document's width that the table can take.
-        let room: TableRoom
+        let availableWidth: AvailableTableWidth
 
         /// The measures from the table's latest layout, or `nil` without one in the same style.
         let measured: MeasuredTable?
@@ -2024,7 +2024,8 @@ package final class DocumentLayout {
             return RecentBlockLayouts.Block(
                 fragments: entry.fragments.map { ($0.shown, $0.layout, $0.lineRuns) },
                 table: entry.table,
-                tableRoom: work(at: index, fromElement: 0, sharesElements: true).table?.room,
+                availableTableWidth: work(at: index, fromElement: 0, sharesElements: true).table?
+                    .availableWidth,
                 codeColors: entry.codeColors.hasRuns ? entry.codeColors : CodeColors(),
                 cardInsets: entry.fragmentsCardInsets
             )
@@ -2123,7 +2124,7 @@ package final class DocumentLayout {
         }
         if dropsLayouts {
             var dropped: [Fragment] = []
-            inkReach = InkReach()
+            inkOverflow = InkOverflow()
             for index in entries.indices where !entries[index].isCustom {
                 if estimates != nil, keepsFragmentsAtNewWidth(entries[index]) {
                     measureFragments(at: index)
@@ -2363,14 +2364,14 @@ package final class DocumentLayout {
     /// - Parameter rect: The area to look in, in points from the top of the document.
     /// - Returns: The fragments from top to bottom.
     package func fragments(drawingIn rect: CGRect) -> [PlacedFragment] {
-        guard inkReach.above > 0 || inkReach.below > 0 else {
+        guard inkOverflow.above > 0 || inkOverflow.below > 0 else {
             return fragments(in: rect)
         }
         let searched = CGRect(
             x: rect.minX,
-            y: rect.minY - inkReach.below,
+            y: rect.minY - inkOverflow.below,
             width: rect.width,
-            height: rect.height + inkReach.below + inkReach.above
+            height: rect.height + inkOverflow.below + inkOverflow.above
         )
         return fragments(in: searched).filter { fragment in
             let extent = fragment.verticalExtent
@@ -2769,16 +2770,17 @@ package final class DocumentLayout {
     ///
     /// - Parameters:
     ///   - id: The id of the block.
-    ///   - place: The end of the code that the view already has, or ``CodePlace/start``.
+    ///   - location: The end of the code that the view already has, or ``CodeLocation/start``.
     /// - Returns: The code after the place with its line endings as the source writes them, and the
     ///   place where it ends. Returns `nil` if the document has no code block with the id, or if
     ///   the code before the place changed.
-    package func code(ofBlock id: UInt64, after place: CodePlace) -> (text: String, end: CodePlace)?
-    {
+    package func code(ofBlock id: UInt64, after location: CodeLocation) -> (
+        text: String, end: CodeLocation
+    )? {
         guard let index = positions[Key(id: id)], entries[index].plan.rootKind == .code else {
             return nil
         }
-        return entries[index].plan.code(after: place)
+        return entries[index].plan.code(after: location)
     }
 
     /// Returns the code of a code block as a reader copies it, with its lines joined by line
@@ -3268,7 +3270,7 @@ package final class DocumentLayout {
         let dropped = entries
         entries = []
         Self.release(consume dropped)
-        inkReach = InkReach()
+        inkOverflow = InkOverflow()
         formulasShownAsSource = []
         positions = [:]
         pending = [:]
@@ -3316,26 +3318,26 @@ package final class DocumentLayout {
     /// before an index, if it can reach below a height, or `nil` when no such fragment reaches
     /// below it.
     ///
-    /// The fragments that it looks at are those whose boxes end within ``inkReach`` of the height.
-    /// A block that waits for its layout below such a fragment leaves the fragment's ink where it
-    /// lies, so the ink can reach past that block and past the bottom of the last block.
+    /// The fragments that it looks at are those whose boxes end within ``inkOverflow`` of the
+    /// height. A block that waits for its layout below such a fragment leaves the fragment's ink
+    /// where it lies, so the ink can reach past that block and past the bottom of the last block.
     ///
     /// The search stops at the nearest block that has height and ink at its top, such as a frame or
     /// a first laid-out fragment with ink, because the document placed that block clear of every
     /// ink above it. Placing every block of a document thus looks at each block a bounded number of
     /// times.
     private func lowestCoreInk(before end: Int, reachingBelow height: CGFloat) -> CGFloat? {
-        guard inkReach.below > 0 else {
+        guard inkOverflow.below > 0 else {
             return nil
         }
         var lowest: CGFloat?
         for entry in entries[..<end].reversed() {
-            guard bottom(of: entry) + inkReach.below > height else {
+            guard bottom(of: entry) + inkOverflow.below > height else {
                 break
             }
             for fragment in entry.fragments.reversed() {
                 let top = entry.top + fragment.offset
-                guard top + fragment.layout.height + inkReach.below > height else {
+                guard top + fragment.layout.height + inkOverflow.below > height else {
                     break
                 }
                 if fragment.layout.inkCanLeaveItsLine, let ink = fragment.layout.verticalInkExtent {
@@ -3349,7 +3351,7 @@ package final class DocumentLayout {
         return lowest
     }
 
-    /// Sets a block's content width from its fragments, and widens ``inkReach`` to their ink.
+    /// Sets a block's content width from its fragments, and widens ``inkOverflow`` to their ink.
     private func measureFragments(at index: Int) {
         entries[index].measureContentWidth()
         for fragment in entries[index].fragments {
@@ -3357,8 +3359,8 @@ package final class DocumentLayout {
         }
     }
 
-    /// Updates a block's content width and widens ``inkReach`` after the block took new fragments,
-    /// in place of those with `removedLayouts`.
+    /// Updates a block's content width and widens ``inkOverflow`` after the block took new
+    /// fragments, in place of those with `removedLayouts`.
     private func measureFragments(
         at index: Int,
         adding addedFragments: some Sequence<Fragment>,
@@ -3370,9 +3372,9 @@ package final class DocumentLayout {
         }
     }
 
-    /// Widens ``inkReach`` to a fragment and records its open formulas that show their source.
+    /// Widens ``inkOverflow`` to a fragment and records its open formulas that show their source.
     private func include(_ layout: any LayoutFragment) {
-        inkReach.include(layout)
+        inkOverflow.include(layout)
         formulasShownAsSource.formUnion(layout.openFormulasShownAsSource)
     }
 
@@ -3627,13 +3629,14 @@ package final class DocumentLayout {
     ///   - id: The id of any row of the table.
     /// - Returns: The text of the cell, or `nil` if the row has no such cell or the document
     ///   removed or replaced the table.
-    func headerText(ofColumn column: Int, inTableWithRow id: LayoutFragmentID) -> SpokenText? {
+    func headerText(ofColumn column: Int, inTableWithRow id: LayoutFragmentID) -> AccessibilityText?
+    {
         guard let index = entryIndex(of: id),
             let header = entries[index].plan.sharedElements(from: 0, to: 1).first
         else {
             return nil
         }
-        return TableRow.spokenText(
+        return TableRow.accessibilityText(
             ofColumn: column,
             in: header,
             style: styleReference(of: entries[index]).core
@@ -3899,7 +3902,7 @@ package final class DocumentLayout {
             elements: work.elements,
             codeColors: work.codeColors,
             cardInsets: work.cardInsets,
-            tableRoom: work.table?.room
+            availableTableWidth: work.table?.availableWidth
         ).map { BlockLayoutResult(work, $0) }
     }
 
@@ -3929,7 +3932,7 @@ package final class DocumentLayout {
                 RecentBlockLayouts.Block(
                     fragments: result.fragments,
                     table: result.table,
-                    tableRoom: work.table?.room,
+                    availableTableWidth: work.table?.availableWidth,
                     codeColors: work.codeColors,
                     cardInsets: work.cardInsets
                 )
@@ -4236,7 +4239,7 @@ package final class DocumentLayout {
             var element = min(startElement, fragmentRange.upperBound) - 1
             while element >= firstElement {
                 let placed = entries[index].fragments[element - firstElement]
-                let reach = placed.offset + placed.layout.advance + inkReach.belowAdvance
+                let reach = placed.offset + placed.layout.advance + inkOverflow.belowAdvance
                 guard blockTop + reach > visibleTop else {
                     break
                 }
@@ -4733,9 +4736,9 @@ package final class DocumentLayout {
             rows: sharesElements
                 ? entry.plan.sharedElements(from: 0, to: .max)
                 : ArraySlice(entry.plan.elements(from: 0, to: .max)),
-            room: entry.plan.cardContainers.isEmpty
-                ? TableRoom(width: width)
-                : TableRoom(
+            availableWidth: entry.plan.cardContainers.isEmpty
+                ? AvailableTableWidth(width: width)
+                : AvailableTableWidth(
                     left: cardInsets.left,
                     right: width - cardInsets.right,
                     isFilledFromRight: cardInsets.isRightToLeft
@@ -4873,8 +4876,8 @@ package final class DocumentLayout {
             let plan = entries[index].plan
             let size = plan.textCounts(ofElements: element..<plan.count).halfEms
             pendingText += size
-            let top = entries[index].top - inkReach.above
-            let bottom = entries[index].top + entries[index].height + inkReach.below
+            let top = entries[index].top - inkOverflow.above
+            let bottom = entries[index].top + entries[index].height + inkOverflow.below
             let distance =
                 areas.map { area in
                     max(0, area.lowerBound - bottom, top - area.upperBound)
@@ -5338,7 +5341,7 @@ package final class DocumentLayout {
         return TableLayout(
             elements: table.rows,
             earlier: table.measured,
-            room: table.room,
+            availableWidth: table.availableWidth,
             style: style,
             sourceFormulas: work.sourceFormulas,
             showing: shown,
@@ -5801,7 +5804,7 @@ package final class DocumentLayout {
     /// keeps its distance to the fragment while they change, because the document places them clear
     /// of the fragment's ink.
     private func locateAnchorInInkOutsideBox() -> AnchorLocation? {
-        guard inkReach.above > 0 || inkReach.below > 0 else {
+        guard inkOverflow.above > 0 || inkOverflow.below > 0 else {
             return nil
         }
         var owner: PlacedFragment?
@@ -5838,7 +5841,7 @@ package final class DocumentLayout {
     /// rises into such a block, because the document places those fragments clear of it.
     private func locateAnchor(aboveTextFrom start: Int, before bottom: CGFloat) -> AnchorLocation? {
         var index = start
-        while index < entries.count, entries[index].top - inkReach.above < bottom {
+        while index < entries.count, entries[index].top - inkOverflow.above < bottom {
             let entry = entries[index]
             if let first = entry.fragments.first {
                 let rise = min(0, first.layout.verticalInkExtent?.lowerBound ?? 0)

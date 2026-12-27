@@ -127,8 +127,8 @@ pub const RMD_LINES_PER_ELEMENT: u32 = 32_u32;
 
 /// The number of low bits of a part's id that hold the id of its block.
 ///
-/// The bits above them hold the position of the part among the pieces of its block, which is 0 for
-/// a block that stays whole.
+/// The bits above them hold the position of the part among the parts of its block, which is 0 for a
+/// block that stays whole.
 pub const RMD_PART_BLOCK_BITS: u32 = 40_u32;
 
 /// The bit that marks the id of a part of plain text, whose low bits hold its position.
@@ -448,7 +448,7 @@ pub unsafe extern "C" fn rmd_document_content_update(
         });
         match change {
             Ok(change) => {
-                *out_change = content.lend(&change);
+                *out_change = content.borrow(&change);
                 RMD_OK
             }
             Err(status) => {
@@ -695,7 +695,7 @@ impl RmdDocumentContent {
         }));
         match change {
             Ok(change) => {
-                *out_change = self.lend(&change);
+                *out_change = self.borrow(&change);
                 RMD_OK
             }
             Err(payload) => {
@@ -707,7 +707,7 @@ impl RmdDocumentContent {
     }
 
     /// Keeps a change until the next one, and returns pointers to it.
-    fn lend(&mut self, change: &DocumentContentChange) -> RmdDocumentContentChange {
+    fn borrow(&mut self, change: &DocumentContentChange) -> RmdDocumentContentChange {
         self.parts.clear();
         for part in &change.parts {
             let elements = self.content.part(part.index);

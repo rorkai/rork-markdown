@@ -202,11 +202,11 @@ impl Builder<'_> {
         let list = &element.records[index];
         let is_ordered = is_numbered(list);
         let level = context.list_level + 1;
-        let look = self.style.list(level, is_ordered);
+        let style = self.style.list(level, is_ordered);
         let spacing = if list.flags & IS_LOOSE == 0 {
             0.0
         } else {
-            look.paragraph_spacing
+            style.paragraph_spacing
         };
         let item_count = children(&element.records, index).count();
         let delimiter = delimiter(list);
@@ -214,7 +214,7 @@ impl Builder<'_> {
             digits: self.marker_digits(index, item_count),
             delimiter,
         });
-        let gutter = self.gutter(look, numbers, context.text.font)?;
+        let gutter = self.gutter(style, numbers, context.text.font)?;
         let first_position = self.first_position(index);
         for (position, item) in (first_position..).zip(children(&element.records, index)) {
             let start = self.next_paragraph_start();
@@ -234,7 +234,7 @@ impl Builder<'_> {
                 indent: self.item_text_start(
                     kind,
                     gutter,
-                    (look, is_ordered),
+                    (style, is_ordered),
                     Indent {
                         text: context.indent,
                         quote: context.quote_indent,
@@ -333,12 +333,12 @@ impl Builder<'_> {
     /// stays in the text for copying, the selection and screen readers.
     fn add_marker(&mut self, marker: &Marker, text: &TextStyle) -> Option<()> {
         let (level, is_ordered) = marker.list;
-        let look = self.style.list(level, is_ordered);
+        let style = self.style.list(level, is_ordered);
         let start = self.block.len();
         let (characters, color, traits) = match marker.kind {
             MarkerKind::Number(number, delimiter) => (
                 format!("{number}{}\t", delimiter.as_str()),
-                look.number_color,
+                style.number_color,
                 MARKER,
             ),
             MarkerKind::Bullet(bullet) => (
@@ -361,8 +361,8 @@ impl Builder<'_> {
             MarkerKind::Bullet(bullet) => {
                 let disc = self.disc(text.font)?;
                 let room = self.place(marker, text.font)?.1;
-                let mut bounds = bullet.bounds(look.bullet_size, disc);
-                bounds.x = room - look.marker_spacing - bounds.width;
+                let mut bounds = bullet.bounds(style.bullet_size, disc);
+                bounds.x = room - style.marker_spacing - bounds.width;
                 (
                     TextMarkerKind::Bullet { bullet, bounds },
                     bounds.y + bounds.height,
@@ -377,8 +377,8 @@ impl Builder<'_> {
                     is_checked,
                     source_start,
                 },
-                f64::midpoint(text.x_height, look.task_box_size),
-                look.task_box_size,
+                f64::midpoint(text.x_height, style.task_box_size),
+                style.task_box_size,
             ),
         };
         self.block.markers.push(TextMarker {
@@ -398,8 +398,8 @@ impl Builder<'_> {
     /// Every marker ends right before the text, so it starts later the narrower it is.
     fn place(&mut self, marker: &Marker, font: u32) -> Option<(f64, f64)> {
         let (level, is_ordered) = marker.list;
-        let look = self.style.list(level, is_ordered);
-        let room = self.room(marker.kind, look, font)?;
+        let style = self.style.list(level, is_ordered);
+        let room = self.room(marker.kind, style, font)?;
         Some(((marker.text_start - room).max(0.0), room))
     }
 

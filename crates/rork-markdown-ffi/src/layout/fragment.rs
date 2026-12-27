@@ -1,7 +1,7 @@
 //! The exports that lay out a block of a document.
 //!
-//! A host gives the text of a block with its fonts, its looks and the styles of its paragraphs to
-//! `rmd_layout_fragment_create`. The layout holds the display list of each paragraph, and in the
+//! A host gives the text of a block with its fonts, its attributes and the styles of its paragraphs
+//! to `rmd_layout_fragment_create`. The layout holds the display list of each paragraph, and in the
 //! coordinates of the block the lines, the backgrounds, the links, the strikethroughs and the
 //! underlines, the rules of the formulas and the reach of the ink.
 
@@ -23,7 +23,7 @@ use crate::{clear, guarded, panic_if_selected};
 /// The index that stands for no background and for no link in an `RmdTextRun`.
 pub const RMD_NO_INDEX: u32 = 0xFFFF_FFFF_u32;
 
-/// A stretch of a unit's text in one look.
+/// A stretch of a fragment's text with the same attributes.
 ///
 /// The host names colors and links by numbers of its own. Two stretches of text have one color
 /// exactly when their numbers are equal.

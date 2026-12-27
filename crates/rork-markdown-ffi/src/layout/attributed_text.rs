@@ -83,7 +83,7 @@ pub struct RmdTextFormula {
 pub struct RmdTextAttachment {
     /// The offset in UTF-16 code units of the attachment's U+FFFC.
     pub offset: u32,
-    /// The attachment's identity, which its piece in the display list keeps.
+    /// The attachment's identity, which its inline box in the display list keeps.
     pub identity: u32,
     /// The width of the box in points, at least 0.
     pub width: f32,
@@ -111,16 +111,17 @@ pub struct RmdTextShape {
     pub is_aligned: bool,
 }
 
-/// Tells whether the host's own text engine starts a glyph at a change of look, as Core Text does
-/// where it splits a ligature.
+/// Tells whether the host's own text engine starts a glyph at a change of attributes, as Core Text
+/// does where it splits a ligature.
 ///
-/// The core calls it for a glyph whose characters differ in look. `font` is the index of the font
-/// that draws the glyph. `text` holds `length` UTF-16 code units, which are the glyph's characters
-/// and the letters around them, up to a space, the end of a line or 16 code units on each side. The
-/// form of an Arabic ligature can depend on those letters. `offset` is where the look changes in
-/// `text`. When the callback returns true, the core shapes the letters on both sides apart, and
-/// otherwise the glyph stays whole in the look of its first character. The text is valid only
-/// during the call, and the core holds no lock of the state while the callback runs.
+/// The core calls it for a glyph whose characters differ in attributes. `font` is the index of the
+/// font that draws the glyph. `text` holds `length` UTF-16 code units, which are the glyph's
+/// characters and the letters around them, up to a space, the end of a line or 16 code units on
+/// each side. The form of an Arabic ligature can depend on those letters. `offset` is where the
+/// attributes change in `text`. When the callback returns true, the core shapes the letters on both
+/// sides apart, and otherwise the glyph stays whole with the attributes of its first character. The
+/// text is valid only during the call, and the core holds no lock of the state while the callback
+/// runs.
 pub type RmdSplitsLigatureCallback = Option<
     unsafe extern "C" fn(
         context: *mut c_void,
@@ -327,7 +328,7 @@ pub(super) struct AttributedText<'a> {
     pub(super) is_plain_text: bool,
 }
 
-/// The formulas and the attachments of one paragraph, and the changes of look inside it.
+/// The formulas and the attachments of one paragraph, and the changes of attributes inside it.
 #[derive(Clone, Copy)]
 struct Contents<'a> {
     formulas: &'a [RmdTextFormula],
@@ -421,7 +422,7 @@ impl<'a> AttributedText<'a> {
                 .runs
                 .iter()
                 .all(|run| is_font(run.font) && is_boundary(run.end))
-            && self.cells.iter().all(|cell| is_font(cell.look.font))
+            && self.cells.iter().all(|cell| is_font(cell.run.font))
             && self.formula_fonts.iter().all(|fonts| {
                 let text = &fonts.text;
                 [
@@ -523,13 +524,7 @@ impl<'a> AttributedText<'a> {
             } else {
                 &[0x200B]
             };
-            (
-                text,
-                vec![TextRun {
-                    end: 1,
-                    ..cell.look
-                }],
-            )
+            (text, vec![TextRun { end: 1, ..cell.run }])
         } else {
             let first = self.runs.partition_point(|run| run.end <= start);
             let runs = self.runs[first..].iter();
@@ -614,8 +609,8 @@ impl<'a> AttributedText<'a> {
         Formulas::new(&input, list, text).ok_or(RMD_INVALID_ARGUMENT)
     }
 
-    /// Returns the changes of look where the core divides the glyphs of `glyphs`, apart from those
-    /// in `known`.
+    /// Returns the changes of attributes where the core divides the glyphs of `glyphs`, apart from
+    /// those in `known`.
     fn divisions(&self, glyphs: &[SplitGlyph], known: &[u32]) -> Vec<u32> {
         let Some(callback) = self.splits_ligature else {
             return Vec::new();
@@ -642,7 +637,7 @@ impl<'a> AttributedText<'a> {
 fn cell_text(cell: &RmdCellText) -> Option<CellText> {
     Some(CellText {
         range: cell.start..cell.end,
-        look: TextRun {
+        run: TextRun {
             font: cell.font,
             color: cell.color,
             ..TextRun::default()
@@ -667,14 +662,14 @@ impl From<&CellText> for RmdCellText {
         Self {
             start: cell.range.start,
             end: cell.range.end,
-            color: cell.look.color,
+            color: cell.run.color,
             alignment: match cell.alignment {
                 CellAlignment::Start => RMD_CELL_ALIGNMENT_START,
                 CellAlignment::Left => RMD_CELL_ALIGNMENT_LEFT,
                 CellAlignment::Center => RMD_CELL_ALIGNMENT_CENTER,
                 CellAlignment::Right => RMD_CELL_ALIGNMENT_RIGHT,
             },
-            font: cell.look.font,
+            font: cell.run.font,
             measures_every_word: cell.measured_words == MeasuredWords::Every,
         }
     }
@@ -716,7 +711,7 @@ impl RmdFontState {
         let mut fonts = self.layout_fonts(provider.as_deref());
         let paragraphs = attributed_text::paragraphs(input.text, &input.styles, formulas)
             .ok_or(RMD_INVALID_ARGUMENT)?;
-        let changes = attributed_text::look_changes(&input.runs);
+        let changes = attributed_text::attribute_changes(&input.runs);
         let mut typeset = TypesetParagraphs::default();
         let (mut formulas, mut attachments) = (&*input.formulas, input.attachments);
         let mut changes = changes.as_slice();
@@ -746,8 +741,8 @@ impl RmdFontState {
 
     /// Lays out a paragraph and adds it to `typeset`.
     ///
-    /// Each run of the typesetter's text has one font, whatever the look of the text, so that a
-    /// change of color alone keeps the kerning and the ligatures across it.
+    /// Each run of the typesetter's text has one font, whatever the attributes of the text, so that
+    /// a change of color alone keeps the kerning and the ligatures across it.
     fn layout_paragraph(
         &self,
         input: &AttributedText<'_>,

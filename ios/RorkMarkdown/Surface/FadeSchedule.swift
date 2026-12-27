@@ -121,7 +121,7 @@ struct FadeSchedule {
     /// - Returns: Ranges of UTF-16 offsets in the order of the text with their starts, which never
     ///   overlap.
     func fadingRanges(
-        in text: SourcedText,
+        in text: SourceMappedText,
         now: CFTimeInterval
     ) -> [(range: Range<Int>, start: CFTimeInterval)] {
         var ranges: [(range: Range<Int>, start: CFTimeInterval)] = []

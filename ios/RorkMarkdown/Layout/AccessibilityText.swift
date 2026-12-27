@@ -1,7 +1,7 @@
 import Foundation
 
 /// A text as VoiceOver reads it, with each formula in words and each image as its alternative text.
-struct SpokenText {
+struct AccessibilityText {
     private let characters: NSString
 
     /// The formulas in the order of the text.

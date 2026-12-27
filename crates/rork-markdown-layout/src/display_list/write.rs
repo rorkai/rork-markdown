@@ -1,6 +1,6 @@
 use super::{
-    Error, HEADER_LENGTH, Line, LineGroup, LineGroupContents, MAGIC, MAJOR_VERSION, MINOR_VERSION,
-    Piece, RectangleKind, Run, WritingDirection,
+    Error, HEADER_LENGTH, InlineBox, Line, LineGroup, LineGroupContents, MAGIC, MAJOR_VERSION,
+    MINOR_VERSION, RectangleKind, Run, WritingDirection,
 };
 
 impl LineGroupContents {
@@ -26,7 +26,7 @@ impl LineGroupContents {
         let vertical_offset_count = count(self.vertical_offsets.len())?;
         let rectangle_count = count(self.rectangles.len())?;
         let stroke_count = count(self.strokes.len())?;
-        let piece_count = count(self.pieces.len())?;
+        let inline_box_count = count(self.inline_boxes.len())?;
         let length = HEADER_LENGTH
             + self.lines.len() * super::LINE_LENGTH
             + self.runs.len() * super::RUN_LENGTH
@@ -34,7 +34,7 @@ impl LineGroupContents {
             + self.vertical_offsets.len() * super::VERTICAL_OFFSET_LENGTH
             + self.rectangles.len() * super::RECTANGLE_LENGTH
             + self.strokes.len() * super::STROKE_LENGTH
-            + self.pieces.len() * super::PIECE_LENGTH;
+            + self.inline_boxes.len() * super::INLINE_BOX_LENGTH;
         let mut bytes = Vec::with_capacity(length);
         let (top, bottom) = self.extent();
         bytes.extend_from_slice(&MAGIC);
@@ -51,7 +51,7 @@ impl LineGroupContents {
                 vertical_offset_count,
                 rectangle_count,
                 stroke_count,
-                piece_count,
+                inline_box_count,
                 self.flags(),
             ],
         );
@@ -97,8 +97,8 @@ impl LineGroupContents {
                 ],
             );
         }
-        for piece in &self.pieces {
-            write_piece(&mut bytes, piece);
+        for inline_box in &self.inline_boxes {
+            write_inline_box(&mut bytes, inline_box);
         }
         LineGroup::new(&bytes)?;
         Ok(bytes)
@@ -156,8 +156,8 @@ fn write_line(bytes: &mut Vec<u8>, line: &Line) {
             line.text_length,
             line.first_run,
             line.run_count,
-            line.first_piece,
-            line.piece_count,
+            line.first_inline_box,
+            line.inline_box_count,
         ],
     );
     bytes.push(match line.direction {
@@ -195,31 +195,39 @@ fn write_run(bytes: &mut Vec<u8>, run: &Run) {
     );
 }
 
-fn write_piece(bytes: &mut Vec<u8>, piece: &Piece) {
+fn write_inline_box(bytes: &mut Vec<u8>, inline_box: &InlineBox) {
     write_integers(
         bytes,
         [
-            piece.object_id,
-            piece.object_text_start,
-            piece.object_text_length,
-            piece.text_start,
-            piece.text_length,
+            inline_box.object_id,
+            inline_box.object_text_start,
+            inline_box.object_text_length,
+            inline_box.text_start,
+            inline_box.text_length,
         ],
     );
-    write_floats(bytes, [piece.left, piece.right, piece.height, piece.depth]);
+    write_floats(
+        bytes,
+        [
+            inline_box.left,
+            inline_box.right,
+            inline_box.height,
+            inline_box.depth,
+        ],
+    );
     write_integers(
         bytes,
         [
-            piece.first_run,
-            piece.run_count,
-            piece.first_rectangle,
-            piece.rectangle_count,
-            piece.first_stroke,
-            piece.stroke_count,
+            inline_box.first_run,
+            inline_box.run_count,
+            inline_box.first_rectangle,
+            inline_box.rectangle_count,
+            inline_box.first_stroke,
+            inline_box.stroke_count,
         ],
     );
-    bytes.push(u8::from(piece.scrolls) | u8::from(piece.is_attachment) << 1);
-    bytes.push(piece.bidi_level);
+    bytes.push(u8::from(inline_box.scrolls) | u8::from(inline_box.is_attachment) << 1);
+    bytes.push(inline_box.bidi_level);
     bytes.extend_from_slice(&[0; 2]);
 }
 

@@ -119,18 +119,18 @@ func elementsStayWhileTablesInAListStreamIn() async throws {
         hosted.surface.layoutIfNeeded()
         let elements = elements(of: hosted.surface)
         let shown = elements.map { element in
-            (element as? TableElement).map { "\($0.accessibilityRowCount()) rows" }
+            (element as? TableAccessibilityElement).map { "\($0.accessibilityRowCount()) rows" }
                 ?? element.accessibilityLabel
         }
         #expect(shown == expected)
         #expect(zip(known, elements).allSatisfy { $0 === $1 })
         known = elements
-        let table = elements.lazy.compactMap { $0 as? TableElement }.first
+        let table = elements.lazy.compactMap { $0 as? TableAccessibilityElement }.first
         let latest = table?.accessibilityDataTableCellElement(forRow: 1, column: 1) as? NSObject
         #expect(cell == nil || latest === cell)
         cell = latest
     }
-    #expect((cell as? TableCellElement)?.accessibilityLabel == "4.2")
+    #expect((cell as? TableCellAccessibilityElement)?.accessibilityLabel == "4.2")
 }
 
 @MainActor

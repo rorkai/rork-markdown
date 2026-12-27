@@ -1,4 +1,4 @@
-//! The text that an element shows, with the look that a style gives it.
+//! The text that an element shows, with the attributes that a style gives it.
 //!
 //! [`BlockText::new`] reads the records of an element and gives the text that
 //! [`attributed_text`](crate::attributed_text) cuts into paragraphs.
@@ -25,7 +25,7 @@ use crate::typesetter::{DEFAULT_TAB_STOPS, ParagraphStyle, TabAlignment, TabStop
 
 pub use cells::CellText;
 use containers::{FirstLine, Marker, OuterMarker};
-use inline::{Inline, ParagraphLooks};
+use inline::{Inline, ParagraphAttributes};
 
 pub(crate) use formula::{IS_OPEN, delimiters, visible_lines};
 pub(crate) use inline::{breaks_line, children, descendants, is_break, size, waits_for_address};
@@ -592,16 +592,16 @@ impl<'a> Builder<'a> {
 
     /// Adds the text of a paragraph or a heading.
     fn add_text_block(&mut self, index: usize, context: &Context) -> Option<()> {
-        self.add_paragraph(context, |builder, looks, text| {
-            builder.add_inlines(index, Inline::default(), text, looks)
+        self.add_paragraph(context, |builder, attributes, text| {
+            builder.add_inlines(index, Inline::default(), text, attributes)
         })
     }
 
     /// Adds a paragraph of text without any structure.
     fn add_plain_paragraph(&mut self, characters: &[u16], context: &Context) -> Option<()> {
-        self.add_paragraph(context, |builder, looks, text| {
-            let look = builder.look(Inline::default(), text)?;
-            builder.add_text(characters, look, Inline::default(), looks);
+        self.add_paragraph(context, |builder, attributes, text| {
+            let run = builder.run(Inline::default(), text)?;
+            builder.add_text(characters, run, Inline::default(), attributes);
             Some(())
         })
     }
@@ -625,14 +625,15 @@ impl<'a> Builder<'a> {
         Some(())
     }
 
-    /// Adds a paragraph with what `add` adds to the text and to the looks of its parts, after the
-    /// markers that wait for it.
+    /// Adds a paragraph with what `add` adds to the text and to the attributes of its parts, after
+    /// the markers that wait for it.
     ///
-    /// A paragraph without text or markers holds a zero-width space in the look of the context.
+    /// A paragraph without text or markers holds a zero-width space with the attributes of the
+    /// context.
     fn add_paragraph(
         &mut self,
         context: &Context,
-        add: impl FnOnce(&mut Self, &mut ParagraphLooks, &TextStyle) -> Option<()>,
+        add: impl FnOnce(&mut Self, &mut ParagraphAttributes, &TextStyle) -> Option<()>,
     ) -> Option<()> {
         self.block.end_paragraph();
         self.add_paragraph_text(context, true, add)
@@ -645,22 +646,22 @@ impl<'a> Builder<'a> {
         &mut self,
         context: &Context,
         fills_empty_text: bool,
-        add: impl FnOnce(&mut Self, &mut ParagraphLooks, &TextStyle) -> Option<()>,
+        add: impl FnOnce(&mut Self, &mut ParagraphAttributes, &TextStyle) -> Option<()>,
     ) -> Option<()> {
         let paragraph = self.block.text.len();
         let first_line = self.add_markers(context)?;
         let start = self.block.text.len();
         let edges = context.indent + context.trailing_indent;
         self.line_width = (self.options.width - edges).max(1.0);
-        let mut looks = ParagraphLooks::default();
-        add(self, &mut looks, &context.text)?;
+        let mut attributes = ParagraphAttributes::default();
+        add(self, &mut attributes, &context.text)?;
         if self.block.text.len() == paragraph && fills_empty_text {
-            let look = self.look(Inline::default(), &context.text)?;
+            let run = self.run(Inline::default(), &context.text)?;
             self.block.text.push(ZERO_WIDTH_SPACE);
-            looks = ParagraphLooks::default();
-            looks.add(self.block.len(), look, None);
+            attributes = ParagraphAttributes::default();
+            attributes.add(self.block.len(), run, None);
         }
-        looks.finish(self.element, &mut self.block, start);
+        attributes.finish(self.element, &mut self.block, start);
         self.end_paragraphs(context, paragraph, first_line)
     }
 
@@ -670,7 +671,7 @@ impl<'a> Builder<'a> {
     /// whole.
     fn add_lines(&mut self, index: usize, mut context: Context) -> Option<()> {
         let element = self.element;
-        let look = self.look(Inline::default(), &context.text)?;
+        let run = self.run(Inline::default(), &context.text)?;
         let text = segment_text(
             element,
             &element.records[descendants(&element.records, index)],
@@ -690,7 +691,7 @@ impl<'a> Builder<'a> {
                 colors.split_at(colors.partition_point(|color| color.line <= number));
             colors = later;
             if !line.is_empty() || number > 0 || !has_marker {
-                self.block.add_line(line, &look, own);
+                self.block.add_line(line, &run, own);
             }
             let is_first = number == 0 && (has_marker || context.spacing_before > 0.0);
             if !is_first && lines.peek().is_some() {
@@ -974,11 +975,11 @@ impl BlockText {
     ///
     /// A part of a color that starts or ends inside a grapheme cluster gives or takes the whole
     /// cluster, which gets the color of its first character.
-    fn add_line(&mut self, line: &[u16], look: &TextRun, colors: &[CodeColor]) {
+    fn add_line(&mut self, line: &[u16], run: &TextRun, colors: &[CodeColor]) {
         if line.is_empty() {
             self.text.push(ZERO_WIDTH_SPACE);
             let end = self.len();
-            add_run(&mut self.runs, end, look);
+            add_run(&mut self.runs, end, run);
             return;
         }
         let start = self.len();
@@ -992,19 +993,19 @@ impl BlockText {
             }
             let part = TextRun {
                 color: color.color,
-                ..*look
+                ..*run
             };
             let end = start + boundaries.at_or_after(range.start);
-            add_run(&mut self.runs, end, look);
+            add_run(&mut self.runs, end, run);
             let end = start + boundaries.at_or_after(range.end);
             add_run(&mut self.runs, end, &part);
         }
-        add_run(&mut self.runs, start + length, look);
+        add_run(&mut self.runs, start + length, run);
     }
 }
 
 /// Goes on with a look up to an offset, unless the text there has a run already.
-fn add_run(runs: &mut Vec<TextRun>, end: u32, look: &TextRun) {
+fn add_run(runs: &mut Vec<TextRun>, end: u32, run: &TextRun) {
     let start = runs.last().map_or(0, |last| last.end);
     if end <= start {
         return;
@@ -1012,13 +1013,13 @@ fn add_run(runs: &mut Vec<TextRun>, end: u32, look: &TextRun) {
     match runs.last_mut() {
         Some(last)
             if (TextRun {
-                end: look.end,
+                end: run.end,
                 ..*last
-            }) == *look =>
+            }) == *run =>
         {
             last.end = end;
         }
-        _ => runs.push(TextRun { end, ..*look }),
+        _ => runs.push(TextRun { end, ..*run }),
     }
 }
 

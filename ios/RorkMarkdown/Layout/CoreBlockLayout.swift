@@ -680,18 +680,19 @@ package final class CoreBlockLayout: LayoutFragment {
         var images: [ImageAttachment] = []
         for index in lines.indices {
             let start = paragraphStart(ofLine: index)
-            let placed = pieces(onLine: index).filter(\.isAttachment)
-            for piece in placed.sorted(by: { $0.textRange.lowerBound < $1.textRange.lowerBound }) {
-                let offset = start + piece.textRange.lowerBound
+            let placed = inlineBoxes(onLine: index).filter(\.isAttachment)
+            for inlineBox in placed.sorted(by: { $0.textRange.lowerBound < $1.textRange.lowerBound }
+            ) {
+                let offset = start + inlineBox.textRange.lowerBound
                 remaining = remaining.drop { $0.location < offset }
                 guard let span = remaining.first, span.location == offset else {
                     continue
                 }
                 let frame = CGRect(
-                    x: CGFloat(piece.left),
-                    y: lines[index].baseline - CGFloat(piece.height),
-                    width: CGFloat(piece.right - piece.left),
-                    height: CGFloat(piece.height + piece.depth)
+                    x: CGFloat(inlineBox.left),
+                    y: lines[index].baseline - CGFloat(inlineBox.height),
+                    width: CGFloat(inlineBox.right - inlineBox.left),
+                    height: CGFloat(inlineBox.height + inlineBox.depth)
                 )
                 images.append(
                     ImageAttachment(
@@ -956,12 +957,12 @@ package final class CoreBlockLayout: LayoutFragment {
     }
 
     /// Returns the attachments and the parts of formulas on a line.
-    private func pieces(onLine index: Int) -> [LineGroup.Piece] {
+    private func inlineBoxes(onLine index: Int) -> [LineGroup.InlineBox] {
         let line = fragment.lines[index]
         let displayList = paragraphs[Int(line.paragraph)].displayList
         return line.parts.flatMap { part in
             let group = displayList.lineGroups[part.group]
-            return group.line(at: part.line).pieceIndices.map { group.piece(at: $0) }
+            return group.line(at: part.line).inlineBoxIndices.map { group.inlineBox(at: $0) }
         }
     }
 
@@ -971,7 +972,7 @@ package final class CoreBlockLayout: LayoutFragment {
     /// The frame starts at a whole point left of the line, so that it holds the ink of glyphs that
     /// reach past the edge of the line, such as an italic f.
     private func wideFormula(onLine index: Int) -> FormulaCard? {
-        guard let piece = pieces(onLine: index).first(where: \.scrolls) else {
+        guard let inlineBox = inlineBoxes(onLine: index).first(where: \.scrolls) else {
             return nil
         }
         let box = lines[index].bounds
@@ -983,8 +984,8 @@ package final class CoreBlockLayout: LayoutFragment {
         let top = top(ofLines: heights)
         return FormulaCard(
             id: FormulaPieceID(
-                formula: piece.objectID,
-                offset: piece.textRange.lowerBound - piece.objectTextRange.lowerBound
+                formula: inlineBox.objectID,
+                offset: inlineBox.textRange.lowerBound - inlineBox.objectTextRange.lowerBound
             ),
             line: index,
             frame: CGRect(
