@@ -34,8 +34,13 @@ for processor in arm64-v8a armeabi-v7a x86_64; do
     [ "$exports" = JNI_OnLoad ] ||
         fail "The $processor library exports other symbols than JNI_OnLoad. It exports $(echo $exports | cut -c 1-300)."
     needed=$("$tools/llvm-readobj" --needed-libs "$library" | sed -n 's/^  //p' | sort | paste -s -d ' ' -)
-    [ "$needed" = "libc.so libdl.so libm.so" ] || [ "$needed" = "libc.so libdl.so" ] ||
-        fail "The $processor library needs other libraries than those of the C runtime. It needs $needed."
+    [ -n "$needed" ] || fail "The $processor library names no library of the system that it needs."
+    for name in $needed; do
+        case $name in
+        libandroid.so | libc.so | libdl.so | libm.so) ;;
+        *) fail "The $processor library needs $name, which is not a library of the NDK that it may use." ;;
+        esac
+    done
     size=$(wc -c < "$library" | tr -d ' ')
     echo "$processor: $size bytes, SHA-256 $(shasum -a 256 "$library" | cut -d ' ' -f 1)"
     [ "$processor" = armeabi-v7a ] && continue

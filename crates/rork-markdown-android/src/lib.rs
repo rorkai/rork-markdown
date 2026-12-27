@@ -1,6 +1,6 @@
 //! The library that the Android package loads to call the core from Kotlin.
 //!
-//! Its only export is `JNI_OnLoad`, which registers the functions of [`parser`] with the Kotlin
+//! Its only export is `JNI_OnLoad`, which registers the functions of its modules with the Kotlin
 //! object `com.rork.markdown.CoreLibrary` while the virtual machine loads the library. A name or a
 //! signature that the two sides spell differently therefore fails when the library loads, and not
 //! at the first call.
@@ -12,7 +12,11 @@
 compile_error!("A panic becomes an exception only when panics unwind.");
 
 mod jni;
+#[cfg(target_os = "android")]
+mod ndk;
 mod parser;
+#[cfg(target_os = "android")]
+mod system_font;
 
 use std::any::Any;
 use std::ffi::{CStr, c_void};
@@ -39,6 +43,8 @@ unsafe extern "system" fn JNI_OnLoad(machine: *mut VirtualMachine, _reserved: *m
         // SAFETY: The caller guarantees that `machine` is valid and that the thread is attached.
         let environment = unsafe { Environment::of(machine) }?;
         environment.register(CORE_LIBRARY, &parser::functions())?;
+        #[cfg(target_os = "android")]
+        environment.register(CORE_LIBRARY, &system_font::functions())?;
         Some(JNI_VERSION_1_6)
     }))
     .unwrap_or_else(|payload| {

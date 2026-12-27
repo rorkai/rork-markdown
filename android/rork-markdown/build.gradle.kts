@@ -72,7 +72,7 @@ val coreFiles =
         repository.files("Cargo.toml", "Cargo.lock", "rust-toolchain.toml"),
     )
 val testCoreBuild = layout.buildDirectory.dir("core/test")
-val emulatorLevels = listOf(29, 34)
+val emulatorLevels = listOf(29, 34, 36)
 
 val buildTestCore = tasks.register<Exec>("buildTestCore") {
     inputs.files(coreFiles).withPathSensitivity(PathSensitivity.RELATIVE)
