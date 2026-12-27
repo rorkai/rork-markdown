@@ -12,10 +12,10 @@ import kotlin.test.assertNull
 
 internal class CoreParserTest {
     @Test
-    fun `the patches of a reply in chunks build the model that a snapshot holds`() {
-        for (reply in Fixtures.files("replies")) {
+    fun `the patches of a text in chunks build the model that a snapshot holds`() {
+        for (text in Fixtures.files("replies")) {
             for (length in listOf(1, 7)) {
-                assertStreams(reply.name, reply.readBytes(), length)
+                assertStreams(text.name, text.readBytes(), length)
             }
         }
         for (document in Fixtures.files("documents")) {

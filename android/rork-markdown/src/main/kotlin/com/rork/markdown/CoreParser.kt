@@ -3,7 +3,7 @@ package com.rork.markdown
 import java.lang.ref.Reference
 
 /**
- * The parser of the core for one reply, which turns its text into patches.
+ * The parser of the core for one document, which turns its text into patches.
  *
  * `docs/PatchFormat.md` describes a patch. A parser may move between threads, but only one call
  * may run at a time. [append], [finish] and [snapshot] throw an [IllegalStateException] after
@@ -14,7 +14,7 @@ internal class CoreParser : AutoCloseable {
     private val parser = CoreObject(this, CoreLibrary.parserCreate(), CoreLibrary::parserFree)
 
     /**
-     * Reads the next bytes of the reply and returns a patch, or `null` when nothing visible changed.
+     * Reads the next bytes of the text and returns a patch, or `null` when nothing visible changed.
      *
      * The bytes are UTF-8, and may end inside a character.
      *
@@ -34,7 +34,7 @@ internal class CoreParser : AutoCloseable {
     }
 
     /**
-     * Ends the reply and returns a patch for what that settles, or `null` when nothing visible
+     * Ends the text and returns a patch for what that settles, or `null` when nothing visible
      * changed. The parser ignores bytes that come later.
      */
     fun finish(): ByteArray? = call(CoreLibrary::parserFinish)
