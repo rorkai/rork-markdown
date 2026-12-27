@@ -620,12 +620,12 @@ package final class CoreFontState: Sendable {
     ///
     /// - Throws: ``Failure/status(_:)`` if the core cannot take the font, as ``add(_:)`` does.
     package func instance(of font: CTFont) throws(Failure) -> UInt16 {
-        try adding(Instance(font))
+        try index(adding: Instance(font))
     }
 
     /// Returns the index of an instance equal to `instance`, after adding `instance` when the state
     /// holds none.
-    private func adding(_ instance: Instance) throws(Failure) -> UInt16 {
+    private func index(adding instance: Instance) throws(Failure) -> UInt16 {
         try fonts.withLock { fonts throws(Failure) in
             if let index = fonts.indices[instance] {
                 return index
@@ -637,10 +637,10 @@ package final class CoreFontState: Sendable {
         }
     }
 
-    /// Returns the index of an instance as ``adding(_:)`` does, or nil when the core cannot take
+    /// Returns the index of an instance as ``index(adding:)`` does, or nil when the core cannot take
     /// it.
     private func index(of instance: Instance) -> UInt16? {
-        try? adding(instance)
+        try? index(adding: instance)
     }
 
     /// Returns the index of a font that Core Text picked for text that the font at `base` lacks,
