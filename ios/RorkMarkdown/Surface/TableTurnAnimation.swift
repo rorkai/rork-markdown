@@ -1,19 +1,37 @@
 import UIKit
 
-/// Keeps the end of a table view on screen while UIKit animates the table view to another width.
-extension UITableView {
-    /// Whether UIKit animates the table view to another width, as it does when the phone turns.
+extension UIScrollView {
+    /// Whether UIKit animates the scroll view to another width, as it does when the phone turns.
     var animatesWidth: Bool {
         widthAnimation != nil
     }
 
-    /// UIKit's animation of the table view to another width, or `nil` if none runs.
-    private var widthAnimation: CABasicAnimation? {
-        layer.additiveAnimations(of: "bounds.size").first { animation in
-            (animation.fromValue as? NSValue)?.cgSizeValue.width ?? 0 != 0
-        }
+    /// Whether UIKit animates the scroll view to a larger width.
+    ///
+    /// UIKit's animations are additive and run from a distance to 0, so the distance is negative.
+    var animatesToLargerWidth: Bool {
+        widthAnimations.contains { $0.distance < 0 }
     }
 
+    /// UIKit's first animation of the scroll view to another width, or `nil` if none runs.
+    fileprivate var widthAnimation: CABasicAnimation? {
+        widthAnimations.first?.animation
+    }
+
+    /// UIKit's animations of the scroll view to other widths, with the distances that they start
+    /// from.
+    ///
+    /// There is more than one if the width changes again before the first animation has ended.
+    private var widthAnimations: [(animation: CABasicAnimation, distance: CGFloat)] {
+        layer.additiveAnimations(of: "bounds.size").compactMap { animation in
+            let distance = (animation.fromValue as? NSValue)?.cgSizeValue.width ?? 0
+            return distance == 0 ? nil : (animation, distance)
+        }
+    }
+}
+
+/// Keeps the end of a table view on screen while UIKit animates the table view to another width.
+extension UITableView {
     /// Makes the animated offset follow the lower edge of the last row on screen, if the table view
     /// animates to another width.
     ///

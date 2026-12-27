@@ -149,9 +149,10 @@ move, so the collection view stops that animation first (iOS 26.5 and 27.2 simul
 
 The Markdown views keep the place better, because they know where the text is. The collection view
 knows only the height of a row. If a picture above the reader in the streaming reply gets a larger
-box, the text on the screen moves down. At a new width, only a reader at the end stays in place. The
-collection view also goes on following the end while the reader selects text, which the Markdown
-views don't.
+box, the text on the screen moves down. At a new width, only a reader at the end stays in place.
+Part of the screen can also be blank for up to a quarter of a second when the phone turns while a
+long reply is on the screen (iOS 26.5 and 27.2 simulators, 2026-12-26). The collection view also
+goes on following the end while the reader selects text, which the Markdown views don't.
 
 ```swift
 final class ChatCollectionView: UICollectionView {
