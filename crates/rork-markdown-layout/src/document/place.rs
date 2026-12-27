@@ -134,7 +134,13 @@ impl<T> DocumentLayout<T> {
     /// Returns the index of the markers beside a card.
     fn marker_beside(&self, card: usize) -> Option<usize> {
         let above = card.checked_sub(1)?;
-        self.blocks[above].is_marker().then_some(above)
+        self.is_beside_card(above).then_some(above)
+    }
+
+    /// Returns whether a block holds the markers beside the card below it, and so takes no room.
+    fn is_beside_card(&self, index: usize) -> bool {
+        let card = self.blocks.get(index + 1);
+        self.blocks[index].is_marker() && card.is_some_and(|card| !card.is_marker())
     }
 
     /// Returns the index of the block that a block goes below.
@@ -179,9 +185,8 @@ impl<T> DocumentLayout<T> {
     /// leave room for them.
     pub(super) fn placed_top(&self, index: usize) -> f64 {
         let block = &self.blocks[index];
-        if block.is_marker()
-            && let Some(card) = self.blocks.get(index + 1)
-        {
+        if self.is_beside_card(index) {
+            let card = &self.blocks[index + 1];
             let padding = if card.height() > 0.0 {
                 self.padding(card).top
             } else {
@@ -195,9 +200,11 @@ impl<T> DocumentLayout<T> {
             return top;
         }
         if top > 0.0 {
-            let mut above = self.blocks[..index].iter().rev();
-            if let Some(above) = above.find(|above| above.height() > 0.0 && !above.is_marker()) {
-                top += Self::spacing(above, self.style_of(block));
+            let mut above = (0..index).rev();
+            let above = above
+                .find(|&above| self.blocks[above].height() > 0.0 && !self.is_beside_card(above));
+            if let Some(above) = above {
+                top += Self::spacing(&self.blocks[above], self.style_of(block));
             }
         }
         if let Some(marker) = self.marker_beside(index) {

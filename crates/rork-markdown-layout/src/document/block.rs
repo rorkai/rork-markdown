@@ -33,8 +33,8 @@ pub struct FragmentMetrics {
     pub first_baseline: Option<f64>,
     /// Whether the content is wider than the document, so that a display formula scrolls on a card.
     pub is_wide: bool,
-    /// The formulas that show their source although they have not closed, by the offsets of their
-    /// opening delimiters in the source of the document.
+    /// The formulas that show their source although they have not closed, by the
+    /// [starts](rork_markdown_core::Record::start) of their records.
     pub open_formulas: Box<[u32]>,
 }
 

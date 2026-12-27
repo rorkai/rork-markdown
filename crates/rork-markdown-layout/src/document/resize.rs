@@ -167,6 +167,9 @@ impl<T> DocumentLayout<T> {
     /// A block with fragments keeps them and their style until it is laid out again. A block without
     /// any takes the new padding and spacing at once, so the document places the blocks again from
     /// the first such block. The views of the app need a new measurement.
+    ///
+    /// Fragments of an earlier style count as laid out again when the document gets the same `Arc`
+    /// back, so a host shares one only between styles that lay out every element alike.
     pub fn set_style(
         &mut self,
         style: Arc<DocumentStyle>,

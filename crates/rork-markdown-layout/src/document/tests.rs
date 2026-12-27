@@ -8,7 +8,7 @@ use super::{
     FragmentMetrics, Host, TextElement,
 };
 use crate::block_text::ImageRequest;
-use crate::reply::ReplyLayout as DocumentContent;
+use crate::reply::{ReplyChange as DocumentContentChange, ReplyLayout as DocumentContent};
 
 const LINE_HEIGHT: f64 = 20.0;
 const SPACING: f64 = 10.0;
@@ -22,7 +22,7 @@ impl Host for App {
         element.card_containers.iter().map(|_| 24.0).collect()
     }
 
-    fn image_size(&mut self, _: &TextElement, _: &ImageRequest) -> Option<(f64, f64)> {
+    fn image_size(&mut self, _: &TextElement, _: &ImageRequest, _: u32) -> Option<(f64, f64)> {
         None
     }
 
@@ -339,6 +339,58 @@ fn a_live_view_goes_when_the_language_of_its_code_changes() {
         events.last(),
         Some(CodeEvent::ViewAdded { serial: next, .. }) if *next != serial
     ));
+}
+
+#[test]
+fn a_view_goes_with_its_block() {
+    for starts_over in [false, true] {
+        let mut page = Page::new(DocumentOptions::default());
+        page.app.view = Some(CodeViewKind::Live);
+        page.push("Text\n\n```swift\na\n```\n\nText\n");
+        let events = page.layout.take_events();
+        let [CodeEvent::ViewAdded { block, serial, .. }, closed] = events[..] else {
+            panic!("A closed block gets its view as well: {events:?}");
+        };
+        assert_eq!(closed, CodeEvent::Closed { block });
+        if starts_over {
+            page.layout
+                .wait_for_blocks(TextCounts::default(), &mut page.app);
+        } else {
+            page.replace("Text\n");
+        }
+        assert_eq!(
+            page.layout.take_events(),
+            [CodeEvent::ViewRemoved { block, serial }]
+        );
+    }
+}
+
+#[test]
+fn a_result_past_the_last_element_is_dropped() {
+    let mut page = Page::of("One\n\nTwo\n");
+    let mut result = page.result(0, &height(LINE_HEIGHT));
+    result.first = usize::MAX;
+    let generation = page.layout.generation();
+    page.layout.install(vec![result], generation, &mut page.app);
+    assert_eq!(page.blocks()[0].fragment_count, 0);
+    assert!(!page.layout.take_dropped().is_empty());
+}
+
+#[test]
+fn markers_whose_cards_are_gone_stay_in_order() {
+    let mut page = Page::of(&"- ```\n  a\n  ```\n".repeat(20_000));
+    let blocks = page.blocks();
+    let cards = blocks.iter().filter(|block| block.card.is_some());
+    let change = DocumentContentChange {
+        removed: cards.map(|card| card.id).collect(),
+        ..DocumentContentChange::default()
+    };
+    page.layout
+        .apply(&page.content, &change, false, false, &mut page.app);
+    page.install(0, &height(LINE_HEIGHT));
+    let tops = page.tops();
+    assert_eq!(tops.len(), 20_000);
+    assert!(tops.is_sorted());
 }
 
 #[test]

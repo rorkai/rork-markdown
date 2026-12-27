@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rork_markdown_core::{Record, RecordKind};
 
 use super::TextElement;
-use crate::block_text::{lines, segment_text};
+use crate::block_text::{lines, segment_text, source};
 use crate::display_list::WritingDirection;
 use crate::reply::{LINES_PER_UNIT as LINES_PER_ELEMENT, PartContent};
 
@@ -199,9 +199,11 @@ impl Elements {
 
 /// Returns the last code unit that a record of a code block shows.
 fn last_unit(element: &TextElement, record: &Record) -> Option<u16> {
-    segment_text(element, std::slice::from_ref(record))
-        .last()
-        .copied()
+    match record.kind {
+        RecordKind::Text => source(element, record.start..record.end).last().copied(),
+        RecordKind::Replaced => element.string(record.values[0])?.encode_utf16().last(),
+        _ => None,
+    }
 }
 
 fn ends_line(element: &TextElement, record: &Record) -> bool {

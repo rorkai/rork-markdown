@@ -26,7 +26,7 @@
 //!         Vec::new()
 //!     }
 //!
-//!     fn image_size(&mut self, _: &TextElement, _: &ImageRequest) -> Option<(f64, f64)> {
+//!     fn image_size(&mut self, _: &TextElement, _: &ImageRequest, _: u32) -> Option<(f64, f64)> {
 //!         None
 //!     }
 //! }
@@ -115,7 +115,14 @@ pub trait Host {
 
     /// Returns the width and the height of the box of an image, or `None` when it shows its
     /// alternative text.
-    fn image_size(&mut self, element: &TextElement, image: &ImageRequest) -> Option<(f64, f64)>;
+    ///
+    /// `text_size` is that of the [style](DocumentStyle::text_size) of the block.
+    fn image_size(
+        &mut self,
+        element: &TextElement,
+        image: &ImageRequest,
+        text_size: u32,
+    ) -> Option<(f64, f64)>;
 
     /// Returns whether the app draws any code blocks with views of its own.
     fn has_code_views(&self) -> bool {
@@ -190,8 +197,8 @@ pub struct BlockPlace {
     pub height: f64,
     /// The part of the height that is only an estimate, below the last fragment.
     ///
-    /// A block that a view of the app shows keeps here the height that it takes before the view has
-    /// one.
+    /// A block that a [live](CodeViewKind::Live) view of the app shows keeps here the height that
+    /// it takes before the view has one.
     pub estimate: f64,
     /// The space above the content.
     pub top_padding: f64,
@@ -302,6 +309,7 @@ struct InkOverflow {
 pub struct Dropped<T> {
     fragments: Vec<Fragment<T>>,
     blocks: Vec<Block<T>>,
+    results: Vec<BlockLayoutResult<T>>,
 }
 
 impl<T> Default for Dropped<T> {
@@ -309,6 +317,7 @@ impl<T> Default for Dropped<T> {
         Self {
             fragments: Vec::new(),
             blocks: Vec::new(),
+            results: Vec::new(),
         }
     }
 }
@@ -317,7 +326,7 @@ impl<T> Dropped<T> {
     /// Returns whether there is nothing to free.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.fragments.is_empty() && self.blocks.is_empty()
+        self.fragments.is_empty() && self.blocks.is_empty() && self.results.is_empty()
     }
 }
 
@@ -393,8 +402,8 @@ impl<T> DocumentLayout<T> {
 
     /// Sets the first and the last fragment of the text that the reader selected.
     ///
-    /// Their blocks and those in between keep their fragments at a new width until the new ones are
-    /// there, so a copy meanwhile has all of its text.
+    /// Once a view [drew](Self::did_draw) the document, their blocks and those in between keep their
+    /// fragments at a new width until the new ones are there, so a copy meanwhile has all of its text.
     pub const fn set_selection(&mut self, selection: Option<(FragmentId, FragmentId)>) {
         self.selection = selection;
     }
@@ -435,8 +444,8 @@ impl<T> DocumentLayout<T> {
         (self.reset_count, self.last_reset_removed_anchor)
     }
 
-    /// Returns the formulas that show their source, by the offsets of their opening delimiters in
-    /// ascending order.
+    /// Returns the formulas that show their source, by the
+    /// [starts](rork_markdown_core::Record::start) of their records in ascending order.
     #[must_use]
     pub fn source_formulas(&self) -> &[u32] {
         &self.source_formulas

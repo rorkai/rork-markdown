@@ -24,19 +24,22 @@ pub(super) struct EstimateMetrics {
 
 impl EstimateMetrics {
     /// Returns the distances for a block, whose rows take the font of the quote around them.
+    ///
+    /// The parts of one block have no space between blocks.
     pub(super) fn new(style: &DocumentStyle, elements: &Elements) -> Self {
+        let in_block = |metrics| TextMetrics {
+            block_spacing: 0.0,
+            ..metrics
+        };
         let table = if elements.is_quoted() {
             style.quoted_table
         } else {
             style.table
         };
         Self {
-            body: TextMetrics {
-                block_spacing: 0.0,
-                ..style.body
-            },
-            table,
-            code: style.code,
+            body: in_block(style.body),
+            table: in_block(table),
+            code: in_block(style.code),
             letter_height: style.letter_height,
             thematic_break_height: style.thematic_break_height,
             text_size: style.text_size,
@@ -102,7 +105,7 @@ impl EstimateMetrics {
                 maximum_width: width.max(1.0),
                 line_height: self.letter_height,
             };
-            let image = host.image_size(element, &request);
+            let image = host.image_size(element, &request, self.text_size);
             let image_height = image.map_or(0.0, |(_, height)| height);
             height += (image_height - self.body.line_height).max(0.0);
         }

@@ -46,7 +46,7 @@ pub enum CodeEvent {
         /// The index of the line.
         line: usize,
     },
-    /// A code block with a live view closed.
+    /// A code block with a live view closed, or had closed before it got the view.
     Closed {
         /// The id of the block.
         block: u64,
@@ -97,7 +97,18 @@ impl CodeView {
     }
 
     pub(super) fn forget_heights(&mut self) {
-        self.heights.clear();
+        self.heights = HashMap::new();
+    }
+}
+
+impl<T> Block<T> {
+    /// Returns the event that tells the host to let go of the view of the block.
+    pub(super) fn view_removal(&self) -> Option<CodeEvent> {
+        let view = self.view.as_ref()?;
+        Some(CodeEvent::ViewRemoved {
+            block: self.id,
+            serial: view.serial,
+        })
     }
 }
 
@@ -187,10 +198,8 @@ impl<T> DocumentLayout<T> {
         blocks: &[u64],
         host: &mut dyn Host,
     ) -> DocumentLayoutChange {
-        if blocks.is_empty() {
-            return self.take_change();
-        }
         let anchor = self.locate_anchor(None);
+        let mut has_live_view = false;
         let mut first_resized = None;
         for &id in blocks {
             let Some(index) = self.index(id) else {
@@ -203,6 +212,7 @@ impl<T> DocumentLayout<T> {
             else {
                 continue;
             };
+            has_live_view = true;
             view.forget_heights();
             if self.forget_empty_height(index, host) {
                 first_resized = Some(first_resized.map_or(index, |first: usize| first.min(index)));
@@ -211,7 +221,7 @@ impl<T> DocumentLayout<T> {
         if let Some(first) = first_resized {
             self.restack(first);
             self.report(anchor, host);
-        } else {
+        } else if has_live_view {
             self.notify(0.0);
         }
         self.take_change()
@@ -303,6 +313,9 @@ impl<T> DocumentLayout<T> {
         });
         self.blocks[index].view = Some(view);
         if kind == CodeViewKind::Live {
+            if is_closed {
+                self.events.push(CodeEvent::Closed { block: id });
+            }
             self.drop_fragments(index, host);
             return true;
         }
@@ -314,13 +327,8 @@ impl<T> DocumentLayout<T> {
     pub(super) fn remove_view(&mut self, index: usize, host: &mut dyn Host) -> bool {
         let block = &mut self.blocks[index];
         let was_shown = block.is_in_view();
-        let Some(view) = block.view.take() else {
-            return false;
-        };
-        self.events.push(CodeEvent::ViewRemoved {
-            block: block.id,
-            serial: view.serial,
-        });
+        self.events.extend(block.view_removal());
+        block.view = None;
         if was_shown {
             self.estimate_whole_block(index, host);
             self.blocks[index].invalidate(0);

@@ -96,9 +96,9 @@ impl<T> DocumentLayout<T> {
     /// arrive.
     ///
     /// A host calls it when it starts to parse a long text on another thread. The next
-    /// [`apply`](Self::apply) scales the estimated heights of the blocks so that they add up to the
-    /// same height, and the content around the document stays where it is. If the padding and the
-    /// spacing of the blocks alone are higher than that, the document grows.
+    /// [`apply`](Self::apply) scales the estimated heights of the blocks so that the document keeps
+    /// its height, and the content around it stays where it is. The document takes another height if
+    /// the text has no blocks, or if their padding and spacing alone need all of the height or more.
     pub fn wait_for_blocks(
         &mut self,
         text: TextCounts,
@@ -181,6 +181,7 @@ impl<T> DocumentLayout<T> {
                 self.blocks.push(block);
             } else {
                 self.block_count -= usize::from(!block.is_plain_text());
+                self.events.extend(block.view_removal());
                 self.dropped.blocks.push(block);
             }
         }
@@ -193,7 +194,11 @@ impl<T> DocumentLayout<T> {
     /// A new part can go on with the text of a changed part above it in the same block, when a card
     /// split that part.
     fn insert_parts(&mut self, updates: &[PartUpdate<'_>], host: &mut dyn Host) -> usize {
-        let mut first_moved = self.blocks.len();
+        let mut parts = updates.iter().map(|update| update.part);
+        let first_new = parts.find(|part| part.change == PartChange::New);
+        let count = self.blocks.len();
+        let first_moved = first_new.map_or(count, |part| part.index.min(count));
+        let mut below = self.blocks.split_off(first_moved).into_iter();
         let mut above: Option<(u64, usize)> = None;
         for update in updates {
             let part = update.part;
@@ -208,17 +213,19 @@ impl<T> DocumentLayout<T> {
                     block.part_above = above.map(|(id, _)| id);
                     block.pending = Some(0);
                     self.block_count += usize::from(!block.is_plain_text());
-                    let index = part.index.min(self.blocks.len());
-                    self.blocks.insert(index, block);
+                    let kept_count = part.index.saturating_sub(self.blocks.len());
+                    self.blocks.extend(below.by_ref().take(kept_count));
+                    let index = self.blocks.len();
+                    self.blocks.push(block);
                     if !self.first_layout.has_fragments {
                         self.estimate_whole_block(index, host);
                     }
-                    first_moved = first_moved.min(index);
                 }
                 PartChange::Replaced => above = None,
                 PartChange::Units { .. } => above = Some((part.id, part.index)),
             }
         }
+        self.blocks.extend(below);
         self.index_from(first_moved);
         first_moved
     }
@@ -314,6 +321,8 @@ impl<T> DocumentLayout<T> {
         self.last_reset_removed_anchor =
             !self.blocks.is_empty() && self.anchor >= 0.0 && self.anchor < self.height;
         self.pixel_origin = 0.0;
+        let views = self.blocks.iter().filter_map(Block::view_removal);
+        self.events.extend(views);
         self.dropped.blocks.append(&mut self.blocks);
         self.ink_overflow = InkOverflow::default();
         self.source_formulas.clear();

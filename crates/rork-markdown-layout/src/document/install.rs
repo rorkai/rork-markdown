@@ -42,16 +42,14 @@ impl<T> DocumentLayout<T> {
         host: &mut dyn Host,
     ) -> DocumentLayoutChange {
         if generation != self.generation {
-            for result in results {
-                self.dropped.fragments.extend(result.fragments);
-            }
+            self.dropped.results.extend(results);
             return self.take_change();
         }
         let anchor = self.locate_anchor(None);
         let mut first_moved = self.blocks.len();
         for result in results {
             let Some(index) = self.index_of_version(result.block, result.version) else {
-                self.dropped.fragments.extend(result.fragments);
+                self.dropped.results.push(result);
                 continue;
             };
             self.install_block(result, index, host);
@@ -77,7 +75,7 @@ impl<T> DocumentLayout<T> {
         host: &mut dyn Host,
     ) {
         let block = &self.blocks[index];
-        let end = result.first + result.fragments.len();
+        let end = result.first.saturating_add(result.fragments.len());
         let is_outdated = block.is_in_view()
             || result.revision < block.first_shown_revision
             || !result.is_complete && end > block.elements.len()
@@ -88,11 +86,11 @@ impl<T> DocumentLayout<T> {
                         && Arc::ptr_eq(self.style_of(block), &self.style)
             });
         if is_outdated {
-            self.dropped.fragments.extend(result.fragments);
+            self.dropped.results.push(result);
             return;
         }
         let Some(kept) = self.kept_fragment_count(block, &result) else {
-            self.dropped.fragments.extend(result.fragments);
+            self.dropped.results.push(result);
             self.blocks[index].pending = Some(0);
             return;
         };
