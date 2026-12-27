@@ -1032,7 +1032,8 @@ package final class ReplyLayout {
         var laidOutRevision: UInt64?
 
         /// The first revision whose layout the block can show, because some of its text before that
-        /// is now in other parts of the same list or quote.
+        /// is now in other parts of the same list or quote, or because a job for the first screen
+        /// has this revision.
         var firstShownRevision: UInt64 = 0
 
         /// The part of the same list or quote whose text can go on in this one, which a change split
@@ -3971,7 +3972,9 @@ package final class ReplyLayout {
     /// lays out each block from its first unit and stops at the end of the area. A block that
     /// an area meets deeper inside keeps its estimated height, and the view lays out its visible
     /// units on the main actor once the job ends. A block that the job for the rest of the reply
-    /// lays out already goes into this job too, because that job can take much longer.
+    /// lays out already goes into this job too, because that job can take much longer. If that job
+    /// has an earlier text of the block, the block does not take its layout, because ``pending`` no
+    /// longer holds what changed since.
     ///
     /// - Parameter visible: The visible heights, in points from the top of the reply.
     /// - Returns: Whether a job started, which it does not when no block needs one.
@@ -4015,6 +4018,7 @@ package final class ReplyLayout {
                         )
                     )
                     pending[key] = nil
+                    entries[index].firstShownRevision = entries[index].revision
                 }
                 index += 1
             }
