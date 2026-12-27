@@ -1,20 +1,20 @@
-//! Builds the replies of a case and cuts them into the steps that a host takes.
+//! Builds the documents of a case and cuts them into the steps that a host takes.
 
 use rork_markdown_core::MathDelimiters;
 
 use super::case::{Case, Step};
 use super::random::Random;
 
-/// The texts that replies are cut from, besides the lines that the generator builds itself.
+/// The Markdown that documents are cut from, besides the lines that the generator builds itself.
 #[derive(Default)]
 pub struct Corpus {
-    /// Short replies, such as the examples of the `CommonMark` spec.
+    /// Short documents, such as the examples of the `CommonMark` spec.
     pub examples: Vec<String>,
     /// Long documents, such as the shared documents in `fixtures/documents`.
     pub documents: Vec<Vec<u8>>,
 }
 
-/// The longest reply in bytes, which keeps a case fast enough to check after every step.
+/// The longest document in bytes, which keeps a case fast enough to check after every step.
 const LONGEST: usize = 4096;
 
 /// Container markers that start a line, some of them repeated to nest.
@@ -259,7 +259,7 @@ fn math(random: &mut Random) -> MathDelimiters {
     math
 }
 
-/// How a case cuts its replies into chunks.
+/// How a case cuts its documents into chunks.
 #[derive(Clone, Copy)]
 enum Chunks {
     Bytes,
@@ -311,7 +311,7 @@ fn split(random: &mut Random, chunks: Chunks, mut bytes: &[u8], steps: &mut Vec<
     }
 }
 
-/// Returns a reply from one of the sources, mutated a few times.
+/// Returns a document from one of the sources, mutated a few times.
 fn reply(random: &mut Random, corpus: &Corpus) -> Vec<u8> {
     if random.one_in(6) {
         return styled(random);
@@ -411,7 +411,7 @@ fn nesting(random: &mut Random) -> Vec<u8> {
     reply
 }
 
-/// Inserts, deletes, repeats or overwrites a few bytes somewhere in the reply.
+/// Inserts, deletes, repeats or overwrites a few bytes somewhere in the document.
 fn mutate(random: &mut Random, reply: &mut Vec<u8>) {
     let at = random.below(reply.len() + 1);
     let end = (at + random.between(1, 16)).min(reply.len());

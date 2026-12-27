@@ -16,7 +16,7 @@ pub(crate) struct Position {
     pub(crate) units: usize,
 }
 
-/// The source text of a reply, decoded from UTF-8 that arrives in chunks of any size.
+/// The source text of a document, decoded from UTF-8 that arrives in chunks of any size.
 ///
 /// A chunk may end inside a UTF-8 sequence or right after a CR. The source keeps those bytes, at
 /// most three, until the next chunk shows how they continue, so a CRLF split across two chunks

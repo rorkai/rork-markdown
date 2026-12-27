@@ -79,7 +79,7 @@ pub struct TextShape {
     pub shape: Shape,
 }
 
-/// Returns whether a code unit ends a paragraph, as it does for `TextKit` 2.
+/// Returns whether a code unit ends a paragraph.
 ///
 /// Other line breaks inside a paragraph are U+2028, which does not end it.
 const fn ends_paragraph(unit: u16) -> bool {
@@ -104,7 +104,7 @@ pub fn is_boundary(text: &[u16], offset: u32) -> bool {
 /// `styles` do not cover the text in order.
 ///
 /// Each paragraph takes the style of its first character. Text that ends with a separator has no
-/// paragraph after it, because the typesetter gives the empty line that `TextKit` 2 shows there.
+/// paragraph after it, because the typesetter gives the empty line that shows there.
 ///
 /// Paragraphs of one style share a part of up to 4,096 code units when the style gives them a
 /// direction and no space between them, as that of code does. They lay out alike either way, and
@@ -340,12 +340,12 @@ pub fn fonts(
 /// mirrored to the other side.
 ///
 /// The styles of a unit with natural direction measure indents from the left edge. The typesetter
-/// keeps the head indent of such a paragraph on the left, as `TextKit` 2 does, even when the
-/// paragraph's first strong character makes it run right to left, so the markers and the text of
-/// nested items would all start at the right edge. An explicit direction moves the head indent to
-/// the right, and the unit's padding stays on the side it was on. The tab stops of such a paragraph
-/// count from where each line starts, plus its tail indent. The markers sit on the first line, so
-/// each stop moves by where that line starts and by the tail indent.
+/// keeps the head indent of such a paragraph on the left even when the paragraph's first strong
+/// character makes it run right to left, so the markers and the text of nested items would all
+/// start at the right edge. An explicit direction moves the head indent to the right, and the
+/// unit's padding stays on the side it was on. The tab stops of such a paragraph count from where
+/// each line starts, plus its tail indent. The markers sit on the first line, so each stop moves by
+/// where that line starts and by the tail indent.
 ///
 /// `padding` is the space on the left and on the right of the unit's text that the indents hold,
 /// and `tab_stops` keeps the mirrored stops.

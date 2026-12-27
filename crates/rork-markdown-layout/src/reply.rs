@@ -1,4 +1,4 @@
-//! The parts of a reply that lay out on their own, which follow the reply as it streams.
+//! The parts of a document that lay out on their own, which follow the text as it streams.
 //!
 //! A [`ReplyLayout`] reads the blocks that a [`Parser`] found. It splits lists and quotes at the
 //! code blocks and tables inside them, and splits each piece into [`LayoutUnit`]s that hold copies
@@ -67,7 +67,7 @@ const MAX_WAITING_RECORDS: usize = 65;
 /// The fewest digits that an ordered list keeps room for.
 const MIN_MARKER_DIGITS: u32 = 2;
 
-/// A block of the reply with the strings and the source that its records reference.
+/// A block of the document with the strings and the source that its records reference.
 struct Block<'a> {
     id: u64,
     records: &'a [Record],
@@ -105,7 +105,7 @@ fn marker_digits(list: &Record, items: usize) -> u32 {
 
 /// Converts an index or a count to the width that records use.
 ///
-/// A reply has fewer than 2^32 code units, so the value never saturates.
+/// A document has fewer than 2^32 code units, so the value never saturates.
 fn narrow(number: usize) -> u32 {
     u32::try_from(number).unwrap_or(u32::MAX)
 }
@@ -113,7 +113,7 @@ fn narrow(number: usize) -> u32 {
 /// How a part differs from the part with its id before a change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PartChange {
-    /// The reply had no part with this id.
+    /// The document had no part with this id.
     New,
     /// The part turned from text into the markers beside a card or into a card, or the other way
     /// round.
@@ -133,10 +133,10 @@ pub enum PartChange {
     },
 }
 
-/// A part of the reply that a change touched.
+/// A part of the document that a change touched.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ChangedPart {
-    /// The index of the part in the reply after the change.
+    /// The index of the part in the document after the change.
     pub index: usize,
     /// The id of the part.
     pub id: u64,
@@ -150,7 +150,7 @@ pub struct ChangedPart {
     pub same_unit_count: usize,
 }
 
-/// What changed in the parts of a reply.
+/// What changed in the parts of a document.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReplyChange {
     /// The parts that changed, from top to bottom.
@@ -161,7 +161,7 @@ pub struct ReplyChange {
     pub removed: Vec<u64>,
 }
 
-/// The parts of a reply that stack from top to bottom, each split into units.
+/// The parts of a document that stack from top to bottom, each split into units.
 ///
 /// A list or a quote with code blocks or tables inside gives a part for each of its pieces. Every
 /// other block is one part. Text that the parser does not read, because it gave up or failed, comes
@@ -181,7 +181,7 @@ pub struct ReplyLayout {
 }
 
 impl ReplyLayout {
-    /// Creates the layout of an empty reply.
+    /// Creates the layout of an empty document.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -215,10 +215,10 @@ impl ReplyLayout {
 
     /// Follows the blocks that the parser found and returns what changed.
     ///
-    /// The work grows with the end of the reply that changed since the last call. If another reader
-    /// took a change from the parser, the layout reads the whole reply again and finds what
-    /// differs. It does the same for a new parser of the same generation that takes the place of the
-    /// one before, if nobody took a change from that parser yet.
+    /// The work grows with the end of the document that changed since the last call. If another
+    /// reader took a change from the parser, the layout reads the whole document again and finds
+    /// what differs. It does the same for a new parser of the same generation that takes the place
+    /// of the one before, if nobody took a change from that parser yet.
     pub fn update(&mut self, parser: &mut Parser) -> ReplyChange {
         let news = parser.take_change();
         let restarts = parser.generation() != self.generation;
@@ -250,10 +250,10 @@ impl ReplyLayout {
         change
     }
 
-    /// Shows a whole text as plain text in place of the blocks, after the parser failed.
+    /// Shows a whole document as plain text in place of the blocks, after the parser failed.
     ///
     /// When the text grows, the next call takes the whole text again and splits only its last part.
-    /// A text that does not start with the text of the last call needs a new layout.
+    /// If the text does not start with the text of the last call, it needs a new layout.
     pub fn show_plain_text(&mut self, text: &str) -> ReplyChange {
         let mut change = ReplyChange::default();
         change

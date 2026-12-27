@@ -37,17 +37,17 @@ struct StackedLine {
 }
 
 impl Stack {
-    /// Stacks the paragraphs as `TextKit` 2 does.
+    /// Stacks the paragraphs, as iOS does.
     ///
     /// A line keeps its paragraph's line spacing below it, and the spacing before a paragraph lies
-    /// above its first line. `TextKit` 2 starts an empty paragraph after another at the bottom of
-    /// the line above, and puts the line spacing that would lie above it at the bottom of its line
-    /// instead. A paragraph is empty when it holds nothing but one character that ends a line. The
+    /// above its first line. An empty paragraph after another starts at the bottom of the line
+    /// above, and the line spacing that would lie above it goes to the bottom of its line instead.
+    /// A paragraph is empty when it holds nothing but one character that ends a line. The
     /// typesetter places such a paragraph so only when it sees the paragraph before.
     ///
     /// The typesetter adds an empty line after a separator that ends its text, which only the last
-    /// paragraph keeps. `TextKit` 2 gives that line a paragraph of its own, so it lies below the
-    /// paragraph spacing, except after a paragraph that holds only its separator.
+    /// paragraph keeps. That line is a paragraph of its own, so it lies below the paragraph
+    /// spacing, except after a paragraph that holds only its separator.
     pub(super) fn new<G: LineGroups + ?Sized>(
         paragraphs: &[Paragraph<'_, G>],
         runs: &[TextRun],

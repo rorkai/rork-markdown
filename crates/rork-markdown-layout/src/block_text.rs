@@ -101,7 +101,7 @@ pub struct BlockTextOptions<'a> {
     pub width: f64,
     /// The width that lines break to fit, or infinity for none.
     pub wrapping_width: f64,
-    /// The space between the left edge of the reply and the padding of the block.
+    /// The space between the left edge of the document and the padding of the block.
     pub inset: f64,
     /// The colors of parts of a code block, in the order of its text.
     pub code_colors: &'a [CodeColor],
@@ -166,7 +166,7 @@ pub struct Heading {
 pub struct Formula {
     /// The offsets of the formula's text, which leaves out its delimiters.
     pub range: Range<u32>,
-    /// The offset of the formula's opening delimiter in the source of the reply.
+    /// The offset of the formula's opening delimiter in the source text.
     pub identity: u32,
     /// The host's number of the formula's fonts, or `None` to show its source.
     pub fonts: Option<u32>,
@@ -271,7 +271,7 @@ pub struct ListItemStart {
 pub struct Attachment {
     /// The offset of the U+FFFC.
     pub offset: u32,
-    /// The offset of the image's `!` in the source of the reply.
+    /// The offset of the image's `!` in the source text.
     pub identity: u32,
     /// The width of the box.
     pub width: f32,
@@ -342,7 +342,7 @@ struct Paragraphs {
 #[derive(Clone)]
 struct Context {
     text: TextStyle,
-    /// The distance from the left edge of the reply to the text.
+    /// The distance from the left edge of the document to the text.
     indent: f64,
     /// The distance from the right edge of the block to the end of each line.
     trailing_indent: f64,
@@ -1068,7 +1068,7 @@ pub(crate) fn segment_text(unit: &LayoutUnit, records: &[Record]) -> Vec<u16> {
     text
 }
 
-/// Returns the part of the reply's source in a range that the unit holds.
+/// Returns the part of the source text in a range that the unit holds.
 pub(crate) fn source(unit: &LayoutUnit, range: Range<u32>) -> &[u16] {
     let index =
         |offset: u32| (offset.saturating_sub(unit.text_start) as usize).min(unit.text.len());

@@ -108,8 +108,8 @@ struct Waiting {
     after: u8,
 }
 
-/// An emphasis, a strong emphasis or a strikethrough that two runs make, by byte offsets into
-/// the reply.
+/// An emphasis, a strong emphasis or a strikethrough that two runs make, by byte offsets into the
+/// document.
 #[derive(Clone, Copy, Debug)]
 pub struct Match {
     pub kind: RecordKind,

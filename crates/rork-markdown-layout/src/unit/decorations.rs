@@ -673,9 +673,8 @@ fn crossed_characters<G: LineGroups + ?Sized>(
 /// Returns whether an underline runs through the ink of a grapheme cluster that starts with a
 /// character rather than breaking around it.
 ///
-/// `TextKit` drew underlines through Han, kana and Hangul, and broke them around Chinese and
-/// Japanese punctuation, fullwidth Latin letters and symbols such as ㈱ (iOS 27.2 simulator,
-/// 2026-12-20).
+/// Underlines run through Han, kana and Hangul, and break around Chinese and Japanese punctuation,
+/// fullwidth Latin letters and symbols such as ㈱ (iOS 27.2 simulator, 2026-12-20).
 fn is_crossed(character: char) -> bool {
     matches!(
         character,

@@ -1,8 +1,8 @@
 //! Compares two folders that the benchmark app's `reply-geometry` scenario wrote.
 //!
-//! Each file lists where everything in one reply lies, one item in each row, as in
-//! `line 3/12 end=20 x=0 y=20.25`. An item is found in the other file by its kind and place, so an
-//! item that is gone or new does not move the rows after it out of step.
+//! Each file lists where everything in one document lies, one item in each row, as in `line 3/12
+//! end=20 x=0 y=20.25`. An item is found in the other file by its kind and place, so an item that
+//! is gone or new does not move the rows after it out of step.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -102,7 +102,8 @@ struct Difference {
     kind: String,
     place: String,
 
-    /// The first words of the unit that the item belongs to, or nothing for an item of the reply.
+    /// The first words of the unit that the item belongs to, or nothing for an item of the
+    /// document.
     words: String,
 
     /// The values that differ, each with its name.

@@ -1,4 +1,4 @@
-//! Builds the text of the units and the cells of a reply, and checks that its runs and its
+//! Builds the text of the units and the cells of a document, and checks that its runs and its
 //! paragraphs cover it and that its links, formulas, images, markers, cells and records lie in it.
 
 use std::ops::Range;
@@ -75,7 +75,7 @@ const STYLE: LayoutStyle = LayoutStyle {
     thematic_break_height: 1.0,
 };
 
-/// The width of the reply.
+/// The width of the document.
 const WIDTH: f64 = 370.0;
 
 /// The lines of a code block that get colors.
@@ -281,7 +281,7 @@ mod tests {
         build(&*unit(markdown)?, None)
     }
 
-    /// Returns the first unit of a document, whose texts pass the checks.
+    /// Returns the first unit of a document if its text passes the checks.
     fn unit(markdown: &str) -> Option<Arc<LayoutUnit>> {
         let mut parser = Parser::with_math(MathDelimiters::ALL);
         let _ = parser.push(markdown.as_bytes());

@@ -1836,16 +1836,16 @@ fn figure_and_narrow_no_break_spaces_hang_where_a_line_ends_at_a_break()
     Ok(())
 }
 
-/// TextKit 2 ends a line that no break opportunity fits right after a no-break space before it
-/// ends it between grapheme clusters, and hangs the spaces before that end as at a break. In
-/// Arial at 17 points and 60 points wide, `"aaaa\u{A0}bbbbbbbbbbbb"` ends its first line after
-/// the no-break space though a `b` still fits, and `"aaaa\u{2007}\u{A0}bbbbbbbbbbbb"` hangs both
-/// spaces there, as on macOS 27.0.1 (2026-12-18). When that no-break space comes after a soft
-/// hyphen up to which the line fits, but not with the hyphen drawn there, the line breaks between
-/// grapheme clusters instead, and no space hangs at its end. At 20 points wide,
-/// `"aa\u{AD}\u{2007}\u{A0}b"` ends its first line at the soft hyphen, and at 26 points wide
-/// `"a\u{A0}b\u{AD}\u{A0}c"` does too, while at 29 points it ends that line after the second
-/// no-break space. At 26 points wide, `"a\u{A0}b\u{AD}a"` ends it after the first one.
+/// If no break opportunity fits, a line ends right after a no-break space rather than between
+/// grapheme clusters, and the spaces before that end hang as at a break. In Arial at 17 points and
+/// 60 points wide, `"aaaa\u{A0}bbbbbbbbbbbb"` ends its first line after the no-break space though a
+/// `b` still fits, and `"aaaa\u{2007}\u{A0}bbbbbbbbbbbb"` hangs both spaces there, as on macOS
+/// 27.0.1 (2026-12-18). When that no-break space comes after a soft hyphen up to which the line
+/// fits, but not with the hyphen drawn there, the line breaks between grapheme clusters instead,
+/// and no space hangs at its end. At 20 points wide, `"aa\u{AD}\u{2007}\u{A0}b"` ends its first
+/// line at the soft hyphen, and at 26 points wide `"a\u{A0}b\u{AD}\u{A0}c"` does too, while at 29
+/// points it ends that line after the second no-break space. At 26 points wide, `"a\u{A0}b\u{AD}a"`
+/// ends it after the first one.
 #[test]
 fn a_line_that_no_break_opportunity_fits_ends_after_a_no_break_space()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2533,11 +2533,11 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
     Ok(())
 }
 
-/// TextKit 2 breaks `"ab ab \u{301}ab"` in the system font at 17 points and 42.5 points wide
-/// between the space and the mark, and the mark then starts the second line 0.71 points wide, as
-/// on the iOS 26.5 and 27.2 simulators (2026-12-18). It chooses where that line ends with the mark
-/// beside the space, so in Arial at 17 points and 24 points wide `"ab \u{323}ab"` keeps `b` on
-/// its second line, which the mark then widens to 25.41 points, as on macOS 27.0.1 (2026-12-18).
+/// In the system font at 17 points and 42.5 points wide, `"ab ab \u{301}ab"` breaks between the
+/// space and the mark, and the mark then starts the second line 0.71 points wide, as on the iOS
+/// 26.5 and 27.2 simulators (2026-12-18). The end of that line is chosen with the mark beside the
+/// space, so in Arial at 17 points and 24 points wide `"ab \u{323}ab"` keeps `b` on its second
+/// line, which the mark then widens to 25.41 points, as on macOS 27.0.1 (2026-12-18).
 #[test]
 fn a_mark_that_starts_a_line_after_a_space_moves_once_the_line_ends()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2556,12 +2556,12 @@ fn a_mark_that_starts_a_line_after_a_space_moves_once_the_line_ends()
     Ok(())
 }
 
-/// TextKit 2 measures a line that starts with a mark after a space with the mark moved when the
-/// line holds a tab, ends right before one or draws a hyphen. In Arial at 17 points and 25 points
-/// wide, `"ab \u{301}ab\u{AD}cd"` draws no hyphen. At 42 points wide, `"abcd \u{301}abc\tx"`
-/// breaks before the tab. At 28 points wide, `"W \u{301}aa i\t!"` moves `i` to the tab's line.
-/// TextKit 2 does all of this on macOS 27.0.1 (2026-12-18). A long line that starts at U+200C
-/// after a space, with no mark to move, still fits as a plain line though it holds a tab.
+/// If a line starts with a mark after a space, it is measured with the mark moved when it holds a
+/// tab, ends right before one or draws a hyphen. In Arial at 17 points and 25 points wide, `"ab
+/// \u{301}ab\u{AD}cd"` draws no hyphen. At 42 points wide, `"abcd \u{301}abc\tx"` breaks before the
+/// tab. At 28 points wide, `"W \u{301}aa i\t!"` moves `i` to the tab's line. All of this is as on
+/// macOS 27.0.1 (2026-12-18). A long line that starts at U+200C after a space, with no mark to
+/// move, still fits as a plain line though it holds a tab.
 #[test]
 fn a_mark_that_starts_a_line_after_a_space_counts_where_the_line_holds_a_tab_or_a_hyphen()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2591,12 +2591,12 @@ fn a_mark_that_starts_a_line_after_a_space_counts_where_the_line_holds_a_tab_or_
     Ok(())
 }
 
-/// TextKit 2 keeps marks that start a line right after a space in place when the font attaches
-/// one of them to another, unless it attaches one to the space. In Arial at 17 points and 24
-/// points wide, `"ab \u{308}\u{301}ab"` puts the second line's `a` at 0, and at 42 points wide
-/// `"abcd \u{308}\u{301}abc\tx"` keeps the tab on the second line. Both marks move at the start
-/// of a paragraph, and after the space in STIX Two Text, which attaches marks to the space, as
-/// TextKit 2 does on macOS 27.0.1 (2026-12-19).
+/// Marks that start a line right after a space stay in place when the font attaches one of them to
+/// another, unless it attaches one to the space. In Arial at 17 points and 24 points wide, `"ab
+/// \u{308}\u{301}ab"` puts the second line's `a` at 0, and at 42 points wide `"abcd
+/// \u{308}\u{301}abc\tx"` keeps the tab on the second line. Both marks move at the start of a
+/// paragraph, and after the space in STIX Two Text, which attaches marks to the space, as on macOS
+/// 27.0.1 (2026-12-19).
 #[test]
 fn marks_that_start_a_line_after_a_space_stay_in_place_when_the_font_attaches_one_to_another()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2642,7 +2642,7 @@ fn marks_that_start_a_line_after_a_space_stay_in_place_when_the_font_attaches_on
 /// U+200C inside a grapheme cluster, and U+2066 after it puts the mark in an item of its own. The
 /// mark still moves on a line that starts there, so the line keeps its place whatever text follows
 /// it, as Arial's `"ab \u{200C}\u{301}aT"` and `"ab \u{200C}\u{2066}\u{301}aT"` keep their second
-/// lines at 17 points and 24 points wide in TextKit 2 on macOS 27.0.1 (2026-12-18).
+/// lines at 17 points and 24 points wide on macOS 27.0.1 (2026-12-18).
 #[test]
 fn a_mark_that_starts_a_line_inside_a_cluster_moves_where_shaping_can_cut_before_it()
 -> Result<(), Box<dyn std::error::Error>> {

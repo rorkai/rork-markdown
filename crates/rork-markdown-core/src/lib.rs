@@ -1,10 +1,10 @@
-//! The core of rork-markdown, which turns a streamed reply into patches for the platform.
+//! The core of rork-markdown, which turns streamed Markdown into patches for the platform.
 //!
-//! A [`Source`] decodes the UTF-8 chunks of a reply as they arrive and converts byte offsets into
-//! the UTF-16 offsets that patches use. A [`Document`] holds the model of the reply, a list of
+//! A [`Source`] decodes the UTF-8 chunks of a document as they arrive and converts byte offsets
+//! into the UTF-16 offsets that patches use. A [`Document`] holds the model of the text, a list of
 //! blocks whose records form trees. A [`Writer`] compares each new document with the one it last
 //! described and writes a patch in the format that `docs/PatchFormat.md` specifies. A [`Parser`]
-//! ties the three together, building the document from the source as the reply streams in.
+//! ties the three together, building the document from the source as the text streams in.
 //!
 //! # Example
 //!

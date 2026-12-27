@@ -11,7 +11,8 @@ const TOLERANCE: f64 = 0.01;
 /// The least width in em that the padding of a cell leaves to the text of a column.
 const LEAST_TEXT_EMS: f64 = 6.0;
 
-/// The part of the width of a text that a table can take, in points from the left edge of the text.
+/// The part of the width of a document that a table can take, in points from the left edge of the
+/// document.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TableRoom {
     /// The left edge of the room.

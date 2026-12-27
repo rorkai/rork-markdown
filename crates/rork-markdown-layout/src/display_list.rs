@@ -268,8 +268,8 @@ pub struct Stroke {
 /// and the runs of a formula and their glyphs may overlap and come in any order.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Piece {
-    /// The identity of the formula, which is the offset of its opening delimiter in the reply's
-    /// source, in UTF-16 code units, or the identity that the host gave the attachment.
+    /// The identity of the formula, which is the offset of its opening delimiter in the source
+    /// text, in UTF-16 code units, or the identity that the host gave the attachment.
     pub object_id: u32,
     /// The start of the text range of the whole formula or of the attachment.
     pub object_text_start: u32,

@@ -1,6 +1,6 @@
 # Math examples
 
-Each example shows what the parser makes of a reply with every TeX delimiter turned on, as `docs/Math.md` describes. After the `.` line comes the model that the reference consumer builds from the patches, in the transcript form of the patch fixtures. An `unfinished` example leaves out the line ending of its last line and the finish, so it shows a formula while the reply streams. `<LRI>` and `<PDI>` stand for the isolates around an inline formula. `tests/math.rs` reads this file, and `→` stands for a tab.
+Each example shows what the parser makes of a document with every TeX delimiter turned on, as `docs/Math.md` describes. After the `.` line comes the model that the reference consumer builds from the patches, in the transcript form of the patch fixtures. An `unfinished` example leaves out the line ending of its last line and the finish, so it shows a formula while the reply streams. `<LRI>` and `<PDI>` stand for the isolates around an inline formula. `tests/math.rs` reads this file, and `→` stands for a tab.
 
 ## Inline delimiters
 

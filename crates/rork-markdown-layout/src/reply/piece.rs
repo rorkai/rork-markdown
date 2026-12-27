@@ -19,7 +19,7 @@ pub enum PartContent {
     Text,
     /// The markers of the list items whose first content is the card in the next piece.
     ///
-    /// The reply places the markers beside the card instead of above it.
+    /// The layout places the markers beside the card instead of above it.
     Marker,
     /// A code block or a table on a card.
     Card,
@@ -43,12 +43,12 @@ pub(super) struct NumberedList {
     pub(super) marker_digits: u32,
 }
 
-/// A part of a list or a quote that the reply stacks as a block of its own.
+/// A part of a list or a quote that the layout stacks as a block of its own.
 ///
-/// A code block or a table inside a list or a quote sits on a card, as one at the root of the reply
-/// does. The list or the quote therefore splits at each of them into the text above the card, the
-/// card and the text below it. The pieces follow each other in document order, and the reply lays
-/// out, estimates and scrolls each of them apart.
+/// A code block or a table inside a list or a quote sits on a card, as one at the root of the
+/// document does. The list or the quote therefore splits at each of them into the text above the
+/// card, the card and the text below it. The pieces follow each other in document order, and each
+/// of them is laid out, estimated and scrolled apart.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Piece {
     /// What the piece holds.

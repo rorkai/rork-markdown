@@ -205,7 +205,7 @@ pub struct RmdLayoutStyleValues {
     pub is_table_header_bold: bool,
 }
 
-/// The fonts, colors and distances that the text of a reply takes.
+/// The fonts, colors and distances that the text of a document takes.
 ///
 /// Create one with `rmd_layout_style_create` and free it with `rmd_layout_style_free`. It never
 /// changes, so several threads can use it at once, also with different font states. The host never
@@ -349,7 +349,7 @@ pub struct RmdUnitTextOptions {
     pub width: f64,
     /// The width in points that lines break to fit, or infinity for none.
     pub wrapping_width: f64,
-    /// The space in points between the left edge of the reply and the padding of the block.
+    /// The space in points between the left edge of the document and the padding of the block.
     pub inset: f64,
     /// The colors of parts of a code block, in the order of its text and without an overlap. The
     /// caller owns them and leaves them unchanged until the call returns.
@@ -784,7 +784,7 @@ pub unsafe extern "C" fn rmd_unit_text_free(text: Option<&mut *mut RmdUnitText>)
 
 /// Finds where a card inside lists and quotes lies, and the rules of the quotes around it.
 ///
-/// Each value is the distance in points from the edge of the reply where the lines of the text
+/// Each value is the distance in points from the edge of the document where the lines of the text
 /// start to the text in one of the unit's `card_containers`, in their order. The card starts at the
 /// last of them. The rule of a quote lies at the one before its own, or at 0 when it comes first.
 ///

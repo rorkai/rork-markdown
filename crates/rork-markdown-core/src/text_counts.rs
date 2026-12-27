@@ -1,8 +1,8 @@
-//! The counts of a text that estimate its height before it is laid out.
+//! The counts of a document's text that estimate its height before it is laid out.
 
 use crate::characters::{self, HIGH_BITS};
 
-/// The counts of a text that estimate its height before its blocks are known.
+/// The counts of a document's text that estimate its height before its blocks are known.
 ///
 /// Each character counts as it counts in the width that the text segments of a patch carry. The
 /// count reads the Markdown source, so it also counts the syntax that segments leave out, such as

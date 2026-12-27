@@ -565,11 +565,11 @@ impl Font {
     /// does not list under the code that Core Text reads for `character`, which lies 0xF000 higher
     /// for a character up to U+00FF and is the stand-in's own code otherwise.
     ///
-    /// TextKit 2 gives the empty line after a paragraph the line end's font when the paragraph
-    /// holds such a character. Wingdings draws U+2010 with the glyph that its symbol subtable lists
-    /// at 0xF02D for U+002D, and the empty line after U+2010 takes the line end's font, while it
-    /// keeps Wingdings after U+002D itself. U+00A0 keeps the font when the subtable lists the space
-    /// at 0xF020 and loses it when the subtable lists the space only at 0x0020. A stand-in that an
+    /// The empty line after a paragraph takes the line end's font when the paragraph holds such a
+    /// character. Wingdings draws U+2010 with the glyph that its symbol subtable lists at 0xF02D
+    /// for U+002D, and the empty line after U+2010 takes the line end's font, while it keeps
+    /// Wingdings after U+002D itself. U+00A0 keeps the font when the subtable lists the space at
+    /// 0xF020 and loses it when the subtable lists the space only at 0x0020. A stand-in that an
     /// ordinary subtable lists, such as U+002D for U+2010 in Athelas, keeps the font. All of this
     /// was observed on macOS 27.0.1 (2026-12-17).
     pub(crate) fn stands_in_unlisted(&self, character: char) -> bool {

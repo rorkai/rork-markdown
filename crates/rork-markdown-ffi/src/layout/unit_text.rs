@@ -1084,7 +1084,7 @@ fn part<'a>(text: &'a [u16], range: &Range<u32>) -> &'a [u16] {
     &text[range.start as usize..range.end as usize]
 }
 
-/// Returns whether every surrogate of a text has its other half beside it.
+/// Returns whether every surrogate in the text has its other half beside it.
 fn is_utf16(text: &[u16]) -> bool {
     char::decode_utf16(text.iter().copied()).all(|character| character.is_ok())
 }

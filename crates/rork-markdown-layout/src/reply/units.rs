@@ -64,7 +64,7 @@ pub struct CutContainer {
 /// One part of a block that lays out on its own, with its own copy of the records, the strings and
 /// the text that it reads.
 ///
-/// A layout job can read a unit on any thread while the reply goes on changing.
+/// A layout job can read a unit on any thread while the document goes on changing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LayoutUnit {
     /// The id of the block that holds the unit.

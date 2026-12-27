@@ -1,22 +1,23 @@
-//! Streams random replies into the core parser in random chunks and checks what the platform
+//! Streams random documents into the core parser in random chunks and checks what the platform
 //! sees, as `make fuzz` does.
 //!
 //! A case is a list of steps that a host takes.
 //!
 //! - It pushes a chunk and delivers the patch, or loses the patch and catches up with a snapshot.
 //! - It starts a second consumer from a snapshot.
-//! - It resets the reply to a newer generation, or finishes it.
+//! - It resets the document to a newer generation, or finishes it.
 //!
-//! After every step the reference consumer has applied each patch, and its model, the parser's
-//! own model and the parser's text equal those of a parser that read the reply so far in one push,
-//! or in one push and a finish once the reply has ended. A copy of the parser that ends the reply
-//! after that step equals a parser that read the same text and finished, and for a reply that holds
-//! little besides emphasis, code and links it finds the content that comrak finds. The text of each
-//! unit that the core builds has runs and paragraphs that cover it. A document that a view scrolls and
-//! draws between the steps keeps its blocks one below the other and the text at the reader's place,
-//! and ends with the places of a document that is laid out whole. A panic fails the case as well.
+//! After every step the reference consumer has applied each patch, and its model, the parser's own
+//! model and the parser's text equal those of a parser that read the document so far in one push,
+//! or in one push and a finish once the document has ended. A copy of the parser that ends the
+//! document after that step equals a parser that read the same text and finished, and for a
+//! document that holds little besides emphasis, code and links it finds the content that comrak
+//! finds. The text of each unit that the core builds has runs and paragraphs that cover it. A
+//! document that a view scrolls and draws between the steps keeps its blocks one below the other
+//! and the text at the reader's place, and ends with the places of a document that is laid out
+//! whole. A panic fails the case as well.
 //!
-//! The replies come from a seeded generator, so a seed and a case number name one case for good.
+//! The documents come from a seeded generator, so a seed and a case number name one case for good.
 //! They mix lines built from Markdown syntax with spec examples, slices of long documents, deep
 //! nesting, CR and CRLF line ends and malformed UTF-8, and a chunk may end anywhere, even inside a
 //! UTF-8 sequence or a CRLF. Half of the cases parse with TeX formulas on. A failing case shrinks
@@ -203,7 +204,7 @@ fn clock_seed() -> u64 {
     (now.as_secs() << 30) ^ u64::from(now.subsec_nanos())
 }
 
-/// Reads the examples of a spec and the documents that replies are cut from.
+/// Reads the examples of a spec and the Markdown that documents are cut from.
 fn corpus(spec: Option<&String>, documents: &[String]) -> Result<Corpus, String> {
     let mut corpus = Corpus::default();
     if let Some(path) = spec {

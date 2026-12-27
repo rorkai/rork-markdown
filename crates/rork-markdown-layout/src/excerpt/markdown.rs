@@ -24,7 +24,7 @@ const BACKSLASH: u16 = 0x5C;
 pub(super) struct MarkdownWriter<'a> {
     joined: &'a JoinedRecords<'a>,
     range: Range<u32>,
-    /// Whether the reply shows the source of the block as it is.
+    /// Whether the document shows the source of the block as it is.
     is_plain_text: bool,
     /// The kinds of the bold, italic and struck text around the record, with a bit for each.
     enclosing: u64,
@@ -35,7 +35,7 @@ fn bit(kind: RecordKind) -> u64 {
     1 << kind as u32
 }
 
-/// Where the Markdown of some text goes, and where the reply shows the text.
+/// Where the Markdown of some text goes, and where the document shows the text.
 #[derive(Clone, Copy, PartialEq)]
 enum Place {
     Paragraph,

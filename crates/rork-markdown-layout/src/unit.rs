@@ -275,9 +275,8 @@ impl UnitLayout {
     /// the order of the lines, with the strikethroughs of a line before its underlines.
     ///
     /// They lie on whole pixels from the baseline, except an underline that joins fonts whose
-    /// underlines differ in thickness. Its top and bottom can lie on half pixels, where TextKit 2
-    /// draws them too (iOS 27.2 simulator, 2026-12-25). An underline breaks around the ink of the
-    /// glyphs that cross it.
+    /// underlines differ in thickness. Its top and bottom can lie on half pixels, as on iOS (iOS
+    /// 27.2 simulator, 2026-12-25). An underline breaks around the ink of the glyphs that cross it.
     #[must_use]
     pub fn decorations(&self, lines: Range<usize>, scale: f64) -> Vec<Rectangle> {
         self.decorations.rectangles(&lines, scale)
@@ -431,7 +430,7 @@ fn stretches<T: Copy + PartialEq>(
 /// Places the backgrounds of the text on the lines.
 ///
 /// A background reaches from the ascent of the tallest font on its line above the baseline to the
-/// descent of the deepest one below it, as `TextKit` draws it.
+/// descent of the deepest one below it.
 fn backgrounds<G: LineGroups + ?Sized>(text: &mut Text<'_, G>, lines: &[Line]) -> Vec<Rectangle> {
     let mut placed = Vec::new();
     let mut heights: Option<(usize, (f64, f64))> = None;

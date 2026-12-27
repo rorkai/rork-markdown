@@ -99,7 +99,7 @@ impl Page {
         self.update(false)
     }
 
-    /// Shows another text in place of the one so far without saying so.
+    /// Shows other text in place of the text so far without saying so.
     fn replace(&mut self, text: &str) -> DocumentLayoutChange {
         self.parser = Parser::with_math(MathDelimiters::ALL);
         self.push(text)

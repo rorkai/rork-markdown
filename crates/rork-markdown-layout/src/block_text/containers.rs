@@ -97,11 +97,11 @@ pub(super) struct FirstLine {
 }
 
 /// Returns where the text starts in each list, item and quote around a card, as the distance from
-/// the edge of the reply where the lines of the text start.
+/// the edge of the document where the lines of the text start.
 ///
 /// The distances are in the order of [`LayoutUnit::card_containers`]. The card starts at the last
 /// of them, and the rule of a quote lies at the one before its own, or at 0 when it comes first.
-/// `width` is the width of the reply. Returns `None` when the host does not find a font.
+/// `width` is the width of the document. Returns `None` when the host does not find a font.
 pub fn card_insets(
     unit: &LayoutUnit,
     style: &LayoutStyle,
@@ -444,10 +444,10 @@ impl Builder<'_> {
     /// Returns where the text of a list item starts.
     ///
     /// Indents of lists stop growing at two fifths of the width, which leaves room for the text of
-    /// deep levels. At the largest text size, a word such as "because" then fits a line of a reply
-    /// that is 330 points wide. In a quote, the marker still gets its room past that limit, as far
-    /// as [`maximum_indent`], so that it stays clear of the quote's rule. There, every item of a
-    /// numbered list gets the same room, so that the text of the items lines up.
+    /// deep levels. At the largest text size, a word such as "because" then fits a line of a
+    /// document that is 330 points wide. In a quote, the marker still gets its room past that
+    /// limit, as far as [`maximum_indent`], so that it stays clear of the quote's rule. There,
+    /// every item of a numbered list gets the same room, so that the text of the items lines up.
     fn item_text_start(
         &mut self,
         marker: MarkerKind,
