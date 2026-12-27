@@ -372,7 +372,7 @@ check-link: check-link-build
 	@cat $(LINK_CHECK_BUILD)/outcome.txt
 
 install-ndk:
-	mise exec -- android/install-ndk.sh
+	mise exec -- android/install-sdk-packages.sh ndk
 
 check-android: install-ndk
 	$(CARGO) build -p $(FFI_CRATE) --locked $(addprefix --target ,$(ANDROID_RUST_TARGETS))
@@ -380,7 +380,8 @@ check-android: install-ndk
 	scripts/check-build-paths.sh $(ANDROID_AAR)
 	scripts/check-android-library.sh $(ANDROID_AAR)
 
-test-android: install-ndk
+test-android:
+	mise exec -- android/install-sdk-packages.sh ndk emulator
 	$(GRADLE) emulatorsGroupDebugAndroidTest
 
 check: lint check-rust test-layout-release check-header-import check-panics check-android test-android test-check-swift test check-abi check-link docs
