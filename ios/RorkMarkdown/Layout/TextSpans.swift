@@ -32,6 +32,9 @@ package struct TaskBoxSpan: Equatable, Sendable {
 
     package var isChecked: Bool
 
+    /// The UTF-16 offset in the reply's source where the task's marker starts, such as `[ ]`.
+    package var markerStart: Int
+
     /// Returns the character that stands for a box in a copy, where other items have their bullet
     /// or number.
     static func character(isChecked: Bool) -> String { isChecked ? "\u{2611}" : "\u{2610}" }

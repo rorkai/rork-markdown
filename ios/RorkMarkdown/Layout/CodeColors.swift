@@ -438,6 +438,17 @@ package struct CodeExcerpt: Sendable {
         text = block.codeLines(lines)
     }
 
+    /// Copies the language and all lines of a code block.
+    init(of block: LayoutUnits) {
+        self.init(of: block, lines: 0..<block.codeLineCounts.all)
+    }
+
+    /// Returns whether a block is code with the same language and the same lines, and no lines
+    /// after them.
+    func isAll(of block: LayoutUnits) -> Bool {
+        matches(block) && block.codeLineCounts.all == lines.upperBound
+    }
+
     /// Returns whether a block is code with the same language and the same lines.
     ///
     /// The comparison reads Unicode scalars, so text that only looks the same, such as "é" and
