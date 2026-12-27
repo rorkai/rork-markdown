@@ -11,7 +11,8 @@ declared_call='^_(f?getattrlist|getattrlist(at|bulk)|[fl]?stat|fstatat|f?statv?f
 rust_symbol='^__ZN.*17h[0-9a-f]{16}E$|^__R[A-Z]|rust_|__rdl_|__rg_'
 
 cd "$root"
-objcopy="$(rustc --print sysroot)/lib/rustlib/$(rustc --print host-tuple)/bin/llvm-objcopy"
+sysroot=$(rustc --print sysroot)
+objcopy="$sysroot/lib/rustlib/$(rustc --print host-tuple)/bin/llvm-objcopy"
 rm -rf "$build/CRorkMarkdown.xcframework" "$build/headers" "$build/slices"
 mkdir -p "$build/headers/CRorkMarkdown" "$build/slices/simulator" "$build/slices/catalyst"
 cp "$header" ios/CRorkMarkdown/module.modulemap "$build/headers/CRorkMarkdown/"
@@ -20,6 +21,8 @@ grep -E '^[A-Za-z].*[ *]rmd_[a-z0-9_]+\(' "$header" | sed -E 's/^.*[ *](rmd_[a-z
 count=$(wc -l < "$exports" | tr -d ' ')
 
 . scripts/machine-paths.sh
+standard_library_roots=$(spellings "$sysroot/lib/rustlib/src/rust")
+rustc_commit=$(rustc -vV | sed -n 's/^commit-hash: //p')
 metadata=$(cargo metadata --quiet --locked --format-version 1 $(for target in $targets; do echo "--filter-platform $target"; done))
 if printf '%s' "$metadata" | grep -Eq '"(manifest_path|workspace_root)":"[^"]*\\'; then
     echo "cargo metadata gives a package path with a character that JSON escapes, which this script cannot read." >&2
@@ -63,6 +66,9 @@ for path in $package_roots; do
         flags=${flags:+$flags$separator}--remap-path-prefix=$path=/cargo/deps/$(printf '%s' "${path##*/}" | tr = _)
         ;;
     esac
+done
+for path in $standard_library_roots; do
+    flags=${flags:+$flags$separator}--remap-path-prefix=$path=/rustc/$rustc_commit
 done
 set +f
 IFS=$saved_ifs
@@ -128,7 +134,7 @@ cp LICENSE NOTICE "$build/CRorkMarkdown.xcframework/"
 set --
 IFS=$newline
 set -f
-for path in $workspace_root $dependency_roots; do
+for path in $workspace_root $dependency_roots $standard_library_roots; do
     set -- "$@" --prefix "$path"
 done
 set +f
