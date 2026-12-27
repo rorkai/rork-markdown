@@ -1168,7 +1168,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
         }
         boundaries.dedup();
         let mut graphemes: Vec<Grapheme> = Vec::with_capacity(boundaries.len());
-        let (mut unit_start, mut unit_cluster, mut cluster) = (0, 0, 0);
+        let (mut first_grapheme, mut first_cluster, mut cluster) = (0, 0, 0);
         for pair in boundaries.windows(2) {
             let (from, to) = (pair[0], pair[1]);
             let units = text
@@ -1186,16 +1186,16 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                 .is_some_and(|span| span.text.start < to && to < span.text.end);
             if !inside {
                 spread(
-                    &mut graphemes[unit_start..],
-                    &clusters[unit_cluster..cluster],
+                    &mut graphemes[first_grapheme..],
+                    &clusters[first_cluster..cluster],
                 );
-                unit_start = graphemes.len();
-                unit_cluster = cluster;
+                first_grapheme = graphemes.len();
+                first_cluster = cluster;
             }
         }
         spread(
-            &mut graphemes[unit_start..],
-            clusters.get(unit_cluster..).unwrap_or_default(),
+            &mut graphemes[first_grapheme..],
+            clusters.get(first_cluster..).unwrap_or_default(),
         );
         place_text_without_glyphs(&mut graphemes, line);
         self.hold_end_whitespace(&mut graphemes, line, false);
@@ -1708,20 +1708,20 @@ fn partition(count: usize, before: impl Fn(usize) -> bool) -> usize {
     low
 }
 
-/// Gives the grapheme clusters of one element, which no shaped cluster crosses the edges of, the
-/// span from the start of its shaped clusters to their end, divided evenly in logical order among
-/// the grapheme clusters that shaping does not hide.
+/// Gives a group of grapheme clusters the span from the start of its shaped clusters to their end,
+/// divided evenly in logical order among those that shaping does not hide. No shaped cluster
+/// crosses the edges of the group.
 ///
 /// A hidden grapheme cluster, such as a zero-width space that shared a glyph's cluster because the
 /// font has no glyph for it, takes no width where it stands, and so does a line feed that shares
-/// the cluster of the space before it. An element that holds no shaped cluster keeps its edges
-/// unset, for [`place_text_without_glyphs`] to set.
+/// the cluster of the space before it. A group that holds no shaped cluster keeps its edges unset,
+/// for [`place_text_without_glyphs`] to set.
 #[expect(
     clippy::cast_precision_loss,
-    reason = "an element holds far fewer grapheme clusters than a float counts exactly"
+    reason = "a group holds far fewer grapheme clusters than a float counts exactly"
 )]
-fn spread(unit: &mut [Grapheme], clusters: &[Span]) {
-    let (Some(first), Some(last)) = (unit.first(), unit.last()) else {
+fn spread(graphemes: &mut [Grapheme], clusters: &[Span]) {
+    let (Some(first), Some(last)) = (graphemes.first(), graphemes.last()) else {
         return;
     };
     let text = first.text.start..last.text.end;
@@ -1749,20 +1749,20 @@ fn spread(unit: &mut [Grapheme], clusters: &[Span]) {
     };
     let object = covering().find_map(|span| span.object.clone());
     if object.is_some() {
-        for grapheme in unit.iter_mut() {
+        for grapheme in graphemes.iter_mut() {
             grapheme.ends_line = false;
             grapheme.ends_paragraph = false;
             grapheme.is_hidden = false;
         }
     }
-    let shown = unit
+    let shown = graphemes
         .iter()
         .filter(|grapheme| grapheme.takes_width())
         .count();
-    let shares = if shown == 0 { unit.len() } else { shown };
+    let shares = if shown == 0 { graphemes.len() } else { shown };
     let share = (end - start) / shares as f32;
     let mut index = 0.0;
-    for grapheme in unit.iter_mut() {
+    for grapheme in graphemes.iter_mut() {
         let from = start + share * index;
         if !grapheme.takes_width() && shown > 0 {
             grapheme.start = from;

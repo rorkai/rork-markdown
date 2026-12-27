@@ -6051,8 +6051,8 @@ struct Boundary {
     /// other side, as the `unsafe_to_concat` flag of HarfRust tells, when those glyphs allow it
     /// too.
     joins: bool,
-    /// Whether the whole text was shaped in separate inline boxes on each side, as at the start of
-    /// an item, so that any glyphs join there.
+    /// Whether the text on each side was shaped on its own, as at the start of an item, so that any
+    /// glyphs join there.
     edge: bool,
     /// The last offset inside the cluster where a line can end, which is its [`MAX_REACH`]th
     /// grapheme cluster boundary, or the cluster's end when it holds fewer.
@@ -6060,7 +6060,7 @@ struct Boundary {
 }
 
 impl Boundary {
-    /// Returns a boundary where the whole text was shaped in separate inline boxes.
+    /// Returns a boundary where the text on each side was shaped on its own.
     fn edge(offset: u32, advance: Advance) -> Self {
         Self {
             offset,

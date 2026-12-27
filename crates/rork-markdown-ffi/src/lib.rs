@@ -6,9 +6,9 @@
 //!
 //! A host that shows the text also creates the content of the document and updates it with the
 //! parser after each append. The content splits the document into parts, one for most blocks and
-//! several for a long list or quote, and each part into elements that are laid out on their own. An
-//! update says which parts and elements changed, and the host takes those elements and reads their
-//! records and text.
+//! one or more for a list or quote with code blocks or tables inside, and each part into elements
+//! that are laid out on their own. An update says which parts and elements changed, and the host
+//! takes those elements and reads their records and text.
 //!
 //! A host lays out each paragraph into a display list, with the fonts that it adds to a font
 //! state, and draws the display list's line groups, whose bytes `docs/DisplayList.md` specifies.

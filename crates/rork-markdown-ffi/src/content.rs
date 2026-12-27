@@ -292,9 +292,9 @@ pub struct RmdDocumentContentChange {
 /// The parts of a document that stack from top to bottom, each split into elements.
 ///
 /// Create one with `rmd_document_content_create` and free it with `rmd_document_content_free`. A
-/// list or a quote with code blocks or tables inside gives several parts, and every other block is
-/// one part. Text that the parser does not read comes after the blocks, as parts of whole lines.
-/// The host never reads the fields.
+/// list or a quote splits at the code blocks and tables inside it and can give several parts, and
+/// every other block is one part. Text that the parser does not read comes after the blocks, as
+/// parts of whole lines. The host never reads the fields.
 #[derive(Debug, Default)]
 pub struct RmdDocumentContent {
     content: DocumentContent,

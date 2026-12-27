@@ -165,9 +165,9 @@ pub struct DocumentContentChange {
 
 /// The parts of a document that stack from top to bottom, each split into elements.
 ///
-/// A list or a quote with code blocks or tables inside gives several parts. Every other block is
-/// one part. Text that the parser does not read, because it gave up or failed, comes after the
-/// blocks as parts of whole lines.
+/// A list or a quote splits at the code blocks and tables inside it and can give several parts.
+/// Every other block is one part. Text that the parser does not read, because it gave up or failed,
+/// comes after the blocks as parts of whole lines.
 #[derive(Clone, Debug, Default)]
 pub struct DocumentContent {
     generation: u64,

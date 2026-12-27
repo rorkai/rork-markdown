@@ -532,7 +532,7 @@ package final class DocumentLayout {
         }
     }
 
-    /// The estimated heights of a block's fragments, summed from the first fragment.
+    /// The estimated heights of a block's elements, summed from the first element.
     ///
     /// The estimated places of elements without a layout follow these sums. The sums hold for one
     /// width and one estimator. After a change to the block's elements, the entry discards the sums
@@ -543,7 +543,7 @@ package final class DocumentLayout {
         private var estimator: HeightEstimator?
         private var sums: [CGFloat] = [0]
 
-        /// The sum of the estimated heights of the fragments before a fragment.
+        /// The sum of the estimated heights of the elements before an element.
         ///
         /// Read it only after ``sum(_:width:estimator:imageRenderer:)`` for the block's current
         /// elements. The number of elements stands for the sum of all of them.
@@ -551,10 +551,10 @@ package final class DocumentLayout {
             sums[element]
         }
 
-        /// Sums the estimated heights of the fragments that have no sum yet.
+        /// Sums the estimated heights of the elements that have no sum yet.
         ///
-        /// If the width or the estimator differs from that of the sums, every fragment gets a new
-        /// sum. If every fragment already has a sum, the call writes nothing. A copy of the entry
+        /// If the width or the estimator differs from that of the sums, every element gets a new
+        /// sum. If every element already has a sum, the call writes nothing. A copy of the entry
         /// that shares the sums then does not make them copy their storage.
         ///
         /// - Parameters:
@@ -1111,7 +1111,7 @@ package final class DocumentLayout {
         private(set) var contentWidth: CGFloat = 0
 
         /// The index in ``plan`` of the first of ``fragments``, which is more than 0 while the
-        /// fragments above it have only an estimated height.
+        /// elements above it have only an estimated height.
         var firstFragmentIndex = 0
 
         /// Whether the block has fragments that are not laid out.
@@ -1380,7 +1380,7 @@ package final class DocumentLayout {
             tableStyle = style
         }
 
-        /// Sums the estimated heights of the fragments that have no sum yet. ``fragmentTop(_:)``
+        /// Sums the estimated heights of the elements that have no sum yet. ``fragmentTop(_:)``
         /// reads these sums.
         mutating func sumEstimatedHeights(
             width: CGFloat,
@@ -1401,15 +1401,14 @@ package final class DocumentLayout {
         }
 
         /// Returns the distance in points from the top of the block to the top of one of its
-        /// fragments, or to the bottom of the last fragment for the number of fragments.
+        /// elements, or to the bottom of the last element for the number of elements.
         ///
-        /// A fragment laid out from the block's current plan is at its exact place. The fragments
-        /// above the first such fragment share the height above it in proportion to their estimated
-        /// heights, and the fragments below the last one share the rest of the block's height in
-        /// the same way. If the block's fragments belong to an older plan, every place is
-        /// estimated.
+        /// An element laid out from the block's current plan is at its exact place. The elements
+        /// above the first such element share the height above it in proportion to their estimated
+        /// heights, and the elements below the last one share the rest of the block's height in the
+        /// same way. If the block's fragments belong to an older plan, every place is estimated.
         ///
-        /// The shares follow the block's height rather than the sum of the fragments' estimates,
+        /// The shares follow the block's height rather than the sum of the elements' estimates,
         /// because a block that arrived from a parse off the main actor has an estimate scaled to
         /// the height that the document kept meanwhile. Call
         /// ``sumEstimatedHeights(width:estimator:imageRenderer:)`` first.
@@ -4572,13 +4571,13 @@ package final class DocumentLayout {
         return layoutVisibleElements(at: index, in: &below, anchor: anchor)
     }
 
-    /// Returns the distance in points from the top of a block to the top of one of its fragments,
-    /// or to the bottom of the last fragment for the number of fragments.
+    /// Returns the distance in points from the top of a block to the top of one of its elements, or
+    /// to the bottom of the last element for the number of elements.
     ///
-    /// The first call after a change to the block's fragments, its style or the width sums the
-    /// estimated heights of the fragments from the first changed one. Later calls take the same
-    /// time for any number of fragments. See ``Entry/fragmentTop(_:)`` for how the places follow
-    /// the laid-out fragments and the estimates.
+    /// The first call after a change to the block's elements, its style or the width sums the
+    /// estimated heights of the elements from the first changed one. Later calls take the same time
+    /// for any number of elements. See ``Entry/fragmentTop(_:)`` for how the places follow the
+    /// laid-out fragments and the estimates.
     private func fragmentTop(_ element: Int, ofEntryAt index: Int) -> CGFloat {
         let estimator = styleReference(of: entries[index]).estimator(of: entries[index].plan)
         entries[index].sumEstimatedHeights(
@@ -5148,7 +5147,7 @@ package final class DocumentLayout {
         return kept
     }
 
-    /// Lays out each block from its first changed fragment, and stops after the current fragment
+    /// Lays out each block from its first changed element, and stops after the current fragment
     /// once the task is canceled.
     @concurrent
     private nonisolated static func layout(
