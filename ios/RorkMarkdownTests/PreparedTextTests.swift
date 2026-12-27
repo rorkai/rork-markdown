@@ -352,6 +352,29 @@ func preparedTextOutlastsAViewThatShowsAnother() async throws {
 }
 
 @MainActor
+@Test("A view that turns before it shows a prepared text lays the text out itself")
+func viewAtAnotherWidthTakesNoPreparedLayout() async throws {
+    let texts = PreparedTexts()
+    let text = Sample.longText.text
+    let prepared = await texts.prepare(text)
+    let document = texts.show(text)
+    #expect(document.layout.layouts == prepared)
+    document.layout.keepHeightsOffScreen()
+    _ = document.layout.height(forProposedWidth: LayoutSample.width * 2)
+    #expect(!document.isLaidOut)
+    let view = document.makeView()
+    view.frame.size.width = LayoutSample.width * 2
+    let window = try makeWindow()
+    window.putOnScreen(view)
+    let layouts = document.layout.layouts
+    #expect(!layouts.isEmpty)
+    #expect(Set(layouts).isDisjoint(with: prepared))
+    document.layout.updateHeightsOffScreen()
+    texts.frames.startNext()
+    #expect(texts.show(text).layout.layouts == prepared)
+}
+
+@MainActor
 @Test("Two views that share a text each change their own task boxes")
 func viewsOfAPreparedTextEditItAlone() async {
     let texts = PreparedTexts()
