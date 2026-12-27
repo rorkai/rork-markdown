@@ -1,5 +1,6 @@
 package com.rork.markdown.patches
 
+import com.rork.markdown.Fixtures
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.fail
@@ -22,15 +23,9 @@ internal class PatchFixtureTest {
      * `input.txt`, and fails when there is none, so that the test cannot pass by running no case.
      */
     private fun caseFolders(): List<File> {
-        val path =
-            System.getProperty(FIXTURES_PROPERTY)
-                ?: fail("The system property $FIXTURES_PROPERTY does not name the fixture folder.")
-        val cases =
-            File(path).listFiles().orEmpty()
-                .filter { File(it, "input.txt").isFile }
-                .sortedBy { it.name }
+        val cases = Fixtures.files("patches").filter { File(it, "input.txt").isFile }
         if (cases.isEmpty()) {
-            fail("$path holds no folder with an input.txt, so there is no fixture case to run.")
+            fail("fixtures/patches holds no folder with an input.txt, so there is no case to run.")
         }
         return cases
     }
@@ -58,9 +53,5 @@ internal class PatchFixtureTest {
         val expectedLine = expectedLines.getOrNull(index) ?: "nothing"
         return "${case.name}: line ${index + 1} of the transcript reads `$actualLine` where " +
             "expected.txt reads `$expectedLine`."
-    }
-
-    private companion object {
-        const val FIXTURES_PROPERTY = "rork.markdown.patchFixtures"
     }
 }

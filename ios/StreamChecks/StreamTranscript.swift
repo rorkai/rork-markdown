@@ -4,8 +4,8 @@ import CRorkMarkdown
 /// `transcript` program of `crates/rork-markdown-benchmark` writes for the same document.
 ///
 /// The document streams with math on in the appends that the Rust program's `appends` function
-/// returns, and a reply layout follows the parser after each of them. After the finish, the reply is
-/// reset to generation 2 with the whole document and finished again. A call that fails writes its
+/// returns, and a layout follows the parser after each of them. After the finish, the document is
+/// reset to generation 2 with its whole text and finished again. A call that fails writes its
 /// status, which no Rust transcript holds, and ends the document.
 enum StreamTranscript {
     static func stream(name: String, text: [UInt8]) -> String {
@@ -40,7 +40,7 @@ private struct Failure: Error {
     let status: RmdStatus
 }
 
-/// The parser and the reply layout of one reply, as a host app holds them.
+/// The parser and the layout of one document, as a host app holds them.
 private final class Host {
     var transcript = ""
 
@@ -79,7 +79,7 @@ private final class Host {
         try update()
     }
 
-    /// Replaces the reply with a text under generation 2, whose parts are all new.
+    /// Replaces the text of the document under generation 2, whose parts are all new.
     func reset(_ text: [UInt8]) throws(Failure) {
         try parse { parser, buffer in
             text.withUnsafeBufferPointer { bytes in

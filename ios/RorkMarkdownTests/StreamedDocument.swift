@@ -1,6 +1,7 @@
 import RorkMarkdown
 
-/// Markdown source that the core parser reads a few characters at a time, as a streamed reply.
+/// Markdown source that the core parser reads a few characters at a time, as text arrives from a
+/// stream.
 final class StreamedDocument {
     private let markdown: [UInt16]
     private let endsReply: Bool
@@ -15,9 +16,9 @@ final class StreamedDocument {
     /// - Parameters:
     ///   - markdown: The whole source.
     ///   - mathDelimiters: The TeX delimiters that the parser reads as math.
-    ///   - endsReply: Whether the reply ends after the source.
-    ///   - earlier: The stream of another source whose reply this one updates, or `nil` for a new
-    ///     reply.
+    ///   - endsReply: Whether the document ends after the source.
+    ///   - earlier: The stream of another source whose layout this one updates, or `nil` for a new
+    ///     layout.
     init(
         _ markdown: String,
         mathDelimiters: MarkdownMathDelimiters = [],
@@ -48,7 +49,7 @@ final class StreamedDocument {
     ///
     /// - Parameter offset: The offset in UTF-16 code units, which moves forward out of a surrogate
     ///   pair.
-    /// - Returns: What changed in the parts of the reply since the last step.
+    /// - Returns: What changed in the parts of the document since the last step.
     func reveal(upTo offset: Int) -> ReplyChange {
         var end = min(max(offset, length), markdown.count)
         while end < markdown.count, UTF16.isTrailSurrogate(markdown[end]) {

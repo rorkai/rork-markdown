@@ -1,4 +1,4 @@
-//! The document that the parser shows, which grows only at its right edge while a reply streams
+//! The document that the parser shows, which grows only at its right edge while the text streams
 //! in.
 
 use std::ops::Range;
@@ -445,7 +445,7 @@ impl Model {
     /// not open then has changed since.
     ///
     /// The blocks that opened since then are dropped, and the next block takes the id that the
-    /// first of them took, so that the ids never depend on how the reply arrived. The work grows
+    /// first of them took, so that the ids never depend on how the text arrived. The work grows
     /// with the records that were added since the checkpoint.
     pub fn rewind(&mut self, checkpoint: &Checkpoint) {
         self.document.blocks.truncate(checkpoint.blocks);
@@ -870,7 +870,7 @@ impl Model {
         self.touch(length);
     }
 
-    /// Shows the rest of the reply from `offset` on as plain text.
+    /// Shows the rest of the text from `offset` on as plain text.
     pub fn plain_text(&mut self, offset: u32) {
         self.path.clear();
         self.document.plain_text_from = Some(offset);
@@ -962,7 +962,7 @@ impl Model {
 
     /// Replaces the table of strings and notes that every block may have changed.
     ///
-    /// A model that reads the reply again takes the table of the model it replaces, so that each
+    /// A model that reads the text again takes the table of the model it replaces, so that each
     /// string id that the writer kept still names the same string.
     pub fn reuse_strings(&mut self, strings: Strings) {
         self.document.strings = strings;

@@ -40,7 +40,7 @@ struct TableRow {
     ///   - unit: A unit of a table, which holds the table's record and one row.
     ///   - style: The look of the text.
     ///   - sourceFormulas: The formulas that show their source without the core reading them, by
-    ///     the offsets of their opening delimiters in the reply's source.
+    ///     the offsets of their opening delimiters in the source text.
     init(unit: LayoutUnit, style: CoreLayoutStyle, sourceFormulas: Set<UInt32> = []) {
         self.unit = unit
         self.style = style
@@ -139,8 +139,8 @@ struct TableRow {
     ///   - columns: The table's columns, at least one for each cell.
     ///   - cells: The widths of the row's cells, which tell whether a cell of a row that this value
     ///     has not measured wraps, or nothing when they are not known.
-    ///   - minimumHeight: The least height of the row in points. While a reply streams, its table
-    ///     passes the height that the row had, so that the row does not get shorter.
+    ///   - minimumHeight: The least height of the row in points. While a document streams, its
+    ///     table passes the height that the row had, so that the row does not get shorter.
     /// - Returns: The cells side by side, with their first lines on one baseline.
     func layout(
         in columns: TableColumns,

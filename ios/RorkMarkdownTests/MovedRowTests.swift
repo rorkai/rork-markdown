@@ -9,13 +9,13 @@ private func text(_ name: String, lineCount: Int) -> String {
     (0..<lineCount).map { "\(name) \($0)" }.joined(separator: "\n\n")
 }
 
-/// Returns the frames of the layers that drew a part of a view's reply.
+/// Returns the frames of the layers that drew a part of a view's document.
 @MainActor
 private func drawnFrames(of surface: MarkdownSurfaceView) -> Set<CGRect> {
     Set((surface.layer.sublayers ?? []).filter { $0.contents != nil }.map(\.frame))
 }
 
-/// Returns whether each paragraph of a view's reply on screen has a layer that drew it.
+/// Returns whether each paragraph of a view's document on screen has a layer that drew it.
 @MainActor
 private func showsTextOnScreen(_ surface: MarkdownSurfaceView) -> Bool {
     guard let window = surface.window, let reply = surface.reply else {
@@ -49,7 +49,7 @@ func mainRunLoopSleeps(times: Int) async {
     }
 }
 
-/// A long reply in a cell far above the visible area of a scroll view.
+/// A long document in a cell far above the visible area of a scroll view.
 ///
 /// The window lies inside the safe area of the screen, because UIKit starts a layout pass of its
 /// own for a view whose safe area changes with its place.

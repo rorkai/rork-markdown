@@ -7,7 +7,7 @@ package struct TaskBox: Equatable, Sendable {
     /// recommend it for a control on iOS (2026-12-26).
     package static let shortestTouchSide: CGFloat = 44
 
-    /// The UTF-16 offset in the reply's source where the task's marker starts, such as `[ ]`.
+    /// The UTF-16 offset in the source text where the task's marker starts, such as `[ ]`.
     package var markerStart: Int
 
     /// Whether the box has a check mark.
@@ -27,8 +27,8 @@ package struct TaskBox: Equatable, Sendable {
 
     /// The area in which a touch can mean the box, in the coordinates of its unit.
     ///
-    /// It ends where the text of the item starts, so it can reach past the edge of the reply on the
-    /// other side of the box. The areas of close boxes overlap, and text can lie in them.
+    /// It ends where the text of the item starts, so it can reach past the edge of the document on
+    /// the other side of the box. The areas of close boxes overlap, and text can lie in them.
     package var touchArea: CGRect {
         let far = isRightToLeft ? frame.maxX - textEdge : textEdge - frame.minX
         let width = max(Self.shortestTouchSide, far)

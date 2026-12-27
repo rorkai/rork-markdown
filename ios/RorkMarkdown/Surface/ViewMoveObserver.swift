@@ -9,9 +9,9 @@ import UIKit
 /// that of its latest layout pass. It wakes no turn of its own, so it does nothing while the app is
 /// at rest.
 ///
-/// The observer also tells a view when UIKit has ended an animation of its list to another width, or
-/// when a finger lands on the list meanwhile, because the reply waits for that with some of its
-/// heights.
+/// The observer also tells a view when UIKit has ended an animation of its list to another width,
+/// or when a finger lands on the list meanwhile, because the document waits for that with some of
+/// its heights.
 @MainActor
 final class ViewMoveObserver {
     /// The observer that the views on the main thread share.

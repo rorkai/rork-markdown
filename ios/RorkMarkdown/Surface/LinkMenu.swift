@@ -210,7 +210,7 @@ final class LinkMenu: NSObject, UIContextMenuInteractionDelegate {
 
 /// A link that can have a menu, where the reader sees it.
 final class ShownLink: NSObject, NSCopying {
-    /// The destination, as the reply spells it.
+    /// The destination, as the document spells it.
     let destination: String
 
     /// The address that the destination names.

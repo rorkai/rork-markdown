@@ -17,7 +17,7 @@ private enum LayoutInput: CaseIterable {
     case style, linkAddress, codeColors, images
 }
 
-/// Creates replies with one text that share their blocks until the test ends the frame.
+/// Creates documents with one text that share their blocks until the test ends the frame.
 @MainActor
 private final class ViewsOfOneRow {
     nonisolated static let lastRow = "Monday\t4 mm in the morning and 11 mm in the late afternoon"
@@ -54,7 +54,7 @@ private final class ViewsOfOneRow {
         blocks = RecentBlockLayouts(byteLimit: .max) { [frames] in frames.schedule($0) }
     }
 
-    /// Creates a reply whose first layout has all the time that it needs, or none.
+    /// Creates a document whose first layout has all the time that it needs, or none.
     func makeReply(hasTime: Bool, changing change: LayoutInput? = nil) -> ReplyLayout {
         let reply = makeReply(changing: change) { _ in }
         reply.recentBlockLayouts = blocks
@@ -65,7 +65,7 @@ private final class ViewsOfOneRow {
         return reply
     }
 
-    /// Colors the code of the text, so that a new reply has the colors before its first layout.
+    /// Colors the code of the text, so that a new document has the colors before its first layout.
     func colorCode() async {
         await makeReply(changing: .codeColors) { start in Task { start() } }.laidOut()
     }

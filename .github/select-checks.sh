@@ -18,6 +18,7 @@ if git rev-parse --verify --quiet "$BEFORE^{commit}"; then
       crates/*|LICENSE|NOTICE|Cargo.*|.cargo/*|rust-toolchain.toml) android=true; rust=true; ios=true ;;
       xtask/*|clippy.toml) rust=true ;;
       fixtures/patches/*) android=true; rust=true ;;
+      fixtures/documents/*|fixtures/replies/*) android=true; rust=true; ios=true ;;
       fixtures/*) rust=true; ios=true ;;
       *) android=true; rust=true; ios=true ;;
     esac

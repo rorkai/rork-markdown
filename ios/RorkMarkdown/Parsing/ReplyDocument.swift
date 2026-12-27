@@ -1,34 +1,34 @@
 import Synchronization
 package import UIKit
 
-/// The text of one reply, parsed by the core as it grows, with the layout that shows it.
+/// The text of one document, parsed by the core as it grows, with the layout that shows it.
 ///
 /// When new text extends the text before it, the parser reads only the added part, so an update
-/// costs time that grows with the update, not with the reply. A new parser reads any other text
+/// costs time that grows with the update, not with the document. A new parser reads any other text
 /// whole. If that text only checks or unchecks task boxes, only the blocks that differ change.
-/// Otherwise the layout drops the blocks that it has. If the core cannot parse, the reply shows its
-/// text as plain paragraphs.
+/// Otherwise the layout drops the blocks that it has. If the core cannot parse, the document shows
+/// its text as plain paragraphs.
 ///
-/// A whole text of at least ``largeTextLength`` bytes parses off the main actor, because the
-/// first update of a 350 KB reply took 21 to 35 ms on an iPhone 17 Pro (2026-12-14), several
-/// frames. Until it is ready, the layout keeps its blocks if only task boxes changed. For any other
-/// text it shows no blocks and keeps a height estimated from the text. Newer text waits for the
-/// parse to end.
+/// If the parser has to read at least ``largeTextLength`` bytes from the start, it runs off the
+/// main actor, because the first update of a 350 KB document took 21 to 35 ms on an iPhone 17 Pro
+/// (2026-12-14), several frames. Until it is ready, the layout keeps its blocks if only task boxes
+/// changed. For any other text it shows no blocks and keeps a height estimated from the text. Newer
+/// text waits for the parse to end.
 @MainActor
 package final class ReplyDocument {
-    /// The layout that shows the reply.
+    /// The layout that shows the document.
     package let layout: ReplyLayout
 
     /// The text the parser has read.
     package private(set) var text = ""
 
-    /// Whether the parser has ended the reply.
+    /// Whether the parser has ended the document.
     package private(set) var isComplete = false
 
     /// The TeX delimiters that the parser reads as math.
     private let mathDelimiters: MarkdownMathDelimiters
 
-    /// The core's parser of a text and the layout that follows it.
+    /// The core's parser of a document and the layout that follows it.
     ///
     /// Neither is thread-safe, so a lock guards both. The main actor leaves them alone while a parse
     /// runs off the main actor, so no call waits for the lock.
@@ -74,10 +74,10 @@ package final class ReplyDocument {
             reading.withLock { !$0.showsPlainText }
         }
 
-        /// Creates a layout for a new text.
+        /// Creates a layout for a new document.
         ///
-        /// - Parameter mathDelimiters: The TeX delimiters that the parser of the text reads as math,
-        ///   or `nil` to show the text as plain text.
+        /// - Parameter mathDelimiters: The TeX delimiters that the parser reads as math, or `nil`
+        ///   to show the document as plain text.
         /// - Throws: ``CoreParser/Failure`` if the core cannot create a layout.
         init(mathDelimiters: MarkdownMathDelimiters?) throws(CoreParser.Failure) {
             let parser = mathDelimiters.flatMap { try? CoreParser(mathDelimiters: $0) }
@@ -97,7 +97,7 @@ package final class ReplyDocument {
         ///   - added: The end of the text, which the parser has not read.
         ///   - text: The whole text.
         ///   - isComplete: Whether the text is final.
-        /// - Returns: What changed in the parts of the reply.
+        /// - Returns: What changed in the parts of the document.
         /// - Throws: ``CoreParser/Failure`` if the layout fails.
         func read(
             _ added: Substring,
@@ -116,7 +116,7 @@ package final class ReplyDocument {
         ///   - text: The whole text after the edit.
         ///   - isComplete: Whether the text is final.
         ///   - mathDelimiters: The TeX delimiters that the parser reads as math.
-        /// - Returns: What the edit changed in the parts of the reply.
+        /// - Returns: What the edit changed in the parts of the document.
         /// - Throws: ``CoreParser/Failure`` if the parser or the layout fails. The text needs a new
         ///   layout then.
         func readEdit(
@@ -137,7 +137,7 @@ package final class ReplyDocument {
 
         /// Shows the text that waits, because it can still turn out to be a formula.
         ///
-        /// - Returns: What changed in the parts of the reply.
+        /// - Returns: What changed in the parts of the document.
         /// - Throws: ``CoreParser/Failure`` if the layout fails.
         func showWaitingText() throws(CoreParser.Failure) -> ReplyChange {
             try reading.withLock { reading throws(CoreParser.Failure) in
@@ -145,19 +145,19 @@ package final class ReplyDocument {
             }
         }
 
-        /// Frees the parser and the parsed blocks of a text that has ended.
+        /// Frees the parser and the parsed blocks of a document that has ended.
         func releaseParser() {
             reading.withLock { $0.parser = nil }
         }
     }
 
-    /// The parser and the layout of the text, or `nil` when the core gives none and after a reply
-    /// that shows plain text ended.
+    /// The parser and the layout of the text, or `nil` when the core gives none and after a
+    /// document that shows plain text ended.
     private var core: Core?
 
-    /// The number of texts that replaced another.
+    /// How many times new text has replaced the text before it.
     ///
-    /// A wait or a parse that began before the last of them no longer counts.
+    /// A wait or a parse that began before the last time no longer counts.
     private var generation: UInt64 = 0
 
     /// The offset of the `$` from which text may still turn out to be a formula and stays hidden,
@@ -168,7 +168,7 @@ package final class ReplyDocument {
     private struct Wait: Equatable {
         let generation: UInt64
 
-        /// The offset of the `$` in the reply's source.
+        /// The offset of the `$` in the source text.
         let start: UInt32
     }
 
@@ -180,8 +180,8 @@ package final class ReplyDocument {
 
     private let pause: ReplyLayout.HighlightPause
 
-    /// The length in UTF-8 bytes from which a text that the parser reads whole parses off the
-    /// main actor.
+    /// The length in UTF-8 bytes from which a document that the parser reads from the start parses
+    /// off the main actor.
     package let largeTextLength: Int
 
     /// The newest text and completion that arrived while a parse ran off the main actor, or `nil`
@@ -192,21 +192,21 @@ package final class ReplyDocument {
     /// the blocks from before it.
     private var isParsingEdit = false
 
-    /// Creates an empty reply.
+    /// Creates an empty document.
     ///
     /// - Parameters:
     ///   - width: The width in points that the text wraps at.
-    ///   - style: The fonts, colors and spacing of the reply.
+    ///   - style: The fonts, colors and spacing of the document.
     ///   - mathDelimiters: The TeX delimiters that the parser reads as math, where the empty set
     ///     keeps math off.
     ///   - schedule: Runs the start of each layout job later, as ``ReplyLayout`` describes.
     ///   - pause: Waits after each highlighter call, as ``ReplyLayout`` describes, and for the
     ///     longest time that text after a single `$` stays hidden.
     ///   - nextFrame: Runs work at the start of the next frame, as ``ReplyLayout`` describes.
-    ///   - largeTextLength: The length in UTF-8 bytes from which a text that the parser reads
-    ///     whole parses off the main actor. Such an update took up to 0.1 ms per KB on an iPhone
-    ///     17 Pro (2026-12-14), which makes about 4 ms for the default 40 KB. A view can show a
-    ///     shorter text in its first frame.
+    ///   - largeTextLength: The length in UTF-8 bytes from which a document that the parser reads
+    ///     from the start parses off the main actor. Such an update took up to 0.1 ms per KB on an
+    ///     iPhone 17 Pro (2026-12-14), which makes about 4 ms for the default 40 KB. A view can
+    ///     show a shorter document in its first frame.
     package init(
         width: CGFloat,
         style: LayoutStyle,
@@ -234,19 +234,19 @@ package final class ReplyDocument {
         core = try? Core(mathDelimiters: mathDelimiters)
     }
 
-    /// Shows new text, and ends the reply if it is complete.
+    /// Shows new text, and ends the document if it is complete.
     ///
     /// Text that starts with the previous text, compared by its UTF-8 bytes, appends only what it
     /// adds. Text that only checks or unchecks task boxes, as ``isEdit(_:of:)`` tells, changes only
-    /// the blocks that differ. A complete reply stays complete then, and also if it gets the same
-    /// text again. Other text, or more text after a complete reply, replaces the reply.
+    /// the blocks that differ. A complete document stays complete then, and also if it gets the
+    /// same text again. Other text, or more text after a complete document, replaces the document.
     ///
-    /// If other text arrives while a long text with changed task boxes is parsed, that parse no
+    /// If other text arrives while a long document with changed task boxes is parsed, that parse no
     /// longer counts, so that the blocks on screen go at once.
     ///
     /// - Parameters:
-    ///   - text: The whole text of the reply so far.
-    ///   - isComplete: Whether the text is final. A complete reply shows what a parse of the
+    ///   - text: The whole text of the document so far.
+    ///   - isComplete: Whether the text is final. A complete document shows what a parse of the
     ///     whole text gives, including the end that the parser held back.
     package func update(text: String, isComplete: Bool) {
         if let latest = textAfterParse {
@@ -283,12 +283,12 @@ package final class ReplyDocument {
         }
     }
 
-    /// Shows a finished text that ``prepare(_:mathDelimiters:in:style:)`` parsed and laid out.
+    /// Shows finished text that ``prepare(_:mathDelimiters:in:style:)`` parsed and laid out.
     ///
-    /// A text that only checks or unchecks task boxes of the text on screen keeps its blocks
-    /// instead.
+    /// If the text only checks or unchecks task boxes of the text on screen, the document keeps its
+    /// blocks instead.
     ///
-    /// - Returns: Whether such a text waited for a view.
+    /// - Returns: Whether the document took text that was laid out ahead.
     private func showPreparedText(_ text: String, isComplete: Bool) -> Bool {
         guard isComplete, coreWithBlocks == nil || !Self.isEdit(text, of: self.text),
             let prepared = layout.recentBlockLayouts?.text(text, mathDelimiters: mathDelimiters)
@@ -303,15 +303,16 @@ package final class ReplyDocument {
         return true
     }
 
-    /// Parses and lays out a finished text off the main actor, before a view shows it.
+    /// Parses and lays out finished text off the main actor, before a view shows it.
     ///
     /// - Parameters:
     ///   - text: The whole text.
     ///   - mathDelimiters: The TeX delimiters that the parser reads as math.
-    ///   - layout: An empty reply with the width, the style, the highlighter and the image renderer
-    ///     that the view will have. It ends up with the text.
-    ///   - style: The owner of the reply's style, which the result holds for the view.
-    /// - Returns: The text for ``RecentBlockLayouts/keep(_:)``, or `nil` if the task was canceled.
+    ///   - layout: An empty document with the width, the style, the highlighter and the image
+    ///     renderer that the view will have. It ends up with the text.
+    ///   - style: The owner of the document's style, which the result holds for the view.
+    /// - Returns: The document for ``RecentBlockLayouts/keep(_:)``, or `nil` if the task was
+    ///   canceled.
     static func prepare(
         _ text: String,
         mathDelimiters: MarkdownMathDelimiters,
@@ -351,13 +352,13 @@ package final class ReplyDocument {
         )
     }
 
-    /// Reads a whole text with a new parser and shows it, or parses it off the main actor if it is
-    /// long.
+    /// Reads the whole text with a new parser and shows it, or parses it off the main actor if it
+    /// is long.
     ///
     /// - Parameters:
     ///   - text: The whole text.
     ///   - isComplete: Whether the text is final.
-    ///   - editedText: The text that `text` is an edit of, or `nil` for another text.
+    ///   - editedText: The text that `text` is an edit of, or `nil` if it is no edit.
     private func readWhole(_ text: String, isComplete: Bool, editing editedText: EditedText?) {
         guard text.utf8.count < largeTextLength else {
             parseOffMainActor(text, isComplete: isComplete, editing: editedText)
@@ -376,12 +377,13 @@ package final class ReplyDocument {
         releaseParsedBlocks()
     }
 
-    /// Frees the parser and the parsed blocks of a reply that has ended, once the layout has them.
+    /// Frees the parser and the parsed blocks of a document that has ended, once the layout has
+    /// them.
     ///
     /// The layout copies the records and the source that it shows, and a new parser reads any text
-    /// that comes after the end, so nothing reads them again. A chat keeps many such replies, and
+    /// that comes after the end, so nothing reads them again. A chat keeps many such documents, and
     /// their parsed blocks take several times the memory of their text. The core's layout stays, so
-    /// that it can find what an edit changes. It shares its units with the reply's own layout.
+    /// that it can find what an edit changes. It shares its units with the document's own layout.
     private func releaseParsedBlocks() {
         guard isComplete else {
             return
@@ -396,23 +398,23 @@ package final class ReplyDocument {
         core.flatMap { $0.hasBlocks ? $0 : nil }
     }
 
-    /// Returns whether a text is an edit of the text before it, which means that the two differ in
-    /// nothing but the characters in task boxes.
+    /// Returns whether new text is an edit of the text before it, which means that the two differ
+    /// in nothing but the characters in task boxes.
     ///
     /// Such a character is a space, `x` or `X` between `[` and `]`, and any number of them can
-    /// differ. Until the changed blocks are laid out, the reply shows them as they were. A list that
-    /// uses a cell again for another message would then show words of the old one for a frame, so a
-    /// text with other words never counts as an edit.
+    /// differ. Until the changed blocks are laid out, the document shows them as they were. A list
+    /// that uses a cell again for another message would then show words of the old one for a frame,
+    /// so text with other words never counts as an edit.
     ///
     /// - Parameters:
     ///   - text: The new text.
     ///   - previous: The text before it.
-    /// - Returns: Whether the texts differ only in task boxes, or not at all.
+    /// - Returns: Whether the two differ only in task boxes, or not at all.
     private static func isEdit(_ text: String, of previous: String) -> Bool {
         text.utf8.count == previous.utf8.count && isContinuation(text, of: previous)
     }
 
-    /// Returns whether a text starts with the text before it, where only the characters in task
+    /// Returns whether new text starts with the text before it, where only the characters in task
     /// boxes can differ, as ``isEdit(_:of:)`` describes them.
     private static func isContinuation(_ text: String, of previous: String) -> Bool {
         guard text.utf8.count >= previous.utf8.count else {
@@ -466,8 +468,8 @@ package final class ReplyDocument {
     /// Returns a task of an earlier text as the newest text has it.
     ///
     /// The earlier text still has to be there, with other boxes checked or more text after it at
-    /// most. Another text can have the same marker in the same place, such as the next message that
-    /// a view shows, and its task is not the one that the reader saw.
+    /// most. Another document can have the same marker in the same place, such as the next message
+    /// that a view shows, and its task is not the one that the reader saw.
     ///
     /// - Parameter task: The task.
     /// - Returns: The task with its place in ``latestText``, or `nil` if that text does not go on
@@ -490,10 +492,10 @@ package final class ReplyDocument {
         layout.isHeightEstimated || waitingStart != nil
     }
 
-    /// Adds text to the end of an open reply, and reads only the added text.
+    /// Adds text to the end of an open document, and reads only the added text.
     ///
-    /// The reply keeps the only copy of its text, so an append costs time that grows with the
-    /// added text, not with the reply. After a complete reply, or before the first text, the
+    /// The document keeps the only copy of its text, so an append costs time that grows with the
+    /// added text, not with the document. After a complete document, or before the first text, the
     /// whole text is read again, as ``update(text:isComplete:)`` reads it.
     ///
     /// - Parameter added: The text to add.
@@ -514,16 +516,16 @@ package final class ReplyDocument {
         follow(added[...])
     }
 
-    /// Parses a whole text with a new parser off the main actor, and shows it once it is ready.
+    /// Parses the whole text with a new parser off the main actor, and shows it once it is ready.
     ///
     /// The layout keeps the blocks that it has while an edit is read, and otherwise a height
-    /// estimated from the text. Text that arrives before the parse ends shows after it, as an append
-    /// or as another whole text.
+    /// estimated from the text. Text that arrives before the parse ends shows after it, as an
+    /// append or in place of it.
     ///
     /// - Parameters:
     ///   - text: The whole text.
     ///   - isComplete: Whether the text is final.
-    ///   - editedText: The text that `text` is an edit of, or `nil` for another text.
+    ///   - editedText: The text that `text` is an edit of, or `nil` if it is no edit.
     private func parseOffMainActor(
         _ text: String,
         isComplete: Bool,
@@ -551,10 +553,10 @@ package final class ReplyDocument {
         }
     }
 
-    /// A text that a new parser read whole.
+    /// A document that a new parser read from the start.
     ///
-    /// Several replies can show one, because only an edit changes the core's layout, and an edit
-    /// goes to a layout that no other reply has.
+    /// Several documents can show one, because only an edit changes the core's layout, and an edit
+    /// goes to a layout that no other document has.
     struct ParsedText: Sendable {
         fileprivate var core: Core?
 
@@ -579,10 +581,10 @@ package final class ReplyDocument {
     private struct EditedText: Sendable {
         let core: Core
 
-        /// The text if another reply can have the same core, or `nil` if none has.
+        /// The text if another document can have the same core, or `nil` if none has.
         let sharedText: String?
 
-        /// Returns a core that no other reply has, with the blocks of the text.
+        /// Returns a core that no other document has, with the blocks of the text.
         ///
         /// - Throws: ``CoreParser/Failure`` if the core cannot read the text again.
         func makeOwnCore(
@@ -597,15 +599,16 @@ package final class ReplyDocument {
         }
     }
 
-    /// The text that the reply shows, for an edit of it, or `nil` if the core has no blocks of it.
+    /// The text that the document shows, for an edit of it, or `nil` if the core has no blocks of
+    /// it.
     ///
-    /// Only a complete text can have come with a core that other replies have.
+    /// Only finished text can have come with a core that other documents have.
     private var editedText: EditedText? {
         let isShared = isComplete && !isKnownUniquelyReferenced(&core)
         return coreWithBlocks.map { EditedText(core: $0, sharedText: isShared ? text : nil) }
     }
 
-    /// Reads a whole text with a new parser.
+    /// Reads the whole text with a new parser.
     ///
     /// - Parameters:
     ///   - text: The whole text.
@@ -614,7 +617,7 @@ package final class ReplyDocument {
     ///   - editedText: The text that `text` is an edit of, or `nil` to read the text with a new
     ///     layout.
     /// - Returns: The parser and the layout with the parts that an edit changed, or with all parts
-    ///   of another text. The parts are plain text when the core fails.
+    ///   if the text is no edit. The parts are plain text when the core fails.
     private nonisolated static func read(
         _ text: String,
         isComplete: Bool,
@@ -638,7 +641,7 @@ package final class ReplyDocument {
         return ParsedText(core: core, change: change)
     }
 
-    /// Reads a whole text as plain text with a new layout, after the core failed.
+    /// Reads the whole text as plain text with a new layout, after the core failed.
     private nonisolated static func readPlainText(_ text: String) -> ParsedText {
         guard let core = try? Core(mathDelimiters: nil),
             let change = try? core.read("", endOf: text, isComplete: false)
@@ -648,7 +651,8 @@ package final class ReplyDocument {
         return ParsedText(core: core, change: change)
     }
 
-    /// Shows a text that a parse off the main actor read, then the text that arrived meanwhile.
+    /// Shows the document that a parse off the main actor read, then the text that arrived
+    /// meanwhile.
     ///
     /// Text keeps waiting until the parsed blocks show, so that the newest text wins even when
     /// it arrives from a change handler that showing them calls.
@@ -665,15 +669,15 @@ package final class ReplyDocument {
         }
     }
 
-    /// Returns whether two texts have the same UTF-8 bytes.
+    /// Returns whether two strings have the same UTF-8 bytes.
     static func hasSameBytes(_ first: String, _ second: String) -> Bool {
         first.utf8.count == second.utf8.count && utf8(of: first, startsWith: second[...])
     }
 
     /// Returns whether the UTF-8 bytes of a text start with the bytes of a prefix.
     ///
-    /// Native strings compare their contiguous bytes at once, so the check takes a fraction of
-    /// the time of a parse even for a long reply.
+    /// Native strings compare their contiguous bytes at once, so the check takes a fraction of the
+    /// time of a parse even for a long document.
     nonisolated static func utf8(of text: String, startsWith prefix: Substring) -> Bool {
         let comparison = text.utf8.withContiguousStorageIfAvailable { textBytes in
             prefix.utf8.withContiguousStorageIfAvailable { prefixBytes in
@@ -686,9 +690,9 @@ package final class ReplyDocument {
         return (comparison ?? nil) ?? text.utf8.starts(with: prefix.utf8)
     }
 
-    /// Reads the text that an open reply got since the last change and shows what changed.
+    /// Reads the text that an open document got since the last change and shows what changed.
     ///
-    /// After the parser fails, the reply shows its text as plain paragraphs until another text
+    /// After the parser fails, the document shows its text as plain paragraphs until other text
     /// replaces it.
     ///
     /// - Parameter added: The end of ``text``, which the parser has not read.
@@ -706,7 +710,7 @@ package final class ReplyDocument {
         show(change, startsOver: false)
     }
 
-    /// Shows a text that a new parser read.
+    /// Shows a document that a new parser read.
     ///
     /// An edit keeps the blocks that it did not change, and any other text takes the place of all
     /// blocks that the layout has.
@@ -720,8 +724,8 @@ package final class ReplyDocument {
         show(read.change, startsOver: !read.isEdit)
     }
 
-    /// Shows what changed in the parts of the reply, and limits the time that text at its end stays
-    /// hidden.
+    /// Shows what changed in the parts of the document, and limits the time that text at its end
+    /// stays hidden.
     private func show(_ change: ReplyChange, startsOver: Bool) {
         waitingStart = change.waitingStart
         layout.apply(change, startsOver: startsOver, isComplete: isComplete)

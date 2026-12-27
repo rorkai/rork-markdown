@@ -2,8 +2,8 @@
 //!
 //! Most runs of `*`, `**`, `***` and `~~` that may open emphasis or strikethrough do so, so a run
 //! that starts a word hides at once and the text after it shows in its style. A single backtick
-//! does the same for a code span. When the content ends and a run never closed, its delimiters
-//! show as text and its style goes away, so a finished reply reads as `CommonMark` says.
+//! does the same for a code span. When the content ends and a run never closed, its delimiters show
+//! as text and its style goes away, so a finished document reads as `CommonMark` says.
 //!
 //! The records of these styles are the innermost open records of the model. A closing run that
 //! ends the innermost one at the end of the text closes its record in place, so nothing that

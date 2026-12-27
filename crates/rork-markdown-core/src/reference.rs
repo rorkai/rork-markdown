@@ -1,4 +1,4 @@
-//! The link reference definitions of a reply, which links in brackets look up by label.
+//! The link reference definitions of a document, which links in brackets look up by label.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
@@ -8,9 +8,9 @@ use crate::definition::{LABEL_LIMIT, PARENTHESES_LIMIT};
 use crate::escape::unescape;
 
 /// The bytes of destinations and titles that reference links may copy from their definitions
-/// however short the reply is so far.
+/// however short the document is so far.
 ///
-/// See [`References::expand`] for the bound that grows with the reply.
+/// See [`References::expand`] for the bound that grows with the document.
 const EXPANSION_FLOOR: usize = 100_000;
 
 /// What a link reference definition gives the links that name its label.
@@ -20,7 +20,7 @@ pub struct Definition {
     pub title: String,
 }
 
-/// The definitions that the reply holds so far, by normalized label, with the labels that links
+/// The definitions that the document holds so far, by normalized label, with the labels that links
 /// looked up before any definition held them.
 #[derive(Clone, Debug, Default)]
 pub struct References {
@@ -41,8 +41,8 @@ pub struct References {
     paid: HashMap<Copy, usize>,
 }
 
-/// A link that copied a definition, by the hash of its normalized label and the end of its text
-/// in the reply.
+/// A link that copied a definition, by the hash of its normalized label and the end of its text in
+/// the document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Copy {
     label: u64,
@@ -75,17 +75,16 @@ impl References {
         self.definitions.entry(label).or_insert(definition);
     }
 
-    /// Returns the definition that holds a normalized label for a reference link whose text
-    /// ends at byte `end` of the reply, and counts the destination and title that the link
-    /// copies.
+    /// Returns the definition that holds a normalized label for a reference link whose text ends at
+    /// byte `end` of the document, and counts the destination and title that the link copies.
     ///
     /// Returns `None` when no definition holds the label, and remembers the label then. Also
-    /// returns `None` when the copy would take the bytes that reference links copied past `end`
-    /// or past [`EXPANSION_FLOOR`], whichever is larger. A long definition that many short links
-    /// name would otherwise make the model and its patches grow with the square of the reply.
-    /// The bound depends only on where the link ends, so a reply that streams in decides each
-    /// link as one push of the same text does. A link that [`References::take_back`] lets take
-    /// over an earlier copy counts nothing.
+    /// returns `None` when the copy would take the bytes that reference links copied past `end` or
+    /// past [`EXPANSION_FLOOR`], whichever is larger. A long definition that many short links name
+    /// would otherwise make the model and its patches grow with the square of the document. The
+    /// bound depends only on where the link ends, so a document that streams in decides each link
+    /// as one push of the same text does. A link that [`References::take_back`] lets take over an
+    /// earlier copy counts nothing.
     pub fn expand(&mut self, label: &str, end: usize) -> Option<&Definition> {
         let hash = self.hasher.hash_one(label);
         let Some(definition) = self.definitions.get(label) else {
@@ -131,11 +130,12 @@ impl References {
     /// that the model showed last can no longer lose its record.
     ///
     /// A copy that no link took over stays counted. Its link may have gone out in a patch already
-    /// and may not show now, as when a table splits its label across two cells, so a reply cannot
-    /// send a long destination again with each such line. A table row or a heading never loses its
-    /// record the way a paragraph does, so no copy is noted until the next paragraph shows. The
-    /// noted copies go with their storage, so that memory holds only those of the paragraph that
-    /// shows, and the next paragraph read again costs time in proportion to its own links.
+    /// and may not show now, as when a table splits its label across two cells, so a document
+    /// cannot send a long destination again with each such line. A table row or a heading never
+    /// loses its record the way a paragraph does, so no copy is noted until the next paragraph
+    /// shows. The noted copies go with their storage, so that memory holds only those of the
+    /// paragraph that shows, and the next paragraph read again costs time in proportion to its own
+    /// links.
     pub fn settle(&mut self) {
         self.tracking = false;
         self.copies = Vec::new();
@@ -162,7 +162,7 @@ impl References {
                 .any(|label| self.missed.contains(&self.hasher.hash_one(label)))
     }
 
-    /// Forgets the labels that lookups missed and the bytes that links copied, before the reply
+    /// Forgets the labels that lookups missed and the bytes that links copied, before the document
     /// is read again from its start.
     pub fn restart(&mut self) {
         self.missed = HashSet::new();

@@ -2,12 +2,12 @@
 import Testing
 import UIKit
 
-/// A selection in a reply and the HTML that copying it gives after its ``ReplyExcerpt/opening``.
+/// A selection in a document and the HTML that copying it gives after its ``ReplyExcerpt/opening``.
 struct HTMLSample: CustomTestStringConvertible, Sendable {
     let testDescription: String
     let reply: String
 
-    /// The selected part of the text that the reply shows, or `nil` for all of it.
+    /// The selected part of the text that the document shows, or `nil` for all of it.
     var selection: String?
 
     /// The HTML, or `nil` when the selection has no formatting.

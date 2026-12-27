@@ -1,8 +1,9 @@
 //! Font fallback, which gives a grapheme cluster that the font of its style run cannot show a
 //! font from the platform that can.
 //!
-//! The rules follow TextKit's font fixing, and [`FallbackProvider`] answers with the platform's
-//! own choices, so the layout never picks a font by rules of its own.
+//! The rules are those by which iOS fixes the fonts of an attributed string, and
+//! [`FallbackProvider`] answers with the platform's own choices, so the layout never picks a font
+//! by rules of its own.
 //! [`Typesetter::lay_out_with_fallback`](crate::typesetter::Typesetter::lay_out_with_fallback)
 //! describes the order in which grapheme clusters take fonts. With Core Text's choices, the rules
 //! picked fonts that draw each fallback sample of the parity tests as the fonts of font fixing do,
@@ -14,7 +15,7 @@
 //! [`Font::with_character_set`](crate::font::Font::with_character_set) limits it to one.
 //! Default-ignorable characters, such as variation selectors and joiners, and characters that end a
 //! line need no glyph. The Hangul fillers and the shorthand format controls from U+1BCA0 to U+1BCA3
-//! are the exception, because shaping draws them, so TextKit gives U+115F followed by U+FE00 in the
+//! are the exception, because shaping draws them, so iOS gives U+115F followed by U+FE00 in the
 //! system font Apple SD Gothic Neo, as it gives U+115F alone (iOS 26.5 and 27.2 simulators,
 //! 2026-12-17). A character followed by a variation selector also counts as covered when the font
 //! lists that variation sequence. A last-resort font, whose `head` table says that its glyphs only
@@ -56,8 +57,8 @@
 //! in PingFang SC limited to those two characters, while iOS 26.5 moves it to PingFang HK.
 //!
 //! U+FE0F after a character without the `Emoji` property, such as A, keeps the rule above for
-//! U+FE0E and U+FE0F, and there the core can differ from TextKit. Font fixing keeps A followed by
-//! U+FE0F in Georgia, but TextKit 2 draws it in Times New Roman, which
+//! U+FE0E and U+FE0F, and there the core can differ from iOS. `fixAttributes(in:)` keeps A followed
+//! by U+FE0F in Georgia, but iOS draws it in Times New Roman, which
 //! `CTFontCreateForStringWithLanguage` picks on iOS 27.2 and not on iOS 26.5 (iOS 26.5 and 27.2
 //! simulators, 2026-12-17).
 //!

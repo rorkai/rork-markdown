@@ -120,7 +120,7 @@ final class CoreUnitText: Sendable {
     }
 
     /// The formulas in the order of the text, each with the offset of its opening delimiter in the
-    /// reply's source.
+    /// source text.
     var formulas: [(identity: UInt32, formula: LaidOutFormula)] {
         let delimiters = Values(
             owner: self,
@@ -200,7 +200,7 @@ final class CoreUnitText: Sendable {
         }
     }
 
-    /// The UTF-16 offsets of what each record of the unit shows, for a text built with them.
+    /// The UTF-16 offsets of what each record of the unit shows, for text built with them.
     ///
     /// The range of a list starts with its first marker, and that of a block inside an item starts
     /// after the item's marker. A range can start or end inside a grapheme cluster. It is empty for
@@ -434,11 +434,12 @@ extension CoreFontState {
     ///   - style: The style.
     ///   - width: The width in points of the block.
     ///   - wrappingWidth: The width in points that lines break to fit, or infinity for none.
-    ///   - inset: The space in points between the left edge of the reply and the block's padding.
+    ///   - inset: The space in points between the left edge of the document and the block's
+    ///     padding.
     ///   - codeColors: The colors of the lines of a code block.
     ///   - firstCodeLine: The index in the whole code block of the unit's first line.
     ///   - sourceFormulas: The formulas that show their source without the core reading them, by
-    ///     the offsets of their opening delimiters in the reply's source.
+    ///     the offsets of their opening delimiters in the source text.
     ///   - imageRenderer: The renderer that gives the box of each image its size, or `nil` to show
     ///     the alternative text of every image.
     ///   - simplification: What the text gives up of its look so that the core takes it.
@@ -511,12 +512,12 @@ extension CoreFontState {
     }
 
     /// Returns how far the text of each list, item and quote around a card starts from the edge of
-    /// the reply where its lines start.
+    /// the document where its lines start.
     ///
     /// - Parameters:
     ///   - unit: A unit of the card.
     ///   - style: The style.
-    ///   - width: The width of the reply in points.
+    ///   - width: The width of the document in points.
     /// - Returns: The distances in points, in the order of the unit's ``LayoutUnit/cardContainers``.
     /// - Throws: ``Failure/status(_:)`` if the core refuses a font.
     func cardInsets(

@@ -167,7 +167,8 @@ internal object PatchTranscript {
             is PatchOutcome.Rejected -> "rejected ${outcome.failure.code}"
         }
 
-    private fun model(consumer: PatchConsumer): String =
+    /** Writes the generation, the revision and every record of the model that a consumer holds. */
+    fun model(consumer: PatchConsumer): String =
         buildString {
             append("model generation=${consumer.generation} revision=${consumer.revision}")
             consumer.plainTextFrom?.let { append(" plain-text-from=$it") }

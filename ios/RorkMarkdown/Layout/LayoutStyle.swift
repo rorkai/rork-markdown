@@ -216,9 +216,9 @@ package struct BlockBackground: Equatable, Sendable {
     }
 }
 
-/// The values that a style gives the blocks that the reply stacks, by the kind of the block.
+/// The values that a style gives the blocks that the document stacks, by the kind of the block.
 ///
-/// They are the blocks at the root of the reply, and the code blocks and tables inside lists and
+/// They are the blocks at the root of the document, and the code blocks and tables inside lists and
 /// quotes.
 struct BlockValues<Value: Sendable>: Sendable {
     /// The values of headings of levels 1 to 6, in that order.
@@ -393,7 +393,7 @@ package struct LayoutStyle: Equatable, Sendable {
     /// list, unless the style of the list or the quote sets its own.
     package var paragraphSpacing: CGFloat
 
-    /// The space in points between two blocks of the reply, which their padding adds to.
+    /// The space in points between two blocks of the document, which their padding adds to.
     package var blockSpacing: CGFloat
 
     /// The space in points below headings of levels 1 to 6, in that order, where `nil` keeps
@@ -654,7 +654,7 @@ package struct LayoutStyle: Equatable, Sendable {
     }
 
     /// The style of the empty line that holds the rule of a thematic break at the root of the
-    /// reply.
+    /// document.
     ///
     /// The line is as tall as the rule, so that the padding of the break is all the space around
     /// the rule. The font is half that tall, because a line is never shorter than its font.
@@ -666,7 +666,7 @@ package struct LayoutStyle: Equatable, Sendable {
         )
     }
 
-    /// The padding of the blocks that the reply stacks, which headings, code blocks, display
+    /// The padding of the blocks that the document stacks, which headings, code blocks, display
     /// formulas and thematic breaks have.
     var blockPadding: BlockValues<BlockPadding> {
         BlockValues(
@@ -679,7 +679,7 @@ package struct LayoutStyle: Equatable, Sendable {
         )
     }
 
-    /// The space in points below the blocks that the reply stacks.
+    /// The space in points below the blocks that the document stacks.
     var spacingBelow: BlockValues<CGFloat> {
         BlockValues(
             headings: headingSpacing.map { $0 ?? blockSpacing },
@@ -691,7 +691,7 @@ package struct LayoutStyle: Equatable, Sendable {
         )
     }
 
-    /// The backgrounds of the blocks that the reply stacks, where `nil` draws none.
+    /// The backgrounds of the blocks that the document stacks, where `nil` draws none.
     ///
     /// Headings, code blocks, display formulas and thematic breaks can have one.
     var blockBackground: BlockValues<BlockBackground?> {

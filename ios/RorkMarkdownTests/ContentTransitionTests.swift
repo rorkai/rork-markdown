@@ -176,7 +176,7 @@ private func findsAddedText(growth: Growth) async throws {
     #expect(added.joined(separator: "\n").trimmingCharacters(in: .newlines) == growth.newText)
 }
 
-/// A surface in a window that shows a growing reply with a clock of its own.
+/// A surface in a window that shows a growing document with a clock of its own.
 @MainActor
 private final class FadingReply {
     let jobs = HeldJobs()

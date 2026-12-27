@@ -243,7 +243,7 @@ func touchedTableThatTurnsAroundStaysInView() async throws {
     #expect((0...end).contains(scrollView.contentOffset.x))
 }
 
-/// Returns a table that is wider than the reply, whose last row widens its columns.
+/// Returns a table that is wider than the document, whose last row widens its columns.
 private func wideTable(isRightToLeft: Bool) -> String {
     let word = isRightToLeft ? "מחירים" : "Prices"
     func row(_ cell: String) -> String {
@@ -257,7 +257,7 @@ private func wideTable(isRightToLeft: Bool) -> String {
 /// Text many times wider than a card.
 private let longLine = String(repeating: "A line of code far wider than the card. ", count: 8)
 
-/// A reply with a code block whose first line is many times wider than the card, between two
+/// A document with a code block whose first line is many times wider than the card, between two
 /// paragraphs.
 private let wideCode = """
     A paragraph above the code.
@@ -298,9 +298,9 @@ private func drag(_ card: CardView, of hosted: HostedSurface, to offset: CGFloat
 ///
 /// - Parameters:
 ///   - hosted: The surface.
-///   - text: The reply's Markdown.
+///   - text: The document's Markdown.
 ///   - offset: The horizontal content offset of the card.
-///   - isComplete: Whether the reply has all of its text.
+///   - isComplete: Whether the document has all of its text.
 ///   - userInterfaceStyle: The appearance of the new surface.
 ///   - sourceLocation: The line that a failure names.
 /// - Throws: The error from `makeWindow()`, or an issue if the new surface shows no card.

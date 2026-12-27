@@ -2,7 +2,7 @@ import RorkMarkdown
 import Testing
 import UIKit
 
-/// Lays out a reply with every math delimiter on.
+/// Lays out a document with every math delimiter on.
 @MainActor
 private func mathReply(
     _ text: String,

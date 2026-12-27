@@ -7,7 +7,7 @@
 
 use std::fmt::Write;
 
-/// A shape of reply that the benchmark streams.
+/// A shape of document that the benchmark streams.
 #[derive(Clone, Copy, Debug)]
 pub struct Shape {
     /// The file name of the committed document in `fixtures/documents`, without the extension.
@@ -59,12 +59,12 @@ pub const SHAPES: [Shape; 7] = [
     },
 ];
 
-/// Splits a reply into the appends that the benchmark streams, of 24 to 42 bytes each.
+/// Splits a document into the appends that the benchmark streams, of 24 to 42 bytes each.
 ///
 /// An append that would end inside a UTF-8 sequence takes the rest of the sequence too, because a
-/// model streams whole characters. The sizes come from a fixed seed, so every run splits a reply
+/// model streams whole characters. The sizes come from a fixed seed, so every run splits a document
 /// the same way. `ios/StreamChecks/ReplyAppends.swift`, which the Swift checks and the benchmark
-/// app share, splits a reply with the same generator, so a change here needs the same change
+/// app share, splits a document with the same generator, so a change here needs the same change
 /// there.
 #[must_use]
 pub fn appends(text: &str) -> Vec<&str> {
@@ -82,7 +82,7 @@ pub fn appends(text: &str) -> Vec<&str> {
     appends
 }
 
-/// The size in bytes that the long replies grow to, before they end at the next unit.
+/// The size in bytes that the long documents grow to, before they end at the next unit.
 const LONG_REPLY: usize = 318 * 1024;
 
 /// The size in bytes of the long paragraph, before it ends at the next sentence.
@@ -267,7 +267,7 @@ fn table(random: &mut Random, rows: usize) -> String {
     text
 }
 
-/// A reply of many short sections, each with a heading, paragraphs and one list, code block,
+/// A document of many short sections, each with a heading, paragraphs and one list, code block,
 /// table or quote.
 fn mixed(scale: usize) -> String {
     let mut random = Random::new(0x9E37_79B9_7F4A_7C15);
@@ -315,7 +315,7 @@ fn mixed(scale: usize) -> String {
     text
 }
 
-/// A reply that is one numbered list of steps, each with a paragraph, a code block and another
+/// A document that is one numbered list of steps, each with a paragraph, a code block and another
 /// paragraph.
 fn steps(scale: usize) -> String {
     let mut random = Random::new(0x1234_5678_9ABC_DEF1);
@@ -338,7 +338,7 @@ fn steps(scale: usize) -> String {
     text
 }
 
-/// A reply of many short sections, each with a heading, paragraphs whose prose holds inline
+/// A document of many short sections, each with a heading, paragraphs whose prose holds inline
 /// formulas, prices and shell variables, and one display formula, math fence, list or quote.
 fn math(scale: usize) -> String {
     let mut random = Random::new(0x2F69_3B1C_7D45_A8E3);
@@ -379,19 +379,19 @@ fn math(scale: usize) -> String {
     text
 }
 
-/// A reply that holds one code block of `lines` lines.
+/// A document that holds one code block of `lines` lines.
 fn code(lines: usize) -> String {
     let mut random = Random::new(0xDEAD_BEEF_CAFE_F00D);
     format!("Here is the file.\n\n{}", code_block(&mut random, lines))
 }
 
-/// A reply that holds one table of `rows` rows.
+/// A document that holds one table of `rows` rows.
 fn table_reply(rows: usize) -> String {
     let mut random = Random::new(0x0BAD_F00D_1234_5678);
     format!("The results follow.\n\n{}", table(&mut random, rows))
 }
 
-/// A reply that is one paragraph on a single line.
+/// A document that is one paragraph on a single line.
 fn paragraph_reply(scale: usize) -> String {
     let mut random = Random::new(0x5DEE_CE66_D1CE_4E5B);
     let mut text = sentence(&mut random);

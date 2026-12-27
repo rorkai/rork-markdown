@@ -27,7 +27,7 @@ impl RecordPosition {
     };
 }
 
-/// Writes the patches that keep the platform's model of a reply equal to a [`Document`].
+/// Writes the patches that keep the platform's model of a document equal to a [`Document`].
 ///
 /// The writer keeps a copy of the document as its last patch left it, which is the model the
 /// platform holds at the writer's revision. Each patch that [`write`](Self::write) returns

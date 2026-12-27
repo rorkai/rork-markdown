@@ -8,11 +8,11 @@ package struct LaidOutFormula: Equatable, Sendable {
     /// They take in the U+2066 before an ``isIsolated`` formula and the U+2069 after a closed one.
     package var range: Range<Int>
 
-    /// The delimiter before the formula in the reply's source, with the line break and the blank
-    /// lines after it.
+    /// The delimiter before the formula in the source text, with the line break and the blank lines
+    /// after it.
     package var opening: String
 
-    /// The delimiter after the formula in the reply's source, with the line break before it.
+    /// The delimiter after the formula in the source text, with the line break before it.
     ///
     /// An open formula has no delimiter there, but its last command can be incomplete. The text
     /// leaves such a command out, and it stands here.
@@ -46,8 +46,8 @@ package struct LaidOutFormula: Equatable, Sendable {
             .replacingOccurrences(of: "\u{2028}", with: "\n")
     }
 
-    /// Returns the formula as the reply's source has it, without the markers of the quotes and
-    /// lists around it.
+    /// Returns the formula as the source text has it, without the markers of the quotes and lists
+    /// around it.
     ///
     /// - Parameter text: The text of the unit that holds the formula.
     /// - Returns: The TeX between its delimiters.

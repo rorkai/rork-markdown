@@ -3,7 +3,7 @@ import SwiftUI
 import Testing
 import UIKit
 
-/// Returns the task whose marker starts a line of a text.
+/// Returns the task whose marker starts a line of the text.
 private func task(_ line: String, in text: String) throws -> MarkdownTask {
     let start = try #require(text.range(of: line)).lowerBound
     let marker = try #require(text[start...].range(of: #"\[[ xX]\]"#, options: .regularExpression))
@@ -37,7 +37,7 @@ func taskTogglesItsBox() throws {
     #expect(MarkdownTask(markerRange: marker..<end, in: accented) == nil)
 }
 
-/// A reply in a view whose boxes react, and the tasks that its action got.
+/// A document in a view whose boxes react, and the tasks that its action got.
 @MainActor
 private final class ReactingReply {
     let hosted: HostedSurface
@@ -58,7 +58,7 @@ private final class ReactingReply {
         )
     }
 
-    /// Returns the boxes of the reply from top to bottom.
+    /// Returns the boxes of the document from top to bottom.
     var boxes: [PlacedTaskBox] {
         hosted.document.layout.allUnits().flatMap { unit in
             unit.layout.taskBoxes.map {

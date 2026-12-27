@@ -1,6 +1,6 @@
 import CRorkMarkdown
 
-/// The core parser of one reply, called through its C ABI.
+/// The core parser of one document, called through its C ABI.
 ///
 /// A ``CoreReplyLayout`` reads the blocks that the parser finds. The parser is not thread-safe, so
 /// one owner calls it from one actor at a time.
@@ -36,7 +36,7 @@ package final class CoreParser {
         _ = rmd_parser_free(&parser)
     }
 
-    /// Appends text to the end of the reply.
+    /// Appends text to the end of the document.
     ///
     /// - Throws: ``Failure`` after ``finish()``, or if the core fails.
     package func append(_ text: Substring) throws(Failure) {
@@ -51,7 +51,7 @@ package final class CoreParser {
         try result.get()
     }
 
-    /// Ends the reply, so that text the parser still withholds shows as what it is.
+    /// Ends the document, so that text the parser still withholds shows as what it is.
     ///
     /// A second call changes nothing.
     ///
@@ -69,7 +69,7 @@ package final class CoreParser {
         try withExtendedLifetime(self) { () throws(Failure) -> Result in try body(parser) }
     }
 
-    /// Calls an export that changes the reply, and frees the patch that it returns.
+    /// Calls an export that changes the document, and frees the patch that it returns.
     private func call(
         _ export: (OpaquePointer?, inout OpaquePointer?) -> RmdStatus
     ) throws(Failure) {

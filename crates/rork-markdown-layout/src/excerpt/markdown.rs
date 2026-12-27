@@ -9,7 +9,7 @@ use crate::block_text::{IS_OPEN, is_break};
 use crate::reply::{SHOWS_WAITING_TEXT, WAITS};
 
 use super::escape::{
-    code_span, escaped, escaped_lines, escaping, escaping_block_start, fenced, indent,
+    code_span, escaped, escaped_lines, escaping, escaping_block_start, fenced, indent, list_item,
 };
 use super::joined::JoinedRecords;
 use super::with_line_feeds;
@@ -24,7 +24,7 @@ const BACKSLASH: u16 = 0x5C;
 pub(super) struct MarkdownWriter<'a> {
     joined: &'a JoinedRecords<'a>,
     range: Range<u32>,
-    /// Whether the reply shows the source of the block as it is.
+    /// Whether the document shows the source of the block as it is.
     is_plain_text: bool,
     /// The kinds of the bold, italic and struck text around the record, with a bit for each.
     enclosing: u64,
@@ -35,7 +35,7 @@ fn bit(kind: RecordKind) -> u64 {
     1 << kind as u32
 }
 
-/// Where the Markdown of some text goes, and where the reply shows the text.
+/// Where the Markdown of some text goes, and where the document shows the text.
 #[derive(Clone, Copy, PartialEq)]
 enum Place {
     Paragraph,
@@ -377,7 +377,7 @@ impl MarkdownWriter<'_> {
             let mark = if flags & 2 != 0 { 'x' } else { ' ' };
             text.insert_str(0, &format!("[{mark}]{space}"));
         }
-        indent(&text, marker, &" ".repeat(marker.len()))
+        list_item(&text, marker)
     }
 
     fn table(&self, index: usize) -> String {

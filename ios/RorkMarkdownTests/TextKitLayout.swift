@@ -5,7 +5,7 @@ import UIKit
 
 /// A unit laid out by TextKit 2, which the tests compare with the core's layout of the same unit.
 ///
-/// The core breaks, stacks and paints lines as TextKit 2 does, so that a reply reads like the rest
+/// The core breaks, stacks and paints lines as TextKit 2 does, so that its text looks like the rest
 /// of an iOS app, whose text TextKit 2 lays out. This layout is the reference for that. It takes
 /// the text and the styles that ``CoreBlockLayout`` takes and leaves the rest to TextKit 2, except
 /// for the rules, task boxes and bullets, which it places beside TextKit 2's lines. The library

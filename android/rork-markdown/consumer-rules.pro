@@ -1,0 +1,1 @@
+-keep class com.rork.markdown.CoreLibrary { native <methods>; }

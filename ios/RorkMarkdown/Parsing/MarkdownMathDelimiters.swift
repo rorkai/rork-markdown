@@ -2,8 +2,9 @@ import CRorkMarkdown
 
 /// A set of the TeX delimiters that the parser reads as math.
 ///
-/// The empty set turns math off, so a reply reads the way CommonMark and GitHub Flavored Markdown
-/// read it. Set the delimiters of a view with ``SwiftUICore/View/markdownMathDelimiters(_:)``.
+/// The empty set turns math off, so a document reads the way CommonMark and GitHub Flavored
+/// Markdown read it. Set the delimiters of a view with
+/// ``SwiftUICore/View/markdownMathDelimiters(_:)``.
 public struct MarkdownMathDelimiters: OptionSet, Hashable, Sendable {
     /// The bits of the delimiters in the set.
     public let rawValue: UInt32

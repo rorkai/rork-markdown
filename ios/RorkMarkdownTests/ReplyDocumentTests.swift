@@ -112,12 +112,12 @@ private let finishedText = """
     ```
     """
 
-/// What a host changes in a reply that has ended.
+/// What a host changes in a document that has ended.
 enum ChangeAfterEnd: CaseIterable {
     case append, longerText, otherText, checkedTask, width, textSize, theme, highlighter
     case imageRenderer
 
-    /// The text of the reply after the change.
+    /// The text of the document after the change.
     var text: String {
         switch self {
         case .append, .longerText:

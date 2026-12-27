@@ -131,7 +131,7 @@ typedef struct RmdFontState RmdFontState;
 typedef struct RmdFormulaAccessibility RmdFormulaAccessibility;
 
 /**
- * The fonts, colors and distances that the text of a reply takes.
+ * The fonts, colors and distances that the text of a document takes.
  *
  * Create one with `rmd_layout_style_create` and free it with `rmd_layout_style_free`. It never
  * changes, so several threads can use it at once, also with different font states. The host never
@@ -144,13 +144,13 @@ typedef struct RmdLayoutStyle RmdLayoutStyle;
  * the text that it reads.
  *
  * `rmd_reply_layout_unit` gives one, and `rmd_layout_unit_free` frees it. It never changes, and it
- * stays valid after its reply layout changes or is freed. Several threads can read it at once. The
- * host never reads the fields.
+ * stays valid after its layout changes or is freed. Several threads can read it at once. The host
+ * never reads the fields.
  */
 typedef struct RmdLayoutUnit RmdLayoutUnit;
 
 /**
- * A streaming parser for one reply.
+ * A streaming parser for one document.
  *
  * Create one with `rmd_parser_create` and destroy it with `rmd_parser_free`. The host never reads
  * its fields.
@@ -158,7 +158,7 @@ typedef struct RmdLayoutUnit RmdLayoutUnit;
 typedef struct RmdParser RmdParser;
 
 /**
- * The parts of a reply that stack from top to bottom, each split into units.
+ * The parts of a document that stack from top to bottom, each split into units.
  *
  * Create one with `rmd_reply_layout_create` and free it with `rmd_reply_layout_free`. A list or a
  * quote with code blocks or tables inside gives a part for each of its pieces, and every other
@@ -209,7 +209,7 @@ typedef struct RmdUnitText RmdUnitText;
 typedef uint32_t RmdStatus;
 
 /**
- * The counts of a text that estimate its height before its blocks are known.
+ * The counts of a document's text that estimate its height before its blocks are known.
  */
 typedef struct {
   /**
@@ -785,8 +785,8 @@ typedef struct {
    */
   uint32_t end;
   /**
-   * The formula's identity, which is the offset of its opening delimiter in the reply's source,
-   * in UTF-16 code units, and which its pieces in the display list keep.
+   * The formula's identity, which is the offset of its opening delimiter in the source text, in
+   * UTF-16 code units, and which its pieces in the display list keep.
    */
   uint32_t identity;
   /**
@@ -907,7 +907,7 @@ typedef struct {
 
 /**
  * A box that takes the place of a U+FFFC in a paragraph's text, where the host shows a picture or
- * another view of its own, as `NSTextAttachment` does in TextKit.
+ * another view of its own, as an `NSTextAttachment` does.
  *
  * The box sits on the baseline and follows the order of the text around it. A line can break
  * before it and after it where UAX #14 lets a line break around U+FFFC, and each line grows to the
@@ -957,10 +957,10 @@ typedef struct {
   /**
    * The stop's location in points. The stop lies at this location less the distance from the
    * left edge of the width to the left edge of the line's box, measured from the start of the
-   * line in the paragraph's direction, as in TextKit 2. In a left-to-right paragraph it so lies
-   * at its location from the left edge of the width. In a right-to-left paragraph whose box
-   * starts 20 points from the left edge of the width, a stop at 30 lies 10 points from the start
-   * of the line, which is its right edge.
+   * line in the paragraph's direction. In a left-to-right paragraph it so lies at its location
+   * from the left edge of the width. In a right-to-left paragraph whose box starts 20 points
+   * from the left edge of the width, a stop at 30 lies 10 points from the start of the line,
+   * which is its right edge.
    */
   double location;
   /**
@@ -987,10 +987,10 @@ typedef struct {
   RmdWritingDirection direction;
   /**
    * The distance in points from the start edge of the width to the start of the first line of
-   * each paragraph, where a negative distance counts as 0. The start edge is the right edge
-   * when `direction` is right to left and the left edge otherwise, also for a paragraph whose
-   * text runs right to left, as in TextKit 2. A paragraph starts the text and follows each
-   * line feed, carriage return and U+2029.
+   * each paragraph, where a negative distance counts as 0. The start edge is the right edge when
+   * `direction` is right to left and the left edge otherwise, also for a paragraph whose text
+   * runs right to left. A paragraph starts the text and follows each line feed, carriage return
+   * and U+2029.
    */
   double first_line_head_indent;
   /**
@@ -999,21 +999,21 @@ typedef struct {
    */
   double head_indent;
   /**
-   * Where each line ends, in points. A positive value is the distance from the start edge of
-   * the width, and any other value is the distance back from the opposite edge, so -10 ends
-   * each line 10 points before it. Lines break to fit before that edge. When the indents leave
-   * no room, a line ends at the far edge of the width, as in TextKit 2. When the head indent
-   * also reaches past the width, the line instead spans the width that follows it, unless
-   * `direction` is right to left. A tab can move text past the edge too.
+   * Where each line ends, in points. A positive value is the distance from the start edge of the
+   * width, and any other value is the distance back from the opposite edge, so -10 ends each
+   * line 10 points before it. Lines break to fit before that edge. When the indents leave no
+   * room, a line ends at the far edge of the width. When the head indent also reaches past the
+   * width, the line instead spans the width that follows it, unless `direction` is right to
+   * left. A tab can move text past the edge too.
    */
   double tail_indent;
   /**
    * The tab stops. A tab moves to the first of them in this order that lies past the text before
-   * it by at least a thousandth of a point, as in TextKit 2, which does not sort them. When
-   * `default_tab_interval` is more than 0, the last of them only has to lie past the text by
-   * more than `FLT_EPSILON` points. A host that wants TextKit's default stops sets 12 stops that
+   * it by at least a thousandth of a point. They are not sorted. When `default_tab_interval` is
+   * more than 0, the last of them only has to lie past the text by more than `FLT_EPSILON`
+   * points. A host that wants the default stops of an `NSParagraphStyle` sets 12 stops that
    * align left every 28 points from 28 to 336. A line places at most 256 tabs and breaks before
-   * the next, which TextKit 2 does not do.
+   * the next.
    */
   const RmdTabStop *tab_stops;
   /**
@@ -1023,24 +1023,23 @@ typedef struct {
   /**
    * The distance in points between the tab stops that follow the last of `tab_stops`, which
    * align as `RMD_TAB_ALIGNMENT_NATURAL` does, or 0 for no more stops, so that a line breaks
-   * before a tab past the last stop. A tab that starts a line with no stop past it stays on
-   * that line instead and advances by 0, where TextKit 2 lays out none of the text from it on.
-   * When it is more than 0, a tab takes these stops, and the last of `tab_stops` too, when they
-   * lie past the text before it by more than `FLT_EPSILON` points, as in TextKit 2.
+   * before a tab past the last stop. A tab that starts a line with no stop past it stays on that
+   * line instead and advances by 0. When it is more than 0, a tab takes these stops, and the
+   * last of `tab_stops` too, when they lie past the text before it by more than `FLT_EPSILON`
+   * points.
    */
   double default_tab_interval;
   /**
-   * The least height of a line box, in points. The empty line after a last paragraph that
-   * holds nothing but a line end of one Unicode scalar, which a carriage return and line feed
-   * pair is not, ignores it, as in TextKit 2.
+   * The least height of a line box, in points. The empty line after a last paragraph that holds
+   * nothing but a line end of one Unicode scalar, which a carriage return and line feed pair is
+   * not, ignores it.
    */
   double minimum_line_height;
   /**
-   * The space in points between the bottom of one line box and the top of the next. The line
-   * box of a paragraph that holds nothing but a line end of one Unicode scalar, which a
-   * carriage return and line feed pair is not, holds the space before it at its bottom
-   * instead, and the empty line after such a last paragraph ignores it and can overlap the line
-   * before it, as in TextKit 2.
+   * The space in points between the bottom of one line box and the top of the next. The line box
+   * of a paragraph that holds nothing but a line end of one Unicode scalar, which a carriage
+   * return and line feed pair is not, holds the space before it at its bottom instead, and the
+   * empty line after such a last paragraph ignores it and can overlap the line before it.
    */
   double line_spacing;
   /**
@@ -1083,8 +1082,8 @@ typedef struct {
 } RmdPoint;
 
 /**
- * Which of the two caret positions of an offset a text position means, as TextKit's
- * `NSTextSelection.Affinity` names them.
+ * Which of the two caret positions of an offset a text position means, with the names of
+ * `NSTextSelection.Affinity`.
  *
  * An offset has two caret positions at a boundary between two directions and at the end of a
  * line that wraps.
@@ -1546,7 +1545,7 @@ typedef struct {
    */
   double wrapping_width;
   /**
-   * The space in points between the left edge of the reply and the padding of the block.
+   * The space in points between the left edge of the document and the padding of the block.
    */
   double inset;
   /**
@@ -2564,12 +2563,12 @@ typedef struct {
 } RmdUnitParagraph;
 
 /**
- * How a part of a reply changed.
+ * How a part of a document changed.
  */
 typedef uint32_t RmdPartChange;
 
 /**
- * A part of the reply that a change touched.
+ * A part of the document that a change touched.
  */
 typedef struct {
   /**
@@ -2577,7 +2576,7 @@ typedef struct {
    */
   uint64_t id;
   /**
-   * The index of the part among all parts of the reply after the change.
+   * The index of the part among all parts of the document after the change.
    */
   size_t index;
   /**
@@ -2609,11 +2608,11 @@ typedef struct {
 } RmdChangedPart;
 
 /**
- * What changed in the parts of a reply.
+ * What changed in the parts of a document.
  *
- * The pointers stay valid until the reply layout is freed or a call follows the parser or shows
- * text again, even one that changes nothing. Reading units keeps them valid. Each pointer is null
- * when its count is 0.
+ * The pointers stay valid until the layout is freed or a call follows the parser or shows text
+ * again, even one that changes nothing. Reading units keeps them valid. Each pointer is null when
+ * its count is 0.
  */
 typedef struct {
   /**
@@ -2649,7 +2648,7 @@ typedef uint16_t RmdRecordKind;
  * One node of a unit's tree, as `docs/PatchFormat.md` describes a record.
  *
  * The records of a unit are in preorder. Offsets count UTF-16 code units from the start of the
- * reply.
+ * document.
  */
 typedef struct {
   /**
@@ -2807,7 +2806,7 @@ typedef struct {
    */
   size_t open_quote_count;
   /**
-   * The offset of `text` in the reply.
+   * The offset of `text` in the document.
    */
   uint32_t text_start;
   /**
@@ -3313,7 +3312,7 @@ typedef struct {
 #define RMD_SPOKEN_COLUMN 28u
 
 /**
- * Markdown that shows the selection as the reply does.
+ * Markdown that shows the selection as the document does.
  *
  * Its blocks have an empty line between them, and none follows the last one.
  */
@@ -3369,8 +3368,8 @@ typedef struct {
 
 /**
  * The text after the tab starts at the stop in a left-to-right paragraph. In a right-to-left
- * paragraph it ends at the stop when it fits between the tab and the stop with room to spare,
- * and starts at the stop otherwise, as in TextKit 2.
+ * paragraph it ends at the stop when it fits between the tab and the stop with room to spare, and
+ * starts at the stop otherwise.
  */
 #define RMD_TAB_ALIGNMENT_LEFT 0u
 
@@ -3619,7 +3618,7 @@ typedef struct {
 #define RMD_PART_CARD 2u
 
 /**
- * The reply had no part with this id before.
+ * The document had no part with this id before.
  */
 #define RMD_PART_NEW 0u
 
@@ -3663,7 +3662,7 @@ uint32_t rmd_abi_version(void);
 RmdStatus rmd_parser_create(uint32_t flags, RmdParser **out_parser);
 
 /**
- * Appends UTF-8 bytes to the reply and returns a patch for what changed.
+ * Appends UTF-8 bytes to the document and returns a patch for what changed.
  *
  * On `RMD_OK`, `*out_buffer` holds a buffer that the caller owns and frees with
  * `rmd_buffer_free`. An append that changes nothing visible, including an empty one,
@@ -3688,11 +3687,11 @@ RmdStatus rmd_parser_append(RmdParser *parser,
                             RmdBuffer **out_buffer);
 
 /**
- * Ends the reply and returns a patch that resolves every marker the parser still withholds.
+ * Ends the document and returns a patch that resolves every marker the parser still withholds.
  *
- * After this call, the visible model equals a fresh parse of the whole reply. If an input limit
+ * After this call, the visible model equals a fresh parse of the whole document. If an input limit
  * tripped earlier, the text it covers keeps the plain-text form that earlier patches gave it, and
- * the rest of the reply follows a fresh parse. A finish that changes nothing visible returns
+ * the rest of the document follows a fresh parse. A finish that changes nothing visible returns
  * `RMD_NO_CHANGE`, and so does a second finish.
  *
  * On `RMD_OK`, `*out_buffer` holds a buffer that the caller owns and frees with
@@ -3707,10 +3706,10 @@ RmdStatus rmd_parser_finish(RmdParser *parser,
                             RmdBuffer **out_buffer);
 
 /**
- * Replaces the reply with a full text under a newer generation.
+ * Replaces the whole text of the document under a newer generation.
  *
  * The result is a full replacement for `generation` at revision 1. The parser frees the old
- * generation before it reads the new text, and the new reply stays open for more appends, even
+ * generation before it reads the new text, and the new document stays open for more appends, even
  * after `rmd_parser_finish`. A generation that is not newer than the parser's returns
  * `RMD_INVALID_ARGUMENT`.
  *
@@ -3827,12 +3826,12 @@ RmdStatus rmd_parser_free(RmdParser **parser);
 /**
  * Counts the width, the lines and the paragraphs of UTF-8 text.
  *
- * A host estimates the height of a reply from these counts before it parses the reply. Each
+ * A host estimates the height of a document from these counts before it parses the document. Each
  * character counts as it counts in the widths that a patch's segments carry. The count reads the
- * Markdown source, so it also counts the syntax that segments leave out. Bytes that are not UTF-8 count one half em for each byte
- * that does not continue a character. `bytes` may be null when `len` is 0. A null `out_counts`
- * returns `RMD_INVALID_ARGUMENT`. The call reads `bytes` only while it runs, and a panic leaves
- * `*out_counts` at zeros.
+ * Markdown source, so it also counts the syntax that segments leave out. Bytes that are not UTF-8
+ * count one half em for each byte that does not continue a character. `bytes` may be null when
+ * `len` is 0. A null `out_counts` returns `RMD_INVALID_ARGUMENT`. The call reads `bytes` only
+ * while it runs, and a panic leaves `*out_counts` at zeros.
  *
  * # Safety
  *
@@ -3840,9 +3839,7 @@ RmdStatus rmd_parser_free(RmdParser **parser);
  * aligned storage for the counts, which may be uninitialized and which nothing else reads or
  * writes during the call.
  */
-RmdStatus rmd_text_counts(const uint8_t *bytes,
-                          size_t len,
-                          RmdTextCounts *out_counts);
+RmdStatus rmd_text_counts(const uint8_t *bytes, size_t len, RmdTextCounts *out_counts);
 
 /**
  * Estimates the height in points of text that is not laid out yet, when it wraps at a width.
@@ -3982,14 +3979,14 @@ RmdStatus rmd_formula_accessibility_text(const RmdFormulaAccessibility *accessib
 RmdStatus rmd_formula_accessibility_free(RmdFormulaAccessibility **accessibility);
 
 /**
- * Writes the selected part of a reply as Markdown or as HTML.
+ * Writes the selected part of a document as Markdown or as HTML.
  *
- * `units` holds each unit that the selection touches, in the order of the reply. The first unit
+ * `units` holds each unit that the selection touches, in the order of the document. The first unit
  * of a table or a code block comes with the others of its block even if the selection does not
  * touch it, because only that unit holds the header row or the language. `start` and `end` are the
- * UTF-16 offsets of the selection in the source of the reply, which includes `start` and not
- * `end`. It holds the marker of a list item if it holds the start of the item. An offset inside a
- * grapheme cluster splits the cluster, so the host moves it to an edge first.
+ * UTF-16 offsets of the selection in the source text, which includes `start` and not `end`. It
+ * holds the marker of a list item if it holds the start of the item. An offset inside a grapheme
+ * cluster splits the cluster, so the host moves it to an edge first.
  *
  * A selection inside a single block leaves out the lists, quotes and tables around it that it does
  * not need. A formula comes whole. `format` is `RMD_EXPORT_MARKDOWN` or `RMD_EXPORT_HTML`. The
@@ -4066,15 +4063,14 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  * `metrics` points to the ascent, descent and leading that the platform gives the instance. A line
  * holds the largest ascent of its fonts above the baseline and the largest sum of a descent and a
  * leading below it. A negative leading counts as 0, and so does a largest ascent, descent or sum
- * below 0. A line box takes the metrics of an instance as they are, as TextKit 2 does on the iOS
- * 26.5 and 27.2 simulators (2026-12-20). TextKit 2 there ignores a negative leading only under a
- * minimum line height of the font's `lineHeight`, and without one it moves the lines after the
- * first up by it. A null `metrics` takes the values from the font's `hhea`
- * table instead, or from its `OS/2` table or its glyphs' bounds, with the ascent and the descent
- * rounded to whole points, as TextKit 2 rounds them on macOS 27.0.1 (2026-12-17). Those values
- * leave out what a platform adds to a font, such as the leading of a Dynamic Type text style,
- * which UIKit gives the system font's body style at the default size as 1.71 points on the iOS
- * 27.2 simulator (2026-12-19).
+ * below 0. A line box takes the metrics of an instance as they are, as on the iOS 26.5 and 27.2
+ * simulators (2026-12-20). These ignore a negative leading only under a minimum line height of the
+ * font's `lineHeight`, and without one they move the lines after the first up by it. A null
+ * `metrics` takes the values from the font's `hhea` table instead, or from its `OS/2` table or its
+ * glyphs' bounds, with the ascent and the descent rounded to whole points, as on macOS 27.0.1
+ * (2026-12-17). Those values leave out what a platform adds to a font, such as the leading of a
+ * Dynamic Type text style, which UIKit gives the system font's body style at the default size as
+ * 1.71 points on the iOS 27.2 simulator (2026-12-19).
  *
  * Shaping applies the features after its own defaults. As Core Text does in horizontal text, it
  * ignores `falt` and most features for vertical text only, such as `vert`. As Core Text does,
@@ -4686,7 +4682,7 @@ RmdStatus rmd_unit_text_free(RmdUnitText **text);
 /**
  * Finds where a card inside lists and quotes lies, and the rules of the quotes around it.
  *
- * Each value is the distance in points from the edge of the reply where the lines of the text
+ * Each value is the distance in points from the edge of the document where the lines of the text
  * start to the text in one of the unit's `card_containers`, in their order. The card starts at the
  * last of them. The rule of a quote lies at the one before its own, or at 0 when it comes first.
  *
@@ -4936,9 +4932,9 @@ RmdStatus rmd_unit_layout_decorations(const RmdUnitLayout *layout,
 RmdStatus rmd_unit_layout_free(RmdUnitLayout **layout);
 
 /**
- * Creates the layout of an empty reply.
+ * Creates the layout of an empty document.
  *
- * On `RMD_OK`, `*out_layout` holds a reply layout that the caller owns and frees with
+ * On `RMD_OK`, `*out_layout` holds a layout that the caller owns and frees with
  * `rmd_reply_layout_free`. A null `out_layout` returns `RMD_INVALID_ARGUMENT`. A panic leaves
  * `*out_layout` null, and there is nothing to free.
  *
@@ -4949,12 +4945,12 @@ RmdStatus rmd_unit_layout_free(RmdUnitLayout **layout);
 RmdStatus rmd_reply_layout_create(RmdReplyLayout **out_layout);
 
 /**
- * Follows the blocks that a parser found and returns what changed in the parts of the reply.
+ * Follows the blocks that a parser found and returns what changed in the parts of the document.
  *
  * The host calls it after the calls that change the parser. One call can follow several of them.
- * The work grows with the end of the reply that changed, as long as the layout follows the same
+ * The work grows with the end of the document that changed, as long as the layout follows the same
  * parser. A layout can move on to a new parser of the same generation that no layout has followed
- * yet. It then reads the whole reply and finds what differs.
+ * yet. It then reads the whole document and finds what differs.
  *
  * On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says. A
  * null argument returns `RMD_INVALID_ARGUMENT`, and a parser that an earlier panic poisoned
@@ -4963,20 +4959,20 @@ RmdStatus rmd_reply_layout_create(RmdReplyLayout **out_layout);
  *
  * # Safety
  *
- * `layout` is null or a reply layout from `rmd_reply_layout_create`, and `parser` is null or a
- * parser from `rmd_parser_create`. No other thread is using either. `out_change` is null or points
- * to aligned storage for the change, which may be uninitialized.
+ * `layout` is null or a layout from `rmd_reply_layout_create`, and `parser` is null or a parser
+ * from `rmd_parser_create`. No other thread is using either. `out_change` is null or points to
+ * aligned storage for the change, which may be uninitialized.
  */
 RmdStatus rmd_reply_layout_update(RmdReplyLayout *layout,
                                   RmdParser *parser,
                                   RmdReplyChange *out_change);
 
 /**
- * Shows a whole reply as plain text in place of its blocks, after its parser failed.
+ * Shows a whole document as plain text in place of its blocks, after its parser failed.
  *
- * `bytes` holds the UTF-8 text of the reply so far. When the reply grows, the host passes all of
- * it again, and the call splits only the last part again. A text that does not start with the text
- * of the last call needs a new layout.
+ * `bytes` holds the UTF-8 text of the document so far. When the document grows, the host passes
+ * all of it again, and the call splits only the last part again. If the text does not start with
+ * the text of the last call, it needs a new layout.
  *
  * On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says.
  * `bytes` may be null when `len` is 0. Another null argument returns `RMD_INVALID_ARGUMENT`. The
@@ -4984,7 +4980,7 @@ RmdStatus rmd_reply_layout_update(RmdReplyLayout *layout,
  *
  * # Safety
  *
- * `layout` is null or a reply layout from `rmd_reply_layout_create` that no other thread is using.
+ * `layout` is null or a layout from `rmd_reply_layout_create` that no other thread is using.
  * `bytes` points to `len` readable bytes unless `len` is 0. `out_change` is null or points to
  * aligned storage for the change, which may be uninitialized.
  */
@@ -5005,7 +5001,7 @@ RmdStatus rmd_reply_layout_show_plain_text(RmdReplyLayout *layout,
  *
  * # Safety
  *
- * `layout` is null or a reply layout from `rmd_reply_layout_create` that no other thread is using.
+ * `layout` is null or a layout from `rmd_reply_layout_create` that no other thread is using.
  * `out_change` is null or points to aligned storage for the change, which may be uninitialized.
  */
 RmdStatus rmd_reply_layout_show_waiting_text(RmdReplyLayout *layout, RmdReplyChange *out_change);
@@ -5019,9 +5015,8 @@ RmdStatus rmd_reply_layout_show_waiting_text(RmdReplyLayout *layout, RmdReplyCha
  *
  * # Safety
  *
- * `layout` is null or a reply layout from `rmd_reply_layout_create` that no other thread is
- * changing. `out_unit` is null or points to aligned storage for a pointer, which may be
- * uninitialized.
+ * `layout` is null or a layout from `rmd_reply_layout_create` that no other thread is changing.
+ * `out_unit` is null or points to aligned storage for a pointer, which may be uninitialized.
  */
 RmdStatus rmd_reply_layout_unit(const RmdReplyLayout *layout,
                                 size_t part,
@@ -5029,7 +5024,7 @@ RmdStatus rmd_reply_layout_unit(const RmdReplyLayout *layout,
                                 RmdLayoutUnit **out_unit);
 
 /**
- * Frees a reply layout and sets the caller's pointer to null.
+ * Frees a layout and sets the caller's pointer to null.
  *
  * The units that the caller took from it stay valid. A null `layout` returns
  * `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing and returns `RMD_OK`. If
@@ -5037,8 +5032,8 @@ RmdStatus rmd_reply_layout_unit(const RmdReplyLayout *layout,
  *
  * # Safety
  *
- * `layout` is null or points to a null pointer or to a reply layout from
- * `rmd_reply_layout_create` that nothing else frees or uses.
+ * `layout` is null or points to a null pointer or to a layout from `rmd_reply_layout_create` that
+ * nothing else frees or uses.
  */
 RmdStatus rmd_reply_layout_free(RmdReplyLayout **layout);
 

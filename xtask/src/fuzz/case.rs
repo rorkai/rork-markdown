@@ -45,9 +45,9 @@ pub enum Step {
     Lose(Vec<u8>),
     /// Starts a second consumer from a snapshot, which must show the streamed model.
     Snapshot,
-    /// Replaces the reply with a chunk under a newer generation.
+    /// Replaces the document with a chunk under a newer generation.
     Reset(Vec<u8>),
-    /// Ends the reply.
+    /// Ends the document.
     Finish,
 }
 
@@ -156,7 +156,7 @@ pub fn run(steps: &[Step], math: MathDelimiters) -> Result<(), Failure> {
     }
 }
 
-/// The parser and the consumer of a running case, with the reply that the parser read since its
+/// The parser and the consumer of a running case, with the document that the parser read since its
 /// last reset.
 struct Run {
     parser: Parser,
@@ -240,7 +240,7 @@ impl Run {
         }
     }
 
-    /// Pushes a chunk, which belongs to the reply unless the reply has ended.
+    /// Pushes a chunk, which belongs to the document unless the document has ended.
     fn push(&mut self, bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
         let finished = self.parser.is_finished();
         let patch = self.parser.push(bytes);
@@ -254,12 +254,12 @@ impl Run {
         }
     }
 
-    /// Compares the parser and the consumer with a parser that read the reply so far in one push,
-    /// or in one push and a finish once the reply has ended.
+    /// Compares the parser and the consumer with a parser that read the document so far in one
+    /// push, or in one push and a finish once the document has ended.
     ///
-    /// Then ends the reply right here, on copies of both parsers, whose models must be equal too.
-    /// When the parser reads no math and the reply holds little besides emphasis, comrak must find
-    /// the same content in it, as [`compares_with_comrak`] says.
+    /// Then ends the document right here, on copies of both parsers, whose models must be equal
+    /// too. When the parser reads no math and the document holds little besides emphasis, comrak
+    /// must find the same content in it, as [`compares_with_comrak`] says.
     fn compare(&self) -> Result<(), String> {
         let mut reference = Parser::with_math(self.math);
         let _ = reference.push(&self.reply);
@@ -313,7 +313,7 @@ impl Run {
     }
 }
 
-/// The layout of the reply, with the parts that a host holds after it applied every change.
+/// The layout of the document, with the parts that a host holds after it applied every change.
 #[derive(Default)]
 struct Layout {
     reply: ReplyLayout,
@@ -322,7 +322,7 @@ struct Layout {
     page: Page,
 }
 
-/// The id of a part of the reply and its units.
+/// The id of a part of the document and its units.
 type Part = (u64, Vec<Arc<LayoutUnit>>);
 
 impl Layout {
@@ -452,12 +452,12 @@ fn descriptions(units: &[Arc<LayoutUnit>]) -> BTreeMap<u32, String> {
     descriptions
 }
 
-/// Returns whether the check compares the content of a reply with what comrak finds.
+/// Returns whether the check compares the content of a document with what comrak finds.
 ///
-/// A reply of words, spaces, common punctuation and the marks of emphasis, strikethrough, code and
-/// links holds no construct on which the two differ for a known reason, such as an email address.
-/// comrak 1.4.0 misses some code spans after a run of two or more backticks (2026-12-22), so a
-/// reply with such a run is left out.
+/// A document of words, spaces, common punctuation and the marks of emphasis, strikethrough, code
+/// and links holds no construct on which the two differ for a known reason, such as an email
+/// address. comrak 1.4.0 misses some code spans after a run of two or more backticks (2026-12-22),
+/// so a document with such a run is left out.
 fn compares_with_comrak(text: &str) -> bool {
     let known = |character: char| {
         character.is_alphanumeric() || "*_~`[]() \n.,!?\"'，。「」".contains(character)

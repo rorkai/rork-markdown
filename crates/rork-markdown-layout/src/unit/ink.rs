@@ -92,21 +92,21 @@ impl GlyphInkCache {
         ink
     }
 
-    /// Returns the outline of a glyph when its ink reaches below the baseline.
+    /// Returns the outline of a glyph whose origin lies some points below the baseline, or `None`
+    /// when its ink does not reach below the baseline.
     pub(super) fn outline_below_baseline(
         &mut self,
         index: u16,
         font: &FontInstance,
         glyph: u16,
+        down: f64,
     ) -> Option<Arc<Outline>> {
+        self.ink(index, font, glyph)
+            .filter(|ink| ink.bottom < down)?;
         if let Some(outline) = self.font(index).outlines.get(&glyph) {
             return outline.clone();
         }
-        let outline = self
-            .ink(index, font, glyph)
-            .filter(|ink| ink.bottom < 0.0)
-            .and_then(|_| Outline::of(font, glyph))
-            .map(Arc::new);
+        let outline = Outline::of(font, glyph).map(Arc::new);
         self.font(index).outlines.insert(glyph, outline.clone());
         outline
     }
@@ -152,7 +152,7 @@ impl Outline {
     /// The lines that stand for a curve where [`Self::extent_between`] looks for its ink.
     ///
     /// The Core Graphics of iOS intersects paths with fewer, which put the ink of a 53-point glyph
-    /// 0.01 points inside where `TextKit` breaks an underline (iOS 27.2 simulator, 2026-12-20).
+    /// 0.01 points inside where iOS breaks an underline (iOS 27.2 simulator, 2026-12-20).
     const LINES_PER_CURVE: u32 = 32;
 
     fn of(font: &FontInstance, glyph: u16) -> Option<Self> {

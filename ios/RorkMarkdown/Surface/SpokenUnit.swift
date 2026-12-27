@@ -2,7 +2,7 @@ import UIKit
 
 /// Names a link of a text by what it opens.
 ///
-/// The place of a link in its text can change, because a definition at the end of a reply turns
+/// The place of a link in its text can change, because a definition at the end of a document turns
 /// earlier text into a link.
 struct LinkName: Hashable {
     let destination: String
@@ -24,10 +24,10 @@ struct LinkName: Hashable {
 /// What VoiceOver reads for a unit of text, with each formula in words and each image as its
 /// alternative text.
 ///
-/// The view keeps it while the reply has the unit. Each new layout of the unit replaces what the
+/// The view keeps it while the document has the unit. Each new layout of the unit replaces what the
 /// elements read and where they lie, but not the elements, so that VoiceOver keeps its place while
 /// the text around it or the text itself changes. It does not hold the layout, so a layout that the
-/// reply replaces goes even if VoiceOver never asks for elements again.
+/// document replaces goes even if VoiceOver never asks for elements again.
 @MainActor
 final class SpokenUnit {
     /// The text of some units beside their formulas, which tells the language that formulas read in.
@@ -75,8 +75,8 @@ final class SpokenUnit {
     /// The unit's own words, or `nil` for a unit without words.
     private(set) var ownWords: Words?
 
-    /// The unit's own words, or those of units near it when it has none, or `nil` in a reply without
-    /// words.
+    /// The unit's own words, or those of units near it when it has none, or `nil` in a document
+    /// without words.
     var words: Words? {
         didSet {
             if words?.serials != oldValue?.serials {
@@ -91,7 +91,7 @@ final class SpokenUnit {
     /// Whether the unit holds a task, which says whether it is done.
     var hasTasks: Bool { !tasks.isEmpty }
 
-    /// The name of the unit in the reply.
+    /// The name of the unit in the document.
     private(set) var id: ReplyUnitID
 
     /// The ``PlacedUnit/serial`` of the layout that the elements read.
@@ -451,8 +451,8 @@ final class SpokenUnit {
 
 /// A VoiceOver element for a part of a unit's text or for a link in it.
 ///
-/// Its words come from the core when VoiceOver first asks for them, because a reply can hold many
-/// formulas. An element of a unit or a part that is gone reads nothing and opens nothing.
+/// Its words come from the core when VoiceOver first asks for them, because a document can hold
+/// many formulas. An element of a unit or a part that is gone reads nothing and opens nothing.
 final class SpokenUnitElement: CardContentElement {
     /// Where a part lies in its unit.
     enum Place {

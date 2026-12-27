@@ -1,4 +1,4 @@
-//! The exports that lay out a block of a reply.
+//! The exports that lay out a block of a document.
 //!
 //! A host gives the text of a block with its fonts, its looks and the styles of its paragraphs to
 //! `rmd_unit_layout_create`. The layout holds the display list of each paragraph, and in the

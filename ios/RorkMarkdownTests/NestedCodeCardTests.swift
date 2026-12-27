@@ -23,19 +23,19 @@ private func cards(of reply: ReplyLayout) -> [PlacedCard] {
     reply.cards(in: CGRect(x: 0, y: -1, width: reply.width, height: reply.height + 2))
 }
 
-/// Returns the text that a copy of the whole reply holds.
+/// Returns the text that a copy of the whole document holds.
 @MainActor
 private func copiedText(of reply: ReplyLayout) throws -> String {
     try reply.copiedText(from: #require(reply.textStart), to: #require(reply.textEnd))
 }
 
-/// Returns the distance from the top of the reply to the baseline of a unit's first line.
+/// Returns the distance from the top of the document to the baseline of a unit's first line.
 @MainActor
 private func firstBaseline(of unit: PlacedUnit) throws -> CGFloat {
     try unit.top + #require(unit.layout.lines.first).baseline
 }
 
-/// One part of a reply as the reader sees it.
+/// One part of a document as the reader sees it.
 private struct Part: Equatable {
     let text: String
     let isMarker: Bool

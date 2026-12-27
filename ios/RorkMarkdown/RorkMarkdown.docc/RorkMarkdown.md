@@ -47,7 +47,7 @@ struct StreamingReplyView: View {
 
 Call `receive(_:)` with the stream of your language model where your app sends the question. If the
 stream fails, the function throws, and the text that arrived stays on the screen. A chat of several
-messages is in <doc:ShowingAConversation>.
+messages is in [Showing a Conversation](doc:ShowingAConversation).
 
 ### What the view shows
 
@@ -60,10 +60,10 @@ strikethrough, and links for bare URLs and email addresses.
   sideways.
 - Inside a list or a quote, a code block and a table start where the text around them does, and
   neither goes past the edge of the view.
-- TeX math is typeset in place, in a line of text and on lines of its own. <doc:ShowingMath> gives the
-  delimiters and the commands.
+- TeX math is typeset in place, in a line of text and on lines of its own.
+  [Showing Math](doc:ShowingMath) gives the delimiters and the commands.
 - An image shows its alternative text until you pass a ``MarkdownImageRenderer`` to
-  ``SwiftUICore/View/markdownImageRenderer(_:)``, as <doc:ShowingImages> describes.
+  ``SwiftUICore/View/markdownImageRenderer(_:)``, as [Showing Images](doc:ShowingImages) describes.
 
 ### Reading, copying and opening links
 
@@ -131,8 +131,9 @@ To color code by its syntax, write a ``MarkdownCodeHighlighter`` and pass it to
 off the main actor as the lines of a code block arrive.
 
 To show a code block as a view of your own, such as a chart of the data it holds, pass a renderer to
-`markdownCodeBlockRenderer(_:)`. <doc:DrawingCodeBlocksWithYourOwnViews> explains which kind of
-renderer to pick.
+`markdownCodeBlockRenderer(_:)`.
+[Drawing Code Blocks with Your Own Views](doc:DrawingCodeBlocksWithYourOwnViews) explains which kind
+of renderer to pick.
 
 ### What the view leaves out
 

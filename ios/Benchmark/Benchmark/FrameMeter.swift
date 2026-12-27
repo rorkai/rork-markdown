@@ -120,7 +120,7 @@ final class FrameMeter: NSObject {
 
     /// Runs one streamed update and measures the CPU time that the main thread spends on it.
     ///
-    /// - Parameter update: Changes the reply and applies the change to its layout.
+    /// - Parameter update: Changes the document and applies the change to its layout.
     func measureUpdate(_ update: () -> Void) {
         let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         update()

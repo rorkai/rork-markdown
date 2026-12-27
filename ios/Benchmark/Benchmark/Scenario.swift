@@ -4,23 +4,23 @@ import Foundation
 struct Scenario {
     /// What a run streams or scrolls through.
     enum Kind: String, CaseIterable {
-        /// Streams the last part of a 318 KB reply after 20 short messages, following the end.
+        /// Streams the last part of a 318 KB document after 20 short messages, following the end.
         case streamLong = "stream-long"
 
-        /// Streams a reply that holds a code block of 400 lines, or of the lines that
+        /// Streams a document that holds a code block of 400 lines, or of the lines that
         /// `-code-lines` sets.
         case streamCode = "stream-code"
 
-        /// Streams the same reply as `stream-long` as text into Markdown views in a SwiftUI
+        /// Streams the same document as `stream-long` as text into Markdown views in a SwiftUI
         /// scroll view, through the core parser.
         case streamLongSwiftUI = "stream-long-swiftui"
 
-        /// Streams the last part of a reply that is one code block of about 1 MB, after 20 short
+        /// Streams the last part of a document that is one code block of about 1 MB, after 20 short
         /// messages.
         case streamLongCode = "stream-long-code"
 
-        /// Streams the last part of a reply that is one HTML block of about 64 KB, after 20 short
-        /// messages.
+        /// Streams the last part of a document that is one HTML block of about 64 KB, after 20
+        /// short messages.
         case streamLongHTML = "stream-long-html"
 
         /// Streams Japanese and Burmese paragraphs.
@@ -29,7 +29,7 @@ struct Scenario {
         /// Streams a table of 50 rows and 8 columns.
         case streamTable = "stream-table"
 
-        /// Streams a reply with 150 formulas, most of them short and in its text, after 20 short
+        /// Streams a document with 150 formulas, most of them short and in its text, after 20 short
         /// messages, through the core parser.
         case streamMath = "stream-math"
 
@@ -77,32 +77,32 @@ struct Scenario {
         /// run works toward.
         case flingReversal = "fling-reversal"
 
-        /// Scrolls down and back up through a finished 318 KB reply.
+        /// Scrolls down and back up through a finished 318 KB document.
         case scrollLong = "scroll-long"
 
         /// Scrolls down and back up through the finished `math` document of `fixtures/documents`,
         /// which holds formulas in every paragraph.
         case scrollMath = "scroll-math"
 
-        /// Scrolls down and back up through eight finished replies like that of `stream-math`,
+        /// Scrolls down and back up through eight finished documents like that of `stream-math`,
         /// each with other letters in its formulas.
         case scrollMathChat = "scroll-math-chat"
 
         /// Scrolls down and back up through the finished table of `stream-long-table`.
         case scrollLongTable = "scroll-long-table"
 
-        /// Scrolls through the reply of `scroll-long` as that run does, and switches its text
-        /// between two sizes every ``Scenario/restyleInterval``, so the reply lays out again while
-        /// it scrolls.
+        /// Scrolls through the document of `scroll-long` as that run does, and switches its text
+        /// between two sizes every ``Scenario/restyleInterval``, so the document lays out again
+        /// while it scrolls.
         case restyleLong = "restyle-long"
 
-        /// Shows the reply of `scroll-long` a third of the way down, at rest, and switches its
+        /// Shows the document of `scroll-long` a third of the way down, at rest, and switches its
         /// width between the full width and ``Scenario/resizeNarrowing`` points less every
         /// ``Scenario/restyleInterval``, as a rotation does. The row keeps the text at the top of
         /// the screen in place.
         case resizeLong = "resize-long"
 
-        /// Scrolls down from the top of a finished reply that is one paragraph of about 325,000
+        /// Scrolls down from the top of a finished document that is one paragraph of about 325,000
         /// UTF-16 code units, at the speed of `scroll-long`. At the width of an iPhone, the
         /// paragraph is taller than a run of the default length scrolls.
         case scrollParagraph = "scroll-paragraph"
@@ -115,31 +115,32 @@ struct Scenario {
         /// the app and not to the library.
         case darkModeTranscript = "dark-mode-transcript"
 
-        /// Runs four phases on the reply of ``BenchmarkDocuments/markers(longSection:sections:)``,
-        /// each for a quarter of the run, and shows a square in the top right corner in the color
-        /// of the phase, so that a screen recording can tell the phases apart.
+        /// Runs four phases on the document of
+        /// ``BenchmarkDocuments/markers(longSection:sections:)``, each for a quarter of the run,
+        /// and shows a square in the top right corner in the color of the phase, so that a screen
+        /// recording can tell the phases apart.
         ///
         /// The first phase scrolls at the speed of `scroll-long`, down and then up in each
         /// ``Scenario/markerScrollPeriod``, and switches the text between two sizes every
-        /// ``Scenario/restyleInterval``. The second makes a paragraph on screen longer
-        /// and shorter again every ``Scenario/editInterval``, at rest for half the phase and then
-        /// while it scrolls down at ``Scenario/slowScrollSpeed``. The third shows the end of the
-        /// reply and removes its last section and adds it again every ``Scenario/editInterval``.
-        /// The fourth shows the top of the reply and switches between light and dark mode as
+        /// ``Scenario/restyleInterval``. The second makes a paragraph on screen longer and shorter
+        /// again every ``Scenario/editInterval``, at rest for half the phase and then while it
+        /// scrolls down at ``Scenario/slowScrollSpeed``. The third shows the end of the document
+        /// and removes its last section and adds it again every ``Scenario/editInterval``. The
+        /// fourth shows the top of the document and switches between light and dark mode as
         /// `dark-mode-transcript` does.
         case relayoutMarkers = "relayout-markers"
 
-        /// Opens the finished reply of `stream-long` below a short question in a SwiftUI scroll
+        /// Opens the finished document of `stream-long` below a short question in a SwiftUI scroll
         /// view that keeps showing its end, and measures the three seconds after it opens.
         case openLongSwiftUI = "open-long-swiftui"
 
-        /// Opens a finished reply of about 349 KB of release notes, with a table in each
-        /// section and links that the core finds in plain text, the way `open-long-swiftui`
-        /// opens its reply.
+        /// Opens a finished document of about 349 KB of release notes, with a table in each section
+        /// and links that the core finds in plain text, the way `open-long-swiftui` opens its
+        /// document.
         case openTablesSwiftUI = "open-tables-swiftui"
 
         /// Opens the finished table of `stream-long-table` the way `open-long-swiftui` opens its
-        /// reply.
+        /// document.
         case openLongTableSwiftUI = "open-long-table-swiftui"
 
         /// Streams each document in `fixtures/documents` through the core parser's C ABI in the
@@ -156,9 +157,9 @@ struct Scenario {
         /// and the whole document off it, five times each. It shows nothing.
         case coreLayout = "core-layout"
 
-        /// Writes where everything lies in the replies of `fixtures/replies` and
-        /// `fixtures/documents` to the folder that `-output` names, as ``ReplyGeometry``
-        /// describes. It shows and measures nothing.
+        /// Writes where everything lies in the documents of `fixtures/replies` and
+        /// `fixtures/documents` to the folder that `-output` names, as ``ReplyGeometry`` describes.
+        /// It shows and measures nothing.
         case replyGeometry = "reply-geometry"
 
         /// Drags the code of the card with the most of it on screen sideways, again and again in
@@ -194,13 +195,13 @@ struct Scenario {
             self == .coreAppends || self == .coreFormulas || self == .coreLayout
         }
 
-        /// Whether the core parser reads the run's reply from text with formulas.
+        /// Whether the core parser reads the run's document from text with formulas.
         var readsMath: Bool {
             self == .streamMath || self == .streamMathLimits || self == .scrollMath
                 || self == .scrollMathChat
         }
 
-        /// Whether the run opens one finished reply instead of streaming or scrolling.
+        /// Whether the run opens one finished document instead of streaming or scrolling.
         var opensReply: Bool {
             self == .openLongSwiftUI || self == .openTablesSwiftUI || self == .openLongTableSwiftUI
         }
@@ -221,10 +222,10 @@ struct Scenario {
 
     /// The longest time in seconds that the run streams or scrolls.
     ///
-    /// A run that opens a reply or measures the core ignores it.
+    /// A run that opens a document or measures the core ignores it.
     var seconds: Double
 
-    /// Whether the streamed reply colors its code with a ``BenchmarkHighlighter``.
+    /// Whether the streamed document colors its code with a ``BenchmarkHighlighter``.
     var highlightsCode = false
 
     /// The number of lines in the code block of `stream-code`.
@@ -236,14 +237,14 @@ struct Scenario {
     /// The number of columns in the table of 1,000 rows, the last of which holds sentences.
     var tableColumns = 4
 
-    /// How the run draws the code blocks of its replies, or `nil` for the built-in block.
+    /// How the run draws the code blocks of its documents, or `nil` for the built-in block.
     var renderer: RendererKind?
 
-    /// Whether the run selects all the text of its last message once the message shows, the way
-    /// a reader holds a selection while a reply streams.
+    /// Whether the run selects all the text of its last message once the message shows, the way a
+    /// reader holds a selection while a document streams.
     var selectsLastMessage = false
 
-    /// Whether the reply of a run that reads math typesets its formulas. `-math 0` turns it off,
+    /// Whether the document of a run that reads math typesets its formulas. `-math 0` turns it off,
     /// so that the run shows what the same text costs as plain text.
     var typesetsMath = true
 
@@ -293,7 +294,7 @@ struct Scenario {
     /// `resize-long`, and between two switches of `dark-mode-transcript`.
     static let restyleInterval: TimeInterval = 1
 
-    /// The points by which `resize-long` narrows its reply at every other change.
+    /// The points by which `resize-long` narrows its document at every other change.
     static let resizeNarrowing: CGFloat = 40
 
     /// The time from the touch that starts a drag of `card-sideways` until the code moves.
@@ -312,7 +313,7 @@ struct Scenario {
     /// back to its start after a pull past it, which settles in about 0.6 seconds.
     static let cardBounceTime: TimeInterval = 0.08
 
-    /// The time between two changes of the reply's text in `relayout-markers`.
+    /// The time between two changes of the document's text in `relayout-markers`.
     static let editInterval: TimeInterval = 0.5
 
     /// The speed in points per second at which `relayout-markers` scrolls while it changes a
@@ -326,22 +327,21 @@ struct Scenario {
     /// The time at the end of each ``markerScrollPeriod`` that the text size phase of
     /// `relayout-markers` scrolls up.
     ///
-    /// With switches every ``restyleInterval``, about a third of them come while the reply
+    /// With switches every ``restyleInterval``, about a third of them come while the document
     /// scrolls up.
     static let markerScrollUpTime: TimeInterval = 1.25
 
     /// Reads the runs from launch arguments such as `-scenario stream-code -seconds 20`.
     ///
     /// Without `-scenario`, every kind runs once. `-scenario` takes a comma-separated list.
-    /// `-highlight 1` colors the code of the streamed reply, `-code-lines 2000` sets the
-    /// length of the code block of `stream-code`, `-card-lines 60` sets the length of the code
-    /// cards of `card-sideways` and `scroll-cards`, and `-renderer streaming` draws code blocks
-    /// with a renderer of the kind that ``RendererKind`` names. `-select 1` selects all the text
-    /// of the last message once it shows, `-math 0` turns math off in the replies of `stream-math`,
+    /// `-highlight 1` colors the code of the streamed document, `-code-lines 2000` sets the length
+    /// of the code block of `stream-code`, `-card-lines 60` sets the length of the code cards of
+    /// `card-sideways` and `scroll-cards`, and `-renderer streaming` draws code blocks with a
+    /// renderer of the kind that ``RendererKind`` names. `-select 1` selects all the text of the
+    /// last message once it shows, `-math 0` turns math off in the documents of `stream-math`,
     /// `stream-math-limits`, `scroll-math` and `scroll-math-chat`, and `-keep-place 0` lets the
     /// rows of `scroll-up-transcript` move the text at the top of the screen. The SwiftUI
-    /// transcript always draws the built-in block and holds no selection, so its runs have
-    /// neither.
+    /// transcript always draws the built-in block and holds no selection, so its runs have neither.
     ///
     /// `-table-columns 8` sets the number of columns of the table of 1,000 rows.
     static func parse(_ arguments: [String]) -> [Scenario] {

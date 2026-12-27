@@ -132,7 +132,7 @@ static OPTIONS: LazyLock<BlockTextOptions<'_>> = LazyLock::new(|| BlockTextOptio
     marker_widths: &WIDTHS,
 });
 
-/// Returns the units of the first part of a reply.
+/// Returns the units of the first part of a document.
 fn units(markdown: &str) -> Vec<Arc<LayoutUnit>> {
     let mut parser = Parser::with_math(MathDelimiters::ALL);
     let _ = parser.push(markdown.as_bytes());
@@ -205,7 +205,7 @@ fn block_with(
     BlockText::new(unit, style, options, &mut host).ok_or_else(|| "no text".into())
 }
 
-/// Returns the text of the first unit of a reply.
+/// Returns the text of the first unit of a document.
 fn block(markdown: &str, options: &BlockTextOptions<'_>) -> Result<BlockText> {
     block_with(units(markdown).first().ok_or("no unit")?, &STYLE, options)
 }
@@ -547,7 +547,7 @@ fn links(block: &BlockText, unit: &LayoutUnit) -> Vec<(String, String)> {
     links.collect()
 }
 
-/// Returns the first unit of a reply with its text, for a host that shows images of a size.
+/// Returns the first unit of a document with its text, for a host that shows images of a size.
 fn built(markdown: &str, image: Option<(f64, f64)>) -> Result<(Arc<LayoutUnit>, BlockText)> {
     let unit = units(markdown).first().cloned().ok_or("no unit")?;
     let mut host = TestHost {
@@ -796,7 +796,7 @@ fn spacings(block: &BlockText) -> Vec<f64> {
         .collect()
 }
 
-/// Returns the text of each unit of a reply.
+/// Returns the text of each unit of a document.
 fn blocks(markdown: &str) -> Result<Vec<BlockText>> {
     let units = units(markdown);
     let blocks = units.iter().map(|unit| block_with(unit, &STYLE, &OPTIONS));

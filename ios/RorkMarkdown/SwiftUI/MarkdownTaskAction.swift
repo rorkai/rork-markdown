@@ -7,8 +7,8 @@ public struct MarkdownTask: Equatable, Sendable {
 
     /// The place of the marker in the text of the view, which is `[ ]`, `[x]` or `[X]`.
     ///
-    /// The range is also valid in a text that goes on after the one that the view shows. If your text
-    /// can have changed before the marker, use ``toggle(in:)``, which checks that.
+    /// The range is also valid if your text has only grown at its end since. If your text can have
+    /// changed before the marker, use ``toggle(in:)``, which checks that.
     public let markerRange: Range<String.Index>
 
     /// The text up to the end of the marker.
@@ -17,7 +17,7 @@ public struct MarkdownTask: Equatable, Sendable {
     /// The whole text that the task is in.
     var text: String { textThroughMarker.base }
 
-    /// Creates a task from its place in a text, such as for a test of your action.
+    /// Creates a task from its place in the text, such as for a test of your action.
     ///
     /// The result is `nil` if the range holds something other than the characters `[ ]`, `[x]` or
     /// `[X]`. The initializer does not parse the text, so it does not tell whether the marker starts a
@@ -42,7 +42,7 @@ public struct MarkdownTask: Equatable, Sendable {
         textThroughMarker = text[..<markerRange.upperBound]
     }
 
-    /// Checks or unchecks the task in a text.
+    /// Checks or unchecks the task in your text.
     ///
     /// Call it with the text that you pass to the view. The text can have grown at its end since the
     /// reader tapped the box. If it differs before that, the task could be another one, so the method
@@ -61,7 +61,7 @@ public struct MarkdownTask: Equatable, Sendable {
         return true
     }
 
-    /// Returns the task with its place in a text that starts like the task's own, or `nil` if the
+    /// Returns the task with its place in text that starts like the task's own, or `nil` if the
     /// text differs up to the end of the marker.
     func located(in text: String) -> MarkdownTask? {
         guard ReplyDocument.utf8(of: text, startsWith: textThroughMarker) else {
@@ -99,9 +99,9 @@ extension View {
     /// ```
     ///
     /// The action gets the task that the finger landed on, also if the text grew before the finger
-    /// lifted. It does not run if any of the text that was there at the touch changed in the meantime,
-    /// except for the boxes of other tasks. In a text that still streams in, change the text that you
-    /// add the stream to, or the next piece brings the old box back.
+    /// lifted. It does not run if any of the text that was there at the touch changed in the
+    /// meantime, except for the boxes of other tasks. If the document still streams in, change the
+    /// text that you add the stream to, or the next piece brings the old box back.
     ///
     /// The area around a box that reacts ends where the text of the item starts, and it is at least
     /// 44 points wide. A box that is larger or farther from its text has a larger area. The area

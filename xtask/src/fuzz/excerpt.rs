@@ -1,13 +1,13 @@
-//! Selects parts of random replies and checks what the layout crate writes for them.
+//! Selects parts of random documents and checks what the layout crate writes for them.
 //!
-//! A case is a reply and a range of its source that starts and ends at characters that the reader
-//! sees. The Markdown of the selection is parsed again, and its blocks have the text of the
+//! A case is a document and a range of its source that starts and ends at characters that the
+//! reader sees. The Markdown of the selection is parsed again, and its blocks have the text of the
 //! selected ones, with the same formatting and in the same quotes, lists and table rows. White
 //! space at the ends of a block does not count, because the Markdown leaves it out there.
 //!
-//! The generator writes the Markdown of an ordinary reply, whose marks belong together. The parser
-//! shows marks that do not as text, and a selection that leaves out the text around them can turn
-//! them into formatting. The tests name such cases, with the Markdown that they get.
+//! The generator writes the Markdown of an ordinary document, whose marks belong together. The
+//! parser shows marks that do not as text, and a selection that leaves out the text around them can
+//! turn them into formatting. The tests name such cases, with the Markdown that they get.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -22,7 +22,7 @@ use rork_markdown_layout::reply::{LayoutUnit, ReplyLayout};
 
 use super::random::Random;
 
-/// A reply and the part of its source that is selected, in UTF-16 code units.
+/// A document and the part of its source that is selected, in UTF-16 code units.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Selection {
     pub reply: String,
@@ -259,7 +259,7 @@ impl Shown {
     }
 }
 
-/// Returns the selected blocks of a reply that show anything besides white space.
+/// Returns the selected blocks of a document that show anything besides white space.
 ///
 /// `shows_headers` tells whether a table has all of its header row, as it does in Markdown unless a
 /// single cell is selected.
@@ -281,7 +281,7 @@ fn shown(parser: &Parser, range: &Range<u32>, shows_headers: bool) -> Vec<Shown>
     blocks
 }
 
-/// Reads what a selection holds of one block at the top of a reply.
+/// Reads what a selection holds of one block at the top of a document.
 ///
 /// An index names a record of the block.
 #[derive(Clone)]
@@ -636,7 +636,7 @@ const FORMULAS: [&str; 5] = [
     "\\(\\alpha\\)",
 ];
 
-/// Builds a reply of ordinary blocks and selects a part of it.
+/// Builds a document of ordinary blocks and selects a part of it.
 pub fn selection(random: &mut Random) -> Selection {
     let reply = blocks(random, 0);
     let places = places(&reply);
@@ -656,7 +656,7 @@ pub fn selection(random: &mut Random) -> Selection {
     }
 }
 
-/// Returns the source of each character that a reader can select in a reply.
+/// Returns the source of each character that a reader can select in a document.
 fn places(reply: &str) -> Vec<Range<u32>> {
     let parser = parse(reply);
     let source: Vec<u16> = parser.text().encode_utf16().collect();
@@ -854,7 +854,7 @@ mod tests {
     use super::super::random::Random;
     use super::{Selection, markdown, parse, run, selection};
 
-    /// Selects the first occurrence of some text in a reply.
+    /// Selects the first occurrence of some text in a document.
     fn select(reply: &str, selected: &str) -> Selection {
         let offset = |text: &str| u32::try_from(text.encode_utf16().count()).unwrap();
         let start = offset(&reply[..reply.find(selected).unwrap()]);
@@ -910,8 +910,38 @@ mod tests {
         }
     }
 
-    /// Each selection starts or ends beside marks that the reply shows as text. The Markdown of the
-    /// part turns them into formatting, and a change that solves a case moves it to the test above.
+    /// Three equal `-` or `*` bullets on one line, or one beside a thematic break of the same mark,
+    /// are a break and not a list.
+    #[test]
+    fn bullets_that_would_be_a_thematic_break_stay_a_list() {
+        let cases = [
+            (
+                "- Monday\n  - Morning\n\n    -\n\n    Call Anna\n- Tuesday",
+                "-\n\n    Call Anna\n- Tuesday",
+                "- -\n    -\n\n    Call Anna\n- Tuesday",
+            ),
+            (
+                "1. Monday\n   * Morning\n\n     * *\n         *\n\n     Call Anna\n2. Tuesday",
+                "* *\n         *\n\n     Call Anna\n2. Tuesday",
+                "1. * *\n       *\n         *\n\n     Call Anna\n2. Tuesday",
+            ),
+            (
+                "-\n  ---\n  Monday\n- Tuesday",
+                "-\n  ---\n  Monday\n- Tuesday",
+                "- ___\n  Monday\n- Tuesday",
+            ),
+            ("- ***\n- Tuesday", "- ***\n- Tuesday", "- ***\n- Tuesday"),
+        ];
+        for (reply, selected, expected) in cases {
+            let selection = select(reply, selected);
+            assert_eq!(written(&selection), expected, "{reply:?}");
+            assert_eq!(run(&selection), Ok(()), "{reply:?}");
+        }
+    }
+
+    /// Each selection starts or ends beside marks that the document shows as text. The Markdown of
+    /// the part turns them into formatting, and a change that solves a case moves it to the test
+    /// above.
     #[test]
     fn the_known_exceptions_show_something_else() {
         let cases = [

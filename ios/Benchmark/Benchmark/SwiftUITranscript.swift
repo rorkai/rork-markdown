@@ -57,8 +57,8 @@ final class TextMessage: Identifiable {
 
 /// A SwiftUI scroll view of Markdown views, the way a SwiftUI chat shows a conversation.
 ///
-/// The view does not scroll on its own. Each Markdown view keeps the end of the scroll view in
-/// view while its reply grows, because the scroll view shows its end when the run starts.
+/// The view does not scroll on its own. Each Markdown view keeps the end of the scroll view in view
+/// while its document grows, because the scroll view shows its end when the run starts.
 struct SwiftUITranscript: View {
     let messages: [TextMessage]
 

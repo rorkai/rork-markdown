@@ -128,7 +128,7 @@ impl Page {
         Ok(())
     }
 
-    /// Returns a document that waited for a text and scrolled before its first frame.
+    /// Returns a document that waited for its blocks and scrolled before its first frame.
     fn awaited(&self, whole: &ReplyLayout, change: &ReplyChange) -> Result<Self, String> {
         let mut page = Self {
             random: Random::for_case(self.layout.revision(), self.layout.height().to_bits()),

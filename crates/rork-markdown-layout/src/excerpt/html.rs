@@ -266,7 +266,7 @@ impl<'a> HtmlWriter<'a> {
 
 /// The text of a selection.
 impl HtmlWriter<'_> {
-    /// Returns the selected part of the text that the reply shows for a record.
+    /// Returns the selected part of the text that the document shows for a record.
     ///
     /// The zero-width spaces are left out, as in the plain copy, and each line break is a line
     /// feed.
@@ -405,7 +405,7 @@ impl HtmlWriter<'_> {
     /// Returns whether the selection holds the box of an image and ends with it.
     ///
     /// The box comes from the characters before the alternative text, and a selection never ends
-    /// there when the reply shows that text in place of a box.
+    /// there when the document shows that text in place of a box.
     fn holds_only_box(&self, image: usize) -> bool {
         let first = self.joined.children(image).next();
         first.is_some_and(|first| self.range.end <= self.record(first).start)
@@ -413,8 +413,8 @@ impl HtmlWriter<'_> {
 
     /// Returns a writer for the part of the selection inside a cell.
     ///
-    /// It ends with the last text of the cell, because the reply leaves out the line breaks after
-    /// that.
+    /// It ends with the last text of the cell, because the document leaves out the line breaks
+    /// after that.
     fn for_cell(&self, cell: usize) -> Self {
         let records = self.joined.descendants(cell);
         let mut end = self.record(cell).start;
@@ -445,8 +445,8 @@ impl HtmlWriter<'_> {
 
 /// Moves the characters that finish a grapheme cluster to the text that the cluster starts in.
 ///
-/// A link can end between a letter and its accent, and the reply then shows both in the look of the
-/// letter. No character before U+0300 goes on with a cluster, so most text needs no search.
+/// A link can end between a letter and its accent, and the document then shows both in the look of
+/// the letter. No character before U+0300 goes on with a cluster, so most text needs no search.
 fn join_clusters(texts: &mut [(usize, String)]) {
     let can_go_on = |text: &str| text.starts_with(|first| first >= '\u{300}');
     if !texts.iter().skip(1).any(|(_, text)| can_go_on(text)) {

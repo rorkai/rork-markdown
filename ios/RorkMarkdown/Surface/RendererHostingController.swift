@@ -6,8 +6,9 @@ import UIKit
 ///
 /// SwiftUI closes a sheet or a cover when the controller that presented it goes away. A
 /// ``MarkdownSurfaceView`` lets go of a view that is far from the visible area, which happens under
-/// an open cover when a reply grows. The presentation controller therefore keeps this controller.
-/// UIKit lets go of it when the sheet or the cover closes, also if the app keeps what was shown.
+/// an open cover when a document grows. The presentation controller therefore keeps this
+/// controller. UIKit lets go of it when the sheet or the cover closes, also if the app keeps what
+/// was shown.
 final class RendererHostingController: UIHostingController<AnyView> {
     private static var presenterKey: UInt8 = 0
 

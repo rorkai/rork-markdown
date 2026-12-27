@@ -23,8 +23,8 @@ package final class CardView: UIView, UIScrollViewDelegate {
     /// Holds the tiles of the card's lines, as wide as ``PlacedCard/content``.
     package let contentView = UIView()
 
-    /// The distance in points from the left edge of the reply to where ``contentView`` starts
-    /// before a scroll, which is negative for a right-to-left table wider than the reply.
+    /// The distance in points from the left edge of the document to where ``contentView`` starts
+    /// before a scroll, which is negative for a right-to-left table wider than the document.
     private(set) var contentLeft: CGFloat = 0
 
     /// How far in points the content is scrolled to the right of where it starts, or to the left
@@ -152,7 +152,7 @@ package final class CardView: UIView, UIScrollViewDelegate {
     ///
     /// - Parameters:
     ///   - width: The width of the card in points.
-    ///   - style: The style of the reply.
+    ///   - style: The style of the document.
     /// - Returns: The frames of the name and of the button and the area of its touches, or `nil` if
     ///   code blocks have no row with the language.
     package static func headerFrames(

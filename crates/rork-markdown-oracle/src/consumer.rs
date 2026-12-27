@@ -58,7 +58,7 @@ pub struct Delivery {
     pub outcome: Outcome,
     /// Whether the consumer now asks the core for a snapshot.
     pub requests_snapshot: bool,
-    /// Whether a failed full replacement made the consumer show the reply as plain text.
+    /// Whether a failed full replacement made the consumer show the document as plain text.
     pub shows_plain_text: bool,
     /// Whether an applied patch says that the core replaced malformed input.
     pub replaced_input: bool,
@@ -78,7 +78,7 @@ impl Delivery {
     }
 }
 
-/// The platform side of the format, which holds the source text and the model of one reply.
+/// The platform side of the format, which holds the source text and the model of one document.
 #[derive(Debug)]
 pub struct Consumer {
     source: Vec<u16>,
@@ -133,7 +133,7 @@ impl Consumer {
 
     /// Takes the core's answer that it has no snapshot to give.
     ///
-    /// Returns whether the consumer was waiting for one, in which case it now shows the reply as
+    /// Returns whether the consumer was waiting for one, in which case it now shows the document as
     /// plain text.
     pub fn no_snapshot(&mut self) -> bool {
         if !self.awaiting_snapshot {

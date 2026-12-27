@@ -2,9 +2,9 @@ import CRorkMarkdown
 import SwiftUI
 package import UIKit
 
-/// A laid-out unit of a reply and where it sits.
+/// A laid-out unit of a document and where it sits.
 package struct PlacedUnit {
-    /// A number that no other unit of the reply has, which changes each time the unit lays out
+    /// A number that no other unit of the document has, which changes each time the unit lays out
     /// again.
     package let serial: UInt64
 
@@ -20,7 +20,7 @@ package struct PlacedUnit {
     /// side.
     package let lineRuns: [Range<Int>]
 
-    /// The distance in points from the top of the reply to the top of the unit.
+    /// The distance in points from the top of the document to the top of the unit.
     package let top: CGFloat
 
     /// The level of the heading that the unit belongs to, or `nil` for a unit of another block.
@@ -32,14 +32,15 @@ package struct PlacedUnit {
 
     /// The card that holds the unit, or `nil` for a unit of a block without one.
     ///
-    /// Code blocks and tables have one, and so do wide display formulas at the root of the reply.
+    /// Code blocks and tables have one, and so do wide display formulas at the root of the
+    /// document.
     ///
-    /// Such a unit can be wider than the reply, and the view scrolls it sideways with the rest of
-    /// the block. A unit without such a card can hold wide parts of formulas, each on a card of its
-    /// own, which ``UnitLayout/formulaCards`` gives.
+    /// Such a unit can be wider than the document, and the view scrolls it sideways with the rest
+    /// of the block. A unit without such a card can hold wide parts of formulas, each on a card of
+    /// its own, which ``UnitLayout/formulaCards`` gives.
     package let card: CardID?
 
-    /// The heights in points from the top of the reply that the unit's box and its ink span
+    /// The heights in points from the top of the document that the unit's box and its ink span
     /// together.
     package var verticalExtent: ClosedRange<CGFloat> {
         let ink = layout.verticalInkExtent
@@ -55,7 +56,7 @@ package struct PlacedUnit {
     /// such an overlap go by the boxes too.
     ///
     /// - Parameters:
-    ///   - y: The height in points from the top of the reply.
+    ///   - y: The height in points from the top of the document.
     ///   - upper: The unit above `lower`.
     ///   - lower: The unit below `upper`.
     /// - Returns: `true` when the height belongs to `upper`.
@@ -86,7 +87,7 @@ package struct PlacedUnit {
     }
 
     /// Returns the bottom of the upper unit's ink and the top of the lower unit's ink, in points
-    /// from the top of the reply.
+    /// from the top of the document.
     private static func inkEdges(
         upper: PlacedUnit,
         lower: PlacedUnit
@@ -98,8 +99,8 @@ package struct PlacedUnit {
     }
 }
 
-/// Names a unit of a reply across the layouts of its block, until the reply removes or replaces
-/// the block.
+/// Names a unit of a document across the layouts of its block, until the document removes or
+/// replaces the block.
 package struct ReplyUnitID: Hashable, Sendable {
     let block: UInt64
     fileprivate let version: UInt64
@@ -132,8 +133,8 @@ package struct PlacedBackground {
 
     package let id: ID
 
-    /// The block's text and padding across the reply's width, or the rule, in points from the
-    /// top-left corner of the reply.
+    /// The block's text and padding across the document's width, or the rule, in points from the
+    /// top-left corner of the document.
     package let frame: CGRect
 
     /// The color and corners of the box.
@@ -142,7 +143,7 @@ package struct PlacedBackground {
 
 /// An image that a renderer of the app draws and where its box sits.
 package struct PlacedImage {
-    /// The offset of the image's `!` in the reply's source, which no other image of the reply has.
+    /// The offset of the image's `!` in the source text, which no other image of the document has.
     package let id: UInt32
 
     package let image: MarkdownImage
@@ -150,7 +151,7 @@ package struct PlacedImage {
     /// The renderer that gave the box its size.
     package let renderer: ImageRenderer
 
-    /// The box in points from the top-left corner of the reply.
+    /// The box in points from the top-left corner of the document.
     package let frame: CGRect
 
     init(_ laidOut: LaidOutImage, unitTop: CGFloat) {
@@ -161,7 +162,7 @@ package struct PlacedImage {
     }
 }
 
-/// A link of a reply and the unit that holds it.
+/// A link of a document and the unit that holds it.
 package struct PlacedLink {
     /// The link, with its rectangles in the coordinates of the unit.
     package let link: LinkArea
@@ -174,9 +175,9 @@ package struct PlacedLink {
     }
 }
 
-/// The box of a task and where it sits in the reply.
+/// The box of a task and where it sits in the document.
 package struct PlacedTaskBox {
-    /// How far in points a touch area can reach past the left or right edge of the reply.
+    /// How far in points a touch area can reach past the left or right edge of the document.
     ///
     /// Rows often have another view 8 points beside the text, such as an avatar. Such a view keeps
     /// all of its touches.
@@ -185,21 +186,22 @@ package struct PlacedTaskBox {
     /// The box, with its place in the coordinates of its unit.
     package let box: TaskBox
 
-    /// The distance in points from the top of the reply to the top of the box's unit.
+    /// The distance in points from the top of the document to the top of the box's unit.
     package let unitTop: CGFloat
 
-    /// The width of the reply in points.
+    /// The width of the document in points.
     package let replyWidth: CGFloat
 
-    /// The frame of the box, in points from the top-left corner of the reply.
+    /// The frame of the box, in points from the top-left corner of the document.
     package var frame: CGRect {
         box.frame.offsetBy(dx: 0, dy: unitTop)
     }
 
-    /// The area in which a touch can mean the box, in points from the top-left corner of the reply.
+    /// The area in which a touch can mean the box, in points from the top-left corner of the
+    /// document.
     ///
     /// It is the ``TaskBox/touchArea`` of the box, cut off where it reaches more than
-    /// ``reachPastEdge`` past the reply.
+    /// ``reachPastEdge`` past the document.
     package var touchArea: CGRect {
         let area = box.touchArea
         let left = max(area.minX, -Self.reachPastEdge)
@@ -212,13 +214,13 @@ package struct PlacedTaskBox {
         )
     }
 
-    /// Returns the distance from a point of the reply to the closest point of the box.
+    /// Returns the distance from a point of the document to the closest point of the box.
     fileprivate func distance(to point: CGPoint) -> CGFloat {
         box.distance(to: CGPoint(x: point.x, y: point.y - unitTop))
     }
 }
 
-/// Names a card of a reply across its layouts.
+/// Names a card of a document across its layouts.
 package struct CardID: Hashable, Sendable {
     /// The id of the block that lies on the card or holds it.
     ///
@@ -248,7 +250,7 @@ package enum CardKind: Sendable {
     /// A table.
     case table
 
-    /// A display formula at the root of the reply that is wider than the reply.
+    /// A display formula at the root of the document that is wider than the document.
     case displayFormula
 
     /// A part of a formula in a paragraph, a list or a quote that is wider than its line.
@@ -271,12 +273,12 @@ struct CardInterior: Equatable {
     /// Names the card.
     let id: CardID
 
-    /// The part of the card inside its border and inside the reply, in points from the left edge of
-    /// the reply.
+    /// The part of the card inside its border and inside the document, in points from the left edge
+    /// of the document.
     let columns: Range<CGFloat>
 }
 
-/// A part of a reply on a card, which scrolls sideways when it is wider than the card.
+/// A part of a document on a card, which scrolls sideways when it is wider than the card.
 package struct PlacedCard {
     /// Names the card.
     package let id: CardID
@@ -284,19 +286,19 @@ package struct PlacedCard {
     /// What lies on the card.
     package let kind: CardKind
 
-    /// The part of the reply that the card covers, in points from the top-left corner of the
-    /// reply.
+    /// The part of the document that the card covers, in points from the top-left corner of the
+    /// document.
     ///
-    /// The card of a code block or a display formula is as wide as the reply. The card of a table
-    /// is as wide as its columns, and at most as wide as the reply. Inside a list or a quote, the
-    /// card of a code block or a table starts where the text around it does and has only the width
-    /// that is left there. The card of a part of a formula is as wide as the line that holds it.
-    /// Where a formula has no background, its card starts left of its line to hold the ink of a
-    /// glyph that reaches past the line's edge.
+    /// The card of a code block or a display formula is as wide as the document. The card of a
+    /// table is as wide as its columns, and at most as wide as the document. Inside a list or a
+    /// quote, the card of a code block or a table starts where the text around it does and has only
+    /// the width that is left there. The card of a part of a formula is as wide as the line that
+    /// holds it. Where a formula has no background, its card starts left of its line to hold the
+    /// ink of a glyph that reaches past the line's edge.
     package let frame: CGRect
 
     /// Where the content lies before the reader scrolls it sideways, in points from the left edge
-    /// of the reply.
+    /// of the document.
     ///
     /// It covers at least the card. Content that is wider than the card goes on past its right
     /// edge, or past its left edge in a right-to-left table.
@@ -331,26 +333,27 @@ package struct PlacedCard {
     }
 }
 
-/// The layout of one reply, kept up to date as its blocks change.
+/// The layout of one document, kept up to date as its blocks change.
 ///
-/// The core splits each block into units, as ``LayoutUnits`` describes, and the reply stacks the
-/// units from top to bottom. After a change, only the units from the first changed one to the end of
-/// each changed block lay out again. The core copies the records and the text of only those units,
-/// so the time that an update at the end of a block takes does not grow with the block. The layout
-/// runs off the main actor, one job at a time. Each job takes the waiting blocks near the
+/// The core splits each block into units, as ``LayoutUnits`` describes, and the document stacks the
+/// units from top to bottom. After a change, only the units from the first changed one to the end
+/// of each changed block lay out again. The core copies the records and the text of only those
+/// units, so the time that an update at the end of a block takes does not grow with the block. The
+/// layout runs off the main actor, one job at a time. Each job takes the waiting blocks near the
 /// visible area, and then the others nearest to it until their text reaches a budget, so that a new
-/// width or style shows on screen before the rest of the reply lays out. Changes that arrive while
-/// a job runs wait for a later job, and a unit keeps its earlier layout until its new one is ready.
+/// width or style shows on screen before the rest of the document lays out. Changes that arrive
+/// while a job runs wait for a later job, and a unit keeps its earlier layout until its new one is
+/// ready.
 ///
-/// Until a reply is first laid out, its blocks have heights estimated from the width of their text,
-/// its paragraphs and its line breaks. A view that is about to show the reply calls
+/// Until a document is first laid out, its blocks have heights estimated from the width of their
+/// text, its paragraphs and its line breaks. A view that is about to show the document calls
 /// ``ensureLayout(in:followsAnchor:)``, which lays out the units in the visible area on the main
 /// actor, so the first frame already shows text. While ``synchronousBudget`` lasts, it lays out
 /// more units from the top. Jobs lay out the rest, and each swaps in the exact heights of its
-/// blocks at once. A view that takes its height from the reply calls ``layoutFromTop()`` before it
-/// reports its size, so that a short reply needs no estimate. A scroll can show blocks with
+/// blocks at once. A view that takes its height from the document calls ``layoutFromTop()`` before
+/// it reports its size, so that a short document needs no estimate. A scroll can show blocks with
 /// estimated heights before the job reaches them, and the view then lays out their visible units
-/// the same way. If changes start a new generation, the reply drops every layout and starts over
+/// the same way. If changes start a new generation, the document drops every layout and starts over
 /// this way, so it never shows the lines of the text that a reset replaced.
 ///
 /// Every change reports how far it moved the content at ``anchor``, so that a scroll view can keep
@@ -376,7 +379,7 @@ package final class ReplyLayout {
     /// The width in points that the text wraps at.
     package private(set) var width: CGFloat
 
-    /// The fonts, colors and spacing that the reply lays out text in.
+    /// The fonts, colors and spacing that the document lays out text in.
     ///
     /// After ``setStyle(_:)``, a built-in block with laid-out text keeps the style of that layout
     /// until a layout job lays it out again. Its padding, background and code card keep that style
@@ -463,7 +466,7 @@ package final class ReplyLayout {
         /// - Parameters:
         ///   - plan: The units of the block.
         ///   - units: The indices of the units in `plan` to estimate.
-        ///   - width: The width of the reply in points.
+        ///   - width: The width of the document in points.
         ///   - imageRenderer: The renderer that gives the boxes of images their sizes, or `nil` when
         ///     images show their alternative text.
         /// - Returns: The height in points, rounded up, or 0 for no units.
@@ -553,9 +556,9 @@ package final class ReplyLayout {
         ///
         /// - Parameters:
         ///   - plan: The block's current units.
-        ///   - width: The width of the reply in points.
+        ///   - width: The width of the document in points.
         ///   - estimator: The estimator of the block's style.
-        ///   - imageRenderer: The renderer of the reply's images. After it changes, the entry
+        ///   - imageRenderer: The renderer of the document's images. After it changes, the entry
         ///     discards the sums.
         mutating func sum(
             _ plan: LayoutUnits,
@@ -588,16 +591,16 @@ package final class ReplyLayout {
         }
     }
 
-    /// The height in points of the whole reply, with estimated heights for blocks that are not
+    /// The height in points of the whole document, with estimated heights for blocks that are not
     /// laid out yet.
     package private(set) var height: CGFloat = 0
 
     /// Whether a new width gives every block an estimated height at once, also after a view has
-    /// drawn the reply.
+    /// drawn the document.
     ///
-    /// Turn it on for a reply in a collection view or a table view. Both ask each row for its
-    /// height as soon as the row's width changes, and place the reader by the answer. Without
-    /// it, the reply keeps its height and its layouts at the old width until a layout job has laid
+    /// Turn it on for a document in a collection view or a table view. Both ask each row for its
+    /// height as soon as the row's width changes, and place the reader by the answer. Without it,
+    /// the document keeps its height and its layouts at the old width until a layout job has laid
     /// it out at the new one.
     package var estimatesNewWidths = false
 
@@ -610,19 +613,19 @@ package final class ReplyLayout {
     /// The height of the visible area when the blocks outside it began to keep their heights, or
     /// `nil` if they do not.
     ///
-    /// A list can measure the reply before it reports the visible height at the new width. Without
-    /// this height, more blocks would keep their heights once the reply takes the width than when the
-    /// list measured it.
+    /// A list can measure the document before it reports the visible height at the new width.
+    /// Without this height, more blocks would keep their heights once the document takes the width
+    /// than when the list measured it.
     private var earlierVisibleHeight: CGFloat?
 
     /// How long the first layout may run on the main actor beyond the visible units.
     ///
-    /// Replies that first appear within a frame of each other share this time, so that a
+    /// Documents that first appear within a frame of each other share this time, so that a
     /// collection view showing several of them at once stalls for about one budget.
     package var synchronousBudget: Duration = .milliseconds(4)
 
-    /// The distance in points from the top of the reply to the content that should stay in place,
-    /// such as the top of the visible area.
+    /// The distance in points from the top of the document to the content that should stay in
+    /// place, such as the top of the visible area.
     ///
     /// Each change that moves this content also moves the anchor with it. Several changes before
     /// the view sets the anchor again then report the distance of the same content.
@@ -635,7 +638,7 @@ package final class ReplyLayout {
     /// ready, so the selection stays and a copy meanwhile has all of its text.
     package var selectedUnits: (first: ReplyUnitID, last: ReplyUnitID)?
 
-    /// Where the anchor is in a unit that has no layout at the reply's width yet, or `nil`.
+    /// Where the anchor is in a unit that has no layout at the document's width yet, or `nil`.
     ///
     /// It keeps the anchor at the same part of the unit from the estimated height to the exact one.
     private var anchorInUnitPart: AnchorLocation?
@@ -643,15 +646,15 @@ package final class ReplyLayout {
     /// The height in points of the area that a view shows, from ``anchor`` down.
     ///
     /// Layout jobs lay out the blocks in this area and a screen above and below it ahead of the
-    /// rest of the reply. A reply that no view has shown keeps 0, and a job then takes every
+    /// rest of the document. A document that no view has shown keeps 0, and a job then takes every
     /// block that waits.
     package var visibleHeight: CGFloat = 0
 
-    /// The heights in points from the top of the reply that a view shows when its scroll view
-    /// shows the end of its content, or `nil` when the view then shows none of the reply.
+    /// The heights in points from the top of the document that a view shows when its scroll view
+    /// shows the end of its content, or `nil` when the view then shows none of the document.
     ///
-    /// A scroll view that keeps its end in view, such as one anchored at the bottom, can move
-    /// there in the frame that gives the reply its exact height. Layout jobs lay out this area
+    /// A scroll view that keeps its end in view, such as one anchored at the bottom, can move there
+    /// in the frame that gives the document its exact height. Layout jobs lay out this area
     /// together with the visible one, so that the move does not show blocks that still have
     /// estimated heights or an earlier width.
     package var scrollEndArea: Range<CGFloat>?
@@ -659,53 +662,53 @@ package final class ReplyLayout {
     /// Called after the layout changes, with the distance in points that the content at
     /// ``anchor`` moved down.
     ///
-    /// The reply calls it before the handlers that ``addChangeObserver(_:handler:)`` added.
+    /// The document calls it before the handlers that ``addChangeObserver(_:handler:)`` added.
     package var onChange: ((_ anchorShift: CGFloat) -> Void)?
 
-    /// The views that show the reply, by the identities of their owners, and the handlers they
+    /// The views that show the document, by the identities of their owners, and the handlers they
     /// added.
     private var changeObservers: [ObjectIdentifier: ChangeObserver] = [:]
 
     /// The owner of ``anchor``, which alone receives the distance that the content at the anchor
     /// moved.
     ///
-    /// The view that sets ``anchor`` from its visible area sets this too. It is `nil` before a
-    /// view sets the anchor and after that view stops showing the reply. Until another view sets
-    /// the anchor, every handler then receives zero.
+    /// The view that sets ``anchor`` from its visible area sets this too. It is `nil` before a view
+    /// sets the anchor and after that view stops showing the document. Until another view sets the
+    /// anchor, every handler then receives zero.
     package weak var anchorOwner: AnyObject?
 
     /// Called after a change of ``height``, with the height before it.
     ///
     /// The call comes in the run-loop turn that commits the change, after ``onChange``, so a host
     /// that resizes its row here never shows the row at a height other than the one that the
-    /// reply's views show.
+    /// document's views show.
     package var onHeightChange: ((_ oldHeight: CGFloat) -> Void)?
 
     /// The height that ``onHeightChange`` last reported.
     private var reportedHeight: CGFloat = 0
 
-    /// Counts the changes that the reply reported to its views, so a view can tell whether it
+    /// Counts the changes that the document reported to its views, so a view can tell whether it
     /// shows the latest layout.
     package private(set) var revision: UInt64 = 0
 
-    /// The height that the views round the places of the content from, in points from the top of the
-    /// reply.
+    /// The height that the views round the places of the content from, in points from the top of
+    /// the document.
     ///
-    /// The reply moves it with the content at ``anchor``. A change above that content then moves
+    /// The document moves it with the content at ``anchor``. A change above that content then moves
     /// everything below by the same number of whole pixels.
     package private(set) var pixelOrigin: CGFloat = 0
 
-    /// Adds a handler that the reply calls after each change of its layout, until the owner
+    /// Adds a handler that the document calls after each change of its layout, until the owner
     /// removes it or goes away.
     ///
-    /// Each view that shows the reply adds one, so every view updates after a change even when
-    /// two views show the reply at once. The handler of ``anchorOwner`` receives the distance that
-    /// the content at ``anchor`` moved. The others receive zero, because the anchor follows
+    /// Each view that shows the document adds one, so every view updates after a change even when
+    /// two views show the document at once. The handler of ``anchorOwner`` receives the distance
+    /// that the content at ``anchor`` moved. The others receive zero, because the anchor follows
     /// another view's visible area.
     ///
     /// - Parameters:
-    ///   - owner: The view that shows the reply. The reply keeps a weak reference to it, and a
-    ///     second call for the same owner replaces its handler.
+    ///   - owner: The view that shows the document. The document keeps a weak reference to it, and
+    ///     a second call for the same owner replaces its handler.
     ///   - handler: Called with the distance in points that the content at the anchor moved
     ///     down.
     package func addChangeObserver(
@@ -717,7 +720,7 @@ package final class ReplyLayout {
 
     /// Removes the handler that a view added with ``addChangeObserver(_:handler:)``.
     ///
-    /// - Parameter owner: The view that stops showing the reply.
+    /// - Parameter owner: The view that stops showing the document.
     package func removeChangeObserver(_ owner: UIView) {
         changeObservers[ObjectIdentifier(owner)] = nil
         if anchorOwner === owner {
@@ -725,14 +728,14 @@ package final class ReplyLayout {
         }
     }
 
-    /// Whether more than one view in a window shows the reply.
+    /// Whether more than one view in a window shows the document.
     ///
     /// A view outside a window draws nothing, such as a view that SwiftUI only measures.
     private var showsInSeveralViews: Bool {
         changeObservers.values.lazy.filter { $0.owner?.window != nil }.prefix(2).count > 1
     }
 
-    /// Calls ``onChange`` and the handler of every view that shows the reply.
+    /// Calls ``onChange`` and the handler of every view that shows the document.
     private func notifyChange(_ anchorShift: CGFloat) {
         revision += 1
         onChange?(anchorShift)
@@ -745,7 +748,7 @@ package final class ReplyLayout {
         }
     }
 
-    /// Whether ``height`` can still change without a new change to the reply.
+    /// Whether ``height`` can still change without a new change to the document.
     ///
     /// The height holds estimates while the text waits for a parse off the main actor and while a
     /// block has units that are not laid out. A parse that ``waitForEdit()`` announced, layout work
@@ -762,16 +765,16 @@ package final class ReplyLayout {
 
     /// The highlighter that colors code blocks, or `nil` to show code in the code style's color.
     ///
-    /// The reply calls the highlighter off the main actor each time a line of a code block ends,
+    /// The document calls the highlighter off the main actor each time a line of a code block ends,
     /// and once more for a block whose last line has no line break when ``isComplete`` turns
-    /// `true`. Each block has at
-    /// most one call at a time, and lines that end during a call wait for it to return, so a
-    /// block gets one more call with its newest lines and not one for each line. After each call,
-    /// the block waits as long as the call took before it calls again, so the calls for one block
-    /// take at most half of one core however slow the highlighter is. A block lays out again from
-    /// the first unit whose colors changed. Another highlighter clears every block's colors and
-    /// calls the new one. If a change gives a block another language or alters lines that a call
-    /// received, the block clears its colors too, and a call that started before colors nothing.
+    /// `true`. Each block has at most one call at a time, and lines that end during a call wait for
+    /// it to return, so a block gets one more call with its newest lines and not one for each line.
+    /// After each call, the block waits as long as the call took before it calls again, so the
+    /// calls for one block take at most half of one core however slow the highlighter is. A block
+    /// lays out again from the first unit whose colors changed. Another highlighter clears every
+    /// block's colors and calls the new one. If a change gives a block another language or alters
+    /// lines that a call received, the block clears its colors too, and a call that started before
+    /// colors nothing.
     package var codeHighlighter: CodeHighlighter? {
         didSet {
             guard codeHighlighter != oldValue else {
@@ -789,11 +792,11 @@ package final class ReplyLayout {
 
     /// Whether the highlighter also colors code that is too long for ``recentCodeColors``.
     ///
-    /// A reply that lays out a text before a view shows it leaves such code alone, because the view
+    /// A document that is laid out before a view shows it leaves such code alone, because the view
     /// would not find the colors and so not take the block.
     package var highlightsLongCode = true
 
-    /// The colors of finished code that this reply shares with other views, or `nil` to always
+    /// The colors of finished code that this document shares with other views, or `nil` to always
     /// call the highlighter.
     ///
     /// A finished block that gets its first colors takes them from here in the same turn of the
@@ -801,21 +804,21 @@ package final class ReplyLayout {
     /// streaming never go in.
     package var recentCodeColors: RecentCodeColors?
 
-    /// The blocks that this reply shares with the other views of a frame before it first shows, or
-    /// `nil` to lay out every block itself.
+    /// The blocks that this document shares with the other views of a frame before it first shows,
+    /// or `nil` to lay out every block itself.
     package var recentBlockLayouts: RecentBlockLayouts?
 
-    /// The text of ``recentBlockLayouts`` that this reply shows, or `nil` once it was on screen.
+    /// The text of ``recentBlockLayouts`` that this document shows, or `nil` once it was on screen.
     ///
-    /// The layouts of the text stay in the store alone, so that a reply that never comes on screen
-    /// does not keep them.
+    /// The layouts of the text stay in the store alone, so that a document that never comes on
+    /// screen does not keep them.
     var preparedText: (text: String, mathDelimiters: MarkdownMathDelimiters)?
 
     /// The renderers of the app that draw code blocks in place of the built-in block, the first one
     /// to try first.
     ///
     /// The first renderer that draws a block's language draws the block. A renderer of closed
-    /// blocks takes a block once a later block starts or the reply is complete, and the built-in
+    /// blocks takes a block once a later block starts or the document is complete, and the built-in
     /// block draws it until then. A streaming renderer takes a block when it appears. Other
     /// renderers drop every block's view and take the blocks again.
     package var codeBlockRenderers: [CodeBlockRenderer] = [] {
@@ -846,8 +849,8 @@ package final class ReplyLayout {
     ///
     /// The blocks with images lay out again in a layout job from their first unit with one. Until
     /// then they keep the boxes that they show. The parts of blocks that are not laid out get new
-    /// estimated heights at once, and the reply reports how far they moved the text at the anchor.
-    /// A renderer of the same type that is equal to the current one changes nothing.
+    /// estimated heights at once, and the document reports how far they moved the text at the
+    /// anchor. A renderer of the same type that is equal to the current one changes nothing.
     package func setImageRenderer(_ renderer: ImageRenderer?) {
         guard !ImageRenderer.isSame(renderer, imageRenderer) else {
             return
@@ -880,14 +883,15 @@ package final class ReplyLayout {
     /// counts as ended even without a line break.
     package private(set) var isComplete = false
 
-    /// How many times the reply has got more text or has ended since its first text, as a reply
-    /// that streams does.
+    /// How many times the document has got more text or has ended since its first text, as a
+    /// document that streams does.
     ///
-    /// A new layout of the same text does not count. Checked or unchecked task boxes, or a text that
-    /// replaces another, as in a cell that a list uses again, count only if they end the reply.
+    /// A new layout of the same text does not count. Checked or unchecked task boxes, or text that
+    /// replaces the text before it, as in a cell that a list uses again, count only if they end the
+    /// document.
     package private(set) var updateCount: UInt64 = 0
 
-    /// Whether the reply has got a text.
+    /// Whether the document has got any text.
     private var hasText = false
 
     private var entries: [Entry] = []
@@ -908,7 +912,7 @@ package final class ReplyLayout {
     /// The task of the layout job that runs off the main actor, or `nil` while none runs.
     ///
     /// A new ``layoutGeneration`` cancels it, and the job then stops after the unit that it lays
-    /// out, because the reply drops its results.
+    /// out, because the document drops its results.
     private var job: Task<Void, Never>?
 
     /// Whether a layout job runs off the main actor with blocks to lay out.
@@ -918,19 +922,19 @@ package final class ReplyLayout {
     private var hasLaidOut = false
     private var hasLaidOutFirstScreen = false
 
-    /// Whether ``layoutFromTop()`` ran out of time before it laid out the whole reply.
+    /// Whether ``layoutFromTop()`` ran out of time before it laid out the whole document.
     private var leftBlocksForFirstScreen = false
 
-    /// The counts of the text whose blocks the reply waits for, or `nil` when it waits for none.
+    /// The counts of the text whose blocks the document waits for, or `nil` when it waits for none.
     private var awaitedText: TextCounts?
 
     /// Whether the next change comes from checked or unchecked task boxes, as ``waitForEdit()``
     /// announced.
     private var awaitsEdit = false
 
-    /// Whether the blocks came from a parse off the main actor after the reply waited for them.
+    /// Whether the blocks came from a parse off the main actor after the document waited for them.
     ///
-    /// Until a view draws such a reply, it keeps the estimated heights that match the height it
+    /// Until a view draws such a document, it keeps the estimated heights that match the height it
     /// had while it waited. Its first layout then lays out only the visible units.
     private var arrivedWithEstimates = false
 
@@ -938,9 +942,10 @@ package final class ReplyLayout {
     /// `nil` when no such job runs.
     private var firstScreenGeneration: UInt64?
 
-    /// Whether a job lays out the visible blocks of a reply that a parse off the main actor gave.
+    /// Whether a job lays out the visible blocks of a document that a parse off the main actor
+    /// gave.
     ///
-    /// A view draws nothing of the reply until the job ends, because the blocks still have
+    /// A view draws nothing of the document until the job ends, because the blocks still have
     /// estimated heights and places.
     package var waitsForFirstScreen: Bool {
         firstScreenGeneration == layoutGeneration
@@ -960,11 +965,11 @@ package final class ReplyLayout {
     /// the job for their first screen ends, or `nil` after that.
     ///
     /// Until then, ``ensureLayout(in:followsAnchor:)`` lays out the visible area in another such
-    /// job instead of on the main actor, because no frame has shown the reply yet and a scroll view
-    /// can move to blocks with estimated heights in the frame that installs the job's results.
+    /// job instead of on the main actor, because no frame has shown the document yet and a scroll
+    /// view can move to blocks with estimated heights in the frame that installs the job's results.
     private var firstScreenFollowsGeneration: UInt64?
 
-    /// Whether a view has drawn the reply, after which a new width keeps the old layouts on
+    /// Whether a view has drawn the document, after which a new width keeps the old layouts on
     /// screen until the new ones are ready.
     private var hasBeenDrawn = false
     private var layoutGeneration: UInt64 = 0
@@ -974,12 +979,12 @@ package final class ReplyLayout {
     /// How far the ink of any unit laid out so far reaches above its top and below its height,
     /// which ``units(drawingIn:)`` searches beyond an area.
     ///
-    /// It only grows until the reply drops every unit, so a search may look at more units than
+    /// It only grows until the document drops every unit, so a search may look at more units than
     /// reach the area, but never misses one.
     private var inkReach = InkReach()
 
     /// The formulas that showed their source while they were open, by the offsets of their opening
-    /// delimiters in the reply's source.
+    /// delimiters in the source text.
     ///
     /// They keep their source for as long as the source stays the same but for its task boxes and
     /// text at its end, so that no formula turns from its source into its typeset form.
@@ -992,8 +997,8 @@ package final class ReplyLayout {
 
     /// Whether the last reset removed the text at ``anchor``.
     ///
-    /// It is `false` if the anchor lay above or below the reply, because the reset then only
-    /// moved the text at the anchor. It is also `false` if the reply had no blocks, as while it
+    /// It is `false` if the anchor lay above or below the document, because the reset then only
+    /// moved the text at the anchor. It is also `false` if the document had no blocks, as while it
     /// waits for the blocks of a parse off the main actor.
     package private(set) var lastResetRemovedTextAtAnchor = false
 
@@ -1020,7 +1025,7 @@ package final class ReplyLayout {
     /// Tests set it to `nil` to give a layout all of its own time.
     static var sharedFirstLayoutDeadline: ContinuousClock.Instant?
 
-    /// Names a part of the reply by the id that the core gives it.
+    /// Names a part of the document by the id that the core gives it.
     private struct Key: Hashable {
         var id: UInt64
 
@@ -1078,9 +1083,9 @@ package final class ReplyLayout {
 
         /// The units of the block's latest revision.
         ///
-        /// The layout that the reply shows can be from an older revision. Change the units only
-        /// through ``replacePlan(from:with:keepingLast:)``, which keeps ``estimatedHeights`` in step
-        /// with them.
+        /// The layout that the document shows can be from an older revision. Change the units only
+        /// through ``replacePlan(from:with:keepingLast:)``, which keeps ``estimatedHeights`` in
+        /// step with them.
         private(set) var plan: LayoutUnits
 
         private var estimatedHeights = EstimatedUnitHeights()
@@ -1116,8 +1121,8 @@ package final class ReplyLayout {
             }
         }
 
-        /// The earlier width of the reply that the height of the block belongs to while the block
-        /// waits for ``ReplyLayout/updateHeightsOffScreen()``, or `nil` if it does not wait.
+        /// The earlier width of the document that the height of the block belongs to while the
+        /// block waits for ``ReplyLayout/updateHeightsOffScreen()``, or `nil` if it does not wait.
         ///
         /// A new ``estimate`` ends the wait.
         var earlierWidth: CGFloat?
@@ -1148,7 +1153,7 @@ package final class ReplyLayout {
         /// started before the latest drop colors nothing.
         var colorGeneration: UInt64 = 0
 
-        /// Whether the block is a code block that a later block or the end of the reply closed.
+        /// Whether the block is a code block that a later block or the end of the document closed.
         ///
         /// It stays `true` until the block's records change.
         var isClosed = false
@@ -1203,8 +1208,8 @@ package final class ReplyLayout {
             cardKind.map { _ in CardID(block: key.id) }
         }
 
-        /// Whether the block is placed in the style of its laid-out units, which a new style of
-        /// the reply leaves as they are.
+        /// Whether the block is placed in the style of its laid-out units, which a new style of the
+        /// document leaves as they are.
         var keepsItsStyle: Bool {
             !isCustom && !units.isEmpty && unitsStyle != nil
         }
@@ -1396,7 +1401,7 @@ package final class ReplyLayout {
         ///
         /// The shares follow the block's height rather than the sum of the units' estimates,
         /// because a block that arrived from a parse off the main actor has an estimate scaled to
-        /// the height that the reply kept meanwhile. Call
+        /// the height that the document kept meanwhile. Call
         /// ``sumEstimatedHeights(width:estimator:imageRenderer:)`` first.
         func unitTop(_ unit: Int) -> CGFloat {
             let count = plan.count
@@ -1445,7 +1450,7 @@ package final class ReplyLayout {
 
     /// The highest or the lowest ink of a block at one of its edges.
     private struct InkEdge {
-        /// The height of the ink, in points from the top of the reply.
+        /// The height of the ink, in points from the top of the document.
         var y: CGFloat
 
         /// Whether a unit whose ink can leave its line draws the ink.
@@ -1538,7 +1543,7 @@ package final class ReplyLayout {
         /// Every row of the table.
         let rows: ArraySlice<LayoutUnit>
 
-        /// The part of the reply's width that the table can take.
+        /// The part of the document's width that the table can take.
         let room: TableRoom
 
         /// The measures from the table's latest layout, or `nil` without one in the same style.
@@ -1552,7 +1557,7 @@ package final class ReplyLayout {
 
         /// The heights of the rows that the table shows from ``firstShownRow`` on.
         ///
-        /// While a reply streams, a row keeps at least this height, so that the text below it
+        /// While a document streams, a row keeps at least this height, so that the text below it
         /// never moves up.
         let shownHeights: [CGFloat]
         let firstShownRow: Int
@@ -1638,7 +1643,7 @@ package final class ReplyLayout {
             isComplete = firstUnit + units.count == end && table?.fitsEveryRow ?? true
         }
 
-        /// Gives a block of the reply the layout that another reply made for the same work.
+        /// Gives a block of the document the layout that another document made for the same work.
         init(_ work: Work, _ block: RecentBlockLayouts.Block) {
             key = work.key
             version = work.version
@@ -1696,7 +1701,7 @@ package final class ReplyLayout {
         /// view starts to show the block.
         case aboveText(y: CGFloat, key: Key, version: UInt64, distanceBelowPadding: CGFloat)
 
-        /// The anchor is below the reply, so it moves with the reply's height.
+        /// The anchor is below the document, so it moves with the document's height.
         case below(height: CGFloat)
 
         /// Whether the anchor lies at text, which then moves by the distance that the anchor
@@ -1708,7 +1713,7 @@ package final class ReplyLayout {
             }
         }
 
-        /// The block whose place the anchor follows, or `nil` if the anchor is below the reply.
+        /// The block whose place the anchor follows, or `nil` if the anchor is below the document.
         var key: Key? {
             switch self {
             case let .inside(_, key, _, _, _, _, _), let .insidePart(_, key, _, _, _),
@@ -1728,7 +1733,7 @@ package final class ReplyLayout {
         }
     }
 
-    /// Starts each layout job on the main actor some time after the reply asks for it.
+    /// Starts each layout job on the main actor some time after the document asks for it.
     private let schedule: JobScheduler
 
     /// Waits after each highlighter call before the block may call the highlighter again.
@@ -1737,7 +1742,7 @@ package final class ReplyLayout {
     /// Runs work at the start of the next frame, such as the update of the views that show
     /// blocks while they stream.
     ///
-    /// A view that shows the reply schedules its own work for the next frame here too, so that a
+    /// A view that shows the document schedules its own work for the next frame here too, so that a
     /// test that chooses when a frame starts also chooses when that work runs.
     package let nextFrame: FrameScheduler
 
@@ -1754,11 +1759,11 @@ package final class ReplyLayout {
     /// A function that runs work on the main actor at the start of the next frame.
     package typealias FrameScheduler = @MainActor (_ work: @escaping @MainActor () -> Void) -> Void
 
-    /// Creates an empty reply.
+    /// Creates an empty document.
     ///
     /// - Parameters:
     ///   - width: The width in points that the text wraps at. A negative width counts as 0.
-    ///   - style: The fonts, colors and spacing of the reply.
+    ///   - style: The fonts, colors and spacing of the document.
     ///   - schedule: Runs the start of each layout job later. A job takes the blocks that wait
     ///     for layout when it starts, so blocks that a first layout lays out before then stay out
     ///     of it. Tests pass their own function to choose that moment.
@@ -1789,7 +1794,7 @@ package final class ReplyLayout {
         Self.release(consume dropped)
     }
 
-    /// Hands blocks that the reply dropped to ``BackgroundRelease``.
+    /// Hands blocks that the document dropped to ``BackgroundRelease``.
     ///
     /// The views of the app's renderers are released first, on the main actor, because only the
     /// laid-out text may be freed on another thread.
@@ -1802,30 +1807,30 @@ package final class ReplyLayout {
         }
     }
 
-    /// Hands laid-out units that the reply dropped to ``BackgroundRelease``.
+    /// Hands laid-out units that the document dropped to ``BackgroundRelease``.
     private static func release(_ dropped: consuming [Unit]) {
         BackgroundRelease.shared.release(consume dropped) { $0.layout.retainedBytes }
     }
 
-    /// Hands layouts that the reply dropped to ``BackgroundRelease``.
+    /// Hands layouts that the document dropped to ``BackgroundRelease``.
     static func release(_ dropped: consuming [any UnitLayout]) {
         BackgroundRelease.shared.release(consume dropped) { $0.retainedBytes }
     }
 
-    /// Hands the results of a layout job that the reply does not show to ``BackgroundRelease``.
+    /// Hands the results of a layout job that the document does not show to ``BackgroundRelease``.
     private static func release(_ results: consuming [LaidOutBlock]) {
         BackgroundRelease.shared.release(consume results) { result in
             result.units.reduce(0) { $0 + $1.layout.retainedBytes }
         }
     }
 
-    /// Applies what changed in the parts of the reply.
+    /// Applies what changed in the parts of the document.
     ///
     /// - Parameters:
     ///   - change: The change that the core's layout made to its parts after the last change that
-    ///     this reply applied.
+    ///     this document applied.
     ///   - startsOver: Whether the change comes from a new layout of the core, whose every part is
-    ///     new. The reply then drops the blocks that it has.
+    ///     new. The document then drops the blocks that it has.
     ///   - isComplete: Whether the text after the change is final.
     package func apply(_ change: ReplyChange, startsOver: Bool, isComplete: Bool = false) {
         let awaitedHeight = awaitedText.map { estimateHeight(of: $0) }
@@ -1891,7 +1896,7 @@ package final class ReplyLayout {
         resumeIdleWaiters()
     }
 
-    /// Gives new parts of the reply estimated heights after a change made the reply shorter.
+    /// Gives new parts of the document estimated heights after a change made the document shorter.
     ///
     /// Otherwise a new part has no height until a job lays it out. A part that takes the place of
     /// text on the screen, as a table does once the line below its header row arrives, would then
@@ -1911,16 +1916,15 @@ package final class ReplyLayout {
         }
     }
 
-    /// Drops every block, and keeps a height estimated from a text until the blocks of the text
-    /// arrive.
+    /// Drops every block, and keeps a height estimated from the new text until its blocks arrive.
     ///
-    /// A parse off the main actor calls this when it starts, so that a view keeps a place for
-    /// the reply while it parses and shows none of the text that it replaces. The next
+    /// A parse off the main actor calls this when it starts, so that a view keeps a place for the
+    /// document while it parses and shows none of the text that it replaces. The next
     /// ``apply(_:startsOver:isComplete:)`` gives the blocks estimated heights that add up to the
-    /// same height, so that the content around the reply stays where it is when they arrive.
+    /// same height, so that the content around the document stays where it is when they arrive.
     /// ``laidOut()`` waits for the blocks too.
     ///
-    /// - Parameter text: The text whose blocks the reply waits for.
+    /// - Parameter text: The text whose blocks the document waits for.
     package func waitForBlocks(of text: String) {
         let anchorLocation = locateAnchor()
         forgetBlocks()
@@ -1934,14 +1938,14 @@ package final class ReplyLayout {
     /// Announces that the next change comes from checked or unchecked task boxes and not from more
     /// text at the end.
     ///
-    /// The reply keeps its blocks until ``apply(_:startsOver:isComplete:)`` changes the ones with
-    /// those boxes, and counts the change in ``updateCount`` only if it ends the reply.
+    /// The document keeps its blocks until ``apply(_:startsOver:isComplete:)`` changes the ones
+    /// with those boxes, and counts the change in ``updateCount`` only if it ends the document.
     /// ``laidOut()`` waits for the change too, and the height counts as estimated until then.
     package func waitForEdit() {
         awaitsEdit = true
     }
 
-    /// Returns the height of a text estimated the way the height of its blocks is estimated, as
+    /// Returns the height of a document estimated the way the height of its blocks is estimated, as
     /// if each run of lines between blank lines were one block.
     private func estimateHeight(of counts: TextCounts, width: CGFloat? = nil) -> CGFloat {
         let metrics = TextMetrics(
@@ -1953,7 +1957,7 @@ package final class ReplyLayout {
         return counts.estimatedHeight(in: metrics, width: width ?? self.width)
     }
 
-    /// Scales the estimated heights of the blocks so that the reply's height becomes `target`.
+    /// Scales the estimated heights of the blocks so that the document's height becomes `target`.
     ///
     /// Heights of laid-out units, padding and spacing stay as they are, so a target that they
     /// alone reach leaves every estimate alone. Markers beside a card take no room of their own.
@@ -1973,7 +1977,7 @@ package final class ReplyLayout {
     /// Returns once every change applied so far is laid out, with the colors of every
     /// highlighter call that started before then, or once the task is canceled.
     ///
-    /// It checks again after each wait, because a reply can be idle for a moment between two
+    /// It checks again after each wait, because a document can be idle for a moment between two
     /// changes that one call on the main actor applies.
     package func laidOut() async {
         while !isIdle, !Task.isCancelled {
@@ -2016,8 +2020,8 @@ package final class ReplyLayout {
         return RecentBlockLayouts.Blocks(blocks, under: layoutConditions)
     }
 
-    /// Tells ``recentBlockLayouts`` that the reply is on screen, so that a text that was laid out
-    /// ahead need not wait any longer.
+    /// Tells ``recentBlockLayouts`` that the document is on screen, so that a layout made ahead
+    /// need not wait any longer.
     package func viewDidShow() {
         if let preparedText {
             self.preparedText = nil
@@ -2055,15 +2059,14 @@ package final class ReplyLayout {
         }
     }
 
-    /// Lays out the whole reply again at a new width.
+    /// Lays out the whole document again at a new width.
     ///
-    /// Until a view has drawn the reply, the call also drops the layouts at the old width and
-    /// estimates each block's height at the new one. A view that measures the reply at several
-    /// widths before it shows it, as a SwiftUI stack does, then gets the first layout at the
-    /// width it shows. If ``estimatesNewWidths`` is on, the call does so for a reply that a view
-    /// has drawn too, with the heights that ``height(forProposedWidth:)`` gave for the width. The
-    /// call reports how far the new heights moved the text at the anchor. A negative width counts
-    /// as 0.
+    /// Until a view has drawn the document, the call also drops the layouts at the old width and
+    /// estimates each block's height at the new one. A view that measures the document at several
+    /// widths before it shows it, as a SwiftUI stack does, then gets the first layout at the width
+    /// it shows. If ``estimatesNewWidths`` is on, the call does so for a document that a view has
+    /// drawn too, with the heights that ``height(forProposedWidth:)`` gave for the width. The call
+    /// reports how far the new heights moved the text at the anchor. A negative width counts as 0.
     package func setWidth(_ width: CGFloat) {
         let width = max(0, width)
         guard width != self.width else {
@@ -2145,14 +2148,14 @@ package final class ReplyLayout {
         reportHeightChange()
     }
 
-    /// Returns the reply's height at a width that a view's parent proposes.
+    /// Returns the document's height at a width that a view's parent proposes.
     ///
-    /// Until a view draws the reply, the reply takes the proposed width and lays out what it can
-    /// with ``layoutFromTop()``, so that the first frame has exact heights. After that, a proposal
-    /// of another width keeps the layout, because a parent can measure a view at several widths
-    /// before it chooses one. It returns the height at the current width, or an estimate for the
-    /// proposed one if ``estimatesNewWidths`` is on. The view then sets the width it is drawn at
-    /// with ``setWidth(_:)``.
+    /// Until a view draws the document, it takes the proposed width and lays out what it can with
+    /// ``layoutFromTop()``, so that the first frame has exact heights. After that, a proposal of
+    /// another width keeps the layout, because a parent can measure a view at several widths before
+    /// it chooses one. It returns the height at the current width, or an estimate for the proposed
+    /// one if ``estimatesNewWidths`` is on. The view then sets the width it is drawn at with
+    /// ``setWidth(_:)``.
     package func height(forProposedWidth proposedWidth: CGFloat) -> CGFloat {
         if !hasBeenDrawn || proposedWidth == width {
             setWidth(proposedWidth)
@@ -2163,7 +2166,7 @@ package final class ReplyLayout {
         return height
     }
 
-    /// Estimates the height of the reply at another width from its height at the current one.
+    /// Estimates the height of the document at another width from its height at the current one.
     private func estimateHeight(atNewWidth newWidth: CGFloat) -> CGFloat {
         if entries.isEmpty, let awaitedText {
             return estimateHeight(of: awaitedText, width: newWidth)
@@ -2197,10 +2200,10 @@ package final class ReplyLayout {
     /// `nil` if no block does.
     ///
     /// They include the blocks that come into the area because the text around them gets shorter.
-    /// The row of the reply then takes almost its whole new height in one step. UIKit animates a
+    /// The row of the document then takes almost its whole new height in one step. UIKit animates a
     /// second step on another curve than the content of the row, so a large one would draw the text
-    /// over the row above (iOS 27.2 simulator, 2026-12-26). A reply that begins in the visible area
-    /// can move up to its top, because the rows above it get shorter too.
+    /// over the row above (iOS 27.2 simulator, 2026-12-26). A document that begins in the visible
+    /// area can move up to its top, because the rows above it get shorter too.
     private func blocksOnScreen(atNewWidth newWidth: CGFloat) -> Range<Int>? {
         guard let earlierVisibleHeight else {
             return nil
@@ -2277,23 +2280,24 @@ package final class ReplyLayout {
         return first <= index && index <= last
     }
 
-    /// Records that a view drew the reply.
+    /// Records that a view drew the document.
     ///
     /// From then on, a new width keeps the layouts on screen until the new ones are ready.
     package func didDraw() {
         hasBeenDrawn = true
     }
 
-    /// Lays out the whole reply again with new fonts, colors or spacing.
+    /// Lays out the whole document again with new fonts, colors or spacing.
     ///
     /// A built-in block with laid-out text keeps that layout and its style until a layout job lays
     /// it out again. Until then, the block keeps the places of its text, and a view that shows more
     /// of the block lays out the new part in that style. A block without laid-out text takes the
-    /// new padding and spacing at once, so the reply places the blocks again from the first such
+    /// new padding and spacing at once, so the document places the blocks again from the first such
     /// block and reports how far the text at the anchor moved. The blocks above it keep their
-    /// places, so a reply whose blocks all show laid-out text places none of them again. The views
-    /// that renderers of the app draw for code blocks do not wait for the layout job. They need a
-    /// new measurement, and the lines of a streaming block are built again in the new code style.
+    /// places, so a document whose blocks all show laid-out text places none of them again. The
+    /// views that renderers of the app draw for code blocks do not wait for the layout job. They
+    /// need a new measurement, and the lines of a streaming block are built again in the new code
+    /// style.
     package func setStyle(_ style: LayoutStyle) {
         let anchorLocation = locateAnchor()
         self.style = style
@@ -2313,9 +2317,9 @@ package final class ReplyLayout {
         invalidateLayout()
     }
 
-    /// Finds the laid-out units that overlap an area of the reply.
+    /// Finds the laid-out units that overlap an area of the document.
     ///
-    /// - Parameter rect: The area to look in, in points from the top of the reply.
+    /// - Parameter rect: The area to look in, in points from the top of the document.
     /// - Returns: The units from top to bottom. Blocks that wait for their first layout have none.
     package func units(in rect: CGRect) -> [PlacedUnit] {
         var placed: [PlacedUnit] = []
@@ -2334,12 +2338,12 @@ package final class ReplyLayout {
         return placed
     }
 
-    /// Finds the units whose drawing overlaps an area of the reply.
+    /// Finds the units whose drawing overlaps an area of the document.
     ///
     /// These are the units that ``units(in:)`` finds and those whose ink reaches into the area
     /// from above or below it, as marks stacked on a letter can.
     ///
-    /// - Parameter rect: The area to look in, in points from the top of the reply.
+    /// - Parameter rect: The area to look in, in points from the top of the document.
     /// - Returns: The units from top to bottom.
     package func units(drawingIn rect: CGRect) -> [PlacedUnit] {
         guard inkReach.above > 0 || inkReach.below > 0 else {
@@ -2357,7 +2361,7 @@ package final class ReplyLayout {
         }
     }
 
-    /// Returns the images whose boxes overlap an area of the reply, from top to bottom.
+    /// Returns the images whose boxes overlap an area of the document, from top to bottom.
     ///
     /// An image that shows its alternative text has no box.
     package func images(in rect: CGRect) -> [PlacedImage] {
@@ -2368,7 +2372,7 @@ package final class ReplyLayout {
         }
     }
 
-    /// Finds the block backgrounds that overlap an area of the reply.
+    /// Finds the block backgrounds that overlap an area of the document.
     ///
     /// A background fills the block's text and its padding across the whole width. A block that
     /// waits for its first layout fills its estimated height. Code blocks, tables and wide display
@@ -2376,7 +2380,7 @@ package final class ReplyLayout {
     /// a card inside a quote, the rule of the quote is a background, because the units of the card
     /// do not draw it.
     ///
-    /// - Parameter rect: The area to look in, in points from the top of the reply.
+    /// - Parameter rect: The area to look in, in points from the top of the document.
     /// - Returns: The backgrounds from top to bottom.
     package func backgrounds(in rect: CGRect) -> [PlacedBackground] {
         var placed: [PlacedBackground] = []
@@ -2469,14 +2473,14 @@ package final class ReplyLayout {
         }
     }
 
-    /// Finds the cards that overlap an area of the reply.
+    /// Finds the cards that overlap an area of the document.
     ///
     /// A code block that waits for its first layout fills its estimated height, and a table or a
     /// formula has no card until then. A block whose view a renderer of the app shows in place of
     /// the built-in block has none.
     ///
     /// - Parameters:
-    ///   - rect: The area to look in, in points from the top of the reply.
+    ///   - rect: The area to look in, in points from the top of the document.
     ///   - limit: The largest number of cards to return.
     /// - Returns: The cards from top to bottom, the topmost `limit` of them.
     package func cards(in rect: CGRect, limit: Int = .max) -> [PlacedCard] {
@@ -2516,7 +2520,8 @@ package final class ReplyLayout {
         return placed
     }
 
-    /// Finds the cards of the wide parts of formulas in a block that overlap an area of the reply.
+    /// Finds the cards of the wide parts of formulas in a block that overlap an area of the
+    /// document.
     private func formulaCards(of entry: Entry, in rect: CGRect) -> [PlacedCard] {
         let first = entry.units.partitioningIndex {
             entry.top + $0.offset + $0.layout.height > rect.minY
@@ -2546,18 +2551,18 @@ package final class ReplyLayout {
     }
 
     /// Returns where the content of a block with a card lies before the reader scrolls it, in
-    /// points from the left edge of the reply.
+    /// points from the left edge of the document.
     private func content(of entry: Entry) -> Range<CGFloat> {
         let columns = cardColumns(of: entry)
         let left = entry.wideFormula?.drawingBounds.minX ?? columns.lowerBound
         return entry.columns?.extent ?? left..<max(columns.upperBound, entry.contentWidth)
     }
 
-    /// Returns the part of the reply's width that the card of a block can take, in points from the
-    /// left edge of the reply.
+    /// Returns the part of the document's width that the card of a block can take, in points from
+    /// the left edge of the document.
     ///
-    /// It is the whole width at the root of the reply. Inside lists and quotes, it goes from where
-    /// their text starts to the opposite edge of the reply.
+    /// It is the whole width at the root of the document. Inside lists and quotes, it goes from
+    /// where their text starts to the opposite edge of the document.
     private func cardColumns(of entry: Entry) -> Range<CGFloat> {
         let insets = shownCardInsets(of: entry)
         let width = cardWidth(of: entry)
@@ -2579,7 +2584,7 @@ package final class ReplyLayout {
     }
 
     /// Returns where the card of a code block or a table lies in a style, which is across the whole
-    /// width for a block at the root of the reply.
+    /// width for a block at the root of the document.
     private func cardInsets(
         of plan: LayoutUnits,
         in reference: StyleReference
@@ -2590,14 +2595,14 @@ package final class ReplyLayout {
 
     /// Returns the width that the card of a block fits.
     ///
-    /// After the reply gets another width, the card of a table or a formula keeps the width that
+    /// After the document gets another width, the card of a table or a formula keeps the width that
     /// its units fit until a job lays them out again. A card of the new width around the earlier
     /// units could lose how far the reader scrolled it, or leave some of a table out.
     private func cardWidth(of entry: Entry) -> CGFloat {
         entry.columns == nil && entry.wideFormula == nil ? width : entry.unitsWidth ?? width
     }
 
-    /// Returns where the card of a block lies, in points from the left edge of the reply.
+    /// Returns where the card of a block lies, in points from the left edge of the document.
     private func cardExtent(of entry: Entry) -> Range<CGFloat> {
         let content = content(of: entry)
         let showsInkBesideReply =
@@ -2613,7 +2618,7 @@ package final class ReplyLayout {
     ///
     /// - Parameters:
     ///   - marker: The unit of the markers.
-    ///   - x: The distance in points from the left edge of the reply.
+    ///   - x: The distance in points from the left edge of the document.
     /// - Returns: Whether the card spans `x`.
     func isOnCard(beside marker: PlacedUnit, at x: CGFloat) -> Bool {
         guard marker.isMarker, let index = entryIndex(of: marker.id),
@@ -2625,12 +2630,12 @@ package final class ReplyLayout {
     }
 
     /// Finds the code blocks that a renderer of the app draws and that overlap an area of the
-    /// reply.
+    /// document.
     ///
-    /// A closed block is one of them once the renderer has made its view, also while the reply
+    /// A closed block is one of them once the renderer has made its view, also while the document
     /// still shows the built-in block until the view has a height.
     ///
-    /// - Parameter rect: The area to look in, in points from the top of the reply.
+    /// - Parameter rect: The area to look in, in points from the top of the document.
     /// - Returns: The blocks from top to bottom.
     package func customBlocks(in rect: CGRect) -> [PlacedCustomBlock] {
         var placed: [PlacedCustomBlock] = []
@@ -2706,8 +2711,8 @@ package final class ReplyLayout {
     /// Records the heights that renderers' views ask for at the width of their blocks, and shows
     /// each view in place of its built-in block from then on.
     ///
-    /// The blocks below the views move once for all of them. The time this takes therefore
-    /// grows with the number of blocks in the reply plus the number of heights, not with their
+    /// The blocks below the views move once for all of them. The time this takes therefore grows
+    /// with the number of blocks in the document plus the number of heights, not with their
     /// product.
     ///
     /// - Parameter heights: The heights in points, by the ids of their blocks.
@@ -2748,8 +2753,8 @@ package final class ReplyLayout {
     /// - Parameters:
     ///   - id: The id of the block.
     ///   - place: The end of the code that the view already has, or ``CodePlace/start``.
-    /// - Returns: The code after the place with its line endings as the source writes them, and
-    ///   the place where it ends. Returns `nil` if the reply has no code block with the id, or if
+    /// - Returns: The code after the place with its line endings as the source writes them, and the
+    ///   place where it ends. Returns `nil` if the document has no code block with the id, or if
     ///   the code before the place changed.
     package func code(ofBlock id: UInt64, after place: CodePlace) -> (text: String, end: CodePlace)?
     {
@@ -2765,8 +2770,8 @@ package final class ReplyLayout {
     /// The time this takes grows with the length of the block.
     ///
     /// - Parameter id: The id of the block.
-    /// - Returns: Every line of the block that has arrived, or `nil` if the reply has no code block
-    ///   with the id.
+    /// - Returns: Every line of the block that has arrived, or `nil` if the document has no code
+    ///   block with the id.
     package func code(ofBlock id: UInt64) -> String? {
         guard let index = positions[Key(id: id)], entries[index].plan.rootKind == .code else {
             return nil
@@ -2780,12 +2785,12 @@ package final class ReplyLayout {
         entries.flatMap { entry in entry.units.indices.map { place($0, of: entry) } }
     }
 
-    /// The first laid-out unit of the reply.
+    /// The first laid-out unit of the document.
     package var firstUnit: PlacedUnit? {
         entries.firstIndex { !$0.units.isEmpty }.map { place(0, of: entries[$0]) }
     }
 
-    /// The last laid-out unit of the reply.
+    /// The last laid-out unit of the document.
     package var lastUnit: PlacedUnit? {
         entries.lastIndex { !$0.units.isEmpty }.map {
             place(entries[$0].units.count - 1, of: entries[$0])
@@ -2795,8 +2800,8 @@ package final class ReplyLayout {
     /// Returns a laid-out unit by its id.
     ///
     /// - Parameter id: The unit's id.
-    /// - Returns: The unit's latest layout, or `nil` if the reply removed or replaced its block or
-    ///   the unit is not laid out.
+    /// - Returns: The unit's latest layout, or `nil` if the document removed or replaced its block
+    ///   or the unit is not laid out.
     package func unit(_ id: ReplyUnitID) -> PlacedUnit? {
         guard let index = entryIndex(of: id) else {
             return nil
@@ -2808,11 +2813,11 @@ package final class ReplyLayout {
 
     /// Returns the records and the source that the layout of a unit shows, with their style.
     ///
-    /// The latest records of the reply can be ahead of them while a layout job runs.
+    /// The latest records of the document can be ahead of them while a layout job runs.
     ///
     /// - Parameter id: The unit's id.
-    /// - Returns: `nil` if the reply removed or replaced the unit's block or the unit is not laid
-    ///   out.
+    /// - Returns: `nil` if the document removed or replaced the unit's block or the unit is not
+    ///   laid out.
     func shownUnit(_ id: ReplyUnitID) -> (unit: LayoutUnit, style: CoreLayoutStyle)? {
         guard let index = entryIndex(of: id) else {
             return nil
@@ -2831,7 +2836,7 @@ package final class ReplyLayout {
     /// Only this unit holds the header row of a table and the language of a code block.
     ///
     /// - Parameter id: The unit's id.
-    /// - Returns: `nil` if the reply removed or replaced the unit's block.
+    /// - Returns: `nil` if the document removed or replaced the unit's block.
     func firstUnit(besides id: ReplyUnitID) -> LayoutUnit? {
         guard let index = entryIndex(of: id) else {
             return nil
@@ -2884,7 +2889,7 @@ package final class ReplyLayout {
     /// A code block that a renderer of the app draws can show its latest text before the blocks
     /// above it do.
     ///
-    /// - Parameter visible: The heights to look at, in points from the top of the reply.
+    /// - Parameter visible: The heights to look at, in points from the top of the document.
     /// - Returns: A UTF-16 offset in the source, or `nil` when every block shows its latest text.
     func firstWaitingOffset(in visible: Range<CGFloat>) -> Int? {
         var index = entries.partitioningIndex { contentBottom(of: $0) > visible.lowerBound }
@@ -2902,7 +2907,7 @@ package final class ReplyLayout {
     ///
     /// - Parameter id: The id of a block that a view of the app draws, or that lies on a card or on
     ///   a background.
-    /// - Returns: UTF-16 offsets in the source, or `nil` if the reply has no such block.
+    /// - Returns: UTF-16 offsets in the source, or `nil` if the document has no such block.
     func sourceRange(ofBlock id: UInt64) -> Range<Int>? {
         positions[Key(id: id)].map { sourceRange(of: entries[$0]) }
     }
@@ -2920,7 +2925,7 @@ package final class ReplyLayout {
     ///
     /// - Parameter id: The unit's id.
     /// - Returns: The next laid-out unit, which can be in a later block, or `nil` if there is none
-    ///   or the reply removed or replaced the unit's block.
+    ///   or the document removed or replaced the unit's block.
     package func unit(after id: ReplyUnitID) -> PlacedUnit? {
         guard let index = entryIndex(of: id) else {
             return nil
@@ -2936,7 +2941,7 @@ package final class ReplyLayout {
     ///
     /// - Parameter id: The unit's id.
     /// - Returns: The previous laid-out unit, which can be in an earlier block, or `nil` if there
-    ///   is none or the reply removed or replaced the unit's block.
+    ///   is none or the document removed or replaced the unit's block.
     package func unit(before id: ReplyUnitID) -> PlacedUnit? {
         guard let index = entryIndex(of: id) else {
             return nil
@@ -2952,7 +2957,7 @@ package final class ReplyLayout {
 
     /// Returns the order of two units in the text.
     ///
-    /// - Returns: The order, or `nil` if the reply removed or replaced the block of either unit.
+    /// - Returns: The order, or `nil` if the document removed or replaced the block of either unit.
     package func compare(_ first: ReplyUnitID, _ second: ReplyUnitID) -> ComparisonResult? {
         guard let firstIndex = entryIndex(of: first), let secondIndex = entryIndex(of: second)
         else {
@@ -2985,7 +2990,7 @@ package final class ReplyLayout {
     /// unit's first. A link that a card hides outside its border does not count.
     ///
     /// - Parameters:
-    ///   - point: The point in points from the top-left corner of the reply.
+    ///   - point: The point in points from the top-left corner of the document.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
     ///     distance is negative, by its id. A missing card has an offset of 0.
     /// - Returns: The link whose text covers the point and the link's unit, or `nil` when no link
@@ -3029,8 +3034,8 @@ package final class ReplyLayout {
     /// a card or the view of a renderer belongs to no box, because the reader sees something else
     /// there.
     ///
-    /// - Parameter point: The point in points from the top-left corner of the reply. It can lie left
-    ///   or right of the reply, as far as ``PlacedTaskBox/reachPastEdge``.
+    /// - Parameter point: The point in points from the top-left corner of the document. It can lie
+    ///   left or right of the document, as far as ``PlacedTaskBox/reachPastEdge``.
     /// - Returns: The box, or `nil` when the touch means none.
     package func taskBox(at point: CGPoint) -> PlacedTaskBox? {
         let reach = TaskBox.shortestTouchSide / 2
@@ -3077,7 +3082,7 @@ package final class ReplyLayout {
     /// - Parameters:
     ///   - index: The unit's index in the entry's ``Entry/units``.
     ///   - entry: The entry that holds the unit.
-    /// - Returns: The unit with its id and its distance from the top of the reply.
+    /// - Returns: The unit with its id and its distance from the top of the document.
     private func place(_ index: Int, of entry: Entry) -> PlacedUnit {
         let unit = entry.units[index]
         return PlacedUnit(
@@ -3147,7 +3152,7 @@ package final class ReplyLayout {
         return firstMoved
     }
 
-    /// Replaces the changed units of the parts that the reply already had, and returns the first
+    /// Replaces the changed units of the parts that the document already had, and returns the first
     /// index whose place can have changed.
     ///
     /// A piece that turns from text into the markers beside a card, or into a card, loses its
@@ -3229,9 +3234,9 @@ package final class ReplyLayout {
     }
 
     /// Forgets every block and its layout, so that the next blocks have estimated heights and lay
-    /// out their first screen again, as the blocks of a new reply do.
+    /// out their first screen again, as the blocks of a new document do.
     ///
-    /// A view that already drew the reply keeps it marked as drawn, so a measurement at another
+    /// A view that already drew the document keeps it marked as drawn, so a measurement at another
     /// width still leaves the layout alone.
     private func forgetBlocks() {
         resets += 1
@@ -3252,8 +3257,8 @@ package final class ReplyLayout {
         arrivedWithEstimates = false
     }
 
-    /// Makes the entry of a new block, which has an estimated height until a view first shows
-    /// the reply, and no height after that until it is laid out.
+    /// Makes the entry of a new block, which has an estimated height until a view first shows the
+    /// document, and no height after that until it is laid out.
     private func makeEntry(key: Key, plan: LayoutUnits) -> Entry {
         defer { nextVersion += 1 }
         var entry = Entry(key: key, version: nextVersion, plan: plan)
@@ -3291,9 +3296,9 @@ package final class ReplyLayout {
     /// block that waits for its layout below such a unit leaves the unit's ink where it lies, so
     /// the ink can reach past that block and past the bottom of the last block.
     ///
-    /// The search stops at the nearest block that has height and ink at its top, such as a frame
-    /// or a first laid-out unit with ink, because the reply placed that block clear of every ink
-    /// above it. Placing every block of a reply thus looks at each block a bounded number of
+    /// The search stops at the nearest block that has height and ink at its top, such as a frame or
+    /// a first laid-out unit with ink, because the document placed that block clear of every ink
+    /// above it. Placing every block of a document thus looks at each block a bounded number of
     /// times.
     private func lowestCoreInk(before end: Int, reachingBelow height: CGFloat) -> CGFloat? {
         guard inkReach.below > 0 else {
@@ -3433,9 +3438,9 @@ package final class ReplyLayout {
     ///
     /// The ink of a block of text is the ink of its first or its last unit, once that unit is laid
     /// out. A card, a renderer's view and a block with a background count as ink across their
-    /// frames, and so does a block above whose last unit is not laid out yet. The ink of a unit
-    /// in an earlier block counts too where it reaches past the blocks in between, as it can while
-    /// they wait for their layout. The top of the reply counts as ink above the first block. The
+    /// frames, and so does a block above whose last unit is not laid out yet. The ink of a unit in
+    /// an earlier block counts too where it reaches past the blocks in between, as it can while
+    /// they wait for their layout. The top of the document counts as ink above the first block. The
     /// block moves only when the ink of a unit on one side can leave its line, as
     /// ``distance(from:to:)`` keeps the units of a block apart.
     private func inkClearance(above index: Int, at top: CGFloat) -> CGFloat {
@@ -3461,8 +3466,8 @@ package final class ReplyLayout {
     /// Returns the highest ink of a block if it were placed at a height, or `nil` when the block
     /// has no laid-out unit.
     ///
-    /// The ink is that of the first laid-out unit, also when units before it wait for their
-    /// layout, because ink from above can reach past the space that the reply keeps for them.
+    /// The ink is that of the first laid-out unit, also when units before it wait for their layout,
+    /// because ink from above can reach past the space that the document keeps for them.
     private func topInk(of entry: Entry, at top: CGFloat) -> InkEdge? {
         if framesInk(entry) {
             return InkEdge(y: top - padding(of: entry).top, isCore: false)
@@ -3584,8 +3589,8 @@ package final class ReplyLayout {
     /// Counts the units of a block.
     ///
     /// - Parameter id: The id of the block.
-    /// - Returns: The number of units with those that are not laid out yet, or 0 if the reply has
-    ///   no block with the id.
+    /// - Returns: The number of units with those that are not laid out yet, or 0 if the document
+    ///   has no block with the id.
     func unitCount(ofBlock id: UInt64) -> Int {
         positions[Key(id: id)].map { entries[$0].plan.count } ?? 0
     }
@@ -3596,8 +3601,8 @@ package final class ReplyLayout {
     /// - Parameters:
     ///   - column: The index of the cell's column.
     ///   - id: The id of any row of the table.
-    /// - Returns: The text of the cell, or `nil` if the row has no such cell or the reply removed or
-    ///   replaced the table.
+    /// - Returns: The text of the cell, or `nil` if the row has no such cell or the document
+    ///   removed or replaced the table.
     func headerText(ofColumn column: Int, inTableWithRow id: ReplyUnitID) -> SpokenText? {
         guard let index = entryIndex(of: id),
             let header = entries[index].plan.sharedUnits(from: 0, to: 1).first
@@ -3618,7 +3623,7 @@ package final class ReplyLayout {
     /// the card.
     ///
     /// - Parameters:
-    ///   - rect: The rectangle in points from the top-left corner of the unscrolled reply.
+    ///   - rect: The rectangle in points from the top-left corner of the unscrolled document.
     ///   - card: The card that the rectangle lies on.
     ///   - offset: How far in points the card is scrolled now.
     /// - Returns: How far in points the card is then scrolled to the right, or to the left when the
@@ -3657,7 +3662,7 @@ package final class ReplyLayout {
         return styleReference
     }
 
-    /// Returns the distance in points from the top of the reply to the end of a block's padding.
+    /// Returns the distance in points from the top of the document to the end of a block's padding.
     ///
     /// A block without height has no padding. The view of a renderer ends no higher than the
     /// markers beside it, so that the block below never overlaps them.
@@ -3670,8 +3675,8 @@ package final class ReplyLayout {
         return max(entry.top + entry.height + paddingBelow, markerBottom(of: entry))
     }
 
-    /// Returns the distance in points from the top of the reply to the end of a block without its
-    /// padding, or of the markers beside it if they reach further down.
+    /// Returns the distance in points from the top of the document to the end of a block without
+    /// its padding, or of the markers beside it if they reach further down.
     ///
     /// It never falls from one block to the next, so a search for the first block in an area can
     /// divide the blocks by it.
@@ -3679,8 +3684,8 @@ package final class ReplyLayout {
         max(entry.top + entry.height, markerBottom(of: entry))
     }
 
-    /// Returns the distance in points from the top of the reply to the end of the markers beside a
-    /// card or a renderer's view, or to the top of a block without them.
+    /// Returns the distance in points from the top of the document to the end of the markers beside
+    /// a card or a renderer's view, or to the top of a block without them.
     ///
     /// A card that is not laid out yet takes no room, and neither do its markers.
     private func markerBottom(of entry: Entry) -> CGFloat {
@@ -3691,7 +3696,7 @@ package final class ReplyLayout {
     }
 
     /// Makes the results of the layout jobs that run now stale, and stops the job for the rest of
-    /// the reply.
+    /// the document.
     ///
     /// The next job then takes the blocks near the visible area alone, and the jobs after it
     /// size themselves by the text that waits from then on.
@@ -3714,9 +3719,9 @@ package final class ReplyLayout {
         startJob()
     }
 
-    /// Whether the reply has blocks that a view should lay out before it first draws them.
+    /// Whether the document has blocks that a view should lay out before it first draws them.
     ///
-    /// This is `true` until a view first lays out the reply, while nothing of it is laid out or
+    /// This is `true` until a view first lays out the document, while nothing of it is laid out or
     /// ``layoutFromTop()`` left blocks with estimated heights.
     package var needsFirstLayout: Bool {
         !hasLaidOutFirstScreen && !entries.isEmpty && (!hasLaidOut || leftBlocksForFirstScreen)
@@ -3727,12 +3732,12 @@ package final class ReplyLayout {
     /// The visible area needs a layout while ``needsFirstLayout`` is `true`, and while it shows a
     /// part of a block that has only an estimated height. A scroll can show such a part before the
     /// job after a first layout reaches it, as when a scroll view keeps showing its end while the
-    /// reply grows.
+    /// document grows.
     ///
-    /// While a job lays out the visible blocks of a reply that a parse off the main actor gave,
+    /// While a job lays out the visible blocks of a document that a parse off the main actor gave,
     /// the visible area needs no layout and stays blank where those blocks are.
     ///
-    /// - Parameter visible: The visible heights, in points from the top of the reply.
+    /// - Parameter visible: The visible heights, in points from the top of the document.
     /// - Returns: `true` if the view should call ``ensureLayout(in:followsAnchor:)`` before it
     ///   draws.
     package func needsLayout(in visible: Range<CGFloat>) -> Bool {
@@ -3758,7 +3763,7 @@ package final class ReplyLayout {
     /// After a new width or style, a block keeps showing its earlier units until a layout job
     /// lays it out again. The benchmark calls this to measure how long the visible blocks take.
     ///
-    /// - Parameter visible: The heights to check, in points from the top of the reply.
+    /// - Parameter visible: The heights to check, in points from the top of the document.
     /// - Returns: `false` if a block in the area shows earlier units, units in an earlier style,
     ///   or an estimated height.
     package func hasCurrentLayout(in visible: Range<CGFloat>) -> Bool {
@@ -3812,19 +3817,18 @@ package final class ReplyLayout {
     }
 
     /// Lays out blocks from the top on the main actor while ``synchronousBudget`` lasts, before a
-    /// view first shows the reply.
+    /// view first shows the document.
     ///
-    /// A view whose height is the reply's height calls this before it reports its size, so a
-    /// reply that fits in the budget has its exact height in the first frame. If the budget ends
-    /// first, the rest of the reply keeps its estimated height, and the view's first draw still
-    /// lays out the visible area with ``ensureLayout(in:followsAnchor:)``. A block that the
-    /// budget ends inside keeps its estimated height as well, so that the first draw can lay out
-    /// the part of it that is visible. A block from ``recentBlockLayouts`` takes none of the
-    /// budget.
+    /// A view whose height is the document's height calls this before it reports its size, so a
+    /// document that fits in the budget has its exact height in the first frame. If the budget ends
+    /// first, the rest of the document keeps its estimated height, and the view's first draw still
+    /// lays out the visible area with ``ensureLayout(in:followsAnchor:)``. A block that the budget
+    /// ends inside keeps its estimated height as well, so that the first draw can lay out the part
+    /// of it that is visible. A block from ``recentBlockLayouts`` takes none of the budget.
     ///
     /// After the first layout, this does nothing, and neither does it for blocks that came from a
-    /// parse off the main actor, whose estimated heights add up to the height that the reply kept
-    /// while it waited for them.
+    /// parse off the main actor, whose estimated heights add up to the height that the document
+    /// kept while it waited for them.
     package func layoutFromTop() {
         guard needsFirstLayout, !arrivedWithEstimates else {
             return
@@ -3858,8 +3862,8 @@ package final class ReplyLayout {
     /// Returns the layout that another view of the frame made for the same work, or `nil` without
     /// one.
     ///
-    /// The columns of a table can depend on its earlier rows, so a table that this reply measured
-    /// before has none.
+    /// The columns of a table can depend on its earlier rows, so a table that this document
+    /// measured before has none.
     private static func recentLayout(
         _ work: Work,
         in blocks: RecentBlockLayouts.Blocks?
@@ -3912,12 +3916,12 @@ package final class ReplyLayout {
 
     /// Lays out the units in the visible area on the main actor.
     ///
-    /// The first time, it then lays out more units from the top while ``synchronousBudget``
-    /// lasts. A view calls this before it first draws the reply, so that its first frame shows
-    /// text. Beyond the visible units, it lays out only blocks that no running job lays out already. The
-    /// rest of the reply keeps its estimated height until a job lays it out. If a scroll shows a
-    /// block with an estimated height before then, the view calls this again for the new area.
-    /// Each later call calls ``onChange`` only if it lays out new units.
+    /// The first time, it then lays out more units from the top while ``synchronousBudget`` lasts.
+    /// A view calls this before it first draws the document, so that its first frame shows text.
+    /// Beyond the visible units, it lays out only blocks that no running job lays out already. The
+    /// rest of the document keeps its estimated height until a job lays it out. If a scroll shows a
+    /// block with an estimated height before then, the view calls this again for the new area. Each
+    /// later call calls ``onChange`` only if it lays out new units.
     ///
     /// If the visible area follows the anchor, units above the laid-out text at the anchor go in
     /// from the bottom up, so that text stays in place. The visible area then moves with it, and
@@ -3926,14 +3930,13 @@ package final class ReplyLayout {
     /// space takes the difference instead. The text in view then stays where it was, so the
     /// anchor cannot cross the estimated space to text above it before a job lays it out.
     ///
-    /// While no frame has shown the first screen that a job laid out for the blocks of a parse
-    /// off the main actor, this lays out the visible blocks in another such job instead, and the
-    /// view draws nothing of the reply until it ends. It still lays out here when no job laid out
-    /// the first screen, and when the area meets only blocks deep inside, which a job does not
-    /// take.
+    /// While no frame has shown the first screen that a job laid out for the blocks of a parse off
+    /// the main actor, this lays out the visible blocks in another such job instead, and the view
+    /// draws nothing of the document until it ends. It still lays out here when no job laid out the
+    /// first screen, and when the area meets only blocks deep inside, which a job does not take.
     ///
     /// - Parameters:
-    ///   - visible: The visible heights, in points from the top of the reply.
+    ///   - visible: The visible heights, in points from the top of the document.
     ///   - followsAnchor: Whether the visible area moves with the text at ``anchor``, which lies
     ///     at the top of the area or below it. Pass `true` only from a view that scrolls by the
     ///     distance that ``onChange`` reports. A fixed area keeps the default, `false`.
@@ -4020,28 +4023,28 @@ package final class ReplyLayout {
         startJob()
     }
 
-    /// Starts a job that lays out the blocks from a screen above the visible area to a screen
-    /// below it, ahead of the job for the rest of the reply, and does the same around
+    /// Starts a job that lays out the blocks from a screen above the visible area to a screen below
+    /// it, ahead of the job for the rest of the document, and does the same around
     /// ``scrollEndArea``.
     ///
     /// The blocks of a parse off the main actor arrive with this job, because laying out a screen
     /// of text on the main actor and drawing it would take more than a frame together with their
-    /// arrival. A view draws nothing of the reply until the job ends, and the job's results wait
+    /// arrival. A view draws nothing of the document until the job ends, and the job's results wait
     /// for the next frame, so that the frame the blocks arrive in draws nothing.
     ///
     /// Each area reaches a screen beyond what the view shows on each side, because exact heights
-    /// move the text. A view that keeps showing the end of the reply shows more of the text
+    /// move the text. A view that keeps showing the end of the document shows more of the text
     /// above when they are smaller than the estimates.
     ///
-    /// A block goes into the job only if its first unit reaches into an area, because the job
-    /// lays out each block from its first unit and stops at the end of the area. A block that
-    /// an area meets deeper inside keeps its estimated height, and the view lays out its visible
-    /// units on the main actor once the job ends. A block that the job for the rest of the reply
-    /// lays out already goes into this job too, because that job can take much longer. If that job
-    /// has an earlier text of the block, the block does not take its layout, because ``pending`` no
-    /// longer holds what changed since.
+    /// A block goes into the job only if its first unit reaches into an area, because the job lays
+    /// out each block from its first unit and stops at the end of the area. A block that an area
+    /// meets deeper inside keeps its estimated height, and the view lays out its visible units on
+    /// the main actor once the job ends. A block that the job for the rest of the document lays out
+    /// already goes into this job too, because that job can take much longer. If that job has an
+    /// earlier text of the block, the block does not take its layout, because ``pending`` no longer
+    /// holds what changed since.
     ///
-    /// - Parameter visible: The visible heights, in points from the top of the reply.
+    /// - Parameter visible: The visible heights, in points from the top of the document.
     /// - Returns: Whether a job started, which it does not when no block needs one.
     private func startFirstScreenJob(in visible: Range<CGFloat>) -> Bool {
         var areas: [Range<CGFloat>] = []
@@ -4163,13 +4166,13 @@ package final class ReplyLayout {
     /// keeps its height as an estimate, so a block that the visible area meets deep inside does
     /// not lay out everything above on the main actor. The next job lays out the whole block.
     ///
-    /// If several views in a window show the reply, a block keeps the units of its current
-    /// revision, because another view can show them. The visible area then keeps its estimated height until the job
-    /// lays out the whole block.
+    /// If several views in a window show the document, a block keeps the units of its current
+    /// revision, because another view can show them. The visible area then keeps its estimated
+    /// height until the job lays out the whole block.
     ///
     /// - Parameters:
     ///   - index: The index of the block's entry.
-    ///   - visible: The visible heights, in points from the top of the reply. If the anchor
+    ///   - visible: The visible heights, in points from the top of the document. If the anchor
     ///     moves with the block's laid-out units, the heights move with it.
     ///   - anchor: Where the anchor was before this layout, or `nil` if the visible area does
     ///     not follow the anchor.
@@ -4331,7 +4334,7 @@ package final class ReplyLayout {
     ///
     /// - Parameters:
     ///   - start: The index of the anchored block.
-    ///   - visible: The visible heights, in points from the top of the reply.
+    ///   - visible: The visible heights, in points from the top of the document.
     ///   - height: The height in points to add.
     /// - Returns: The index of the block that got the height. It is `nil` if laid-out text fills
     ///   the visible area above the anchor, or if the space is above units that another view
@@ -4371,13 +4374,13 @@ package final class ReplyLayout {
     /// If its laid-out units reach its end, the new units go above them. Otherwise the new units
     /// replace them, from the last unit of the block up.
     ///
-    /// The units fill the space down to where the block must end for the block below it to stay
-    /// in place, with the padding and spacing of the latest style of both. A block keeps its
-    /// place from before a style change until the reply places the blocks again.
+    /// The units fill the space down to where the block must end for the block below it to stay in
+    /// place, with the padding and spacing of the latest style of both. A block keeps its place
+    /// from before a style change until the document places the blocks again.
     ///
     /// - Parameters:
     ///   - index: The index of the block's entry.
-    ///   - visible: The visible heights, in points from the top of the reply.
+    ///   - visible: The visible heights, in points from the top of the document.
     /// - Returns: Whether the block got new units.
     private func layoutUnitsAboveAnchor(at index: Int, in visible: Range<CGFloat>) -> Bool {
         guard !entries[index].isCustom,
@@ -4587,9 +4590,9 @@ package final class ReplyLayout {
     }
 
     /// Returns the width in points that the text of a block wraps at in an estimate of its height,
-    /// for a reply of a width.
+    /// for a document of a width.
     ///
-    /// It is that of the reply, or what lists and quotes leave of it to a table inside them.
+    /// It is that of the document, or what lists and quotes leave of it to a table inside them.
     private func estimateWidth(of entry: Entry, inWidth width: CGFloat) -> CGFloat {
         entry.plan.rootKind == .table ? width - shownCardInsets(of: entry).leading : width
     }
@@ -4681,9 +4684,9 @@ package final class ReplyLayout {
     /// Returns what laying out rows of a table needs besides the rows themselves.
     ///
     /// The rows keep their heights only while the table grows or moves to the other side of the
-    /// reply. A new width or style, or a text that replaces the reply, lays them out as if they had
-    /// never been shown. Rows in estimated columns keep no height either, because they can be too
-    /// tall.
+    /// document. A new width or style, or text that replaces the document, lays them out as if they
+    /// had never been shown. Rows in estimated columns keep no height either, because they can be
+    /// too tall.
     private func tableWork(
         of entry: Entry,
         cardInsets: CardInsets,
@@ -4767,8 +4770,8 @@ package final class ReplyLayout {
     /// The most jobs that lay out the text that waits away from the visible area.
     ///
     /// Such a job takes at least this share of the most text that waited, or all the text that
-    /// waits there, so that the work on the main actor to pick and install the blocks of all
-    /// jobs grows linearly with the reply.
+    /// waits there, so that the work on the main actor to pick and install the blocks of all jobs
+    /// grows linearly with the document.
     private static let maximumJobCount = 16
 
     /// The most text in half ems that waited for layout since ``pending`` was last empty or a
@@ -4808,10 +4811,10 @@ package final class ReplyLayout {
     /// visible area when the current round of jobs began come first, until each of them was in a
     /// job. A new round then begins with every block that waits. So blocks that keep changing or
     /// keep arriving cannot hold the others back. A block counts as near if any part of its box or
-    /// of the ink that the reply's units draw past their boxes lies near. If no view set a visible
-    /// area, every block counts as near. The visible area is the one that a view set last, so a
-    /// block that a scroll shows while a job runs goes into the next job. A block that waits for
-    /// ``updateHeightsOffScreen()`` stays in ``pending``.
+    /// of the ink that the document's units draw past their boxes lies near. If no view set a
+    /// visible area, every block counts as near. The visible area is the one that a view set last,
+    /// so a block that a scroll shows while a job runs goes into the next job. A block that waits
+    /// for ``updateHeightsOffScreen()`` stays in ``pending``.
     ///
     /// - Returns: The indices of the blocks' entries in no particular order, each with the first
     ///   unit to lay out.
@@ -5520,7 +5523,7 @@ package final class ReplyLayout {
         )
     }
 
-    /// Returns whether a later block or the end of the reply closed a block.
+    /// Returns whether a later block or the end of the document closed a block.
     private func isFinished(at index: Int) -> Bool {
         index < blockCount - 1 || isComplete
     }
@@ -5528,8 +5531,8 @@ package final class ReplyLayout {
     /// Returns whether a block still holds the code and the highlighter of a call that has not
     /// started yet.
     ///
-    /// A view that sets another highlighter and then shows another reply in the same update
-    /// would otherwise send the earlier reply's code to the new highlighter.
+    /// A view that sets another highlighter and then shows another document in the same update
+    /// would otherwise send the earlier document's code to the new highlighter.
     private func isCurrent(key: Key, version: UInt64, generation: UInt64) -> Bool {
         guard let index = positions[key], entries[index].version == version else {
             return false
@@ -5651,8 +5654,8 @@ package final class ReplyLayout {
     /// view does not move.
     ///
     /// - Parameter visibleBottom: The bottom of the visible area, in points from the top of the
-    ///   reply. Without it, the visible area ends ``visibleHeight`` below the anchor.
-    /// - Returns: The place of the anchor, or `nil` if the anchor is at the top of the reply or
+    ///   document. Without it, the visible area ends ``visibleHeight`` below the anchor.
+    /// - Returns: The place of the anchor, or `nil` if the anchor is at the top of the document or
     ///   above it.
     private func locateAnchor(visibleBottom: CGFloat? = nil) -> AnchorLocation? {
         guard anchor > 0 else {
@@ -5724,7 +5727,7 @@ package final class ReplyLayout {
         return .insidePart(y: y, key: key, version: version, unit: unit, part: part)
     }
 
-    /// Returns whether an anchor in a part of a unit waits for the unit's layout at the reply's
+    /// Returns whether an anchor in a part of a unit waits for the unit's layout at the document's
     /// width.
     private func awaitsUnit(of location: AnchorLocation) -> Bool {
         guard case let .insidePart(_, key, version, unit, _) = location,
@@ -5744,8 +5747,8 @@ package final class ReplyLayout {
     /// Of the units whose box or ink reaches the anchor, the anchor belongs to the one that
     /// ``PlacedUnit/upperUnitHolds(_:upper:lower:)`` gives it to, as a point there finds a link of
     /// that unit. When the anchor lies outside the box of that unit, it lies in ink that the core
-    /// lets reach past the units and blocks around the unit. The anchor then keeps its distance
-    /// to the unit while they change, because the reply places them clear of the unit's ink.
+    /// lets reach past the units and blocks around the unit. The anchor then keeps its distance to
+    /// the unit while they change, because the document places them clear of the unit's ink.
     private func locateAnchorInInkOutsideBox() -> AnchorLocation? {
         guard inkReach.above > 0 || inkReach.below > 0 else {
             return nil
@@ -5778,8 +5781,8 @@ package final class ReplyLayout {
     /// block on, if that text's box or ink or the view starts above the bottom of the visible
     /// area.
     ///
-    /// The blocks before that text have no laid-out units. The ink of later units never rises
-    /// into such a block, because the reply places those units clear of it.
+    /// The blocks before that text have no laid-out units. The ink of later units never rises into
+    /// such a block, because the document places those units clear of it.
     private func locateAnchor(aboveTextFrom start: Int, before bottom: CGFloat) -> AnchorLocation? {
         var index = start
         while index < entries.count, entries[index].top - inkReach.above < bottom {
@@ -5892,13 +5895,14 @@ extension ReplyLayout {
     /// Starts, keeps or drops the views of renderers for the code blocks that a change can
     /// close or alter.
     ///
-    /// Every block above the last one has already closed, unless its records changed. A change
-    /// can therefore close only the blocks it changed and the block that was last before it. If
-    /// the change replaced the blocks or completed the reply, every block can close.
+    /// Every block above the last one has already closed, unless its records changed. A change can
+    /// therefore close only the blocks it changed and the block that was last before it. If the
+    /// change replaced the blocks or completed the document, every block can close.
     ///
     /// - Parameters:
     ///   - ids: The ids of the blocks whose records changed.
-    ///   - lastBlock: The key of the last block before the change, or `nil` if the reply had none.
+    ///   - lastBlock: The key of the last block before the change, or `nil` if the document had
+    ///     none.
     ///   - all: Whether every block can have closed or changed.
     /// - Returns: The index of the first code block whose height can have changed, or the number
     ///   of entries if none can.
@@ -5932,8 +5936,9 @@ extension ReplyLayout {
 
     /// Starts, keeps or drops the view that a renderer of the app draws for a block.
     ///
-    /// A block that a later block or the end of the reply closed stays closed. The first renderer
-    /// that draws the block's language takes it, a closed renderer only once the block has closed.
+    /// A block that a later block or the end of the document closed stays closed. The first
+    /// renderer that draws the block's language takes it, a closed renderer only once the block has
+    /// closed.
     ///
     /// - Returns: Whether the block's height can have changed.
     @discardableResult
@@ -6277,16 +6282,16 @@ extension ReplyLayout {
     }
 }
 
-/// A handler that a view added to follow the changes of a reply.
+/// A handler that a view added to follow the changes of a document.
 private struct ChangeObserver {
-    /// The view that shows the reply.
+    /// The view that shows the document.
     weak var owner: UIView?
 
-    /// Called with the distance in points that the content at the reply's anchor moved down.
+    /// Called with the distance in points that the content at the document's anchor moved down.
     let handler: (_ anchorShift: CGFloat) -> Void
 }
 
-/// The counts of a text that estimate its height before it is laid out.
+/// The counts of a document's text that estimate its height before it is laid out.
 ///
 /// Each character counts as it counts in the width that the core gives each segment.
 package struct TextCounts: Equatable {
@@ -6311,7 +6316,7 @@ package struct TextCounts: Equatable {
         self.paragraphs = paragraphs
     }
 
-    /// Counts a text whose blocks are not known yet.
+    /// Counts the text of a document whose blocks are not known yet.
     ///
     /// The count reads the Markdown source, so it also counts the syntax that segments leave out,
     /// such as the `*` around emphasis. The core reads the text eight bytes at a time, so the count

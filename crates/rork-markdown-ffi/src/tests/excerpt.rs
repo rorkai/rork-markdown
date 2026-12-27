@@ -15,7 +15,7 @@ fn export(
     })
 }
 
-/// Lays out a reply, calls `body` with the first unit of its first part, and frees the unit.
+/// Lays out a document, calls `body` with the first unit of its first part, and frees the unit.
 fn with_unit(text: &str, body: impl FnOnce(*const RmdLayoutUnit)) {
     let mut host = Host::with_flags(RMD_PARSER_MATH_ALL);
     let mut reply = Reply::new();

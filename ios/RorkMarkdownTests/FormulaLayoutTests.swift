@@ -3,7 +3,7 @@ import CoreGraphics
 import Testing
 import UIKit
 
-/// The reply of a document that reads every math delimiter and lays its text out with the core.
+/// Returns an empty document that reads every math delimiter.
 @MainActor
 private func mathDocument(
     style: LayoutStyle = TextSize.standard.style,
@@ -314,7 +314,7 @@ func codeFontGivesFormulasNoHeight() async throws {
     #expect(heights[0] == heights[1])
 }
 
-/// Returns the layout of the first unit of a reply.
+/// Returns the layout of the first unit of a document.
 @MainActor
 private func firstLayout(
     of text: String,

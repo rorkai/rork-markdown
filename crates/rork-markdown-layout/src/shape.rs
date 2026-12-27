@@ -10,10 +10,10 @@
 //! as a vowel sign that starts the text. Core Text adds it only in a font with a `GSUB` table, so
 //! shaping adds it only there too.
 //!
-//! Every behavior of HarfRust, HarfBuzz, Core Text and TextKit 2 that this module describes is
-//! that of HarfRust 0.16.2, the HarfBuzz code that it ports, and Core Text and TextKit 2 on macOS
-//! 27.0.1, observed from 2026-12-16 to 2026-12-19, apart from the placement under a font matrix,
-//! which [`FontMatrix`] dates.
+//! Every behavior that this module describes is that of HarfRust 0.16.2, the HarfBuzz code that it
+//! ports, and Core Text and the text system of macOS 27.0.1, which iOS shares, observed from
+//! 2026-12-16 to 2026-12-19, apart from the placement under a font matrix, which [`FontMatrix`]
+//! dates.
 
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -98,12 +98,11 @@ pub struct FontInstance {
     /// A line still holds at least 0 above and below its baseline, and a negative leading counts
     /// as 0, as the typesetter's module docs describe.
     ///
-    /// The ascent and the descent from the tables are rounded to whole points, as TextKit 2
-    /// rounds them on macOS 27.0.1, and the leading is the line gap. They leave out what a
-    /// platform adds to a font. UIKit gives the system font's body style at the default size a
-    /// leading of 1.71 points that the font's `hhea` table does not hold, and TextKit 2 on the iOS
-    /// 27.2 simulator adds it below each line and leaves the ascent and descent unrounded
-    /// (2026-12-19).
+    /// The ascent and the descent from the tables are rounded to whole points, as on macOS 27.0.1,
+    /// and the leading is the line gap. They leave out what a platform adds to a font. UIKit gives
+    /// the system font's body style at the default size a leading of 1.71 points that the font's
+    /// `hhea` table does not hold, and the iOS 27.2 simulator adds it below each line and leaves
+    /// the ascent and descent unrounded (2026-12-19).
     pub metrics: Option<FontMetrics>,
 }
 
@@ -538,9 +537,9 @@ pub struct ShapedGlyph {
     pub id: u16,
     /// The start of the glyph's cluster, as a byte offset in the paragraph's text.
     pub cluster: u32,
-    /// How far the glyph moves the pen, in points. It stays in `f64`, as in Core Text, because
-    /// a sum of advances rounded to `f32` can land on the other side of a tab stop or the width,
-    /// as observed against TextKit 2 on macOS 27.0.1 (2026-12-18).
+    /// How far the glyph moves the pen, in points. It stays in `f64`, as in Core Text, because a
+    /// sum of advances rounded to `f32` can land on the other side of a tab stop or the width, as
+    /// observed on macOS 27.0.1 (2026-12-18).
     pub x_advance: f64,
     /// How far the glyph is drawn to the right of the pen, in points.
     pub x_offset: f32,
@@ -627,13 +626,13 @@ impl std::error::Error for Error {}
 /// circle, as they do before a Devanagari vowel sign that follows no consonant, where Core Text
 /// adds one too.
 ///
-/// Instead, as Core Text and TextKit 2 do, a mark that starts a line moves right with its cluster
-/// until its ink starts at the pen, and the cluster's advance grows by how far the mark's ink
-/// reaches left of the cluster's start. An acute accent before `a` in Arial at 17 points takes 3.15
-/// points, and the line is 12.61 points wide. The spacing mark U+1715 before U+1703 in Noto Sans
-/// Tagalog moves 5.44 points and keeps its advance of 3.33, so the line is 25.5 points wide. The
-/// cluster's glyphs after the mark keep their advances too, so U+0C00 and U+0C3E before U+0C15 in
-/// Telugu Sangam MN make a line 29.83 points wide.
+/// Instead, as in Core Text, a mark that starts a line moves right with its cluster until its ink
+/// starts at the pen, and the cluster's advance grows by how far the mark's ink reaches left of the
+/// cluster's start. An acute accent before `a` in Arial at 17 points takes 3.15 points, and the
+/// line is 12.61 points wide. The spacing mark U+1715 before U+1703 in Noto Sans Tagalog moves 5.44
+/// points and keeps its advance of 3.33, so the line is 25.5 points wide. The cluster's glyphs
+/// after the mark keep their advances too, so U+0C00 and U+0C3E before U+0C15 in Telugu Sangam MN
+/// make a line 29.83 points wide.
 ///
 /// The exception is a later mark that Core Text stacks on the moved one. Such a mark has a
 /// combining class of 200 or more or of 1, encloses its base, or is a Hebrew point. The advance of
@@ -670,23 +669,22 @@ impl std::error::Error for Error {}
 /// in the layout (macOS 27.0.1, 2026-12-18).
 ///
 /// The layout does not follow Core Text in Kailasa, which gives U+0F90 after U+0F7C no advance
-/// where shaping gives it 8.62 points, so that line before U+0F40 is 17.6 points wide in TextKit 2
-/// and 26.22 in the layout. These widths are from macOS 27.0.1 (2026-12-17).
+/// where shaping gives it 8.62 points, so that line before U+0F40 is 17.6 points wide on macOS and
+/// 26.22 in the layout. These widths are from macOS 27.0.1 (2026-12-17).
 ///
 /// Only a mark that comes first in `range`, after nothing but characters that shaping hides, moves,
 /// and only when it starts a line. It starts a line when at most 255 characters that shaping hides,
 /// and nothing else, come between it and either a character that ends a line, such as a line feed
 /// or U+2028, or the start of its font run, which `properties` gives. The start of the font run
 /// counts only when `properties` says that the text before the run does not end with a mark, as
-/// [`TextBeforeFontRun`] works out, because Core Text keeps a mark in place after another mark.
-/// For a font run that starts `text`, it counts only when `properties` says that the text starts
-/// a line, so text shaped on its own, which starts no line, keeps such a mark in place. A
-/// mark stays in place, too, when its style run, which `properties` also gives, starts at or after
-/// that point and opens with the mark or with a hidden nonspacing mark other than a variation
-/// selector, such as U+034F. The exception is a style run that starts `text` or follows a line
-/// feed, a carriage return or U+2029, where TextKit 2 starts a paragraph. Core Text and TextKit 2
-/// decide by these runs on macOS 27.0.1 (2026-12-17), as these lines in Arial and Arial Bold at 17
-/// points show.
+/// [`TextBeforeFontRun`] works out, because Core Text keeps a mark in place after another mark. For
+/// a font run that starts `text`, it counts only when `properties` says that the text starts a
+/// line, so text shaped on its own, which starts no line, keeps such a mark in place. A mark stays
+/// in place, too, when its style run, which `properties` also gives, starts at or after that point
+/// and opens with the mark or with a hidden nonspacing mark other than a variation selector, such
+/// as U+034F. The exception is a style run that starts `text` or follows a line feed, a carriage
+/// return or U+2029, where a paragraph starts. macOS 27.0.1 decides by these runs (2026-12-17), as
+/// these lines in Arial and Arial Bold at 17 points show.
 ///
 /// - In `a` followed by U+200B, U+0301 and `a` in bold, the bold font run starts at U+200B, so the
 ///   mark moves.
@@ -697,19 +695,19 @@ impl std::error::Error for Error {}
 /// - In `1` and U+0301 followed by U+200B, U+0301 and `a` in bold, the bold font run follows the
 ///   first mark, so the second mark stays in place.
 ///
-/// TextKit 2 looks at the first style run after the line's start rather than at the mark's own. So
-/// when two style runs start among the hidden characters before the mark, as with U+200B, then
-/// U+034F in another color, then U+200B and U+0301, TextKit 2 keeps the mark in place and the
-/// layout moves it. When the font attaches the mark before a font run to its base, as Arial
-/// attaches U+0301 to `a`, Core Text moves a mark that starts the run, and it does the same after
-/// most marks of Indic scripts, such as U+093E or U+0941 after क in Kohinoor Devanagari. The layout
-/// keeps the mark in place in both cases. After U+0085, TextKit 2 moves a mark that opens a style
-/// run when the paragraph's direction is natural and the first letters before and after U+0085 run
-/// in opposite directions, as in `a`, U+0085, U+0301 and א with the mark in another color. The
-/// layout keeps the mark in place there. TextKit 2 also moves a spacing mark with an advance after
-/// characters that shaping hides when its style run starts among them inside its font run, as with
-/// U+1703, U+200B and U+1715 in Noto Sans Tagalog with U+200B and U+1715 in another color, while
-/// the layout keeps it in place as it does a nonspacing mark there.
+/// iOS looks at the first style run after the line's start rather than at the mark's own. So when
+/// two style runs start among the hidden characters before the mark, as with U+200B, then U+034F in
+/// another color, then U+200B and U+0301, iOS keeps the mark in place and the layout moves it. When
+/// the font attaches the mark before a font run to its base, as Arial attaches U+0301 to `a`, Core
+/// Text moves a mark that starts the run, and it does the same after most marks of Indic scripts,
+/// such as U+093E or U+0941 after क in Kohinoor Devanagari. The layout keeps the mark in place in
+/// both cases. After U+0085, iOS moves a mark that opens a style run when the paragraph's direction
+/// is natural and the first letters before and after U+0085 run in opposite directions, as in `a`,
+/// U+0085, U+0301 and א with the mark in another color. The layout keeps the mark in place there.
+/// iOS also moves a spacing mark with an advance after characters that shaping hides when its style
+/// run starts among them inside its font run, as with U+1703, U+200B and U+1715 in Noto Sans
+/// Tagalog with U+200B and U+1715 in another color, while the layout keeps it in place as it does a
+/// nonspacing mark there.
 ///
 /// A mark that starts a later line of `range` stays in place, and the glyphs from that line's start
 /// to the mark are unsafe to break, so shaping from the line's start places it.
@@ -773,20 +771,18 @@ impl std::error::Error for Error {}
 /// Sangam MN but moves it before U+09CB, which shaping draws with the same glyphs.
 ///
 /// In a right-to-left range, a mark moves only when visible text follows it within 255 characters
-/// and before the next character that ends a line, as TextKit 2 leaves a right-to-left line that
-/// holds only a mark zero points wide. TextKit 2 also ends the search where the mark's line ends,
-/// and it moves a right-to-left mark that starts a line of a left-to-right paragraph whatever
-/// follows it. The typesetter gives shaping the line's end and the paragraph's direction, which
-/// `shape` does not see.
+/// and before the next character that ends a line, so a mark that is alone on a right-to-left line
+/// stays in its place. The search also ends where the mark's line ends, and a right-to-left mark
+/// that starts a line of a left-to-right paragraph moves whatever follows it. The typesetter gives
+/// shaping the line's end and the paragraph's direction, which `shape` does not see.
 ///
 /// The search skips whitespace, control characters, marks and characters that shaping hides. It
-/// does count a mark after whitespace as visible text, as TextKit 2 does, unless shaping hides the
-/// mark. In Arial at 17 points, U+0591, U+202F and U+05B0 are 4.97 points wide, because U+05B0
-/// moves U+0591. U+0591, U+202F and U+034F are 3.40 points wide, the width of U+202F alone,
-/// because shaping hides U+034F. The search also skips a default-ignorable character that shaping
-/// draws when the font does not map it, such as U+1BCA0 in Arial, which TextKit 2 does not count
-/// either. It reads the font of `range` for that, even for a character after `range` in another
-/// font, which `shape` does not see.
+/// does count a mark after whitespace as visible text, unless shaping hides the mark. In Arial at
+/// 17 points, U+0591, U+202F and U+05B0 are 4.97 points wide, because U+05B0 moves U+0591. U+0591,
+/// U+202F and U+034F are 3.40 points wide, the width of U+202F alone, because shaping hides U+034F.
+/// The search also skips a default-ignorable character that shaping draws when the font does not
+/// map it, such as U+1BCA0 in Arial. It reads the font of `range` for that, even for a character
+/// after `range` in another font, which `shape` does not see.
 ///
 /// Core Text decides some cases by the font of the text after the mark, which `shape` does not see.
 /// It moves a mark before Thai text in another font, which the layout keeps in place. After U+2028
@@ -824,8 +820,8 @@ impl std::error::Error for Error {}
 /// glyphs whose clusters start from that line's start up to and including the mark's cluster are
 /// also [unsafe to break](ShapedGlyph::unsafe_to_break), because shaping from that line's start
 /// would move the mark. After more hidden characters, the layout leaves the mark in place, which
-/// TextKit 2 still moves. When shaping folds the line's start into the cluster of the character
-/// that ends the line, breaking there splits that cluster, which needs shaping again anyway.
+/// iOS still moves. When shaping folds the line's start into the cluster of the character that ends
+/// the line, breaking there splits that cluster, which needs shaping again anyway.
 ///
 /// Apart from those rules, the glyphs of the characters that shaping hides at the start of `range`
 /// are unsafe to concatenate when the first of them is itself a mark, such as a variation selector
@@ -899,12 +895,12 @@ pub fn shape(
 /// in place when the font's `mkmk` feature attaches one of them to another and nothing attaches
 /// any of them to the space, as [`keeps_attached_marks`] describes.
 ///
-/// In a right-to-left range of a right-to-left paragraph, a mark that starts a line moves only
-/// when visible text follows it on that line, which ends at `line.line_end`, or else at the next
+/// In a right-to-left range of a right-to-left paragraph, a mark that starts a line moves only when
+/// visible text follows it on that line, which ends at `line.line_end`, or else at the next
 /// character that ends a line. So U+0591 before U+05D0 in Arial at 17 points moves on a line 11.14
 /// points wide, and stays in place on a line of its own, which a width of 10 points gives it. In a
-/// left-to-right paragraph, a right-to-left mark that starts a line moves whatever follows it, as
-/// in TextKit 2, so no glyph after it decides that.
+/// left-to-right paragraph, a right-to-left mark that starts a line moves whatever follows it, so
+/// no glyph after it decides that.
 ///
 /// A mark after whitespace counts as visible text even when it comes right after the line end, so
 /// U+0591, U+202F and U+200B on a line that ends before U+05B0 still take 4.97 points. A character
@@ -914,8 +910,8 @@ pub fn shape(
 /// U+05D0 take 1.57 points on a line 10 points wide, which the hyphen widens to 7.23, and 0 on a
 /// line 7 points wide, where the hyphen does not fit.
 ///
-/// TextKit 2 chooses where a line ends with the mark placed as the text after the line decides, and
-/// the layout does the same by shaping without a line end until it has chosen one, unless the line
+/// While the layout chooses where a line ends, the text after the line decides the place of the
+/// mark. The layout therefore shapes without a line end until it has chosen one, unless the line
 /// draws a hyphen at its end. When the character that decides it lies after `range`, no glyph of
 /// `range` can say that a line end changes it, so the layout shapes the part of a line from such a
 /// mark to the end of its range again with the line's end.
@@ -2951,9 +2947,9 @@ impl SplitBase {
 /// Whether the layout keeps a mark that starts a line in place when `font` shapes the mark in
 /// `direction` with text of `script` after it.
 ///
-/// These are the scripts where Core Text and TextKit 2 were seen to keep such a mark in place, in a
-/// font without a `morx` table. In a font with one, Core Text moves the mark in these scripts too,
-/// but the layout keeps it in place under a right-to-left override, as [`shape`] describes.
+/// These are the scripts where Core Text was seen to keep such a mark in place, in a font without a
+/// `morx` table. In a font with one, Core Text moves the mark in these scripts too, but the layout
+/// keeps it in place under a right-to-left override, as [`shape`] describes.
 fn keeps_leading_marks(font: &Font, script: Script, direction: WritingDirection) -> bool {
     matches!(
         script,
@@ -3074,16 +3070,16 @@ fn mark_leading_cluster(
 /// with the shaper font and features of `shaping`, and again without `mkmk`.
 ///
 /// In Arial at 17 points and 24 points wide, `"ab \u{308}\u{301}ab"` breaks after the space, and
-/// TextKit 2 puts the second line's `a` at 0, because the acute attaches to the dieresis. It moves
-/// U+0308 alone, U+0323 before U+0308, and both marks at the start of a paragraph. STIX Two Text
+/// the second line's `a` lies at 0, because the acute attaches to the dieresis. U+0308 alone moves,
+/// and so do U+0323 before U+0308 and both marks at the start of a paragraph. STIX Two Text
 /// attaches marks to the space, and there the marks move too. U+200C between the marks keeps Core
 /// Text from attaching them, while U+034F, which is a mark, does not. Of 2,304 pairs of 24 Latin
-/// marks in Arial, Arial Bold, Times New Roman and Microsoft Sans Serif, TextKit 2 kept 880 in
-/// place. This rule keeps those 880 and 48 more whose line is as wide either way (macOS 27.0.1,
+/// marks in Arial, Arial Bold, Times New Roman and Microsoft Sans Serif, macOS kept 880 in place.
+/// This rule keeps those 880 and 48 more whose line is as wide either way (macOS 27.0.1,
 /// 2026-12-19).
 ///
 /// HarfRust ignores the `GDEF` table of the Tahoma that macOS ships, as HarfBuzz does, so it
-/// attaches no mark to another there, and 212 pairs that TextKit 2 keeps in place move.
+/// attaches no mark to another there, and 212 pairs that macOS keeps in place move.
 ///
 /// # Errors
 ///
@@ -3475,7 +3471,7 @@ impl TextBeforeFontRun {
 }
 
 /// Returns whether byte `offset` of `text` starts a paragraph, as the start of the text or after a
-/// line feed, a carriage return or U+2029, where TextKit 2 starts one.
+/// line feed, a carriage return or U+2029.
 fn starts_paragraph(text: &str, offset: usize) -> bool {
     offset == 0 || text[..offset].ends_with(['\n', '\r', '\u{2029}'])
 }
@@ -3496,10 +3492,10 @@ pub(crate) fn line_end_reach(font: &Font, text: &str, mark_end: usize) -> usize 
 /// [`VISIBLE_TEXT_REACH`] characters, before a mandatory line break and before `line_end` when
 /// there is one, with the offset of the last character read to decide it.
 ///
-/// Visible text is any character that [`is_visible`] accepts in `font`, and a mark after
-/// whitespace that shaping does not hide, which TextKit 2 counts as visible even when it comes
-/// right after the line end. So is a soft hyphen right before `line_end` when the line is
-/// `hyphenated`, which draws it as a hyphen.
+/// Visible text is any character that [`is_visible`] accepts in `font`, and a mark after whitespace
+/// that shaping does not hide, which counts as visible even when it comes right after the line end.
+/// So is a soft hyphen right before `line_end` when the line is `hyphenated`, which draws it as a
+/// hyphen.
 fn visible_text_follows(
     font: &Font,
     text: &str,
@@ -3538,7 +3534,7 @@ fn visible_text_follows(
 
 /// Returns whether `character` is visible text. Whitespace, control characters, marks and the
 /// characters that [`shaping_hides`] are not. Nor is a default-ignorable character that shaping
-/// draws when `font` does not map it, because TextKit 2 does not draw it either.
+/// draws when `font` does not map it, because iOS does not draw it.
 fn is_visible(font: &Font, character: char) -> bool {
     let category = CodePointMapData::<GeneralCategory>::new().get(character);
     !(CodePointSetData::new::<WhiteSpace>().contains(character)
@@ -3551,10 +3547,10 @@ fn is_visible(font: &Font, character: char) -> bool {
 
 /// Moves the glyphs of `cluster`, which are in visual order, right until the ink of the first
 /// mark's glyph starts at the pen, and widens the cluster by the part of the mark's reach that the
-/// cluster does not already cover, as Core Text and TextKit 2 measure it. The reach is how far the
-/// ink of the glyph that the font maps the mark to would reach left of the cluster's start without
-/// the offset that shaping gave the mark's glyph. In a left-to-right range, `direction`, the glyphs
-/// first go in the order that [`follow_text_order`] gives them. `script` is the range's script, and
+/// cluster does not already cover, as Core Text measures it. The reach is how far the ink of the
+/// glyph that the font maps the mark to would reach left of the cluster's start without the offset
+/// that shaping gave the mark's glyph. In a left-to-right range, `direction`, the glyphs first go
+/// in the order that [`follow_text_order`] gives them. `script` is the range's script, and
 /// `reversed` says that shaping reversed the glyphs.
 ///
 /// The glyphs move by the reach of the glyph that shaping drew, less the advances of the glyphs

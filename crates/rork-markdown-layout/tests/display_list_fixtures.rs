@@ -406,7 +406,7 @@ fn task_boxes() -> LineGroupContents {
 ///
 /// The formula's numerator and denominator are runs that overlap, its fraction bar is a rule and
 /// the line through its `x` is a stroke. The paragraph's source starts at offset 120 in the
-/// reply, so the formula's `$` lies at 124.
+/// document, so the formula's `$` lies at 124.
 fn formula_pieces() -> LineGroupContents {
     let mut glyphs = spaced_glyphs(40, 4, 7.5);
     glyphs.extend([
@@ -676,9 +676,9 @@ fn letter(id: u16) -> FormulaLayout {
 /// Lays out `text` at `width` in the half-em font at 10 points, with one inline formula at each
 /// U+2066 of the text, whose layouts `layouts` give in order, and returns its line groups.
 ///
-/// The formulas' glyphs take the half-em font at 10 points, or at 7 points in a script, their
-/// style is 1, their error style 2 and their rules' color 3. A formula's identity is the offset of
-/// its U+2066 plus 120, as in a reply whose paragraph starts at offset 120.
+/// The formulas' glyphs take the half-em font at 10 points, or at 7 points in a script, their style
+/// is 1, their error style 2 and their rules' color 3. A formula's identity is the offset of its
+/// U+2066 plus 120, as in a document whose paragraph starts at offset 120.
 fn typeset(text: &str, width: f64, layouts: &[FormulaLayout]) -> Outcome<Vec<LineGroupContents>> {
     let glyph_fonts: Vec<Vec<u16>> = layouts.iter().map(glyph_fonts).collect();
     let mut formulas = Vec::new();
@@ -753,9 +753,9 @@ fn glyph_fonts(layout: &FormulaLayout) -> Vec<u16> {
     layout.glyphs.iter().map(font).collect()
 }
 
-/// Lays out `text` at `width` in `direction` as a display formula, whose layout `layout` gives,
-/// and returns its line groups. Its fonts, styles and rules' color are those of [`typeset`], and
-/// its identity is 120, as in a reply whose display formula starts at offset 120.
+/// Lays out `text` at `width` in `direction` as a display formula, whose layout `layout` gives, and
+/// returns its line groups. Its fonts, styles and rules' color are those of [`typeset`], and its
+/// identity is 120, as in a document whose display formula starts at offset 120.
 fn typeset_display(
     (text, closed): (&str, bool),
     (width, direction): (f64, Option<WritingDirection>),

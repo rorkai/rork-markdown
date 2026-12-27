@@ -575,7 +575,7 @@ func liveBlockStaysCompleteWhileRestyled() async throws {
 }
 
 extension EnvironmentValues {
-    /// A value that a test sets around a reply and that the views of its renderers read.
+    /// A value that a test sets around a document and that the views of its renderers read.
     @Entry var replyPhase = ""
 }
 
@@ -586,7 +586,7 @@ private final class EnvironmentProbe {
     var phases: [String] = []
 }
 
-/// Shows the Dynamic Type size and the reply phase of its environment and records them.
+/// Shows the Dynamic Type size and the document phase of its environment and records them.
 private struct EnvironmentReader: View {
     let probe: EnvironmentProbe
     @Environment(\.dynamicTypeSize) private var size
@@ -779,8 +779,9 @@ func layoutPassLeavesViewsForSpareTime() async throws {
     #expect(placeholderFrames(in: surface).isEmpty)
 }
 
-/// Returns a reply of closed code blocks that a ``CountingRenderer`` draws, each with a height of
-/// 40 points that the reply already knows, as it does for a message that comes back on screen.
+/// Returns a document of closed code blocks that a ``CountingRenderer`` draws, each with a height
+/// of 40 points that the document already knows, as it does for a message that comes back on
+/// screen.
 @MainActor
 private func cachedCardReply(count: Int) async -> ReplyDocument {
     let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
@@ -811,7 +812,7 @@ private func shownCardViews(in view: UIView) -> [UIView] {
     }
 }
 
-/// Returns a surface as tall as its reply can be, which shows a reply in a window.
+/// Returns a surface as tall as its document can be, which shows a document in a window.
 @MainActor
 private func tallSurface(
     showing reply: ReplyLayout,
@@ -877,11 +878,11 @@ func viewsMadeInSpareTimeShow() async throws {
     #expect(shown.allSatisfy { $0.bounds.height == 40 })
 }
 
-/// A reply of 80 paragraphs and one code block that a renderer draws, in a scroll view.
+/// A document of 80 paragraphs and one code block that a renderer draws, in a scroll view.
 ///
 /// At ``offsetAboveBlock``, the visible area ends a quarter of a screen above the block, so the
-/// block lies in the area that the queue prepares ahead of the screen. A reply that streams keeps
-/// its code block open and applies an update when the test runs ``frames``.
+/// block lies in the area that the queue prepares ahead of the screen. A document that streams
+/// keeps its code block open and applies an update when the test runs ``frames``.
 @MainActor
 private final class ReplyAboveBlock {
     let document: ReplyDocument
@@ -931,7 +932,7 @@ private final class ReplyAboveBlock {
         try #require(offsetAboveBlock > height * 0.75)
     }
 
-    /// The code block as the reply places it.
+    /// The code block as the document places it.
     var block: PlacedCustomBlock? {
         document.layout.customBlocks(in: wholeReply(of: document)).first
     }
@@ -942,7 +943,7 @@ private final class ReplyAboveBlock {
         frames.run()
     }
 
-    /// Gives the code block new code, which a streaming reply applies when the test runs
+    /// Gives the code block new code, which a streaming document applies when the test runs
     /// ``frames``.
     func send(code: String) async {
         document.update(

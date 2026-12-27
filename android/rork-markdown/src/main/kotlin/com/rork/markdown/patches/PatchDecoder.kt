@@ -15,7 +15,7 @@ internal class PatchHeader(
     val length: Int,
     val sectionCount: Long,
 ) {
-    /** Whether the patch is a full replacement, which builds a new reply from an empty model. */
+    /** Whether the patch is a full replacement, which builds a new document from an empty model. */
     val isFullReplacement: Boolean
         get() = flags and PatchFormat.FULL_REPLACEMENT_FLAG != 0
 
@@ -27,7 +27,7 @@ internal class PatchHeader(
 /**
  * One record of a block, as a patch writes it.
  *
- * A range counts UTF-16 code units of the reply's source, from [start] up to but not including
+ * A range counts UTF-16 code units of the source text, from [start] up to but not including
  * [end]. A field that the format writes as an unsigned 32-bit number is a [Long] here, which holds
  * every such value and the sum of any two of them.
  *

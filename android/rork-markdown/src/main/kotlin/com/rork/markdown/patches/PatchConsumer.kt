@@ -1,6 +1,6 @@
 package com.rork.markdown.patches
 
-/** A block of the reply, with its records in preorder and the block's root first. */
+/** A block of the document, with its records in preorder and the block's root first. */
 internal interface PatchBlock {
     /** The id, which is never 0 and stays the same for as long as the block lives. */
     val id: ULong
@@ -33,8 +33,8 @@ internal sealed interface PatchOutcome {
  * The result of delivering one patch to a consumer, with what the platform does next.
  *
  * @property requestsSnapshot Whether the platform asks the core for a snapshot.
- * @property showsPlainText Whether the platform now shows the reply as plain text, because a full
- *   replacement failed.
+ * @property showsPlainText Whether the platform now shows the document as plain text, because a
+ *   full replacement failed.
  * @property replacedInput Whether an applied patch says that the core replaced malformed UTF-8 in
  *   its input with U+FFFD.
  * @property diagnostics The diagnostics of an applied patch, including those whose code the
@@ -49,14 +49,14 @@ internal data class PatchDelivery(
 )
 
 /**
- * The platform side of patch format 1.0, which holds the source text and the model of one reply.
+ * The platform side of patch format 1.0, which holds the source text and the model of one document.
  *
  * A consumer starts at generation 1 and revision 0, with no source text and no blocks. It applies
  * each patch whole or not at all, and reports the first check that the patch fails, in the order
  * that `docs/PatchFormat.md` gives. Every offset and range counts UTF-16 code units of the source.
  *
  * An ordinary patch changes the model in place and undoes its changes when one of its operations
- * fails, so its cost follows its own operations and not the length of the reply. A full
+ * fails, so its cost follows its own operations and not the length of the document. A full
  * replacement builds a new model aside and swaps it in whole. A consumer is not thread-safe.
  */
 internal class PatchConsumer {
@@ -64,7 +64,7 @@ internal class PatchConsumer {
 
     private var model = ReplyModel()
 
-    /** The source text of the reply, which the next [append] or [reset] changes. */
+    /** The source text of the document, which the next [append] or [reset] changes. */
     val source: CharSequence
         get() = units
 
@@ -81,7 +81,7 @@ internal class PatchConsumer {
         private set
 
     /**
-     * Whether the platform shows the whole reply as plain text.
+     * Whether the platform shows the whole document as plain text.
      *
      * It starts when a full replacement fails or the core has no snapshot to send. It ends when a
      * full replacement applies or the consumer resets.
@@ -89,7 +89,7 @@ internal class PatchConsumer {
     var showsPlainText: Boolean = false
         private set
 
-    /** The blocks of the reply in document order, as a view that the next patch changes. */
+    /** The blocks of the document in order, as a view that the next patch changes. */
     val blocks: List<PatchBlock>
         get() = model.blocks
 
@@ -122,9 +122,9 @@ internal class PatchConsumer {
      * The core serves at most one snapshot per revision. An answer without one changes nothing
      * when an earlier request already brought a snapshot.
      *
-     * @return Whether the consumer was waiting for a snapshot. If it was, it now shows the reply as
-     *   plain text until a full replacement applies or the consumer resets, and the next ordinary
-     *   patch asks for a snapshot again.
+     * @return Whether the consumer was waiting for a snapshot. If it was, it now shows the document
+     *   as plain text until a full replacement applies or the consumer resets, and the next
+     *   ordinary patch asks for a snapshot again.
      */
     fun receiveNoSnapshot(): Boolean {
         if (!isAwaitingSnapshot) {
@@ -265,7 +265,9 @@ private sealed interface Change {
     data object StartedPlainText : Change
 }
 
-/** The blocks of a reply and its Plain text from here, with an index from each id to a position. */
+/**
+ * The blocks of a document and its Plain text from here, with an index from each id to a position.
+ */
 private class ReplyModel {
     val blocks = ArrayList<ModelBlock>()
 
