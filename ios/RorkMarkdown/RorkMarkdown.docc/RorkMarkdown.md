@@ -125,6 +125,7 @@ renderer to pick.
 - Once a document nests about 60 quotes or 30 lists in one another, the rest of it shows as plain
   text.
 - A document of 40 KB or more that opens at once has an estimated height until its layout is done.
+  ``Markdown/prepareForDisplay(_:width:environment:)`` lays it out before it opens.
 
 The library runs on iPhone and iPad. It builds for Mac Catalyst, but nothing tests it there, and it
 does not build for macOS, visionOS, tvOS or watchOS. It is in early development, and its API can
@@ -135,6 +136,7 @@ change.
 ### Showing Markdown
 
 - ``Markdown``
+- ``Markdown/prepareForDisplay(_:width:environment:)``
 - <doc:ShowingAConversation>
 - <doc:ShowingAConversationInACollectionView>
 - ``SwiftUICore/View/markdownScrollAdjustmentDisabled(_:)``
@@ -219,6 +221,7 @@ change.
 
 - <doc:ShowingImages>
 - ``SwiftUICore/View/markdownImageRenderer(_:)``
+- ``SwiftUICore/EnvironmentValues/markdownImageRenderer``
 - ``MarkdownImageRenderer``
 - ``MarkdownImage``
 - ``MarkdownImageContext``

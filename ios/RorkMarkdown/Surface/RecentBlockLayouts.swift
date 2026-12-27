@@ -1,6 +1,7 @@
-import UIKit
+package import UIKit
 
-/// The blocks that replies laid out before their first frame, for other views of the same text.
+/// The blocks that replies laid out before their first frame, for other views of the same text, and
+/// the whole texts that ``Markdown/prepareForDisplay(_:width:environment:)`` laid out.
 ///
 /// SwiftUI can create two views for one row of a list in the same frame, one that measures the row
 /// and one that shows it. The first layouts of a frame share ``ReplyLayout/synchronousBudget``, so
@@ -10,10 +11,20 @@ import UIKit
 /// A reply finds only blocks that its own layout would give it, as ``Conditions`` and
 /// ``Blocks/block(units:codeColors:cardInsets:tableRoom:)`` describe. The next frame drops them
 /// all, so a view that goes away frees its text as soon as it does without them.
+///
+/// A text that was laid out ahead stays until it is on screen, because a collection view can create a
+/// cell some frames before it shows the row, and then show another cell.
+/// The texts that wait take at most ``byteLimit`` bytes together, and the oldest go first. One that
+/// no view shows within ``lifetime`` goes too, and a memory warning drops them all.
 @MainActor
 package final class RecentBlockLayouts {
     /// The blocks that every SwiftUI view of the app shares.
-    package static let shared = RecentBlockLayouts { NextFrame.main.schedule($0) }
+    package static let shared = RecentBlockLayouts(byteLimit: 32 << 20) {
+        NextFrame.main.schedule($0)
+    }
+
+    /// How long a text that was laid out ahead waits for a view.
+    package static let lifetime = Duration.seconds(5)
 
     /// What the layouts of all blocks of a reply depend on.
     ///
@@ -66,6 +77,23 @@ package final class RecentBlockLayouts {
             self.conditions = conditions
         }
 
+        /// Creates blocks that a reply laid out ahead under the same conditions.
+        init(_ laidOut: [Block], under conditions: Conditions) {
+            self.conditions = conditions
+            laidOut.forEach(keep)
+        }
+
+        /// About how many bytes of memory the blocks keep.
+        fileprivate var byteCount: Int {
+            blocks.values.joined().reduce(0) { bytes, block in
+                block.units.reduce(bytes) { $0 + $1.shown.retainedBytes + $1.layout.retainedBytes }
+            }
+        }
+
+        fileprivate func share(_ other: Blocks) {
+            blocks.merge(other.blocks) { $0 + $1 }
+        }
+
         /// Adds a block that a reply laid out under these conditions.
         func keep(_ block: Block) {
             if let id = block.units.first?.shown.block {
@@ -103,14 +131,146 @@ package final class RecentBlockLayouts {
         }
     }
 
+    /// A finished text that was parsed and laid out before a view shows it.
+    package struct PreparedText {
+        let text: String
+        let mathDelimiters: MarkdownMathDelimiters
+        let parsed: ReplyDocument.ParsedText
+        let blocks: Blocks
+
+        /// The style of ``blocks``, which a view finds only while something holds it.
+        let style: SharedLayoutStyle?
+
+        @MainActor
+        fileprivate func isText(
+            _ other: String,
+            with mathDelimiters: MarkdownMathDelimiters
+        ) -> Bool {
+            self.mathDelimiters == mathDelimiters && ReplyDocument.hasSameBytes(text, other)
+        }
+    }
+
+    /// A text that waits for a view.
+    private struct WaitingText {
+        let text: PreparedText
+        let byteCount: Int
+        let number: Int
+    }
+
+    /// The largest value of ``byteCount``.
+    package let byteLimit: Int
+
+    /// About how many bytes of memory the texts that wait for a view keep.
+    package private(set) var byteCount = 0
+
     private let nextFrame: ReplyLayout.FrameScheduler
+    private let wait: ReplyLayout.HighlightPause
     private var kept: [Blocks] = []
+
+    /// The texts that wait for a view, from the oldest to the newest.
+    private var waiting: [WaitingText] = []
+    private var waitingCount = 0
+
+    /// The numbers of the waiting texts whose blocks the views of this frame share.
+    private var sharedTexts: Set<Int> = []
+
+    /// The numbers of the waiting texts that a view showed in this frame.
+    private var shownTexts: Set<Int> = []
+
+    /// Whether the next frame drops what the views of this frame share and the texts that they show.
+    private var isDropScheduled = false
 
     /// Creates an empty store.
     ///
-    /// - Parameter nextFrame: Runs work at the start of the next frame, which drops the blocks.
-    package init(nextFrame: @escaping ReplyLayout.FrameScheduler) {
+    /// - Parameters:
+    ///   - byteLimit: The memory in bytes that the texts that wait for a view may take.
+    ///   - notificationCenter: The center that posts the memory warnings.
+    ///   - wait: Waits for ``lifetime`` after a text was laid out ahead.
+    ///   - nextFrame: Runs work at the start of the next frame, which drops the blocks that the
+    ///     views of a frame share.
+    package init(
+        byteLimit: Int,
+        notificationCenter: NotificationCenter = .default,
+        wait: @escaping ReplyLayout.HighlightPause = { try? await Task.sleep(for: $0) },
+        nextFrame: @escaping ReplyLayout.FrameScheduler
+    ) {
+        self.byteLimit = byteLimit
+        self.wait = wait
         self.nextFrame = nextFrame
+        notificationCenter.addObserver(
+            self,
+            selector: #selector(removeAllWaitingTexts),
+            name: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil
+        )
+    }
+
+    /// Keeps a text that was laid out ahead until a view shows it.
+    ///
+    /// It takes the place of the same text laid out under the same conditions. A text that alone
+    /// takes more than ``byteLimit`` is not kept.
+    package func keep(_ text: PreparedText) {
+        removeWaitingTexts {
+            $0.text.isText(text.text, with: text.mathDelimiters)
+                && $0.text.blocks.conditions.isSame(as: text.blocks.conditions)
+        }
+        let size = text.text.utf8.count + text.blocks.byteCount
+        guard size <= byteLimit else {
+            text.blocks.release()
+            return
+        }
+        waitingCount += 1
+        let number = waitingCount
+        waiting.append(WaitingText(text: text, byteCount: size, number: number))
+        byteCount += size
+        while byteCount > byteLimit, let oldest = waiting.first {
+            removeWaitingTexts { $0.number == oldest.number }
+        }
+        Task { [weak self, wait] in
+            await wait(Self.lifetime)
+            self?.removeWaitingTexts { $0.number == number }
+        }
+    }
+
+    /// Returns a text that was laid out ahead, and shares its blocks with the views of this frame.
+    ///
+    /// - Returns: The text, or `nil` if it does not wait for a view.
+    func text(_ text: String, mathDelimiters: MarkdownMathDelimiters) -> PreparedText? {
+        let found = waiting.filter { $0.text.isText(text, with: mathDelimiters) }
+        for text in found where sharedTexts.insert(text.number).inserted {
+            blocks(under: text.text.blocks.conditions).share(text.text.blocks)
+        }
+        return found.first?.text
+    }
+
+    /// Lets go of a text in the next frame, because it is on screen now.
+    ///
+    /// - Parameters:
+    ///   - text: The text.
+    ///   - conditions: The conditions of the view. The same text laid out under others goes on
+    ///     waiting.
+    func viewDidShow(_ text: PreparedText, under conditions: Conditions) {
+        for waiting in waiting
+        where waiting.text.isText(text.text, with: text.mathDelimiters)
+            && waiting.text.blocks.conditions.isSame(as: conditions)
+        {
+            shownTexts.insert(waiting.number)
+            scheduleDrop()
+        }
+    }
+
+    private func removeWaitingTexts(where isRemoved: (WaitingText) -> Bool) {
+        let removed = waiting.filter(isRemoved)
+        waiting.removeAll(where: isRemoved)
+        for text in removed {
+            byteCount -= text.byteCount
+            text.text.blocks.release()
+        }
+    }
+
+    /// Drops every text that waits for a view.
+    @objc package func removeAllWaitingTexts() {
+        removeWaitingTexts { _ in true }
     }
 
     /// Returns the blocks laid out in this frame under the same conditions, to which the caller
@@ -119,21 +279,33 @@ package final class RecentBlockLayouts {
         if let blocks = kept.first(where: { $0.conditions.isSame(as: conditions) }) {
             return blocks
         }
-        if kept.isEmpty {
-            nextFrame { [weak self] in
-                self?.removeAll()
-            }
-        }
+        scheduleDrop()
         let blocks = Blocks(conditions)
         kept.append(blocks)
         return blocks
     }
 
-    private func removeAll() {
+    private func scheduleDrop() {
+        guard !isDropScheduled else {
+            return
+        }
+        isDropScheduled = true
+        nextFrame { [weak self] in
+            self?.frameDidEnd()
+        }
+    }
+
+    /// Drops what the views of a frame shared, and the texts that one of them showed.
+    private func frameDidEnd() {
+        isDropScheduled = false
         let dropped = kept
         kept = []
+        sharedTexts = []
         for blocks in dropped {
             blocks.release()
         }
+        let shown = shownTexts
+        shownTexts = []
+        removeWaitingTexts { shown.contains($0.number) }
     }
 }

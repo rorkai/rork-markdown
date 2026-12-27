@@ -400,9 +400,10 @@ struct MarkdownStyleInputs: Equatable {
 /// A theme and its layout style, which the views with equal themes share.
 ///
 /// Each new view needs a style in its first frame, and building one resolves every font of the
-/// theme. The views of a conversation usually share a theme, so a view whose theme equals the
-/// theme of the last style built takes that style. Only the views hold the style, so it goes
-/// away with the last of them.
+/// theme. The views of a conversation usually share a few themes, so a view takes the style that
+/// another view with an equal theme has. A view can also show blocks that were laid out ahead only
+/// in the same style. Only the views and the texts that were laid out ahead hold the style, so it
+/// goes away with the last of them.
 @MainActor
 final class SharedLayoutStyle {
     /// The theme that the style comes from.
@@ -411,7 +412,12 @@ final class SharedLayoutStyle {
     /// The layout style of ``theme``.
     let style: LayoutStyle
 
-    private static weak var last: SharedLayoutStyle?
+    private struct Reference {
+        weak var style: SharedLayoutStyle?
+    }
+
+    /// The styles built so far that something still holds, and some that nothing holds any more.
+    private static var references: [Reference] = []
 
     private init(theme: MarkdownTheme) {
         self.theme = theme
@@ -421,13 +427,16 @@ final class SharedLayoutStyle {
     /// Returns the shared style of a theme.
     ///
     /// - Parameter theme: The theme of the view.
-    /// - Returns: The last style built if its theme equals `theme`, and otherwise a new style.
+    /// - Returns: The style of an equal theme if something holds one, and otherwise a new style.
     static func of(_ theme: MarkdownTheme) -> SharedLayoutStyle {
-        if let last, last.theme == theme {
-            return last
+        for reference in references {
+            if let style = reference.style, style.theme == theme {
+                return style
+            }
         }
+        references.removeAll { $0.style == nil }
         let shared = SharedLayoutStyle(theme: theme)
-        last = shared
+        references.append(Reference(style: shared))
         return shared
     }
 }

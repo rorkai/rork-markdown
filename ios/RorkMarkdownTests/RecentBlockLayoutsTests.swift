@@ -51,7 +51,7 @@ private final class ViewsOfOneRow {
     private let codeColors = RecentCodeColors(byteLimit: 100_000)
 
     init() {
-        blocks = RecentBlockLayouts { [frames] in frames.schedule($0) }
+        blocks = RecentBlockLayouts(byteLimit: .max) { [frames] in frames.schedule($0) }
     }
 
     /// Creates a reply whose first layout has all the time that it needs, or none.
