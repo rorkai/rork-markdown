@@ -910,6 +910,35 @@ mod tests {
         }
     }
 
+    /// Three equal bullets on one line, or a bullet beside a thematic break of the same mark, are a
+    /// break and not a list.
+    #[test]
+    fn bullets_that_would_be_a_thematic_break_go_on_two_lines() {
+        let cases = [
+            (
+                "- Monday\n  - Morning\n\n    -\n\n    Call Anna\n- Tuesday",
+                "-\n\n    Call Anna\n- Tuesday",
+                "- -\n    -\n\n    Call Anna\n- Tuesday",
+            ),
+            (
+                "1. Monday\n   * Morning\n\n     * *\n         *\n\n     Call Anna\n2. Tuesday",
+                "* *\n         *\n\n     Call Anna\n2. Tuesday",
+                "1. * *\n       *\n         *\n\n     Call Anna\n2. Tuesday",
+            ),
+            (
+                "-\n  ---\n  Monday\n- Tuesday",
+                "-\n  ---\n  Monday\n- Tuesday",
+                "-\n  ---\n  Monday\n- Tuesday",
+            ),
+            ("- ***\n- Tuesday", "- ***\n- Tuesday", "- ***\n- Tuesday"),
+        ];
+        for (reply, selected, expected) in cases {
+            let selection = select(reply, selected);
+            assert_eq!(written(&selection), expected, "{reply:?}");
+            assert_eq!(run(&selection), Ok(()), "{reply:?}");
+        }
+    }
+
     /// Each selection starts or ends beside marks that the reply shows as text. The Markdown of the
     /// part turns them into formatting, and a change that solves a case moves it to the test above.
     #[test]
