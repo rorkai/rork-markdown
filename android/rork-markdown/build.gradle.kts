@@ -72,6 +72,7 @@ val coreFiles =
         repository.files("Cargo.toml", "Cargo.lock", "rust-toolchain.toml"),
     )
 val testCoreBuild = layout.buildDirectory.dir("core/test")
+val emulatorLevels = listOf(29, 34)
 
 val buildTestCore = tasks.register<Exec>("buildTestCore") {
     inputs.files(coreFiles).withPathSensitivity(PathSensitivity.RELATIVE)
@@ -97,7 +98,7 @@ android {
 
     testOptions {
         managedDevices {
-            for (level in listOf(29, 34)) {
+            for (level in emulatorLevels) {
                 localDevices.create("api$level") {
                     device = "Pixel 4"
                     apiLevel = level
@@ -121,6 +122,10 @@ android {
             )
         }
     }
+}
+
+for ((earlier, later) in emulatorLevels.zipWithNext()) {
+    tasks.named { it == "api${later}Setup" }.configureEach { mustRunAfter("api${earlier}Setup") }
 }
 
 androidComponents {
