@@ -8,9 +8,6 @@ use super::{LayoutFragment, LayoutInput, Line, Paragraph, Rectangle, TextExtent}
 use crate::geometry::LineGroups;
 use crate::table::CellAlignment;
 
-/// The most in points that drawing a row on whole pixels can move its ink.
-const DRAWING_SHIFT: f64 = 0.5;
-
 /// A cell of a table row with the place of its column.
 #[derive(Debug)]
 pub struct RowCell<'a, G: ?Sized> {
@@ -42,6 +39,8 @@ pub struct RowMetrics {
     pub border_width: f64,
     /// Whether the table starts at the right.
     pub is_right_to_left: bool,
+    /// The most that drawing the row on whole pixels can move its ink down.
+    pub drawing_shift: f64,
 }
 
 /// Lays out the cells of a table row side by side.
@@ -86,7 +85,7 @@ pub fn layout_row<G: LineGroups + ?Sized>(
     for ((cell, top), ink) in cells.iter().zip(tops).zip(ink) {
         let top = top + room;
         let below = (cell.fragment.height + metrics.bottom_padding)
-            .max(ink.1 + DRAWING_SHIFT + metrics.border_width);
+            .max(ink.1 + metrics.drawing_shift + metrics.border_width);
         bottom = bottom.max(top + below);
         let lines = line_places(cell, metrics.is_right_to_left);
         row.add_cell(cell, &lines, top, first_paragraph);

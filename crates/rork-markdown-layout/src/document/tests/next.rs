@@ -4,12 +4,12 @@ use std::fmt::Write;
 use std::ops::Range;
 use std::sync::Arc;
 
-use rork_markdown_core::TextCounts;
+use rork_markdown_core::{RecordKind, TextCounts};
 
 use super::{App, LINE_HEIGHT, Page, assert_near, height};
 use crate::document::{
-    DocumentLayoutChange, DocumentOptions, DocumentStyle, ElementRequest, FragmentMetrics,
-    LayoutElements, LayoutJob, RecentLayouts, VisibleAreaOptions,
+    DocumentLayoutChange, ElementRequest, FragmentMetrics, KeptFragments, LayoutElements,
+    LayoutJob, RecentLayouts, VisibleAreaOptions,
 };
 use crate::table::{CellWidths, RowWidths, TableMeasures};
 
@@ -26,18 +26,34 @@ impl LayoutElements<()> for App {
     fn row(
         &mut self,
         _: &ElementRequest<'_>,
-        _: &TableMeasures,
+        table: &TableMeasures,
         minimum_height: f64,
     ) -> (FragmentMetrics, ()) {
+        self.row_columns.push(table.columns().clone());
         (height(LINE_HEIGHT.max(minimum_height)), ())
     }
 
-    fn row_widths(&mut self, _: &ElementRequest<'_>) -> Option<RowWidths> {
-        None
+    fn row_widths(&mut self, row: &ElementRequest<'_>) -> Option<RowWidths> {
+        let records = row.element.records.iter();
+        let cells = records.filter(|record| record.kind == RecordKind::Cell);
+        let widths = cells.enumerate().map(|(column, cell)| {
+            #[expect(clippy::cast_precision_loss, reason = "the cells are short")]
+            let text = (cell.end - cell.start) as f32 * 7.0;
+            CellWidths {
+                column,
+                text,
+                word: text,
+                piece: 0.0,
+            }
+        });
+        Some(RowWidths {
+            cells: widths.collect(),
+            direction: None,
+        })
     }
 
-    fn cell_widths(&mut self, _: &ElementRequest<'_>, _: usize) -> Option<CellWidths> {
-        None
+    fn cell_widths(&mut self, row: &ElementRequest<'_>, column: usize) -> Option<CellWidths> {
+        self.row_widths(row)?.cells.get(column).copied()
     }
 
     fn has_room(&mut self, _: &ElementRequest<'_>, _: &TableMeasures) -> bool {
@@ -52,9 +68,8 @@ impl LayoutElements<()> for App {
 
 impl Page {
     /// Shows a document in which a view drew the top while the rest waits for a job.
-    fn drawn(text: &str, options: DocumentOptions) -> Self {
-        let mut page = Self::new(options);
-        page.push(text);
+    fn drawn(text: &str) -> Self {
+        let mut page = Self::of(text);
         page.layout.set_visible_area(0.0, SCREEN);
         page.show(0.0);
         page.layout.did_draw();
@@ -71,7 +86,7 @@ impl Page {
         self.layout.set_visible_area(visible.start, height);
         let options = VisibleAreaOptions {
             follows_anchor: true,
-            is_shared: false,
+            ..VisibleAreaOptions::default()
         };
         self.layout.layout_visible(visible, options, &mut self.app)
     }
@@ -119,9 +134,9 @@ fn block_count(job: Option<LayoutJob>) -> usize {
 
 #[test]
 fn blocks_near_the_visible_area_come_first_and_do_not_hold_the_others_back() {
-    let mut page = Page::drawn(&paragraphs(150), DocumentOptions::default());
+    let mut page = Page::drawn(&paragraphs(150));
     page.finish_every_job();
-    page.layout.set_width(200.0, &mut page.app);
+    page.set_width(200.0, KeptFragments::All);
     let first = page.layout.height() / 2.0;
     page.layout.set_visible_area(first, SCREEN);
 
@@ -136,7 +151,7 @@ fn blocks_near_the_visible_area_come_first_and_do_not_hold_the_others_back() {
 
 #[test]
 fn a_scroll_lays_out_only_what_it_shows_and_keeps_the_text_there() {
-    let mut page = Page::drawn(&paragraphs(300), DocumentOptions::default());
+    let mut page = Page::drawn(&paragraphs(300));
     let top = page.layout.height() / 2.0;
     assert!(page.layout.needs_layout(top..top + SCREEN));
     page.show(top);
@@ -152,7 +167,7 @@ fn a_scroll_lays_out_only_what_it_shows_and_keeps_the_text_there() {
 
 #[test]
 fn the_first_screen_of_an_awaited_text_shows_in_one_frame() {
-    let mut page = Page::new(DocumentOptions::default());
+    let mut page = Page::new();
     let text = paragraphs(300);
     page.layout.set_visible_area(0.0, SCREEN);
     let _ = page
@@ -204,11 +219,7 @@ fn a_second_view_of_a_text_takes_the_layouts_of_the_first_one() {
     assert!(first.layout.needs_first_layout());
 
     let mut other = Page::of(&text);
-    let style = DocumentStyle {
-        letter_height: 14.0,
-        ..DocumentStyle::clone(&other.layout.style)
-    };
-    let _ = other.layout.set_style(Arc::new(style), &mut other.app);
+    other.change_style(KeptFragments::All, |style| style.letter_height = 14.0);
     other
         .layout
         .layout_from_top(Some(&mut recent), &mut other.app);
@@ -216,17 +227,106 @@ fn a_second_view_of_a_text_takes_the_layouts_of_the_first_one() {
 }
 
 #[test]
-fn blocks_off_screen_keep_their_heights_at_a_new_width_until_the_host_says_so() {
-    let options = DocumentOptions {
-        estimates_new_widths: true,
-        ..DocumentOptions::default()
+fn a_new_style_drops_the_fragments_that_the_host_does_not_keep() {
+    let kept_blocks = |kept| {
+        let mut page = Page::drawn(&paragraphs(4));
+        page.finish_every_job();
+        let second = page.layout.fragments(0.0..f64::INFINITY).nth(1);
+        let second = second.map(|place| (place.id, place.id));
+        page.layout.set_selection(second);
+        let earlier_height = page.blocks()[0].height;
+        page.change_style(kept, |style| style.body.line_height *= 2.0);
+        let blocks = page.blocks().into_iter().enumerate();
+        let kept = blocks.filter(|(_, block)| {
+            let is_kept = block.fragment_count > 0;
+            let growth = block.height - earlier_height;
+            assert_eq!(growth > 0.0, !is_kept, "{block:?}");
+            is_kept
+        });
+        kept.map(|(index, _)| index).collect::<Vec<_>>()
     };
-    let mut page = Page::drawn(&paragraphs(300), options);
+    assert_eq!(kept_blocks(KeptFragments::All), [0, 1, 2, 3]);
+    assert_eq!(kept_blocks(KeptFragments::SelectedOrLong), [1]);
+    assert_eq!(kept_blocks(KeptFragments::None), [0; 0]);
+}
+
+#[test]
+fn fragments_of_an_earlier_width_and_style_leave_their_own_height_behind() {
+    let mut page = Page::drawn(&paragraphs(4));
+    page.finish_every_job();
+    let heights = |page: &Page| page.blocks().iter().map(|block| block.height).collect();
+    let earlier: Vec<f64> = heights(&page);
+    let style = Arc::clone(&page.layout.style);
+    page.set_width(150.0, KeptFragments::All);
+    page.change_style(KeptFragments::All, |style| style.body.line_height *= 2.0);
+    assert_eq!(heights(&page), earlier);
+    let kept = KeptFragments::None;
+    let _ = page
+        .layout
+        .set_width_and_style(300.0, style, kept, &mut page.app);
+    assert_eq!(page.blocks()[0].fragment_count, 0);
+    assert_eq!(heights(&page), earlier);
+}
+
+#[test]
+fn a_height_that_a_block_keeps_off_screen_belongs_to_the_width_of_its_fragments() {
+    let mut page = Page::drawn(&paragraphs(300));
+    page.finish_every_job();
+    let earlier_height = page.layout.height();
+    page.set_width(150.0, KeptFragments::All);
+    page.layout.keep_heights_off_screen();
+    page.set_width(300.0, KeptFragments::None);
+    page.layout.update_heights_off_screen(&mut page.app);
+    assert_eq!(page.blocks()[200].fragment_count, 0);
+    assert_near(page.layout.height(), earlier_height);
+}
+
+#[test]
+fn a_frame_lays_out_an_element_as_long_as_the_host_allows() {
+    let mut page = Page::of(&"word ".repeat(1_000));
+    page.show(0.0);
+    assert!(!page.has_layout_at(0.0));
+    let options = VisibleAreaOptions {
+        longest_element: 5_000,
+        ..VisibleAreaOptions::default()
+    };
+    page.layout
+        .layout_visible(0.0..SCREEN, options, &mut page.app);
+    assert!(page.has_layout_at(0.0));
+}
+
+#[test]
+fn rows_that_a_frame_with_more_time_adds_to_a_table_take_its_columns() {
+    let rows = "| a | b |\n".repeat(40);
+    let long = "| a word of 26 letters in all | b |\n";
+    let mut page = Page::of(&format!("| a | b |\n|---|---|\n{rows}{long}"));
+    for (longest_element, bottom) in [(20, 100.0), (2_048, 300.0)] {
+        let options = VisibleAreaOptions {
+            longest_element,
+            ..VisibleAreaOptions::default()
+        };
+        page.layout
+            .layout_visible(0.0..bottom, options, &mut page.app);
+    }
+    let columns = &page.app.row_columns;
+    assert_eq!((columns.len(), page.blocks()[0].fragment_count), (15, 15));
+    assert!(columns.iter().all(|other| *other == columns[0]));
+
+    page.finish_every_job();
+    let columns = &page.app.row_columns[15..];
+    assert_eq!(columns.len(), 42);
+    assert_ne!(columns[0], page.app.row_columns[0]);
+}
+
+#[test]
+fn blocks_off_screen_keep_their_heights_at_a_new_width_until_the_host_says_so() {
+    let mut page = Page::drawn(&paragraphs(300));
     page.finish_every_job();
     let earlier_height = page.layout.height();
     page.layout.keep_heights_off_screen();
-    let told = page.layout.height_at_width(150.0, &mut page.app);
-    page.layout.set_width(150.0, &mut page.app);
+    let kept = KeptFragments::SelectedOrLong;
+    let told = page.layout.height_at_width(150.0, kept, &mut page.app);
+    page.set_width(150.0, kept);
     assert_near(page.layout.height(), told);
     assert!(told < earlier_height * 1.1);
 
@@ -263,7 +363,7 @@ fn a_shorter_result_leaves_the_fragments_after_it_in_place() {
 
 #[test]
 fn blocks_of_a_first_screen_that_the_host_did_not_take_still_get_a_layout() {
-    let mut page = Page::new(DocumentOptions::default());
+    let mut page = Page::new();
     let text = paragraphs(300);
     page.layout.set_visible_area(0.0, SCREEN);
     let _ = page
@@ -290,10 +390,10 @@ fn a_scroll_up_ends_when_the_estimated_places_of_elements_overlap() {
     let long = format!("- {}\n", "a".repeat(55));
     let text = format!("{}- a\n{}", long.repeat(4), long.repeat(3));
     for top in 0..150 {
-        let mut page = Page::new(DocumentOptions::default());
-        let mut style = DocumentStyle::clone(&page.layout.style);
-        style.body.paragraph_spacing = -25.0;
-        let _ = page.layout.set_style(Arc::new(style), &mut page.app);
+        let mut page = Page::new();
+        page.change_style(KeptFragments::All, |style| {
+            style.body.paragraph_spacing = -25.0;
+        });
         page.push(&text);
         let top = f64::from(top);
         page.show_area(top..top + 1.0);
@@ -308,7 +408,7 @@ fn a_scroll_up_ends_when_the_estimated_places_of_elements_overlap() {
 fn an_edit_shows_if_an_older_job_ends_before_that_of_the_first_screen() {
     let above = paragraphs(100);
     let text = |first: &str, second: &str| format!("{above}\n- {first}\n- {second}\n- end\n");
-    let mut page = Page::new(DocumentOptions::default());
+    let mut page = Page::new();
     page.layout.set_visible_area(0.0, SCREEN);
     let counts = TextCounts::from_bytes(text("one", "two").as_bytes());
     let _ = page.layout.wait_for_blocks(counts, &mut page.app);

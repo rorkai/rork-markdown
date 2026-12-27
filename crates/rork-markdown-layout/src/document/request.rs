@@ -120,7 +120,14 @@ pub struct BlockRequest<'a> {
     /// Whether the block keeps the fragments after `range`, whose elements did not change.
     pub(super) keeps_fragments_after: bool,
     pub(super) limit: Limit,
+    /// The most UTF-16 code units in an element that is laid out outside a job.
+    pub(super) longest_element: usize,
     pub(super) measuring: TableMeasuring,
+    /// Whether the new rows of a table join those that it shows, and so take their columns.
+    ///
+    /// A frame that lays out longer elements than the one before could otherwise measure every row,
+    /// and find other columns than the estimate that the earlier rows lie in.
+    pub(super) joins_rows: bool,
     table: Option<TableRequest>,
 }
 
@@ -238,7 +245,7 @@ impl BlockRequest<'_> {
 
     /// Returns whether a frame has time for an element, which every element has in a job.
     fn has_time_for(&self, index: usize) -> bool {
-        self.is_in_job || self.element(index).element.text.len() <= LARGEST_FRAME_ELEMENT
+        self.is_in_job || self.element(index).element.text.len() <= self.longest_element
     }
 
     /// Returns the result of the layout of some elements from an index on.
@@ -424,6 +431,9 @@ impl BlockRequest<'_> {
         host: &mut dyn LayoutElements<T>,
     ) -> Option<MeasuredTable> {
         let table = self.table.as_ref()?;
+        if self.joins_rows && table.measured.is_some() {
+            return table.measured.clone();
+        }
         let text = if self.card_insets.quote_rules.is_empty() {
             &self.style.table
         } else {
@@ -449,7 +459,7 @@ impl BlockRequest<'_> {
                 left_padding: self.style.cell_left_padding,
                 right_padding: self.style.cell_right_padding,
             },
-            longest_row: (!measures_every_row).then_some(LARGEST_FRAME_ELEMENT),
+            longest_row: (!measures_every_row).then_some(self.longest_element),
             shown_rows: shown.as_deref(),
         };
         let rows: Vec<&TextElement> = self.elements.iter().map(Arc::as_ref).collect();
@@ -517,7 +527,7 @@ impl<T> DocumentLayout<T> {
         let items = block.elements.items();
         let end = range.end.min(items.len());
         let range = range.start.min(end)..end;
-        let card_insets = self.insets(block, style, host);
+        let card_insets = Self::insets(block, style, self.width, host);
         let is_table = !block.is_plain_text() && block.elements.kind() == Some(RecordKind::Table);
         let (elements, elements_start) = if is_table {
             (items, 0)
@@ -539,7 +549,9 @@ impl<T> DocumentLayout<T> {
             range,
             keeps_fragments_after: false,
             limit: Limit::HOST,
+            longest_element: LARGEST_FRAME_ELEMENT,
             measuring: TableMeasuring::Later,
+            joins_rows: false,
             table: is_table.then(|| self.table_request(index, &card_insets, style)),
             card_insets,
         }

@@ -580,6 +580,7 @@ fn row(is_right_to_left: bool, second: CellAlignment) -> Result<LayoutFragment> 
         bottom_padding: 6.0,
         border_width: 1.0,
         is_right_to_left,
+        drawing_shift: 0.5,
     };
     with_fragment(font()?, "a\u{2028}p", &[plain(3)], &style, |first| {
         with_fragment(font()?, "T ", &[run], &style, |other| {

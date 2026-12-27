@@ -17,6 +17,10 @@ use super::{RmdFontState, RmdLayoutFragment, status, values};
 use crate::{Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RmdStatus};
 use crate::{clear, guarded, panic_if_selected};
 
+/// The most in points that drawing a row can move its ink down to put it on whole pixels, on a
+/// screen with 2 pixels per point or more.
+const DRAWING_SHIFT: f64 = 0.5;
+
 /// Where a cell lies in its row, in points.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(C)]
@@ -241,6 +245,7 @@ impl RmdRowPlacement {
                 bottom_padding: self.bottom_padding,
                 border_width: self.border_width,
                 is_right_to_left: self.is_right_to_left,
+                drawing_shift: DRAWING_SHIFT,
             },
             least_wrapping_width: self.least_wrapping_width,
         }

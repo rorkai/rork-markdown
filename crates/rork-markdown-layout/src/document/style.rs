@@ -43,6 +43,10 @@ pub struct DocumentStyle {
     /// The distance from the top of the card of a code block to the baseline of the name of its
     /// language, or `None` for a card without a header.
     pub code_header_baseline: Option<f64>,
+    /// The most that drawing can move the ink of a line down to put the line on a whole pixel.
+    ///
+    /// The height of a pixel is always enough, which is half a point at 2 pixels per point.
+    pub drawing_shift: f64,
 }
 
 /// A value for each kind of block.

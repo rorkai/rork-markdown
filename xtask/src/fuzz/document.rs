@@ -1,8 +1,10 @@
 //! The places of the blocks of a document while its text streams.
 //!
-//! A stand-in for the platform gives every element a height that follows from its text and the
-//! width alone, so a streamed document has to end with the places of one that is laid out whole.
+//! A stand-in for the platform gives every element a height that follows from its text, the width
+//! and the style alone, so a streamed document has to end with the places of one that is laid out
+//! whole. Its lengths are whole numbers, so the places of the document have to be too.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -12,8 +14,9 @@ use rork_markdown_layout::content::{
     DocumentContent, DocumentContentChange, PartContent, TextElement,
 };
 use rork_markdown_layout::document::{
-    BlockValues, DocumentLayout, DocumentLayoutChange, DocumentOptions, DocumentStyle,
-    ElementRequest, FragmentMetrics, Host, LayoutElements, LayoutJob, VisibleAreaOptions,
+    BlockPlace, BlockValues, DocumentLayout, DocumentLayoutChange, DocumentStyle, ElementRequest,
+    FragmentMetrics, FragmentPlace, Host, KeptFragments, LayoutElements, LayoutJob,
+    VisibleAreaOptions,
 };
 use rork_markdown_layout::style::Padding;
 use rork_markdown_layout::table::{CellWidths, RowWidths, TableMeasures};
@@ -29,9 +32,15 @@ const LAST_WIDTH: f64 = 320.0;
 /// The most jobs that the end of a document may take.
 const LARGEST_JOB_COUNT: usize = 10_000;
 
+/// The left edges and the widths of the columns that a row of a table was laid out in, which are
+/// empty for another element.
+type Columns = Vec<(f64, f64)>;
+
 /// A document that a view shows, scrolls and draws between the steps of a case.
 pub struct Page {
-    layout: DocumentLayout<()>,
+    layout: DocumentLayout<Columns>,
+    style: Arc<DocumentStyle>,
+    was_drawn: bool,
     platform: Platform,
     job: Option<LayoutJob>,
     first_screen_jobs: Vec<LayoutJob>,
@@ -42,12 +51,11 @@ pub struct Page {
 
 impl Default for Page {
     fn default() -> Self {
-        let options = DocumentOptions {
-            estimates_new_widths: true,
-            ..DocumentOptions::default()
-        };
+        let style = Arc::new(style(LINE_HEIGHT));
         Self {
-            layout: DocumentLayout::new(LAST_WIDTH, Arc::new(style()), options),
+            layout: DocumentLayout::new(LAST_WIDTH, Arc::clone(&style)),
+            style,
+            was_drawn: false,
             platform: Platform::default(),
             job: None,
             first_screen_jobs: Vec::new(),
@@ -72,6 +80,12 @@ impl Page {
         self.random = Random::for_case(self.layout.revision(), self.layout.height().to_bits());
         if starts_over && self.random.one_in(2) {
             self.wait();
+        }
+        if self.layout.blocks().len() == 0 {
+            let first = content.part(0);
+            let first = first.and_then(|(_, elements)| elements.elements().first());
+            self.platform.draws_tall_ink =
+                first.is_some_and(|first| first.text.len().is_multiple_of(2));
         }
         let before = self.anchored();
         let applied = self.layout.apply(
@@ -108,10 +122,14 @@ impl Page {
         whole: &DocumentContent,
         change: &DocumentContentChange,
     ) -> Result<(), String> {
-        let _ = self.layout.set_width(LAST_WIDTH, &mut self.platform);
+        if *self.style != style(LINE_HEIGHT) {
+            self.style = Arc::new(style(LINE_HEIGHT));
+        }
+        let _ = self.show_at(LAST_WIDTH, KeptFragments::All);
         let _ = self.layout.update_heights_off_screen(&mut self.platform);
         self.layout_rest()?;
         let mut other = Self::default();
+        other.platform.draws_tall_ink = self.platform.draws_tall_ink;
         let _ = other
             .layout
             .apply(whole, change, true, false, &mut other.platform);
@@ -144,6 +162,7 @@ impl Page {
             random: Random::for_case(self.layout.revision(), self.layout.height().to_bits()),
             ..Self::default()
         };
+        page.platform.draws_tall_ink = self.platform.draws_tall_ink;
         page.wait();
         let _ = page
             .layout
@@ -201,17 +220,52 @@ impl Page {
                 self.layout.update_heights_off_screen(&mut self.platform),
             ),
             8 => ("a measurement", self.measure()),
-            _ => ("a new width", self.resize()),
+            _ => ("a new width or style", self.resize(content)?),
         };
         self.check(name, content, before, change)
     }
 
-    fn resize(&mut self) -> DocumentLayoutChange {
+    /// Shows the document at another width, in another style or both, and checks that its height is
+    /// the one that it gave for the width before.
+    ///
+    /// That height counts the room that the document leaves for ink outside a box and for markers
+    /// beside a card. The room goes with their fragments, so a document with such ink or markers is
+    /// left out.
+    fn resize(&mut self, content: &DocumentContent) -> Result<DocumentLayoutChange, String> {
         if self.random.one_in(2) {
             self.layout.keep_heights_off_screen();
         }
-        let width = *self.random.pick(&[LAST_WIDTH, 500.0, 90.0]);
-        self.layout.set_width(width, &mut self.platform)
+        let kept = *self.random.pick(&[
+            KeptFragments::All,
+            KeptFragments::SelectedOrLong,
+            KeptFragments::None,
+        ]);
+        let width = *self
+            .random
+            .pick(&[LAST_WIDTH, 500.0, 90.0, self.layout.width()]);
+        let expected = self.layout.height_at_width(width, kept, &mut self.platform);
+        let is_new_style = self.random.one_in(3);
+        if is_new_style {
+            let line_height = *self.random.pick(&[LINE_HEIGHT, 33.0]);
+            self.style = Arc::new(style(line_height));
+        }
+        let change = self.show_at(width, kept);
+        let height = self.layout.height();
+        let has_markers = (0..content.part_count()).any(|index| is_marker(content, index));
+        let is_exact =
+            self.was_drawn && !is_new_style && !has_markers && !self.platform.draws_tall_ink;
+        if is_exact && (height - expected).abs() > 1e-6 {
+            return Err(format!(
+                "the document has the height {height} at the width {width}, but gave {expected}"
+            ));
+        }
+        Ok(change)
+    }
+
+    fn show_at(&mut self, width: f64, kept: KeptFragments) -> DocumentLayoutChange {
+        let style = Arc::clone(&self.style);
+        self.layout
+            .set_width_and_style(width, style, kept, &mut self.platform)
     }
 
     fn scroll(&mut self) {
@@ -219,6 +273,11 @@ impl Page {
         let part = self.random.below(1_000) as f64 / 1_000.0;
         let height = *self.random.pick(&[0.0, 100.0, 700.0]);
         let top = part * self.layout.height();
+        let top = if self.random.one_in(2) {
+            top.floor()
+        } else {
+            top
+        };
         self.layout.set_visible_area(top, height);
     }
 
@@ -229,6 +288,7 @@ impl Page {
         let options = VisibleAreaOptions {
             follows_anchor: true,
             is_shared: false,
+            longest_element: *self.random.pick(&[20, 2_048]),
         };
         let mut change = DocumentLayoutChange::default();
         if self.layout.needs_layout(visible.clone()) || self.random.one_in(4) {
@@ -240,6 +300,7 @@ impl Page {
             self.take_first_screen_job();
         }
         self.layout.did_draw();
+        self.was_drawn = true;
         if self.random.one_in(2)
             && let Some(generation) = self.unseen.take()
         {
@@ -301,14 +362,75 @@ impl Page {
         Ok(())
     }
 
+    /// Returns whether no block ends below the one after it.
+    ///
+    /// Only markers do, until their card is laid out, and a search can miss them until then.
+    fn has_ends_in_order(&self) -> bool {
+        let blocks = self.layout.blocks();
+        blocks.map(|block| block.top + block.height).is_sorted()
+    }
+
     fn anchored(&self) -> Anchored {
         let anchor = self.layout.anchor();
         let mut fragments = self.layout.fragments(anchor..anchor + 1.0);
+        let is_sure = !self.platform.draws_tall_ink && self.has_ends_in_order();
         let holds = |heights: Range<f64>| heights.contains(&anchor);
         let fragment = fragments
             .find(|place| holds(place.top..place.top + place.fragment.metrics.height))
+            .filter(|_| is_sure)
             .map(|place| (place.serial, place.top));
         Anchored { anchor, fragment }
+    }
+
+    /// Checks that every place is a whole number, that the rows of a table lie in the same columns,
+    /// and that a search finds the blocks and the fragments around the anchor.
+    fn check_places(&self, name: &str) -> Result<(), String> {
+        let blocks = self.layout.blocks();
+        let tops = blocks.flat_map(|block| [block.top, block.height]);
+        let fragments = self.layout.fragments(0.0..f64::INFINITY);
+        let tops = tops.chain(fragments.map(|place| place.top));
+        if let Some(place) = tops
+            .chain([self.layout.height()])
+            .find(|&place| !is_whole(place))
+        {
+            return Err(format!("a place is {place} after {name}"));
+        }
+        let mut rows = HashMap::new();
+        for place in self.layout.fragments(0.0..f64::INFINITY) {
+            let columns = &place.fragment.value;
+            if rows.entry(place.id.block).or_insert(columns) != &columns {
+                return Err(format!("a table has rows in other columns after {name}"));
+            }
+        }
+        if !self.has_ends_in_order() {
+            return Ok(());
+        }
+        let area = self.layout.anchor() - 30.0..self.layout.anchor() + 90.0;
+        let expected = self.layout.blocks().filter(|block| {
+            let bottom = block.top + block.height + block.bottom_padding;
+            bottom > area.start && block.top - block.top_padding < area.end
+        });
+        let found = ids(self.layout.blocks_in(area.clone()));
+        let expected = ids(expected);
+        if found != expected {
+            return Err(format!(
+                "a search in {area:?} after {name} finds the blocks {found:?}, not {expected:?}"
+            ));
+        }
+        let expected = self.layout.fragments(0.0..f64::INFINITY).filter(|place| {
+            let metrics = &place.fragment.metrics;
+            let (ink_top, ink_bottom) = metrics.ink.unwrap_or_default();
+            let bottom = place.top + metrics.height.max(ink_bottom);
+            bottom > area.start && place.top + ink_top.min(0.0) < area.end
+        });
+        let serial = |place: FragmentPlace<'_, Columns>| place.serial;
+        let found = self.layout.fragments_drawing_in(area.clone());
+        if !found.map(serial).eq(expected.map(serial)) {
+            return Err(format!(
+                "a search in {area:?} after {name} finds other fragments than those that draw there"
+            ));
+        }
+        Ok(())
     }
 
     /// Checks that the blocks lie one below the other, and that the anchor and the text there moved as
@@ -320,14 +442,10 @@ impl Page {
         before: Anchored,
         change: DocumentLayoutChange,
     ) -> Result<(), String> {
+        self.check_places(name)?;
         let mut bottom = 0.0;
         for (index, block) in self.layout.blocks().enumerate() {
-            let first = content
-                .part(index)
-                .and_then(|(_, elements)| elements.elements().first());
-            if block.height <= 0.0
-                || first.is_some_and(|element| element.content == PartContent::Marker)
-            {
+            if block.height <= 0.0 || is_marker(content, index) {
                 continue;
             }
             if block.top - block.top_padding < bottom - 1e-6 {
@@ -343,6 +461,11 @@ impl Page {
         if (moved - reported).abs() > 1e-6 {
             return Err(format!(
                 "the anchor moved by {moved} after {name}, but the document reports {reported}"
+            ));
+        }
+        if is_whole(before.anchor) && !is_whole(reported) {
+            return Err(format!(
+                "the document moves an anchor at a whole number by {reported} after {name}"
             ));
         }
         let Some((serial, top)) = before.fragment else {
@@ -362,11 +485,31 @@ impl Page {
     }
 }
 
+/// Returns whether a part of a document holds the markers beside the card below it.
+fn is_marker(content: &DocumentContent, index: usize) -> bool {
+    let part = content.part(index);
+    let first = part.and_then(|(_, elements)| elements.elements().first());
+    first.is_some_and(|element| element.content == PartContent::Marker)
+}
+
+/// Returns the blocks with a height among some, by their ids.
+fn ids(blocks: impl Iterator<Item = BlockPlace>) -> Vec<(u64, u64)> {
+    let shown = blocks.filter(|block| block.height > 0.0);
+    shown.map(|block| (block.id, block.version)).collect()
+}
+
+/// Returns whether a number is whole but for the error of a few sums.
+fn is_whole(number: f64) -> bool {
+    (number - number.round()).abs() < 1e-6
+}
+
 /// The anchor before a step.
 #[derive(Clone, Copy)]
 struct Anchored {
     anchor: f64,
     /// The fragment whose box holds it, by its serial number, with its top.
+    ///
+    /// It is `None` if tall ink of another element can hold the anchor.
     fragment: Option<(u64, f64)>,
 }
 
@@ -375,6 +518,8 @@ struct Anchored {
 struct Platform {
     /// How many more questions it has time for.
     time: usize,
+    /// Whether the ink of some elements reaches past their boxes.
+    draws_tall_ink: bool,
 }
 
 impl Host for Platform {
@@ -387,22 +532,32 @@ impl Host for Platform {
     }
 }
 
-impl LayoutElements<()> for Platform {
-    fn element(&mut self, element: &ElementRequest<'_>) -> (FragmentMetrics, ()) {
+impl LayoutElements<Columns> for Platform {
+    fn element(&mut self, element: &ElementRequest<'_>) -> (FragmentMetrics, Columns) {
         #[expect(clippy::cast_precision_loss, reason = "an element is short")]
         let width = element.element.text.len() as f64 * 8.0;
         let lines = (width / element.block.width.max(1.0)).ceil().max(1.0);
         let leading_spacing = if element.index > 0 { 4.0 } else { 0.0 };
-        (metrics(lines * LINE_HEIGHT, leading_spacing), ())
+        let line_height = element.block.style.body.line_height;
+        let mut metrics = metrics(lines * line_height, leading_spacing);
+        if self.draws_tall_ink && element.element.text.len().is_multiple_of(5) {
+            metrics.ink = Some((-7.0, metrics.height + 9.0));
+            metrics.clear_ink = metrics.ink;
+        }
+        (metrics, Vec::new())
     }
 
     fn row(
         &mut self,
-        _: &ElementRequest<'_>,
-        _: &TableMeasures,
+        row: &ElementRequest<'_>,
+        table: &TableMeasures,
         minimum_height: f64,
-    ) -> (FragmentMetrics, ()) {
-        (metrics(LINE_HEIGHT.max(minimum_height), 0.0), ())
+    ) -> (FragmentMetrics, Columns) {
+        let line_height = row.block.style.table.line_height;
+        let columns = table.columns().columns.iter();
+        let columns = columns.map(|column| (column.left, column.width));
+        let metrics = metrics(line_height.max(minimum_height), 0.0);
+        (metrics, columns.collect())
     }
 
     fn row_widths(&mut self, row: &ElementRequest<'_>) -> Option<RowWidths> {
@@ -410,7 +565,7 @@ impl LayoutElements<()> for Platform {
         let cells = records.filter(|record| record.kind == RecordKind::Cell);
         let cells = cells.enumerate().map(|(column, cell)| {
             #[expect(clippy::cast_precision_loss, reason = "a cell is short")]
-            let text = (cell.end - cell.start) as f32 * 8.0;
+            let text = (cell.end - cell.start) as f32 * 7.0;
             CellWidths {
                 column,
                 text,
@@ -451,10 +606,10 @@ fn metrics(height: f64, leading_spacing: f64) -> FragmentMetrics {
     }
 }
 
-fn style() -> DocumentStyle {
+fn style(line_height: f64) -> DocumentStyle {
     let text = TextMetrics {
         point_size: 16.0,
-        line_height: LINE_HEIGHT,
+        line_height,
         paragraph_spacing: 4.0,
         block_spacing: SPACING,
     };
@@ -487,5 +642,6 @@ fn style() -> DocumentStyle {
         },
         has_background: BlockValues::default(),
         code_header_baseline: Some(17.0),
+        drawing_shift: 0.5,
     }
 }

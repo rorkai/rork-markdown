@@ -181,9 +181,11 @@ pub(super) struct Block<T> {
     /// The estimated height of the elements below the fragments, or of the whole block before it
     /// has any.
     estimate: f64,
-    /// The earlier width of the document that the height of the block belongs to while the block
-    /// waits for [`update_heights_off_screen`](super::DocumentLayout::update_heights_off_screen), or
-    /// `None` if it does not wait.
+    /// The width of the document that the height of the block belongs to while the block waits for
+    /// [`update_heights_off_screen`](super::DocumentLayout::update_heights_off_screen), or `None`
+    /// if it does not wait.
+    ///
+    /// It is an earlier one, except for a block that a view showed until the latest width.
     pub(super) earlier_width: Option<f64>,
     pub(super) top: f64,
     /// The distance from the top of the card to the end of the markers beside it, or 0 without them.
@@ -397,20 +399,21 @@ impl<T> Block<T> {
     ///
     /// An element that has a fragment of the latest text lies at its exact place. The elements above
     /// the first fragment share the height above it in proportion to their estimated heights, and
-    /// those below the last one share the rest of the block in the same way. If the fragments show an
-    /// older text, every place is estimated. The estimated heights of all elements must have been
-    /// summed.
+    /// those below the last one share the rest of the block in the same way. If the fragments show
+    /// an older text, every place is estimated. An estimated place is a whole number of points from
+    /// the place that it follows from, rounded down so that the last element keeps a height. The
+    /// estimated heights of all elements must have been summed.
     pub(super) fn element_top(&self, element: usize) -> f64 {
         let heights = &self.estimated_heights;
         let count = self.elements.len();
         let shown = self.fragments.first().zip(self.fragments.last());
         let Some((first, last)) = shown.filter(|_| self.is_current()) else {
             let scale = self.height().max(0.0) / heights.before(count).max(1.0);
-            return heights.before(element) * scale;
+            return (heights.before(element) * scale).floor();
         };
         if element < self.first_fragment {
             let above = heights.before(self.first_fragment).max(1.0);
-            return heights.before(element) * (first.offset.max(0.0) / above);
+            return (heights.before(element) * (first.offset.max(0.0) / above)).floor();
         }
         if let Some(placed) = self.fragment(element) {
             return placed.offset;
@@ -418,7 +421,7 @@ impl<T> Block<T> {
         let end = heights.before(self.fragments_end());
         let bottom = last.bottom();
         let scale = (self.height() - bottom).max(0.0) / (heights.before(count) - end).max(1.0);
-        bottom + (heights.before(element) - end) * scale
+        bottom + ((heights.before(element) - end) * scale).floor()
     }
 }
 
