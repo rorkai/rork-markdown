@@ -318,6 +318,9 @@ package final class ReplyDocument {
         in layout: ReplyLayout,
         style: SharedLayoutStyle? = nil
     ) async -> RecentBlockLayouts.PreparedText? {
+        guard !Task.isCancelled else {
+            return nil
+        }
         if !mathDelimiters.isEmpty {
             layout.style.formulaFonts.prepare(
                 beside: layout.style.body.font,
