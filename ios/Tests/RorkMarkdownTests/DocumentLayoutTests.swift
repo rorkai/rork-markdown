@@ -690,6 +690,40 @@ func newWidthKeepsALineBelowLowInk() async throws {
     #expect(abs(moved) < 1, "The line moved by \(moved)")
 }
 
+/// A paragraph longer than a frame lays out keeps its earlier layout until a job has the new one.
+@MainActor
+@Test("A long paragraph above the reader's line takes its new height without moving the line")
+func paragraphAboveTheReadersLineTakesItsNewHeight() async throws {
+    let sentence = "A sentence that takes other lines at another width. "
+    let long = TestBlock.paragraph([.text(String(repeating: sentence, count: 60))])
+    let read = TestBlock.paragraph([.text(String(repeating: sentence, count: 10))])
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let layout = makePendingLayout(TestDocument([long, read, read]), jobs: jobs)
+    await layout.waitForLayout()
+    layout.didDraw()
+    let narrow = layout.allFragments()[1]
+    let lineStart = narrow.layout.offset(closestTo: 0, onLine: 1)
+    let anchor = narrow.top + 2
+    func distance() throws -> CGFloat {
+        let paragraph = try #require(layout.allFragments().first { $0.id == narrow.id })
+        return paragraph.top + paragraph.layout.caretRect(at: lineStart).minY - layout.anchor
+    }
+    ensureLayoutAsAView(layout, in: anchor..<(anchor + 400))
+    let expected = try distance()
+    jobs.isHolding = true
+    layout.estimatesNewWidths = true
+
+    layout.setWidth(700)
+    layout.ensureLayout(in: layout.anchor..<(layout.anchor + 400), followsAnchor: true)
+    #expect(abs(try distance() - expected) < 1)
+    jobs.isHolding = false
+    jobs.startNext()
+    await layout.waitForLayout()
+    let moved = try distance() - expected
+    #expect(abs(moved) < 1, "The line moved by \(moved)")
+}
+
 @MainActor
 @Test(
     "A new width keeps a paragraph on screen that is too long to lay out within a frame",

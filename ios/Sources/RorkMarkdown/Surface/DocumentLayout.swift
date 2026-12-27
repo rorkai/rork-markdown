@@ -5845,6 +5845,9 @@ package final class DocumentLayout {
         {
             return anchorBeforeNewLayout
         }
+        if let location = locateAnchorFromReadersParagraph() {
+            return location
+        }
         guard anchor > 0 else {
             return nil
         }
@@ -5889,6 +5892,43 @@ package final class DocumentLayout {
             version: entry.version,
             element: position < entry.fragments.count ? entry.firstFragmentIndex + position : nil,
             distanceBelowFragment: anchor - entry.top - fragmentTop,
+            distanceBelowBlock: anchor - entry.top,
+            isInInk: false
+        )
+    }
+
+    /// Returns where the anchor is from the fragment with the line that the reader read on from
+    /// before the latest new width, or `nil` if they have scrolled since.
+    ///
+    /// The line can start below the anchor, while the paragraph above it holds the anchor and takes
+    /// its new height later.
+    private func locateAnchorFromReadersParagraph() -> AnchorLocation? {
+        guard let line = lineAtAnchor, abs(line.anchor - anchor) < 1,
+            let index = positions[line.key], entries[index].version == line.version
+        else {
+            return nil
+        }
+        let entry = entries[index]
+        guard let fragment = entry.fragments[safe: line.element - entry.firstFragmentIndex],
+            anchor < entry.top + fragment.offset + fragment.layout.height
+        else {
+            lineAtAnchor = nil
+            return nil
+        }
+        if line.element == 0, anchor < entry.top {
+            return .aboveText(
+                y: anchor,
+                key: entry.key,
+                version: entry.version,
+                distanceBelowPadding: anchor - entry.top + padding(of: entry).top
+            )
+        }
+        return .inside(
+            y: anchor,
+            key: entry.key,
+            version: entry.version,
+            element: line.element,
+            distanceBelowFragment: anchor - entry.top - fragment.offset,
             distanceBelowBlock: anchor - entry.top,
             isInInk: false
         )
