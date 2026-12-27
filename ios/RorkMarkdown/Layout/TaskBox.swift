@@ -10,6 +10,9 @@ package struct TaskBox: Equatable, Sendable {
     /// The UTF-16 offset in the reply's source where the task's marker starts, such as `[ ]`.
     package var markerStart: Int
 
+    /// Whether the box has a check mark.
+    package var isChecked: Bool
+
     /// The frame of the box, in the coordinates of its unit.
     package var frame: CGRect
 

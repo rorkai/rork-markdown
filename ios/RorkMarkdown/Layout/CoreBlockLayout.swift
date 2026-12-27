@@ -652,6 +652,7 @@ package final class CoreBlockLayout: UnitLayout {
                     taskBoxes.append(
                         TaskBox(
                             markerStart: Int(marker.source_start),
+                            isChecked: marker.kind == RMD_LIST_MARKER_COMPLETED_TASK,
                             frame: shape.frame,
                             line: index,
                             textEdge: line.is_right_to_left ? extent.left : extent.right,

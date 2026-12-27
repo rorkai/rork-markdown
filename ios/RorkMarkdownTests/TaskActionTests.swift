@@ -186,7 +186,8 @@ func actionRunsForTheTouchedTask(newText: String, expected: String?) async throw
     let reply = try await ReactingReply("Intro\n\n- [ ] one\n- [ ] two")
     let responder = try #require(reply.hosted.surface.taskResponder)
     let box = try #require(reply.boxes.last)
-    let touched = try #require(responder.task(markedAt: box.box.markerStart))
+    #expect(responder.task(markedAt: box.box.markerStart, isChecked: true) == nil)
+    let touched = try #require(responder.task(markedAt: box.box.markerStart, isChecked: false))
     reply.hosted.document.update(text: newText, isComplete: true)
     #expect(responder.perform(touched) == (expected != nil))
     #expect(reply.checked == [expected].compactMap(\.self))
@@ -199,6 +200,7 @@ func voiceOverTogglesTasks() async throws {
         "Intro\n\n- [ ] one [link](https://example.com)\n- [x] two\n- three"
     )
     let elements = try #require(
+        ("Intro\n\n- [ ] one\n- [ ] call", nil),
         reply.hosted.surface.accessibilityElements as? [UIAccessibilityElement]
     )
     var toggles: [String?] {

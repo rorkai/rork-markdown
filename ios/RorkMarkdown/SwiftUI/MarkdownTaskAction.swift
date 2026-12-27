@@ -68,6 +68,20 @@ public struct MarkdownTask: Equatable, Sendable {
     /// Returns whether two tasks have the same place after the same text and are both checked or both
     /// not.
     ///
+    /// Returns whether a text starts like the text that the reader saw, up to the end of the line
+    /// with the task.
+    ///
+    /// The line can be longer by now, because it grows while the text streams in. Another text can
+    /// have the same marker in the same place, such as the next message that a view shows, and its
+    /// line then differs.
+    func hasSameLine(in text: String) -> Bool {
+        let shown = textThroughMarker.base
+        let line = shown.utf8[markerRange.upperBound...].prefix {
+            $0 != UInt8(ascii: "\n") && $0 != UInt8(ascii: "\r")
+        }
+        return text.utf8.starts(with: shown.utf8[..<line.endIndex])
+    }
+
     /// The comparison goes by the bytes of the text up to the end of the marker, and not by the text
     /// after it.
     public static func == (first: MarkdownTask, second: MarkdownTask) -> Bool {
@@ -158,10 +172,14 @@ package struct TaskResponder {
         self.taskAction = taskAction
     }
 
-    /// Returns the task whose marker starts at an offset of the text on the screen, or `nil` if the
-    /// document shows another text by now.
-    func task(markedAt markerStart: Int) -> MarkdownTask? {
-        document.task(markedAt: markerStart)
+    /// Returns the task whose box the reader sees.
+    ///
+    /// - Parameters:
+    ///   - markerStart: The UTF-16 offset of the task's marker in the text on the screen.
+    ///   - isChecked: Whether the box on the screen has a check mark.
+    /// - Returns: The task, or `nil` if the box on the screen is older than the text.
+    func task(markedAt markerStart: Int, isChecked: Bool) -> MarkdownTask? {
+        document.task(markedAt: markerStart).flatMap { $0.isChecked == isChecked ? $0 : nil }
     }
 
     /// Runs the action for a task that the reader saw, unless the newest text no longer has it.

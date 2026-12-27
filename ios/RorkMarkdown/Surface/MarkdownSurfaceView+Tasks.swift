@@ -14,7 +14,7 @@ extension MarkdownSurfaceView: UIGestureRecognizerDelegate {
         shouldReceive touch: UITouch
     ) -> Bool {
         touchedTask = reactingTaskBox(at: touch.location(in: self)).flatMap {
-            taskResponder?.task(markedAt: $0.box.markerStart)
+            taskResponder?.task(markedAt: $0.box.markerStart, isChecked: $0.box.isChecked)
         }
         return true
     }

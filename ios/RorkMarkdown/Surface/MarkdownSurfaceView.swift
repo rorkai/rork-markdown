@@ -72,6 +72,7 @@ package final class MarkdownSurfaceView: UIView {
             heightAfterLatestPass = nil
             shownResets = reply?.resets ?? 0
             shownUpdateCount = reply?.updateCount ?? 0
+            touchedTask = nil
             clearSelection()
             replyDidChange(anchorShift: change.shift, startsOver: change.removesPlace)
         }
@@ -1150,6 +1151,7 @@ package final class MarkdownSurfaceView: UIView {
 
     @objc private func didTap(_ recognizer: UITapGestureRecognizer) {
         if let touchedTask {
+            self.touchedTask = nil
             taskResponder?.perform(touchedTask)
             stopWaitingForSecondTap()
         } else if let link = link(at: recognizer.location(in: self)) {

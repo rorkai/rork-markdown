@@ -661,7 +661,7 @@ final class SpokenUnitElement: CardContentElement {
             return true
         }
         guard let responder = surface.taskResponder, let task = reactingTask,
-            let shown = responder.task(markedAt: task.markerStart)
+            let shown = responder.task(markedAt: task.markerStart, isChecked: task.isChecked)
         else {
             return false
         }

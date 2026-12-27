@@ -388,11 +388,11 @@ package final class ReplyDocument {
     /// Returns a task of an earlier text as the newest text has it.
     ///
     /// - Parameter task: The task.
-    /// - Returns: The task with its place in ``latestText``, or `nil` if that text differs up to the
-    ///   end of the marker or no longer has a task there.
+    /// - Returns: The task with its place in ``latestText``, or `nil` if that text differs before the
+    ///   end of the task's line or no longer has a task there.
     func latest(_ task: MarkdownTask) -> MarkdownTask? {
         let latestText = latestText
-        guard let latest = task.located(in: latestText),
+        guard task.hasSameLine(in: latestText), let latest = task.located(in: latestText),
             layout.hasTask(markedAt: latest.markerRange.lowerBound.utf16Offset(in: latestText))
         else {
             return nil
