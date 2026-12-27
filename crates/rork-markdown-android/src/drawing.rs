@@ -1,4 +1,4 @@
-//! What a part of a document draws, as numbers that the Kotlin class `Drawing` reads.
+//! What a part of a document draws, as numbers that the Kotlin class `DrawingPlayer` reads.
 
 use std::iter;
 

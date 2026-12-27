@@ -326,7 +326,7 @@ fn whole(distance: f64) -> i32 {
 /// # Safety
 ///
 /// As for [`borrow`] with a [`Slot`].
-unsafe fn work<T>(
+unsafe fn with_document<T>(
     document: i64,
     work: impl FnOnce(&mut Document) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
@@ -357,7 +357,7 @@ unsafe extern "system" fn append(
     unsafe {
         call(environment, |environment| {
             let text = environment.all_bytes(text)?;
-            work(document, |document| {
+            with_document(document, |document| {
                 document.append(&text);
                 let wait = document.content.hidden_wait();
                 Ok(wait.and_then(|start| start.try_into().ok()).unwrap_or(-1))
@@ -374,7 +374,7 @@ unsafe extern "system" fn finish(
     // SAFETY: As in `append`.
     unsafe {
         call(environment, |_| {
-            work(document, |document| {
+            with_document(document, |document| {
                 document.finish();
                 Ok(())
             })
@@ -390,7 +390,7 @@ unsafe extern "system" fn show_waiting_text(
     // SAFETY: As in `append`.
     unsafe {
         call(environment, |_| {
-            work(document, |document| {
+            with_document(document, |document| {
                 document.show_waiting_text();
                 Ok(())
             })
@@ -413,7 +413,7 @@ unsafe extern "system" fn layout(
                 Failure::IllegalArgument("The style has a number that is no size.".to_owned())
             })?;
             let fonts = share::<FontState>(fonts);
-            work(document, |document| {
+            with_document(document, |document| {
                 let height = document.layout(fonts, &sizes, f64::from(width))?;
                 Ok(whole(height.ceil()))
             })
@@ -429,7 +429,7 @@ unsafe extern "system" fn places(
     // SAFETY: As in `append`.
     unsafe {
         call(environment, |environment: &Environment| {
-            work(document, |document| {
+            with_document(document, |document| {
                 environment.byte_array(&document.places())
             })
         })
@@ -448,7 +448,7 @@ unsafe extern "system" fn drawing(
     // SAFETY: As in `append`.
     unsafe {
         call(environment, |environment: &Environment| {
-            work(document, |document| {
+            with_document(document, |document| {
                 let drawing = document.drawing(serial.cast_unsigned(), top.into());
                 environment.byte_array(drawing.map_or(&[], Drawing::bytes))
             })
