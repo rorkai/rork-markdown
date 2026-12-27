@@ -1,0 +1,171 @@
+package com.rork.markdown.core
+
+import com.rork.markdown.drawing.DocumentPlaces
+import com.rork.markdown.text.DocumentStyle
+import com.rork.markdown.text.FontState
+import java.lang.ref.Reference
+import java.lang.ref.WeakReference
+import java.nio.ByteBuffer
+
+/**
+ * The document of the core, which holds a text and its layout.
+ *
+ * Every call belongs on the main thread, also while [workers] lay out a part of the text, because
+ * no two calls may use the document at the same time. Distances are in pixels, and heights count
+ * from the top of the text.
+ *
+ * @param onLayoutChanged Runs after the workers laid out more of the text.
+ */
+internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoCloseable {
+    private val document = CoreObject(this, CoreLibrary.documentCreate(), CoreLibrary::documentFree)
+
+    /** The threads that lay out the text, which a test replaces to decide when they run. */
+    var workers: LayoutWorkers = SharedLayoutWorkers
+
+    /** The height of the text, with estimates for what is not laid out. */
+    val height: Int
+        get() = call(CoreLibrary::documentHeight)
+
+    /** A number that changes when the places of the fragments do. */
+    val revision: Long
+        get() = call(CoreLibrary::documentRevision)
+
+    /** Whether the document got its first text and waits for [measure] to lay it out. */
+    val needsFirstLayout: Boolean
+        get() = call(CoreLibrary::documentNeedsFirstLayout)
+
+    /** Throws an [IllegalStateException] when the document is closed. */
+    fun requireOpen() {
+        document.requireAddress()
+    }
+
+    /**
+     * Reads more of the text.
+     *
+     * @return Where the text at the end starts that the core hides because it can still become a
+     *   formula, in UTF-16 code units from the start of the whole text, or -1 when it hides none.
+     */
+    fun append(text: String): Int =
+        call { CoreLibrary.documentAppend(it, text.encodeToByteArray()) }
+
+    /** Ends the text. */
+    fun finish() {
+        call(CoreLibrary::documentFinish)
+    }
+
+    /** Shows the text that the core hides because it can still become a formula. */
+    fun showWaitingText() {
+        call(CoreLibrary::documentShowWaitingText)
+    }
+
+    /** Lays out all of the text, and returns its height. */
+    fun layout(fonts: FontState, style: DocumentStyle, width: Int): Int =
+        call { document ->
+            fonts.call { CoreLibrary.documentLayout(document, it, style.numbers, width) }
+        }
+
+    /**
+     * Returns the height at a width, and lays out the start of the text if it has no layout yet.
+     *
+     * A document that a view drew keeps the width that it has until [setWidth].
+     *
+     * @param nanoseconds The time after which the first layout starts no more text. The height of
+     *   what it does not reach is estimated.
+     */
+    fun measure(fonts: FontState, style: DocumentStyle, width: Int, nanoseconds: Long): Int =
+        call { document ->
+            fonts.call {
+                CoreLibrary.documentMeasure(document, it, style.numbers, width, nanoseconds)
+            }
+        }
+
+    /** Drops the layout for one at another width, unless the document has that width. */
+    fun setWidth(width: Int) {
+        call { CoreLibrary.documentSetWidth(it, width) }
+    }
+
+    /**
+     * Notes what the screen shows, where the workers then start.
+     *
+     * The text at the top is what the reader reads. [takeShift] tells how far it moves.
+     */
+    fun setVisibleArea(top: Int, height: Int) {
+        call { CoreLibrary.documentSetVisibleArea(it, top, height) }
+    }
+
+    /**
+     * Lays out the text of the visible area that has only an estimated height.
+     *
+     * A paragraph that takes too long for a frame waits for the workers, and nothing shows in its
+     * place until then.
+     *
+     * @param nanoseconds The time for the text around the visible area, which only the first call
+     *   lays out.
+     */
+    fun layoutVisible(nanoseconds: Long) {
+        call { CoreLibrary.documentLayoutVisible(it, nanoseconds) }
+    }
+
+    /** Lays out all of the text in some heights, for a picture that no frame waits for. */
+    fun layoutArea(top: Int, bottom: Int) {
+        call { CoreLibrary.documentLayoutArea(it, top, bottom) }
+    }
+
+    /** Returns whether some heights show text that has only an estimated height. */
+    fun needsLayout(top: Int, bottom: Int): Boolean =
+        call { CoreLibrary.documentNeedsLayout(it, top, bottom) }
+
+    /** Returns how far the text at the top of the visible area moved down since the last call. */
+    fun takeShift(): Int = call(CoreLibrary::documentTakeShift)
+
+    /** Returns where the fragments of the latest layout lie. */
+    fun places(): DocumentPlaces = DocumentPlaces(call(CoreLibrary::documentPlaces))
+
+    /** Returns what a fragment of the latest layout draws. */
+    fun drawing(fragment: DocumentPlaces.Fragment): ByteBuffer =
+        ByteBuffer.wrap(call { CoreLibrary.documentDrawing(it, fragment.serial, fragment.top) })
+
+    /**
+     * Lets the workers lay out the next part of the text, unless they do so already or nothing
+     * waits.
+     *
+     * The next part follows by itself only when [onLayoutChanged] calls this again. The workers
+     * hold no strong reference to the document, so the garbage collector can free one that the app
+     * lost.
+     */
+    fun startJob() {
+        val address = call(CoreLibrary::documentTakeJob)
+        if (address == 0L) return
+        val job = LayoutJob(address)
+        val document = WeakReference(this)
+        val workers = workers
+        workers.run(job::run) {
+            try {
+                document.get()?.install(job)
+            } finally {
+                workers.run(job::close)
+            }
+        }
+    }
+
+    private fun install(job: LayoutJob) {
+        if (!document.isOpen) return
+        call { document -> job.use { CoreLibrary.documentInstall(document, it) } }
+        onLayoutChanged()
+    }
+
+    /** Frees the document and stops its job. Closing it again does nothing. */
+    override fun close() {
+        checkMainThread()
+        document.close()
+    }
+
+    private inline fun <T> call(work: (Long) -> T): T {
+        checkMainThread()
+        try {
+            return work(document.requireAddress())
+        } finally {
+            Reference.reachabilityFence(this)
+        }
+    }
+}

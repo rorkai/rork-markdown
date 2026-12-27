@@ -434,7 +434,13 @@ A point of the layout is a pixel on Android. The view gives the core a style who
 
 The list names each color by its purpose, such as the text or the rule of a quote. Kotlin looks the color up in the theme when it draws, so the light and the dark theme share a layout.
 
-The view does not do everything yet. It lays out on the main thread, and it draws the fragments outside the screen too. A formula shows its TeX source and an image its alternative text. A table that is too wide gets narrower columns, because it does not scroll yet. TalkBack cannot read the text, and a reader cannot select it or open its links.
+Before each frame, the view lays out the text on the screen on the main thread. Two other threads lay out the rest and start near the screen. A job works on a copy of what it needs, so the document can change or close in the meantime. Results that come after a new width or a new style are dropped. Until a job reaches a text, its height is an estimate.
+
+When the text above the screen gets its exact height, the text on the screen must stay where it is. A `ScrollView` in a fling takes back a move of its position before it draws (Android 14 and 16, 2026-12-27). The view therefore moves its text inside itself at first. Once the text has rested for ten frames, the view takes its whole height, and the scrolling view moves by the same distance in that frame.
+
+A paragraph with more than 8,192 UTF-16 code units of source takes too long for one frame, so its place stays empty until its job is done. On emulators with Android 14 and 16, where jobs took 4 and 12 times as long as usual, no frame of a fling, a far jump or a turn had an empty place in a text with paragraphs of 2,500 or 5,000 characters. With paragraphs of 20,000 characters, a far jump left it empty for 16 frames or more (2026-12-27).
+
+The view does not do everything yet. It draws the fragments outside the screen too. A formula shows its TeX source and an image its alternative text. A table that is too wide gets narrower columns, because it does not scroll yet. TalkBack cannot read the text, and a reader cannot select it or open its links.
 
 ## Selection, hit testing and accessibility
 

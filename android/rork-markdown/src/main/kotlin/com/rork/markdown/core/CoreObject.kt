@@ -20,6 +20,10 @@ internal class CoreObject(
 ) : PhantomReference<Any>(owner, unreachable), AutoCloseable {
     private val address = AtomicLong(address)
 
+    /** Whether nothing freed the object yet. */
+    val isOpen: Boolean
+        get() = address.get() != 0L
+
     init {
         open.add(this)
         while (true) {

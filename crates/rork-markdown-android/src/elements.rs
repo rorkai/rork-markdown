@@ -2,6 +2,8 @@
 
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use rork_markdown_layout::attributed_text::StyledParagraphs;
 use rork_markdown_layout::block_text::{
@@ -31,13 +33,26 @@ use crate::style::{self, Color, Sizes};
 const ROW: (f64, f64) = (0.0, f64::INFINITY);
 
 /// What the document keeps for an element that is laid out.
+#[derive(Clone)]
 pub struct Fragment {
     pub drawing: Drawing,
     /// Where the card that holds the element lies.
     pub card_insets: CardInsets,
 }
 
+/// When a layout stops that no frame needs whole.
+#[derive(Clone)]
+pub enum Stop {
+    /// Nothing stops the layout, because the caller needs it whole.
+    Never,
+    /// The time that a frame has for text outside the visible area is over.
+    At(Instant),
+    /// The document has no use for the results of the job any more.
+    Set(Arc<AtomicBool>),
+}
+
 /// Lays out elements in one style and in one font state.
+#[derive(Clone)]
 pub struct Elements {
     fonts: FontState,
     sizes: Sizes,
@@ -47,9 +62,11 @@ pub struct Elements {
     /// The fonts of the style that some text took so far, by their numbers.
     found: Vec<(u32, FontTraits, Option<StyleFont>)>,
     narrowed: Option<NarrowedColumns>,
+    stop: Stop,
 }
 
 /// The columns of the table that got narrower last, which each of its rows takes.
+#[derive(Clone)]
 struct NarrowedColumns {
     columns: TableColumns,
     room: Range<f64>,
@@ -80,7 +97,13 @@ impl Elements {
             marker_widths: fonts.state.marker_widths(),
             found,
             narrowed: None,
+            stop: Stop::Never,
         })
+    }
+
+    /// Sets when a layout stops that no frame needs whole.
+    pub fn set_stop(&mut self, stop: Stop) {
+        self.stop = stop;
     }
 
     /// Returns whether the elements lay out in the fonts of a state and in some sizes.
@@ -417,6 +440,14 @@ impl LayoutElements<Fragment> for Elements {
 
     fn has_room(&mut self, _: &ElementRequest<'_>, _: &TableMeasures) -> bool {
         true
+    }
+
+    fn goes_on(&mut self) -> bool {
+        match &self.stop {
+            Stop::Never => true,
+            Stop::At(end) => Instant::now() < *end,
+            Stop::Set(is_stopped) => !is_stopped.load(Ordering::Relaxed),
+        }
     }
 }
 
