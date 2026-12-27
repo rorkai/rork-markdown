@@ -90,8 +90,8 @@ impl<T> DocumentLayout<T> {
             return;
         }
         let Some(kept) = self.kept_fragment_count(block, &result) else {
+            self.queue.set(result.block, 0);
             self.dropped.results.push(result);
-            self.blocks[index].pending = Some(0);
             return;
         };
         let mut added = result.fragments;
@@ -119,22 +119,24 @@ impl<T> DocumentLayout<T> {
         block.stack_fragments(kept);
         block.first_fragment = 0;
         block.shown_revision = Some(result.revision);
-        let changed_from = (result.revision != block.revision).then(|| block.pending.unwrap_or(0));
+        let changed_from =
+            (result.revision != block.revision).then(|| self.queue.first(block.id).unwrap_or(0));
         block.keep_table(result.table, &self.style, changed_from);
         block.fragments_style = Some(Arc::clone(&self.style));
         block.fragments_width = Some(self.width);
         block.fragments_insets = result.card_insets;
         block.is_partial = !result.is_complete;
         if result.is_complete {
-            block.estimate = 0.0;
+            block.set_estimate(0.0);
             if result.revision == block.revision {
-                block.pending = None;
+                self.queue.remove(block.id);
             }
         } else {
-            block.wait_from(end);
-            let elements = end..block.elements.len();
+            let shown = block.fragments.len();
+            self.queue.add(block.id, shown);
+            let elements = shown..block.elements.len();
             let estimate = self.estimate(index, elements, self.width, host);
-            self.blocks[index].estimate = estimate;
+            self.blocks[index].set_estimate(estimate);
         }
         self.include_fragments(index, kept..kept + added_count);
         self.first_layout.has_fragments = true;
