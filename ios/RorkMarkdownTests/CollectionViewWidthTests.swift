@@ -342,8 +342,8 @@ private final class ListOfReplies {
     ///
     /// - Returns: The layout of the reply that the cell shows then.
     func showOtherReply(inRow row: Int) throws -> ReplyLayout {
-        let cell = try #require(cell(ofRow: row))
-        cell.contentConfiguration = Self.content(
+        let shownCell = try #require(cell(ofRow: row))
+        shownCell.contentConfiguration = Self.content(
             ofRow: row + 2,
             .long,
             adjustsScroll: adjustsScroll
@@ -380,7 +380,7 @@ private final class ListOfReplies {
             return nil
         }
         let layers = sequence(first: surface.layer) { $0.superlayer }.prefix { $0 !== view.layer }
-        let top = layers.reduce(0) { top, layer in
+        let top = layers.reduce(CGFloat(0)) { top, layer in
             let height =
                 layer.bounds.height
                 + layer.startOfAnimations(of: "bounds.size", \.cgSizeValue.height)
