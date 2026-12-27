@@ -91,6 +91,7 @@ func lineThatMovesDownInATurnStartsAtItsPlace() async throws {
 @Test("The first line of a document that fits on the screen starts a turn near its place")
 func documentThatFitsStaysAtTheTopWhenATurnStarts() async throws {
     let list = try await ListOfDocuments(.short, rows: 1)
+    try await list.waitForExactHeights()
     let height = try #require(list.cell(ofRow: 0)).bounds.height
     try #require(height < list.view.bounds.height)
     let distance = try #require(list.distanceOfFirstLineFromTop)
@@ -105,6 +106,7 @@ func documentThatFitsStaysAtTheTopWhenATurnStarts() async throws {
 @Test("The first line of a list that no longer fits on the screen starts a turn near its place")
 func documentThatNoLongerFitsStartsATurnNearItsPlace() async throws {
     let list = try await ListOfDocuments(.fitsAtTheSmallerWidth, rows: 1)
+    try await list.waitForExactHeights()
     try #require(list.end < 0)
     let distance = try #require(list.distanceOfTextFromTop)
     list.startTurn()
@@ -301,6 +303,9 @@ private final class MessageCell: UICollectionViewListCell {
 /// two changes of their height in the test runner.
 @MainActor
 private final class ListOfDocuments {
+    /// The margin above and below the document of each row.
+    private static let margin: CGFloat = 60
+
     let view: ScrolledCollectionView
     private let adjustsScroll: Bool
     private let window: UIWindow
@@ -351,7 +356,7 @@ private final class ListOfDocuments {
                 .markdownScrollAdjustmentDisabled(!adjustsScroll)
                 .dynamicTypeSize(.large)
         }
-        .margins(.vertical, 60)
+        .margins(.vertical, margin)
     }
 
     private static func text(ofRow row: Int, _ length: DocumentLength) -> String {
@@ -519,5 +524,34 @@ private final class ListOfDocuments {
             await surface.layout?.waitForLayout()
         }
         window.layoutIfNeeded()
+    }
+
+    /// Lays the window out until every row on screen has the exact height of its document.
+    ///
+    /// Documents that first show within a few milliseconds of each other share the time for their
+    /// first layouts, also across tests. A document that finds none left can first show with an
+    /// estimated height. If its row misses the exact height, the view asks for it at the next frame.
+    ///
+    /// Call this only for short documents. In the test runner, the cell of a long one can stop
+    /// following its height, as `docs/Testing.md` says.
+    func waitForExactHeights() async throws {
+        for _ in 0..<100 where !rowsHaveExactHeights {
+            await withCheckedContinuation { continuation in
+                NextFrame.main.schedule {
+                    continuation.resume()
+                }
+            }
+            window.layoutIfNeeded()
+        }
+        try #require(rowsHaveExactHeights)
+    }
+
+    private var rowsHaveExactHeights: Bool {
+        view.visibleCells.allSatisfy { cell in
+            let height = surfaces(in: cell).reduce(2 * Self.margin) {
+                $0 + ($1.layout?.height ?? 0)
+            }
+            return abs(cell.bounds.height - height) < 1
+        }
     }
 }

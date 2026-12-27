@@ -308,7 +308,7 @@ impl Collector<'_> {
             let mut text_run: Option<TextRun> = None;
             let mut text_run_start = 0;
             for glyph in group.glyphs_of(run) {
-                let down = offsets.next().unwrap_or(0.0);
+                let down = f64::from(offsets.next().unwrap_or(0.0));
                 let offset = start + u32::from(glyph.cluster);
                 if text_run.is_none_or(|text_run| offset >= text_run.end || offset < text_run_start)
                 {
@@ -362,13 +362,10 @@ impl Collector<'_> {
                 if is_underline
                     && !run.has_color_glyphs
                     && !is_crossed
-                    && let Some(outline) = cache.outline_below_baseline(run.font, font, glyph.id)
+                    && let Some(outline) =
+                        cache.outline_below_baseline(run.font, font, glyph.id, down)
                 {
-                    self.found.glyphs.push(CrossingGlyph {
-                        outline,
-                        x,
-                        down: f64::from(down),
-                    });
+                    self.found.glyphs.push(CrossingGlyph { outline, x, down });
                     if let Some(segment) = self.found.segments.last_mut() {
                         segment.glyphs.end = self.found.glyphs.len();
                     }
@@ -386,6 +383,11 @@ impl Collector<'_> {
     }
 
     /// Places the segments on the grapheme clusters of the line and sorts them from left to right.
+    ///
+    /// The first segment of its kind that reaches the start of a cluster covers the cluster. The
+    /// glyphs of a part of a formula all start there and can lie in several runs. The underlines of
+    /// the later runs lie right after the first one and have no width, so they join it and it breaks
+    /// around their ink too.
     fn place<G: LineGroups + ?Sized>(
         self,
         text: &mut Text<'_, G>,
@@ -406,12 +408,13 @@ impl Collector<'_> {
         cluster_ends.sort_by_key(|&(start, _)| start);
         let start = text.paragraph_start(lines[index].paragraph);
         let clusters = text.clusters(index, &lines[index]);
-        let mut is_claimed = [vec![false; clusters.len()], vec![false; clusters.len()]];
-        let owned: Vec<Option<Range<u32>>> = covered
+        let mut owners = [vec![None; clusters.len()], vec![None; clusters.len()]];
+        let owned: Vec<(Option<Range<u32>>, Option<usize>)> = covered
             .iter()
             .zip(&found.segments[first_segment..])
-            .map(|(covered, segment)| {
-                let is_claimed = &mut is_claimed[usize::from(segment.is_underline)];
+            .enumerate()
+            .map(|(position, (covered, segment))| {
+                let owners = &mut owners[usize::from(segment.is_underline)];
                 let known = cluster_ends.partition_point(|&(start, _)| start <= covered.last);
                 let end = known
                     .checked_sub(1)
@@ -423,31 +426,47 @@ impl Collector<'_> {
                 let from = covered.first.max(characters.start);
                 let next = clusters.partition_point(|cluster| start + cluster.text.start < from);
                 let mut owned: Option<Range<u32>> = None;
-                for (cluster, is_claimed) in clusters[next..].iter().zip(&mut is_claimed[next..]) {
+                let mut earlier = None;
+                for (cluster, owner) in clusters[next..].iter().zip(&mut owners[next..]) {
                     let first = start + cluster.text.start;
                     if first >= end {
                         break;
                     }
-                    if !*is_claimed {
-                        *is_claimed = true;
+                    if owner.is_some() {
+                        earlier = *owner;
+                    } else {
+                        *owner = Some(position);
                         let first = owned.map_or(first, |owned| owned.start);
                         owned = Some(first..start + cluster.text.end);
                     }
                 }
-                owned
+                (owned, earlier)
             })
             .collect();
-        for (segment, owned) in found.segments[first_segment..].iter_mut().zip(owned) {
-            if let Some(extent) = owned.and_then(|owned| text.extent(owned, index, lines)) {
-                (segment.left, segment.right) = extent;
+        let mut placed: Vec<(f64, Segment)> = Vec::with_capacity(owned.len());
+        for (mut segment, (owned, earlier)) in found.segments.drain(first_segment..).zip(owned) {
+            let mut key = segment.left;
+            if let Some(owned) = owned {
+                if let Some(extent) = text.extent(owned, index, lines) {
+                    (segment.left, segment.right) = extent;
+                    key = segment.left;
+                }
+            } else if segment.is_underline
+                && let Some((owner_key, owner)) = earlier.and_then(|earlier| placed.get(earlier))
+            {
+                (segment.left, segment.right) = (owner.right, owner.right);
+                key = *owner_key;
             }
+            placed.push((key, segment));
         }
-        found.segments[first_segment..].sort_by(|first, second| {
+        placed.sort_by(|(first, _), (second, _)| {
             first
-                .left
-                .partial_cmp(&second.left)
+                .partial_cmp(second)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
+        found
+            .segments
+            .extend(placed.into_iter().map(|(_, segment)| segment));
         found.lines.push(DecoratedLine {
             index,
             baseline: 0.0,

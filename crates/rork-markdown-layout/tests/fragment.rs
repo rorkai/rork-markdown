@@ -13,9 +13,12 @@ use rork_markdown_layout::fragment::{
     GlyphInkCache, LayoutFragment, LayoutInput, Paragraph, Rectangle, RowCell, RowMetrics, Shape,
     TextExtent, TextRun, TextWidths, layout, layout_row,
 };
+use rork_markdown_layout::math::{FormulaLayout, FormulaPiece, MathGlyph};
 use rork_markdown_layout::shape::{FontInstance, FontMatrix, FontMetrics};
 use rork_markdown_layout::table::{CellAlignment, MeasuredWords};
-use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun, Typesetter};
+use rork_markdown_layout::typesetter::{
+    InlineFormula, InlineObject, ParagraphStyle, StyleRun, Typesetter,
+};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -292,6 +295,109 @@ fn an_underline_breaks_around_descenders_and_a_strikethrough_does_not() -> Resul
     assert_eq!((struck.1[0], struck.1[2]), (0.0, 15.0));
     assert_eq!(*first, (RectangleKind::Underline, [0.0, 9.0, 5.0, 10.0]));
     assert_eq!(*second, (RectangleKind::Underline, [8.0, 9.0, 15.0, 10.0]));
+    Ok(())
+}
+
+#[test]
+fn an_underline_breaks_around_the_descenders_of_every_run_of_a_formula() -> Result {
+    assert_breaks_around_the_last_glyph_of_a_formula(4, 0.0)
+}
+
+#[test]
+fn an_underline_breaks_around_a_subscript_without_descenders() -> Result {
+    assert_breaks_around_the_last_glyph_of_a_formula(3, 2.0)
+}
+
+/// Asserts that the underline of a formula and the letter after it breaks around the formula's last
+/// glyph, which lies `y` points below the baseline in a smaller font, whichever of the two fonts
+/// comes first.
+///
+/// The indent makes the letter start a rounding error before the end of the formula.
+fn assert_breaks_around_the_last_glyph_of_a_formula(id: u16, y: f32) -> Result {
+    let first = MathGlyph {
+        id: 3,
+        point_size: 10.0,
+        advance: 5.0,
+        ..MathGlyph::default()
+    };
+    let last = MathGlyph {
+        id,
+        point_size: 9.0,
+        x: 5.0,
+        y,
+        advance: 5.0,
+        ..MathGlyph::default()
+    };
+    let formula = FormulaLayout {
+        width: 10.0,
+        height: 5.0,
+        depth: 3.0,
+        glyphs: vec![first, last],
+        rules: Vec::new(),
+        pieces: vec![FormulaPiece {
+            glyphs: 0..2,
+            right: 10.0,
+            height: 5.0,
+            depth: 3.0,
+            ..FormulaPiece::default()
+        }],
+        rows: Vec::new(),
+    };
+    let text = "\u{2066}x\u{2069}a";
+    let script = FontInstance {
+        point_size: 9.0,
+        ..font()?
+    };
+    let orders = [
+        ([font()?, script.clone()], [0, 1]),
+        ([script, font()?], [1, 0]),
+    ];
+    for (fonts, glyph_fonts) in orders {
+        let object = InlineObject::Formula(InlineFormula {
+            range: 0..7,
+            closed: true,
+            identity: 1,
+            layout: &formula,
+            glyph_fonts: &glyph_fonts,
+            style: 0,
+            error_style: 0,
+            rule_color: 0,
+        });
+        let run = StyleRun {
+            range: 0..8,
+            font: glyph_fonts[0],
+            style: 0,
+        };
+        let style = ParagraphStyle {
+            first_line_head_indent: 5.03,
+            ..ParagraphStyle::default()
+        };
+        let mut groups = Vec::new();
+        Typesetter::new().layout(text, &[run], &[object], &fonts, &style, &mut groups)?;
+        let bytes = groups[0].to_bytes()?;
+        let paragraph = Paragraph {
+            line_groups: &[LineGroup::new(&bytes)?][..],
+            text: &text.encode_utf16().collect::<Vec<_>>(),
+            style: &style,
+        };
+        let text_run = TextRun {
+            font: glyph_fonts[0],
+            is_underlined: true,
+            ..plain(4)
+        };
+        let input = LayoutInput {
+            paragraphs: &[paragraph],
+            runs: &[text_run],
+            fonts: &fonts,
+            scrolls_formulas: false,
+        };
+        let fragment = layout(&input, &mut GlyphInkCache::default());
+        let drawn = edges(&fragment.decorations(0..1, 1.0));
+        let [(_, [.., end, _]), (_, [start, ..])] = drawn.as_slice() else {
+            return Err(format!("{drawn:?} is not an underline in two").into());
+        };
+        assert!(*end < 11.0 && 12.0 < *start, "{glyph_fonts:?}");
+    }
     Ok(())
 }
 
