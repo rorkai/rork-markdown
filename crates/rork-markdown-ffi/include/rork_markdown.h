@@ -5094,12 +5094,13 @@ RmdStatus rmd_layout_unit_free(RmdLayoutUnit **unit);
  *
  * On `RMD_OK`, `*out_measures` holds the measures, which the caller owns and frees with
  * `rmd_table_measures_free`, or null when the table waits for a later layout. It waits when
- * `should_continue` returns `false`, when it needs an estimate and `can_estimate` is `false`, and
- * when its header row holds more source than `longest_row` or too many cells for a frame. The call
- * returns `RMD_INVALID_ARGUMENT` when an argument, a row or `measure_cells` is null, when
- * `shown_rows` is null with a nonzero count, when a size or an edge is not finite, when `right` is
- * smaller than `left`, and for an unknown `direction`. `rows` may be null if `row_count` is 0. A
- * panic leaves `*out_measures` null, and there is nothing to free.
+ * `should_continue` returns `false`, and when it needs an estimate while `can_estimate` is `false`
+ * or its header row holds more source than `longest_row` or more than 128 cells. With a
+ * `longest_row`, a table of more than 256 columns always waits. The call returns
+ * `RMD_INVALID_ARGUMENT` when an argument, a row or `measure_cells` is null, when `shown_rows` is
+ * null with a nonzero count, when a size or an edge is not finite, when `right` is smaller than
+ * `left`, and for an unknown `direction`. `rows` may be null if `row_count` is 0. A panic leaves
+ * `*out_measures` null, and there is nothing to free.
  *
  * # Safety
  *
@@ -5135,8 +5136,8 @@ RmdStatus rmd_table_measures_contents(const RmdTableMeasures *measures,
  *
  * A row whose text got narrower keeps its widest widths until its room gets another width. The
  * call writes up to `capacity` widths to `out_widths` and sets `*out_count` to the number of
- * cells, which can exceed `capacity`. It is 0 for a row that an estimate passed over. `out_widths`
- * may be null when `capacity` is 0.
+ * cells, which can exceed `capacity`. It is 0 for a row that was measured only for an estimate, or
+ * not at all. `out_widths` may be null when `capacity` is 0.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when `measures` or `out_count` is null, and when
  * `out_widths` is null with a nonzero capacity. A panic leaves `*out_count` at 0.

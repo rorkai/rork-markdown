@@ -1,5 +1,6 @@
 //! Tests of the exports that measure a table and place its columns.
 
+use std::cell::RefCell;
 use std::ffi::c_void;
 
 use super::layout::row::{TestRow, free_row};
@@ -10,7 +11,7 @@ use super::*;
 struct Measured {
     /// The row that every row of the table counts as.
     row: *mut RmdTableRow,
-    calls: Vec<(usize, u32)>,
+    calls: RefCell<Vec<(usize, u32)>>,
 }
 
 unsafe extern "C" fn measure_cells(
@@ -18,9 +19,9 @@ unsafe extern "C" fn measure_cells(
     row: usize,
     column: u32,
 ) -> *const RmdTableRow {
-    // SAFETY: The context is the `Measured` of the test, which nothing else uses during the call.
-    let measured = unsafe { &mut *context.cast::<Measured>() };
-    measured.calls.push((row, column));
+    // SAFETY: The context is the `Measured` of the test, which outlives the call.
+    let measured = unsafe { &*context.cast_const().cast::<Measured>() };
+    measured.calls.borrow_mut().push((row, column));
     measured.row
 }
 
@@ -40,11 +41,10 @@ fn with_table(body: impl FnOnce(&[*const RmdLayoutUnit], &mut RmdTableOptions, &
         unit
     });
     let row = TestRow::new();
-    let mut measured = Measured {
+    let measured = Measured {
         row: row.measure(),
-        calls: Vec::new(),
+        calls: RefCell::default(),
     };
-    let context: *mut Measured = &raw mut measured;
     let mut options = RmdTableOptions {
         earlier: ptr::null(),
         unchanged_row_count: 0,
@@ -57,15 +57,12 @@ fn with_table(body: impl FnOnce(&[*const RmdLayoutUnit], &mut RmdTableOptions, &
         shown_rows: ptr::null(),
         shown_row_count: 0,
         longest_row: 0,
-        context: context.cast(),
+        context: (&raw const measured).cast_mut().cast(),
         measure_cells: Some(measure_cells),
         should_continue: None,
         can_estimate: false,
     };
-    // SAFETY: `body` reads the calls only between two calls of an export, which alone writes them.
-    body(&units.map(<*mut _>::cast_const), &mut options, unsafe {
-        &*context
-    });
+    body(&units.map(<*mut _>::cast_const), &mut options, &measured);
     units.into_iter().for_each(free);
     free_row(measured.row);
 }
@@ -131,7 +128,10 @@ fn a_table_gets_columns_and_keeps_the_widths_of_its_rows() {
     with_table(|rows, options, measured| {
         let (status, measures) = create(rows, Some(options));
         assert_eq!(status, RMD_OK);
-        assert_eq!(measured.calls, [(0, RMD_NO_INDEX), (1, RMD_NO_INDEX)]);
+        assert_eq!(
+            *measured.calls.borrow(),
+            [(0, RMD_NO_INDEX), (1, RMD_NO_INDEX)]
+        );
         let (status, table) = contents(measures);
         assert_eq!((status, table.column_count), (RMD_OK, 3));
         // SAFETY: The measures have not been freed, and they hold `column_count` columns.
@@ -149,7 +149,7 @@ fn a_table_gets_columns_and_keeps_the_widths_of_its_rows() {
         options.unchanged_row_count = 1;
         let (status, grown) = create(rows, Some(options));
         assert_eq!(status, RMD_OK);
-        assert_eq!(measured.calls[2..], [(1, RMD_NO_INDEX)]);
+        assert_eq!(measured.calls.borrow()[2..], [(1, RMD_NO_INDEX)]);
         free_measures(measures);
         assert_eq!(row(grown, 0, 1), (RMD_OK, vec![25.0], 3));
         free_measures(grown);
@@ -165,7 +165,7 @@ fn a_table_waits_when_the_host_stops_or_wants_no_estimate() {
         options.longest_row = 0;
         options.should_continue = Some(stop);
         assert_eq!(create(rows, Some(options)), (RMD_OK, ptr::null_mut()));
-        assert_eq!(measured.calls, []);
+        assert_eq!(*measured.calls.borrow(), []);
     });
 }
 

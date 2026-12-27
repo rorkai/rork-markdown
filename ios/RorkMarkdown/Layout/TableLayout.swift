@@ -26,7 +26,7 @@ package struct MeasuredTable: Sendable {
     }
 
     /// Returns the widths that the text in the cells of a row had when the core measured the table,
-    /// or nothing when an estimate passed over the row.
+    /// or nothing for a row that it measured only for an estimate, or not at all.
     func cells(ofRow row: Int) -> [RmdCellWidths] {
         measures?.cells(ofRow: row) ?? []
     }

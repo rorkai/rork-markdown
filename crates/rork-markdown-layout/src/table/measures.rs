@@ -221,7 +221,8 @@ impl TableMeasures {
         self.is_estimate
     }
 
-    /// Returns the widths of the cells of a row, or `None` when an estimate passed over it.
+    /// Returns the widths of the cells of a row, or `None` when the row was measured only for an
+    /// estimate, or not at all.
     ///
     /// A row whose text got narrower keeps its widest widths until its room gets another width.
     #[must_use]
@@ -258,7 +259,7 @@ impl Table<'_> {
             || rows.iter().any(|row| {
                 let length = row.text.len();
                 total += length;
-                length > longest_row || total > 2 * longest_row
+                length > longest_row || total > longest_row.saturating_mul(2)
             })
     }
 
@@ -294,7 +295,7 @@ impl Table<'_> {
         let mut fitted = known.rows.clone();
         let sample = Sample::new(self, shown, longest_row);
         let half_em = options.metrics.point_size / 2.0;
-        let mut remaining = 2 * longest_row;
+        let mut remaining = longest_row.saturating_mul(2);
         for (row, columns) in sample.rows {
             let unit = self.rows[row];
             let SampledRow::Cells(lengths) = columns else {
@@ -514,7 +515,7 @@ impl Sample {
             if is_new
                 && rows.len() < most_rows
                 && length <= longest_row
-                && total + length <= 2 * longest_row
+                && total + length <= longest_row.saturating_mul(2)
             {
                 total += length;
                 rows.insert(row, SampledRow::Whole);
