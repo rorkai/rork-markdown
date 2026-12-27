@@ -3,159 +3,29 @@ package import UIKit
 /// One row of a table, whose cells lie side by side in the table's columns.
 ///
 /// The text of the row holds the text of its cells in the order of the source, with a tab between
-/// two cells. Each cell lays out on its own, and the row passes a question about a place or an
-/// offset on to the cell that holds it. The first lines of all cells share a baseline.
+/// two cells. The core lays out all cells at once and puts each line where the alignment of its
+/// column wants it. The first lines of all cells share a baseline. The row passes a question about
+/// a place or an offset on to the lines of the cell that holds it.
 ///
 /// The row also draws the background of the header row, the line above any other row and the lines
 /// between the columns. Whichever of its lines are drawn, it draws them over its whole height.
 ///
 /// Lines count in the order of the text, so the lines of the second cell follow those of the first
 /// one although they lie beside them. An empty cell has one line without text.
-///
-/// The row moves each line to where the alignment of the column puts it.
 package final class TableRowLayout: UnitLayout {
-    private struct Cell: PlacedTableCell {
-        let layout: any UnitLayout
+    /// The lines of all cells.
+    let block: CoreBlockLayout
 
-        /// The offset in the row's text where the cell's text starts.
-        let start: Int
-
-        /// The length of the cell's text, which is 0 for an empty cell although its layout holds a
-        /// zero-width space.
-        let length: Int
-
-        let placement: TableCellPlacement
-
-        /// The rectangle in the row that drawing the cell may paint.
-        let drawingBounds: CGRect
-
-        var end: Int { start + length }
-        var firstLine: Int { placement.firstLine }
-        var origin: CGPoint { placement.origin }
-        var width: CGFloat { placement.width }
-        var shifts: [CGFloat] { placement.shifts }
-
-        /// Returns the line whose heights hold a height, or the one nearest to it.
-        func line(at y: CGFloat) -> Int {
-            let next = layout.lines.indices.partitioningIndex {
-                layout.heights(ofLine: $0).lowerBound > y
-            }
-            return max(0, next - 1)
-        }
-
-        /// Returns the part of a range of the row's text that lies in the cell, in the cell's
-        /// offsets.
-        func local(_ range: Range<Int>) -> Range<Int> {
-            let range = range.clamped(to: start..<end)
-            return (range.lowerBound - start)..<(range.upperBound - start)
-        }
-
-        /// Returns a point of the row in the coordinates of the cell's layout, before the line at
-        /// its height moves.
-        func local(_ point: CGPoint) -> CGPoint {
-            let y = point.y - origin.y
-            return CGPoint(x: point.x - origin.x - (shifts[safe: line(at: y)] ?? 0), y: y)
-        }
-
-        /// Returns a rectangle on a line of the cell's layout in the coordinates of the row.
-        func placed(_ rect: CGRect, onLine line: Int) -> CGRect {
-            rect.offsetBy(dx: origin.x + (shifts[safe: line] ?? 0), dy: origin.y)
-        }
-
-        /// Returns the caret at an offset of the cell's text in the coordinates of the row, which
-        /// can lie past the edges of the column.
-        func caretRect(at offset: Int) -> CGRect {
-            placed(layout.caretRect(at: offset), onLine: layout.line(ofCaretAt: offset) ?? 0)
-        }
-
-        /// Returns a rectangle that a selection of a range of the cell's text covers, in the
-        /// coordinates of the row.
-        ///
-        /// A selection that goes on after a line reaches the side of the column where the line
-        /// ends, but never the next column. The layout of a short cell is only as wide as its text,
-        /// so its own rectangles can end before that side.
-        func placed(selection rect: CGRect, isRightToLeft: Bool, of range: Range<Int>) -> CGRect {
-            let line = line(at: rect.midY)
-            var placed = placement.cutOffAtColumn(placed(rect, onLine: line))
-            guard line + 1 < layout.lines.count,
-                goesOn(range, afterLineBefore: layout.start(ofLine: line + 1))
-            else {
-                return placed
-            }
-            let bounds = layout.lines[line].bounds
-            let tolerance: CGFloat = 0.01
-            if isRightToLeft, rect.minX <= bounds.minX + tolerance {
-                placed.size.width = placed.maxX - origin.x
-                placed.origin.x = origin.x
-            } else if !isRightToLeft, rect.maxX >= bounds.maxX - tolerance {
-                placed.size.width = origin.x + width - placed.minX
-            }
-            return placed
-        }
-
-        /// Returns whether a range that starts on an earlier line goes on after the line before an
-        /// offset, or holds the line break that ends that line.
-        ///
-        /// A range that ends where the text wraps holds no more than the last word of the line.
-        private func goesOn(_ range: Range<Int>, afterLineBefore start: Int) -> Bool {
-            guard range.upperBound == start else {
-                return range.upperBound > start
-            }
-            let text = layout.text.utf16
-            return text[text.index(text.startIndex, offsetBy: start - 1)] == 0x2028
-        }
-
-        /// Returns the glyphs of some of the cell's lines in the coordinates of the row.
-        func glyphRuns(lines: Range<Int>) -> [GlyphRun] {
-            placement.glyphRuns(lines: lines) { layout.glyphRuns(lines: $0) }
-        }
-
-        /// Returns the rectangles of some of the cell's lines in the coordinates of the row, where
-        /// the background of text ends at the edges of the column's text.
-        func rectangles(lines: Range<Int>, scale: CGFloat) -> [TextRectangle] {
-            placement.rectangles(lines: lines) { layout.rectangles(lines: $0, scale: scale) }
-        }
-
-        /// The horizontal extent of the cell's ink in the row.
-        ///
-        /// The layout knows the extent of all lines together. The ink of one line reaches at most
-        /// the width of the cell's widest glyph past the line.
-        var horizontalInkExtent: ClosedRange<CGFloat>? {
-            guard let ink = layout.horizontalInkExtent else {
-                return nil
-            }
-            let overhang = layout.widestGlyphInk
-            return TableRowLayout.hull(
-                zip(layout.lines, shifts).map { line, shift in
-                    let left = max(ink.lowerBound, line.bounds.minX - overhang)
-                    let right = min(ink.upperBound, line.bounds.maxX + overhang)
-                    return (origin.x + shift + left)...(origin.x + shift + max(left, right))
-                }
-            )
-        }
-    }
-
-    private let cells: [Cell]
+    /// The lines of each cell with its text and its column.
+    private var cells: [LineStack] { block.stacks }
 
     private let shapes: TableRowShapes
 
     /// The columns of the table that the cells lie in.
     package let columns: TableColumns
 
-    package let text: String
-    package let textLength: Int
-    package let thematicBreakParagraphs: Set<Int> = []
-    package let tasks: [TaskBoxSpan] = []
-    package let headings: [HeadingSpan] = []
-    package let listItemStarts: [ListItemStart] = []
-    package let quotedText: [QuotedText] = []
-    package let lines: LaidOutLines
     package let links: [LinkArea]
-    package let formulas: [LaidOutFormula]
     package let drawingBounds: CGRect
-    package let verticalInkExtent: ClosedRange<CGFloat>?
-
-    package var clearInkExtent: ClosedRange<CGFloat>? { verticalInkExtent }
 
     /// The height in points of the tallest cell with its padding, or the least height that the row
     /// was laid out with.
@@ -166,242 +36,105 @@ package final class TableRowLayout: UnitLayout {
     /// Always 0, because the padding of the cells sets the rows apart.
     package let leadingSpacing: CGFloat = 0
 
-    package var advance: CGFloat { height }
-
-    package var contentWidth: CGFloat { columns.extent.upperBound }
-
     /// Always `false`, because the height of the row holds the ink of its cells.
     package let inkCanLeaveItsLine = false
 
-    package var openFormulasShownAsSource: [UInt32] {
-        cells.flatMap(\.layout.openFormulasShownAsSource)
-    }
+    package let thematicBreakParagraphs: Set<Int> = []
+    package let tasks: [TaskBoxSpan] = []
+    package let headings: [HeadingSpan] = []
+    package let listItemStarts: [ListItemStart] = []
+    package let quotedText: [QuotedText] = []
 
-    package var retainedBytes: Int { cells.reduce(0) { $0 + $1.layout.retainedBytes } }
+    package var text: String { block.text }
+    package var textLength: Int { block.textLength }
+    package var lines: LaidOutLines { block.lines }
+    package var formulas: [LaidOutFormula] { block.formulas }
+    package var openFormulasShownAsSource: [UInt32] { block.openFormulasShownAsSource }
+    package var verticalInkExtent: ClosedRange<CGFloat>? { 0...height }
+    package var clearInkExtent: ClosedRange<CGFloat>? { verticalInkExtent }
+    package var advance: CGFloat { height }
+    package var contentWidth: CGFloat { columns.extent.upperBound }
+    package var widestGlyphInk: CGFloat { block.widestGlyphInk }
+    package var retainedBytes: Int { block.retainedBytes }
 
-    /// Places the cells of a row in the columns of its table.
+    /// Creates a row from the lines of its cells.
     ///
     /// - Parameters:
-    ///   - cells: The laid-out text of each cell from the first column on, and whether its column
-    ///     aligns lines `.left`, `.center` or `.right`.
+    ///   - block: The lines that the core placed in the columns, or an empty layout for a row that
+    ///     the core refuses.
     ///   - columns: The table's columns, at least one for each cell.
     ///   - style: The look of the table.
     ///   - isHeader: Whether the row is the header row.
     ///   - minimumHeight: The least height of the row in points.
-    package init(
-        cells: [(layout: any UnitLayout, alignment: NSTextAlignment)],
+    init(
+        block: CoreBlockLayout,
         columns: TableColumns,
         style: TableStyle,
         isHeader: Bool,
-        minimumHeight: CGFloat = 0
+        minimumHeight: CGFloat
     ) {
+        self.block = block
         self.columns = columns
-        let borderWidth = style.card.borderWidth
-        let padding = columns.padding
-        let baselines = cells.map { $0.layout.lines.first?.baseline ?? 0 }
-        let baseline = baselines.max() ?? 0
-        let tops = baselines.map { padding.top + baseline - $0 }
-        let highestInk = zip(cells, tops).map { cell, top in
-            top + (cell.layout.verticalInkExtent?.lowerBound ?? 0)
+        height = max(minimumHeight, block.height)
+        links = block.links.filter { link in
+            let next = block.stacks.partitioningIndex { $0.text.lowerBound > link.range.lowerBound }
+            let cell = block.stacks[safe: next - 1]?.text ?? 0..<0
+            return cell.count > 1
+                || !Self.shownText(of: block.copiedText(in: cell) ?? "").isEmpty
         }
-        let room = max(0, borderWidth - (highestInk.min() ?? borderWidth)).rounded(.up)
-        var placed: [Cell] = []
-        var texts: [String] = []
-        var start = 0
-        var firstLine = 0
-        for (column, cell) in cells.enumerated() {
-            let isEmpty = cells.count > 1 && cell.layout.text == "\u{200B}"
-            let width = columns.widths[column]
-            let origin = CGPoint(
-                x: columns.textEdge(ofColumn: column),
-                y: tops[column] + room
-            )
-            let shifts = cell.layout.lines.indices.map {
-                Self.shift(ofLine: $0, in: cell.layout, width: width, cell.alignment)
-            }
-            let bounds = cell.layout.drawingBounds.offsetBy(dx: origin.x, dy: origin.y)
-            let next = Cell(
-                layout: cell.layout,
-                start: start,
-                length: isEmpty ? 0 : cell.layout.textLength,
-                placement: TableCellPlacement(
-                    firstLine: firstLine,
-                    origin: origin,
-                    width: width,
-                    shifts: shifts
-                ),
-                drawingBounds: bounds.offsetBy(dx: shifts.min() ?? 0, dy: 0)
-                    .union(bounds.offsetBy(dx: shifts.max() ?? 0, dy: 0))
-            )
-            placed.append(next)
-            texts.append(isEmpty ? "" : cell.layout.text)
-            start = next.end + 1
-            firstLine += cell.layout.lines.count
-        }
-        self.cells = placed
-        text = texts.joined(separator: "\t")
-        textLength = placed.last?.end ?? 0
-        lines = LaidOutLines(
-            placed.flatMap { cell in
-                cell.layout.lines.enumerated().map { index, line in
-                    LaidOutLine(
-                        bounds: cell.placed(line.bounds, onLine: index),
-                        baseline: line.baseline + cell.origin.y
-                    )
-                }
-            }
-        )
-        links = placed.filter { !Self.shownText(of: $0.layout.text).isEmpty }.flatMap { cell in
-            cell.layout.links.map { link in
-                var link = link
-                link.range =
-                    (cell.start + link.range.lowerBound)..<(cell.start + link.range.upperBound)
-                link.frames = link.frames.map {
-                    cell.placement.cutOffAtColumn(cell.placed($0, onLine: cell.line(at: $0.midY)))
-                }
-                return link
-            }
-        }
-        formulas = placed.flatMap { cell in
-            cell.layout.formulas.map { formula in
-                let start = cell.start + formula.range.lowerBound
-                var formula = formula
-                formula.range = start..<start + formula.range.count
-                return formula
-            }
-        }
-        let bottoms = placed.map { cell in
-            let ink = (cell.layout.verticalInkExtent?.upperBound ?? 0) + ReplyLayout.drawingShift
-            return cell.origin.y + max(cell.layout.height + padding.bottom, ink + borderWidth)
-        }
-        height = max(minimumHeight, (bottoms.max() ?? 0).rounded(.up))
         shapes = TableRowShapes(
             columns: columns,
             height: height,
             background: isHeader ? style.headerBackground : nil,
             borderColor: style.card.borderColor,
-            borderWidth: borderWidth,
+            borderWidth: style.card.borderWidth,
             hasLineAbove: !isHeader
         )
-        drawingBounds = placed.reduce(shapes.box) { $0.union($1.drawingBounds) }
-        verticalInkExtent = 0...height
+        drawingBounds = shapes.box.union(block.drawingBounds)
     }
 
-    /// Returns how far a line has to move to the right to lie where an alignment puts it in a
-    /// width.
-    ///
-    /// The core starts the lines of a right-to-left paragraph at the right edge of the width, so
-    /// the distance can be negative.
-    private static func shift(
-        ofLine line: Int,
-        in layout: any UnitLayout,
-        width: CGFloat,
-        _ alignment: NSTextAlignment
-    ) -> CGFloat {
-        guard alignment != .left || layout.isRightToLeft(at: layout.start(ofLine: line)) else {
-            return 0
-        }
-        let edges = textEdges(ofLine: line, in: layout)
-        let room = max(0, width - (edges.upperBound - edges.lowerBound))
-        return switch alignment {
-        case .right: room - edges.lowerBound
-        case .center: room / 2 - edges.lowerBound
-        default: -edges.lowerBound
-        }
-    }
-
-    /// The characters that can be the last ones of a line when the row aligns it, which are all but
-    /// white space.
-    private static let lastCharacters = CharacterSet.whitespacesAndNewlines.inverted
-
-    /// Returns where the text of a line lies without the white space at its end.
-    ///
-    /// The bounds of the line leave out most white space there, but they count a tab.
-    private static func textEdges(
-        ofLine line: Int,
-        in layout: any UnitLayout
-    ) -> ClosedRange<CGFloat> {
-        let bounds = layout.lines[line].bounds
-        let start = layout.start(ofLine: line)
-        let end =
-            line + 1 < layout.lines.count ? layout.start(ofLine: line + 1) : layout.textLength
-        let text = layout.text as NSString
-        let lastCharacter = text.rangeOfCharacter(
-            from: lastCharacters,
-            options: .backwards,
-            range: NSRange(location: start, length: end - start)
-        )
-        guard lastCharacter.location != NSNotFound else {
-            return bounds.minX...bounds.minX
-        }
-        let textEnd = layout.characterRange(containing: lastCharacter.location).upperBound
-        guard textEnd < end else {
-            return bounds.minX...bounds.maxX
-        }
-        let parts = layout.extents(of: [start..<textEnd], onLine: line)[0]
-        let left = max(bounds.minX, parts.map(\.lowerBound).min() ?? bounds.minX)
-        return left...max(left, min(bounds.maxX, parts.map(\.upperBound).max() ?? bounds.maxX))
-    }
-
-    /// Does what the first draw of each cell would do, so that the thread that draws the row does
-    /// not have to.
+    /// Does what the first draw would do, so that the thread that draws the row does not have to.
     package func prepareForDrawing() {
-        for cell in cells {
-            (cell.layout as? CoreBlockLayout)?.prepareForDrawing()
-        }
+        block.prepareForDrawing()
     }
 
     package var horizontalInkExtent: ClosedRange<CGFloat>? {
-        let box = columns.extent.lowerBound...columns.extent.upperBound
-        return Self.hull([box] + cells.map(\.horizontalInkExtent))
+        let ink = block.horizontalInkExtent
+        let left = min(columns.extent.lowerBound, ink?.lowerBound ?? .infinity)
+        return left...max(columns.extent.upperBound, ink?.upperBound ?? -.infinity)
     }
 
-    package var widestGlyphInk: CGFloat {
-        cells.map(\.layout.widestGlyphInk).max() ?? 0
+    /// Returns the index of the cell that holds an offset, where the offset of a tab lies in the
+    /// cell before it.
+    private func column(at offset: Int) -> Int {
+        max(0, cells.partitioningIndex { $0.text.lowerBound > offset } - 1)
     }
 
-    /// Returns the smallest range that holds every range, or `nil` without ranges.
-    private static func hull(_ ranges: [ClosedRange<CGFloat>?]) -> ClosedRange<CGFloat>? {
-        ranges.compactMap(\.self).reduce(nil) { hull, range in
-            guard let hull else {
-                return range
-            }
-            return min(hull.lowerBound, range.lowerBound)...max(hull.upperBound, range.upperBound)
-        }
-    }
-
-    /// Returns the cell that holds an offset, where the offset of a tab lies in the cell before it.
-    private func cell(at offset: Int) -> Cell? {
-        let next = cells.partitioningIndex { $0.start > offset }
-        return next > 0 ? cells[next - 1] : cells.first
+    /// Returns the cell that holds an offset, or `nil` for a row without cells.
+    private func cell(at offset: Int) -> LineStack? {
+        cells[safe: column(at: offset)]
     }
 
     /// Returns whether a range of ``text`` reaches from one cell into another.
     func spansCells(_ range: Range<Int>) -> Bool {
-        cell(at: range.lowerBound)?.start != cell(at: range.upperBound)?.start
+        column(at: range.lowerBound) != column(at: range.upperBound)
     }
 
-    private func cell(ofLine line: Int) -> Cell? {
-        let next = cells.partitioningIndex { $0.firstLine > line }
-        return next > 0 ? cells[next - 1] : cells.first
+    private func cell(ofLine line: Int) -> LineStack? {
+        cells[safe: max(0, cells.partitioningIndex { $0.lines.lowerBound > line } - 1)]
     }
 
-    private func cell(nearestTo x: CGFloat) -> Cell? {
-        let column = columns.column(nearestTo: x, among: cells.count)
-        return cells.indices.contains(column) ? cells[column] : nil
+    private func cell(nearestTo x: CGFloat) -> LineStack? {
+        cells[safe: columns.column(nearestTo: x, among: cells.count)]
     }
 
     /// The number of cells, which is at most the number of the table's columns.
     package var cellCount: Int { cells.count }
 
-    /// The layouts of the cells, in the order of the source.
-    var cellLayouts: [any UnitLayout] { cells.map(\.layout) }
-
     /// Returns the text of a cell with each formula as its source, which is empty for a cell
     /// without text.
     private func text(ofColumn column: Int) -> String {
-        let layout = cells[column].layout
-        return Self.shownText(of: layout.copiedText(in: 0..<layout.textLength) ?? "")
+        Self.shownText(of: block.copiedText(in: cells[column].text) ?? "")
     }
 
     /// Returns the UTF-16 offsets of a cell in ``text``.
@@ -409,8 +142,7 @@ package final class TableRowLayout: UnitLayout {
     /// The range of a cell without text is empty, or holds the zero-width space of the cell when it
     /// is the only one of the row.
     func textRange(ofColumn column: Int) -> Range<Int> {
-        let cell = cells[column]
-        return cell.start..<cell.start + cell.length
+        cells[column].text
     }
 
     /// Returns what a reader sees of a cell's text, which is a zero-width space in a cell without
@@ -423,19 +155,19 @@ package final class TableRowLayout: UnitLayout {
     package func frame(ofColumn column: Int) -> CGRect {
         let padding = columns.padding
         return CGRect(
-            x: cells[column].origin.x - padding.left,
+            x: columns.textEdge(ofColumn: column) - padding.left,
             y: 0,
-            width: padding.left + cells[column].width + padding.right,
+            width: padding.left + columns.widths[column] + padding.right,
             height: height
         )
     }
 
     /// Returns the links of a cell that have text to show.
     package func links(ofColumn column: Int) -> [LinkArea] {
-        let first = links.partitioningIndex { $0.range.lowerBound >= cells[column].start }
+        let first = links.partitioningIndex { $0.range.lowerBound >= cells[column].text.lowerBound }
         let end =
             column + 1 < cells.count
-            ? links.partitioningIndex { $0.range.lowerBound >= cells[column + 1].start }
+            ? links.partitioningIndex { $0.range.lowerBound >= cells[column + 1].text.lowerBound }
             : links.count
         return links[first..<end].filter { !$0.frames.isEmpty }
     }
@@ -459,14 +191,7 @@ package final class TableRowLayout: UnitLayout {
         drawingIn heights: Range<CGFloat>,
         placedAt top: CGFloat
     ) -> RangeSet<Int> {
-        var found = RangeSet<Int>()
-        for cell in cells {
-            let lines = cell.layout.lineIndices(drawingIn: heights, placedAt: top + cell.origin.y)
-            for run in lines.ranges {
-                let start = cell.firstLine + run.lowerBound
-                found.insert(contentsOf: start..<start + run.count)
-            }
-        }
+        var found = block.lineIndices(drawingIn: heights, placedAt: top)
         if found.isEmpty, top < heights.upperBound, top + height > heights.lowerBound {
             found.insert(contentsOf: 0..<min(1, lines.count))
         }
@@ -475,62 +200,52 @@ package final class TableRowLayout: UnitLayout {
 
     /// Returns the offset of the caret position nearest to a point, in the column nearest to it.
     package func offset(closestTo point: CGPoint) -> Int {
-        guard let cell = cell(nearestTo: point.x) else {
+        guard let cell = cell(nearestTo: point.x), let line = block.heldLine(at: point.y, of: cell)
+        else {
             return 0
         }
-        let local = cell.local(point)
-        let offset = min(cell.length, cell.layout.offset(closestTo: local))
-        let line = cell.line(at: local.y)
+        let offset = block.offset(closestTo: point, foundOnLine: line)
         return self.offset(offset, orLastOffsetOnLine: line, of: cell, closestTo: point.x)
     }
 
-    /// Returns an offset of a cell in the row's text, or the last one on its line when
-    /// ``caretRect(at:)`` moves the caret there to the edge of the column and so closer to a
-    /// horizontal place.
+    /// Returns an offset of a cell, or the last one on its line when ``caretRect(at:)`` moves the
+    /// caret there to the edge of the column and so closer to a horizontal place.
     ///
     /// The end of a line that wraps is also the start of the next line, where its caret stands. Such
     /// an offset stays as it is.
     private func offset(
         _ offset: Int,
         orLastOffsetOnLine line: Int,
-        of cell: Cell,
+        of cell: LineStack,
         closestTo x: CGFloat
     ) -> Int {
-        let caret = cell.placement.movedIntoColumn(cell.caretRect(at: offset).midX)
-        let edges = [cell.origin.x, cell.origin.x + cell.width].filter {
+        let caret = cell.movedIntoColumn(block.caretRect(at: offset).midX)
+        let edges = [cell.columns.lowerBound, cell.columns.upperBound].filter {
             abs($0 - x) < abs(caret - x)
         }
-        guard !edges.isEmpty, cell.layout.line(ofCaretAt: offset) == line else {
-            return cell.start + offset
+        guard !edges.isEmpty, block.line(ofCaretAt: offset) == line else {
+            return offset
         }
-        var last = cell.length
-        if line + 1 < cell.layout.lines.count {
-            last = min(last, cell.layout.start(ofLine: line + 1))
-            last = cell.layout.characterRange(containing: max(0, last - 1)).lowerBound
+        var last = cell.text.upperBound
+        if line + 1 < cell.lines.upperBound {
+            last = min(last, block.start(ofLine: line + 1))
+            last = block.characterRange(containing: max(0, last - 1)).lowerBound
         }
-        let lastCaret = cell.caretRect(at: last).midX
-        let edge = cell.placement.movedIntoColumn(lastCaret)
-        return cell.start + (edge != lastCaret && edges.contains(edge) ? last : offset)
+        let lastCaret = block.caretRect(at: last).midX
+        let edge = cell.movedIntoColumn(lastCaret)
+        return edge != lastCaret && edges.contains(edge) ? last : offset
     }
 
     package func start(ofLine line: Int) -> Int {
-        guard let cell = cell(ofLine: line) else {
-            return 0
-        }
-        return cell.start + min(cell.length, cell.layout.start(ofLine: line - cell.firstLine))
+        block.start(ofLine: line)
     }
 
     package func offset(closestTo x: CGFloat, onLine line: Int) -> Int {
         guard let cell = cell(ofLine: line) else {
             return 0
         }
-        let line = line - cell.firstLine
-        let offset = cell.layout.offset(
-            closestTo: x - cell.origin.x - cell.shifts[line],
-            onLine: line
-        )
-        return self.offset(
-            min(cell.length, offset),
+        return offset(
+            block.offset(closestTo: x, onLine: line),
             orLastOffsetOnLine: line,
             of: cell,
             closestTo: x
@@ -540,21 +255,13 @@ package final class TableRowLayout: UnitLayout {
     /// Returns the line above or below a line in the same cell, so that a caret that leaves the
     /// cell moves on to the next row.
     package func line(besideLine line: Int, below: Bool) -> Int? {
-        guard let cell = cell(ofLine: line),
-            let target = cell.layout.line(besideLine: line - cell.firstLine, below: below)
-        else {
-            return nil
-        }
-        return cell.firstLine + target
+        let target = below ? line + 1 : line - 1
+        return cell(ofLine: line)?.lines.contains(target) == true ? target : nil
     }
 
     package func line(enteredFromAbove fromAbove: Bool, at x: CGFloat) -> Int? {
-        guard let cell = cell(nearestTo: x),
-            let line = cell.layout.line(enteredFromAbove: fromAbove, at: x - cell.origin.x)
-        else {
-            return nil
-        }
-        return cell.firstLine + line
+        let lines = cell(nearestTo: x)?.lines
+        return fromAbove ? lines?.first : lines?.last
     }
 
     /// Returns the caret at an offset, which stays in the column of its cell.
@@ -564,29 +271,23 @@ package final class TableRowLayout: UnitLayout {
         guard let cell = cell(at: offset) else {
             return CGRect(x: 0, y: 0, width: 2, height: height)
         }
-        let caret = cell.caretRect(at: min(max(0, offset - cell.start), cell.length))
-        return caret.offsetBy(dx: cell.placement.movedIntoColumn(caret.midX) - caret.midX, dy: 0)
+        let offset = min(max(cell.text.lowerBound, offset), cell.text.upperBound)
+        let caret = block.caretRect(at: offset)
+        return caret.offsetBy(dx: cell.movedIntoColumn(caret.midX) - caret.midX, dy: 0)
     }
 
     package func heights(ofLine line: Int) -> Range<CGFloat> {
-        guard let cell = cell(ofLine: line) else {
-            return 0..<height
-        }
-        let heights = cell.layout.heights(ofLine: line - cell.firstLine)
-        return (heights.lowerBound + cell.origin.y)..<(heights.upperBound + cell.origin.y)
+        lines.indices.contains(line) ? block.heights(ofLine: line) : 0..<height
     }
 
     /// Returns whether the line that holds a character overlaps a band of heights.
     ///
     /// The tab between two cells is on no line, because no selection rectangle covers it.
     package func holdsCharacter(at offset: Int, onLinesIn heights: Range<CGFloat>) -> Bool {
-        guard let cell = cell(at: offset), offset < cell.end else {
+        guard let cell = cell(at: offset), cell.text.contains(offset) else {
             return false
         }
-        return cell.layout.holdsCharacter(
-            at: offset - cell.start,
-            onLinesIn: cell.placement.local(heights: heights)
-        )
+        return block.textRange(onLinesIn: heights, of: cell).contains(offset)
     }
 
     package func extents(
@@ -596,21 +297,14 @@ package final class TableRowLayout: UnitLayout {
         guard let cell = cell(ofLine: line) else {
             return ranges.map { _ in [] }
         }
-        let line = line - cell.firstLine
-        let shift = cell.origin.x + cell.shifts[line]
-        let local = ranges.map { cell.local($0) }
-        return cell.layout.extents(of: local, onLine: line).map { parts in
-            parts.map { ($0.lowerBound + shift)...($0.upperBound + shift) }
-        }
+        return block.extents(of: ranges.map { $0.clamped(to: cell.text) }, onLine: line)
     }
 
     package func selectionRects(
         in range: Range<Int>,
         onLinesIn heights: Range<CGFloat>
     ) -> [UnitSelectionRect] {
-        selectionRects(in: range) { cell, range in
-            cell.layout.selectionRects(in: range, onLinesIn: cell.placement.local(heights: heights))
-        }
+        cells.flatMap { selectionRects(in: range, onLinesIn: heights, of: $0) }
     }
 
     /// Returns the rectangles that a selection of a range of the row's text covers in each cell.
@@ -618,57 +312,79 @@ package final class TableRowLayout: UnitLayout {
     /// The rectangles of a cell come together, in the order of the text. A tab between two cells
     /// has no rectangle.
     package func selectionRects(in range: Range<Int>) -> [UnitSelectionRect] {
-        selectionRects(in: range) { cell, range in cell.layout.selectionRects(in: range) }
+        cells.flatMap { selectionRects(in: range, onLinesIn: nil, of: $0) }
     }
 
+    /// Returns the rectangles that a selection covers in a cell.
+    ///
+    /// A selection that goes on after a line reaches the side of the column where the line ends, but
+    /// never the next column. The core starts right-to-left lines that do not wrap at the left edge
+    /// of their text, so its own rectangles can end before that side.
     private func selectionRects(
         in range: Range<Int>,
-        _ rects: (Cell, Range<Int>) -> [UnitSelectionRect]
+        onLinesIn heights: Range<CGFloat>?,
+        of cell: LineStack
     ) -> [UnitSelectionRect] {
-        cells.flatMap { cell in
-            let range = cell.local(range)
-            let selected = range.isEmpty ? [] : rects(cell, range)
-            return selected.map { selected in
-                UnitSelectionRect(
-                    rect: cell.placed(
-                        selection: selected.rect,
-                        isRightToLeft: selected.isRightToLeft,
-                        of: range
-                    ),
-                    isRightToLeft: selected.isRightToLeft
-                )
-            }
+        let range = range.clamped(to: cell.text)
+        guard !range.isEmpty else {
+            return []
         }
+        return block.selectionRects(in: range, onLinesIn: heights, of: cell).map { selected in
+            var placed = selected
+            placed.rect = cell.cutOffAtColumn(selected.rect)
+            guard let line = block.heldLine(at: selected.rect.midY, of: cell),
+                line + 1 < cell.lines.upperBound,
+                goesOn(range, afterLineBefore: block.start(ofLine: line + 1))
+            else {
+                return placed
+            }
+            let bounds = lines[line].bounds
+            let tolerance: CGFloat = 0.01
+            if selected.isRightToLeft, selected.rect.minX <= bounds.minX + tolerance {
+                placed.rect.size.width = placed.rect.maxX - cell.columns.lowerBound
+                placed.rect.origin.x = cell.columns.lowerBound
+            } else if !selected.isRightToLeft, selected.rect.maxX >= bounds.maxX - tolerance {
+                placed.rect.size.width = cell.columns.upperBound - placed.rect.minX
+            }
+            return placed
+        }
+    }
+
+    /// Returns whether a range that starts on an earlier line goes on after the line before an
+    /// offset, or holds the line break that ends that line.
+    ///
+    /// A range that ends where the text wraps holds no more than the last word of the line.
+    private func goesOn(_ range: Range<Int>, afterLineBefore start: Int) -> Bool {
+        guard range.upperBound == start else {
+            return range.upperBound > start
+        }
+        let text = block.text.utf16
+        return text[text.index(text.startIndex, offsetBy: start - 1)] == 0x2028
     }
 
     /// Returns the character of the row's text that holds an offset.
     ///
     /// A tab between two cells is a character of its own.
     package func characterRange(containing offset: Int) -> Range<Int> {
-        guard let cell = cell(at: offset), offset < cell.end else {
+        guard let cell = cell(at: offset), cell.text.contains(offset) else {
             return offset..<offset + 1
         }
-        let range = cell.layout.characterRange(containing: offset - cell.start)
-        return (range.lowerBound + cell.start)..<(range.upperBound + cell.start)
+        return block.characterRange(containing: offset)
     }
 
     /// Returns the character under a point or the one nearest to it in the nearest column, or `nil`
     /// when the cell there is empty.
     package func characterRange(at point: CGPoint) -> Range<Int>? {
-        guard let cell = cell(nearestTo: point.x), cell.length > 0,
-            let range = cell.layout.characterRange(at: cell.local(point))
-        else {
-            return nil
-        }
-        return (range.lowerBound + cell.start)..<(range.upperBound + cell.start)
+        cell(nearestTo: point.x).flatMap { block.characterRange(at: point, in: $0) }
     }
 
     package func isRightToLeft(at offset: Int) -> Bool {
         guard let cell = cell(at: offset) else {
             return columns.isRightToLeft
         }
-        let offset = min(max(0, offset - cell.start), cell.length)
-        return cell.layout.isRightToLeft(at: offset)
+        let last = max(cell.text.lowerBound, cell.text.upperBound - 1)
+        return block.line(containing: min(max(cell.text.lowerBound, offset), last))
+            .map(block.isRightToLeft(onLine:)) ?? columns.isRightToLeft
     }
 
     package func draw(lines range: Range<Int>, in context: CGContext, for traits: UITraitCollection)
@@ -688,43 +404,44 @@ package final class TableRowLayout: UnitLayout {
             }
         }
         drawShapes(.background)
-        let transform = context.userSpaceToDeviceSpaceTransform
-        let scale = (transform.a * transform.a + transform.b * transform.b).squareRoot()
         let heights = area.minY - ReplyLayout.lineReach..<area.maxY + ReplyLayout.lineReach
         for cell in cells {
-            let bounds = cell.drawingBounds
-            guard bounds.minX < area.maxX, bounds.maxX > area.minX else {
-                continue
-            }
-            let drawn = cell.layout.lineIndices(drawingIn: heights, placedAt: cell.origin.y)
-                .intersection(RangeSet(cell.placement.local(lines: range)))
-            for lines in drawn.ranges {
-                let runs = cell.glyphRuns(lines: lines)
-                let rectangles = cell.rectangles(lines: lines, scale: scale)
-                traits.performAsCurrent {
-                    GlyphRenderer.draw(runs, rectangles: rectangles, in: context)
-                }
+            let drawn = block.lineIndices(of: cell, drawingIn: heights, placedAt: 0)
+                .clamped(to: range)
+            if block.draws(lines: drawn, between: area.minX, and: area.maxX) {
+                block.draw(lines: drawn, in: context, for: traits)
             }
         }
         drawShapes(.rule)
     }
 
     package func glyphRuns(lines range: Range<Int>) -> [GlyphRun] {
-        var runs: [GlyphRun] = []
-        cells.forEachCell(lines: RangeSet(range)) { cell, lines in
-            runs += cell.glyphRuns(lines: lines)
-        }
-        return runs
+        block.glyphRuns(lines: range)
     }
 
     package func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle] {
         guard range.overlaps(lines.indices) else {
             return []
         }
-        var rectangles = shapes.rectangles(from: -.infinity, to: .infinity)
-        cells.forEachCell(lines: RangeSet(range)) { cell, lines in
-            rectangles += cell.rectangles(lines: lines, scale: scale)
-        }
-        return rectangles
+        return shapes.rectangles(from: -.infinity, to: .infinity)
+            + block.rectangles(lines: range, scale: scale)
+    }
+}
+
+extension LineStack {
+    /// Returns a horizontal place in a row, moved to the nearer edge of the column's text when it
+    /// lies outside.
+    ///
+    /// White space at the end of a line can reach past the edges, because a column aligns only
+    /// the text before it.
+    fileprivate func movedIntoColumn(_ x: CGFloat) -> CGFloat {
+        min(max(columns.lowerBound, x), columns.upperBound)
+    }
+
+    /// Returns a rectangle of a row, cut off at the edges of the column's text.
+    fileprivate func cutOffAtColumn(_ rect: CGRect) -> CGRect {
+        let left = movedIntoColumn(rect.minX)
+        let right = max(left, movedIntoColumn(rect.maxX))
+        return CGRect(x: left, y: rect.minY, width: right - left, height: rect.height)
     }
 }

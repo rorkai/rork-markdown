@@ -436,7 +436,7 @@ impl<'a, G: LineGroups + ?Sized> InkMeasure<'a, G> {
         (index, line): (usize, &Line),
         color: u32,
     ) -> Vec<Rectangle> {
-        let baseline = line.baseline - line.offset;
+        let baseline = line.baseline - line.y_offset;
         let mut tops: Vec<GlyphTop> = Vec::new();
         for slot in indices(piece.first_run, piece.run_count) {
             let Some((run, font)) = group
@@ -472,11 +472,11 @@ impl<'a, G: LineGroups + ?Sized> InkMeasure<'a, G> {
                 color,
                 line: index,
                 x: f64::from(rectangle.x),
-                y: f64::from(rectangle.y) + line.offset,
+                y: f64::from(rectangle.y) + line.y_offset,
                 width: f64::from(rectangle.width),
                 height: f64::from(rectangle.height),
                 sign_baseline: joined_glyph(&tops, &rectangle)
-                    .map(|glyph| glyph.baseline + line.offset),
+                    .map(|glyph| glyph.baseline + line.y_offset),
             })
             .collect()
     }
@@ -484,12 +484,13 @@ impl<'a, G: LineGroups + ?Sized> InkMeasure<'a, G> {
 
 impl GlyphInk {
     /// Adds something that is drawn from `left` to `right`.
-    fn draw(&mut self, left: f64, right: f64) {
+    pub(super) fn draw(&mut self, left: f64, right: f64) {
         let drawn = self.drawn.get_or_insert((left, right));
         *drawn = (drawn.0.min(left), drawn.1.max(right));
     }
 
-    fn join(&mut self, other: &Self) {
+    /// Adds the ink of other glyphs.
+    pub(super) fn join(&mut self, other: &Self) {
         if let Some((left, right)) = other.drawn {
             self.draw(left, right);
         }

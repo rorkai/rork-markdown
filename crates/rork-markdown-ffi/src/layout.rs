@@ -14,6 +14,7 @@
 
 mod block_text;
 pub(crate) mod formulas;
+mod row;
 pub(crate) mod unit;
 mod unit_text;
 
@@ -56,6 +57,10 @@ pub use block_text::{
     rmd_layout_unit_card_insets, rmd_unit_text_contents, rmd_unit_text_create, rmd_unit_text_free,
 };
 pub use formulas::{RmdFormula, RmdFormulas, RmdSizedFontCallback, RmdTextFonts};
+pub use row::{
+    RmdCellPlacement, RmdRowPlacement, RmdTableRow, rmd_table_row_create, rmd_table_row_free,
+    rmd_table_row_widths, rmd_unit_layout_create_row,
+};
 pub(crate) use unit::pointer;
 pub use unit::{
     RMD_NO_INDEX, RMD_RECTANGLE_BACKGROUND, RMD_RECTANGLE_RULE, RMD_RECTANGLE_STRIKETHROUGH,
@@ -65,9 +70,10 @@ pub use unit::{
     rmd_unit_layout_paragraph,
 };
 pub use unit_text::{
-    RMD_MEASURED_WORDS_EVERY, RMD_MEASURED_WORDS_FIRST, RMD_MEASURED_WORDS_NONE, RmdFormulaFonts,
-    RmdMeasuredWords, RmdSplitsLigatureCallback, RmdStyledParagraphs, RmdTextAttachment,
-    RmdTextFormula, RmdTextShape, RmdUnit,
+    RMD_CELL_ALIGNMENT_CENTER, RMD_CELL_ALIGNMENT_LEFT, RMD_CELL_ALIGNMENT_RIGHT,
+    RMD_CELL_ALIGNMENT_START, RmdCellAlignment, RmdCellText, RmdFormulaFonts,
+    RmdSplitsLigatureCallback, RmdStyledParagraphs, RmdTextAttachment, RmdTextFormula,
+    RmdTextShape, RmdUnit,
 };
 
 use formulas::{BoxKey, Formulas, MathState, Shown, Typeset};
@@ -513,13 +519,14 @@ pub type RmdCascadeFontCallback = Option<
 /// Picks fonts for text that the fonts of a paragraph's runs cannot show, which is usually a
 /// wrapper around Core Text's font fallback.
 ///
-/// The core calls `fallback_font` and `cascade_font` during `rmd_display_list_create` and
-/// `rmd_unit_layout_create`, and for the width of a list's marker during `rmd_unit_text_create` and
-/// `rmd_layout_unit_card_insets`, on the thread that runs that call. Layouts on several threads can
-/// call them at the same time, so each one must be safe to call while either runs on another thread. A
-/// callback may call `rmd_font_state_add_font` on the same state, such as to add the font it picked
-/// and give that font's index, and the core holds no lock of the state while a callback runs.
-/// Either callback may be null when the provider has nothing to give that way.
+/// The core calls `fallback_font` and `cascade_font` during `rmd_display_list_create`,
+/// `rmd_unit_layout_create`, `rmd_table_row_create` and `rmd_unit_layout_create_row`, and for the
+/// width of a list's marker during `rmd_unit_text_create` and `rmd_layout_unit_card_insets`, on the
+/// thread that runs that call. Layouts on several threads can call them at the same time, so each
+/// one must be safe to call while either runs on another thread. A callback may call
+/// `rmd_font_state_add_font` on the same state, such as to add the font it picked and give that
+/// font's index, and the core holds no lock of the state while a callback runs. Either callback may
+/// be null when the provider has nothing to give that way.
 ///
 /// The core calls `release_context` exactly once, after the last call of either callback has
 /// returned. It runs on whichever thread ends the last use of the provider, which is the thread
@@ -594,12 +601,12 @@ pub type RmdLineBreaksCallback = Option<
 /// Finds line breaks that take a dictionary, which the core does not carry, usually with the
 /// platform's own break iterator, such as `CFStringTokenizer` on iOS.
 ///
-/// The core calls `line_breaks` during `rmd_display_list_create` and `rmd_unit_layout_create`, on
-/// the thread that runs that call, each time it lays out a paragraph that has a character of such a
-/// script. Layouts on several threads can call it at the same time, so it must be safe to call
-/// while it runs on another thread. It calls no function of the core on the state. It may be null,
-/// and the core then breaks such text only where UAX #14 lets it without a dictionary, such as
-/// after a space.
+/// The core calls `line_breaks` during `rmd_display_list_create`, `rmd_unit_layout_create`,
+/// `rmd_table_row_create` and `rmd_unit_layout_create_row`, on the thread that runs that call, each
+/// time it lays out a paragraph that has a character of such a script. Layouts on several threads
+/// can call it at the same time, so it must be safe to call while it runs on another thread. It
+/// calls no function of the core on the state. It may be null, and the core then breaks such text
+/// only where UAX #14 lets it without a dictionary, such as after a space.
 ///
 /// The core calls `release_context` exactly once, after the last call of `line_breaks` has
 /// returned. It runs on whichever thread ends the last use of the iterator, which is the thread

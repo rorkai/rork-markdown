@@ -126,14 +126,15 @@ struct BlockDrawing: Sendable {
         for part in unitLine.parts {
             let group = paragraph.displayList.lineGroups[part.group]
             let line = group.line(at: part.line)
-            let baseline = unitLine.offset + CGFloat(line.baseline)
+            let baseline = unitLine.y_offset + CGFloat(line.baseline)
             for runIndex in line.runIndices {
                 let run = group.run(at: runIndex)
                 guard let font = font(at: run.fontInstance), !run.glyphIndices.isEmpty
                 else {
                     continue
                 }
-                let origin = lineOrigin ?? CGPoint(x: CGFloat(run.x), y: baseline)
+                let origin =
+                    lineOrigin ?? CGPoint(x: CGFloat(run.x) + unitLine.x_offset, y: baseline)
                 lineOrigin = origin
                 let textStart = paragraph.start + run.textRange.lowerBound
                 let baselines =
@@ -151,7 +152,7 @@ struct BlockDrawing: Sendable {
                         continue
                     }
                     let glyph = group.glyph(at: glyphIndex)
-                    let x = CGFloat(run.x + glyph.x)
+                    let x = CGFloat(run.x + glyph.x) + unitLine.x_offset
                     guard glyph.id != 0xFFFF, origins.contains(x) else {
                         continue
                     }
@@ -220,7 +221,9 @@ struct BlockDrawing: Sendable {
     private func drawsGlyphs(onLine index: Int, like other: Self) -> Bool {
         let line = unit.lines[index]
         let otherLine = other.unit.lines[index]
-        guard line.offset == otherLine.offset, line.part_count == otherLine.part_count else {
+        guard line.x_offset == otherLine.x_offset, line.y_offset == otherLine.y_offset,
+            line.part_count == otherLine.part_count
+        else {
             return false
         }
         let paragraph = paragraphs[Int(line.paragraph)]

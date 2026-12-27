@@ -188,6 +188,21 @@ pub fn column_widths(
     Ok(table.widths().into_iter().map(narrow).collect())
 }
 
+/// Where the lines of a cell lie in the column of the cell.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CellAlignment {
+    /// At the side where the table starts, which is the left one unless the table runs from right to
+    /// left.
+    #[default]
+    Start,
+    /// At the left side.
+    Left,
+    /// In the middle.
+    Center,
+    /// At the right side.
+    Right,
+}
+
 /// The words of a cell that its column should be wide enough for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MeasuredWords {

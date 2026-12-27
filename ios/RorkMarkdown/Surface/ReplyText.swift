@@ -495,63 +495,18 @@ extension ReplyLayout {
     }
 
     /// Finds what each record of a unit shows in the unit's text, or returns `nil` when a style and
-    /// an image renderer give another text.
+    /// an image renderer give another text, or the core refuses the text now.
     private func recordRanges(
         of unit: PlacedUnit,
         showing shown: LayoutUnit,
         style: CoreLayoutStyle,
         imageRenderer: ImageRenderer?
     ) -> [Range<Int>?]? {
-        let row = unit.layout as? TableRowLayout
-        let isRow = row != nil
-        let records = isRow ? TableRow.cellRecords(of: shown) : [shown.records]
-        let texts = zip(records, row?.cellLayouts ?? [unit.layout]).compactMap { records, layout in
-            locatedText(of: records, in: layout, style: style, imageRenderer: imageRenderer)
-        }
-        guard texts.count == records.count else {
-            return nil
-        }
-        var text = ""
-        var length = 0
-        var ranges: [Range<Int>?] = isRow ? [nil, nil] : []
-        for (index, part) in texts.enumerated() {
-            if index > 0 {
-                text += "\t"
-                length += 1
-            }
-            let shown = texts.count > 1 ? TableRowLayout.shownText(of: part.string) : part.string
-            let start = length
-            text += shown
-            length += shown.utf16.count
-            let own = part.recordRanges(of: records[index])
-            ranges += own.dropFirst(isRow ? 1 : 0).map { range in
-                range.isEmpty
-                    ? nil
-                    : ((start + range.lowerBound)..<(start + range.upperBound))
-                        .clamped(to: start..<length)
-            }
-        }
-        guard text.utf16.elementsEqual(unit.layout.text.utf16) else {
-            return nil
-        }
-        if isRow {
-            ranges.replaceSubrange(0..<2, with: [0..<length, 0..<length])
-        }
-        return ranges
-    }
-
-    /// Builds the text of a layout again with the places of what its records show, or returns `nil`
-    /// if the core refuses the text now.
-    private func locatedText(
-        of records: UnitRecords,
-        in layout: any UnitLayout,
-        style: CoreLayoutStyle,
-        imageRenderer: ImageRenderer?
-    ) -> CoreUnitText? {
-        let simplification = (layout as? CoreBlockLayout)?.simplification ?? .none
+        let block = (unit.layout as? TableRowLayout)?.block ?? unit.layout as? CoreBlockLayout
+        let simplification = block?.simplification ?? .none
         let fonts = simplification == .none ? CoreFontState.shared : try? CoreFontState()
-        return try? fonts?.unitText(
-            of: records,
+        let text = try? fonts?.unitText(
+            of: shown.records,
             style: style.simplified(by: simplification),
             width: width,
             wrappingWidth: width > 0 ? width : .infinity,
@@ -559,6 +514,10 @@ extension ReplyLayout {
             simplification: simplification,
             locatesRecords: true
         )
+        guard let text, text.string.utf16.elementsEqual(unit.layout.text.utf16) else {
+            return nil
+        }
+        return text.recordRanges.map { $0.isEmpty ? nil : $0 }
     }
 
     /// Returns the position nearest to a point.

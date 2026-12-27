@@ -366,20 +366,65 @@ func withUnit(
         attachment_count: 1,
         shapes: shape,
         shape_count: 1,
+        cells: nil,
+        cell_count: 0,
         left_padding: 0,
         right_padding: 0,
         context: context,
         sized_font: sizedFont,
         splits_ligature: splitsLigature,
-        measured_words: measuredWords()[0],
         scrolls_formulas: true,
         is_plain_text: false
     )
     return body(&unit)
 }
 
-func measuredWords() -> [RmdMeasuredWords] {
-    [RMD_MEASURED_WORDS_NONE, RMD_MEASURED_WORDS_FIRST, RMD_MEASURED_WORDS_EVERY]
+func cellAlignments() -> [RmdCellAlignment] {
+    [
+        RMD_CELL_ALIGNMENT_START, RMD_CELL_ALIGNMENT_LEFT, RMD_CELL_ALIGNMENT_CENTER,
+        RMD_CELL_ALIGNMENT_RIGHT,
+    ]
+}
+
+func callEveryTableRowExport(state: OpaquePointer?, unit: UnsafePointer<RmdUnit>) -> [RmdStatus] {
+    let texts = cellAlignments().map { alignment in
+        RmdCellText(
+            start: 0,
+            end: 1,
+            color: 0,
+            alignment: alignment,
+            font: 0,
+            measures_every_word: true
+        )
+    }
+    let places = [RmdCellPlacement(left: 0, width: 100, text_width: .infinity)]
+    var row: OpaquePointer?
+    var layout: OpaquePointer?
+    var widths = [RmdCellWidths()]
+    var count = 0
+    var unit = unit.pointee
+    return texts.withUnsafeBufferPointer { texts in
+        places.withUnsafeBufferPointer { places in
+            unit.cells = texts.baseAddress
+            unit.cell_count = texts.count
+            var placement = RmdRowPlacement(
+                cells: places.baseAddress,
+                cell_count: places.count,
+                top_padding: 8,
+                bottom_padding: 8,
+                border_width: 1,
+                least_wrapping_width: 0,
+                is_right_to_left: false
+            )
+            return [
+                rmd_table_row_create(state, &unit, &row),
+                rmd_table_row_widths(row, &widths, widths.count, &count),
+                rmd_unit_layout_create_row(state, &unit, row, &placement, &layout),
+                rmd_unit_layout_free(&layout),
+                rmd_table_row_free(&row),
+            ]
+        }
+    }
 }
 
 func mathExpressionKinds() -> [RmdMathExpressionKind] {

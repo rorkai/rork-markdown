@@ -291,6 +291,28 @@ fn a_block_of_code_lends_its_text_to_the_unit_layout() {
 }
 
 #[test]
+fn a_row_lends_the_places_of_its_cells() {
+    let _exclusive = exclusive();
+    let table = Block::new("| ab | |\n| --- | :-: |\n");
+    let (status, text) = table.text(&OPTIONS);
+    assert_eq!(status, RMD_OK);
+    let (_, held) = contents(text);
+    // SAFETY: The text keeps what it lends until it is freed below.
+    let cells = unsafe { lent(held.unit.cells, held.unit.cell_count) };
+    let cell = |start, end, alignment| RmdCellText {
+        start,
+        end,
+        color: VALUES.table_header.color,
+        alignment,
+        font: 0,
+        measures_every_word: true,
+    };
+    let (start, center) = (RMD_CELL_ALIGNMENT_START, RMD_CELL_ALIGNMENT_CENTER);
+    assert_eq!(cells, [cell(0, 2, start), cell(3, 3, center)]);
+    free(text);
+}
+
+#[test]
 fn a_thematic_break_comes_with_the_shape_that_keeps_room_for_it() {
     let _exclusive = exclusive();
     let block = Block::new("---\n");
@@ -521,11 +543,9 @@ fn a_card_gets_the_insets_of_the_lists_and_quotes_around_it() {
 }
 
 #[test]
-fn a_whole_table_or_a_wrong_argument_gives_no_text() {
+fn a_wrong_argument_gives_no_text() {
     let _exclusive = exclusive();
     let invalid = (RMD_INVALID_ARGUMENT, ptr::null_mut());
-    let table = Block::new("| a |\n| --- |\n");
-    assert_eq!(table.text(&OPTIONS), (RMD_UNSUPPORTED, ptr::null_mut()));
     let block = Block::new("```\nab\n```\n");
     let refused = RmdUnitTextOptions {
         font: Some(find_no_font),

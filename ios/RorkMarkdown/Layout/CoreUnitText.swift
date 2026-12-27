@@ -93,6 +93,16 @@ final class CoreUnitText: Sendable {
         )
     }
 
+    /// The cells of a table row in the order of the text, or nothing for any other text.
+    var cells: Values<RmdCellText> {
+        Values(owner: self, base: contents.unit.cells, count: contents.unit.cell_count)
+    }
+
+    /// The UTF-16 offsets of each cell of a table row in the order of the text.
+    var cellRanges: [Range<Int>] {
+        cells.map { Int($0.start)..<Int($0.end) }
+    }
+
     /// A link and the range of its text.
     struct Link {
         var range: Range<Int>
@@ -191,25 +201,19 @@ final class CoreUnitText: Sendable {
         }
     }
 
-    /// Returns the UTF-16 offsets of what each record shows, for a text built with them.
+    /// The UTF-16 offsets of what each record of the unit shows, for a text built with them.
     ///
     /// The range of a list starts with its first marker, and that of a block inside an item starts
     /// after the item's marker. A range can start or end inside a grapheme cluster. It is empty for
     /// a record that shows nothing.
     ///
-    /// - Parameter records: The records that the text was built from. The row around a cell shows
-    ///   the whole text.
-    /// - Returns: One range for each record.
-    func recordRanges(of records: UnitRecords) -> [Range<Int>] {
-        let ranges = Values(
+    /// The text holds the places of the whole unit, unless it is the text of one cell.
+    var recordRanges: [Range<Int>] {
+        Values(
             owner: self,
             base: contents.record_ranges,
             count: contents.record_range_count
         ).map { Int($0.start)..<Int($0.end) }
-        guard records.isCell, !ranges.isEmpty else {
-            return ranges
-        }
-        return [0..<contents.unit.text_length] + ranges
     }
 
     /// The UTF-16 offsets of the paragraphs that hold only a thematic break.
@@ -422,7 +426,9 @@ extension RmdFormulaFonts {
 }
 
 extension CoreFontState {
-    /// Builds the text of a unit or of a table cell in the look of a style.
+    /// Builds the text of a unit or of one table cell in the look of a style.
+    ///
+    /// The text of a table row holds the texts of its cells with a tab between two of them.
     ///
     /// - Parameters:
     ///   - records: The records of the unit or of the cell.
@@ -440,8 +446,7 @@ extension CoreFontState {
     ///   - locatesRecords: Whether the text tells what each record shows, which only copying and the
     ///     fade of new text need.
     /// - Returns: The text.
-    /// - Throws: ``Failure/status(_:)`` if the core refuses a font, or a whole table, whose cells
-    ///   each have a text.
+    /// - Throws: ``Failure/status(_:)`` if the core refuses a font.
     func unitText(
         of records: UnitRecords,
         style: CoreLayoutStyle,

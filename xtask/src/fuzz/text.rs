@@ -1,8 +1,9 @@
 //! Builds the text of the units and the cells of a reply, and checks that its runs and its
-//! paragraphs cover it and that its links, formulas, images, markers and records lie in it.
+//! paragraphs cover it and that its links, formulas, images, markers, cells and records lie in it.
 
 use std::ops::Range;
 
+use rork_markdown_core::RecordKind;
 use rork_markdown_layout::block_text::{
     BlockText, BlockTextOptions, Bounds, CodeColor, Host, ImageRequest, MarkerWidths, MeasuredLine,
     card_insets,
@@ -124,7 +125,9 @@ pub fn check(unit: &LayoutUnit) -> Result<(), String> {
             continue;
         }
         let text = build(unit, cell).ok_or("a unit whose text the core builds has none")?;
-        covers(&text).map_err(|problem| format!("{problem} in {text:?}"))?;
+        covers(&text)
+            .and_then(|()| joins_cells(unit, cell, &text))
+            .map_err(|problem| format!("{problem} in {text:?}"))?;
     }
     let widths = MarkerWidths::new();
     let insets = card_insets(unit, &STYLE, WIDTH, &widths, &mut TestHost);
@@ -211,6 +214,42 @@ fn covers(text: &BlockText) -> Result<(), String> {
     Ok(())
 }
 
+/// Checks that the cells of a table row cover its text with a tab between two of them, and that what
+/// a cell holds lies in the text of that cell.
+///
+/// `cell` is the index of the record that the text is built for, or `None` for a whole unit.
+fn joins_cells(unit: &LayoutUnit, cell: Option<usize>, text: &BlockText) -> Result<(), String> {
+    let is_row = unit.records.first().map(|root| root.kind) == Some(RecordKind::Table);
+    let is_cell = |&index: &usize| is_row && unit.records[index].kind == RecordKind::Cell;
+    let cells: Vec<_> = match cell {
+        Some(cell) => vec![cell],
+        None => (0..unit.records.len()).filter(is_cell).collect(),
+    };
+    if text.cells.len() != cells.len() {
+        return Err("a row does not have one text for each cell".into());
+    }
+    let first = cell.unwrap_or(0);
+    let mut end = None;
+    for (index, cell) in cells.into_iter().zip(&text.cells) {
+        let Range { start, end: next } = cell.range;
+        let follows = end.map_or(start == 0, |end| start == end + 1);
+        if !follows || end.is_some_and(|end| text.text.get(end as usize) != Some(&0x09)) {
+            return Err("two cells do not lie on both sides of a tab".into());
+        }
+        let size = unit.records[index].size.max(1) as usize;
+        let own = text.record_ranges.iter().skip(index - first);
+        let mut own = own.take(size).filter(|range| !range.is_empty());
+        if own.any(|range| range.start < start || range.end > next) {
+            return Err("a record lies outside of its cell".into());
+        }
+        end = Some(next);
+    }
+    if end.is_some_and(|end| end as usize != text.text.len()) {
+        return Err("the cells do not cover the text".into());
+    }
+    Ok(())
+}
+
 /// Checks that each list, item and quote around a card starts inside the one around it, and that
 /// they leave the card at least two fifths of the width.
 fn is_nested(insets: &[f64]) -> Result<(), String> {
@@ -224,6 +263,8 @@ fn is_nested(insets: &[f64]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use rork_markdown_core::{MathDelimiters, Parser};
     use rork_markdown_layout::reply::ReplyLayout;
     use rork_markdown_layout::unit::TextRun;
@@ -235,15 +276,20 @@ mod tests {
         text("```\n\u{1F469}\u{1F680}\u{1F680}\r\n\r\na\n```\n")
     }
 
-    /// Returns the text of a reply of one block.
+    /// Returns the text of the first unit of a document.
     fn text(markdown: &str) -> Option<BlockText> {
+        build(&*unit(markdown)?, None)
+    }
+
+    /// Returns the first unit of a document, whose texts pass the checks.
+    fn unit(markdown: &str) -> Option<Arc<LayoutUnit>> {
         let mut parser = Parser::with_math(MathDelimiters::ALL);
         let _ = parser.push(markdown.as_bytes());
         let mut layout = ReplyLayout::new();
         let _ = layout.update(&mut parser);
         let (_, units) = layout.part(0)?;
         check(&units.units()[0]).ok()?;
-        build(&units.units()[0], None)
+        units.units().first().cloned()
     }
 
     #[test]
@@ -266,6 +312,34 @@ mod tests {
         assert_eq!(
             refusal(|text| text.quotes[0].range.end = 99).as_deref(),
             Some("a quote or a record at 0..99 lies outside the text")
+        );
+    }
+
+    #[test]
+    fn a_row_passes_and_one_whose_cells_or_records_lie_elsewhere_is_refused() {
+        let markdown = "| a<br> | b<br>c |\n| - | - |\n";
+        let refusal = |change: fn(&mut BlockText)| {
+            let unit = unit(markdown)?;
+            let mut text = build(&unit, None)?;
+            assert_eq!(joins_cells(&unit, None, &text), Ok(()));
+            change(&mut text);
+            joins_cells(&unit, None, &text).err()
+        };
+        assert_eq!(
+            refusal(|text| text.cells.truncate(1)).as_deref(),
+            Some("a row does not have one text for each cell")
+        );
+        assert_eq!(
+            refusal(|text| text.text[1] = 0x20).as_deref(),
+            Some("two cells do not lie on both sides of a tab")
+        );
+        assert_eq!(
+            refusal(|text| text.text.push(0x61)).as_deref(),
+            Some("the cells do not cover the text")
+        );
+        assert_eq!(
+            refusal(|text| text.record_ranges[4].end = 3).as_deref(),
+            Some("a record lies outside of its cell")
         );
     }
 

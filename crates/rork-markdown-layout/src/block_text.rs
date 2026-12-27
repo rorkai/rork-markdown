@@ -5,6 +5,7 @@
 //!
 //! Offsets count UTF-16 code units from the start of the text.
 
+mod cells;
 mod containers;
 mod formula;
 mod inline;
@@ -18,13 +19,13 @@ use crate::analysis::grapheme_cluster_ends;
 use crate::display_list::WritingDirection;
 use crate::reply::{FirstLetter, LayoutUnit, PartContent};
 use crate::style::{FontTraits, LayoutStyle, Padding, StyleFont, TextStyle};
-use crate::table::MeasuredWords;
 use crate::typesetter::{DEFAULT_TAB_STOPS, ParagraphStyle, TabAlignment, TabStop};
 use crate::unit::TextRun;
 use crate::unit_text::{StyledParagraphs, right_to_left};
 
+pub use cells::CellText;
 use containers::{FirstLine, Marker, OuterMarker};
-use inline::{Inline, ParagraphLooks, Place};
+use inline::{Inline, ParagraphLooks};
 
 pub(crate) use formula::{IS_OPEN, delimiters, visible_lines};
 pub(crate) use inline::{children, descendants, is_break, size};
@@ -316,9 +317,12 @@ pub struct BlockText {
     pub leading_spacing: f64,
     /// The space around the text, which the indents of the paragraphs hold.
     pub padding: Padding,
-    /// The words that the column of a table cell depends on, or `None` for other text and for a
-    /// cell whose lines wrap.
-    pub measured_words: Option<MeasuredWords>,
+    /// The cells of a table row in the order of the text, or the cell that the text is built for,
+    /// or nothing for any other text.
+    ///
+    /// The text of a row has a tab between two cells. The width that the lines break to fit does not
+    /// change it.
+    pub cells: Vec<CellText>,
     paragraphs: Vec<Paragraphs>,
 }
 
@@ -402,10 +406,13 @@ impl BlockText {
                 let kind_of = |index: usize| unit.records.get(index).map(|record| record.kind);
                 kind_of(ROW) == Some(RecordKind::Row) && kind_of(cell) == Some(RecordKind::Cell)
             }
-            None => unit
-                .records
-                .first()
-                .is_some_and(|root| !matches!(root.kind, RecordKind::Table | RecordKind::Row)),
+            None => unit.records.first().is_some_and(|root| match root.kind {
+                RecordKind::Table => {
+                    let row = unit.records.get(ROW);
+                    row.is_some_and(|row| row.kind == RecordKind::Row)
+                }
+                kind => kind != RecordKind::Row,
+            }),
         }
     }
 
@@ -433,6 +440,7 @@ impl BlockText {
         }
         match options.cell {
             Some(cell) => builder.add_cell(cell)?,
+            None if unit.records.first()?.kind == RecordKind::Table => builder.add_row()?,
             None => builder.add_root()?,
         }
         Some(builder.finish())
@@ -590,49 +598,6 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// Adds the text of a table cell.
-    ///
-    /// Line breaks at the end of the cell are left out, as in a browser. They would add an empty
-    /// line, on which a tap finds the start of the cell.
-    fn add_cell(&mut self, cell: usize) -> Option<()> {
-        let (unit, style) = (self.unit, self.style);
-        let is_header = unit.records.get(ROW)?.flags & 1 != 0;
-        let text = if is_header {
-            style.table_header
-        } else {
-            style.table
-        };
-        let inline = Inline {
-            traits: FontTraits {
-                is_bold: is_header && style.is_table_header_bold,
-                ..FontTraits::default()
-            },
-            place: Place::Cell,
-            ..Inline::default()
-        };
-        if self.options.wrapping_width.is_infinite() {
-            self.block.measured_words = Some(if is_header {
-                MeasuredWords::Every
-            } else {
-                MeasuredWords::First
-            });
-        }
-        let context = self.context(text, Padding::default());
-        self.add_paragraph(&context, |builder, looks, text| {
-            builder.add_inlines(cell, inline, text, looks)?;
-            let block = &mut builder.block;
-            let formulas = block
-                .formulas
-                .last()
-                .map_or(0, |last| last.range.end as usize);
-            let breaks = block.text[formulas..].iter().rev();
-            let breaks = breaks.take_while(|unit| **unit == LINE_SEPARATOR).count();
-            block.text.truncate(block.text.len() - breaks);
-            builder.locate(cell, 0);
-            Some(())
-        })
-    }
-
     /// Adds the line that holds a thematic break, which is a line of its own unless markers wait
     /// for it.
     fn add_thematic_break(&mut self, index: usize, context: &Context) -> Option<()> {
@@ -662,6 +627,18 @@ impl<'a> Builder<'a> {
         add: impl FnOnce(&mut Self, &mut ParagraphLooks, &TextStyle) -> Option<()>,
     ) -> Option<()> {
         self.block.end_paragraph();
+        self.add_paragraph_text(context, true, add)
+    }
+
+    /// Adds a paragraph right at the end of the text, without a separator before it.
+    ///
+    /// `fills_empty_text` tells whether a paragraph without text holds a zero-width space.
+    fn add_paragraph_text(
+        &mut self,
+        context: &Context,
+        fills_empty_text: bool,
+        add: impl FnOnce(&mut Self, &mut ParagraphLooks, &TextStyle) -> Option<()>,
+    ) -> Option<()> {
         let paragraph = self.block.text.len();
         let first_line = self.add_markers(context)?;
         let start = self.block.text.len();
@@ -669,7 +646,7 @@ impl<'a> Builder<'a> {
         self.line_width = (self.options.width - edges).max(1.0);
         let mut looks = ParagraphLooks::default();
         add(self, &mut looks, &context.text)?;
-        if self.block.text.len() == paragraph {
+        if self.block.text.len() == paragraph && fills_empty_text {
             let look = self.look(Inline::default(), &context.text)?;
             self.block.text.push(ZERO_WIDTH_SPACE);
             looks = ParagraphLooks::default();
@@ -789,12 +766,23 @@ impl<'a> Builder<'a> {
         if !self.options.is_plain_text {
             self.direct_paragraphs();
         }
+        self.end_ranges(0..usize::MAX);
+        self.block
+    }
+
+    /// Ends the ranges of some records where the text ends.
+    fn end_ranges(&mut self, records: Range<usize>) {
         let length = self.block.len();
-        for range in &mut self.block.record_ranges {
+        let first = self.options.cell.unwrap_or(0);
+        let ranges = self
+            .block
+            .record_ranges
+            .iter_mut()
+            .skip(records.start.saturating_sub(first));
+        for range in ranges.take(records.len()) {
             range.end = range.end.min(length);
             range.start = range.start.min(range.end);
         }
-        self.block
     }
 
     /// Gives the markers beside a card and the thematic breaks the direction of the text around

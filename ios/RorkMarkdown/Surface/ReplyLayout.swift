@@ -4998,37 +4998,29 @@ package final class ReplyLayout {
         guard let table = work.table else {
             return nil
         }
-        let coreStyle =
+        let style =
             work.cardInsets.quoteRules.isEmpty
             ? style : CoreLayoutStyle(style.style.quotingTables())
-        let style = coreStyle.style
         var shown: [Int]?
         if case .rows(let height) = work.tableMeasuring {
-            let padding = style.table.cellPadding
-            let rowHeight = style.tableText.font.lineHeight + padding.top + padding.bottom
+            let padding = style.style.table.cellPadding
+            let lineHeight = style.style.tableText.font.lineHeight
+            let rowHeight = lineHeight + padding.top + padding.bottom
             let mostRows = min(height / max(1, rowHeight), CGFloat(largestSampledScreen))
             let rows = work.firstUnit..<work.endUnit
             let count = Int(max(0, mostRows).rounded(.up))
             shown = showingEnd ? rows.suffix(count).reversed() : Array(rows.prefix(count))
         }
-        let formulas = work.sourceFormulas
         return TableLayout(
             units: table.rows,
             earlier: table.measured,
             room: table.room,
             style: style,
+            sourceFormulas: work.sourceFormulas,
             showing: shown,
             maximumRowLength: work.tableMeasuring == .everyRow ? nil : largestSynchronousUnit,
             while: shouldContinue
-        ) { cell, width in
-            coreLayout(
-                of: cell,
-                width: width ?? 0,
-                style: coreStyle,
-                sourceFormulas: formulas,
-                wrapsLines: width != nil
-            )
-        }
+        )
     }
 
     /// Returns the distance in points from the top of a unit of a block to the top of the unit
@@ -5088,7 +5080,7 @@ package final class ReplyLayout {
         return overlap > tolerance ? (overlap - tolerance).rounded(.up) : 0
     }
 
-    /// Lays out a unit or a table cell with the core.
+    /// Lays out a unit that is not a table row with the core.
     ///
     /// The text gives up its look while the core refuses it, as
     /// ``CoreFontState/simplifyingOnFailure(_:)`` describes. Text that the core still refuses takes
@@ -5102,8 +5094,7 @@ package final class ReplyLayout {
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0,
         sourceFormulas: Set<UInt32> = [],
-        imageRenderer: ImageRenderer? = nil,
-        wrapsLines: Bool = true
+        imageRenderer: ImageRenderer? = nil
     ) -> CoreBlockLayout {
         CoreFontState.simplifyingOnFailure { fonts, simplification in
             try CoreBlockLayout(
@@ -5115,7 +5106,6 @@ package final class ReplyLayout {
                 codeColors: codeColors,
                 firstCodeLine: firstCodeLine,
                 sourceFormulas: sourceFormulas,
-                wrapsLines: wrapsLines,
                 imageRenderer: imageRenderer,
                 simplification: simplification
             )
