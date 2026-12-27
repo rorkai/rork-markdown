@@ -260,7 +260,8 @@ func lateLayoutOfAnEditedListIsDropped() async {
     await frames.held()
     let edited = text.replacing("[x]", with: "[ ]")
     document.update(text: edited, isComplete: true)
-    await document.layout.waitForChanges { document.text == edited }
+    await document.layout.nextChange()
+    #expect(document.text == edited)
     frames.run()
     let shown = await shownText(of: document)
     #expect(shown.first == "[ ]: /url")
@@ -308,12 +309,13 @@ func waitingTextShowsAfterACheckedTask(pauseEndsFirst: Bool) async throws {
     } else {
         document.update(text: checked, isComplete: false)
     }
-    await document.layout.waitForChanges { document.text == checked }
+    await document.layout.nextChange()
+    #expect(document.text == checked)
     #expect(await shownText(of: document) == start)
     try #require(pauseCount == (pauseEndsFirst ? 2 : 1))
 
     end.yield()
-    await document.layout.waitForChanges { await shownText(of: document) != start }
+    await document.layout.nextChange()
     #expect(await shownText(of: document).last == "It costs $5 and")
 }
 

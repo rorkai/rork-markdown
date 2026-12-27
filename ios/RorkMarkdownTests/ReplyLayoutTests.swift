@@ -84,20 +84,17 @@ final class Frames {
 }
 
 extension ReplyLayout {
-    /// Returns once a condition holds, and checks it at once and after each change that the reply
-    /// reports.
+    /// Returns once the reply reports its next change, even if that change shows nothing new.
     ///
-    /// A test that counts turns of the main actor instead can fail on a busy machine, because work on
-    /// another thread can take any number of them.
-    func waitForChanges(until condition: () async -> Bool) async {
-        let (changes, change) = AsyncStream.makeStream(of: Void.self)
-        onChange = { _ in change.yield() }
-        defer { onChange = nil }
-        guard await !condition() else {
-            return
-        }
-        for await _ in changes where await condition() {
-            return
+    /// Call it in the turn of the main actor that starts the work, so that no change comes before
+    /// it. A test that counts turns instead can fail on a busy machine, because work on another
+    /// thread can take any number of them.
+    func nextChange() async {
+        await withCheckedContinuation { waiter in
+            onChange = { _ in
+                self.onChange = nil
+                waiter.resume()
+            }
         }
     }
 }
