@@ -144,12 +144,12 @@ impl TableMeasures {
     ///
     /// With a [`longest_row`](TableOptions::longest_row), a table with too much to measure gets an
     /// estimate of its columns instead. That is a table with a longer row to measure, with more
-    /// than twice as much source in all of them or with more than 256 cells. An estimate in
-    /// `earlier` stays, so that new rows lie in line with those that show already. Otherwise the
-    /// estimate comes from the rows at the top, the rows that show and the cells with the longest
-    /// text in each column. If the table has too many rows to look at, each column is at least 1 em
-    /// wide, because a row that the estimate passed over can hold text in a column that seemed
-    /// empty.
+    /// than twice as much source in all of them, or with more than 256 cells to measure if each row
+    /// had one for every column. An estimate in `earlier` stays, so that new rows lie in line with
+    /// those that show already. Otherwise the estimate comes from the rows at the top, the rows
+    /// that show and the cells with the longest text in each column. If the table has too many rows
+    /// to look at, each column is at least 1 em wide, because a row that the estimate passed over
+    /// can hold text in a column that seemed empty.
     ///
     /// The result is `None` when an estimate needs a header row that holds more source than
     /// `longest_row` or more than 128 cells. A table that needs an estimate also gives `None`

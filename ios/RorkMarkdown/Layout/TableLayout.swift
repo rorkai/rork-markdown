@@ -49,7 +49,7 @@ package struct TableLayout {
 
     /// The most rows that a frame lays out at once, which is at least 1.
     package var largestFrameRowCount: Int {
-        measured.measures?.contents.largest_frame_row_count ?? .max
+        measured.measures?.contents.largest_frame_row_count ?? 1
     }
 
     private let units: ArraySlice<LayoutUnit>
