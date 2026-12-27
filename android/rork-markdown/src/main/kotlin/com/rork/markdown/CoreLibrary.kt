@@ -24,4 +24,17 @@ internal object CoreLibrary {
     external fun parserSnapshot(parser: Long): ByteArray?
 
     external fun parserFree(parser: Long)
+
+    /**
+     * Asks the NDK for a font, as [SystemFont] does on Android 10 and 11.
+     *
+     * Only the libraries for Android have this function, not the one that the unit tests load.
+     */
+    external fun systemFont(
+        family: ByteArray,
+        weight: Int,
+        isItalic: Boolean,
+        languages: ByteArray,
+        text: ByteArray,
+    ): ByteArray
 }

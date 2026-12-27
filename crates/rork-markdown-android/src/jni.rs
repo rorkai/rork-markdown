@@ -48,7 +48,9 @@ pub struct Functions {
     find_class: unsafe extern "system" fn(*mut RawEnvironment, *const c_char) -> Reference,
     after_find_class: [Unused; 7],
     throw_new: unsafe extern "system" fn(*mut RawEnvironment, Reference, *const c_char) -> i32,
-    after_throw_new: [Unused; 161],
+    after_throw_new: [Unused; 156],
+    get_array_length: unsafe extern "system" fn(*mut RawEnvironment, Reference) -> i32,
+    after_get_array_length: [Unused; 4],
     new_byte_array: unsafe extern "system" fn(*mut RawEnvironment, i32) -> Reference,
     after_new_byte_array: [Unused; 23],
     get_byte_array_region:
@@ -75,6 +77,7 @@ const _: () = {
     let place = size_of::<Unused>();
     assert!(offset_of!(Functions, find_class) == 6 * place);
     assert!(offset_of!(Functions, throw_new) == 14 * place);
+    assert!(offset_of!(Functions, get_array_length) == 171 * place);
     assert!(offset_of!(Functions, new_byte_array) == 176 * place);
     assert!(offset_of!(Functions, get_byte_array_region) == 200 * place);
     assert!(offset_of!(Functions, set_byte_array_region) == 208 * place);
@@ -177,6 +180,17 @@ impl Environment {
         }
         self.check()?;
         Ok(bytes)
+    }
+
+    /// Copies a whole byte array.
+    #[cfg_attr(
+        not(target_os = "android"),
+        expect(dead_code, reason = "only the fonts of Android need it")
+    )]
+    pub fn all_bytes(&self, array: Reference) -> Result<Vec<u8>, Failure> {
+        // SAFETY: Kotlin declares the parameter as an array that is not null.
+        let length = unsafe { (self.functions().get_array_length)(self.0, array) };
+        self.bytes(array, 0, length)
     }
 
     /// Returns a new byte array for Kotlin, or fails after the virtual machine threw an

@@ -1,0 +1,175 @@
+package com.rork.markdown
+
+import android.annotation.TargetApi
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.fonts.Font
+import android.graphics.fonts.FontStyle
+import android.graphics.fonts.FontVariationAxis
+import android.graphics.text.PositionedGlyphs
+import android.graphics.text.TextRunShaper
+import android.os.Build
+import android.os.LocaleList
+import java.io.File
+import java.nio.ByteBuffer
+
+/**
+ * A font of the system, as its file and what Android adds to its glyphs.
+ *
+ * @property file The font file, which every app can read.
+ * @property collectionIndex The index of the font in a file that holds several, or 0.
+ * @property axes The font's place on its axes, such as the weight, or none for a font that has no
+ *   axes.
+ * @property isMadeBolder Whether Android draws the outlines bolder, because the family has no face
+ *   that is bold enough. `Paint.isFakeBoldText` does the same.
+ * @property isSlanted Whether Android slants the glyphs, because the family has no italic face.
+ *   `Paint.textSkewX` does the same with [SLANT].
+ */
+internal class SystemFont private constructor(
+    val file: File,
+    val collectionIndex: Int,
+    val axes: List<FontVariationAxis>,
+    val isMadeBolder: Boolean,
+    val isSlanted: Boolean,
+) {
+    /**
+     * Opens the font to draw glyphs with it.
+     *
+     * @throws java.io.IOException when Android cannot read the file.
+     */
+    fun open(): Font =
+        Font.Builder(file)
+            .setTtcIndex(collectionIndex)
+            .setFontVariationSettings(axes.toTypedArray())
+            .build()
+
+    companion object {
+        /** How far Android slants the glyphs of a font without an italic face. */
+        const val SLANT = -0.25f
+
+        /**
+         * Returns the font that Android picks for the start of a text, as `TextView` does.
+         *
+         * That is the first font with glyphs for the start among those of the family, those for the
+         * languages and all others. The rest of the text can need other fonts. When no font has
+         * glyphs for the start, it is a font that draws the sign for a missing glyph. The function
+         * may run on any thread.
+         *
+         * Scripts such as Arabic and Thai have two fonts, and Android takes the compact one, which
+         * presses its marks into the height of a Latin line, up to Android 14. In an app that
+         * targets Android 15 or later, Android 15 and later take the other one.
+         *
+         * @param family The name of a generic family, such as `sans-serif`, `serif` or `monospace`.
+         *   Android 10 and 11 take `sans-serif` for any other name.
+         * @param weight The weight from 1 to 1000, where 400 is regular and 700 is bold.
+         * @param languages At least one language, in the order of preference. They decide between
+         *   the Chinese, Japanese and Korean forms of a character.
+         * @param text The text, which is not empty, such as one grapheme cluster.
+         */
+        fun pick(
+            family: String,
+            weight: Int,
+            isItalic: Boolean,
+            languages: LocaleList,
+            text: String,
+        ): SystemFont {
+            val shaped =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    shape(family, weight, isItalic, languages, text)
+                } else {
+                    null
+                }
+            return shaped ?: match(family, weight, isItalic, languages, text)
+        }
+
+        /** Returns the font of the first glyph, or `null` when there is none or it has no file. */
+        @TargetApi(Build.VERSION_CODES.S)
+        private fun shape(
+            family: String,
+            weight: Int,
+            isItalic: Boolean,
+            languages: LocaleList,
+            text: String,
+        ): SystemFont? {
+            val paint = Paint()
+            paint.typeface = Typeface.create(Typeface.create(family, Typeface.NORMAL), weight, isItalic)
+            paint.textLocales = languages
+            val glyphs =
+                TextRunShaper.shapeTextRun(text, 0, text.length, 0, text.length, 0f, 0f, false, paint)
+            if (glyphs.glyphCount() == 0) {
+                return null
+            }
+            val font = glyphs.getFont(0)
+            val file = font.file ?: return null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                return SystemFont(
+                    file,
+                    font.ttcIndex,
+                    drawnAxes(font, glyphs),
+                    isMadeBolder = glyphs.getFakeBold(0),
+                    isSlanted = glyphs.getFakeItalic(0),
+                )
+            }
+            return SystemFont(
+                file,
+                font.ttcIndex,
+                font.axes.orEmpty().toList(),
+                isMadeBolder = isMadeBolder(weight, font.style.weight),
+                isSlanted = isItalic && font.style.slant == FontStyle.FONT_SLANT_UPRIGHT,
+            )
+        }
+
+        /** Returns the axes of a font with the values that Android sets as it draws the first glyph. */
+        @TargetApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        private fun drawnAxes(font: Font, glyphs: PositionedGlyphs): List<FontVariationAxis> {
+            val overrides =
+                listOf("wght" to glyphs.getWeightOverride(0), "ital" to glyphs.getItalicOverride(0))
+                    .filter { (_, value) -> value != PositionedGlyphs.NO_OVERRIDE }
+                    .map { (tag, value) -> FontVariationAxis(tag, value) }
+            val others = font.axes.orEmpty().filter { axis -> overrides.none { it.tag == axis.tag } }
+            return others + overrides
+        }
+
+        private fun match(
+            family: String,
+            weight: Int,
+            isItalic: Boolean,
+            languages: LocaleList,
+            text: String,
+        ): SystemFont {
+            val description =
+                CoreLibrary.systemFont(
+                    family.encodeToByteArray(),
+                    weight,
+                    isItalic,
+                    languages.toLanguageTags().encodeToByteArray(),
+                    text.encodeToByteArray(),
+                )
+            val buffer = ByteBuffer.wrap(description)
+            val collectionIndex = buffer.getInt()
+            val fontWeight = buffer.getInt()
+            val isFontItalic = buffer.getInt() != 0
+            val axes = List(buffer.getInt()) { FontVariationAxis(tag(buffer.getInt()), buffer.getFloat()) }
+            return SystemFont(
+                File(description.decodeToString(buffer.position())),
+                collectionIndex,
+                axes,
+                isMadeBolder = isMadeBolder(weight, fontWeight),
+                isSlanted = isItalic && !isFontItalic,
+            )
+        }
+
+        /**
+         * Returns whether Android makes the glyphs of a font bolder for a text of a weight.
+         *
+         * It does so only for a semibold text or a bolder one, and only when the font is at least
+         * 200 lighter.
+         */
+        private fun isMadeBolder(textWeight: Int, fontWeight: Int): Boolean =
+            textWeight >= 600 && textWeight - fontWeight >= 200
+
+        /** Returns the four characters of an axis, such as `wght`, from the number that holds them. */
+        private fun tag(number: Int): String =
+            String(CharArray(4) { (number ushr (24 - 8 * it) and 0xFF).toChar() })
+    }
+}
