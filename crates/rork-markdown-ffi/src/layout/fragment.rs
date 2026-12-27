@@ -6,17 +6,13 @@
 //! underlines, the rules of the formulas and the reach of the ink.
 
 use std::mem::{self, MaybeUninit};
-use std::ops::Range;
 use std::ptr;
-use std::sync::{Arc, PoisonError};
 
-use rork_markdown_layout::attributed_text::text_runs;
-use rork_markdown_layout::fragment::{
-    self, GlyphInk, LayoutFragment, LayoutInput, Paragraph, TextRun, TextWidths,
-};
+use rork_markdown_layout::font_state::{ElementLayout, ParagraphLayout};
+use rork_markdown_layout::fragment::{self, GlyphInk, LayoutFragment, TextRun};
 
-use super::attributed_text::{AttributedText, ParagraphLayout, RmdLayoutInput};
-use super::{CheckedLineGroups, RmdDisplayList, RmdFontState, outputs, write};
+use super::attributed_text::RmdLayoutInput;
+use super::{RmdDisplayList, RmdFontState, outputs, status, write};
 use crate::{Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RMD_UNSUPPORTED, RmdStatus};
 use crate::{clear, guarded, panic_if_selected};
 
@@ -238,7 +234,7 @@ pub struct RmdFragmentParagraph {
 /// run on any thread at the same time as others.
 #[derive(Debug)]
 pub struct RmdLayoutFragment {
-    paragraphs: Box<[ParagraphLayout]>,
+    paragraphs: Box<[OwnedParagraph]>,
     formulas_shown_as_source: Box<[u32]>,
     lines: Box<[RmdFragmentLine]>,
     backgrounds: Box<[RmdFragmentRectangle]>,
@@ -247,6 +243,26 @@ pub struct RmdLayoutFragment {
     shapes: Box<[RmdTextExtent]>,
     /// What the layout crate gave, without the lists above.
     rest: LayoutFragment,
+}
+
+/// A paragraph of a layout fragment with the display list that callers borrow from it.
+#[derive(Debug)]
+struct OwnedParagraph {
+    display_list: RmdDisplayList,
+    text_start: u32,
+    text_length: u32,
+}
+
+impl From<ParagraphLayout> for OwnedParagraph {
+    fn from(paragraph: ParagraphLayout) -> Self {
+        Self {
+            display_list: RmdDisplayList {
+                display_list: paragraph.display_list,
+            },
+            text_start: paragraph.range.start,
+            text_length: paragraph.range.end - paragraph.range.start,
+        }
+    }
 }
 
 /// Lays out the text of an input.
@@ -308,13 +324,15 @@ pub unsafe extern "C" fn rmd_layout_fragment_create(
         };
         // SAFETY: The caller guarantees what `read` asks for until the call returns.
         let fragment = unsafe {
-            input.read(|attributed_text| {
-                if !attributed_text.cells.is_empty() {
+            input.read(|text, host| {
+                if !text.cells.is_empty() {
                     return Err(RMD_UNSUPPORTED);
                 }
                 panic_if_selected(Function::LayoutFragmentCreate);
-                state.check(attributed_text)?;
-                Ok(RmdLayoutFragment::new(state.layout_text(attributed_text)?))
+                let layout = state.state.layout_element(text, host);
+                layout
+                    .map(RmdLayoutFragment::new)
+                    .map_err(|error| status(&error))
             })
         };
         match fragment {
@@ -385,9 +403,9 @@ pub unsafe extern "C" fn rmd_layout_fragment_paragraph(
         };
         panic_if_selected(Function::LayoutFragmentParagraph);
         *out_paragraph = RmdFragmentParagraph {
-            display_list: Arc::as_ptr(&paragraph.display_list),
-            text_start: paragraph.range.start,
-            text_length: paragraph.range.end - paragraph.range.start,
+            display_list: ptr::from_ref(&paragraph.display_list),
+            text_start: paragraph.text_start,
+            text_length: paragraph.text_length,
         };
         RMD_OK
     })
@@ -487,109 +505,19 @@ pub unsafe extern "C" fn rmd_layout_fragment_free(
     })
 }
 
-/// The text of a fragment or of a table cell after its layout.
-#[derive(Debug, Default)]
-pub(super) struct TextLayout {
-    pub(super) paragraphs: Vec<ParagraphLayout>,
-    pub(super) formulas_shown_as_source: Vec<u32>,
-    pub(super) fragment: LayoutFragment,
-    /// The widths of the text for the column of a table, or zeros when the text measures no words.
-    pub(super) widths: TextWidths,
-    /// The indices of the runs under each shape.
-    pub(super) shape_runs: Vec<Range<u32>>,
-}
-
-/// Returns the line groups of some paragraphs.
-pub(super) fn line_groups(paragraphs: &[ParagraphLayout]) -> Vec<CheckedLineGroups<'_>> {
-    paragraphs
-        .iter()
-        .map(|paragraph| CheckedLineGroups::new(&paragraph.display_list))
-        .collect()
-}
-
-/// Returns some paragraphs as the layout crate takes them, with their line groups.
-pub(super) fn paragraphs<'a>(
-    paragraphs: &'a [ParagraphLayout],
-    line_groups: &'a [CheckedLineGroups<'a>],
-) -> Vec<Paragraph<'a, CheckedLineGroups<'a>>> {
-    paragraphs
-        .iter()
-        .zip(line_groups)
-        .map(|(paragraph, line_groups)| Paragraph {
-            line_groups,
-            text: &paragraph.display_list.text,
-            style: &paragraph.display_list.style,
-        })
-        .collect()
-}
-
-impl RmdFontState {
-    /// Lays out the text of an input or of a table cell that [`Self::check`] accepts.
-    ///
-    /// The layout takes the bounds of the glyphs that the state keeps and gives them back, so two
-    /// layouts at a time do not wait for each other, and the state keeps the larger set.
-    pub(super) fn layout_text(
-        &self,
-        attributed_text: &AttributedText<'_>,
-    ) -> Result<TextLayout, RmdStatus> {
-        let formulas: Vec<Range<u32>> = attributed_text
-            .formulas
-            .iter()
-            .map(|formula| formula.start..formula.end)
-            .collect();
-        let typeset = self.layout_paragraphs(attributed_text, &formulas)?;
-        let (runs, shape_runs) = text_runs(
-            &attributed_text.runs,
-            &typeset.fonts,
-            &formulas,
-            &attributed_text.shapes,
-            &typeset.split_glyphs,
-        );
-        let fonts = Arc::clone(&self.fonts.lock().unwrap_or_else(PoisonError::into_inner));
-        let line_groups = line_groups(&typeset.paragraphs);
-        let paragraphs = paragraphs(&typeset.paragraphs, &line_groups);
-        let measured_words = attributed_text.measured_words;
-        let input = LayoutInput {
-            paragraphs: &paragraphs,
-            runs: &runs,
-            fonts: &fonts,
-            scrolls_formulas: attributed_text.scrolls_formulas,
-        };
-        let mut cache = mem::take(
-            &mut *self
-                .glyph_ink
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
-        let fragment = fragment::layout(&input, &mut cache);
-        let widths = measured_words
-            .map(|measured| TextWidths::measure(&input, &fragment.lines, &typeset.words, measured));
-        let mut kept = self
-            .glyph_ink
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if kept.len() < cache.len() {
-            *kept = cache;
-        }
-        drop(kept);
-        Ok(TextLayout {
-            paragraphs: typeset.paragraphs,
-            formulas_shown_as_source: typeset.formulas_shown_as_source,
-            fragment,
-            widths: widths.unwrap_or_default(),
-            shape_runs,
-        })
-    }
-}
-
 impl RmdLayoutFragment {
-    /// Keeps what a fragment laid out as.
-    pub(super) fn new(text: TextLayout) -> Self {
-        let mut fragment = text.fragment;
-        let shapes = extents(&mem::take(&mut fragment.shapes));
+    /// Keeps what an element laid out as.
+    pub(super) fn new(element: ElementLayout) -> Self {
+        let shapes = extents(&element.shapes());
+        let mut fragment = element.fragment;
+        fragment.shapes = Vec::new();
         Self {
-            paragraphs: text.paragraphs.into(),
-            formulas_shown_as_source: text.formulas_shown_as_source.into(),
+            paragraphs: element
+                .paragraphs
+                .into_iter()
+                .map(OwnedParagraph::from)
+                .collect(),
+            formulas_shown_as_source: element.formulas_shown_as_source.into(),
             lines: mem::take(&mut fragment.lines)
                 .iter()
                 .map(RmdFragmentLine::from)
@@ -597,25 +525,7 @@ impl RmdLayoutFragment {
             backgrounds: rectangles(&mem::take(&mut fragment.backgrounds)),
             formula_rules: rectangles(&mem::take(&mut fragment.formula_rules)),
             links: extents(&mem::take(&mut fragment.links)),
-            shapes: (0..)
-                .zip(&text.shape_runs)
-                .filter_map(|(source, runs)| {
-                    let first = shapes.partition_point(|extent| extent.source < runs.start);
-                    let mut parts = shapes[first..]
-                        .iter()
-                        .take_while(|extent| extent.source < runs.end);
-                    let first = RmdTextExtent {
-                        source,
-                        ..*parts.next()?
-                    };
-                    let on_its_line = parts.filter(|part| part.line == first.line);
-                    Some(on_its_line.fold(first, |whole, part| RmdTextExtent {
-                        left: whole.left.min(part.left),
-                        right: whole.right.max(part.right),
-                        ..whole
-                    }))
-                })
-                .collect(),
+            shapes,
             rest: fragment,
         }
     }

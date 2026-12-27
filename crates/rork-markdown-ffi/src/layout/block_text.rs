@@ -9,26 +9,25 @@ use std::ffi::c_void;
 use std::mem::{self, MaybeUninit};
 use std::ops::Range;
 use std::ptr;
-use std::sync::{Arc, PoisonError};
 
 use rork_markdown_layout::block_text::{
     Attachment, BlockText, BlockTextOptions, Bounds, Bullet, CodeColor, Formula, FormulaKind,
     Heading, Host, ImageRequest, Link, ListItemStart, MAX_DEPTH, MeasuredLine, Quote, QuotedText,
     TextMarker, TextMarkerKind, ThematicBreak, card_insets,
 };
+use rork_markdown_layout::font_state::FontState;
 use rork_markdown_layout::fragment::TextRun;
 use rork_markdown_layout::style::{
     CodeSpanStyle, FontTraits, LayoutStyle, LineHeight, LinkStyle, ListStyle, Padding, QuoteStyle,
     StyleFont, TextStyle,
 };
-use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun, TabAlignment, TabStop};
+use rork_markdown_layout::typesetter::{TabAlignment, TabStop};
 
 use super::fragment::pointer;
 use super::{
-    ParagraphText, RMD_NO_INDEX, RMD_TAB_ALIGNMENT_LEFT, RMD_TAB_ALIGNMENT_NATURAL, RmdCellText,
-    RmdFontState, RmdFormulaFonts, RmdLayoutInput, RmdParagraphStyle, RmdStyledParagraphs,
-    RmdTabStop, RmdTextAttachment, RmdTextFormula, RmdTextRun, RmdTextShape, outputs, values,
-    write,
+    RMD_NO_INDEX, RMD_TAB_ALIGNMENT_LEFT, RMD_TAB_ALIGNMENT_NATURAL, RmdCellText, RmdFontState,
+    RmdFormulaFonts, RmdLayoutInput, RmdParagraphStyle, RmdStyledParagraphs, RmdTabStop,
+    RmdTextAttachment, RmdTextFormula, RmdTextRun, RmdTextShape, outputs, values, write,
 };
 use crate::content::RmdTextElement;
 use crate::{
@@ -686,7 +685,7 @@ pub unsafe extern "C" fn rmd_attributed_text_create(
         let count = options.source_formula_count;
         // SAFETY: The caller guarantees the same for `source_formulas`.
         let source_formulas = unsafe { values(options.source_formulas, count) };
-        let callbacks = Callbacks::new(state, options);
+        let callbacks = TextCallbacks::new(&state.state, options);
         let (Some(colors), Some(source_formulas), Some(mut callbacks)) =
             (colors, source_formulas, callbacks)
         else {
@@ -715,7 +714,7 @@ pub unsafe extern "C" fn rmd_attributed_text_create(
                 shows_images: options.image_size.is_some(),
                 is_plain_text: options.is_plain_text,
                 locates_records: options.locates_records,
-                marker_widths: &state.marker_widths(),
+                marker_widths: &state.state.marker_widths(),
             },
             &mut callbacks,
         );
@@ -841,11 +840,11 @@ pub unsafe extern "C" fn rmd_text_element_card_insets(
         else {
             return RMD_INVALID_ARGUMENT;
         };
-        let Some(mut callbacks) = Callbacks::new(state, options) else {
+        let Some(mut callbacks) = TextCallbacks::new(&state.state, options) else {
             return RMD_INVALID_ARGUMENT;
         };
         panic_if_selected(Function::TextElementCardInsets);
-        let widths = state.marker_widths();
+        let widths = state.state.marker_widths();
         let element = element.element();
         let insets = card_insets(
             element,
@@ -863,8 +862,8 @@ pub unsafe extern "C" fn rmd_text_element_card_insets(
 }
 
 /// The callbacks of a call that builds a text.
-struct Callbacks<'a> {
-    state: &'a RmdFontState,
+struct TextCallbacks<'a> {
+    state: &'a FontState,
     options: &'a RmdAttributedTextOptions,
     font: unsafe extern "C" fn(*mut c_void, u32, RmdFontTraits, *mut u16) -> bool,
     bullet_bounds: unsafe extern "C" fn(*mut c_void, u32, *mut RmdGlyphBounds),
@@ -872,9 +871,9 @@ struct Callbacks<'a> {
     formula_fonts: Vec<RmdFormulaFonts>,
 }
 
-impl<'a> Callbacks<'a> {
+impl<'a> TextCallbacks<'a> {
     /// Returns the callbacks of some options, or `None` without one that every text needs.
-    fn new(state: &'a RmdFontState, options: &'a RmdAttributedTextOptions) -> Option<Self> {
+    fn new(state: &'a FontState, options: &'a RmdAttributedTextOptions) -> Option<Self> {
         Some(Self {
             state,
             options,
@@ -885,7 +884,7 @@ impl<'a> Callbacks<'a> {
     }
 }
 
-impl Host for Callbacks<'_> {
+impl Host for TextCallbacks<'_> {
     fn font(&mut self, font: u32, traits: FontTraits) -> Option<StyleFont> {
         let traits = [
             (traits.is_bold, RMD_FONT_TRAIT_BOLD),
@@ -903,8 +902,7 @@ impl Host for Callbacks<'_> {
         // promises of `RmdStyleFontCallback` with its context during the call. `index` is valid
         // until the callback returns, and no lock of the state is held.
         let is_found = unsafe { (self.font)(context, font, traits, &raw mut index) };
-        let fonts = &self.state.fonts;
-        let fonts = Arc::clone(&fonts.lock().unwrap_or_else(PoisonError::into_inner));
+        let fonts = self.state.fonts();
         let instance = fonts.get(usize::from(index)).filter(|_| is_found)?;
         Some(StyleFont::new(index, instance))
     }
@@ -940,26 +938,7 @@ impl Host for Callbacks<'_> {
     }
 
     fn measure(&mut self, text: &str, font: u16) -> Option<MeasuredLine> {
-        let runs = [StyleRun {
-            range: 0..u32::try_from(text.len()).ok()?,
-            font,
-            style: 0,
-        }];
-        let paragraph = ParagraphText {
-            text,
-            runs: &runs,
-            formulas: None,
-            attachments: &[],
-        };
-        let style = ParagraphStyle {
-            width: f64::INFINITY,
-            ..ParagraphStyle::default()
-        };
-        let provider = self.state.provider();
-        let mut fonts = self.state.layout_fonts(provider.as_deref());
-        let line_groups = self.state.line_groups(&mut fonts, &paragraph, &style);
-        let length = text.encode_utf16().count();
-        Some(MeasuredLine::new(&line_groups.ok()?, length))
+        self.state.measure(text, font)
     }
 
     fn bullet_bounds(&mut self, font: u32) -> Bounds {

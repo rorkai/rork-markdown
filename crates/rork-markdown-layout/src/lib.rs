@@ -16,8 +16,10 @@
 //! strikethroughs and underlines lie. The [`mod@document`] module places the blocks of a whole
 //! document while its text changes and is laid out. The [`excerpt`] module writes the selected part
 //! of some elements as Markdown or as HTML. The [`table`] module sets the widths of a table's
-//! columns from the measures of its cells. The [`math`] module typesets the formulas that the math
-//! crate reads, by TeX's rules and the math font's `MATH` table.
+//! columns from the measures of its cells. The [`mod@font_state`] module holds the fonts and the
+//! answers of the platform that every layout shares, and lays out a paragraph, the text of an
+//! element or a table row with them. The [`math`] module typesets the formulas that the math crate
+//! reads, by TeX's rules and the math font's `MATH` table.
 //!
 //! # Examples
 //!
@@ -46,6 +48,7 @@ pub mod document;
 pub mod excerpt;
 pub mod fallback;
 pub mod font;
+pub mod font_state;
 pub mod fragment;
 pub mod geometry;
 pub mod math;

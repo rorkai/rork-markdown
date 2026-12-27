@@ -1142,6 +1142,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     ///
     /// The work is linear in the length of the line. Boundaries, shaped clusters and inline boxes
     /// all come in the order of the text, so each is visited once.
+    #[inline(never)]
     fn graphemes(&self, line: &LineView) -> Vec<Grapheme> {
         let clusters = self.clusters(line);
         let text = self.line_units(line);
@@ -1298,6 +1299,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     /// [`Self::text_before_content`] finds them. The typesetter keeps the last ones inside the
     /// content, so they keep their edges, and a tab among them does not count as one that the
     /// whitespace holds.
+    #[inline(never)]
     fn split_end_whitespace<'g>(
         &self,
         graphemes: &'g mut [Grapheme],
