@@ -29,6 +29,7 @@ use super::{
 use crate::analysis::{Analysis, Analyzer};
 use crate::display_list::{LineGroupContents, WritingDirection};
 use crate::fallback::Fallback;
+use crate::language::Languages;
 use crate::shape::{
     self, FeatureSetting, FontInstance, FontMatrix, SegmentProperties, ShapedGlyph,
 };
@@ -1375,6 +1376,7 @@ impl Typesetter<'_> {
             matrix: FontMatrix::IDENTITY,
             enlarges_small_emoji: false,
             metrics: None,
+            languages: Languages::NONE,
         };
         let properties = SegmentProperties {
             direction: WritingDirection::LeftToRight,

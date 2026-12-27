@@ -450,7 +450,8 @@ impl MathFont {
     /// A display formula starts in display style and an inline one in text style. An empty
     /// formula gives an empty box. Each character of the formula's text keeps the font that
     /// `text` gives its style, as [`Typesetter::layout`](crate::typesetter::Typesetter::layout)
-    /// keeps the font of a style run.
+    /// keeps the font of a style run. The text takes the letter forms of `language`, the
+    /// paragraph's language as a BCP 47 tag, or `None` when it is not known.
     ///
     /// # Errors
     ///
@@ -467,12 +468,13 @@ impl MathFont {
         point_size: f32,
         fonts: &[FontInstance],
         text: TextFonts,
+        language: Option<&str>,
     ) -> Result<FormulaLayout, Error> {
         let mut fonts = FixedFonts(fonts);
         let fallback = Fallback {
             provider: &mut fonts,
             cache: None,
-            language: None,
+            language,
         };
         self.layout_text(formula, point_size, fallback, text)
     }
@@ -481,8 +483,7 @@ impl MathFont {
     /// and of the characters that the math font lacks, that the text font cannot show a font
     /// that `provider` picks, as
     /// [`Typesetter::layout_with_fallback`](crate::typesetter::Typesetter::layout_with_fallback)
-    /// does for a paragraph with `cache`. `language` is the paragraph's language as a BCP 47 tag,
-    /// such as `"ja"`, or `None` when it is not known, which fallback gives to `provider`.
+    /// does for a paragraph with `cache`. Fallback gives `language` to `provider`, too.
     ///
     /// # Errors
     ///

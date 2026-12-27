@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 36u
+#define RMD_ABI_VERSION 37u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -134,8 +134,8 @@ typedef struct RmdDocumentContent RmdDocumentContent;
  * longer paragraph lays out with scratch memory that is freed before the call returns.
  *
  * The state also keeps the box of each closed formula that it typeset, under its content, its
- * kind, its math font and its text fonts, and with a fallback provider under that provider and the
- * paragraph's language too. A later layout of the same formula takes the box without typesetting
+ * kind, its math font, its text fonts and the paragraph's language, and with a fallback provider
+ * under that provider too. A later layout of the same formula takes the box without typesetting
  * it again. The boxes take at most 256 KiB, and the box used least recently goes first. The bounds
  * of up to 4,096 glyphs stay with the state too, for the next fragment, and so do the widths of
  * the markers of lists.
@@ -1353,8 +1353,10 @@ typedef struct {
    * null byte at the end. It is null with a length of 0 when the language is not known.
    *
    * The core gives it to the fallback provider and keeps the provider's answers for each
-   * language apart. This version of the core does not shape the text with it, and a later
-   * version does.
+   * language apart. Text in the script of the language takes the letter forms that a font has
+   * for it. Other text takes those of the first language in its script that
+   * `rmd_font_state_add_font` got for the font. When there is none, it takes those of the
+   * paragraph's language too.
    */
   const uint8_t *language;
   /**
@@ -4231,6 +4233,14 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  * Dynamic Type text style, which UIKit gives the system font's body style at the default size as
  * 1.71 points on the iOS 27.2 simulator (2026-12-19).
  *
+ * `languages` points to `languages_len` bytes of UTF-8 without a null byte at the end. They hold
+ * the reader's languages as BCP 47 tags with commas between them, in the order of preference, such
+ * as `en-US,mr-IN`. Some fonts have letter forms that only one language uses, and text takes those
+ * of the first language that is written in its script, or of the first language when none is. The
+ * language of `RmdParagraphStyle` comes before these. Core Text gives the reader's languages to
+ * the system font and to the fonts that it falls back to, and to no font that an app picks by its
+ * name (iOS 27.2 simulator, 2026-12-27), so the platform passes a length of 0 for the others.
+ *
  * Shaping applies the features after its own defaults. As Core Text does in horizontal text, it
  * ignores `falt` and most features for vertical text only, such as `vert`. As Core Text does,
  * the matrix scales advances and offsets along the baseline by a, and what positioning features
@@ -4249,8 +4259,9 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  * `out_index` is null, when `variations`, `features` or `character_set` is null with a count
  * that is not 0, when a feature's value is above 255, when `matrix` has a value that is not
  * finite, an a that is not positive or a b that is not 0, when a value of `metrics` is not finite,
- * when the source gives no `cmap` table
- * or one whose list of subtables is cut short, and when the state already holds 65,536 fonts. A
+ * when `languages` is null with a length that is not 0 or is not UTF-8, when the source gives no
+ * `cmap` table or one whose list of subtables is cut short, and when the state already holds 65,536
+ * fonts. A
  * point size that is negative or not finite fails each layout that uses the font with
  * `RMD_LAYOUT_FAILED`. A panic leaves `*out_index` at 0, and the core still releases the context
  * once it no longer needs it.
@@ -4265,7 +4276,9 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  * the features stay unchanged until the call returns, also while the source's callbacks run.
  * `character_set` is null or points to `character_set_count` readable values unless
  * `character_set_count` is 0, and they stay unchanged until the call returns. `metrics` is null
- * or points to readable metrics, which stay unchanged until the call returns. `out_index` is null
+ * or points to readable metrics, which stay unchanged until the call returns. `languages` points to
+ * `languages_len` readable bytes unless `languages_len` is 0, and they stay unchanged until the
+ * call returns. `out_index` is null
  * or points to aligned storage for a `uint16_t`, which may be uninitialized and which nothing
  * else reads or writes until the call returns, the source's callbacks included.
  */
@@ -4282,6 +4295,8 @@ RmdStatus rmd_font_state_add_font(const RmdFontState *state,
                                   size_t character_set_count,
                                   bool enlarges_small_emoji,
                                   const RmdFontMetrics *metrics,
+                                  const uint8_t *languages,
+                                  size_t languages_len,
                                   uint16_t *out_index);
 
 /**

@@ -165,7 +165,6 @@ For nearly all text that was compared, the core gives the glyphs and the lines o
 
 - Android shapes each word alone. The core also applies the kerning between a letter and the space next to it.
 - Android leaves a full stop or a comma in the fallback font of the word before it, such as after an Arabic or a Korean word. The core takes the base font, because that font has the character.
-- Android shapes a text in its language, or in that of the device. The core shapes in none, so Turkish, Romanian, Marathi and Urdu miss the letter forms that a font has only for them.
 
 ## Fonts
 
@@ -254,6 +253,10 @@ Parley's font collection, Fontique, was the alternative. On Apple platforms it s
 HarfRust, the Rust port of HarfBuzz, shapes on every platform that lays out in the core. One shaper means one behavior to test, and the Rust tests see the glyphs that the phone draws. It runs on any thread. It calls into the platform only when it needs a table of a font for the first time, so a platform has to give font tables on any thread too.
 
 `shape` shapes a range of a paragraph's text that has one font instance, one script, one direction, one language and one set of features. It uses the text around the range as context, the way a line is shaped within its paragraph. The range and the clusters count bytes of the paragraph's UTF-8 text. Each glyph comes with its id, its advance, its offsets, its cluster and two flags. One flag marks that a line break before the glyph can shape the text on either side differently. The other marks that a change of the text on one side of the glyph can change the glyphs on the other side, which HarfRust calls unsafe to concatenate. HarfRust sets that flag only when the buffer asks for it with `PRODUCE_UNSAFE_TO_CONCAT`, so the core always asks.
+
+A font can hold letter forms that only one language uses. Bulgarian writes в and д in other shapes than Russian, and Turkish keeps the dot of an i after an f. The core therefore shapes each script of a paragraph in a language. It takes the first language that is written in that script, from the paragraph's own language and then the reader's languages in their order. When none of them is written in the script, it takes the first one. On an emulator with Android 15 and the iOS 27.2 simulator, both platforms chose among the languages of the reader in the same way (2026-12-27). The [checks](TextEngineMeasurements.md#checks) name one language attribute that Core Text treats differently. The paragraph's language is part of its style, and no part of a paragraph has a language of its own, because Markdown has no syntax for that.
+
+The reader's languages belong to the font instance, because the platforms give them to different fonts. Android gives them to every font. Core Text gives them to the system font and to the fonts that it falls back to. Text in a font that an app picks by its name takes the font's general forms, unless an attribute names the language of the text. The Swift package names no language for a paragraph, so on iOS the system font follows the languages in Settings, as in a `UILabel`. A font instance is part of the key of everything that the core keeps about it, and the box of a formula also has the paragraph's language in its key.
 
 HarfRust's `Font` and `ShapePlan` are `Send` and `Sync`, and its `ShaperFont` is neither (harfrust 0.16.2, read 2026-12-15). The shared font state therefore keeps a `Font` and the shape plans of each instance, and each call builds the `ShaperFont` it needs on its own stack.
 

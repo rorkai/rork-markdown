@@ -4,6 +4,7 @@ use super::FontState;
 use super::formulas::{BoxCache, BoxKey, FormulaContent};
 use super::lock;
 use crate::font::{self, Font, TableData};
+use crate::language::Languages;
 use crate::math::TextFonts;
 use crate::shape::{FontInstance, FontMatrix};
 use crate::typesetter::Typesetter;
@@ -30,6 +31,7 @@ fn the_pool_keeps_four_typesetters_from_paragraphs_of_at_most_1_kib() -> Result<
         matrix: FontMatrix::default(),
         enlarges_small_emoji: false,
         metrics: None,
+        languages: Languages::NONE,
     });
     let pooled = || lock(&state.typesetters).len();
     let long = "abcd ".repeat(205);

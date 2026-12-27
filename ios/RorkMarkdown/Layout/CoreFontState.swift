@@ -348,8 +348,45 @@ package final class CoreFontState: Sendable {
     /// The fonts that the core holds, in the order of their indices, and the index of each font
     /// that fallback can give again.
     private struct Fonts {
-        var fonts: [SharedFont] = []
-        var indices: [SharedFont: UInt16] = [:]
+        var fonts: [Instance] = []
+        var indices: [Instance: UInt16] = [:]
+    }
+
+    /// A font with whether Core Text picked it for text that another font lacks.
+    ///
+    /// Core Text shapes such text in the reader's languages, also with a font that it shapes in
+    /// none when an app picks it by its name. With Romanian first, the ţ in Times New Roman Italic
+    /// has another form below Charter than in text that is set in Times New Roman Italic (iOS 27.2
+    /// simulator, 2026-12-27). So the core gets such a font twice.
+    private struct Instance: Hashable {
+        let font: SharedFont
+        let isFallback: Bool
+
+        /// Creates the instance of a font that Core Text picked.
+        ///
+        /// Core Text always shapes the system font in the reader's languages, so that font counts
+        /// as one that the text names, and the core gets it once.
+        init(picked font: CTFont) {
+            self.font = SharedFont(font)
+            isFallback = !CoreFontState.isSystemFont(font)
+        }
+
+        /// Creates the instance of a font that the text names.
+        init(_ font: CTFont) {
+            self.font = SharedFont(font)
+            isFallback = false
+        }
+
+        private init(font: SharedFont, isFallback: Bool) {
+            self.font = font
+            self.isFallback = isFallback
+        }
+
+        /// Returns the same font at another point size.
+        func sized(_ pointSize: CGFloat) -> Instance {
+            let sized = CTFontCreateCopyWithAttributes(font.font, pointSize, nil, nil)
+            return Instance(font: SharedFont(sized), isFallback: isFallback)
+        }
     }
 
     /// The cascade list of one font for one language, and the index of each font of the list that
@@ -369,6 +406,9 @@ package final class CoreFontState: Sendable {
     }
 
     nonisolated(unsafe) let state: OpaquePointer
+
+    /// The reader's languages as BCP 47 tags with commas between them, in the order of preference.
+    private let languages: String
 
     /// The fonts that the core holds.
     ///
@@ -423,9 +463,13 @@ package final class CoreFontState: Sendable {
 
     /// Creates a state without fonts.
     ///
+    /// - Parameter languages: The reader's languages as BCP 47 tags, in the order of preference.
+    ///   The system font and the fonts that Core Text falls back to take the letter forms of the
+    ///   first one that is written in the script of the text, as Core Text does.
     /// - Throws: ``Failure/status(_:)`` if the core was built for another version of the C ABI or
     ///   cannot create a state.
-    package init() throws(Failure) {
+    package init(languages: [String] = Locale.preferredLanguages) throws(Failure) {
+        self.languages = languages.joined(separator: ",")
         guard rmd_abi_version() == RMD_ABI_VERSION else {
             throw .status(RMD_UNSUPPORTED)
         }
@@ -508,12 +552,12 @@ package final class CoreFontState: Sendable {
     ///   above 255, or when the state already holds 65,536 fonts. It also happens when the font's matrix has a value that is not
     ///   finite, an a that is not positive or a b that is not 0.
     package func add(_ font: CTFont) throws(Failure) -> UInt16 {
-        let shared = SharedFont(font)
+        let instance = Instance(font)
         return try fonts.withLock { fonts throws(Failure) in
-            let index = try addToCore(shared.font)
-            fonts.fonts.append(shared)
-            if fonts.indices[shared] == nil {
-                fonts.indices[shared] = index
+            let index = try addToCore(instance)
+            fonts.fonts.append(instance)
+            if fonts.indices[instance] == nil {
+                fonts.indices[instance] = index
             }
             return index
         }
@@ -537,20 +581,20 @@ package final class CoreFontState: Sendable {
     /// Returns the font that ``add(_:)`` or fallback gave `index`, or nil when the state holds no
     /// font with that index.
     package func font(at index: UInt16) -> CTFont? {
-        let shared = fonts.withLock { fonts in
+        instance(at: index)?.font.font
+    }
+
+    private func instance(at index: UInt16) -> Instance? {
+        fonts.withLock { fonts in
             fonts.fonts.indices.contains(Int(index)) ? fonts.fonts[Int(index)] : nil
         }
-        return shared?.font
     }
 
     /// Returns the index of the font at `index` at another point size, after adding that size
     /// when the state holds no equal font, or nil when the state holds no font at `index` or the
     /// core cannot take the copy.
     private func sizedFont(of index: UInt16, pointSize: CGFloat) -> UInt16? {
-        guard let font = font(at: index) else {
-            return nil
-        }
-        return self.index(of: CTFontCreateCopyWithAttributes(font, pointSize, nil, nil))
+        instance(at: index).flatMap { self.index(of: $0.sized(pointSize)) }
     }
 
     /// Gives the core ``sizedFont(of:pointSize:)`` of the state that `context` points to.
@@ -570,26 +614,45 @@ package final class CoreFontState: Sendable {
     /// does when the state holds none.
     ///
     /// Two fonts are equal when `CFEqual` says so, as for two copies of one `UIFont`. Layouts that
-    /// share a state can so name the fonts of their styles without adding them again.
+    /// share a state can so name the fonts of their styles without adding them again. A font that
+    /// the state added as a fallback is added once more, because Core Text shapes it in the
+    /// reader's languages only there.
     ///
     /// - Throws: ``Failure/status(_:)`` if the core cannot take the font, as ``add(_:)`` does.
     package func instance(of font: CTFont) throws(Failure) -> UInt16 {
-        let shared = SharedFont(font)
-        return try fonts.withLock { fonts throws(Failure) in
-            if let index = fonts.indices[shared] {
+        try adding(Instance(font))
+    }
+
+    /// Returns the index of an instance equal to `instance`, after adding `instance` when the state
+    /// holds none.
+    private func adding(_ instance: Instance) throws(Failure) -> UInt16 {
+        try fonts.withLock { fonts throws(Failure) in
+            if let index = fonts.indices[instance] {
                 return index
             }
-            let index = try addToCore(shared.font)
-            fonts.fonts.append(shared)
-            fonts.indices[shared] = index
+            let index = try addToCore(instance)
+            fonts.fonts.append(instance)
+            fonts.indices[instance] = index
             return index
         }
     }
 
-    /// Returns the index of a font equal to `font`, after adding `font` when the state holds none,
-    /// or nil when the core cannot take it.
-    private func index(of font: CTFont) -> UInt16? {
-        try? instance(of: font)
+    /// Returns the index of an instance as ``adding(_:)`` does, or nil when the core cannot take
+    /// it.
+    private func index(of instance: Instance) -> UInt16? {
+        try? adding(instance)
+    }
+
+    /// Returns the index of a font that Core Text picked for text that the font at `base` lacks,
+    /// which is `base` when Core Text picked the same font.
+    private func index(ofPicked font: CTFont, for base: UInt16, in baseFont: CTFont) -> UInt16? {
+        CFEqual(font, baseFont) ? base : index(of: Instance(picked: font))
+    }
+
+    /// Returns whether Core Text hides a font behind the system font, as it does with
+    /// `.SFUI-Regular` and with the fonts that the system font falls back to.
+    private static func isSystemFont(_ font: CTFont) -> Bool {
+        (CTFontCopyPostScriptName(font) as String).hasPrefix(".")
     }
 
     /// Sets the entry of each code unit of `text` where a line can start to 1 in `starts`, which
@@ -632,7 +695,7 @@ package final class CoreFontState: Sendable {
             CFRange(location: 0, length: cluster.utf16.count),
             language as CFString?
         )
-        return index(of: picked)
+        return index(ofPicked: picked, for: base, in: font)
     }
 
     /// Returns the index of the font at `position` of the cascade list of the font at `base`, with
@@ -669,7 +732,7 @@ package final class CoreFontState: Sendable {
             CTFontGetSize(font),
             &matrix
         )
-        guard let index = index(of: listed) else {
+        guard let index = index(ofPicked: listed, for: base, in: font) else {
             return nil
         }
         cascades.withLock { $0[key]?.indices[position] = index }
@@ -748,7 +811,8 @@ package final class CoreFontState: Sendable {
     /// them. They hold the leading of the Dynamic Type text styles, which the font's tables lack,
     /// and UIKit raises the ascender of Helvetica by 0.15 em over the one that Core Text gives, as
     /// on the iOS 27.2 simulator (2026-12-20).
-    private func addToCore(_ font: CTFont) throws(Failure) -> UInt16 {
+    private func addToCore(_ instance: Instance) throws(Failure) -> UInt16 {
+        let font = instance.font.font
         var source = RmdFontSource(
             context: Unmanaged.passRetained(font).toOpaque(),
             copy_table: { context, tag, table in
@@ -802,6 +866,8 @@ package final class CoreFontState: Sendable {
             underline_thickness: CTFontGetUnderlineThickness(font)
         )
         let enlargesSmallEmoji = Self.enlargesSmallEmoji(font)
+        let takesLanguages = instance.isFallback || Self.isSystemFont(font)
+        let languages = Array((takesLanguages ? languages : "").utf8)
         var index: UInt16 = 0
         let status = rmd_font_state_add_font(
             state,
@@ -822,6 +888,8 @@ package final class CoreFontState: Sendable {
             characterSet.count,
             enlargesSmallEmoji,
             &metrics,
+            languages,
+            languages.count,
             &index
         )
         guard status == RMD_OK else {

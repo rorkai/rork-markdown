@@ -124,8 +124,8 @@ impl<'a> LayoutFonts<'a> {
         }
     }
 
-    /// Typesets `formula` in `math_font` at `point_size`, with its text in the fonts that `text`
-    /// names and, with a fallback, in the fonts that the platform picks by `language`.
+    /// Typesets `formula` in `math_font` at `point_size`, with its text in `language` in the fonts
+    /// that `text` names and, with a fallback, in the fonts that the platform picks.
     pub(super) fn typeset(
         &mut self,
         math_font: &MathFont,
@@ -135,7 +135,9 @@ impl<'a> LayoutFonts<'a> {
         language: Option<&str>,
     ) -> Result<FormulaLayout, math::Error> {
         match self {
-            Self::Fixed { fonts, .. } => math_font.layout(formula, point_size, fonts, text),
+            Self::Fixed { fonts, .. } => {
+                math_font.layout(formula, point_size, fonts, text, language)
+            }
             Self::Fallback(fallback) => {
                 let answers = fallback.answers();
                 math_font

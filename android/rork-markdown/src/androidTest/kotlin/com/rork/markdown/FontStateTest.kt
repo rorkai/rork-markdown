@@ -132,6 +132,34 @@ internal class FontStateTest {
     }
 
     @Test
+    fun aLetterTakesTheFormOfTheFirstLanguageThatIsWrittenInItsScript() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        val text = "fi ş ţ श ल вгд گ a ۴ 骨"
+        val lists =
+            listOf(
+                "en", "tr", "ro", "mr", "ur", "bg", "en,tr", "tr,ro", "en,mr", "hi,mr", "mr-Latn,en", "en,mr-Latn",
+                "pa,ur", "fa,ur", "en,ur-PK", "ja,tr", "ko,ro", "zh-Hant,ro", "nb,tr", "az-Cyrl,bg", "en,zh-Hant-HK",
+            )
+        for (family in listOf("sans-serif", "serif")) {
+            for (tags in lists) {
+                val paint = Face(family, 400, isItalic = false).paint("en")
+                paint.textLocales = LocaleList.forLanguageTags(tags)
+                val expected = AndroidText.glyphs(text, paint).map { it.id }
+                assertEquals(expected, glyphs(text, family, device = tags, language = null), "$tags in $family")
+                val (first, others) = tags.substringBefore(',') to tags.substringAfter(',')
+                assertEquals(expected, glyphs(text, family, others, first), "$first before $others in $family")
+            }
+        }
+    }
+
+    private fun glyphs(text: String, family: String, device: String, language: String?): List<Int> {
+        val state = FontState(LocaleList.forLanguageTags(device))
+        val font = state.addFont(family, 400, isItalic = false, SIZE)
+        val bytes = state.layout(listOf(TextRun(text, font, 0)), Double.POSITIVE_INFINITY, language)
+        return DisplayListReader(bytes).glyphs.map { it.id }
+    }
+
+    @Test
     fun severalThreadsGetTheLayoutsOfOne() {
         val expected = describeAll(state)
         val shared = FontState(LocaleList.forLanguageTags("en-US"))

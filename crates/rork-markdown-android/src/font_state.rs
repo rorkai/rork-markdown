@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use rork_markdown_layout::analysis::BreakIterator;
 use rork_markdown_layout::font::Font;
 use rork_markdown_layout::font_state::{self, FontFallback, Host, ParagraphText};
+use rork_markdown_layout::language::Languages;
 use rork_markdown_layout::shape::FontInstance;
 use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun};
 
@@ -43,6 +44,7 @@ impl FontState {
         let state = Arc::new(font_state::FontState::new());
         let fonts = Arc::new(SystemFonts {
             state: Arc::downgrade(&state),
+            shaping_languages: Languages::from_tags(&languages),
             languages,
             added: Mutex::default(),
         });
@@ -110,6 +112,8 @@ struct SystemFonts {
     state: Weak<font_state::FontState>,
     /// The languages of the device, as BCP 47 tags with commas between them.
     languages: String,
+    /// The same languages, for the letter forms that every font takes from them.
+    shaping_languages: Languages,
     added: Mutex<AddedFonts>,
 }
 
@@ -155,7 +159,10 @@ impl SystemFonts {
         }
         let description = Description::read(&font.description)?;
         let size = f32::from_bits(font.style.size);
-        let instance = FontInstance::with_point_size(added.open(&description)?, size);
+        let instance = FontInstance {
+            languages: self.shaping_languages.clone(),
+            ..FontInstance::with_point_size(added.open(&description)?, size)
+        };
         let index = state.add_font(instance)?;
         added.fonts.push(font.clone());
         added.indices.insert(font, index);

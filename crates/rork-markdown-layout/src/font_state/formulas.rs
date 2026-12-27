@@ -184,9 +184,10 @@ pub(super) struct TypesetFormula {
 /// What a closed formula is cached under, as `docs/Math.md` keys its box.
 ///
 /// The math font's index stands for the math font and the point size, and the text fonts'
-/// indices for the fonts and features of its text. A box whose text or missing characters took
-/// fonts from a fallback holds that fallback's picks, so the key names the fallback, or 0 for none,
-/// and the paragraph's language, which the platform picks by.
+/// indices for the fonts, features and languages of its text. A box whose text or missing
+/// characters took fonts from a fallback holds that fallback's picks, so the key names the
+/// fallback, or 0 for none. The key names the paragraph's language, because the platform picks
+/// fonts by it and the formula's text takes the letter forms of it.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) struct BoxKey {
     pub(super) content: String,
@@ -392,7 +393,7 @@ impl MathState {
                 math_font: formulas.math_font,
                 text_fonts: formulas.text_fonts,
                 fallback,
-                language: language.filter(|_| fallback != 0).map(str::to_owned),
+                language: language.map(str::to_owned),
             });
             if let Some(kept) = key.as_ref().and_then(|key| self.boxes().get(key)) {
                 typeset.push(match kept {
