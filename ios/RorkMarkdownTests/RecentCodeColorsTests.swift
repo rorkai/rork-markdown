@@ -81,7 +81,7 @@ func newViewHasRecentCodeColors() async {
     let highlighter = KeywordHighlighter(calls: calls)
     let first = makeDocument(sharing: colors, highlighter: highlighter)
     first.update(text: text, isComplete: true)
-    await first.layout.laidOut()
+    await first.layout.waitForLayout()
     #expect(calls.code == [MarkdownCode(text: "let a = 1\nlet b = 2", language: "swift")])
 
     let jobs = HeldJobs()
@@ -96,7 +96,7 @@ func newViewHasRecentCodeColors() async {
         jobs.startNext()
     }
     jobs.isHolding = false
-    await second.layout.laidOut()
+    await second.layout.waitForLayout()
     #expect(calls.code.count == 1)
 }
 
@@ -117,7 +117,7 @@ func recentCodeColorsBelongToOneCode() async {
     for text in texts {
         let document = makeDocument(sharing: colors, highlighter: text.highlighter)
         document.update(text: text.text, isComplete: true)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
     }
     #expect(calls.code.count == texts.count)
 
@@ -125,7 +125,7 @@ func recentCodeColorsBelongToOneCode() async {
     other.update(text: texts[0].text, isComplete: true)
     #expect(!drawsRed(other.layout))
     other.layout.codeHighlighter = CodeHighlighter(red)
-    await other.layout.laidOut()
+    await other.layout.waitForLayout()
     #expect(drawsRed(other.layout))
     #expect(calls.code.count == texts.count)
 }
@@ -140,7 +140,7 @@ func streamedCodeSharesFinishedColors(endsWithTheDocument: Bool) async {
     for line in ["let a = 1\n", "let b = 2\n", "```\n"] {
         text += line
         document.update(text: text, isComplete: false)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         #expect(colors.byteCount == 0)
     }
     if endsWithTheDocument {
@@ -148,7 +148,7 @@ func streamedCodeSharesFinishedColors(endsWithTheDocument: Bool) async {
     } else {
         document.update(text: text + "\nDone", isComplete: false)
     }
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(colors.byteCount > 0)
     #expect(calls.code.count == 2)
     let shared = colors.colors(
@@ -230,7 +230,7 @@ func recentCodeColorsReadNoCodeOfAnotherSize() async {
     let colors = RecentCodeColors(byteLimit: 100_000)
     let document = makeDocument(sharing: colors, highlighter: highlighter)
     document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
 
     var readCount = 0
     func find(lineCount: Int, length: Int) -> CodeColors? {
@@ -261,7 +261,7 @@ func markdownViewsShareCodeColors() async throws {
         window.isHidden = false
         window.layoutIfNeeded()
         let surface = try #require(surfaces(in: host.view).first)
-        await surface.layout?.laidOut()
+        await surface.layout?.waitForLayout()
         #expect(calls.code.count == 1)
     }
 }

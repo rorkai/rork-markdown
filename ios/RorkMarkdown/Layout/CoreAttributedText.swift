@@ -121,7 +121,7 @@ final class CoreAttributedText: Sendable {
 
     /// The formulas in the order of the text, each with the offset of its opening delimiter in the
     /// source text.
-    var formulas: [(identity: UInt32, formula: LaidOutFormula)] {
+    var formulas: [(identity: UInt32, formula: FormulaAttachment)] {
         let delimiters = Values(
             owner: self,
             base: contents.delimiters,
@@ -133,7 +133,7 @@ final class CoreAttributedText: Sendable {
             count: contents.input.formula_count
         )
         return zip(formulas, delimiters).map { formula, delimiters in
-            let laidOut = LaidOutFormula(
+            let attachment = FormulaAttachment(
                 range: Int(formula.start)..<Int(formula.end),
                 opening: Self.string(delimiters.opening, delimiters.opening_length),
                 closing: Self.string(delimiters.closing, delimiters.closing_length),
@@ -142,7 +142,7 @@ final class CoreAttributedText: Sendable {
                 isClosed: formula.is_closed,
                 showsSource: formula.shows_source
             )
-            return (formula.identity, laidOut)
+            return (formula.identity, attachment)
         }
     }
 

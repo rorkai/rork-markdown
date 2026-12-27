@@ -8,7 +8,7 @@ private let product = (0..<9).map { "(b_{\($0)} - y^{\($0)})" }.joined()
 /// The left and right edges of a wide formula before a scroll, in points from the left edge of its
 /// fragment.
 @MainActor
-private func extent(of formula: LaidOutFormula, in layout: any LayoutFragment) -> ClosedRange<
+private func extent(of formula: FormulaAttachment, in layout: any LayoutFragment) -> ClosedRange<
     CGFloat
 > {
     layout.caretRect(at: formula.range.lowerBound)
@@ -88,12 +88,12 @@ func geometryFollowsEachScrolledFormula() async throws {
         text: start + " " + LayoutSamples.latin + "\n- $$\(sum)$$",
         isComplete: false
     )
-    await documentLayout.laidOut()
+    await documentLayout.waitForLayout()
     try expectGeometryFollows("after the document grew")
 
     surface.frame.size.width -= 40
     surface.layoutIfNeeded()
-    await documentLayout.laidOut()
+    await documentLayout.waitForLayout()
     try expectGeometryFollows("after a new width")
 }
 
@@ -168,12 +168,12 @@ func onlyAWideDisplayFormulaHasACard() async throws {
     )
     let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 1_000)
     document.update(text: "$$a_{0} x^{0}", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(document.layout.cards(in: area).isEmpty)
     let box = try #require(document.layout.backgrounds(in: area).first)
 
     document.update(text: "$$\(sum)$$", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(document.layout.backgrounds(in: area).isEmpty)
     let card = try #require(document.layout.cards(in: area).first)
     let layout = try #require(document.layout.allFragments().first?.layout)
@@ -196,12 +196,12 @@ func displayFormulaKeepsItsRoundCornersInACard() async throws {
     )
     let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 1_000)
     document.update(text: "$$a_{0} x^{0}", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let box = try #require(document.layout.backgrounds(in: area).first)
     #expect(box.background.cornerRadius == box.frame.height / 2)
 
     document.update(text: "$$\(sum)$$", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let card = try #require(document.layout.cards(in: area).first)
     #expect(card.background?.cornerRadius == card.frame.height / 2)
 }
@@ -220,7 +220,7 @@ func wideMatrixKeepsItsRules() async throws {
             mathDelimiters: .all
         )
         document.update(text: text, isComplete: true)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 1_000)
         let card = try #require(document.layout.cards(in: area).first)
         let layout = try #require(document.layout.allFragments().first?.layout)
@@ -247,7 +247,7 @@ func selectionPastAWideFormulaCoversIt() async throws {
             mathDelimiters: .all
         )
         document.update(text: text, isComplete: true)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         let layout = try #require(document.layout.allFragments().first?.layout, comment)
         let card = try #require(layout.formulaCards.first, comment)
         let start = try #require(layout.formulas.first, comment).range.lowerBound
@@ -272,7 +272,7 @@ func scrolledFormulaKeepsItsPlaceAcrossWidths() async throws {
         for width in [width * 3, width] {
             surface.frame.size.width = width
             surface.layoutIfNeeded()
-            await hosted.document.layout.laidOut()
+            await hosted.document.layout.waitForLayout()
             surface.layoutIfNeeded()
         }
         #expect(try #require(surface.cards.first).contentOffset == 40, "\(text)")

@@ -62,7 +62,7 @@ private final class RightClickRecognizer: UIGestureRecognizer {
 func rightClickOnLinkOpensItsMenu() async throws {
     let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "[Example](https://example.com) and more", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 100)
     )

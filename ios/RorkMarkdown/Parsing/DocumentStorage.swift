@@ -339,7 +339,7 @@ package final class DocumentStorage {
         }
         parsed.core?.releaseParser()
         layout.apply(parsed.change, startsOver: true, isComplete: true)
-        await layout.laidOut()
+        await layout.waitForLayout()
         guard !Task.isCancelled else {
             return nil
         }

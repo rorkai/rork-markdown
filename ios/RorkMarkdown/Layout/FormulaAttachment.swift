@@ -2,7 +2,7 @@ package import Foundation
 
 /// A formula in the text of a fragment, which a reader selects as one character and copies as its
 /// source.
-package struct LaidOutFormula: Equatable, Sendable {
+package struct FormulaAttachment: Equatable, Sendable {
     /// The UTF-16 offsets of the formula in ``LayoutFragment/text``.
     ///
     /// They take in the U+2066 before an ``isIsolated`` formula and the U+2069 after a closed one.
@@ -56,11 +56,11 @@ package struct LaidOutFormula: Equatable, Sendable {
     }
 }
 
-extension [LaidOutFormula] {
+extension [FormulaAttachment] {
     /// Returns the formulas that a range of the fragment's text touches.
     ///
     /// The formulas are those of one fragment in the order of its text.
-    package func touching(_ range: Range<Int>) -> ArraySlice<LaidOutFormula> {
+    package func touching(_ range: Range<Int>) -> ArraySlice<FormulaAttachment> {
         let first = partitioningIndex { $0.range.upperBound > range.lowerBound }
         return self[first...].prefix { $0.range.lowerBound < range.upperBound }
     }

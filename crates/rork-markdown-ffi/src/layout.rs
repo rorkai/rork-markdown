@@ -1533,7 +1533,7 @@ pub unsafe extern "C" fn rmd_display_list_create(
             None => None,
         };
         panic_if_selected(Function::DisplayListCreate);
-        match state.lay_out(text, &runs, (formulas.as_ref(), attachments), &style) {
+        match state.layout(text, &runs, (formulas.as_ref(), attachments), &style) {
             Ok(display_list) => {
                 *out_display_list = Box::into_raw(Box::new(display_list));
                 RMD_OK
@@ -2059,7 +2059,7 @@ pub(crate) fn write<T>(
 
 impl RmdFontState {
     /// Lays out a paragraph, typesetting its formulas first.
-    fn lay_out(
+    fn layout(
         &self,
         text: &str,
         runs: &[StyleRun],
@@ -2152,8 +2152,8 @@ impl RmdFontState {
     ) -> Result<(Vec<LineGroupContents>, T), RmdStatus> {
         let mut typesetter = self.typesetter();
         let mut contents = Vec::new();
-        let laid_out = fonts
-            .lay_out(&mut typesetter, paragraph, style, &mut contents)
+        let result = fonts
+            .layout(&mut typesetter, paragraph, style, &mut contents)
             .map(|()| read(typesetter.analysis()));
         let math_items: usize = paragraph
             .formulas
@@ -2163,7 +2163,7 @@ impl RmdFontState {
             .map(|typeset| typeset.layout.glyphs.len() + typeset.layout.rules.len())
             .sum();
         self.give_back(typesetter, paragraph.text.len() + math_items);
-        match laid_out {
+        match result {
             Ok(found) => Ok((contents, found)),
             Err(
                 typesetter::Error::TextTooLong
@@ -2231,7 +2231,7 @@ impl RmdFontState {
             } else {
                 Formula::parse_open(content, mode)
             };
-            let laid_out = match parsed.map(|parsed| {
+            let layout = match parsed.map(|parsed| {
                 fonts.typeset(
                     &math_font,
                     &parsed,
@@ -2247,7 +2247,7 @@ impl RmdFontState {
                 )) => return Err(RMD_LAYOUT_FAILED),
                 Ok(Err(_)) | Err(_) => None,
             };
-            let boxed = match laid_out {
+            let boxed = match layout {
                 Some(mut layout) => {
                     if key.is_some() {
                         layout.glyphs.shrink_to_fit();
@@ -2714,17 +2714,17 @@ impl LayoutFonts<'_> {
         language: Option<&str>,
     ) -> Result<FormulaLayout, math::Error> {
         match self {
-            Self::Fixed { fonts, .. } => math_font.lay_out(formula, point_size, fonts, text),
+            Self::Fixed { fonts, .. } => math_font.layout(formula, point_size, fonts, text),
             Self::Provider(provider) => {
                 let answers = &provider.provider.answers;
                 math_font
-                    .lay_out_with_fallback(formula, point_size, provider, answers, text, language)
+                    .layout_with_fallback(formula, point_size, provider, answers, text, language)
             }
         }
     }
 
     /// Lays out a paragraph into `contents`.
-    fn lay_out(
+    fn layout(
         &mut self,
         typesetter: &mut Typesetter,
         paragraph: &ParagraphText<'_>,
@@ -2769,7 +2769,7 @@ impl LayoutFonts<'_> {
                         rule_color: formulas.rule_color,
                     };
                     return typesetter
-                        .lay_out_display(text, runs, &display, &fonts, style, contents);
+                        .layout_display(text, runs, &display, &fonts, style, contents);
                 }
                 objects.push(InlineObject::Formula(InlineFormula {
                     range: formula.start..formula.end,
@@ -2785,11 +2785,11 @@ impl LayoutFonts<'_> {
         }
         objects.extend(attachments.map(|attachment| InlineObject::Attachment(attachment.into())));
         match self {
-            Self::Fixed { .. } => typesetter.lay_out(text, runs, &objects, &fonts, style, contents),
+            Self::Fixed { .. } => typesetter.layout(text, runs, &objects, &fonts, style, contents),
             Self::Provider(provider) => {
                 let answers = &provider.provider.answers;
                 typesetter
-                    .lay_out_with_fallback(text, runs, &objects, provider, answers, style, contents)
+                    .layout_with_fallback(text, runs, &objects, provider, answers, style, contents)
             }
         }
     }

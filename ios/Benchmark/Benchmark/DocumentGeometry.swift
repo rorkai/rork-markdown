@@ -162,7 +162,7 @@ enum DocumentGeometry {
             for bytes in DocumentAppends.split(text) {
                 shown += bytes
                 storage.update(text: String(decoding: shown, as: UTF8.self), isComplete: false)
-                await storage.layout.laidOut()
+                await storage.layout.waitForLayout()
                 rows.add(
                     "step",
                     "\(shown.count)",
@@ -172,7 +172,7 @@ enum DocumentGeometry {
             }
         }
         storage.update(text: String(decoding: text, as: UTF8.self), isComplete: true)
-        await storage.layout.laidOut()
+        await storage.layout.waitForLayout()
         add(storage.layout, to: &rows, isDetailed: isDetailed)
         return rows.text
     }

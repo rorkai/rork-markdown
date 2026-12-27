@@ -280,7 +280,7 @@ func documentAtTheTopStaysThereWhenItGetsTextAndButtons() async throws {
     list.addContentToTheRow(height: 16, isAbove: true, isCentered: false)
     list.scrollToTop(of: 2)
 
-    await list.layOut { $0.update(text: titled(44), isComplete: true) }
+    await list.layoutDocument { $0.update(text: titled(44), isComplete: true) }
     list.resizeDocumentView()
     list.addContentToTheRow(height: 50, isAbove: false, isCentered: false)
     #expect(abs(list.distanceFromTop(ofRow: 2)) < 1)
@@ -297,7 +297,7 @@ func documentThatGotShorterStaysAtTheTopWhenItGetsButtons() async throws {
     list.scrollToTop(of: 2)
     await list.change { $0.layout.setStyle(TextSize.standard.style) }
 
-    await list.layOut { $0.update(text: titled(40), isComplete: true) }
+    await list.layoutDocument { $0.update(text: titled(40), isComplete: true) }
     list.addContentToTheRow(height: 50, isAbove: false, isCentered: true)
     #expect(abs(list.distanceFromTop(ofRow: 2)) < 1)
 }
@@ -335,7 +335,7 @@ func readerInsideTheFirstOfTwoCenteredDocumentsKeepsTheirText() async throws {
     let offset = list.view.contentOffset.y
 
     for count in 41...43 {
-        await list.layOut { $0.update(text: titled(count), isComplete: false) }
+        await list.layoutDocument { $0.update(text: titled(count), isComplete: false) }
         list.resizeSecondDocumentOfRowInCenter()
         #expect(abs(list.view.contentOffset.y - offset) < 1)
     }
@@ -359,7 +359,7 @@ func documentBelowABarStaysThereWhenTwoRowsChange(rowsThatMoveOffset: Set<Int>) 
     await list.layoutDocumentBelow { $0.layout.setStyle(style) }
     list.resizeBothDocuments()
 
-    await list.layOut { $0.layout.setStyle(TextSize.standard.style) }
+    await list.layoutDocument { $0.layout.setStyle(TextSize.standard.style) }
     await list.layoutDocumentBelow { $0.layout.setStyle(TextSize.standard.style) }
     list.resizeBothDocuments(alongWith: [1: -60], movingOffsetFor: rowsThatMoveOffset)
     #expect(abs(list.distanceFromTop(ofRow: 3) - 80) < 1)
@@ -384,7 +384,7 @@ private func documentBelowABarStaysThereWhenADocumentBehindItGrowsToo(
 
     var style = TextSize.standard.style
     style.headingPadding[0].top += 40
-    await list.layOut {
+    await list.layoutDocument {
         if growsBehindTheBar {
             $0.update(text: titled(41), isComplete: false)
         } else {
@@ -397,7 +397,7 @@ private func documentBelowABarStaysThereWhenADocumentBehindItGrowsToo(
         list.resizeBothDocuments(rowsMoveFirst: order == .bothRowsFirst)
     case .documentBehindTheBarTwice:
         list.resizeDocumentView()
-        await list.layOut { $0.update(text: titled(43), isComplete: false) }
+        await list.layoutDocument { $0.update(text: titled(43), isComplete: false) }
         list.resizeBothDocuments()
     case .documentBehindTheBarFirst:
         list.resizeDocument()
@@ -427,7 +427,7 @@ func readerAtTheEndOfADocumentKeepsItsLastLines(rowsMoveFirst: Bool) async throw
 
     var style = TextSize.standard.style
     style.headingPadding[0].top += 40
-    await list.layOut {
+    await list.layoutDocument {
         $0.layout.setStyle(style)
         $0.update(text: titled(41), isComplete: false)
     }
@@ -476,11 +476,11 @@ func readerInsideADocumentThatChangesBeforeItsRowGrowsKeepsTheirText() async thr
     let offset = list.view.contentOffset.y
 
     let height = list.heightOfDocument
-    await list.layOut { $0.update(text: titled(44), isComplete: false) }
+    await list.layoutDocument { $0.update(text: titled(44), isComplete: false) }
     list.resizeDocumentView()
     var style = TextSize.standard.style
     style.headingPadding[0].top += 40
-    await list.layOut { $0.layout.setStyle(style) }
+    await list.layoutDocument { $0.layout.setStyle(style) }
     list.grow([2: list.heightOfDocument - height])
     list.resizeDocument()
     #expect(abs(list.view.contentOffset.y - offset - 40) < 1)
@@ -515,7 +515,7 @@ func scrollByTheAppStaysWhenADocumentGrowsByItsDistance() async throws {
     await list.stream(titled(41))
     let growth = list.end - end
 
-    await list.layOut { $0.update(text: titled(42), isComplete: false) }
+    await list.layoutDocument { $0.update(text: titled(42), isComplete: false) }
     let offset = list.view.contentOffset.y + growth
     list.view.contentOffset.y = offset
     list.resizeDocument()
@@ -567,7 +567,7 @@ func rowAboveAGrowingDocumentStaysOffTheScreen(getsShorterFirst: Bool) async thr
         await list.stream(titled(44))
     }
 
-    await list.layOut { $0.update(text: titled(48), isComplete: false) }
+    await list.layoutDocument { $0.update(text: titled(48), isComplete: false) }
     list.resizeDocumentViewInCenter()
     #expect(abs(list.distanceFromTop(ofRow: 2) + 12) < 1)
     list.resizeDocumentRow()
@@ -731,7 +731,7 @@ func documentLeavesAnAnimatedScrollFromTheEndAlone(rowMovesFirst: Bool) async th
     let list = try await ListWithRowsAroundADocument()
     await list.stream(titled(40))
     list.scrollToEnd()
-    await list.layOut { $0.update(text: titled(41), isComplete: false) }
+    await list.layoutDocument { $0.update(text: titled(41), isComplete: false) }
 
     list.view.setContentOffset(.zero, animated: true)
     try #require(list.view.isScrollAnimating)
@@ -803,7 +803,7 @@ func appScrollsBackByTheGrowthOfADocument(paragraphs: Int, rowMovesFirst: Bool) 
     await list.stream(titled(paragraphs))
     list.scrollToEnd()
     let offset = list.view.contentOffset.y
-    await list.layOut { $0.update(text: titled(paragraphs + 1), isComplete: false) }
+    await list.layoutDocument { $0.update(text: titled(paragraphs + 1), isComplete: false) }
     list.resizeDocument(rowMovesFirst: rowMovesFirst)
     try #require(list.view.contentOffset.y > offset)
 
@@ -824,7 +824,7 @@ func appScrollsBackAfterAListFollowedTheEnd() async throws {
     await list.stream(titled(41))
     try #require(list.view.contentOffset.y > offset)
 
-    await list.layOut { $0.update(text: titled(42), isComplete: false) }
+    await list.layoutDocument { $0.update(text: titled(42), isComplete: false) }
     list.view.contentOffset.y = offset
     list.resizeDocument()
     #expect(abs(list.view.contentOffset.y - offset) < 1)
@@ -853,7 +853,7 @@ func documentLeavesAnAnimatedScrollAfterAReturnToTheEndAlone() async throws {
     let list = try await ListWithRowsAroundADocument()
     list.scrollToEnd()
     await list.stream(titled(9))
-    await list.layOut { $0.update(text: titled(10), isComplete: false) }
+    await list.layoutDocument { $0.update(text: titled(10), isComplete: false) }
     list.view.contentOffset.y = list.end + 40
     list.view.setContentOffset(CGPoint(x: 0, y: list.end), animated: true)
     list.resizeDocumentView()
@@ -917,7 +917,7 @@ private final class ListWithDocument {
         window.addSubview(view)
         window.isHidden = false
         document.update(text: titled(40), isComplete: false)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         layout.itemSize = CGSize(width: 320, height: document.layout.height)
         var snapshot = NSDiffableDataSourceSnapshot<Int, Int>()
         snapshot.appendSections([0])
@@ -951,7 +951,7 @@ private final class ListWithDocument {
     /// Changes the document and gives its view the new height, but not its row.
     func changeView(_ update: (DocumentStorage) -> Void) async {
         update(document)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         surface.frame.size.height = document.layout.height
     }
 
@@ -980,7 +980,7 @@ private final class ListWithDocument {
         surface.frame.size.width = width
         layout.itemSize = CGSize(width: width, height: document.layout.height)
         window.layoutIfNeeded()
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         window.layoutIfNeeded()
     }
 
@@ -1061,8 +1061,8 @@ private final class ListWithRowsAroundADocument {
         window.isHidden = false
         document.update(text: titled(8), isComplete: false)
         documentBelow.update(text: titled(1), isComplete: true)
-        await document.layout.laidOut()
-        await documentBelow.layout.laidOut()
+        await document.layout.waitForLayout()
+        await documentBelow.layout.waitForLayout()
         layout.heights = [200, 400, document.layout.height, 100]
         var snapshot = NSDiffableDataSourceSnapshot<Int, Int>()
         snapshot.appendSections([0])
@@ -1164,14 +1164,14 @@ private final class ListWithRowsAroundADocument {
 
     /// Changes the document and gives its view and its row the new height.
     func change(_ update: (DocumentStorage) -> Void, rowMovesFirst: Bool = false) async {
-        await layOut(update)
+        await layoutDocument(update)
         resizeDocument(rowMovesFirst: rowMovesFirst)
     }
 
     /// Changes the document and waits for its layout, but leaves its view and its row as they are.
-    func layOut(_ update: (DocumentStorage) -> Void) async {
+    func layoutDocument(_ update: (DocumentStorage) -> Void) async {
         update(document)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
     }
 
     /// Gives the view of the document the height of its layout, and then its row.
@@ -1250,7 +1250,7 @@ private final class ListWithRowsAroundADocument {
     /// they are.
     func layoutDocumentBelow(_ update: (DocumentStorage) -> Void) async {
         update(documentBelow)
-        await documentBelow.layout.laidOut()
+        await documentBelow.layout.waitForLayout()
     }
 
     /// Gives the view of the document in row 3 the height of its layout, and then its row.
@@ -1296,8 +1296,8 @@ private final class ListWithRowsAroundADocument {
     /// heights.
     func growBothDocumentsOfRow(_ update: (DocumentStorage) -> Void) async {
         update(documentBelow)
-        await documentBelow.layout.laidOut()
-        await layOut(update)
+        await documentBelow.layout.waitForLayout()
+        await layoutDocument(update)
         let growth = documentBelow.layout.height - surfaceBelow.frame.height
         surfaceBelow.frame.size.height += growth
         surfaceBelow.layoutIfNeeded()

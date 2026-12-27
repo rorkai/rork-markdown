@@ -97,7 +97,7 @@ func backgroundLayoutMatchesMainLayout() async throws {
         }
     }
     let background = try await withThrowingTaskGroup(
-        of: (Int, [(CGFloat, [LaidOutLine], InkCanvas)]).self
+        of: (Int, [(CGFloat, [LineFragment], InkCanvas)]).self
     ) { group in
         for (index, sample) in samples.enumerated() {
             group.addTask { @concurrent in
@@ -107,7 +107,7 @@ func backgroundLayoutMatchesMainLayout() async throws {
                 return (index, results)
             }
         }
-        var results = [[(CGFloat, [LaidOutLine], InkCanvas)]](repeating: [], count: samples.count)
+        var results = [[(CGFloat, [LineFragment], InkCanvas)]](repeating: [], count: samples.count)
         for try await (index, result) in group {
             results[index] = result
         }

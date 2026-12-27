@@ -168,7 +168,7 @@ impl Typesetter<'_> {
             ..ParagraphStyle::default()
         };
         let mut line_groups = mem::take(&mut self.line_groups);
-        let (laid_out, scaled_fonts) = if let Some(scale) = scale {
+        let (result, scaled_fonts) = if let Some(scale) = scale {
             let mut scaled = Scaled {
                 provider: &mut *self.fallback.provider,
                 scale,
@@ -180,7 +180,7 @@ impl Typesetter<'_> {
                 cache: self.fallback.cache,
                 language: self.fallback.language,
             };
-            let laid_out = self.paragraphs.lay_out_runs(
+            let result = self.paragraphs.layout_runs(
                 text,
                 runs,
                 (&[], Mode::Inline),
@@ -188,9 +188,9 @@ impl Typesetter<'_> {
                 &style,
                 &mut line_groups,
             );
-            (laid_out, Some(scaled.fonts))
+            (result, Some(scaled.fonts))
         } else {
-            let laid_out = self.paragraphs.lay_out_runs(
+            let result = self.paragraphs.layout_runs(
                 text,
                 runs,
                 (&[], Mode::Inline),
@@ -198,9 +198,9 @@ impl Typesetter<'_> {
                 &style,
                 &mut line_groups,
             );
-            (laid_out, None)
+            (result, None)
         };
-        let paragraph = laid_out.map_err(Error::Text).and_then(|()| {
+        let paragraph = result.map_err(Error::Text).and_then(|()| {
             self.produce(line_groups.iter().map(|group| group.glyphs.len()).sum())?;
             let fonts = scaled_fonts
                 .as_deref()

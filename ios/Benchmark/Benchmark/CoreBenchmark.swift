@@ -533,11 +533,11 @@ enum CoreBenchmark {
                 )
             )
         }
-        _ = await layOut(texts[0].1, style: style)
+        _ = await layoutDocument(texts[0].1, style: style)
         for (name, text) in texts {
             var times: [LayoutTimes] = []
             for _ in 0..<runs {
-                times.append(await layOut(text, style: style))
+                times.append(await layoutDocument(text, style: style))
                 await pause()
             }
             output.print(
@@ -559,7 +559,7 @@ enum CoreBenchmark {
     /// takes the path of a short document's first draw and not the job that lays out the first
     /// screen of a long one. The whole document's time ends when its last result is in place on the
     /// main actor.
-    private static func layOut(_ text: String, style: LayoutStyle) async -> LayoutTimes {
+    private static func layoutDocument(_ text: String, style: LayoutStyle) async -> LayoutTimes {
         let screen = DocumentStorage(
             width: layoutWidth,
             style: style,
@@ -583,7 +583,7 @@ enum CoreBenchmark {
         whole.update(text: text, isComplete: true)
         start = now()
         jobs.start()
-        await whole.layout.laidOut()
+        await whole.layout.waitForLayout()
         let wholeTime = now() - start
         return LayoutTimes(
             firstScreen: firstScreen,

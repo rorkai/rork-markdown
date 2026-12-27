@@ -56,11 +56,11 @@ func closedBlockCallsRendererOnce() async {
     document.layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
     let code = "```swift\nlet a = 1\nlet b = 2\n```\n\n"
     document.update(text: code + "More", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     document.update(text: code + "More text after the block", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     document.update(text: code + "More text after the block.", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
 
     #expect(probe.closedViews == 1)
     #expect(document.layout.customBlocks(in: wholeDocument(of: document)).count == 1)
@@ -80,7 +80,7 @@ func nestedBlockKeepsItsView(list: String, item: String) async {
     document.layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
     for text in [list, list + item] {
         document.update(text: text, isComplete: false)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
     }
 
     #expect(probe.closedViews == 1)
@@ -94,22 +94,22 @@ func lastCodeBlockClosesLater() async {
     streamed.layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
     let code = "Intro\n\n```swift\nlet a = 1\n```"
     streamed.update(text: code, isComplete: false)
-    await streamed.layout.laidOut()
+    await streamed.layout.waitForLayout()
 
     #expect(probe.closedViews == 0)
     #expect(streamed.layout.customBlocks(in: wholeDocument(of: streamed)).isEmpty)
 
     streamed.update(text: code + "\n\nNext", isComplete: false)
-    await streamed.layout.laidOut()
+    await streamed.layout.waitForLayout()
 
     #expect(probe.closedViews == 1)
 
     let complete = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     complete.layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
     complete.update(text: code, isComplete: false)
-    await complete.layout.laidOut()
+    await complete.layout.waitForLayout()
     complete.update(text: code, isComplete: true)
-    await complete.layout.laidOut()
+    await complete.layout.waitForLayout()
 
     #expect(probe.closedViews == 2)
 }
@@ -122,9 +122,9 @@ func lastCodeBlockClosesOnLongAppend() async {
     document.layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
     let code = "Intro\n\n```swift\nlet a = 1\n```\n\n"
     document.update(text: code, isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     document.update(text: code + "Hello\n\nWorld", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
 
     #expect(probe.closedViews == 1)
 }
@@ -141,13 +141,13 @@ func zeroHeightLiveViewMeasuresAgain() async throws {
     )
     document.layout.codeBlockRenderers = [CodeBlockRenderer(LineRenderer(probe: probe))]
     document.update(text: "```swift\nlet a = 1", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     frames.run()
     let block = try #require(document.layout.customBlocks(in: wholeDocument(of: document)).first)
     document.layout.setHeight(0, ofCustomBlock: block.id)
 
     document.update(text: "```swift\nlet a = 1\nlet b = 2", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     frames.run()
     let grown = document.layout.customBlocks(in: wholeDocument(of: document))
 
@@ -168,14 +168,14 @@ func liveLinesKeepHeightEstimatedUntilTheirFrame() async throws {
     )
     document.layout.codeBlockRenderers = [CodeBlockRenderer(LineRenderer(probe: probe))]
     document.update(text: "```swift\nlet a = 1", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     frames.run()
     let block = try #require(document.layout.customBlocks(in: wholeDocument(of: document)).first)
     document.layout.setHeight(40, ofCustomBlock: block.id)
     try #require(!document.layout.isHeightEstimated)
 
     document.update(text: "```swift\nlet a = 1\nlet b = 2", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
 
     #expect(frames.scheduled == 1)
     #expect(document.layout.isHeightEstimated)
@@ -189,15 +189,15 @@ func checkedTaskKeepsTheViewOfItsCode() async {
     document.layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
     let text = "- [ ] Pack\n  ```md\n  - [ ] Coat\n  ```\n- [ ] Leave"
     document.update(text: text, isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(probe.closedViews == 1)
 
     document.update(text: text.replacing("[ ] Pack", with: "[x] Pack"), isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(probe.closedViews == 1)
 
     document.update(text: text.replacing("[ ] Coat", with: "[x] Coat"), isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(probe.closedViews == 2)
     #expect(document.layout.customBlocks(in: wholeDocument(of: document)).count == 1)
 }
@@ -214,7 +214,7 @@ func liveLinesChangeOncePerFrame() async throws {
     )
     document.layout.codeBlockRenderers = [CodeBlockRenderer(LineRenderer(probe: probe))]
     document.update(text: "```swift\nlet a = 1", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     frames.run()
     let block = try #require(document.layout.customBlocks(in: wholeDocument(of: document)).first)
     guard case .swiftUI(let view) = block.content else {
@@ -229,9 +229,9 @@ func liveLinesChangeOncePerFrame() async throws {
     }
 
     document.update(text: "```swift\nlet a = 1\nlet b = 2", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     document.update(text: "```swift\nlet a = 1\nlet b = 2\nlet c = 3", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
 
     #expect(frames.scheduled == 1)
     #expect(lines() == [Array("let a = 1".unicodeScalars)])
@@ -250,14 +250,14 @@ func zeroHeightClosedViewMeasuresAtNewWidth() async throws {
     let layout = document.layout
     layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
     document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
-    await layout.laidOut()
+    await layout.waitForLayout()
     let block = try #require(layout.customBlocks(in: wholeDocument(of: document)).first)
     layout.setHeight(0, ofCustomBlock: block.id)
 
     #expect(layout.height == 0)
 
     layout.setWidth(LayoutSample.width / 2)
-    await layout.laidOut()
+    await layout.waitForLayout()
     let resized = layout.customBlocks(in: wholeDocument(of: document))
 
     #expect(layout.height > 0)
@@ -272,7 +272,7 @@ func customHeightPerWidth() async throws {
     let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
     document.update(text: "```swift\nlet a = 1\n```\n\nNext", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let layout = document.layout
     var block = try #require(layout.customBlocks(in: wholeDocument(of: document)).first)
 
@@ -299,7 +299,7 @@ func customBlockKeepsReadingOrder() async throws {
     let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
     document.update(text: "Before\n\n```swift\nlet a = 1\n```\n\nAfter", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let block = try #require(document.layout.customBlocks(in: wholeDocument(of: document)).first)
     document.layout.setHeight(80, ofCustomBlock: block.id)
     let surface = MarkdownSurfaceView(
@@ -339,9 +339,9 @@ func liveLineColorsWholeCharacters() async throws {
     document.layout.codeHighlighter = CodeHighlighter(PrefixHighlighter())
     document.layout.codeBlockRenderers = [CodeBlockRenderer(LineRenderer(probe: probe))]
     document.update(text: "```swift\ncafe\u{301}\n```", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     frames.run()
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     frames.run()
     let block = try #require(document.layout.customBlocks(in: wholeDocument(of: document)).first)
     guard case .swiftUI(let view) = block.content else {
@@ -364,7 +364,7 @@ func customBlocksTakeNewSpacing() async throws {
     let layout = document.layout
     layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
     document.update(text: "```\na\n```\n\n```\nb\n```", isComplete: true)
-    await layout.laidOut()
+    await layout.waitForLayout()
     let ids = layout.customBlocks(in: wholeDocument(of: document)).map(\.id)
     try #require(ids.count == 2)
     for id in ids {
@@ -387,7 +387,7 @@ func customBlocksTakeSpacingOfAWaitingStyle() async throws {
     let document = DocumentStorage(width: LayoutSample.width, style: style)
     let layout = document.layout
     document.update(text: "```\na\n```\n\n```\nb\n```", isComplete: true)
-    await layout.laidOut()
+    await layout.waitForLayout()
     let ids = layout.cards(in: wholeDocument(of: document)).map(\.id.block)
     try #require(ids.count == 2)
     style.blockSpacing = 55
@@ -443,12 +443,12 @@ func builtInBlockColorsAfterUIKitRenderer() async {
     document.layout.codeHighlighter = CodeHighlighter(highlighter)
     document.layout.codeBlockRenderers = [CodeBlockRenderer(EmptyViewRenderer())]
     document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
 
     #expect(highlighter.calls == 0)
 
     document.layout.codeBlockRenderers = []
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
 
     #expect(highlighter.calls == 1)
 }
@@ -480,13 +480,13 @@ func liveViewMeasuresNewLines() async throws {
     window.isHidden = false
     surface.layout = document.layout
     document.update(text: "```swift\nlet a = 1", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     frames.run()
     surface.layoutIfNeeded()
     let oneLine = try #require(document.layout.customBlocks(in: wholeDocument(of: document)).first)
 
     document.update(text: "```swift\nlet a = 1\nlet b = 2", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     frames.run()
     surface.layoutIfNeeded()
     let twoLines = try #require(document.layout.customBlocks(in: wholeDocument(of: document)).first)
@@ -504,7 +504,7 @@ func measurementsKeepOneAnchor() async throws {
     let lines = (1...12).map { "let value\($0) = \($0)" }.joined(separator: "\n")
     let code = "```swift\n" + lines + "\n```\n\n"
     document.update(text: code + code + "After", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let layout = document.layout
     let blocks = layout.customBlocks(in: wholeDocument(of: document))
     try #require(blocks.count == 2)
@@ -527,7 +527,7 @@ func closedViewKeepsHeightsAfterEmptyMeasurement() async throws {
     let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
     document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let layout = document.layout
     let id = try #require(layout.customBlocks(in: wholeDocument(of: document)).first).id
     layout.setHeight(120, ofCustomBlock: id)
@@ -555,7 +555,7 @@ func liveBlockStaysCompleteWhileRestyled() async throws {
     )
     document.layout.codeBlockRenderers = [CodeBlockRenderer(LineRenderer(probe: probe))]
     document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     frames.run()
     let block = try #require(document.layout.customBlocks(in: wholeDocument(of: document)).first)
     guard case .swiftUI(let view) = block.content else {
@@ -567,7 +567,7 @@ func liveBlockStaysCompleteWhileRestyled() async throws {
     try #require(code.isComplete)
 
     document.layout.setStyle(TextSize.largest.style)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     document.layout.setStyle(TextSize.standard.style)
     frames.run()
 
@@ -707,7 +707,7 @@ func rendererViewMeasuresAtANewTextSize() async throws {
     let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.layout.codeBlockRenderers = [CodeBlockRenderer(TextSizeRenderer())]
     document.update(text: "A paragraph.\n\n```swift\nlet a = 1\n```", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let window = try makeWindow()
     window.isHidden = false
     let surface = MarkdownSurfaceView(frame: window.bounds)
@@ -725,7 +725,7 @@ func rendererViewMeasuresAtANewTextSize() async throws {
     environment.dynamicTypeSize = .accessibility3
     document.layout.setStyle(TextSize.largest.style)
     surface.setRendererEnvironment(environment)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     surface.layoutIfNeeded()
 
     let resized = try #require(document.layout.customBlocks(in: wholeDocument(of: document)).first)
@@ -790,7 +790,7 @@ private func cachedCardDocument(count: Int) async -> DocumentStorage {
     ]
     let blocks = (1...count).map { "```swift\nlet value\($0) = \($0)\n```" }
     document.update(text: blocks.joined(separator: "\n\n"), isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     for block in document.layout.customBlocks(in: wholeDocument(of: document)) {
         document.layout.setHeight(40, ofCustomBlock: block.id)
     }
@@ -844,7 +844,7 @@ func replacedViewsGoWhileNewViewsWait() async throws {
     document.layout.codeBlockRenderers = [
         CodeBlockRenderer(CountingRenderer(probe: RendererProbe()))
     ]
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     time.now = 1
     surface.layoutIfNeeded()
 
@@ -913,7 +913,7 @@ private final class DocumentAboveBlock {
             text: Self.text(code: "let value = 1", isStreaming: isStreaming),
             isComplete: !isStreaming
         )
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         frames.run()
         window = try makeWindow()
         window.isHidden = false
@@ -952,7 +952,7 @@ private final class DocumentAboveBlock {
             text: Self.text(code: code, isStreaming: isStreaming),
             isComplete: !isStreaming
         )
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
     }
 
     /// Runs turns of the queue, each followed by a layout pass, until `done` returns `true`.
@@ -1060,7 +1060,7 @@ func shownViewOffScreenMeasuresAtNewWidth() async throws {
         text: (["```text\n\(words)\n```"] + paragraphs).joined(separator: "\n\n"),
         isComplete: true
     )
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let window = try makeWindow()
     window.isHidden = false
     let scrollView = UIScrollView(frame: window.bounds)
@@ -1147,7 +1147,7 @@ func liveViewTakesCheckedTasks() async throws {
         view.subviews.flatMap { ($0 as? LineCountView).map { [$0] } ?? logViews(in: $0) }
     }
     func receivedCode() async -> [String] {
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         surface.layoutIfNeeded()
         return logViews(in: surface).map(\.received)
     }
@@ -1168,7 +1168,7 @@ func slowClosedViewLeavesLiveViewsTheirBudget() async throws {
     let blocks = "```log\na\nb\n```\n\n```chart\npie\n```\n\n```log\nc\nd\n```"
     let paragraphs = (1...20).map { "Paragraph \($0) of the document." }
     document.update(text: ([blocks] + paragraphs).joined(separator: "\n\n"), isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let chart = try #require(
         document.layout.customBlocks(in: wholeDocument(of: document)).first { !$0.isLive }
     )

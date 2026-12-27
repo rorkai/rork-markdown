@@ -116,7 +116,7 @@ private final class HostedChat {
         for _ in 0..<1_000 {
             window.layoutIfNeeded()
             for surface in surfaces {
-                await surface.layout?.laidOut()
+                await surface.layout?.waitForLayout()
             }
             window.layoutIfNeeded()
             if condition() {

@@ -232,7 +232,7 @@ final class Message {
     }
 
     /// Waits until the message's layout and its highlighter calls have finished.
-    func laidOut() async {
-        await markdownDocument?.storage.layout.laidOut()
+    func waitForLayout() async {
+        await markdownDocument?.storage.layout.waitForLayout()
     }
 }

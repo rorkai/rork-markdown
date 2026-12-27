@@ -378,7 +378,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             }
             Task {
                 for message in next {
-                    await message.laidOut()
+                    await message.waitForLayout()
                 }
                 layoutMilliseconds = (CACurrentMediaTime() - layoutStart) * 1000
                 if imageRenderer != nil {
@@ -900,7 +900,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         let changed = messages
         Task { [weak self] in
             for message in changed {
-                await message.laidOut()
+                await message.waitForLayout()
             }
             guard let self, current == run, index == relayouts.count - 1 else {
                 return
@@ -1224,7 +1224,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         let streamed = messages.last
         let highlighter = highlighter
         Task { [weak self] in
-            await streamed?.laidOut()
+            await streamed?.waitForLayout()
             guard let self else {
                 return
             }

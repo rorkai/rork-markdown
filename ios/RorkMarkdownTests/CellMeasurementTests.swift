@@ -147,12 +147,12 @@ private final class DocumentCell: UICollectionViewListCell {
         let attributes = super.preferredLayoutAttributesFitting(layoutAttributes)
         attributes.size.height += extraHeight
         if triesAnotherWidth {
-            layOutAtAnotherWidth()
+            layoutAtAnotherWidth()
         }
         return attributes
     }
 
-    private func layOutAtAnotherWidth() {
+    private func layoutAtAnotherWidth() {
         contentView.bounds.size.width = bounds.width / 2
         contentView.layoutIfNeeded()
         contentView.bounds.size.width = bounds.width
@@ -166,7 +166,7 @@ private final class DocumentCell: UICollectionViewListCell {
         if !ignoresRequests {
             super.invalidateIntrinsicContentSize()
         } else if triesAnotherWidth {
-            layOutAtAnotherWidth()
+            layoutAtAnotherWidth()
         }
     }
 
@@ -270,10 +270,10 @@ private final class DocumentInAList {
     }
 
     /// Gives the document its exact height.
-    func layOutRest() async {
+    func layoutRest() async {
         jobs.isHolding = false
         jobs.startNext()
-        await storage.layout.laidOut()
+        await storage.layout.waitForLayout()
     }
 
     /// Runs the work of the next frame and lays the list out.
@@ -295,7 +295,7 @@ private final class DocumentInAList {
 @Test("A row measured at an estimated height gets the exact height once its view is on screen")
 func rowMeasuredAtAnEstimateGetsTheExactHeight() async throws {
     let row = try await DocumentInAList()
-    await row.layOutRest()
+    await row.layoutRest()
     try #require(abs(row.extraHeight) > 10)
 
     row.comeOnScreen()
@@ -307,7 +307,7 @@ func rowMeasuredAtAnEstimateGetsTheExactHeight() async throws {
 func rowOnScreenGetsALaterExactHeight() async throws {
     let row = try await DocumentInAList()
     row.comeOnScreen()
-    await row.layOutRest()
+    await row.layoutRest()
     try #require(abs(row.extraHeight) > 10)
 
     row.showFrame()
@@ -320,7 +320,7 @@ func rowOnScreenGetsALaterExactHeight() async throws {
 func headerOfAListCellGetsTheExactHeight() async throws {
     let header = try await DocumentInAList(inHeader: true)
     header.comeOnScreen()
-    await header.layOutRest()
+    await header.layoutRest()
     try #require(abs(header.extraHeight) > 10)
 
     header.showFrame()
@@ -333,7 +333,7 @@ func headerOfAListCellGetsTheExactHeight() async throws {
 func rowGetsTheExactHeightAfterAnIgnoredRequest() async throws {
     let row = try await DocumentInAList()
     row.comeOnScreen()
-    await row.layOutRest()
+    await row.layoutRest()
     try row.cell.ignoresRequests = true
     row.showFrame()
     row.showFrame()
@@ -349,7 +349,7 @@ func rowGetsTheExactHeightAfterAnIgnoredRequest() async throws {
 func viewAcceptsTheSpaceThatACellAdds() async throws {
     let row = try await DocumentInAList()
     row.comeOnScreen()
-    await row.layOutRest()
+    await row.layoutRest()
     let cell = try row.cell
     cell.extraHeight = 40
     let earlier = cell.requests
@@ -367,12 +367,12 @@ func viewAcceptsTheSpaceThatACellAdds() async throws {
 func rowGetsTheExactHeightFromACellThatTriesAnotherWidth(restoresAtOnce: Bool) async throws {
     let row = try await DocumentInAList()
     row.comeOnScreen()
-    await row.layOutRest()
+    await row.layoutRest()
     try row.cell.triesAnotherWidth = true
     try row.cell.restoresWidthAtOnce = restoresAtOnce
     row.showFrame()
     row.showFrames()
-    await row.layOutRest()
+    await row.layoutRest()
     row.showFrames()
     #expect(abs(try row.extraHeight) < 1)
 }
@@ -385,7 +385,7 @@ func rowGetsTheExactHeightFromACellThatTriesAnotherWidth(restoresAtOnce: Bool) a
 func viewStopsAskingACellThatKeepsAnotherHeight(triesAnotherWidth: Bool) async throws {
     let row = try await DocumentInAList()
     row.comeOnScreen()
-    await row.layOutRest()
+    await row.layoutRest()
     let cell = try row.cell
     cell.ignoresRequests = true
     cell.triesAnotherWidth = triesAnotherWidth

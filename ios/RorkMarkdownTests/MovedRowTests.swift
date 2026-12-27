@@ -64,7 +64,7 @@ private struct DistantCell {
     init(adjustsScroll: Bool, name: String = "Line") async throws {
         document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
         document.update(text: text(name, lineCount: 200), isComplete: true)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         window = try makeWindow()
         window.frame = window.frame.insetBy(dx: 0, dy: 100)
         let height = document.layout.height
@@ -312,7 +312,7 @@ func widerScrollViewShowsTheTextAroundTheReader() async throws {
     await distant.resizeScrollView(to: distant.scrollView.frame.height / 4)
     distant.surface.frame.size.width *= 2
     distant.surface.layoutIfNeeded()
-    await distant.document.layout.laidOut()
+    await distant.document.layout.waitForLayout()
     distant.surface.frame.size.height = distant.surface.intrinsicContentSize.height
     CATransaction.flush()
 
@@ -349,7 +349,7 @@ func documentThatMovedAboveTheScreenKeepsThePlace(distanceBelowTop: CGFloat) asy
 
     let longerText = text("Line", lineCount: 210)
     distant.document.update(text: longerText, isComplete: true)
-    await distant.document.layout.laidOut()
+    await distant.document.layout.waitForLayout()
     distant.cell.frame.size.height = distant.document.layout.height
     distant.surface.frame.size.height = distant.surface.intrinsicContentSize.height
     distant.surface.layoutIfNeeded()
@@ -392,7 +392,7 @@ private func expectReversedRowsShowTheirText(
     let surfaces = surfaces(in: window)
     #expect(surfaces.count == rowTexts.count)
     for surface in surfaces {
-        await surface.layout?.laidOut()
+        await surface.layout?.waitForLayout()
     }
     await mainRunLoopSleeps(times: 5)
 
@@ -483,7 +483,7 @@ func resizedCellShowsItsText(adjustsScroll: Bool) async throws {
     await source.apply(snapshot, animatingDifferences: false)
     window.layoutIfNeeded()
     let surface = try #require(surfaces(in: collectionView).first)
-    await surface.layout?.laidOut()
+    await surface.layout?.waitForLayout()
 
     await mainRunLoopSleeps(times: 5)
 

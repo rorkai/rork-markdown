@@ -1,10 +1,10 @@
 //! The lines of a fragment, with what the text on them draws besides its glyphs.
 //!
 //! A fragment is a part of a block that a host lays out and draws on its own, such as an item of a
-//! list. The [typesetter](crate::typesetter) lays out each of its paragraphs alone. [`lay_out`]
+//! list. The [typesetter](crate::typesetter) lays out each of its paragraphs alone. [`layout`]
 //! stacks them and keeps what one line draws clear of the ink of the lines above it. It also finds
 //! where the backgrounds, the links, the strikethroughs and the underlines lie on the lines, and
-//! how far the ink of the glyphs reaches. [`lay_out_row`] puts the cells of a table row, which are
+//! how far the ink of the glyphs reaches. [`layout_row`] puts the cells of a table row, which are
 //! fragments of their own, side by side.
 //!
 //! The paragraphs share one text, in which each of them holds the separator that ends it.
@@ -26,7 +26,7 @@ use std::ops::Range;
 
 pub use self::decorations::PREPARED_SCALES;
 pub use self::ink::{GlyphInk, GlyphInkCache};
-pub use self::row::{RowCell, RowMetrics, lay_out_row};
+pub use self::row::{RowCell, RowMetrics, layout_row};
 pub use self::widths::TextWidths;
 
 use self::decorations::Decorations;
@@ -132,7 +132,7 @@ impl Shape {
     }
 }
 
-/// What [`lay_out`] lays out.
+/// What [`layout`] lays out.
 #[derive(Debug)]
 pub struct LayoutInput<'a, G: ?Sized> {
     /// The paragraphs in the order of the text, none of them empty. Together they hold at most
@@ -309,7 +309,7 @@ impl LayoutFragment {
 /// grows where a rectangle or a shape on it would reach into the ink of an earlier line, or its ink
 /// into those of one.
 #[must_use]
-pub fn lay_out<G: LineGroups + ?Sized>(
+pub fn layout<G: LineGroups + ?Sized>(
     input: &LayoutInput<'_, G>,
     cache: &mut GlyphInkCache,
 ) -> LayoutFragment {

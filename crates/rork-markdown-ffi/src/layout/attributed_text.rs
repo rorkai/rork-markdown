@@ -707,7 +707,7 @@ impl RmdFontState {
     }
 
     /// Lays out the paragraphs of an input one by one. `formulas` hold the offsets of its formulas.
-    pub(super) fn lay_out_paragraphs(
+    pub(super) fn layout_paragraphs(
         &self,
         input: &AttributedText<'_>,
         formulas: &[Range<u32>],
@@ -735,7 +735,7 @@ impl RmdFontState {
             {
                 return Err(RMD_INVALID_ARGUMENT);
             }
-            self.lay_out_paragraph(input, paragraph, contents, &mut fonts, &mut typeset)?;
+            self.layout_paragraph(input, paragraph, contents, &mut fonts, &mut typeset)?;
         }
         if formulas.is_empty() {
             Ok(typeset)
@@ -748,7 +748,7 @@ impl RmdFontState {
     ///
     /// Each run of the typesetter's text has one font, whatever the look of the text, so that a
     /// change of color alone keeps the kerning and the ligatures across it.
-    fn lay_out_paragraph(
+    fn layout_paragraph(
         &self,
         input: &AttributedText<'_>,
         paragraph: &Paragraph,
@@ -796,10 +796,9 @@ impl RmdFontState {
         let measured = input
             .measured_words
             .filter(|&words| words == MeasuredWords::Every || typeset.words.is_empty());
-        let (mut line_groups, words) =
-            prepared.lay_out_reading(&[], &style, fonts, |analysis| {
-                measured.map(|words| words.ranges(&text.utf8, analysis))
-            })?;
+        let (mut line_groups, words) = prepared.layout_reading(&[], &style, fonts, |analysis| {
+            measured.map(|words| words.ranges(&text.utf8, analysis))
+        })?;
         let words = words.into_iter().flatten();
         typeset
             .words
@@ -810,7 +809,7 @@ impl RmdFontState {
             || styled.tail_indent != 0.0;
         if is_indented && styled.direction.is_none() && runs_right_to_left(&line_groups) {
             style = attributed_text::right_to_left(&styled, input.padding, &mut tab_stops);
-            line_groups = prepared.lay_out(&[], &style, fonts)?;
+            line_groups = prepared.layout(&[], &style, fonts)?;
         }
         if !contents.changes.is_empty() {
             let split_glyphs = prepared.divide_ligatures(
@@ -903,19 +902,19 @@ struct PreparedParagraph<'a> {
 
 impl PreparedParagraph<'_> {
     /// Lays out the paragraph with no ligature across the offsets in `divided`.
-    fn lay_out(
+    fn layout(
         &self,
         divided: &[u32],
         style: &ParagraphStyle<'_>,
         fonts: &mut LayoutFonts<'_>,
     ) -> Result<Vec<LineGroupContents>, RmdStatus> {
-        let (line_groups, ()) = self.lay_out_reading(divided, style, fonts, |_| ())?;
+        let (line_groups, ()) = self.layout_reading(divided, style, fonts, |_| ())?;
         Ok(line_groups)
     }
 
-    /// Lays out the paragraph as [`Self::lay_out`] does, and also returns what `read` finds in the
+    /// Lays out the paragraph as [`Self::layout`] does, and also returns what `read` finds in the
     /// analysis of its text.
-    fn lay_out_reading<T>(
+    fn layout_reading<T>(
         &self,
         divided: &[u32],
         style: &ParagraphStyle<'_>,
@@ -966,12 +965,12 @@ impl PreparedParagraph<'_> {
                 break;
             }
             merge(&mut divided, found);
-            let long_lines = self.lay_out(&divided, &endless, fonts)?;
+            let long_lines = self.layout(&divided, &endless, fonts)?;
             let split_in_long_lines =
                 attributed_text::split_glyphs(&long_lines, self.start, changes);
             let found = input.divisions(&split_in_long_lines, &divided);
             merge(&mut divided, found);
-            *line_groups = self.lay_out(&divided, style, fonts)?;
+            *line_groups = self.layout(&divided, style, fonts)?;
             split_glyphs = attributed_text::split_glyphs(line_groups, self.start, changes);
         }
         Ok(split_glyphs)

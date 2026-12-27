@@ -56,7 +56,7 @@ func documentScrollsOnceWhileATableViewIgnoresIt() async throws {
     try #require(abs(table.view.contentOffset.y - table.end) < 1)
     table.view.contentInset.bottom = 40
     table.view.ignoresScrolls = true
-    await table.layOut(paragraphs(8))
+    await table.layoutDocument(paragraphs(8))
     table.resizeDocumentView()
 
     #expect(table.view.ignoredScrolls < 10)
@@ -169,10 +169,10 @@ func readerFollowsATableViewThatScrollsBackToItsEnd() async throws {
 func readerFollowsATableViewThatGrowsAfterItsRow() async throws {
     let table = try await TableWithDocumentInARow(text: paragraphs(6))
     table.view.contentOffset.y = table.end
-    await table.layOut(paragraphs(7))
+    await table.layoutDocument(paragraphs(7))
     table.resizeDocumentView()
     table.resizeDocumentCell()
-    await table.layOut(paragraphs(7), isComplete: true)
+    await table.layoutDocument(paragraphs(7), isComplete: true)
     table.resizeDocument()
     #expect(abs(table.view.contentOffset.y - table.end) < 1)
 }
@@ -184,9 +184,9 @@ func readerFollowsATableViewThatGrowsAfterItsRow() async throws {
 func readerFollowsATableViewThatGrowsForAHiddenDocument() async throws {
     let table = try await TableWithDocumentInARow(text: paragraphs(6), textAbove: paragraphs(3))
     table.view.contentOffset.y = table.end
-    await table.layOut(paragraphs(5), row: 0)
+    await table.layoutDocument(paragraphs(5), row: 0)
     table.resizeDocumentView(row: 0)
-    await table.layOut(paragraphs(4), row: 0)
+    await table.layoutDocument(paragraphs(4), row: 0)
     table.resize(row: 0, to: 450)
     #expect(abs(table.view.contentOffset.y - table.end) < 1)
 }
@@ -197,7 +197,7 @@ func readerFollowsATableViewThatPutsItsOffsetBack() async throws {
     let table = try await TableWithDocumentInARow(text: paragraphs(6))
     let offset = table.end
     table.view.contentOffset.y = offset
-    await table.layOut(paragraphs(7))
+    await table.layoutDocument(paragraphs(7))
     table.resizeDocument()
     try #require(table.view.contentOffset.y > offset)
 
@@ -245,7 +245,7 @@ func documentLeavesAnAnimatedScrollFromTheEndOfATableViewAlone() async throws {
     let table = try await TableWithDocumentInARow(text: paragraphs(6))
     table.view.contentOffset.y = table.end
     await table.stream(paragraphs(7))
-    await table.layOut(paragraphs(8))
+    await table.layoutDocument(paragraphs(8))
 
     table.view.setContentOffset(.zero, animated: true)
     try #require(table.view.isScrollAnimating)
@@ -398,7 +398,7 @@ func readerStaysAtTheEndOfATableViewThatGetsARowAfterADocumentHasGrown() async t
 func readerStaysAtTheEndOfATableViewThatIgnoresAScrollForLargerText() async throws {
     let table = try await TableWithDocumentInARow(text: paragraphs(6))
     table.view.contentOffset.y = table.end
-    await table.layOut { $0.layout.setStyle(TextSize.largest.style) }
+    await table.layoutDocument { $0.layout.setStyle(TextSize.largest.style) }
     table.view.contentSize = table.view.contentSize
     table.view.ignoresScrolls = true
     table.resizeDocument()
@@ -487,7 +487,7 @@ func appScrollsATableViewWithAnAnimationAsItsContentGetsShorter() async throws {
     await table.stream(paragraphs(7))
     await table.addRow(height: 200)
     try #require(abs(table.view.contentOffset.y - table.end) < 1)
-    await table.layOut(paragraphs(8))
+    await table.layoutDocument(paragraphs(8))
 
     table.view.setContentOffset(.zero, animated: true)
     table.view.contentSize.height -= 60
@@ -549,7 +549,7 @@ func appPutsTheOffsetOfATableViewBack(heightAbove: CGFloat) async throws {
     table.resize(row: 0, to: heightAbove)
     let offset = table.end
     table.view.contentOffset.y = offset
-    await table.layOut(paragraphs(7))
+    await table.layoutDocument(paragraphs(7))
     table.resizeDocument()
     try #require(table.view.contentOffset.y > offset)
 
@@ -619,7 +619,7 @@ private struct TableWithDocument {
         beforeResize: () -> Void = {}
     ) async {
         update(document)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         beforeResize()
         surface.frame.size.height = surface.intrinsicContentSize.height
         view.tableHeaderView = surface
@@ -708,7 +708,7 @@ private final class TableWithDocumentInARow: NSObject, UITableViewDataSource, UI
             surface.keepsVisibleContentInPlace = true
             surface.layout = documents[row].layout
             surfaces[row] = surface
-            await layOut(text, row: row)
+            await layoutDocument(text, row: row)
         }
         heights[1] = documents[1].layout.height
         view.dataSource = self
@@ -726,14 +726,14 @@ private final class TableWithDocumentInARow: NSObject, UITableViewDataSource, UI
 
     /// Changes the text of the document and gives its view and its row the new height.
     func stream(_ text: String) async {
-        await layOut(text)
+        await layoutDocument(text)
         resizeDocument()
     }
 
     /// Changes the text of a document and waits for its layout, but leaves its view and its row as
     /// they are.
-    func layOut(_ text: String, isComplete: Bool = false, row: Int = 1) async {
-        await layOut(row: row) { $0.update(text: text, isComplete: isComplete) }
+    func layoutDocument(_ text: String, isComplete: Bool = false, row: Int = 1) async {
+        await layoutDocument(row: row) { $0.update(text: text, isComplete: isComplete) }
     }
 
     /// Shows another document in the first row, as a cell does that the table view gives to another
@@ -744,9 +744,9 @@ private final class TableWithDocumentInARow: NSObject, UITableViewDataSource, UI
     }
 
     /// Changes a document and waits for its layout, but leaves its view and its row as they are.
-    func layOut(row: Int = 1, _ update: (DocumentStorage) -> Void) async {
+    func layoutDocument(row: Int = 1, _ update: (DocumentStorage) -> Void) async {
         update(documents[row])
-        await documents[row].layout.laidOut()
+        await documents[row].layout.waitForLayout()
     }
 
     /// Gives the view of the document the height of its layout, and then its row.
@@ -953,7 +953,7 @@ private final class HostedTable {
         for _ in 0..<100 {
             window.layoutIfNeeded()
             for surface in shownSurfaces {
-                await surface.layout?.laidOut()
+                await surface.layout?.waitForLayout()
             }
             window.layoutIfNeeded()
             await withCheckedContinuation { continuation in

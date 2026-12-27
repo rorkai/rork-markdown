@@ -66,7 +66,7 @@ impl TestInput {
         }
     }
 
-    fn lay_out(&self, runs: &[RmdTextRun]) -> (RmdStatus, *mut RmdLayoutFragment) {
+    fn layout(&self, runs: &[RmdTextRun]) -> (RmdStatus, *mut RmdLayoutFragment) {
         create(self.fonts.state(), Some(&self.input(runs)))
     }
 }
@@ -185,7 +185,7 @@ pub(super) fn free(mut layout: *mut RmdLayoutFragment) {
 fn a_layout_fragment_outlives_its_font_state_and_its_text() {
     let _exclusive = exclusive();
     let input = TestInput::new();
-    let (status, layout) = input.lay_out(&[PLAIN, LINK]);
+    let (status, layout) = input.layout(&[PLAIN, LINK]);
     assert_eq!(status, RMD_OK);
     drop(input);
     let (status, contents) = contents(layout);
@@ -424,7 +424,7 @@ fn overlapping_shapes_keep_their_extents_and_a_formula_without_fonts_shows_its_s
 fn the_other_fragment_exports_reject_an_invalid_argument_and_empty_their_outputs() {
     let _exclusive = exclusive();
     let input = TestInput::new();
-    let (_, layout) = input.lay_out(&[PLAIN, LINK]);
+    let (_, layout) = input.layout(&[PLAIN, LINK]);
     let (status, empty) = contents(ptr::null_mut());
     assert_eq!(status, RMD_INVALID_ARGUMENT);
     assert!(empty.lines.is_null() && empty.line_count == 0);
@@ -469,9 +469,9 @@ fn an_injected_panic_in_a_fragment_export_empties_its_outputs() {
     let _exclusive = exclusive();
     let input = TestInput::new();
     let runs = [PLAIN, LINK];
-    let outcome = inject(Function::LayoutFragmentCreate, || input.lay_out(&runs));
+    let outcome = inject(Function::LayoutFragmentCreate, || input.layout(&runs));
     assert_eq!(outcome, (RMD_PANIC, ptr::null_mut()));
-    let (status, mut layout) = input.lay_out(&runs);
+    let (status, mut layout) = input.layout(&runs);
     assert_eq!(status, RMD_OK);
     let (status, empty) = inject(Function::LayoutFragmentContents, || contents(layout));
     assert_eq!((status, empty.line_count), (RMD_PANIC, 0));
@@ -496,13 +496,13 @@ fn a_source_gives_the_outlines_that_the_tables_lack() {
         copy_outline: Some(copy_outline),
         ..source.source()
     });
-    let (status, layout) = input.lay_out(&[PLAIN, RmdTextRun { end: 5, ..PLAIN }]);
+    let (status, layout) = input.layout(&[PLAIN, RmdTextRun { end: 5, ..PLAIN }]);
     assert_eq!(status, RMD_OK);
     let (_, contents) = contents(layout);
     assert_eq!(contents.glyph_width.to_bits(), 1.25_f64.to_bits());
     assert_eq!((contents.drawn.start, contents.drawn.end), (1.0, 7.25));
     free(layout);
-    let (_, layout) = input.lay_out(&[PLAIN, LINK]);
+    let (_, layout) = input.layout(&[PLAIN, LINK]);
     let (_, underlines, count) = decorations(layout, 2.0, 8);
     assert_eq!((underlines.first(), count), (Some(&(0.0, 0.5)), 3));
     free(layout);

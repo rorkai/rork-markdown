@@ -13,7 +13,7 @@ private func makeLayout(_ text: String) async -> DocumentLayout {
         style: TextSize.standard.style
     )
     document.update(text: text, isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     return document.layout
 }
 
@@ -288,7 +288,7 @@ func documentKeepsRoomForInkWhileABlockWaits() async throws {
     )
     let sinks = "g\(String(repeating: "\u{0316}", count: 24)) sinks."
     document.update(text: sinks, isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let fragment = try #require(document.layout.allFragments().first)
     try #require(fragment.layout is CoreBlockLayout)
     let bottom = try ink(of: fragment).upperBound
@@ -315,7 +315,7 @@ func headingBackgroundHoldsItsInk() async throws {
         text: "g\(below) sinks.\n\n# A\(above) g\(below)\n\nA\(above) rises.\n\n# Plain",
         isComplete: true
     )
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let documentLayout = document.layout
     let fragments = allFragments(of: documentLayout)
     try #require(fragments.count == 4)
@@ -402,7 +402,7 @@ func boxCharactersKeepTheHeightOfHTML() async throws {
         )
         let lines = ["<pre>"] + Array(repeating: character, count: 40) + ["</pre>"]
         document.update(text: lines.joined(separator: "\n"), isComplete: true)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         try #require(allFragments(of: document.layout).count == 2)
         heights.append(document.layout.height)
     }
@@ -427,7 +427,7 @@ func documentHoldsItsPixels(scale: CGFloat) async throws {
             style: style
         )
         document.update(text: "# سلام", isComplete: true)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         let documentLayout = document.layout
         let bounds = CGRect(x: 0, y: 0, width: LayoutSample.width, height: documentLayout.height)
         let fragment = try #require(allFragments(of: documentLayout).first)
@@ -604,7 +604,7 @@ func risingInkInViewBelowABlockThatWaitsStaysInPlace() async throws {
     documentLayout.onChange = { shifts.append($0) }
     jobs.isHolding = false
     jobs.startNext()
-    await documentLayout.laidOut()
+    await documentLayout.waitForLayout()
     let moved = try #require(documentLayout.allFragments().last)
     try #require(moved.top != fragment.top)
     #expect(abs(shifts.reduce(0, +) - (moved.top - fragment.top)) < 0.01)
@@ -622,7 +622,7 @@ func anchorInInkBelowTheLastFragmentStaysWithIt(marker: String, next: String) as
     )
     let sinks = marker + "g\(String(repeating: "\u{0316}", count: 160)) sinks."
     document.update(text: sinks, isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let documentLayout = document.layout
     let fragment = try #require(documentLayout.allFragments().first)
     let bottom = fragment.top + fragment.layout.height
@@ -631,7 +631,7 @@ func anchorInInkBelowTheLastFragmentStaysWithIt(marker: String, next: String) as
     var shifts: [CGFloat] = []
     documentLayout.onChange = { shifts.append($0) }
     document.update(text: sinks + next, isComplete: false)
-    await documentLayout.laidOut()
+    await documentLayout.waitForLayout()
     let moved = try #require(documentLayout.allFragments().first)
     #expect(shifts.reduce(0, +) == moved.top - fragment.top)
 }
@@ -644,7 +644,7 @@ func caretOnAWrappedHebrewLineStandsAtItsLetter() async throws {
         text: String(repeating: "מד הלחץ השני נמצא ליד הברז הראשי. ", count: 6),
         isComplete: true
     )
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let layout = try #require(document.layout.allFragments().first).layout
     try #require(layout.lines.count > 2)
     var checked = 0
@@ -709,7 +709,7 @@ func refusedFontGivesWayToSystemFonts(text: String) async throws {
             style: style
         )
         document.update(text: text, isComplete: true)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         let layouts = document.layout.allFragments().map(\.layout)
         for layout in layouts {
             let runs = layout.glyphRuns(lines: layout.lines.indices)
@@ -728,7 +728,7 @@ func formulaBesideARefusedFontShowsItsSource() async throws {
     style.codeSpan.font = try refusedFont()
     let document = DocumentStorage(width: LayoutSample.width, style: style)
     document.update(text: "Some `code` and $x^2$.", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let layout = try #require(document.layout.allFragments().first).layout
     #expect(try #require(layout.formulas.first).showsSource)
     let glyphCount = layout.glyphRuns(lines: 0..<1).reduce(0) { $0 + $1.glyphs.count }
@@ -742,7 +742,7 @@ func refusedCodeFontLeavesFormulasTypeset() async throws {
     style.codeSpan.font = try refusedFont()
     let document = DocumentStorage(width: LayoutSample.width, style: style)
     document.update(text: "Some $x^2$.", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let layout = try #require(document.layout.allFragments().first).layout
     #expect(layout.formulas.map(\.showsSource) == [false])
 }
@@ -826,7 +826,7 @@ func linkBelowATallHeadingLineOpens() async throws {
         style: style
     )
     document.update(text: "- # Head\n- [link](https://example.com)", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let documentLayout = document.layout
     let fragments = allFragments(of: documentLayout)
     try #require(fragments.count == 2)
@@ -1064,7 +1064,7 @@ func anchorInInkBelowAFragmentStaysWithIt(marker: String, separator: String) asy
     )
     let text = marker + "g\(String(repeating: "\u{0316}", count: 36)) sinks." + separator + "A"
     document.update(text: text, isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let documentLayout = document.layout
     let fragment = try #require(documentLayout.allFragments().first)
     let bottom = fragment.top + fragment.layout.height
@@ -1073,7 +1073,7 @@ func anchorInInkBelowAFragmentStaysWithIt(marker: String, separator: String) asy
     var shifts: [CGFloat] = []
     documentLayout.onChange = { shifts.append($0) }
     document.update(text: text + String(repeating: "\u{0301}", count: 16), isComplete: false)
-    await documentLayout.laidOut()
+    await documentLayout.waitForLayout()
     let moved = try #require(documentLayout.allFragments().first)
     #expect(shifts.reduce(0, +) == moved.top - fragment.top)
 }
@@ -1090,7 +1090,7 @@ func documentKeepsRoomForInkPastACardThatWaits() async throws {
     )
     let text = "g\(String(repeating: "\u{0316}", count: 32)) sinks."
     document.update(text: text, isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let documentLayout = document.layout
     let fragment = try #require(documentLayout.allFragments().first)
     let bottom = try ink(of: fragment).upperBound
@@ -1112,7 +1112,7 @@ func anchorInInkAboveAFragmentStaysWithIt(marker: String, separator: String) asy
     )
     let text = marker + "Word." + separator + "A\(String(repeating: "\u{0301}", count: 16))"
     document.update(text: text, isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let documentLayout = document.layout
     let fragments = documentLayout.allFragments()
     try #require(fragments.count == 2)
@@ -1123,7 +1123,7 @@ func anchorInInkAboveAFragmentStaysWithIt(marker: String, separator: String) asy
     var shifts: [CGFloat] = []
     documentLayout.onChange = { shifts.append($0) }
     document.update(text: text + String(repeating: "\u{0301}", count: 16), isComplete: false)
-    await documentLayout.laidOut()
+    await documentLayout.waitForLayout()
     let moved = try #require(documentLayout.allFragments().last)
     try #require(moved.top > fragments[1].top)
     #expect(shifts.reduce(0, +) == moved.top - fragments[1].top)
@@ -1141,7 +1141,7 @@ func linkInsideALigatureSplitsIt() async throws {
             style: style
         )
         document.update(text: text, isComplete: true)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         let fragment = try #require(document.layout.allFragments().first)
         let layout = try #require(fragment.layout as? CoreBlockLayout)
         glyphCounts.append(
@@ -1166,7 +1166,7 @@ func linksInsideLigaturesSplitThemWhereverLinesBreak() async throws {
             text: "f[i](https://example.com/a)f[i](https://example.com/b)",
             isComplete: true
         )
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         let layout = try #require(document.layout.allFragments().first).layout
         let linkGlyphs = layout.glyphRuns(lines: layout.lines.indices)
             .filter { $0.color == style.link.color }
@@ -1183,7 +1183,7 @@ func letterThatWrapsBesideALinkStaysPlain() async throws {
     for width in stride(from: CGFloat(20), to: 50, by: 0.5) {
         let document = DocumentStorage(width: width, style: style)
         document.update(text: "f[faff](https://example.com)f", isComplete: true)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         let layout = try #require(document.layout.allFragments().first).layout
         let letter = try #require(layout.selectionRects(in: 5..<6).first).rect
         let frames = try #require(layout.links.first).frames
@@ -1199,7 +1199,7 @@ func letterAfterALinkInsideALigatureStaysPlain() async throws {
     style.body.font = try #require(UIFont(name: "HelveticaNeue", size: 17))
     let document = DocumentStorage(width: LayoutSample.width, style: style)
     document.update(text: "Schif[f](https://example.com)fahrt", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let layout = try #require(document.layout.allFragments().first).layout
     let link = try #require(layout.links.first)
     let letter = try #require(layout.selectionRects(in: link.range).first).rect
@@ -1217,7 +1217,7 @@ func ligatureAcrossRunsOfOneFallbackFontIsDivided() async throws {
     style.codeSpan.font = UIFont(name: "Symbol", size: 17)
     let document = DocumentStorage(width: LayoutSample.width, style: style)
     document.update(text: "f`i`", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let layout = try #require(document.layout.allFragments().first?.layout as? CoreBlockLayout)
     #expect(layout.simplification == .none)
     #expect(layout.glyphRuns(lines: 0..<1).reduce(0) { $0 + $1.glyphs.count } == 2)
@@ -1235,7 +1235,7 @@ func linkInsideAGeezaProLigatureLeavesItsLettersJoined() async throws {
             style: style
         )
         document.update(text: text, isComplete: true)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         let layout = try #require(document.layout.allFragments().first).layout
         glyphs.append(layout.glyphRuns(lines: 0..<1).flatMap(\.glyphs))
     }
@@ -1314,7 +1314,7 @@ func styleChangeDividesArabicLettersAsInCoreText(text: String) async throws {
     style.codeSpan.background = .systemGray5
     let document = DocumentStorage(width: LayoutSample.width, style: style)
     document.update(text: text, isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let layout = try #require(document.layout.allFragments().first).layout
     let glyphs = layout.glyphRuns(lines: 0..<1).flatMap(\.glyphs).sorted()
     let string = try ElementString(
@@ -1348,7 +1348,7 @@ func codeSpanInsideACoreClusterDrawsItsBackground() async throws {
         style: style
     )
     document.update(text: "`\u{1B13}\u{1B44}`\u{1B31} words.", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let layout = try #require(document.layout.allFragments().first).layout
     let backgrounds = layout.rectangles(lines: layout.lines.indices, scale: 3).filter {
         $0.kind == .background && $0.frame.width > 0
@@ -1370,7 +1370,7 @@ func codeSpanInsideASplitClusterLaysOutWithTheCore(text: String) async throws {
         style: TextSize.standard.style
     )
     document.update(text: text, isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let fragment = try #require(document.layout.allFragments().first)
     #expect(fragment.layout is CoreBlockLayout)
 }
@@ -1497,7 +1497,7 @@ func inkStaysInsideTheDocumentWhileAParagraphTurnsIntoAHeading() async throws {
     )
     let text = "A\(String(repeating: "\u{0301}", count: 24)) rises."
     document.update(text: text, isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let documentLayout = document.layout
     try #require(documentLayout.allFragments().first?.layout is CoreBlockLayout)
     jobs.isHolding = true
@@ -1519,7 +1519,7 @@ func risingInkStaysClearOfAQuoteRuleAbove() async throws {
     )
     let marked = "i" + String(repeating: "\u{0301}", count: 6)
     document.update(text: "> quote\n\n\(marked)", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let fragments = document.layout.allFragments()
     let quote = try #require(fragments.first { $0.layout.text.contains("quote") })
     let below = try #require(fragments.first { $0.layout.text.unicodeScalars.contains("\u{0301}") })
@@ -1537,7 +1537,7 @@ func risingInkStaysClearOfATaskBoxAbove() async throws {
     )
     let marked = "A" + String(repeating: "\u{0301}", count: 5)
     document.update(text: "- [x] abc\n\n\(marked)", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let fragments = document.layout.allFragments()
     let task = try #require(fragments.first { $0.layout.text.contains("abc") })
     let below = try #require(fragments.first { $0.layout.text.unicodeScalars.contains("\u{0301}") })
@@ -1559,7 +1559,7 @@ func coreDrawsATaskBoxBelowItsLines() async throws {
     style.body.font = try #require(UIFont(name: "HelveticaNeue", size: 12))
     let document = DocumentStorage(width: LayoutSample.width, style: style)
     document.update(text: "- [ ] A", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let core = try #require(document.layout.allFragments().first?.layout as? CoreBlockLayout)
     let lines = core.lines.indices
     let box = try #require(
@@ -1588,7 +1588,7 @@ func paragraphTurningIntoAHeadingWithABackgroundMovesClearOfInk() async throws {
     )
     let text = "g\(String(repeating: "\u{0316}", count: 24)) sinks.\n\nTitle"
     document.update(text: text, isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let documentLayout = document.layout
     let sinking = try #require(documentLayout.allFragments().first)
     try #require(sinking.layout is CoreBlockLayout)

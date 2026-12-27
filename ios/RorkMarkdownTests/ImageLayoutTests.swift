@@ -102,7 +102,7 @@ func formulaBesideAnImageIsTypeset(drawsImages: Bool) async throws {
     )
     document.layout.setImageRenderer(drawsImages ? ImageRenderer(BoxRenderer()) : nil)
     document.update(text: "An <b>area</b> ![chart](a.png) of $x^2$", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let layout = try #require(document.layout.allFragments().first).layout
     #expect(layout.text.contains("chart") != drawsImages)
     #expect(layout.formulas.map(\.showsSource) == [false])

@@ -4,7 +4,7 @@
 //! The rules are those by which iOS fixes the fonts of an attributed string, and
 //! [`FallbackProvider`] answers with the platform's own choices, so the layout never picks a font
 //! by rules of its own.
-//! [`Typesetter::lay_out_with_fallback`](crate::typesetter::Typesetter::lay_out_with_fallback)
+//! [`Typesetter::layout_with_fallback`](crate::typesetter::Typesetter::layout_with_fallback)
 //! describes the order in which grapheme clusters take fonts. With Core Text's choices, the rules
 //! picked fonts that draw each fallback sample of the parity tests as the fonts of font fixing do,
 //! on the iOS 26.5 and 27.2 simulators (2026-12-17), as `docs/TextEngineMeasurements.md` records.

@@ -155,11 +155,11 @@ package struct PlacedImage {
     /// The box in points from the top-left corner of the document.
     package let frame: CGRect
 
-    init(_ laidOut: LaidOutImage, fragmentTop: CGFloat) {
-        id = laidOut.identity
-        image = laidOut.image
-        renderer = laidOut.renderer
-        frame = laidOut.frame.offsetBy(dx: 0, dy: fragmentTop)
+    init(_ attachment: ImageAttachment, fragmentTop: CGFloat) {
+        id = attachment.identity
+        image = attachment.image
+        renderer = attachment.renderer
+        frame = attachment.frame.offsetBy(dx: 0, dy: fragmentTop)
     }
 }
 
@@ -867,11 +867,11 @@ package final class DocumentLayout {
             }
             entries[index].discardEstimatedHeights(from: element)
             let elementCount = entries[index].plan.count
-            let laidOutEnd = entries[index].firstFragmentIndex + entries[index].fragments.count
+            let layoutEnd = entries[index].firstFragmentIndex + entries[index].fragments.count
             if entries[index].estimate > 0 {
                 entries[index].estimate = estimateHeight(
                     of: entries[index],
-                    elements: min(laidOutEnd, elementCount)..<elementCount
+                    elements: min(layoutEnd, elementCount)..<elementCount
                 )
                 firstChange = min(firstChange, index)
             }
@@ -903,7 +903,7 @@ package final class DocumentLayout {
     /// The number of ``entries`` that belong to blocks and not to the plain text tail.
     private var blockCount = 0
     private var pending: [Key: Int] = [:]
-    private var isLayingOut = false
+    private var isPerformingLayout = false
 
     /// The number of rows of each table that the current ``ensureLayout(in:followsAnchor:)`` laid
     /// out.
@@ -922,8 +922,8 @@ package final class DocumentLayout {
     ///
     /// A job that starts after the main actor laid out all of its blocks has nothing to change.
     private var isRunningJobWithWork = false
-    private var hasLaidOut = false
-    private var hasLaidOutFirstScreen = false
+    private var hasLayout = false
+    private var hasFirstScreenLayout = false
 
     /// Whether ``layoutFromTop()`` ran out of time before it laid out the whole document.
     private var leftBlocksForFirstScreen = false
@@ -1005,7 +1005,7 @@ package final class DocumentLayout {
     /// waits for the blocks of a parse off the main actor.
     package private(set) var lastResetRemovedTextAtAnchor = false
 
-    /// The calls of ``laidOut()`` that wait, from the first to the last, with a number each.
+    /// The calls of ``waitForLayout()`` that wait, from the first to the last, with a number each.
     private var idleWaiters: [(number: Int, continuation: CheckedContinuation<Void, Never>)] = []
     private var idleWaiterCount = 0
 
@@ -1045,13 +1045,13 @@ package final class DocumentLayout {
         /// Counts the changes after which the block needs new fragments, such as new records, new
         /// code colors or a new width.
         ///
-        /// The fragments are current while ``laidOutRevision`` equals this count. A new style does
+        /// The fragments are current while ``layoutRevision`` equals this count. A new style does
         /// not count. The fragments keep the style that ``fragmentsStyle`` records until a layout
         /// job replaces them.
         var revision: UInt64 = 0
 
         /// The revision whose layout the fragments show, or `nil` before the first layout.
-        var laidOutRevision: UInt64?
+        var layoutRevision: UInt64?
 
         /// The first revision whose layout the block can show, because some of its text before that
         /// is now in other parts of the same list or quote, or because a job for the first screen
@@ -1414,8 +1414,7 @@ package final class DocumentLayout {
         /// ``sumEstimatedHeights(width:estimator:imageRenderer:)`` first.
         func fragmentTop(_ element: Int) -> CGFloat {
             let count = plan.count
-            guard laidOutRevision == revision, let first = fragments.first,
-                let last = fragments.last
+            guard layoutRevision == revision, let first = fragments.first, let last = fragments.last
             else {
                 let scale = max(0, height) / max(1, estimatedHeights[count])
                 return estimatedHeights[element] * scale
@@ -1612,18 +1611,18 @@ package final class DocumentLayout {
     }
 
     /// An element with its fragment and the runs of lines that its tiles draw.
-    typealias LaidOutUnit = (
+    typealias ElementLayoutResult = (
         shown: TextElement, layout: any LayoutFragment, lineRuns: [Range<Int>]
     )
 
-    private struct LaidOutBlock {
+    private struct BlockLayoutResult {
         let key: Key
         let version: UInt64
         let revision: UInt64
         let previousRevision: UInt64?
         let elementCount: Int
         let firstElement: Int
-        let fragments: [LaidOutUnit]
+        let fragments: [ElementLayoutResult]
 
         /// The columns that the rows of a table lie in.
         let table: MeasuredTable?
@@ -1638,7 +1637,7 @@ package final class DocumentLayout {
         init(
             _ work: Work,
             firstElement: Int,
-            fragments: [LaidOutUnit],
+            fragments: [ElementLayoutResult],
             table: TableLayout?
         ) {
             key = work.key
@@ -1663,8 +1662,8 @@ package final class DocumentLayout {
             previousRevision = work.previousRevision
             elementCount = work.elementCount
             firstElement = work.firstElement
-            fragments = zip(work.elements, block.fragments).map { element, laidOut in
-                (shown: element, layout: laidOut.layout, lineRuns: laidOut.lineRuns)
+            fragments = zip(work.elements, block.fragments).map { element, fragment in
+                (shown: element, layout: fragment.layout, lineRuns: fragment.lineRuns)
             }
             table = block.table
             cardInsets = work.cardInsets
@@ -1830,7 +1829,7 @@ package final class DocumentLayout {
     }
 
     /// Hands the results of a layout job that the document does not show to ``BackgroundRelease``.
-    private static func release(_ results: consuming [LaidOutBlock]) {
+    private static func release(_ results: consuming [BlockLayoutResult]) {
         BackgroundRelease.shared.release(consume results) { result in
             result.fragments.reduce(0) { $0 + $1.layout.retainedBytes }
         }
@@ -1935,7 +1934,7 @@ package final class DocumentLayout {
     /// document while it parses and shows none of the text that it replaces. The next
     /// ``apply(_:startsOver:isComplete:)`` gives the blocks estimated heights that add up to the
     /// same height, so that the content around the document stays where it is when they arrive.
-    /// ``laidOut()`` waits for the blocks too.
+    /// ``waitForLayout()`` waits for the blocks too.
     ///
     /// - Parameter text: The text whose blocks the document waits for.
     package func waitForBlocks(of text: String) {
@@ -1953,7 +1952,7 @@ package final class DocumentLayout {
     ///
     /// The document keeps its blocks until ``apply(_:startsOver:isComplete:)`` changes the ones
     /// with those boxes, and counts the change in ``updateCount`` only if it ends the document.
-    /// ``laidOut()`` waits for the change too, and the height counts as estimated until then.
+    /// ``waitForLayout()`` waits for the change too, and the height counts as estimated until then.
     package func waitForEdit() {
         awaitsEdit = true
     }
@@ -1992,7 +1991,7 @@ package final class DocumentLayout {
     ///
     /// It checks again after each wait, because a document can be idle for a moment between two
     /// changes that one call on the main actor applies.
-    package func laidOut() async {
+    package func waitForLayout() async {
         while !isIdle, !Task.isCancelled {
             idleWaiterCount += 1
             let number = idleWaiterCount
@@ -2014,12 +2013,12 @@ package final class DocumentLayout {
 
     /// Returns the laid-out blocks for a view that shows the same text.
     ///
-    /// Call it once ``laidOut()`` has returned. A block with colors that have no runs goes without
-    /// colors, as the view has none when it asks for the block.
+    /// Call it once ``waitForLayout()`` has returned. A block with colors that have no runs goes
+    /// without colors, as the view has none when it asks for the block.
     func finishedBlocks() -> RecentBlockLayouts.Blocks {
         let blocks = entries.indices.compactMap { index -> RecentBlockLayouts.Block? in
             let entry = entries[index]
-            guard !entry.isCustom, !entry.isPartial, entry.laidOutRevision == entry.revision else {
+            guard !entry.isCustom, !entry.isPartial, entry.layoutRevision == entry.revision else {
                 return nil
             }
             return RecentBlockLayouts.Block(
@@ -2057,7 +2056,7 @@ package final class DocumentLayout {
 
     /// Whether no layout job, highlighter call or build for a renderer runs or waits.
     private var isIdle: Bool {
-        !isLayingOut && pending.isEmpty && runningHighlights == 0 && runningCustomBuilds == 0
+        !isPerformingLayout && pending.isEmpty && runningHighlights == 0 && runningCustomBuilds == 0
             && awaitedText == nil && !awaitsEdit && firstScreenGeneration == nil
     }
 
@@ -2135,7 +2134,7 @@ package final class DocumentLayout {
                 entries[index].fragments = []
                 measureFragments(at: index)
                 entries[index].firstFragmentIndex = 0
-                entries[index].laidOutRevision = nil
+                entries[index].layoutRevision = nil
                 entries[index].fragmentsWidth = nil
                 entries[index].isPartial = false
                 entries[index].estimate =
@@ -2145,8 +2144,8 @@ package final class DocumentLayout {
             }
             Self.release(consume dropped)
             if !hasBeenDrawn {
-                hasLaidOut = false
-                hasLaidOutFirstScreen = false
+                hasLayout = false
+                hasFirstScreenLayout = false
                 leftBlocksForFirstScreen = false
             }
             restack(from: 0)
@@ -2913,7 +2912,7 @@ package final class DocumentLayout {
         var index = entries.partitioningIndex { contentBottom(of: $0) > visible.lowerBound }
         while index < entries.count, entries[index].top < visible.upperBound {
             let entry = entries[index]
-            if !entry.isCustom, entry.laidOutRevision != entry.revision || entry.isPartial {
+            if !entry.isCustom, entry.layoutRevision != entry.revision || entry.isPartial {
                 return sourceRange(of: entry).lowerBound
             }
             index += 1
@@ -3213,7 +3212,7 @@ package final class DocumentLayout {
                 firstMoved = min(firstMoved, part.index)
             }
         }
-        for index in shorterParts where entries[index].laidOutRevision == nil {
+        for index in shorterParts where entries[index].layoutRevision == nil {
             entries[index].firstShownRevision = entries[index].revision
         }
         return firstMoved
@@ -3275,8 +3274,8 @@ package final class DocumentLayout {
         pending = [:]
         changedLiveBlocks = []
         blockCount = 0
-        hasLaidOut = false
-        hasLaidOutFirstScreen = false
+        hasLayout = false
+        hasFirstScreenLayout = false
         leftBlocksForFirstScreen = false
         arrivedWithEstimates = false
     }
@@ -3286,7 +3285,7 @@ package final class DocumentLayout {
     private func makeEntry(key: Key, plan: TextElements) -> Entry {
         defer { nextVersion += 1 }
         var entry = Entry(key: key, version: nextVersion, plan: plan)
-        if !hasLaidOut {
+        if !hasLayout {
             entry.estimate = estimateHeight(of: entry, elements: 0..<entry.plan.count)
         }
         return entry
@@ -3749,7 +3748,7 @@ package final class DocumentLayout {
     /// This is `true` until a view first lays out the document, while nothing of it is laid out or
     /// ``layoutFromTop()`` left blocks with estimated heights.
     package var needsFirstLayout: Bool {
-        !hasLaidOutFirstScreen && !entries.isEmpty && (!hasLaidOut || leftBlocksForFirstScreen)
+        !hasFirstScreenLayout && !entries.isEmpty && (!hasLayout || leftBlocksForFirstScreen)
     }
 
     /// Returns whether a view should lay out the visible area before it draws it.
@@ -3796,7 +3795,7 @@ package final class DocumentLayout {
         while index < entries.count, entries[index].top < visible.upperBound {
             let entry = entries[index]
             if !entry.isCustom,
-                entry.laidOutRevision != entry.revision
+                entry.layoutRevision != entry.revision
                     || styleReference(of: entry) !== styleReference
                     || showsEstimate(entry, in: visible)
             {
@@ -3833,12 +3832,12 @@ package final class DocumentLayout {
     /// The part above shows its earlier text until a job lays it out again, and the job lays out
     /// the new part too. A frame before that would show the text twice.
     private func takesTextFromAbove(at index: Int) -> Bool {
-        guard entries[index].laidOutRevision == nil, let above = entries[index].partAbove,
+        guard entries[index].layoutRevision == nil, let above = entries[index].partAbove,
             let source = positions[above].map({ entries[$0] })
         else {
             return false
         }
-        return source.laidOutRevision != nil && source.laidOutRevision != source.revision
+        return source.layoutRevision != nil && source.layoutRevision != source.revision
     }
 
     /// Lays out blocks from the top on the main actor while ``synchronousBudget`` lasts, before a
@@ -3863,7 +3862,7 @@ package final class DocumentLayout {
         let deadline = firstLayoutDeadline(from: clock.now)
         let recentBlocks = recentBlockLayouts?.blocks(under: layoutConditions)
         for index in entries.indices
-        where pending[entries[index].key] != nil && entries[index].laidOutRevision == nil
+        where pending[entries[index].key] != nil && entries[index].layoutRevision == nil
             && !entries[index].isCustom
         {
             let work = work(at: index, fromElement: 0, sharesElements: true, measuring: .none)
@@ -3877,7 +3876,7 @@ package final class DocumentLayout {
             Self.release(install(consume result, at: index))
         }
         leftBlocksForFirstScreen = entries.contains {
-            !$0.isCustom && ($0.laidOutRevision == nil || $0.isPartial)
+            !$0.isCustom && ($0.layoutRevision == nil || $0.isPartial)
         }
         restack(from: 0)
         report(anchorLocation)
@@ -3892,7 +3891,7 @@ package final class DocumentLayout {
     private static func recentLayout(
         _ work: Work,
         in blocks: RecentBlockLayouts.Blocks?
-    ) -> LaidOutBlock? {
+    ) -> BlockLayoutResult? {
         guard let blocks, work.table?.measured == nil else {
             return nil
         }
@@ -3901,7 +3900,7 @@ package final class DocumentLayout {
             codeColors: work.codeColors,
             cardInsets: work.cardInsets,
             tableRoom: work.table?.room
-        ).map { LaidOutBlock(work, $0) }
+        ).map { BlockLayoutResult(work, $0) }
     }
 
     /// Lays out a whole block for the first frame and keeps it for the other views of the frame.
@@ -3912,7 +3911,7 @@ package final class DocumentLayout {
         _ work: Work,
         sharingWith blocks: RecentBlockLayouts.Blocks?,
         while hasTime: () -> Bool
-    ) -> LaidOutBlock? {
+    ) -> BlockLayoutResult? {
         guard hasTime() else {
             return nil
         }
@@ -3970,8 +3969,8 @@ package final class DocumentLayout {
             return
         }
         frameRowCounts = [:]
-        let isFirstScreen = !hasLaidOutFirstScreen
-        hasLaidOutFirstScreen = true
+        let isFirstScreen = !hasFirstScreenLayout
+        hasFirstScreenLayout = true
         let anchorLocation =
             followsAnchor ? locateAnchor(visibleBottom: visible.upperBound) : locateAnchor()
         let followedAnchor = followsAnchor ? anchorLocation : nil
@@ -4003,7 +4002,7 @@ package final class DocumentLayout {
         layoutVisibleBlocks()
         var index = start - 1
         var movesVisibleArea = false
-        while index >= 0, index + 1 < entries.count, hasLaidOutTop(entries[index + 1]),
+        while index >= 0, index + 1 < entries.count, hasLayoutOfTop(entries[index + 1]),
             entries[index].top + entries[index].height > visible.lowerBound
         {
             let topBelow = entries[index + 1].top
@@ -4094,7 +4093,7 @@ package final class DocumentLayout {
             while index < entries.count, entries[index].top < area.upperBound {
                 let key = entries[index].key
                 let top = entries[index].top
-                if !entries[index].isCustom, entries[index].laidOutRevision == nil,
+                if !entries[index].isCustom, entries[index].layoutRevision == nil,
                     pending[key, default: 0] == 0,
                     top >= area.lowerBound || entries[index].plan.count < 2
                         || top + fragmentTop(1, ofEntryAt: index) > area.lowerBound
@@ -4140,7 +4139,7 @@ package final class DocumentLayout {
         return true
     }
 
-    private func finishFirstScreen(_ results: [LaidOutBlock], generation: UInt64) {
+    private func finishFirstScreen(_ results: [BlockLayoutResult], generation: UInt64) {
         if firstScreenGeneration == generation {
             firstScreenGeneration = nil
         }
@@ -4209,7 +4208,7 @@ package final class DocumentLayout {
         anchor: AnchorLocation?
     ) -> Bool {
         guard !entries[index].isCustom,
-            entries[index].laidOutRevision == nil || showsEstimate(entries[index], in: visible),
+            entries[index].layoutRevision == nil || showsEstimate(entries[index], in: visible),
             !takesTextFromAbove(at: index)
         else {
             return false
@@ -4220,7 +4219,7 @@ package final class DocumentLayout {
         let fragmentsStyle = styleReference(of: entries[index])
         let firstElement = entries[index].firstFragmentIndex
         let fragmentRange = firstElement..<(firstElement + entries[index].fragments.count)
-        let hasCurrentFragments = entries[index].laidOutRevision == entries[index].revision
+        let hasCurrentFragments = entries[index].layoutRevision == entries[index].revision
         let visibleTop = visible.lowerBound
         func inkReachesVisibleArea(_ element: Int) -> Bool {
             guard hasCurrentFragments, fragmentRange.contains(element) else {
@@ -4301,7 +4300,7 @@ package final class DocumentLayout {
             pending[key] = 0
             return false
         }
-        guard startElement > 0 || entries[index].laidOutRevision != nil else {
+        guard startElement > 0 || entries[index].layoutRevision != nil else {
             Self.release(install(consume result, at: index))
             return true
         }
@@ -4309,7 +4308,7 @@ package final class DocumentLayout {
         fragments.reserveCapacity(result.fragments.count)
         var last = previous
         for fragment in result.fragments {
-            let laidOut = Fragment(
+            let placed = Fragment(
                 serial: nextSerial,
                 shown: fragment.shown,
                 layout: fragment.layout,
@@ -4317,8 +4316,8 @@ package final class DocumentLayout {
                 offset: last.map { $0.offset + Self.distance(from: $0.layout, to: fragment.layout) }
                     ?? startTop
             )
-            fragments.append(laidOut)
-            last = laidOut
+            fragments.append(placed)
+            last = placed
             nextSerial += 1
         }
         let end = result.firstElement + result.fragments.count
@@ -4332,7 +4331,7 @@ package final class DocumentLayout {
             measureFragments(at: index)
             entries[index].firstFragmentIndex = result.firstElement
         }
-        entries[index].laidOutRevision = result.revision
+        entries[index].layoutRevision = result.revision
         entries[index].keepTable(result.table, style: fragmentsStyle)
         entries[index].fragmentsStyle = fragmentsStyle
         entries[index].fragmentsWidth = width
@@ -4340,7 +4339,7 @@ package final class DocumentLayout {
         entries[index].isPartial = true
         entries[index].estimate = estimateHeight(of: entries[index], elements: end..<elementCount)
         pending[key] = 0
-        hasLaidOut = true
+        hasLayout = true
         return true
     }
 
@@ -4349,7 +4348,7 @@ package final class DocumentLayout {
     /// A block above it can then get its height without moving that content, and the view
     /// lays out the visible part of that block from its bottom up. Above an estimated top, the
     /// blocks keep their estimates, so the anchor keeps following the laid-out text below them.
-    private func hasLaidOutTop(_ entry: Entry) -> Bool {
+    private func hasLayoutOfTop(_ entry: Entry) -> Bool {
         entry.isCustom || (!entry.fragments.isEmpty && entry.firstFragmentIndex == 0)
     }
 
@@ -4414,12 +4413,12 @@ package final class DocumentLayout {
     /// - Returns: Whether the block got new elements.
     private func layoutElementsAboveAnchor(at index: Int, in visible: Range<CGFloat>) -> Bool {
         guard !entries[index].isCustom,
-            entries[index].laidOutRevision == nil || showsEstimate(entries[index], in: visible)
+            entries[index].layoutRevision == nil || showsEstimate(entries[index], in: visible)
         else {
             return false
         }
         let hasCurrentFragments =
-            entries[index].laidOutRevision == entries[index].revision
+            entries[index].layoutRevision == entries[index].revision
             && !entries[index].fragments.isEmpty
         if hasCurrentFragments, showsInSeveralViews {
             return false
@@ -4452,7 +4451,7 @@ package final class DocumentLayout {
     private func tableMeasuring(at index: Int, filling height: CGFloat) -> TableMeasuring {
         let entry = entries[index]
         let showsEarlierText =
-            entry.laidOutRevision != nil && entry.laidOutRevision != entry.revision
+            entry.layoutRevision != nil && entry.layoutRevision != entry.revision
         return showsEarlierText ? .none : .rows(height: height)
     }
 
@@ -4477,7 +4476,7 @@ package final class DocumentLayout {
         let key = entries[index].key
         let fragmentsStyle = styleReference(of: entries[index])
         let keepsFragments =
-            entries[index].laidOutRevision == entries[index].revision
+            entries[index].layoutRevision == entries[index].revision
             && !entries[index].fragments.isEmpty && entries[index].firstFragmentIndex == end
         pending[key] = nil
         let result = Self.layoutBackward(
@@ -4532,7 +4531,7 @@ package final class DocumentLayout {
         }
         let elementCount = entries[index].fragments.count
         entries[index].firstFragmentIndex = result.firstElement
-        entries[index].laidOutRevision = result.revision
+        entries[index].layoutRevision = result.revision
         entries[index].keepTable(result.table, style: fragmentsStyle)
         entries[index].fragmentsStyle = fragmentsStyle
         entries[index].fragmentsWidth = width
@@ -4542,7 +4541,7 @@ package final class DocumentLayout {
             of: entries[index],
             elements: (result.firstElement + elementCount)..<entries[index].plan.count
         )
-        hasLaidOut = true
+        hasLayout = true
         return true
     }
 
@@ -4589,7 +4588,7 @@ package final class DocumentLayout {
     /// Lays out a block that has no fragments yet, one fragment after another while
     /// `shouldContinue` returns `true` for the bottom of the fragments so far.
     private func layoutNow(at index: Int, while shouldContinue: (_ bottom: CGFloat) -> Bool) {
-        guard entries[index].laidOutRevision == nil, !entries[index].isCustom,
+        guard entries[index].layoutRevision == nil, !entries[index].isCustom,
             !takesTextFromAbove(at: index)
         else {
             return
@@ -4665,7 +4664,7 @@ package final class DocumentLayout {
             key: entry.key,
             version: entry.version,
             revision: entry.revision,
-            previousRevision: entry.laidOutRevision,
+            previousRevision: entry.layoutRevision,
             elementCount: entry.plan.count,
             firstElement: first,
             elements: sharesElements
@@ -4698,7 +4697,7 @@ package final class DocumentLayout {
     private func endOfChangedElements(at index: Int, fromElement element: Int) -> Int? {
         let entry = entries[index]
         guard let changed = entry.changedElements, changed.revision == entry.revision,
-            changed.range.lowerBound == element, entry.laidOutRevision == entry.revision - 1,
+            changed.range.lowerBound == element, entry.layoutRevision == entry.revision - 1,
             showsEveryElement(entry), entry.fragments.count == entry.plan.count,
             entry.fragmentsWidth == width, entry.plan.rootKind != .table,
             entry.fragmentsCardInsets == cardInsets(of: entry.plan, in: styleReference)
@@ -4750,10 +4749,10 @@ package final class DocumentLayout {
 
     /// Starts a layout job if a block waits for one, unless a job runs.
     private func startJob() {
-        guard !isLayingOut, pending.keys.contains(where: { !waitsAtEarlierWidth($0) }) else {
+        guard !isPerformingLayout, pending.keys.contains(where: { !waitsAtEarlierWidth($0) }) else {
             return
         }
-        isLayingOut = true
+        isPerformingLayout = true
         schedule { [weak self] in
             self?.runJob()
         }
@@ -4998,9 +4997,9 @@ package final class DocumentLayout {
         return (taken, text)
     }
 
-    private func finish(_ results: consuming [LaidOutBlock], generation: UInt64) {
+    private func finish(_ results: consuming [BlockLayoutResult], generation: UInt64) {
         job = nil
-        isLayingOut = false
+        isPerformingLayout = false
         isRunningJobWithWork = false
         install(consume results, generation: generation)
         startJob()
@@ -5008,7 +5007,7 @@ package final class DocumentLayout {
     }
 
     /// Puts the results of a job in place, unless the blocks changed generation since it started.
-    private func install(_ results: consuming [LaidOutBlock], generation: UInt64) {
+    private func install(_ results: consuming [BlockLayoutResult], generation: UInt64) {
         guard generation == layoutGeneration else {
             Self.release(consume results)
             return
@@ -5042,14 +5041,16 @@ package final class DocumentLayout {
     ///
     /// - Returns: The layouts that the block no longer shows, and the layouts of the result that
     ///   it does not show. The caller releases them with `release(_:)`.
-    private func install(_ result: consuming LaidOutBlock, at index: Int) -> [any LayoutFragment] {
+    private func install(_ result: consuming BlockLayoutResult, at index: Int)
+        -> [any LayoutFragment]
+    {
         guard !entries[index].isCustom, result.revision >= entries[index].firstShownRevision,
             result.isComplete
                 || result.firstElement + result.fragments.count <= entries[index].plan.count
         else {
             return result.fragments.map(\.layout)
         }
-        if let shown = entries[index].laidOutRevision,
+        if let shown = entries[index].layoutRevision,
             result.revision < shown
                 || (result.revision == shown && !entries[index].isPartial
                     && styleReference(of: entries[index]) === styleReference)
@@ -5079,7 +5080,7 @@ package final class DocumentLayout {
         entries[index].stackFragments(from: max(1, kept))
         measureFragments(at: index, adding: added, removing: removed)
         entries[index].firstFragmentIndex = 0
-        entries[index].laidOutRevision = result.revision
+        entries[index].layoutRevision = result.revision
         entries[index].keepTable(
             result.table,
             style: styleReference,
@@ -5102,7 +5103,7 @@ package final class DocumentLayout {
             )
             pending[result.key] = min(pending[result.key] ?? next, next)
         }
-        hasLaidOut = true
+        hasLayout = true
         return dropped
     }
 
@@ -5113,26 +5114,26 @@ package final class DocumentLayout {
     /// A block whose first fragments are missing, whose fragments are in an earlier style, or whose
     /// table has other columns takes only a whole result. A result that keeps the fragments after
     /// it fits only if it is complete and the block still shows the fragments that it was made for.
-    private func keptFragmentCount(for result: LaidOutBlock, at index: Int) -> Int? {
-        let laidOutRevision = entries[index].laidOutRevision
+    private func keptFragmentCount(for result: BlockLayoutResult, at index: Int) -> Int? {
+        let layoutRevision = entries[index].layoutRevision
         let elementCount = entries[index].fragments.count
         if result.keepsFragmentsAfter {
             let fits =
-                result.isComplete && result.previousRevision == laidOutRevision
+                result.isComplete && result.previousRevision == layoutRevision
                 && showsEveryElement(entries[index])
             return fits ? result.firstElement : nil
         }
         guard entries[index].firstFragmentIndex == 0,
             styleReference(of: entries[index]) === styleReference,
-            result.revision != laidOutRevision
+            result.revision != layoutRevision
                 || result.table?.columns == entries[index].table?.columns
         else {
             return result.firstElement == 0 ? 0 : nil
         }
         let kept: Int
-        if result.revision == laidOutRevision {
+        if result.revision == layoutRevision {
             kept = elementCount
-        } else if result.previousRevision == laidOutRevision || result.firstElement == 0 {
+        } else if result.previousRevision == layoutRevision || result.firstElement == 0 {
             kept = result.firstElement
         } else {
             return nil
@@ -5150,8 +5151,8 @@ package final class DocumentLayout {
         _ work: [Work],
         width: CGFloat,
         style: CoreLayoutStyle
-    ) async -> sending [LaidOutBlock] {
-        var results: [LaidOutBlock] = []
+    ) async -> sending [BlockLayoutResult] {
+        var results: [BlockLayoutResult] = []
         for block in work {
             guard !Task.isCancelled else {
                 break
@@ -5167,7 +5168,7 @@ package final class DocumentLayout {
         _ work: [(work: Work, height: CGFloat)],
         width: CGFloat,
         style: CoreLayoutStyle
-    ) async -> sending [LaidOutBlock] {
+    ) async -> sending [BlockLayoutResult] {
         work.map { item in
             layout(item.work, width: width, style: style) { $0 < item.height }
         }
@@ -5197,10 +5198,15 @@ package final class DocumentLayout {
         frameRowCount: Int = 0,
         after fragmentAbove: (any LayoutFragment)? = nil,
         while shouldContinue: (_ bottom: CGFloat) -> Bool = { _ in true }
-    ) -> LaidOutBlock {
-        var fragments: [LaidOutUnit] = []
+    ) -> BlockLayoutResult {
+        var fragments: [ElementLayoutResult] = []
         guard work.elements.first.map({ $0.sourceLength <= maximumElementLength }) ?? true else {
-            return LaidOutBlock(work, firstElement: work.firstElement, fragments: [], table: nil)
+            return BlockLayoutResult(
+                work,
+                firstElement: work.firstElement,
+                fragments: [],
+                table: nil
+            )
         }
         var table = tableLayout(
             of: work,
@@ -5211,7 +5217,12 @@ package final class DocumentLayout {
             shouldContinue(-.infinity)
         }
         guard work.table == nil || table != nil else {
-            return LaidOutBlock(work, firstElement: work.firstElement, fragments: [], table: nil)
+            return BlockLayoutResult(
+                work,
+                firstElement: work.firstElement,
+                fragments: [],
+                table: nil
+            )
         }
         var first = work.firstElement
         if let shown = work.table?.shownColumns, shown != table?.measured.columns {
@@ -5238,7 +5249,7 @@ package final class DocumentLayout {
             }
             fragments.append(fragment)
         }
-        return LaidOutBlock(work, firstElement: first, fragments: fragments, table: table)
+        return BlockLayoutResult(work, firstElement: first, fragments: fragments, table: table)
     }
 
     /// Lays out the fragments of a block from the last one toward the first, while `shouldContinue`
@@ -5258,11 +5269,11 @@ package final class DocumentLayout {
         frameRowCount: Int,
         fragmentBelow: (any LayoutFragment)?,
         while shouldContinue: (_ height: CGFloat) -> Bool
-    ) -> LaidOutBlock {
-        var fragments: [LaidOutUnit] = []
+    ) -> BlockLayoutResult {
+        var fragments: [ElementLayoutResult] = []
         var first = work.endElement
         guard work.elements.last.map({ $0.sourceLength <= maximumElementLength }) ?? true else {
-            return LaidOutBlock(work, firstElement: first, fragments: [], table: nil)
+            return BlockLayoutResult(work, firstElement: first, fragments: [], table: nil)
         }
         var table = tableLayout(
             of: work,
@@ -5271,7 +5282,7 @@ package final class DocumentLayout {
             showingEnd: true
         )
         guard work.table == nil || table != nil else {
-            return LaidOutBlock(work, firstElement: first, fragments: [], table: nil)
+            return BlockLayoutResult(work, firstElement: first, fragments: [], table: nil)
         }
         let largestCount = table.map { $0.largestFrameRowCount - frameRowCount } ?? .max
         var height: CGFloat = 0
@@ -5288,7 +5299,7 @@ package final class DocumentLayout {
             fragments.append(fragment)
         }
         fragments.reverse()
-        return LaidOutBlock(work, firstElement: first, fragments: fragments, table: table)
+        return BlockLayoutResult(work, firstElement: first, fragments: fragments, table: table)
     }
 
     /// Finds the columns of a table, as the work's ``Work/tableMeasuring`` says.
@@ -5434,7 +5445,7 @@ package final class DocumentLayout {
         table: TableLayout?,
         width: CGFloat,
         style: CoreLayoutStyle
-    ) -> LaidOutUnit {
+    ) -> ElementLayoutResult {
         let element = work.element(index)
         if let table {
             let height =
@@ -6114,7 +6125,7 @@ extension DocumentLayout {
         Self.release(consume dropped)
         measureFragments(at: index)
         entries[index].firstFragmentIndex = 0
-        entries[index].laidOutRevision = nil
+        entries[index].layoutRevision = nil
         entries[index].fragmentsWidth = nil
         entries[index].isPartial = false
         let isLive = entries[index].custom?.isLive ?? false

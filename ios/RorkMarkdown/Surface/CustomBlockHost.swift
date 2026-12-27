@@ -20,7 +20,7 @@ final class CustomBlockHost {
     var receivedRevision: UInt64?
 
     /// The size that ``layoutIfNeeded(at:)`` last laid the view out at, or `nil` if it has not.
-    private(set) var laidOutSize: CGSize?
+    private(set) var layoutSize: CGSize?
 
     let controller: RendererHostingController?
     private let root: AnyView?
@@ -109,14 +109,14 @@ final class CustomBlockHost {
     /// view is hidden keeps it out of the turn that moves the blocks below. Doing it in the layout
     /// pass that shows the view lets the pass time it.
     func layoutIfNeeded(at size: CGSize) {
-        guard laidOutSize != size else {
+        guard layoutSize != size else {
             return
         }
         UIView.performWithoutAnimation {
             view.bounds.size = size
             view.layoutIfNeeded()
         }
-        laidOutSize = size
+        layoutSize = size
     }
 
     /// Gives a UIKit view the code of its block that arrived since its last call.

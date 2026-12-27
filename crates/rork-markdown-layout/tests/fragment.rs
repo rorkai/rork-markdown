@@ -11,7 +11,7 @@ use rork_markdown_layout::display_list::{LineGroup, LineGroupContents, Rectangle
 use rork_markdown_layout::font::{Font, TableData};
 use rork_markdown_layout::fragment::{
     GlyphInkCache, LayoutFragment, LayoutInput, Paragraph, Rectangle, RowCell, RowMetrics, Shape,
-    TextExtent, TextRun, TextWidths, lay_out, lay_out_row,
+    TextExtent, TextRun, TextWidths, layout, layout_row,
 };
 use rork_markdown_layout::shape::{FontInstance, FontMatrix, FontMetrics};
 use rork_markdown_layout::table::{CellAlignment, MeasuredWords};
@@ -117,7 +117,7 @@ fn fragment_in(
     style: &ParagraphStyle,
 ) -> Result<LayoutFragment> {
     with_fragment(font, text, runs, style, |input| {
-        lay_out(input, &mut GlyphInkCache::default())
+        layout(input, &mut GlyphInkCache::default())
     })
 }
 
@@ -141,7 +141,7 @@ fn with_fragment<T>(
             style: 0,
         };
         let mut groups = Vec::new();
-        typesetter.lay_out(paragraph, &[run], &[], &fonts, style, &mut groups)?;
+        typesetter.layout(paragraph, &[run], &[], &fonts, style, &mut groups)?;
         let groups: std::result::Result<Vec<_>, _> =
             groups.iter().map(LineGroupContents::to_bytes).collect();
         bytes.push(groups?);
@@ -449,7 +449,7 @@ fn a_first_word_counts_with_the_text_before_it_on_its_line() -> Result {
         let style = ParagraphStyle::default();
         let words = measured.ranges(&text, &analysis);
         with_fragment(font()?, &text, &[plain(17)], &style, |input| {
-            let layout = lay_out(input, &mut GlyphInkCache::default());
+            let layout = layout(input, &mut GlyphInkCache::default());
             TextWidths::measure(input, &layout.lines, &words, measured)
         })
     };
@@ -478,7 +478,7 @@ fn row(is_right_to_left: bool, second: CellAlignment) -> Result<LayoutFragment> 
     with_fragment(font()?, "a\u{2028}p", &[plain(3)], &style, |first| {
         with_fragment(font()?, "T ", &[look], &style, |other| {
             let mut cache = GlyphInkCache::default();
-            let layouts = [lay_out(first, &mut cache), lay_out(other, &mut cache)];
+            let layouts = [layout(first, &mut cache), layout(other, &mut cache)];
             let cell = |layout, paragraphs, range, alignment, left| RowCell {
                 layout,
                 paragraphs,
@@ -492,7 +492,7 @@ fn row(is_right_to_left: bool, second: CellAlignment) -> Result<LayoutFragment> 
                 cell(&layouts[0], first.paragraphs, 0..3, start, 10.0),
                 cell(&layouts[1], other.paragraphs, 4..6, second, 60.0),
             ];
-            lay_out_row(&cells, &metrics)
+            layout_row(&cells, &metrics)
         })
     })?
 }

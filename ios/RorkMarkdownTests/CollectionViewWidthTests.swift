@@ -39,7 +39,7 @@ func rowTakesItsNewHeightAfterATurn() async throws {
         rowHeight = list.cell(ofRow: 1)?.bounds.height
     }
     try #require(!layout.keepsHeightsOffScreen)
-    await layout.laidOut()
+    await layout.waitForLayout()
 
     #expect(try #require(rowHeight) - layout.height > (height - layout.height) / 3)
     #expect(list.cell(ofRow: 1)?.takesANewHeightAtOnce == true)
@@ -164,7 +164,7 @@ private func documentTakesItsNewHeightIfATurnEndsEarly(end: EarlyEnd) async thro
     await mainRunLoopSleeps(times: 2)
     try #require(!layout.keepsHeightsOffScreen || end == .cellGetsAnotherDocument)
     list.view.scroll = nil
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(layout.width > 320)
     #expect(!layout.isHeightEstimated)
 }
@@ -194,7 +194,7 @@ func documentHasItsEarlierHeightAfterASecondTurn() async throws {
     list.view.layer.removeAllAnimations()
     await mainRunLoopSleeps(times: 2)
     try #require(!layout.keepsHeightsOffScreen)
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(abs(layout.height - height) < 1)
 }
 
@@ -516,7 +516,7 @@ private final class ListOfDocuments {
     func settle() async {
         window.layoutIfNeeded()
         for surface in shownSurfaces {
-            await surface.layout?.laidOut()
+            await surface.layout?.waitForLayout()
         }
         window.layoutIfNeeded()
     }

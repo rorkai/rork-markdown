@@ -75,7 +75,7 @@ func blockWaitsAfterEachCall() async throws {
     document.layout.codeHighlighter = CodeHighlighter(LoggingHighlighter(log: log))
     document.update(text: "```swift\nlet a = 1\n", isComplete: false)
     document.update(text: "```swift\nlet a = 1\nlet b = 2\n", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let events = log.events
     try #require(events.count == 4)
     guard case let .call(first, callDuration) = events[0], case let .pause(pause) = events[1],
@@ -98,7 +98,7 @@ func linesDuringACallWaitForOneLaterCall() async {
     document.update(text: "```swift\nlet a = 1\n", isComplete: false)
     document.update(text: "```swift\nlet a = 1\nlet b = 2\n", isComplete: false)
     document.update(text: "```swift\nlet a = 1\nlet b = 2\nlet c = 3\nlet d", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(
         highlighter.receivedCode == [
             MarkdownCode(text: "let a = 1", language: "swift"),
@@ -107,7 +107,7 @@ func linesDuringACallWaitForOneLaterCall() async {
     )
 
     document.update(text: "```swift\nlet a = 1\nlet b = 2\nlet c = 3\nlet d", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(highlighter.receivedCode.count == 3)
     #expect(highlighter.receivedCode.last?.text == "let a = 1\nlet b = 2\nlet c = 3\nlet d")
 }
@@ -120,9 +120,9 @@ func replacementDocumentColorsItsFirstLine() async {
     document.layout.codeHighlighter = CodeHighlighter(highlighter)
     document.update(text: "Done.", isComplete: true)
     document.update(text: "```swift\nle", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     document.update(text: "```swift\nlet x = 1\n```", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(highlighter.receivedCode == [MarkdownCode(text: "let x = 1", language: "swift")])
 }
 
@@ -146,9 +146,9 @@ func replacementOfHighlightedLinesColorsAgain() async {
     }
     jobs.isHolding = false
     layout.update(from: first, to: otherText, isComplete: true)
-    await layout.laidOut()
+    await layout.waitForLayout()
     layout.update(from: otherText, to: otherLanguage, isComplete: true)
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(
         highlighter.receivedCode == [
             MarkdownCode(text: "let a", language: "swift"),
@@ -164,10 +164,10 @@ func newHighlighterWithNewDocumentGetsOnlyItsCode() async {
     let highlighter = RecordingHighlighter()
     let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     document.layout.codeHighlighter = CodeHighlighter(highlighter)
     document.update(text: "```python\nb = 2\n```", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(highlighter.receivedCode == [MarkdownCode(text: "b = 2", language: "python")])
 }
 

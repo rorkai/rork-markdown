@@ -312,7 +312,7 @@ private final class TableOfDocuments: NSObject, UITableViewDataSource {
         for _ in 0..<4 {
             window.layoutIfNeeded()
             for surface in view.visibleCells.flatMap({ surfaces(in: $0) }) {
-                await surface.layout?.laidOut()
+                await surface.layout?.waitForLayout()
             }
             await Task {}.value
         }

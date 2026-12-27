@@ -22,7 +22,7 @@ enum LinkCheck {
     static func failures() -> [String] {
         var failures = roundTrip(42)
         failures += streamDocument()
-        failures += layOutParagraph()
+        failures += layoutParagraph()
         failures += roundTrip(7)
         return failures
     }
@@ -56,7 +56,7 @@ enum LinkCheck {
 
     /// Lays out a paragraph with the system font, whose tables the core reads through
     /// `CTFontCopyTable`, and checks the header of the display list's one line group.
-    private static func layOutParagraph() -> [String] {
+    private static func layoutParagraph() -> [String] {
         var state: OpaquePointer?
         guard rmd_font_state_create(&state) == RMD_OK else {
             return ["rmd_font_state_create did not return a font state"]
@@ -102,7 +102,7 @@ enum LinkCheck {
             language_len: 0
         )
         var displayList: OpaquePointer?
-        let laidOut = rmd_display_list_create(
+        let status = rmd_display_list_create(
             state,
             text,
             text.count,
@@ -114,8 +114,8 @@ enum LinkCheck {
             &style,
             &displayList
         )
-        guard laidOut == RMD_OK else {
-            return ["rmd_display_list_create returned status \(laidOut)"]
+        guard status == RMD_OK else {
+            return ["rmd_display_list_create returned status \(status)"]
         }
         defer { _ = rmd_display_list_free(&displayList) }
         var count = 0

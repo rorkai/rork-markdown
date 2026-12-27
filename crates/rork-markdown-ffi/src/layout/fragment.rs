@@ -314,7 +314,7 @@ pub unsafe extern "C" fn rmd_layout_fragment_create(
                 }
                 panic_if_selected(Function::LayoutFragmentCreate);
                 state.check(text)?;
-                Ok(RmdLayoutFragment::new(state.lay_out_text(text)?))
+                Ok(RmdLayoutFragment::new(state.layout_text(text)?))
             })
         };
         match layout {
@@ -526,13 +526,13 @@ impl RmdFontState {
     ///
     /// The layout takes the bounds of the glyphs that the state keeps and gives them back, so two
     /// layouts at a time do not wait for each other, and the state keeps the larger set.
-    pub(super) fn lay_out_text(&self, text: &AttributedText<'_>) -> Result<TextLayout, RmdStatus> {
+    pub(super) fn layout_text(&self, text: &AttributedText<'_>) -> Result<TextLayout, RmdStatus> {
         let formulas: Vec<Range<u32>> = text
             .formulas
             .iter()
             .map(|formula| formula.start..formula.end)
             .collect();
-        let typeset = self.lay_out_paragraphs(text, &formulas)?;
+        let typeset = self.layout_paragraphs(text, &formulas)?;
         let (runs, shape_runs) = text_runs(
             &text.runs,
             &typeset.fonts,
@@ -556,7 +556,7 @@ impl RmdFontState {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner),
         );
-        let layout = fragment::lay_out(&input, &mut cache);
+        let layout = fragment::layout(&input, &mut cache);
         let widths = measured_words
             .map(|measured| TextWidths::measure(&input, &layout.lines, &typeset.words, measured));
         let mut kept = self

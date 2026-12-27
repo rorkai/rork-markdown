@@ -67,7 +67,7 @@ private final class ViewsOfOneRow {
 
     /// Colors the code of the text, so that a new document has the colors before its first layout.
     func colorCode() async {
-        await makeDocument(changing: .codeColors) { start in Task { start() } }.laidOut()
+        await makeDocument(changing: .codeColors) { start in Task { start() } }.waitForLayout()
     }
 
     private func makeDocument(

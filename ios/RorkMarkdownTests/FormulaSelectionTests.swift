@@ -15,7 +15,7 @@ private func makeMathStorage(
         mathDelimiters: .all
     )
     document.update(text: text, isComplete: isComplete)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     return document
 }
 

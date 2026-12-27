@@ -13,7 +13,7 @@ private func makeStorage(
         style: style
     )
     document.update(text: text, isComplete: isComplete)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     return document
 }
 
@@ -106,7 +106,7 @@ func streamedNestedTablesMatchWholeOnes(text: String) async {
         end = text.index(end, offsetBy: 1 + step % 5, limitedBy: text.endIndex) ?? text.endIndex
         let shown = String(text[..<end])
         streamed.update(text: shown, isComplete: end == text.endIndex)
-        await streamed.layout.laidOut()
+        await streamed.layout.waitForLayout()
         let whole = await makeStorage(shown, isComplete: end == text.endIndex)
         #expect(parts(of: streamed.layout) == parts(of: whole.layout), "\(shown)")
     }
@@ -313,7 +313,7 @@ func textDoesNotShowBesideItsTable(text: String, shown: [String]) async {
         schedule: jobs.schedule
     )
     document.update(text: text, isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     document.layout.didDraw()
     document.layout.synchronousBudget = .seconds(60)
     jobs.isHolding = true
@@ -338,7 +338,7 @@ func newWidthArrivesWhileAnItemTurnsIntoATable() async throws {
     let layout = document.layout
     let text = "- First\n- Day | Rain\n"
     document.update(text: text, isComplete: false)
-    await layout.laidOut()
+    await layout.waitForLayout()
     layout.didDraw()
     layout.estimatesNewWidths = true
     jobs.isHolding = true
@@ -349,7 +349,7 @@ func newWidthArrivesWhileAnItemTurnsIntoATable() async throws {
     layout.setWidth(LayoutSample.width / 2)
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(parts(of: layout).map(\.text).last?.hasSuffix("Rain") == true)
     #expect(layout.anchor > 0 && layout.anchor < layout.height)
 }
@@ -365,7 +365,7 @@ func lateLayoutDoesNotShowBesideItsTable() async {
         schedule: jobs.schedule
     )
     document.update(text: "- Day", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     document.layout.didDraw()
     jobs.isHolding = true
     document.update(text: "- Day | Rain\n", isComplete: false)
@@ -396,7 +396,7 @@ func lateFirstLayoutDoesNotShowBesideItsTable() async {
     #expect(parts(of: document.layout).map(\.text) == ["2.\t", "Day\tRain"])
     jobs.isHolding = false
     jobs.startNext()
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(parts(of: document.layout).map(\.text) == ["1.\tFirst", "2.\t", "Day\tRain"])
 }
 
@@ -415,7 +415,7 @@ func tableShowsWhenTextArrivesDuringItsFirstLayout() async {
     document.update(text: table + "> After\n", isComplete: false)
     jobs.isHolding = false
     jobs.startNext()
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(parts(of: document.layout).map(\.text) == ["Day", "After"])
 }
 
@@ -512,7 +512,7 @@ func numbersKeepTheirElements() async throws {
         )
         let known = hosted.surface.accessibilityElements?.compactMap { $0 as? NSObject } ?? []
         hosted.document.update(text: text + indent + "--- | ---\n", isComplete: false)
-        await hosted.document.layout.laidOut()
+        await hosted.document.layout.waitForLayout()
         hosted.surface.layoutIfNeeded()
         let elements = hosted.surface.accessibilityElements?.compactMap { $0 as? NSObject } ?? []
         try #require(known.count == 2 && elements.count == 3)

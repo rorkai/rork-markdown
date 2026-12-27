@@ -2,7 +2,7 @@ package import CoreGraphics
 package import Foundation
 
 /// An image in the text of a fragment, in whose box the view of a renderer shows.
-package struct LaidOutImage: Sendable {
+package struct ImageAttachment: Sendable {
     /// The UTF-16 offset of the U+FFFC in ``LayoutFragment/text`` that stands for the image.
     package var offset: Int
 
@@ -24,11 +24,11 @@ package struct LaidOutImage: Sendable {
     }
 }
 
-extension [LaidOutImage] {
+extension [ImageAttachment] {
     /// Returns the images in a range of the fragment's text.
     ///
     /// The images are those of one fragment in the order of its text.
-    package func within(_ range: Range<Int>) -> ArraySlice<LaidOutImage> {
+    package func within(_ range: Range<Int>) -> ArraySlice<ImageAttachment> {
         let first = partitioningIndex { $0.offset >= range.lowerBound }
         return self[first...].prefix { $0.offset < range.upperBound }
     }

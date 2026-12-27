@@ -96,7 +96,7 @@ func actionsGetTheLatestText() async throws {
     let element = try #require(elements(of: hosted.surface).first)
     #expect(element.accessibilityCustomActions?.count == 1)
     hosted.document.update(text: "One **two** three", isComplete: true)
-    await hosted.document.layout.laidOut()
+    await hosted.document.layout.waitForLayout()
     #expect(element.accessibilityCustomActions?.count == 1)
     #expect(
         texts == [

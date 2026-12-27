@@ -13,7 +13,7 @@ func tilesDrawACardThroughoutADrag() async throws {
         #expect(hosted.surface.tilesCoverContent(of: card) == true)
     }
     card.touchUp()
-    hosted.layOut()
+    hosted.layoutSurface()
     #expect(hosted.surface.tilesCoverContent(of: card) == true)
     try await expectNewSurfaceShowsTheSame(hosted, text: wideCode, offset: 1_200)
 }
@@ -29,7 +29,7 @@ func tilesDrawACardPulledPastItsStart() async throws {
         #expect(hosted.surface.tilesCoverContent(of: card) == true)
     }
     card.touchUp()
-    hosted.layOut()
+    hosted.layoutSurface()
     try await expectNewSurfaceShowsTheSame(hosted, text: wideCode, offset: 0)
 }
 
@@ -42,7 +42,7 @@ func cardReturnsToItsStartWhenATouchLifts() async throws {
     moveContent(of: card, to: -64, in: hosted)
     #expect(card.contentOffset == -64)
     card.touchUp()
-    hosted.layOut()
+    hosted.layoutSurface()
     #expect(card.contentOffset == 0)
     try await expectNewSurfaceShowsTheSame(hosted, text: wideCode, offset: 0)
 }
@@ -54,9 +54,9 @@ func darkModeSwitchDuringADragEndsInDarkColors() async throws {
     let card = try #require(firstCard(of: hosted))
     drag(card, of: hosted, to: 96)
     hosted.window.overrideUserInterfaceStyle = .dark
-    hosted.layOut()
+    hosted.layoutSurface()
     card.touchUp()
-    hosted.layOut()
+    hosted.layoutSurface()
     try await expectNewSurfaceShowsTheSame(
         hosted,
         text: wideCode,
@@ -77,7 +77,7 @@ func codeStreamingDuringADragEndsWhereTheDragStopped() async throws {
     await hosted.update(text: streamed, isComplete: false)
     #expect(hosted.surface.tilesCoverContent(of: card) == true)
     card.touchUp()
-    hosted.layOut()
+    hosted.layoutSurface()
     try await expectNewSurfaceShowsTheSame(hosted, text: streamed, offset: 96, isComplete: false)
 }
 
@@ -93,13 +93,13 @@ func narrowerViewDuringADragKeepsTheOffset() async throws {
         moveContent(of: card, to: offset, in: hosted)
         #expect(hosted.surface.tilesCoverContent(of: card) == true)
     }
-    await hosted.document.layout.laidOut()
+    await hosted.document.layout.waitForLayout()
     for offset in [128, 136, 144] as [CGFloat] {
         moveContent(of: card, to: offset, in: hosted)
         #expect(hosted.surface.tilesCoverContent(of: card) == true)
     }
     card.touchUp()
-    hosted.layOut()
+    hosted.layoutSurface()
     #expect(card.frame.width == width - 40)
     #expect(card.scrollView.contentOffset.x == 144)
     #expect(hosted.surface.tilesCoverContent(of: card) == true)
@@ -117,15 +117,15 @@ func cardGetsNarrowerWithItsDocument() async throws {
     hosted.surface.setsDocumentWidth = false
     hosted.document.layout.setWidth(hosted.surface.bounds.width - 40)
     hosted.surface.setNeedsLayout()
-    hosted.layOut()
+    hosted.layoutSurface()
     #expect(card.frame.width == width - 40)
     #expect(hosted.surface.tilesCoverContent(of: card) == true)
     jobs.isHolding = false
     while jobs.isHoldingAJob {
         jobs.startNext()
     }
-    await hosted.document.layout.laidOut()
-    hosted.layOut()
+    await hosted.document.layout.waitForLayout()
+    hosted.layoutSurface()
     #expect(card.frame.width == width - 40)
     #expect(hosted.surface.tilesCoverContent(of: card) == true)
 }
@@ -154,7 +154,7 @@ func wideTableStaysInPlaceWhileItGrows(isRightToLeft: Bool) async throws {
     for grownText in [text, "\(text)\n\(widerRow)"] {
         let width = scroll.contentSize.width
         hosted.document.update(text: grownText, isComplete: false)
-        await hosted.document.layout.laidOut()
+        await hosted.document.layout.waitForLayout()
         hosted.surface.layoutIfNeeded()
         #expect(distanceFromFirstColumn() == 20)
         #expect(scroll.contentSize.width > width)
@@ -204,7 +204,7 @@ func narrowerViewCutsOffATable() async throws {
     while jobs.isHoldingAJob {
         jobs.startNext()
     }
-    await hosted.document.layout.laidOut()
+    await hosted.document.layout.waitForLayout()
     hosted.surface.layoutIfNeeded()
     #expect(!hosted.surface.clipsToBounds)
 }
@@ -217,9 +217,9 @@ func touchedTableStaysInPlaceInAWiderView() async throws {
     card.touchDown()
     card.scrollView.contentOffset.x -= 20
     hosted.surface.frame.size.width += 60
-    hosted.layOut()
-    await hosted.document.layout.laidOut()
-    hosted.layOut()
+    hosted.layoutSurface()
+    await hosted.document.layout.waitForLayout()
+    hosted.layoutSurface()
     #expect(card.contentOffset == -20)
 }
 
@@ -235,8 +235,8 @@ func touchedTableThatTurnsAroundStaysInView() async throws {
     card.touchDown()
     scrollView.contentOffset.x = scrollView.contentSize.width - scrollView.bounds.width
     hosted.document.update(text: start + "| מחיר |\n", isComplete: false)
-    await hosted.document.layout.laidOut()
-    hosted.layOut()
+    await hosted.document.layout.waitForLayout()
+    hosted.layoutSurface()
     let columns = try #require(
         hosted.document.layout.allFragments().first?.layout as? TableRowLayout
     )
@@ -283,7 +283,7 @@ private func firstCard(of hosted: HostedSurface) -> CardView? {
 @MainActor
 private func moveContent(of card: CardView, to offset: CGFloat, in hosted: HostedSurface) {
     card.scrollView.contentOffset = CGPoint(x: offset, y: 0)
-    hosted.layOut()
+    hosted.layoutSurface()
 }
 
 /// Touches a card and drags its content sideways to an offset in steps of 8 points.

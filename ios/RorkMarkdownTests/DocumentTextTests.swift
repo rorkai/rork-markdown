@@ -10,7 +10,7 @@ private func makeStorage(_ text: String) async -> DocumentStorage {
         style: TextSize.standard.style
     )
     document.update(text: text, isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     return document
 }
 
@@ -117,18 +117,18 @@ func selectionFollowsStreamingAndEndsOnReplacement() async throws {
         style: TextSize.standard.style
     )
     document.update(text: "First paragraph here.\n\nSecond", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let fragment = try #require(document.layout.firstFragment)
     let start = DocumentTextPosition(fragment: fragment.id, offset: 6)
     let end = DocumentTextPosition(fragment: fragment.id, offset: 15)
     #expect(document.layout.text(from: start, to: end) == "paragraph")
 
     document.update(text: "First paragraph here.\n\nSecond paragraph grows", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(document.layout.text(from: start, to: end) == "paragraph")
 
     document.update(text: "Something else", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(document.layout.resolve(start) == nil)
 }
 
@@ -219,14 +219,14 @@ struct SelectionTests {
             style: TextSize.standard.style
         )
         document.update(text: "Hi 👩", isComplete: false)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         let surface = MarkdownSurfaceView(frame: .zero)
         surface.layout = document.layout
         let start = try #require(surface.position(from: surface.beginningOfDocument, offset: 3))
         surface.selectedTextRange = surface.textRange(from: start, to: surface.endOfDocument)
 
         document.update(text: "Hi 👩\u{200D}🚀", isComplete: false)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         let selected = try #require(surface.selectedTextRange)
         #expect(surface.text(in: selected) == "👩\u{200D}🚀")
     }
@@ -240,7 +240,7 @@ struct SelectionTests {
             style: TextSize.standard.style
         )
         document.update(text: "Go <https://example.com", isComplete: false)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         let surface = MarkdownSurfaceView(frame: .zero)
         surface.layout = document.layout
         let start = try #require(surface.position(from: surface.beginningOfDocument, offset: 12))
@@ -250,7 +250,7 @@ struct SelectionTests {
         #expect(surface.text(in: selected) == "example")
 
         document.update(text: "Go <https://example.com>!", isComplete: false)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         #expect(surface.selectedTextRange.flatMap { surface.text(in: $0) } == nil)
     }
 
@@ -263,7 +263,7 @@ struct SelectionTests {
             nextFrame: { frames.schedule($0) }
         )
         document.update(text: "One line", isComplete: true)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         let window = try makeWindow()
         let scrollView = UIScrollView(frame: window.bounds)
         window.addSubview(scrollView)
@@ -409,7 +409,7 @@ func areaSelectionMatchesWholeOverCorpus() async throws {
                 style: TextSize.largest.style
             )
             document.update(text: text, isComplete: true)
-            await document.layout.laidOut()
+            await document.layout.waitForLayout()
             let layout = document.layout
             let start = try #require(layout.textStart)
             let end = try #require(layout.textEnd)
@@ -517,7 +517,7 @@ func lineMovesLandBesideTheirLine() async throws {
             style: TextSize.standard.style
         )
         document.update(text: "- one two three four five six seven", isComplete: true)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         let surface = MarkdownSurfaceView(frame: .zero)
         surface.layout = document.layout
         let start = surface.beginningOfDocument
@@ -553,7 +553,7 @@ func lineMoveOntoALineInsideACharacterLandsAfterIt(
         style: TextSize.standard.style
     )
     document.update(text: text, isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let surface = MarkdownSurfaceView(frame: .zero)
     surface.layout = document.layout
     let fragment = try #require(document.layout.allFragments().first)
@@ -573,7 +573,7 @@ func lineMoveUpPastALineInsideACharacterLandsBeforeIt() async throws {
         style: TextSize.standard.style
     )
     document.update(text: "a \u{0301}b", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let surface = MarkdownSurfaceView(frame: .zero)
     surface.layout = document.layout
     let fragment = try #require(document.layout.allFragments().first)
@@ -592,7 +592,7 @@ func characterExtensionFromALineStartInsideACharacterTakesItWhole() async throws
         style: TextSize.standard.style
     )
     document.update(text: "a \u{200D}bcdefghij", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let surface = MarkdownSurfaceView(frame: .zero)
     surface.layout = document.layout
     let fragment = try #require(document.layout.allFragments().first)
@@ -613,7 +613,7 @@ func lineMovesStartOnTheLineAfterALoneLineSeparator() async throws {
     style.body.font = .systemFont(ofSize: 48)
     let document = DocumentStorage(width: 300, style: style)
     document.update(text: "\u{2028}", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let surface = MarkdownSurfaceView(frame: .zero)
     surface.layout = document.layout
     let fragment = try #require(document.layout.allFragments().first)

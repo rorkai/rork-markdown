@@ -38,7 +38,7 @@ func elementsStayWhileTextStreamsIn() async throws {
 
     let more = " for $x$ [by hand](https://example.com/2)"
     hosted.document.update(text: start + more, isComplete: false)
-    await hosted.document.layout.laidOut()
+    await hosted.document.layout.waitForLayout()
     #expect(before[6].accessibilityLabel == "Then solve for")
     hosted.surface.layoutIfNeeded()
     let after = elements(of: hosted.surface)
@@ -83,7 +83,7 @@ func elementsStayWhileCodeInAListStreamsIn() async throws {
         ],
     ].enumerated() {
         hosted.document.update(text: steps[...index].joined(), isComplete: false)
-        await hosted.document.layout.laidOut()
+        await hosted.document.layout.waitForLayout()
         hosted.surface.layoutIfNeeded()
         let elements = elements(of: hosted.surface)
         #expect(elements.map(\.accessibilityLabel) == expected)
@@ -115,7 +115,7 @@ func elementsStayWhileTablesInAListStreamIn() async throws {
         ["1.\tOpen the lid", "3 rows", "Save it", "2.", "2 rows", "3.\tDone"],
     ].enumerated() {
         hosted.document.update(text: steps[...index].joined(), isComplete: false)
-        await hosted.document.layout.laidOut()
+        await hosted.document.layout.waitForLayout()
         hosted.surface.layoutIfNeeded()
         let elements = elements(of: hosted.surface)
         let shown = elements.map { element in
@@ -146,7 +146,7 @@ func linkStaysWhenAnEarlierLinkArrives() async throws {
     let guide = try #require(elements(of: hosted.surface).last)
 
     hosted.document.update(text: start + "\n\n[ref]: https://example.com/2", isComplete: true)
-    await hosted.document.layout.laidOut()
+    await hosted.document.layout.waitForLayout()
     #expect(guide.accessibilityLabel == "the guide")
     #expect(guide.accessibilityActivate())
     #expect(opened == ["https://example.com/1"])
@@ -179,7 +179,7 @@ func voiceOverReadsTasksOneByOne() async {
         > ## Below
         """
     document.update(text: list, isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
     )
@@ -231,7 +231,7 @@ func voiceOverReadsHeadingLevelsAndQuotes() async {
           Then sleep.
         """
     document.update(text: plan, isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
     )
@@ -272,7 +272,7 @@ func tasksReadInTheLanguageOfTheDocument() async {
             """,
         isComplete: true
     )
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
     )
@@ -288,7 +288,7 @@ func tasksReadInTheLanguageOfTheDocument() async {
         style: TextSize.standard.style
     )
     next.update(text: "- [x] Water\n- [ ] Gas stove\n- [ ] Sleeping bag and tent", isComplete: true)
-    await next.layout.laidOut()
+    await next.layout.waitForLayout()
     surface.layout = next.layout
     #expect(
         elements(of: surface).map(\.accessibilityValue) == [

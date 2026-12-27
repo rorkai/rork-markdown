@@ -15,7 +15,7 @@ private func imageDocument(
     )
     document.layout.setImageRenderer(ImageRenderer(renderer))
     document.update(text: text, isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     return document
 }
 
@@ -38,14 +38,14 @@ func newRendererLaysOutImages() async throws {
     layout.onChange = { shifts.append($0) }
 
     layout.setImageRenderer(ImageRenderer(BoxRenderer()))
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(shifts.isEmpty)
     #expect(layout.allFragments().map(\.serial) == fragments.map(\.serial))
 
     let size = CGSize(width: 80, height: 120)
     layout.setImageRenderer(ImageRenderer(BoxRenderer(size: size)))
     #expect(layout.allImages.map(\.frame.height) == [60, 60])
-    await layout.laidOut()
+    await layout.waitForLayout()
 
     let moved = layout.allFragments()
     #expect(layout.allImages.map(\.frame.size) == [size, size])
@@ -55,7 +55,7 @@ func newRendererLaysOutImages() async throws {
     #expect(shifts.reduce(0, +) == 120)
 
     layout.setImageRenderer(nil)
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(layout.allImages.isEmpty)
     #expect(layout.allFragments().map(\.layout.text) == ["Before", "a", "Between b", "After"])
 }

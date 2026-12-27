@@ -43,7 +43,7 @@ final class ViewMoveObserver {
             Self.order
         ) { [weak self] _, _ in
             MainActor.assumeIsolated {
-                self?.layOutMovedViews()
+                self?.layoutMovedViews()
             }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), turnEnd, .commonModes)
@@ -55,7 +55,7 @@ final class ViewMoveObserver {
     }
 
     /// Lays out all views that moved in one commit, together with those that waited for their list.
-    private func layOutMovedViews() {
+    private func layoutMovedViews() {
         let views = views.allObjects
         let waiting = views.filter(\.canUpdateHeightsOffScreen)
         let moved = views.filter { $0.needsLayoutAfterMove() }

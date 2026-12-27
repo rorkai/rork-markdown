@@ -35,7 +35,7 @@ enum FirstFrame {
     /// The layout from the top left blocks with estimated heights.
     LacksBlocks,
     /// A view laid out its visible area.
-    IsLaidOut,
+    HasLayout,
 }
 
 impl FirstLayout {
@@ -48,7 +48,7 @@ impl FirstLayout {
     /// Records that a view lays out its visible area, and returns whether it does so for the first
     /// time.
     pub(super) fn start_frame(&mut self) -> bool {
-        std::mem::replace(&mut self.frame, FirstFrame::IsLaidOut) != FirstFrame::IsLaidOut
+        std::mem::replace(&mut self.frame, FirstFrame::HasLayout) != FirstFrame::HasLayout
     }
 }
 
@@ -179,7 +179,7 @@ impl<T> DocumentLayout<T> {
             && match self.first_layout.frame {
                 FirstFrame::Waits => !self.first_layout.has_fragments,
                 FirstFrame::LacksBlocks => true,
-                FirstFrame::IsLaidOut => false,
+                FirstFrame::HasLayout => false,
             }
     }
 

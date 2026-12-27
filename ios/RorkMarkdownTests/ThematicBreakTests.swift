@@ -14,7 +14,7 @@ private func makeStorage(
         style: style
     )
     document.update(text: text, isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     return document
 }
 

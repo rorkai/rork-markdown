@@ -187,7 +187,7 @@ func contentThatOpensAfterATapDoesNotScroll() async throws {
     let end = chat.end
     chat.touchDown()
     chat.lift(decelerates: false)
-    await chat.layOutAgain()
+    await chat.layoutAgain()
     chat.addContentBelow(50)
 
     #expect(chat.scrollView.contentOffset.y == end)
@@ -223,7 +223,7 @@ func appScrollsAsItAddsContentBelowADocument() async throws {
     chat.addContentBelow(50, scrolls: false)
     chat.scrollView.setContentOffset(.zero, animated: true)
     try #require(chat.scrollView.isScrollAnimating)
-    chat.layOut()
+    chat.layoutSurface()
 
     #expect(chat.scrollView.isScrollAnimating)
     #expect(chat.scrollView.contentOffset.y < chat.end - 1)
@@ -321,7 +321,7 @@ private struct PulledChat {
     ) async {
         let text = (0..<count).map { "\(name) \($0)" }.joined(separator: "\n\n")
         document.update(text: text, isComplete: false)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         surface.frame.size.height = surface.intrinsicContentSize.height
         resizeContent(showsNewEnd: showsNewEnd)
         if scrolls {
@@ -335,19 +335,19 @@ private struct PulledChat {
     func addContentBelow(_ height: CGFloat, scrolls: Bool = true) {
         scrollView.contentSize.height += height
         if scrolls {
-            layOut()
+            layoutSurface()
         }
     }
 
     /// Lays out the same text of the document again, as a change of its style does.
-    func layOutAgain() async {
+    func layoutAgain() async {
         document.layout.setStyle(TextSize.standard.style)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         surface.layoutIfNeeded()
     }
 
     /// Gives the document's view a layout pass.
-    func layOut() {
+    func layoutSurface() {
         surface.layoutIfNeeded()
     }
 

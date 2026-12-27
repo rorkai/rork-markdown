@@ -5,7 +5,7 @@ import UIKit
 
 @MainActor
 private func shownText(of document: DocumentStorage) async -> [String] {
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     return document.layout.allFragments().map {
         $0.layout.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -36,7 +36,7 @@ func textStaysInPlaceWhenTheTenthItemStreamsIn() async throws {
     let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     let items = (1...10).map { "\($0). An item whose text is long enough to wrap onto two lines." }
     func places() async -> [CGRect] {
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         return document.layout.allFragments().flatMap { fragment in
             (0..<fragment.layout.textLength).map {
                 fragment.layout.caretRect(at: $0).offsetBy(dx: 0, dy: fragment.top)
@@ -74,7 +74,7 @@ func streamedWordsStayOnTheirLines(text: String) async throws {
         for count in 1...words.count {
             let shown = words[..<count].joined(separator: " ")
             document.update(text: shown, isComplete: false)
-            await document.layout.laidOut()
+            await document.layout.waitForLayout()
             let layout = try #require(document.layout.allFragments().first).layout
             try #require(layout.text == shown)
             var end = -1
@@ -167,7 +167,7 @@ func finishedDocumentTakesChanges(change: ChangeAfterEnd, largeTextLength: Int) 
         )
     }
     func drawings(of storage: DocumentStorage) async -> [InkCanvas] {
-        await storage.layout.laidOut()
+        await storage.layout.waitForLayout()
         return storage.layout.allFragments().map(\.layout).map { layout in
             InkCanvas(width: layout.contentWidth, height: layout.height) { context in
                 layout.draw(lines: layout.lines.indices, in: context, for: .standard)
@@ -209,20 +209,20 @@ func checkedTaskKeepsOtherLayouts(largeTextLength: Int) async {
     )
     let text = "# Shopping\n\n- [x] Milk\n- [ ] Bread\n- [ ] Tea\n\nThen pay $5 and"
     document.update(text: text, isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let before = document.layout.allFragments().map(\.serial)
     let updateCount = document.layout.updateCount
 
     let checked = text.replacing("[ ] Bread", with: "[x] Bread")
     document.update(text: checked, isComplete: false)
     #expect(document.layout.allFragments().map(\.serial) == before)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let after = document.layout.allFragments().map(\.serial)
     #expect(zip(before, after).map(==) == [true, true, false, true, true])
     #expect(document.layout.updateCount == updateCount)
 
     document.update(text: checked + " leave", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(document.layout.allFragments().last?.layout.text.hasPrefix("Then pay") == true)
     #expect(!document.layout.isComplete)
 }
@@ -337,7 +337,7 @@ func replacedDocumentShowsNoOldText(old: String, new: String) async {
         schedule: jobs.schedule
     )
     document.update(text: old, isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     document.layout.didDraw()
     jobs.isHolding = true
     document.update(text: new, isComplete: true)
@@ -345,7 +345,7 @@ func replacedDocumentShowsNoOldText(old: String, new: String) async {
     document.layout.ensureLayout(in: 0..<800)
     let newDocument = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     newDocument.update(text: new, isComplete: true)
-    await newDocument.layout.laidOut()
+    await newDocument.layout.waitForLayout()
     #expect(
         document.layout.allFragments().map(\.layout.text)
             == newDocument.layout.allFragments().map(\.layout.text)
@@ -357,10 +357,10 @@ func replacedDocumentShowsNoOldText(old: String, new: String) async {
 func sameCompleteTextKeepsLayouts() async {
     let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "# Plan\n\nFirst step", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let serials = document.layout.allFragments().map(\.serial)
     document.update(text: "# Plan\n\nFirst step", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(document.layout.allFragments().map(\.serial) == serials)
 }
 
@@ -541,7 +541,7 @@ func newerFirstScreenStaysReady() async {
 
 @MainActor
 @Test("A document is laid out only once the text that arrived during its parse is")
-func laidOutWaitsForTextAfterParse() async {
+func waitForLayoutWaitsForTextAfterParse() async {
     let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
@@ -582,7 +582,7 @@ func textFromChangeHandlerWinsOverCheckedTask() async {
         largeTextLength: 1
     )
     document.update(text: "- [ ] Pay", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     document.update(text: "- [x] Pay", isComplete: false)
     document.update(text: "- [x] Pay old", isComplete: false)
     document.layout.onChange = { _ in
@@ -663,7 +663,7 @@ func wideTextEstimatesMatchLayout() async throws {
         document.layout.synchronousBudget = .zero
         document.update(text: text, isComplete: true)
         let estimate = document.layout.height
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         let height = document.layout.height
         #expect(
             abs(estimate - height) < height / 10,
@@ -687,7 +687,7 @@ func softLineBreakEstimatesMatchLayout() async throws {
         document.layout.synchronousBudget = .zero
         document.update(text: text, isComplete: true)
         let estimate = document.layout.height
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         let height = document.layout.height
         #expect(
             abs(estimate - height) < height / 10,
@@ -704,7 +704,7 @@ func longWideTextWaitsNearItsHeight() async throws {
     try #require(text.utf8.count >= document.largeTextLength)
     document.update(text: text, isComplete: true)
     let waiting = document.layout.height
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let height = document.layout.height
     #expect(abs(waiting - height) < height / 10, "\(waiting) for \(height)")
 }

@@ -280,7 +280,7 @@ enum PanicChecks {
         )
         var displayList: OpaquePointer?
         check.expect(
-            layOut(state, into: &displayList) == RMD_OK,
+            layoutParagraph(state, into: &displayList) == RMD_OK,
             "left a font state that could not lay out"
         )
         _ = rmd_display_list_free(&displayList)
@@ -324,7 +324,7 @@ enum PanicChecks {
         check.expect(releases[0] == 0, "released the provider it had before the panic")
         var displayList: OpaquePointer?
         check.expect(
-            layOut(state, into: &displayList) == RMD_OK,
+            layoutParagraph(state, into: &displayList) == RMD_OK,
             "left a font state that could not lay out"
         )
         _ = rmd_display_list_free(&displayList)
@@ -367,7 +367,7 @@ enum PanicChecks {
         check.expect(releases[0] == 0, "released the iterator it had before the panic")
         var displayList: OpaquePointer?
         check.expect(
-            layOut(state, into: &displayList) == RMD_OK,
+            layoutParagraph(state, into: &displayList) == RMD_OK,
             "left a font state that could not lay out"
         )
         _ = rmd_display_list_free(&displayList)
@@ -385,11 +385,11 @@ enum PanicChecks {
             return check.failing("could not add a font before the check")
         }
         var displayList = unwritten
-        let status = panicking(in: check.export) { layOut(state, into: &displayList) }
+        let status = panicking(in: check.export) { layoutParagraph(state, into: &displayList) }
         check.expect(status, RMD_PANIC)
         check.expect(displayList == nil, "left a display list in its output")
         check.expect(
-            layOut(state, into: &displayList) == RMD_OK && displayList != nil,
+            layoutParagraph(state, into: &displayList) == RMD_OK && displayList != nil,
             "left a font state that could not lay out"
         )
         _ = rmd_display_list_free(&displayList)
@@ -399,7 +399,7 @@ enum PanicChecks {
 
     private static func displayListLineGroupCount() -> PanicCheck {
         var check = Expectations(export: "rmd_display_list_line_group_count")
-        var displayList = laidOutDisplayList()
+        var displayList = layoutDisplayList()
         guard displayList != nil else {
             return check.failing("could not lay out a paragraph before the check")
         }
@@ -419,7 +419,7 @@ enum PanicChecks {
 
     private static func displayListLineGroupBytes() -> PanicCheck {
         var check = Expectations(export: "rmd_display_list_line_group_bytes")
-        var displayList = laidOutDisplayList()
+        var displayList = layoutDisplayList()
         guard displayList != nil else {
             return check.failing("could not lay out a paragraph before the check")
         }
@@ -441,7 +441,7 @@ enum PanicChecks {
 
     private static func displayListClosestPosition() -> PanicCheck {
         var check = Expectations(export: "rmd_display_list_closest_position")
-        var displayList = laidOutDisplayList()
+        var displayList = layoutDisplayList()
         guard displayList != nil else {
             return check.failing("could not lay out a paragraph before the check")
         }
@@ -466,7 +466,7 @@ enum PanicChecks {
 
     private static func displayListCaretRect() -> PanicCheck {
         var check = Expectations(export: "rmd_display_list_caret_rect")
-        var displayList = laidOutDisplayList()
+        var displayList = layoutDisplayList()
         guard displayList != nil else {
             return check.failing("could not lay out a paragraph before the check")
         }
@@ -491,7 +491,7 @@ enum PanicChecks {
 
     private static func displayListSelectionRects() -> PanicCheck {
         var check = Expectations(export: "rmd_display_list_selection_rects")
-        var displayList = laidOutDisplayList()
+        var displayList = layoutDisplayList()
         guard displayList != nil else {
             return check.failing("could not lay out a paragraph before the check")
         }
@@ -528,7 +528,7 @@ enum PanicChecks {
 
     private static func displayListLineRects() -> PanicCheck {
         var check = Expectations(export: "rmd_display_list_line_rects")
-        var displayList = laidOutDisplayList()
+        var displayList = layoutDisplayList()
         guard displayList != nil else {
             return check.failing("could not lay out a paragraph before the check")
         }
@@ -550,7 +550,7 @@ enum PanicChecks {
 
     private static func displayListGraphemeEdges() -> PanicCheck {
         var check = Expectations(export: "rmd_display_list_grapheme_edges")
-        var displayList = laidOutDisplayList()
+        var displayList = layoutDisplayList()
         guard displayList != nil else {
             return check.failing("could not lay out a paragraph before the check")
         }
@@ -589,7 +589,7 @@ enum PanicChecks {
 
     private static func displayListFormulasShownAsSource() -> PanicCheck {
         var check = Expectations(export: "rmd_display_list_formulas_shown_as_source")
-        var displayList = laidOutDisplayList()
+        var displayList = layoutDisplayList()
         guard displayList != nil else {
             return check.failing("could not lay out a paragraph before the check")
         }
@@ -621,7 +621,7 @@ enum PanicChecks {
 
     private static func displayListFree() -> PanicCheck {
         var check = Expectations(export: "rmd_display_list_free")
-        var displayList = laidOutDisplayList()
+        var displayList = layoutDisplayList()
         guard displayList != nil else {
             return check.failing("could not lay out a paragraph before the check")
         }
@@ -658,11 +658,11 @@ enum PanicChecks {
             return check.failing("could not create a font state before the check")
         }
         var row = unwritten
-        let status = panicking(in: check.export) { layOutRow(state, into: &row) }
+        let status = panicking(in: check.export) { layoutRow(state, into: &row) }
         check.expect(status, RMD_PANIC)
         check.expect(row == nil, "left a table row in its output")
         check.expect(
-            layOutRow(state, into: &row) == RMD_OK,
+            layoutRow(state, into: &row) == RMD_OK,
             "failed with the same font state once the panic was over"
         )
         _ = rmd_table_row_free(&row)
@@ -672,7 +672,7 @@ enum PanicChecks {
 
     private static func tableRowFree() -> PanicCheck {
         var check = Expectations(export: "rmd_table_row_free")
-        var row = laidOutRow()
+        var row = layoutRow()
         guard row != nil else {
             return check.failing("could not lay out a table row before the check")
         }
@@ -1143,7 +1143,7 @@ enum PanicChecks {
         var check = Expectations(export: "rmd_font_state_free")
         var state = fontState()
         var displayList: OpaquePointer?
-        guard state != nil, layOut(state, into: &displayList) == RMD_OK else {
+        guard state != nil, layoutParagraph(state, into: &displayList) == RMD_OK else {
             return check.failing("could not lay out a paragraph before the check")
         }
         let status = panicking(in: check.export) { rmd_font_state_free(&state) }
@@ -1239,14 +1239,14 @@ enum PanicChecks {
 
     /// Returns the display list of the paragraph, laid out with a font state that is freed
     /// before the call returns.
-    private static func laidOutDisplayList() -> OpaquePointer? {
+    private static func layoutDisplayList() -> OpaquePointer? {
         var state = fontState()
         defer { _ = rmd_font_state_free(&state) }
         var displayList: OpaquePointer?
-        return layOut(state, into: &displayList) == RMD_OK ? displayList : nil
+        return layoutParagraph(state, into: &displayList) == RMD_OK ? displayList : nil
     }
 
-    private static func layOut(
+    private static func layoutParagraph(
         _ state: OpaquePointer?,
         into displayList: inout OpaquePointer?
     ) -> RmdStatus {
@@ -1299,14 +1299,14 @@ enum PanicChecks {
 
     /// Returns a table row whose only cell holds the struck paragraph, and whose font state is freed
     /// before the call returns.
-    private static func laidOutRow() -> OpaquePointer? {
+    private static func layoutRow() -> OpaquePointer? {
         var state = fontState()
         defer { _ = rmd_font_state_free(&state) }
         var row: OpaquePointer?
-        return layOutRow(state, into: &row) == RMD_OK ? row : nil
+        return layoutRow(state, into: &row) == RMD_OK ? row : nil
     }
 
-    private static func layOutRow(
+    private static func layoutRow(
         _ state: OpaquePointer?,
         into row: inout OpaquePointer?
     ) -> RmdStatus {

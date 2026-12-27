@@ -192,14 +192,14 @@ func linkWithoutAddress() async throws {
     }
 
     document.update(text: "[Docs](https://exam", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     surface.layout = document.layout
     #expect(labels(with: .staticText) == ["Docs"])
     #expect(labels(with: .link).isEmpty)
     #expect(document.layout.link(at: CGPoint(x: 5, y: 10)) == nil)
 
     document.update(text: "[Docs](https://example.com) now", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     surface.accessibilityElements = nil
     #expect(labels(with: .link) == ["Docs"])
     #expect(document.layout.link(at: CGPoint(x: 5, y: 10))?.destination == "https://example.com")
@@ -264,7 +264,7 @@ func activationPointIsOnTheLink() async throws {
         let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
         let words = String(repeating: "word ", count: count)
         document.update(text: words + "[one two](https://example.com)", isComplete: true)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         surface.layout = document.layout
         let link = try #require(
             (surface.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }
@@ -283,7 +283,7 @@ func activationPointIsOnTheLink() async throws {
 private func surfaceShowingCode(in window: UIWindow) async -> MarkdownSurfaceView {
     let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let surface = MarkdownSurfaceView(frame: window.bounds)
     surface.spareTimeQueue = SpareTimeQueue(now: { 0 })
     window.addSubview(surface)
@@ -312,7 +312,7 @@ func tilesEndOnPixels() async throws {
             """,
         isComplete: true
     )
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let window = try makeWindow()
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: width, height: window.bounds.height)
@@ -372,7 +372,7 @@ func tilesKeepPicturesOfUnchangedLines(opening: String, sentence: String) async 
     var keptPictures = 0
     for length in stride(from: text.count * 3 / 4, to: text.count, by: 29) {
         document.update(text: String(text.prefix(length)), isComplete: false)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         surface.layoutIfNeeded()
         #expect(showsWhatNewViewDraws(surface, in: window), "\(length) characters")
         let shown = (surface.layer.sublayers ?? []).compactMap { ($0 as? TileLayer)?.contents }
@@ -401,7 +401,7 @@ func tilesFollowColorsThatChangeWithoutTraits() async throws {
     for (length, color) in [(text.count - 8, UIColor.black), (text.count, .red)] {
         theme = color
         document.update(text: String(text.prefix(length)), isComplete: false)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         surface.layoutIfNeeded()
         #expect(showsWhatNewViewDraws(surface, in: window))
     }
@@ -414,7 +414,7 @@ func tilesFollowColorsThatChangeWithoutTraits() async throws {
 func everyViewOfADocumentFollowsItsChanges() async {
     let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "First step", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let frame = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 200)
     let first = MarkdownSurfaceView(frame: frame)
     let second = MarkdownSurfaceView(frame: frame)
@@ -424,7 +424,7 @@ func everyViewOfADocumentFollowsItsChanges() async {
     second.layoutIfNeeded()
 
     document.update(text: "First step\n\nSecond step", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(first.layer.needsLayout())
     #expect(second.layer.needsLayout())
 
@@ -432,7 +432,7 @@ func everyViewOfADocumentFollowsItsChanges() async {
     first.layoutIfNeeded()
     second.layoutIfNeeded()
     document.update(text: "First step\n\nSecond step\n\nThird step", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(first.layer.needsLayout())
     #expect(!second.layer.needsLayout())
 }

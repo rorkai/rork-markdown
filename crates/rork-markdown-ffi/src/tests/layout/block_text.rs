@@ -290,8 +290,8 @@ fn a_block_of_code_lends_its_text_to_the_layout_fragment() {
     let (status, layout) = create(block.fonts.state(), Some(&input));
     assert_eq!(status, RMD_OK);
     free(text);
-    let (status, laid_out) = layout_contents(layout);
-    assert_eq!((status, laid_out.line_count), (RMD_OK, 2));
+    let (status, contents) = layout_contents(layout);
+    assert_eq!((status, contents.line_count), (RMD_OK, 2));
     free_layout(layout);
 }
 

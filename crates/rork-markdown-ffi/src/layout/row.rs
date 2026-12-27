@@ -10,7 +10,7 @@ use std::ptr;
 use std::sync::Arc;
 
 use rork_markdown_layout::display_list::WritingDirection;
-use rork_markdown_layout::fragment::{RowCell, RowMetrics, TextWidths, lay_out_row};
+use rork_markdown_layout::fragment::{RowCell, RowMetrics, TextWidths, layout_row};
 use rork_markdown_layout::table::{CellWidths, RowWidths, row_direction};
 
 use super::attributed_text::{AttributedText, ParagraphLayout, RmdLayoutInput};
@@ -227,7 +227,7 @@ pub unsafe extern "C" fn rmd_layout_fragment_create_row(
         let layout = unsafe {
             input.read(|text| {
                 panic_if_selected(Function::LayoutFragmentCreateRow);
-                state.lay_out_row(text, row, placement, cells)
+                state.layout_row(text, row, placement, cells)
             })
         };
         match layout {
@@ -259,7 +259,7 @@ impl RmdFontState {
         let texts = self.cell_texts(text)?;
         let cells = texts
             .iter()
-            .map(|cell| Ok(Arc::new(self.lay_out_text(cell)?)));
+            .map(|cell| Ok(Arc::new(self.layout_text(cell)?)));
         Ok(RmdTableRow {
             cells: cells.collect::<Result<_, RmdStatus>>()?,
             direction: row_direction(texts.iter().map(|cell| cell.text)),
@@ -268,7 +268,7 @@ impl RmdFontState {
 
     /// Lays out a row in the columns that `places` give, or returns `None` when they are too narrow
     /// for it.
-    fn lay_out_row(
+    fn layout_row(
         &self,
         text: &AttributedText<'_>,
         measured: Option<&RmdTableRow>,
@@ -284,7 +284,7 @@ impl RmdFontState {
         for (column, (text, place)) in texts.into_iter().zip(places).enumerate() {
             let known = measured.map(|row| Arc::clone(&row.cells[column]));
             let least = placement.least_wrapping_width;
-            let Some(cell) = self.lay_out_cell(text, known, place, least)? else {
+            let Some(cell) = self.layout_cell(text, known, place, least)? else {
                 return Ok(None);
             };
             cells.push(cell);
@@ -296,7 +296,7 @@ impl RmdFontState {
     ///
     /// `known` is the cell on lines that do not wrap. Without it, the cell lays out so only when it
     /// may fit its column or can need a wider one.
-    fn lay_out_cell(
+    fn layout_cell(
         &self,
         mut text: AttributedText<'_>,
         known: Option<Arc<TextLayout>>,
@@ -308,7 +308,7 @@ impl RmdFontState {
         let can_need_room = is_estimate && !(can_wrap && text.formulas.is_empty());
         let unwrapped = match known {
             None if can_need_room || place.text_width <= place.width => {
-                Some(Arc::new(self.lay_out_text(&text)?))
+                Some(Arc::new(self.layout_text(&text)?))
             }
             known => known,
         };
@@ -326,7 +326,7 @@ impl RmdFontState {
         } else {
             f64::INFINITY
         });
-        Ok(Some(Arc::new(self.lay_out_text(&text)?)))
+        Ok(Some(Arc::new(self.layout_text(&text)?)))
     }
 }
 
@@ -365,7 +365,7 @@ fn row_layout(
         border_width: placement.border_width,
         is_right_to_left: placement.is_right_to_left,
     };
-    let layout = lay_out_row(&row_cells, &metrics);
+    let layout = layout_row(&row_cells, &metrics);
     let mut row = TextLayout {
         layout,
         ..TextLayout::default()

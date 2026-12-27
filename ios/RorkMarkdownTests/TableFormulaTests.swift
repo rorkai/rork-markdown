@@ -23,7 +23,7 @@ private func makeMathLayout(
         mathDelimiters: .all
     )
     document.update(text: text, isComplete: isComplete)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     return document.layout
 }
 
@@ -41,7 +41,7 @@ private func glyphCount(of row: TableRowLayout) -> Int {
 /// Returns the caret on each side of a formula.
 @MainActor
 private func carets(
-    around formula: LaidOutFormula,
+    around formula: FormulaAttachment,
     in row: TableRowLayout
 ) -> (before: CGRect, after: CGRect) {
     (row.caretRect(at: formula.range.lowerBound), row.caretRect(at: formula.range.upperBound))
@@ -155,7 +155,7 @@ func rowWaitsForRoomForItsFormula() async throws {
     while jobs.isHoldingAJob {
         jobs.startNext()
     }
-    await layout.laidOut()
+    await layout.waitForLayout()
     let shown = rows(of: layout)
     try #require(shown.count == 301)
     #expect(shown[12].columns.widths[0] > estimated)

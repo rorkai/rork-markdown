@@ -204,7 +204,7 @@ func copiedHTMLHoldsTheSelectedText(sample: HTMLSample) async throws {
     document.layout.setImageRenderer(ImageRenderer(BoxRenderer()))
     document.update(text: sample.text, isComplete: true)
     let layout = document.layout
-    await layout.laidOut()
+    await layout.waitForLayout()
     let start = try #require(layout.textStart)
     let end = try #require(layout.textEnd)
     let text = layout.text(from: start, to: end) as NSString
@@ -221,7 +221,7 @@ func copiedHTMLHoldsTheSelectedText(sample: HTMLSample) async throws {
 func copiedHTMLFitsTheShownText() async throws {
     let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "**bold** te", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let start = try #require(document.layout.textStart)
     let end = try #require(document.layout.textEnd)
     document.update(text: "**bold** text that arrives", isComplete: false)
@@ -238,7 +238,7 @@ func copiedHTMLKeepsTheTagsOfTextInARefusedFont() async throws {
     let document = DocumentStorage(width: LayoutSample.width, style: style)
     document.layout.setImageRenderer(ImageRenderer(BoxRenderer()))
     document.update(text: "**bold** ![a cat](/cat.png)", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let start = try #require(document.layout.textStart)
     let end = try #require(document.layout.textEnd)
     let html = document.layout.excerpt(from: start, to: end)?.html()

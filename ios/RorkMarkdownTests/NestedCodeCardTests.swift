@@ -14,7 +14,7 @@ private func makeStorage(
         style: style
     )
     document.update(text: text, isComplete: isComplete)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     return document
 }
 
@@ -166,7 +166,7 @@ func streamedCardsMatchWholeOnes(text: String) async {
         end = text.index(end, offsetBy: 1 + step % 5, limitedBy: text.endIndex) ?? text.endIndex
         let shown = String(text[..<end])
         streamed.update(text: shown, isComplete: end == text.endIndex)
-        await streamed.layout.laidOut()
+        await streamed.layout.waitForLayout()
         let whole = await makeStorage(shown, isComplete: end == text.endIndex)
         #expect(parts(of: streamed.layout) == parts(of: whole.layout), "\(shown)")
     }
@@ -248,7 +248,7 @@ func textBesideACardShowsFormulasAndImages() async throws {
         text: "1. The sum $x+y$ ![Logo](a.png)\n\n   ```\n   a\n   ```",
         isComplete: true
     )
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let above = try #require(document.layout.allFragments().first?.layout as? CoreBlockLayout)
     #expect(isTypeset(above))
     #expect(!above.text.contains("Logo"))
@@ -386,10 +386,10 @@ func rendererDrawsNestedBlocks() async throws {
     let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     let text = "1. Text\n\n   ```chart\n   1 2 3\n   ```\n2. More"
     document.update(text: text, isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let card = try #require(cards(of: document.layout).first)
     document.layout.codeBlockRenderers = [CodeBlockRenderer(ClearRenderer())]
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 2_000)
     let block = try #require(document.layout.customBlocks(in: area).first)
     #expect(block.frame.minX == card.frame.minX)
@@ -405,7 +405,7 @@ func copiedListWithARendererKeepsItsLines() async throws {
     let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.layout.codeBlockRenderers = [CodeBlockRenderer(ClearRenderer())]
     document.update(text: "1. ```chart\n   1 2 3\n   ```\n2. More", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 2_000)
     let block = try #require(document.layout.customBlocks(in: area).first)
     document.layout.setHeight(90, ofCustomBlock: block.id)
@@ -418,7 +418,7 @@ func numberBesideAnEmptyViewKeepsItsLine() async throws {
     let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.layout.codeBlockRenderers = [CodeBlockRenderer(ClearRenderer())]
     document.update(text: "1. ```chart\n   1 2 3\n   ```\n2. More", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 2_000)
     let block = try #require(document.layout.customBlocks(in: area).first)
     document.layout.setHeight(0, ofCustomBlock: block.id)
@@ -437,13 +437,13 @@ func rendererIsMeasuredForANarrowerCard() async throws {
     document.layout.codeBlockRenderers = [CodeBlockRenderer(ClearRenderer())]
     let text = "98. ```chart\n    1 2 3\n    ```\n99. More\n"
     document.update(text: text, isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 2_000)
     let block = try #require(document.layout.customBlocks(in: area).first)
     document.layout.setHeight(90, ofCustomBlock: block.id)
     try #require(document.layout.customBlocks(in: area).first?.needsHeight == false)
     document.update(text: text + "100. Last", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let narrower = try #require(document.layout.customBlocks(in: area).first)
     try #require(narrower.frame.width < block.frame.width)
     #expect(narrower.needsHeight)
@@ -468,7 +468,7 @@ func longListKeepsItsHeightWhenItsCardsArrive() async {
     #expect(abs(document.layout.height - waiting) < 0.5)
     jobs.isHolding = false
     jobs.startNext()
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
 }
 
 @MainActor
@@ -510,7 +510,7 @@ func nestedCodeIsColored() async throws {
     let text = "1. Text\n\n   ```\n   let a = 1\n   ```\n\n   ```\n   let b = 2\n   ```\n"
     for length in 1...text.count {
         document.update(text: String(text.prefix(length)), isComplete: length == text.count)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
     }
     let code = document.layout.allFragments().filter { $0.card != nil }
     #expect(code.map(\.layout.text) == ["let a = 1", "let b = 2"])

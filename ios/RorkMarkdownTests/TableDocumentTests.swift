@@ -44,13 +44,13 @@ private func rows(of layout: DocumentLayout) -> [(row: TableRowLayout, top: CGFl
 }
 
 @MainActor
-private func laidOut(
+private func makeLayout(
     _ text: String,
     isComplete: Bool = true
 ) async -> DocumentLayout {
     let document = document()
     document.update(text: text, isComplete: isComplete)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     return document.layout
 }
 
@@ -69,13 +69,13 @@ func streamingTableOnlyGrows(source: String) async throws {
     for length in stride(from: 1, to: source.count, by: 3) {
         let text = String(source.prefix(length))
         document.update(text: text, isComplete: false)
-        await layout.laidOut()
+        await layout.waitForLayout()
         let table = rows(of: layout)
         #expect(table.allSatisfy { $0.row.columns == table[0].row.columns }, "\(length)")
         let shown = table.map(\.row.height)
         let startsToScroll = !scrolls && table.contains { $0.row.columns.scrolls }
         if startsToScroll {
-            let whole = rows(of: await laidOut(text, isComplete: false))
+            let whole = rows(of: await makeLayout(text, isComplete: false))
             #expect(shown == whole.map(\.row.height), "at \(length)")
             #expect(try #require(heights.first) > shown[0])
             scrolls = true
@@ -94,8 +94,8 @@ func streamingTableOnlyGrows(source: String) async throws {
     #expect(widensAfterWrapping)
     #expect(scrolls)
     document.update(text: source, isComplete: true)
-    await layout.laidOut()
-    let whole = await laidOut(source)
+    await layout.waitForLayout()
+    let whole = await makeLayout(source)
     let expected = rows(of: whole)
     let streamed = rows(of: layout)
     try #require(expected.count == 5)
@@ -118,9 +118,9 @@ func tableMeasuresTextThatArrivesDuringAJob() async throws {
     jobs.start(at: 0)
     document.update(text: start + "ellowstone valley |", isComplete: true)
     jobs.isHolding = false
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let streamed = rows(of: document.layout)
-    let whole = rows(of: await laidOut(start + "ellowstone valley |"))
+    let whole = rows(of: await makeLayout(start + "ellowstone valley |"))
     try #require(streamed.count == 2)
     #expect(streamed.map(\.row.columns) == whole.map(\.row.columns))
 }
@@ -129,7 +129,7 @@ func tableMeasuresTextThatArrivesDuringAJob() async throws {
 @Test("A selection's start handle stays at the start when only the other cells show it")
 func startHandleStaysInItsCell() async throws {
     let lines = (1...80).map { "Line \($0)" }.joined(separator: "<br>")
-    let layout = await laidOut("| \(lines) | \(lines) |\n|---|---|")
+    let layout = await makeLayout("| \(lines) | \(lines) |\n|---|---|")
     let fragment = try #require(layout.allFragments().first)
     #expect(fragment.lineRuns == [fragment.layout.lines.indices])
     let start = DocumentTextPosition(fragment: fragment.id, offset: 0)
@@ -154,7 +154,7 @@ func startHandleStaysInItsCell() async throws {
 @MainActor
 @Test("A selection that starts at the end of a cell has its start handle there")
 func startHandleStaysAtTheEndOfItsCell() async throws {
-    let layout = await laidOut("| a<br>b | c |\n|---|---|")
+    let layout = await makeLayout("| a<br>b | c |\n|---|---|")
     let fragment = try #require(layout.allFragments().first)
     let start = DocumentTextPosition(fragment: fragment.id, offset: 3)
     let end = try #require(layout.textEnd)
@@ -171,19 +171,19 @@ func tableFollowsWidthAndText() async throws {
     let document = document()
     let layout = document.layout
     document.update(text: gauges, isComplete: true)
-    await layout.laidOut()
+    await layout.waitForLayout()
     layout.didDraw()
     let first = rows(of: layout).map(\.row.height)
     layout.setWidth(LayoutSample.width * 2)
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(rows(of: layout).map(\.row.height).reduce(0, +) < first.reduce(0, +))
     layout.setWidth(LayoutSample.width)
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(rows(of: layout).map(\.row.height) == first)
     let short = "| A | B |\n|---|---|\n| 1 | 2 |"
     document.update(text: short, isComplete: true)
-    await layout.laidOut()
-    let expected = rows(of: await laidOut(short))
+    await layout.waitForLayout()
+    let expected = rows(of: await makeLayout(short))
     #expect(rows(of: layout).map(\.row.height) == expected.map(\.row.height))
     #expect(rows(of: layout).map(\.row.columns) == expected.map(\.row.columns))
 }
@@ -202,15 +202,15 @@ func resizedTableForgetsWiderText() async throws {
     let document = document()
     let layout = document.layout
     document.update(text: start, isComplete: false)
-    await layout.laidOut()
+    await layout.waitForLayout()
     document.update(text: text, isComplete: true)
-    await layout.laidOut()
-    let whole = rows(of: await laidOut(text))
+    await layout.waitForLayout()
+    let whole = rows(of: await makeLayout(text))
     #expect(rows(of: layout).map(\.row.columns) != whole.map(\.row.columns))
     layout.setWidth(LayoutSample.width + 50)
-    await layout.laidOut()
+    await layout.waitForLayout()
     layout.setWidth(LayoutSample.width)
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(rows(of: layout).map(\.row.columns) == whole.map(\.row.columns))
 }
 
@@ -219,7 +219,7 @@ func resizedTableForgetsWiderText() async throws {
 func rowsMeetBelowTallMarks() async throws {
     let marks = "Z" + String(repeating: "\u{0301}", count: 40)
     let text = "| A | B |\n|---|---|\n| one | \(marks) |\n| two | \(marks) |"
-    let shown = rows(of: await laidOut(text))
+    let shown = rows(of: await makeLayout(text))
     try #require(shown.count == 3)
     #expect(shown[1].row.height > shown[0].row.height)
     for (upper, lower) in zip(shown, shown.dropFirst()) {
@@ -235,7 +235,7 @@ func rowsMeetBelowTallMarks() async throws {
 func scrolledTableKeepsSelectionInsideItsCard(word: String) async throws {
     let row = "|" + String(repeating: " \(word) |", count: 8)
     let separator = "|" + String(repeating: " --- |", count: 8)
-    let layout = await laidOut("\(row)\n\(separator)\n\(row)")
+    let layout = await makeLayout("\(row)\n\(separator)\n\(row)")
     let bounds = CGRect(x: 0, y: 0, width: layout.width, height: layout.height)
     let card = try #require(layout.cards(in: bounds).first)
     let isRightToLeft = card.content.lowerBound < 0
@@ -292,7 +292,7 @@ func cardWaitsForItsRows(word: String, size: (columns: Int, change: CGFloat)) as
     let separator = "|" + String(repeating: " --- |", count: size.columns)
     document.update(text: "\(row)\n\(separator)", isComplete: true)
     let layout = document.layout
-    await layout.laidOut()
+    await layout.waitForLayout()
     layout.didDraw()
     func card() -> PlacedCard? {
         layout.cards(in: CGRect(x: 0, y: 0, width: 2_000, height: layout.height)).first
@@ -310,7 +310,7 @@ func cardWaitsForItsRows(word: String, size: (columns: Int, change: CGFloat)) as
     while jobs.isHoldingAJob {
         jobs.startNext()
     }
-    await layout.laidOut()
+    await layout.waitForLayout()
     let isLeftToRight = word == "Prices"
     #expect((card()?.frame == first.frame) == (size.columns == 1 && isLeftToRight))
 }
@@ -320,7 +320,7 @@ func cardWaitsForItsRows(word: String, size: (columns: Int, change: CGFloat)) as
 func negativeWidthHasCards() async {
     let document = DocumentStorage(width: -20, style: TextSize.standard.style)
     document.update(text: gauges + "\n\n```\ncode\n```", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let area = CGRect(x: 0, y: 0, width: 100, height: document.layout.height)
     #expect(document.layout.cards(in: area).map(\.frame.width) == [0, 0])
 }
@@ -373,9 +373,9 @@ func longTableShowsRowsAtOnce(startsAtTheEnd: Bool) async throws {
 
     jobs.isHolding = false
     jobs.start(at: 0)
-    await layout.laidOut()
+    await layout.waitForLayout()
     let final = rows(of: layout)
-    let expected = rows(of: await laidOut(longTable))
+    let expected = rows(of: await makeLayout(longTable))
     try #require(final.count == 501)
     #expect(final.map(\.row.columns) == expected.map(\.row.columns))
     #expect(final[0].row.columns != estimate)
@@ -405,7 +405,7 @@ func estimatedRowsKeepNoHeight() async throws {
     )
     let whole = DocumentStorage(width: 440, style: TextSize.standard.style)
     whole.update(text: table, isComplete: true)
-    await whole.layout.laidOut()
+    await whole.layout.waitForLayout()
     let expected = rows(of: whole.layout)
     let layout = document.layout
     layout.synchronousBudget = .zero
@@ -414,7 +414,7 @@ func estimatedRowsKeepNoHeight() async throws {
     #expect(zip(rows(of: layout), expected).contains { $0.row.height > $1.row.height })
     jobs.isHolding = false
     jobs.start(at: 0)
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(rows(of: layout).map(\.row.height) == expected.map(\.row.height))
 }
 
@@ -445,7 +445,7 @@ func narrowColumnsGetNoTextBeforeTheJob() async throws {
     while jobs.isHoldingAJob {
         jobs.startNext()
     }
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(rows(of: layout).count == 301)
     #expect((rows(of: layout).last?.row.columns.widths[1] ?? 0) > narrow)
 }
@@ -495,7 +495,7 @@ func frameLaysOutAFewWideRows() async throws {
     )
     let layout = document.layout
     document.update(text: table, isComplete: true)
-    await layout.laidOut()
+    await layout.waitForLayout()
     jobs.isHolding = true
     layout.setWidth(LayoutSample.width + 50)
     layout.ensureLayout(in: 0..<600)
@@ -506,7 +506,7 @@ func frameLaysOutAFewWideRows() async throws {
     while jobs.isHoldingAJob {
         jobs.startNext()
     }
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(rows(of: layout).count == 31)
 }
 
@@ -552,14 +552,14 @@ func scrollUpLaysOutAFewWideRows() throws {
 func tableKeepsThePlaceOfItsText(text: String) async {
     let document = document()
     document.update(text: "Text", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     var heights = [document.layout.height]
     document.layout.onChange = { [weak document] _ in
         heights.append(document?.layout.height ?? 0)
     }
     for end in text.indices.dropFirst(5) {
         document.update(text: String(text[..<end]), isComplete: false)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
     }
     #expect(rows(of: document.layout).count == 2)
     #expect(heights == heights.sorted())
@@ -577,7 +577,7 @@ func tableKeepsThePlaceOfItsText(text: String) async {
     ]
 )
 func copiedRowStaysOnOneLine(selection: String, copy: String) async throws {
-    let layout = await laidOut(gauges)
+    let layout = await makeLayout(gauges)
     let start = try #require(layout.textStart)
     let end = try #require(layout.textEnd)
     let range = (layout.text(from: start, to: end) as NSString).range(of: selection)

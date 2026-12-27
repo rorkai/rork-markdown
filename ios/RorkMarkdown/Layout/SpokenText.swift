@@ -5,10 +5,10 @@ struct SpokenText {
     private let characters: NSString
 
     /// The formulas in the order of the text.
-    let formulas: [LaidOutFormula]
+    let formulas: [FormulaAttachment]
 
     /// The images in the order of the text.
-    let images: [LaidOutImage]
+    let images: [ImageAttachment]
 
     /// The length of the text in UTF-16 code units, where each formula that is typeset counts as
     /// its TeX between two directional isolates.
@@ -71,7 +71,7 @@ struct SpokenText {
     }
 
     private func label(
-        of formula: LaidOutFormula,
+        of formula: FormulaAttachment,
         in language: FormulaAccessibility.Language
     ) -> String {
         let content = formula.content(in: characters)

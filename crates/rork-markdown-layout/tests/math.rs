@@ -354,7 +354,7 @@ impl Fonts {
 
     /// Lays out `formula` at `point_size`, with its text in STIX Two Text at [`TEXT_SCALE`] of that
     /// size and the fallback font after it.
-    fn lay_out(&self, formula: &Formula, point_size: f32) -> Result<FormulaLayout, Error> {
+    fn layout(&self, formula: &Formula, point_size: f32) -> Result<FormulaLayout, Error> {
         let mut provider = LastFont(
             self.text
                 .iter()
@@ -363,7 +363,7 @@ impl Fonts {
                 })
                 .collect(),
         );
-        self.math.lay_out_with_fallback(
+        self.math.layout_with_fallback(
             formula,
             point_size,
             &mut provider,
@@ -937,7 +937,7 @@ fn formulas_match_webkit_apart_from_known_differences() -> Result<(), String> {
         let (mode, tex) = split(line)?;
         let formula = Formula::parse(tex, mode).map_err(|error| error.to_string())?;
         let layout = fonts
-            .lay_out(&formula, POINT_SIZE)
+            .layout(&formula, POINT_SIZE)
             .map_err(|error| format!("{line}: {error}"))?;
         let mut measured = Vec::new();
         for (engine, references) in &engines {
@@ -1021,22 +1021,22 @@ fn a_glyph_whose_image_core_text_cannot_draw_takes_the_ink_of_its_outline() -> R
     let glyph_count = font.maxp().map_err(|error| error.to_string())?.num_glyphs();
     let formula =
         Formula::parse(r"\operatorname{a}", Mode::Inline).map_err(|error| error.to_string())?;
-    let lay_out = |tables: HashMap<[u8; 4], TableData>| -> Result<FormulaLayout, String> {
+    let layout = |tables: HashMap<[u8; 4], TableData>| -> Result<FormulaLayout, String> {
         let font = Font::from_tables(move |tag| tables.get(&tag).cloned())
             .map_err(|error| error.to_string())?;
         MathFont::try_from(font)
             .map_err(|error| error.to_string())?
-            .lay_out(&formula, 10.0, &[], TextFonts::default())
+            .layout(&formula, 10.0, &[], TextFonts::default())
             .map_err(|error| error.to_string())
     };
-    let outline = lay_out(tables(&font))?;
+    let outline = layout(tables(&font))?;
     let glyph = outline.glyphs.first().ok_or("the formula has no glyph")?.id;
     let mut broken = tables(&font);
     broken.insert(
         *b"sbix",
         TableData::from_owner(sbix(glyph, glyph_count, PNG_HEADER)),
     );
-    assert_eq!(lay_out(broken)?, outline);
+    assert_eq!(layout(broken)?, outline);
     Ok(())
 }
 
@@ -1052,7 +1052,7 @@ fn a_tag_sets_in_the_regular_text_font_after_the_formula() -> Result<(), String>
     for (tex, glyphs, source) in cases {
         let formula = Formula::parse(tex, Mode::Display).map_err(|error| error.to_string())?;
         let layout = fonts
-            .lay_out(&formula, POINT_SIZE)
+            .layout(&formula, POINT_SIZE)
             .map_err(|error| error.to_string())?;
         let [row] = layout.rows.as_slice() else {
             return Err(format!("{tex} has {} rows", layout.rows.len()));
@@ -1086,10 +1086,10 @@ fn a_tag_sets_in_the_regular_text_font_after_the_formula() -> Result<(), String>
 #[test]
 fn a_whole_alignment_of_lines_gives_each_row_with_its_tag() -> Result<(), String> {
     let fonts = fonts()?;
-    let lay_out = |tex: &str| {
+    let layout = |tex: &str| {
         let formula = Formula::parse(tex, Mode::Display).map_err(|error| error.to_string())?;
         fonts
-            .lay_out(&formula, POINT_SIZE)
+            .layout(&formula, POINT_SIZE)
             .map_err(|error| error.to_string())
     };
     let close = |ours: f32, theirs: f32| (ours - theirs).abs() < 0.5;
@@ -1105,8 +1105,8 @@ fn a_whole_alignment_of_lines_gives_each_row_with_its_tag() -> Result<(), String
         ("a = b \\tag{1} \\\\ cc = dd \\\\ ee = f \\tag*{2}", true),
     ];
     for (tex, centers) in cases {
-        let tagged = lay_out(tex)?;
-        let plain = lay_out(&tex.replace("\\tag{1}", "").replace("\\tag*{2}", ""))?;
+        let tagged = layout(tex)?;
+        let plain = layout(&tex.replace("\\tag{1}", "").replace("\\tag*{2}", ""))?;
         let [first, second, third] = tagged.rows.as_slice() else {
             return Err(format!("{tex} has {} rows", tagged.rows.len()));
         };
@@ -1140,7 +1140,7 @@ fn a_whole_alignment_of_lines_gives_each_row_with_its_tag() -> Result<(), String
         assert!(close(one.shifted_baseline, 1200.0) && close(two.shifted_baseline, 1200.0));
         assert!(close(one.shift, 1560.0 + 400.0 - 660.0) && two.shift == 0.0);
     }
-    let backward = lay_out("\\begin{align} \\hspace{-9em} & a \\tag{1} \\end{align}")?;
+    let backward = layout("\\begin{align} \\hspace{-9em} & a \\tag{1} \\end{align}")?;
     assert_eq!((backward.rows[0].left, backward.rows[0].right), (0.0, 0.0));
     Ok(())
 }
@@ -1160,7 +1160,7 @@ fn a_tag_on_a_row_that_amsmath_gives_none_is_unsupported() -> Result<(), String>
         let tag = "\\tag{1}";
         let start = tex.find(tag).ok_or("The formula has no tag.")?;
         let expected = Err(Error::Unsupported(start..start + tag.len()));
-        assert_eq!(fonts.lay_out(&formula, 16.0), expected, "{tex}");
+        assert_eq!(fonts.layout(&formula, 16.0), expected, "{tex}");
     }
     Ok(())
 }
@@ -1168,10 +1168,10 @@ fn a_tag_on_a_row_that_amsmath_gives_none_is_unsupported() -> Result<(), String>
 #[test]
 fn an_arrow_that_the_font_cannot_grow_is_built_from_parts() -> Result<(), String> {
     let fonts = fonts()?;
-    let lay_out = |tex: &str| {
+    let layout = |tex: &str| {
         let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
         fonts
-            .lay_out(&formula, POINT_SIZE)
+            .layout(&formula, POINT_SIZE)
             .map_err(|error| error.to_string())
     };
     let split = |layout: &FormulaLayout| {
@@ -1180,11 +1180,11 @@ fn an_arrow_that_the_font_cannot_grow_is_built_from_parts() -> Result<(), String
     };
     let close = |ours: f32, theirs: f32| (ours - theirs).abs() < 0.5;
     let script = 0.7 * POINT_SIZE;
-    let label = lay_out("\\scriptstyle abcdef")?.width;
+    let label = layout("\\scriptstyle abcdef")?.width;
     let mu = POINT_SIZE / 18.0;
 
-    let long = lay_out("\\xlongequal{abcdef}")?;
-    let equals = lay_out("=")?;
+    let long = layout("\\xlongequal{abcdef}")?;
+    let equals = layout("=")?;
     let (row, above) = split(&long);
     assert!(close(long.width, label + script));
     assert!(close(above[0].x, script / 2.0));
@@ -1198,15 +1198,15 @@ fn an_arrow_that_the_font_cannot_grow_is_built_from_parts() -> Result<(), String
         row.windows(2)
             .all(|pair| pair[1].x - pair[0].x <= longest_step + 0.5)
     );
-    assert_eq!(lay_out("\\xlongequal{}")?.width, equals.width);
+    assert_eq!(layout("\\xlongequal{}")?.width, equals.width);
 
     for (pair, upper, lower) in [
         ("xrightleftharpoons", "xrightharpoonup", "xleftharpoondown"),
         ("xleftrightharpoons", "xleftharpoonup", "xrightharpoondown"),
     ] {
-        let pair = lay_out(&format!("\\{pair}[b]{{abcdef}}"))?;
-        let upper = lay_out(&format!("\\{upper}[b]{{abcdef}}"))?;
-        let lower = lay_out(&format!("\\{lower}[b]{{abcdef}}"))?;
+        let pair = layout(&format!("\\{pair}[b]{{abcdef}}"))?;
+        let upper = layout(&format!("\\{upper}[b]{{abcdef}}"))?;
+        let lower = layout(&format!("\\{lower}[b]{{abcdef}}"))?;
         assert!(close(pair.width, label + 14.0 / 18.0 * script));
         let (arrows, labels) = split(&pair);
         let ((up, up_labels), (down, down_labels)) = (split(&upper), split(&lower));
@@ -1225,10 +1225,7 @@ fn an_arrow_that_the_font_cannot_grow_is_built_from_parts() -> Result<(), String
     }
     let formula = Formula::parse("\\xtwoheadrightarrow{abcdef}", Mode::Inline);
     let formula = formula.map_err(|error| error.to_string())?;
-    assert_eq!(
-        fonts.lay_out(&formula, 16.0),
-        Err(Error::Unsupported(0..27))
-    );
+    assert_eq!(fonts.layout(&formula, 16.0), Err(Error::Unsupported(0..27)));
     Ok(())
 }
 
@@ -1250,7 +1247,7 @@ fn every_prefix_of_the_math_corpus_lays_out_or_is_unsupported() -> Result<(), St
             let Ok(formula) = Formula::parse_open(prefix, mode) else {
                 continue;
             };
-            match fonts.lay_out(&formula, 16.0) {
+            match fonts.layout(&formula, 16.0) {
                 Ok(layout) => {
                     let finite = [layout.width, layout.height, layout.depth]
                         .into_iter()
@@ -1281,7 +1278,7 @@ fn glyphs_do_not_depend_on_the_point_size() -> Result<(), String> {
     let fonts = fonts()?;
     let ids = |formula: &Formula, size: f32| {
         fonts
-            .lay_out(formula, size)
+            .layout(formula, size)
             .map(|layout| {
                 layout
                     .glyphs
@@ -1322,7 +1319,7 @@ fn rules_that_a_negative_space_empties_draw_nothing() -> Result<(), String> {
     ] {
         let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
         let layout = fonts
-            .lay_out(&formula, 16.0)
+            .layout(&formula, 16.0)
             .map_err(|error| error.to_string())?;
         if let Some(rule) = layout.rules.first() {
             return Err(format!("{tex} draws the rule {rule:?}"));
@@ -1344,7 +1341,7 @@ fn dashed_rules_start_and_end_with_half_a_dash() -> Result<(), String> {
         let tex = format!(r"\begin{{array}}{{c}} \hdashline \mkern{space} \end{{array}}");
         let formula = Formula::parse(&tex, Mode::Inline).map_err(|error| error.to_string())?;
         let layout = fonts
-            .lay_out(&formula, POINT_SIZE)
+            .layout(&formula, POINT_SIZE)
             .map_err(|error| error.to_string())?;
         let found: Vec<(f64, f64)> = layout
             .rules
@@ -1364,7 +1361,7 @@ fn dashed_rules_start_and_end_with_half_a_dash() -> Result<(), String> {
     let tex = r"\begin{array}{c:c} a & b \end{array}";
     let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
     let layout = fonts
-        .lay_out(&formula, POINT_SIZE)
+        .layout(&formula, POINT_SIZE)
         .map_err(|error| error.to_string())?;
     let found: Vec<(f64, f64)> = layout
         .rules
@@ -1401,7 +1398,7 @@ fn dashes_do_not_depend_on_the_point_size() -> Result<(), String> {
         let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
         for size in (8_u8..=32).map(f32::from) {
             let layout = fonts
-                .lay_out(&formula, size)
+                .layout(&formula, size)
                 .map_err(|error| error.to_string())?;
             if layout.rules.len() != dashes {
                 return Err(format!(
@@ -1420,7 +1417,7 @@ fn the_dashes_of_a_long_rule_stay_apart() -> Result<(), String> {
     let tex = r"\begin{array}{c} \hdashline \kern11003in \end{array}";
     let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
     let layout = fonts
-        .lay_out(&formula, 16.0)
+        .layout(&formula, 16.0)
         .map_err(|error| error.to_string())?;
     for pair in layout.rules.windows(2) {
         if let [before, after] = pair
@@ -1437,7 +1434,7 @@ fn hidden_dashes_count_against_the_bound() -> Result<(), String> {
     let fonts = fonts()?;
     let tex = r"\phantom{\begin{array}{c} \hdashline \kern12000in \end{array}}";
     let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
-    match fonts.lay_out(&formula, 16.0) {
+    match fonts.layout(&formula, 16.0) {
         Err(Error::TooLarge) => Ok(()),
         other => Err(format!("{tex} gives {other:?}")),
     }
@@ -1448,7 +1445,7 @@ fn hidden_delimiters_count_against_the_bound() -> Result<(), String> {
     let fonts = fonts()?;
     let tex = r"\phantom{\overrightarrow{\kern6014.4in}\left(\right)}";
     let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
-    match fonts.lay_out(&formula, 16.0) {
+    match fonts.layout(&formula, 16.0) {
         Err(Error::TooLarge) => Ok(()),
         other => Err(format!("{tex} gives {other:?}")),
     }
@@ -1459,7 +1456,7 @@ fn empty_groups_count_against_the_bound() -> Result<(), String> {
     let fonts = fonts()?;
     let tex = format!(r"\overrightarrow{{\kern5800in}}{}", "{}".repeat(4000));
     let formula = Formula::parse(&tex, Mode::Inline).map_err(|error| error.to_string())?;
-    match fonts.lay_out(&formula, 16.0) {
+    match fonts.layout(&formula, 16.0) {
         Err(Error::TooLarge) => Ok(()),
         other => Err(format!(
             "4,000 empty groups after a long arrow give {other:?}"
@@ -1476,7 +1473,7 @@ fn empty_cells_count_against_the_bound() -> Result<(), String> {
         r"&&&&&\\".repeat(1023)
     );
     let formula = Formula::parse(&tex, Mode::Display).map_err(|error| error.to_string())?;
-    match fonts.lay_out(&formula, 16.0) {
+    match fonts.layout(&formula, 16.0) {
         Err(Error::TooLarge) => Ok(()),
         other => Err(format!(
             "1,023 rows of six empty cells after 64 rules give {other:?}"
@@ -1493,7 +1490,7 @@ fn vertical_boxes_are_never_narrower_than_nothing() -> Result<(), String> {
     ] {
         let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
         let layout = fonts
-            .lay_out(&formula, 16.0)
+            .layout(&formula, 16.0)
             .map_err(|error| format!("{tex} gives {error}"))?;
         if layout.width < 0.0 || layout.rules.len() != rules {
             return Err(format!("{tex} gives {layout:?}"));
@@ -1508,7 +1505,7 @@ fn a_mark_that_starts_bold_text_takes_the_font_of_its_letter() -> Result<(), Str
     let formula = Formula::parse("\\text{e\\textbf{\u{301}x}}", Mode::Inline)
         .map_err(|error| error.to_string())?;
     let layout = fonts
-        .lay_out(&formula, POINT_SIZE)
+        .layout(&formula, POINT_SIZE)
         .map_err(|error| error.to_string())?;
     let text: Vec<GlyphFont> = layout.glyphs.iter().map(|glyph| glyph.font).collect();
     let regular = GlyphFont::Text(TEXT_FONTS.regular);
@@ -1538,7 +1535,7 @@ fn right_to_left_text_keeps_its_glyphs_in_the_order_of_its_styles() -> Result<()
     ] {
         let layout = fonts
             .math
-            .lay_out(&formula, POINT_SIZE, instances, text)
+            .layout(&formula, POINT_SIZE, instances, text)
             .map_err(|error| error.to_string())?;
         let order: Vec<(GlyphFont, f32)> = layout
             .glyphs
@@ -1580,15 +1577,15 @@ fn text_keeps_the_box_of_its_ink_whatever_metrics_the_host_gives_its_font() -> R
             "\\text{Typography}",
         ] {
             let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
-            let lay_out = |instances: &[FontInstance]| {
+            let layout = |instances: &[FontInstance]| {
                 fonts
                     .math
-                    .lay_out(&formula, 18.0, instances, TextFonts::default())
+                    .layout(&formula, 18.0, instances, TextFonts::default())
                     .map_err(|error| error.to_string())
             };
-            let (expected, laid_out) = (lay_out(&plain)?, lay_out(&measured)?);
-            if laid_out != expected {
-                return Err(format!("{tex} gives {laid_out:?} instead of {expected:?}"));
+            let (expected, layout) = (layout(&plain)?, layout(&measured)?);
+            if layout != expected {
+                return Err(format!("{tex} gives {layout:?} instead of {expected:?}"));
             }
         }
     }
@@ -1627,7 +1624,7 @@ fn text_in_a_script_takes_the_tracking_of_its_size() -> Result<(), String> {
             let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
             let layout = fonts
                 .math
-                .lay_out(&formula, size, &instances, TextFonts::default())
+                .layout(&formula, size, &instances, TextFonts::default())
                 .map_err(|error| error.to_string())?;
             layout
                 .glyphs
@@ -1645,10 +1642,10 @@ fn text_in_a_script_takes_the_tracking_of_its_size() -> Result<(), String> {
         (script, 30, advance(script, 0)? + units(30.0, 14.0)),
     ];
     for (tex, tracking, expected) in expected {
-        let laid_out = advance(tex, tracking)?;
-        if (laid_out - expected).abs() > 1e-4 {
+        let advanced = advance(tex, tracking)?;
+        if (advanced - expected).abs() > 1e-4 {
             return Err(format!(
-                "{tex} with {tracking} units advances {laid_out} instead of {expected}"
+                "{tex} with {tracking} units advances {advanced} instead of {expected}"
             ));
         }
     }
@@ -1710,7 +1707,7 @@ fn text_in_a_script_falls_back_at_the_script_size() -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     let layout = fonts
         .math
-        .lay_out_with_fallback(
+        .layout_with_fallback(
             &formula,
             10.0,
             &mut provider,
@@ -1738,7 +1735,7 @@ fn fallback_never_splits_a_grapheme_cluster() -> Result<(), String> {
     let fonts = fonts()?;
     for (tex, unsupported) in [("Ա\u{301}", Some(0..2)), ("\\operatorname{Ա\u{301}}", None)] {
         let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
-        match (fonts.lay_out(&formula, POINT_SIZE), unsupported) {
+        match (fonts.layout(&formula, POINT_SIZE), unsupported) {
             (Err(Error::Unsupported(range)), Some(expected)) if range == expected => {}
             (Ok(_), None) => {}
             (result, _) => return Err(format!("{tex} gives {result:?}")),
@@ -1753,7 +1750,7 @@ fn a_mark_that_starts_a_symbol_stays_where_the_font_puts_it() -> Result<(), Stri
     for tex in ["\u{301}", "\u{344}"] {
         let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
         let layout = fonts
-            .lay_out(&formula, POINT_SIZE)
+            .layout(&formula, POINT_SIZE)
             .map_err(|error| error.to_string())?;
         let origins: Vec<f32> = layout.glyphs.iter().map(|glyph| glyph.x).collect();
         if origins.is_empty() || origins.iter().any(|x| *x != 0.0) {
@@ -1790,7 +1787,7 @@ fn inline_formulas_break_after_bin_and_rel_atoms() -> Result<(), String> {
     ] {
         let formula = Formula::parse(tex, mode).map_err(|error| error.to_string())?;
         let layout = fonts
-            .lay_out(&formula, POINT_SIZE)
+            .layout(&formula, POINT_SIZE)
             .map_err(|error| error.to_string())?;
         let found: Vec<usize> = layout
             .pieces

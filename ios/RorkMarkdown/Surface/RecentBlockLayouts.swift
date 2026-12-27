@@ -49,7 +49,7 @@ package final class RecentBlockLayouts {
 
     /// A block whose every element is laid out.
     struct Block {
-        let fragments: [DocumentLayout.LaidOutUnit]
+        let fragments: [DocumentLayout.ElementLayoutResult]
 
         /// The columns of a table, or `nil` for another block.
         let table: MeasuredTable?
@@ -92,9 +92,9 @@ package final class RecentBlockLayouts {
         }
 
         /// Creates blocks that a document laid out ahead under the same conditions.
-        init(_ laidOut: [Block], under conditions: Conditions) {
+        init(_ preparedBlocks: [Block], under conditions: Conditions) {
             self.conditions = conditions
-            laidOut.forEach(keep)
+            preparedBlocks.forEach(keep)
         }
 
         /// About how many bytes of memory the blocks keep.

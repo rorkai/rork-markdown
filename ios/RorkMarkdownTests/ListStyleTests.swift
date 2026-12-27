@@ -27,7 +27,7 @@ private func makeLayout(
         style: MarkdownTheme(environment: environment).layoutStyle()
     )
     document.update(text: text, isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     return document.layout
 }
 

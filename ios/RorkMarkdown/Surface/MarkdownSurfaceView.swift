@@ -695,7 +695,7 @@ package final class MarkdownSurfaceView: UIView {
         performPendingScroll()
         updateAreaBeforeResize()
         latestPassArea = visibleRect()
-        layOutVisibleArea()
+        layoutVisibleArea()
         showLatestLayout()
         updateTiles()
         showLatestLayout()
@@ -1393,7 +1393,7 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// The view lays out the part that will be visible once it shows the latest layout and makes
     /// the scroll that it waits for, and the anchor moves to the top of that part.
-    private func layOutVisibleArea() {
+    private func layoutVisibleArea() {
         guard let layout, window != nil else {
             return
         }
@@ -4335,7 +4335,7 @@ private final class ReaderPlace {
     }
 
     /// Whether a table view lays out its rows right after the views scrolled it to its new end.
-    private var isLayingOutAfterScroll = false
+    private var isPerformingLayoutAfterScroll = false
 
     /// Whether a Markdown view scrolls the scroll view.
     private var isScrolling = false
@@ -4443,8 +4443,8 @@ private final class ReaderPlace {
 
     /// Removes a Markdown view that leaves the scroll view or stops scrolling it.
     ///
-    /// Once the last view stops, a table view that waits for ``layOutRows(of:)`` keeps its offset. A
-    /// view that only leaves with its cell does not change that.
+    /// Once the last view stops, a table view that waits for ``layoutRows(of:)`` keeps its offset.
+    /// A view that only leaves with its cell does not change that.
     func remove(_ view: MarkdownSurfaceView) {
         views.remove(view)
         stopMovingWithText(of: view)
@@ -4687,11 +4687,11 @@ private final class ReaderPlace {
     /// width or because a row takes a new height does not count, and neither does a scroll by a
     /// Markdown view.
     ///
-    /// A move that puts the first visible row of a table view out of place can be the app's, but UIKit
-    /// also makes one for a row above that gets shorter, before it moves the rows (iOS 26.5 and 27.2
-    /// simulators, 2026-12-25). So the place notes the offset, and ``layOutRows(of:)`` decides. An
-    /// app that puts the offset back to where it was before the views scrolled puts the row back too,
-    /// so the offset tells it here.
+    /// A move that puts the first visible row of a table view out of place can be the app's, but
+    /// UIKit also makes one for a row above that gets shorter, before it moves the rows (iOS 26.5
+    /// and 27.2 simulators, 2026-12-25). So the place notes the offset, and ``layoutRows(of:)``
+    /// decides. An app that puts the offset back to where it was before the views scrolled puts the
+    /// row back too, so the offset tells it here.
     func offsetDidMove(in scrollView: UIScrollView) {
         defer {
             observedOffset = scrollView.contentOffset.y
@@ -5036,7 +5036,7 @@ private final class ReaderPlace {
         }
         pendingLayout = PendingLayout(firstCells: [FirstCell(of: table)])
         Task { [weak table] in
-            let isUnmoved = table.map { layOutRows(of: $0) } ?? false
+            let isUnmoved = table.map { layoutRows(of: $0) } ?? false
             pendingLayout = nil
             guard let table, isUnmoved else {
                 return
@@ -5045,9 +5045,9 @@ private final class ReaderPlace {
             observedOffset = table.contentOffset.y
             let hasSelection = views.allObjects.contains { $0.hasSelection(in: table) }
             scroll(table, by: 0, hasSelection: hasSelection)
-            isLayingOutAfterScroll = true
+            isPerformingLayoutAfterScroll = true
             table.layoutIfNeeded()
-            isLayingOutAfterScroll = false
+            isPerformingLayoutAfterScroll = false
         }
     }
 
@@ -5060,7 +5060,7 @@ private final class ReaderPlace {
     ///
     /// The table view also lays out its rows if a document has started over meanwhile, because the
     /// next change of a document then takes the place from the offset that this pass leaves.
-    private func layOutRows(of table: UITableView) -> Bool {
+    private func layoutRows(of table: UITableView) -> Bool {
         guard hasFollowedHeight, !table.isDecelerating else {
             return false
         }
@@ -5198,7 +5198,7 @@ private final class ReaderPlace {
     private func undidMove(_ scrollView: UIScrollView, isReported: Bool) -> Bool {
         let canMoveBack =
             scrollView is UITableView
-            ? !isReported || isLayingOutAfterScroll
+            ? !isReported || isPerformingLayoutAfterScroll
             : isReported && scrollView is UICollectionView
         guard canMoveBack, followsEnd, !isTouched(scrollView), !scrollView.isDecelerating,
             scrollView.contentOffset.y == offsetBeforeMove,
@@ -5567,7 +5567,7 @@ extension MarkdownSurfaceView: SpareTimeWork {
         }
         let scale = max(1, traitCollection.displayScale)
         let size = CGSize(width: block.frame.width, height: Self.round(height, scale: scale))
-        if !block.isShown, host.laidOutSize != size {
+        if !block.isShown, host.layoutSize != size {
             host.layoutIfNeeded(at: size)
             return
         }

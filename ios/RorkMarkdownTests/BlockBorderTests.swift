@@ -116,6 +116,6 @@ func borderOnOneEdgeFollowsTheAppearance(text: String) async throws {
     #expect(colors(at: [line], in: hosted) == [[255, 0, 0, 255]])
     hosted.window.overrideUserInterfaceStyle = .dark
     hosted.window.layoutIfNeeded()
-    hosted.layOut()
+    hosted.layoutSurface()
     #expect(colors(at: [line], in: hosted) == [[0, 255, 0, 255]])
 }

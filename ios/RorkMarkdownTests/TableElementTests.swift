@@ -97,7 +97,7 @@ func tableElementsStayWhileTextStreamsIn() async throws {
 
     let more = " |\n| Optical | |\n\n[this]: https://example.com/2"
     hosted.document.update(text: start + more, isComplete: true)
-    await hosted.document.layout.laidOut()
+    await hosted.document.layout.waitForLayout()
     hosted.surface.layoutIfNeeded()
 
     #expect(table.accessibilityFrame.height > height)
@@ -189,7 +189,7 @@ func headersComeWithTheLastRows() async throws {
 
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     for column in 0..<6 {
         let cell = table.accessibilityDataTableCellElement(forRow: 0, column: column)
         #expect(cell != nil && cell === headers[column])
@@ -212,7 +212,7 @@ func laterRowsTellTheLanguage() async throws {
     #expect(language() == "en")
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(language() == "ru")
 }
 

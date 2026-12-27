@@ -2,7 +2,7 @@ import CRorkMarkdown
 package import UIKit
 
 /// One line of a laid-out block, in the block's coordinates.
-package struct LaidOutLine: Equatable, Sendable {
+package struct LineFragment: Equatable, Sendable {
     /// The line's box, with the space that its line height adds above and below the glyphs.
     ///
     /// The boxes of consecutive lines in one paragraph touch.
@@ -13,10 +13,10 @@ package struct LaidOutLine: Equatable, Sendable {
 }
 
 /// The lines of a fragment, which a fragment of one text reads from the core and a table row keeps.
-package struct LaidOutLines: RandomAccessCollection {
+package struct LineFragments: RandomAccessCollection {
     private enum Storage {
         case core(CoreLayoutFragment.Values<RmdFragmentLine>)
-        case kept([LaidOutLine])
+        case kept([LineFragment])
     }
 
     private let storage: Storage
@@ -30,18 +30,18 @@ package struct LaidOutLines: RandomAccessCollection {
     }
 
     /// Keeps lines.
-    package init(_ lines: [LaidOutLine]) {
+    package init(_ lines: [LineFragment]) {
         storage = .kept(lines)
         endIndex = lines.count
     }
 
     package var startIndex: Int { 0 }
 
-    package subscript(position: Int) -> LaidOutLine {
+    package subscript(position: Int) -> LineFragment {
         switch storage {
         case let .core(lines):
             let line = lines[position]
-            return LaidOutLine(bounds: line.bounds, baseline: line.baseline)
+            return LineFragment(bounds: line.bounds, baseline: line.baseline)
         case let .kept(lines):
             return lines[position]
         }
@@ -128,7 +128,7 @@ package protocol LayoutFragment: AnyObject {
 
     /// The lines in the order of the text, which run from top to bottom except in a table row,
     /// where the lines of each cell follow those of the cell before it.
-    var lines: LaidOutLines { get }
+    var lines: LineFragments { get }
 
     /// Whether ink can reach past the box of its line.
     ///
@@ -155,7 +155,7 @@ package protocol LayoutFragment: AnyObject {
     var links: [LinkArea] { get }
 
     /// The formulas that the core laid out, in the order of the text.
-    var formulas: [LaidOutFormula] { get }
+    var formulas: [FormulaAttachment] { get }
 
     /// The formulas that show their source and have not closed, by the offsets of their opening
     /// delimiters in the source text.
@@ -165,7 +165,7 @@ package protocol LayoutFragment: AnyObject {
     ///
     /// ``text`` holds a U+FFFC for each of them. Any other image shows its alternative text, which
     /// is text like any other.
-    var images: [LaidOutImage] { get }
+    var images: [ImageAttachment] { get }
 
     /// The parts of formulas that scroll sideways on cards of their own, from the top.
     ///
@@ -432,7 +432,7 @@ extension LayoutFragment {
     }
 
     /// The images of a layout that has none.
-    package var images: [LaidOutImage] {
+    package var images: [ImageAttachment] {
         []
     }
 
@@ -550,7 +550,7 @@ extension LayoutFragment {
     }
 
     /// Returns the formulas that a range of ``text`` touches.
-    package func formulas(in range: Range<Int>) -> ArraySlice<LaidOutFormula> {
+    package func formulas(in range: Range<Int>) -> ArraySlice<FormulaAttachment> {
         formulas.touching(range)
     }
 

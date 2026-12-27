@@ -8,7 +8,7 @@
 //!
 //! A font can join letters of different looks in one glyph. [`split_glyphs`] finds such glyphs in
 //! the lines, and [`divide`] keeps the typesetter from joining the letters. [`text_runs`] then
-//! gives the runs that [`fragment::lay_out`](crate::fragment::lay_out) takes.
+//! gives the runs that [`fragment::layout`](crate::fragment::layout) takes.
 //!
 //! Offsets count UTF-16 code units, from the start of the element's text unless their docs say
 //! otherwise.
@@ -479,7 +479,7 @@ pub fn divide(runs: &[StyleRun], offsets: &[u32]) -> Vec<StyleRun> {
 }
 
 /// Returns the runs that tell the look of an element's text to
-/// [`fragment::lay_out`](crate::fragment::lay_out), and the indices of the runs under each shape.
+/// [`fragment::layout`](crate::fragment::layout), and the indices of the runs under each shape.
 ///
 /// The runs end wherever the look or the font changes and at the edges of formulas and shapes. A
 /// run under several shapes keeps clear of all of them.

@@ -14,7 +14,7 @@ const DRAWING_SHIFT: f64 = 0.5;
 /// A cell of a table row with the place of its column.
 #[derive(Debug)]
 pub struct RowCell<'a, G: ?Sized> {
-    /// What [`lay_out`](super::lay_out) gave for the text of the cell alone.
+    /// What [`layout`](super::layout) gave for the text of the cell alone.
     pub layout: &'a LayoutFragment,
     /// The paragraphs of that text.
     pub paragraphs: &'a [Paragraph<'a, G>],
@@ -57,7 +57,7 @@ pub struct RowMetrics {
 /// Every other list of the layout goes on from cell to cell too. The paragraphs of a cell count from
 /// the last one of the cell before.
 #[must_use]
-pub fn lay_out_row<G: LineGroups + ?Sized>(
+pub fn layout_row<G: LineGroups + ?Sized>(
     cells: &[RowCell<'_, G>],
     metrics: &RowMetrics,
 ) -> LayoutFragment {

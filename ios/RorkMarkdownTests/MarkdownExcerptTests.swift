@@ -344,7 +344,7 @@ func markdownKeepsTheFormatting(sample: MarkdownSample) async throws {
     document.layout.setImageRenderer(ImageRenderer(BoxRenderer()))
     document.update(text: sample.text, isComplete: true)
     let layout = document.layout
-    await layout.laidOut()
+    await layout.waitForLayout()
     let start = try #require(layout.textStart)
     let end = try #require(layout.textEnd)
     let text = layout.text(from: start, to: end) as NSString
@@ -376,7 +376,7 @@ func markdownClosesUnfinishedText(text: String, markdown: String) async throws {
     )
     document.layout.setImageRenderer(ImageRenderer(BoxRenderer()))
     document.update(text: text, isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let start = try #require(document.layout.textStart)
     let end = try #require(document.layout.textEnd)
     let excerpt = try #require(document.layout.excerpt(from: start, to: end))
@@ -394,7 +394,7 @@ func markdownCutsTheTextOfAWaitingFormula() async throws {
     let layout = document.layout
     document.update(text: "It costs $a + b", isComplete: false)
     func end() async -> DocumentTextPosition? {
-        await layout.laidOut()
+        await layout.waitForLayout()
         return layout.textEnd
     }
     let hidden = await end()
@@ -413,12 +413,12 @@ func markdownCutsTheTextOfAWaitingFormula() async throws {
 func markdownKeepsTheTextOfItsMoment() async throws {
     let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "One **tw", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let start = try #require(document.layout.textStart)
     let end = try #require(document.layout.textEnd)
     let excerpt = try #require(document.layout.excerpt(from: start, to: end))
     document.update(text: "One **two** three", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(excerpt.markdown() == "One **tw**")
 }
 
@@ -435,7 +435,7 @@ func markdownFitsTheTextOnTheScreen() async throws {
     let layout = document.layout
     layout.setImageRenderer(ImageRenderer(BoxRenderer()))
     document.update(text: "A **bold** ![cat](/cat.png) here", isComplete: true)
-    await layout.laidOut()
+    await layout.waitForLayout()
     let start = try #require(layout.textStart)
     let end = try #require(layout.textEnd)
     let upper = try #require(layout.position(end, movedBy: -1))

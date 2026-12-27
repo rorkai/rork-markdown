@@ -161,7 +161,7 @@ private func findsAddedText(growth: Growth) async throws {
     )
     func show(_ text: String) async throws -> [(text: String, source: SourcedText)] {
         document.update(text: text, isComplete: false)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         return try document.layout.allFragments().map { fragment in
             let (shown, ranges) = try #require(document.layout.locatedRecords(of: fragment))
             let text = fragment.layout.text
@@ -202,15 +202,15 @@ private final class FadingDocument {
 
     func show(_ text: String, isComplete: Bool = false) async {
         document.update(text: text, isComplete: isComplete)
-        await layOut()
+        await waitForLayout()
     }
 
-    func layOut() async {
-        await document.layout.laidOut()
-        layOutSurface()
+    func waitForLayout() async {
+        await document.layout.waitForLayout()
+        layoutSurface()
     }
 
-    func layOutSurface() {
+    func layoutSurface() {
         surface.setNeedsLayout()
         surface.layoutIfNeeded()
     }
@@ -265,7 +265,7 @@ func onlyGainedContentFadesIn() async throws {
 
     document.wait()
     document.surface.frame.size.width = 200
-    await document.layOut()
+    await document.waitForLayout()
     #expect(document.fades() == 0, "Text faded in again at a new width.")
     document.surface.removeFromSuperview()
     document.document.update(
@@ -273,7 +273,7 @@ func onlyGainedContentFadesIn() async throws {
         isComplete: false
     )
     document.window.addSubview(document.surface)
-    await document.layOut()
+    await document.waitForLayout()
     #expect(document.fades() == 0, "Text that arrived off screen faded in.")
     await document.show("The period of [one swing](https://example.com) grows with its length")
     #expect(document.fades() > 0)
@@ -310,12 +310,12 @@ func waitingContentFadesIn() async throws {
         text: "The period of a swing\n\n```\nlet width = 1\n",
         isComplete: false
     )
-    document.layOutSurface()
+    document.layoutSurface()
     #expect(document.fadingViews() > 0, "The view of the code block appeared at once.")
     document.wait()
     document.jobs.isHolding = false
     document.jobs.startNext()
-    await document.layOut()
+    await document.waitForLayout()
     #expect(document.fades() > 0, "The text above the code block appeared at once.")
     document.wait()
 

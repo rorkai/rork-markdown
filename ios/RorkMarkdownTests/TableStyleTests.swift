@@ -14,7 +14,7 @@ private struct TestTableStyle: MarkdownTableStyle {
 
 /// Lays out a document in the theme of an environment with a table style.
 @MainActor
-private func laidOut(
+private func makeLayout(
     _ text: String,
     width: CGFloat = LayoutSample.width,
     layoutDirection: LayoutDirection = .leftToRight,
@@ -28,7 +28,7 @@ private func laidOut(
         style: MarkdownTheme(environment: environment).layoutStyle()
     )
     document.update(text: text, isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     return document.layout
 }
 
@@ -44,8 +44,8 @@ func tableTakesItsSpacing() async throws {
         return after.top - card.frame.maxY
     }
     let standard = TextSize.standard.style.blockSpacing
-    #expect(try space(below: await laidOut(prices) { $0 }) == standard)
-    #expect(try space(below: await laidOut(prices) { $0.blockSpacing(30) }) == 30)
+    #expect(try space(below: await makeLayout(prices) { $0 }) == standard)
+    #expect(try space(below: await makeLayout(prices) { $0.blockSpacing(30) }) == 30)
 }
 
 @MainActor
@@ -56,12 +56,12 @@ func headerRowTakesItsFont() async throws {
             fragment.layout.glyphRuns(lines: 0..<1).first.map { $0.font as UIFont }
         }
     }
-    let shared = fonts(of: await laidOut(prices) { $0.font(.system(size: 21)) })
+    let shared = fonts(of: await makeLayout(prices) { $0.font(.system(size: 21)) })
     try #require(shared.count == 2)
     #expect(shared.map(\.pointSize) == [21, 21])
     #expect(shared.map { $0.fontDescriptor.symbolicTraits.contains(.traitBold) } == [true, false])
     let own = fonts(
-        of: await laidOut(prices) { $0.headerFont(.system(size: 12)).font(.system(size: 21)) }
+        of: await makeLayout(prices) { $0.headerFont(.system(size: 12)).font(.system(size: 21)) }
     )
     #expect(own.map(\.pointSize) == [12, 21])
     #expect(own.allSatisfy { !$0.fontDescriptor.symbolicTraits.contains(.traitBold) })
@@ -73,7 +73,7 @@ func cellPaddingFollowsTheLayoutDirection() async throws {
     for (direction, left, right) in [
         (LayoutDirection.leftToRight, 30 as CGFloat, 12 as CGFloat), (.rightToLeft, 12, 30),
     ] {
-        let layout = await laidOut(prices, layoutDirection: direction) {
+        let layout = await makeLayout(prices, layoutDirection: direction) {
             $0.cellPadding(.leading, 30)
         }
         let row = try #require(layout.allFragments()[1].layout as? TableRowLayout)
@@ -84,10 +84,10 @@ func cellPaddingFollowsTheLayoutDirection() async throws {
 @MainActor
 @Test("Neither a wide line nor wide padding takes the room of a table's text")
 func cellsKeepRoomForTheirText() async throws {
-    let lined = await laidOut(prices) { $0.cellPadding(.all, 0).border(.red, width: 3) }
+    let lined = await makeLayout(prices) { $0.cellPadding(.all, 0).border(.red, width: 3) }
     let row = try #require(lined.allFragments()[1].layout as? TableRowLayout)
     #expect(row.columns.padding == BlockPadding(top: 3, left: 3, bottom: 3, right: 3))
-    let padded = await laidOut(prices, width: 80) { $0.cellPadding(.horizontal, 40) }
+    let padded = await makeLayout(prices, width: 80) { $0.cellPadding(.horizontal, 40) }
     let narrow = try #require(padded.allFragments()[1].layout as? TableRowLayout)
     #expect(narrow.columns.widths.allSatisfy { $0 > 20 })
 }
@@ -95,7 +95,7 @@ func cellsKeepRoomForTheirText() async throws {
 @MainActor
 @Test("The lines of a table do not overlap, so that a translucent color looks the same everywhere")
 func linesOfATableMeetWithoutOverlap() async throws {
-    let layout = await laidOut(prices) { $0.border(.black.opacity(0.4), width: 3) }
+    let layout = await makeLayout(prices) { $0.border(.black.opacity(0.4), width: 3) }
     let rows = layout.allFragments().dropFirst().dropLast()
     var lines: [CGRect] = []
     for row in rows {
@@ -111,7 +111,7 @@ func linesOfATableMeetWithoutOverlap() async throws {
 @MainActor
 @Test("Thin lines around columns without text or padding lie side by side")
 func emptyColumnsKeepTheirLinesApart() async throws {
-    let layout = await laidOut("| A | | | B |\n| --- | --- | --- | --- |") {
+    let layout = await makeLayout("| A | | | B |\n| --- | --- | --- | --- |") {
         $0.cellPadding(.horizontal, 0).border(.black.opacity(0.4), width: 1 / 3)
     }
     let row = try #require(layout.allFragments().first).layout

@@ -696,7 +696,7 @@ fn typeset(text: &str, width: f64, layouts: &[FormulaLayout]) -> Outcome<Vec<Lin
             rule_color: 3,
         }));
     }
-    lay_out(text, width, &formulas)
+    layout(text, width, &formulas)
 }
 
 /// Lays out `text` at `width` in the half-em font at 10 points, with an attachment 20 points wide,
@@ -716,16 +716,12 @@ fn with_attachments(text: &str, width: f64) -> Outcome<Vec<LineGroupContents>> {
             }))
         })
         .collect::<Outcome<Vec<_>>>()?;
-    lay_out(text, width, &attachments)
+    layout(text, width, &attachments)
 }
 
 /// Lays out `text` at `width` in the half-em font at 10 points with `objects`, and returns its line
 /// groups.
-fn lay_out(
-    text: &str,
-    width: f64,
-    objects: &[InlineObject<'_>],
-) -> Outcome<Vec<LineGroupContents>> {
+fn layout(text: &str, width: f64, objects: &[InlineObject<'_>]) -> Outcome<Vec<LineGroupContents>> {
     let fonts = half_em_fonts()?;
     let runs = [StyleRun {
         range: 0..u32::try_from(text.len())?,
@@ -737,7 +733,7 @@ fn lay_out(
         ..ParagraphStyle::default()
     };
     let mut groups = Vec::new();
-    Typesetter::new().lay_out(text, &runs, objects, &fonts, &style, &mut groups)?;
+    Typesetter::new().layout(text, &runs, objects, &fonts, &style, &mut groups)?;
     Ok(groups)
 }
 
@@ -784,7 +780,7 @@ fn typeset_display(
         ..ParagraphStyle::default()
     };
     let mut groups = Vec::new();
-    Typesetter::new().lay_out_display(text, &runs, &formula, &fonts, &style, &mut groups)?;
+    Typesetter::new().layout_display(text, &runs, &formula, &fonts, &style, &mut groups)?;
     Ok(groups)
 }
 

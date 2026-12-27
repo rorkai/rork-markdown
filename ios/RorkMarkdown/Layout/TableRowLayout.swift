@@ -48,8 +48,8 @@ package final class TableRowLayout: LayoutFragment {
 
     package var text: String { block.text }
     package var textLength: Int { block.textLength }
-    package var lines: LaidOutLines { block.lines }
-    package var formulas: [LaidOutFormula] { block.formulas }
+    package var lines: LineFragments { block.lines }
+    package var formulas: [FormulaAttachment] { block.formulas }
     package var openFormulasShownAsSource: [UInt32] { block.openFormulasShownAsSource }
     package var verticalInkExtent: ClosedRange<CGFloat>? { 0...height }
     package var clearInkExtent: ClosedRange<CGFloat>? { verticalInkExtent }

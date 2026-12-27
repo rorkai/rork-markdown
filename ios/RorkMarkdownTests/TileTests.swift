@@ -58,7 +58,7 @@ func tilesBelowAChangeMoveTogether() async throws {
     let long = TestDocument([.heading(1, [.text("An opening.")])] + paragraphs)
     let layout = DocumentLayout(width: LayoutSample.width, style: style)
     layout.show(short)
-    await layout.laidOut()
+    await layout.waitForLayout()
     let scrollView = UIScrollView(frame: window.bounds)
     window.addSubview(scrollView)
     window.isHidden = false
@@ -77,7 +77,7 @@ func tilesBelowAChangeMoveTogether() async throws {
     }
     let before = pixelTops()
     layout.update(from: short, to: long)
-    await layout.laidOut()
+    await layout.waitForLayout()
     surface.frame.size.height = layout.height
     surface.layoutIfNeeded()
     let origin = layout.pixelOrigin * scale
@@ -121,7 +121,7 @@ func sizeClassChangeDrawsTilesAgain() async throws {
     }
     try #require(ink().red > 100)
     hosted.surface.traitOverrides.horizontalSizeClass = .regular
-    hosted.layOut()
+    hosted.layoutSurface()
     #expect(ink().red == 0)
     #expect(ink().blue > 100)
 }

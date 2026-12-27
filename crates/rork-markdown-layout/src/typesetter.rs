@@ -1,7 +1,7 @@
 //! Line layout, which breaks the text of a paragraph into lines at a width and writes the lines
 //! as the line groups of the paragraph's display list.
 //!
-//! [`Typesetter::lay_out`] analyzes the text and shapes each stretch of it that has one style run,
+//! [`Typesetter::layout`] analyzes the text and shapes each stretch of it that has one style run,
 //! one script and one bidi level. Adjacent style runs with the same font and style count as one run
 //! here, so splitting a run changes no glyphs. It then breaks the shaped text into lines greedily.
 //! A line holds the text up to the last break opportunity at which its content fits the width,
@@ -206,8 +206,8 @@
 //! as `Å` in the next line. It reaches only as far as the font makes the strokes overlap, and
 //! growing the line would leave a gap in every directory tree with such a name.
 //!
-//! [`Typesetter::lay_out`] gives every character the font of its style run, so a character that the
-//! font lacks shapes to the missing glyph. [`Typesetter::lay_out_with_fallback`] gives a grapheme
+//! [`Typesetter::layout`] gives every character the font of its style run, so a character that the
+//! font lacks shapes to the missing glyph. [`Typesetter::layout_with_fallback`] gives a grapheme
 //! cluster that the font of its run cannot show a font that the platform picks, and gives the
 //! characters of a cluster that no font shows as a whole a font each.
 //!
@@ -347,8 +347,8 @@ use crate::shape::{
 pub struct StyleRun {
     /// The run's bytes in the paragraph's text.
     pub range: Range<u32>,
-    /// The index of the run's font instance in the fonts that [`Typesetter::lay_out`] takes,
-    /// which the run's glyph runs in the display list keep.
+    /// The index of the run's font instance in the fonts that [`Typesetter::layout`] takes, which
+    /// the run's glyph runs in the display list keep.
     pub font: u16,
     /// The index of the run's text style in the theme, which the run's glyph runs in the display
     /// list keep.
@@ -448,15 +448,15 @@ pub struct ParagraphStyle<'a> {
     /// before it at its bottom instead, and the empty line after such a last paragraph ignores
     /// it, as the module docs describe.
     pub line_spacing: f64,
-    /// The space in points above the paragraph's first line, which [`fragment::lay_out`] adds
+    /// The space in points above the paragraph's first line, which [`fragment::layout`] adds
     /// between two paragraphs. The typesetter does not add it, because it lays out each text alone.
     ///
-    /// [`fragment::lay_out`]: crate::fragment::lay_out
+    /// [`fragment::layout`]: crate::fragment::layout
     pub paragraph_spacing_before: f64,
-    /// The space in points below the paragraph's last line, which [`fragment::lay_out`] adds
-    /// between two paragraphs. The typesetter does not add it either.
+    /// The space in points below the paragraph's last line, which [`fragment::layout`] adds between
+    /// two paragraphs. The typesetter does not add it either.
     ///
-    /// [`fragment::lay_out`]: crate::fragment::lay_out
+    /// [`fragment::layout`]: crate::fragment::layout
     pub paragraph_spacing: f64,
     /// The paragraph's language as a BCP 47 tag, such as `"en"` or `"zh-Hans"`, or `None` when it
     /// is not known. Fallback gives it to the [`FallbackProvider`], and shaping does not use it.
@@ -696,7 +696,7 @@ impl std::error::Error for Error {}
 /// let runs = [StyleRun { range: 0..5, font: 0, style: 0 }];
 /// let style = ParagraphStyle { width: 12.0, ..ParagraphStyle::default() };
 /// let mut line_groups = Vec::new();
-/// Typesetter::new().lay_out("ab cd", &runs, &[], &fonts, &style, &mut line_groups)?;
+/// Typesetter::new().layout("ab cd", &runs, &[], &fonts, &style, &mut line_groups)?;
 /// let lines = &line_groups[0].lines;
 /// assert_eq!(lines.len(), 2);
 /// assert_eq!((lines[0].text_start, lines[0].text_length), (0, 3));
@@ -848,7 +848,7 @@ impl Typesetter {
     /// describes. Returns [`Error::InvalidFormulas`] when the formulas among `objects` do not fit
     /// the text or their layouts, and [`Error::InvalidAttachments`] when the attachments do not fit
     /// the text or have a size that no box can have. `line_groups` is empty after an error.
-    pub fn lay_out(
+    pub fn layout(
         &mut self,
         text: &str,
         runs: &[StyleRun],
@@ -864,11 +864,11 @@ impl Typesetter {
             language: style.language,
         };
         let objects = (objects, Mode::Inline);
-        self.lay_out_runs(text, runs, objects, &mut fallback, style, line_groups)
+        self.layout_runs(text, runs, objects, &mut fallback, style, line_groups)
     }
 
-    /// Lays out a paragraph as [`Self::lay_out`] does, but gives each grapheme cluster that the
-    /// font of its style run cannot show a font that `provider` picks.
+    /// Lays out a paragraph as [`Self::layout`] does, but gives each grapheme cluster that the font
+    /// of its style run cannot show a font that `provider` picks.
     ///
     /// The fonts are those that `provider` holds. Clusters take their fonts in order, and the
     /// [`fallback`](crate::fallback) module defines when a font covers a cluster or fits its
@@ -924,14 +924,14 @@ impl Typesetter {
     ///
     /// # Errors
     ///
-    /// Returns the errors of [`Self::lay_out`], for the fonts that the clusters took. A point size
+    /// Returns the errors of [`Self::layout`], for the fonts that the clusters took. A point size
     /// that is negative or not finite in the font of a run returns [`Error::InvalidPointSize`]
     /// even when every cluster of the run takes another font.
     #[expect(
         clippy::too_many_arguments,
         reason = "the text, runs, objects, provider, cache and style are separate inputs"
     )]
-    pub fn lay_out_with_fallback(
+    pub fn layout_with_fallback(
         &mut self,
         text: &str,
         runs: &[StyleRun],
@@ -947,7 +947,7 @@ impl Typesetter {
             language: style.language,
         };
         let objects = (objects, Mode::Inline);
-        self.lay_out_runs(text, runs, objects, &mut fallback, style, line_groups)
+        self.layout_runs(text, runs, objects, &mut fallback, style, line_groups)
     }
 
     /// Lays out a paragraph that holds nothing but a display formula, which [`DisplayFormula`]
@@ -955,16 +955,16 @@ impl Typesetter {
     ///
     /// `text` is the formula's content with the separator that ends the paragraph, if it has one,
     /// and `runs` give it the font instance whose metrics the line box holds and its text style, as
-    /// in [`Self::lay_out`]. The line box grows to the height and depth of the formula, rounded up
+    /// in [`Self::layout`]. The line box grows to the height and depth of the formula, rounded up
     /// to whole points. Empty text has no lines and no piece, as for a formula whose content has
     /// not arrived.
     ///
     /// # Errors
     ///
-    /// Returns the errors of [`Self::lay_out`], and [`Error::InvalidFormulas`] when the formula's
+    /// Returns the errors of [`Self::layout`], and [`Error::InvalidFormulas`] when the formula's
     /// range lies across two style runs, leaves out more of the text than the separator, or does
     /// not match the formula's layout.
-    pub fn lay_out_display(
+    pub fn layout_display(
         &mut self,
         text: &str,
         runs: &[StyleRun],
@@ -995,13 +995,13 @@ impl Typesetter {
             language: style.language,
         };
         let objects = (objects, Mode::Display);
-        self.lay_out_runs(text, runs, objects, &mut fallback, style, line_groups)
+        self.layout_runs(text, runs, objects, &mut fallback, style, line_groups)
     }
 
     /// Lays out a paragraph with the fonts of `fallback`, and empties `line_groups` after an
     /// error. The objects lie among the paragraph's text when their mode is
     /// [`Mode::Inline`], and one formula is the whole paragraph when it is [`Mode::Display`].
-    pub(crate) fn lay_out_runs(
+    pub(crate) fn layout_runs(
         &mut self,
         text: &str,
         runs: &[StyleRun],
@@ -1014,12 +1014,12 @@ impl Typesetter {
         let mut taken = mem::take(&mut self.runs);
         let mut layout_text = mem::take(&mut self.objects.layout_text);
         let fonts = fallback.provider.fonts().len();
-        let laid_out = self
+        let result = self
             .objects
             .hold(text, runs, (objects, mode), fonts, &mut layout_text)
             .and_then(|held| {
                 let text = if held { layout_text.as_str() } else { text };
-                self.lay_out_lines(
+                self.layout_lines(
                     text,
                     (runs, &mut taken),
                     objects,
@@ -1031,10 +1031,10 @@ impl Typesetter {
         self.objects.layout_text = layout_text;
         self.runs = taken;
         self.release_tab_stops();
-        if laid_out.is_err() {
+        if result.is_err() {
             line_groups.clear();
         }
-        laid_out
+        result
     }
 
     /// Gives each grapheme cluster of `text` that two of `runs` share the font and style of its
@@ -1133,7 +1133,7 @@ impl Typesetter {
     /// the fonts that its grapheme clusters take. `text` holds a stand-in character for each
     /// character of a formula that [`Self::objects`] holds, as [`InlineObjects::hold`] writes it,
     /// and `objects` are those that the layout takes.
-    fn lay_out_lines(
+    fn layout_lines(
         &mut self,
         text: &str,
         (given, runs): (&[StyleRun], &mut Vec<StyleRun>),
@@ -1390,9 +1390,9 @@ impl Typesetter {
     }
 
     /// Writes to `runs` the runs of `given` with the fonts that their grapheme clusters take before
-    /// shaping, as [`Self::lay_out_with_fallback`] describes, except that each grapheme cluster
-    /// in `fixed` takes its fonts as [`push_cluster`] gives them. `fixed` holds the clusters in
-    /// the order of the text.
+    /// shaping, as [`Self::layout_with_fallback`] describes, except that each grapheme cluster in
+    /// `fixed` takes its fonts as [`push_cluster`] gives them. `fixed` holds the clusters in the
+    /// order of the text.
     fn fall_back(
         &self,
         text: &str,
@@ -5182,7 +5182,7 @@ impl Typesetter {
             let piece = &pieces[found];
             let (range, width) = (piece.range.clone(), piece.width);
             let mut extent = (piece.height, piece.depth);
-            let laid_out = &input.layout.pieces[piece.place];
+            let piece_layout = &input.layout.pieces[piece.place];
             let rows = (!input.layout.rows.is_empty())
                 .then(|| place_rows(&input.layout.rows, width, line, self.objects.centered));
             if let Some(rows) = &rows {
@@ -5192,12 +5192,12 @@ impl Typesetter {
             let first_rule = self.staged_rules.len();
             let run_end = self.clipped_end(range.start, range.end);
             self.formula_glyphs.clear();
-            self.formula_glyphs.extend(laid_out.glyphs.clone());
+            self.formula_glyphs.extend(piece_layout.glyphs.clone());
             if rows.is_some() {
                 self.formula_glyphs
-                    .extend(laid_out.glyphs.end..input.layout.glyphs.len());
+                    .extend(piece_layout.glyphs.end..input.layout.glyphs.len());
             }
-            let origin = f64::from(laid_out.left);
+            let origin = f64::from(piece_layout.left);
             let offset = |part: Option<&PlacedPart>| {
                 part.map_or((left - origin, 0.0), |part| {
                     (left - origin + part.x, part.y)
@@ -5211,9 +5211,9 @@ impl Typesetter {
             let clusters = (range.start..run_end, range.end);
             self.stage_formula_glyphs(fonts, input, (level, trailing), clusters, place);
             let rules = if rows.is_some() {
-                laid_out.rules.start..input.layout.rules.len()
+                piece_layout.rules.start..input.layout.rules.len()
             } else {
-                laid_out.rules.clone()
+                piece_layout.rules.clone()
             };
             for index in rules {
                 let (x, y) = offset(rows.as_ref().and_then(|rows| rows.part_of_rule(index)));
@@ -8807,8 +8807,8 @@ fn index(offset: u32) -> usize {
     usize::try_from(offset).unwrap_or(usize::MAX)
 }
 
-/// Converts a byte offset inside text that [`Typesetter::lay_out`] has checked to be shorter than
-/// 4 GiB.
+/// Converts a byte offset inside text that [`Typesetter::layout`] has checked to be shorter than 4
+/// GiB.
 fn offset_of(offset: usize) -> u32 {
     u32::try_from(offset).unwrap_or(u32::MAX)
 }

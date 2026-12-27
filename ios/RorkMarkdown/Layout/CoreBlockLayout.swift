@@ -50,7 +50,7 @@ package final class CoreBlockLayout: LayoutFragment {
     package private(set) var height: CGFloat = 0
 
     /// The lines from top to bottom.
-    package var lines: LaidOutLines { LaidOutLines(fragment.lines) }
+    package var lines: LineFragments { LineFragments(fragment.lines) }
 
     /// The heights of the highest and the lowest ink of the lines' glyphs, the rectangles that the
     /// lines paint and the rules, or of the lines' boxes when no line has ink, or `nil`
@@ -126,7 +126,7 @@ package final class CoreBlockLayout: LayoutFragment {
     /// The images that have boxes of their own, in the order of the text.
     ///
     /// The layout draws nothing in the boxes.
-    package private(set) var images: [LaidOutImage] = []
+    package private(set) var images: [ImageAttachment] = []
 
     /// About how many bytes of memory the layout keeps.
     ///
@@ -137,7 +137,7 @@ package final class CoreBlockLayout: LayoutFragment {
     /// other paragraphs, it lay between 2% below and 7% above (2026-12-26).
     package private(set) var retainedBytes = 0
 
-    package private(set) var formulas: [LaidOutFormula] = []
+    package private(set) var formulas: [FormulaAttachment] = []
 
     /// The parts of formulas that scroll sideways on cards of their own, from the top.
     ///
@@ -420,7 +420,7 @@ package final class CoreBlockLayout: LayoutFragment {
     ///
     /// - Parameter formulas: The formulas in the order of the text, each with the offset of its
     ///   opening delimiter in the source text.
-    private func placeFormulas(_ formulas: [(identity: UInt32, formula: LaidOutFormula)]) {
+    private func placeFormulas(_ formulas: [(identity: UInt32, formula: FormulaAttachment)]) {
         guard !formulas.isEmpty else {
             return
         }
@@ -673,11 +673,11 @@ package final class CoreBlockLayout: LayoutFragment {
         }
     }
 
-    /// Returns the images in the order of the text, at the places that the core gave the pieces of
-    /// their boxes.
-    private func placeImages(_ spans: [AttachmentSpan]) -> [LaidOutImage] {
+    /// Returns the images in the order of the text, at the places that the core gave their inline
+    /// boxes.
+    private func placeImages(_ spans: [AttachmentSpan]) -> [ImageAttachment] {
         var remaining = spans[...]
-        var images: [LaidOutImage] = []
+        var images: [ImageAttachment] = []
         for index in lines.indices {
             let start = paragraphStart(ofLine: index)
             let placed = pieces(onLine: index).filter(\.isAttachment)
@@ -694,7 +694,7 @@ package final class CoreBlockLayout: LayoutFragment {
                     height: CGFloat(piece.height + piece.depth)
                 )
                 images.append(
-                    LaidOutImage(
+                    ImageAttachment(
                         offset: offset,
                         identity: span.identity,
                         image: span.image,
@@ -724,7 +724,7 @@ package final class CoreBlockLayout: LayoutFragment {
                 + MemoryLayout<TextRectangle>.stride * $1.rectangles.count
         }
         bytes += MemoryLayout<TaskBox>.stride * taskBoxes.count
-        bytes += MemoryLayout<LaidOutFormula>.stride * formulas.count
+        bytes += MemoryLayout<FormulaAttachment>.stride * formulas.count
         bytes += MemoryLayout<FormulaCard>.stride * formulaCards.count
         bytes += images.reduce(0) { $0 + $1.retainedBytes }
         return links.reduce(bytes) { $0 + 540 + $1.destination.utf8.count }

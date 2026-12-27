@@ -171,12 +171,12 @@ func unlaidOut(
 }
 
 @MainActor
-private func laidOutAtOnce(
+private func makeLayoutAtOnce(
     _ document: TestDocument,
     width: CGFloat = LayoutSample.width
 ) async -> DocumentLayout {
     let layout = unlaidOut(document, width: width)
-    await layout.laidOut()
+    await layout.waitForLayout()
     return layout
 }
 
@@ -193,11 +193,11 @@ func streamedDocumentMatchesWholeDocument(patchesPerJob: Int) async {
         streamed.show(stream, upTo: stream.length + 23)
         step += 1
         if step % patchesPerJob == 0 {
-            await streamed.laidOut()
+            await streamed.waitForLayout()
         }
     }
-    await streamed.laidOut()
-    let whole = await laidOutAtOnce(mixedDocument)
+    await streamed.waitForLayout()
+    let whole = await makeLayoutAtOnce(mixedDocument)
     #expect(streamed.allFragments().map(\.layout.text) == whole.allFragments().map(\.layout.text))
     let streamedLines = lines(of: streamed)
     let wholeLines = lines(of: whole)
@@ -222,7 +222,7 @@ private func listUnderGrowingOpening() -> (short: TestDocument, long: TestDocume
 @Test("A block that grows above the anchor reports how far the content at the anchor moved")
 func growthAboveAnchorMovesIt() async throws {
     let (short, long) = listUnderGrowingOpening()
-    let layout = await laidOutAtOnce(short)
+    let layout = await makeLayoutAtOnce(short)
     let anchored = try #require(
         layout.allFragments().first { $0.layout.text.hasSuffix("Item number 20") }
     )
@@ -230,7 +230,7 @@ func growthAboveAnchorMovesIt() async throws {
     var shifts: [CGFloat] = []
     layout.onChange = { shifts.append($0) }
     layout.update(from: short, to: long)
-    await layout.laidOut()
+    await layout.waitForLayout()
     let moved = try #require(
         layout.allFragments().first { $0.layout.text.hasSuffix("Item number 20") }
     )
@@ -242,7 +242,7 @@ func growthAboveAnchorMovesIt() async throws {
 @Test("A view gets no anchor shift after the view that set the anchor stops showing the document")
 func anchorOfARemovedViewMovesNoOtherView() async throws {
     let (short, long) = listUnderGrowingOpening()
-    let layout = await laidOutAtOnce(short)
+    let layout = await makeLayoutAtOnce(short)
     let anchored = try #require(
         layout.allFragments().first { $0.layout.text.hasSuffix("Item number 20") }
     )
@@ -258,7 +258,7 @@ func anchorOfARemovedViewMovesNoOtherView() async throws {
     layout.onChange = { shifts.append($0) }
 
     layout.update(from: short, to: long)
-    await layout.laidOut()
+    await layout.waitForLayout()
 
     #expect(shifts.contains { $0 != 0 })
     #expect(!stayingShifts.isEmpty)
@@ -295,9 +295,9 @@ func twoViewsOfALongListKeepTheItemsOneShows() async throws {
     #expect(changes == 1)
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(!layout.needsLayout(in: deepArea))
-    let whole = await laidOutAtOnce(document)
+    let whole = await makeLayoutAtOnce(document)
     #expect(lines(of: layout) == lines(of: whole))
 }
 
@@ -348,11 +348,11 @@ func firstScreenKeepsItsFragments(afterTheJobStarts: Bool) async throws {
     let bottom = try #require(firstScreen.last.map { $0.top + $0.layout.height })
     #expect(bottom >= 300)
     #expect(firstScreen.count < 50)
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(
         layout.allFragments().prefix(firstScreen.count).map(\.serial) == firstScreen.map(\.serial)
     )
-    let whole = await laidOutAtOnce(document)
+    let whole = await makeLayoutAtOnce(document)
     #expect(layout.allFragments().map(\.layout.text) == whole.allFragments().map(\.layout.text))
     #expect(lines(of: layout) == lines(of: whole))
     #expect(layout.height == whole.height)
@@ -373,8 +373,8 @@ func firstScreenDeepInsideABlockStartsNearIt() async throws {
     #expect(firstScreen.count < 50)
     #expect(first.top <= 6_000)
     #expect(last.top + last.layout.height >= 6_300)
-    await layout.laidOut()
-    let whole = await laidOutAtOnce(document)
+    await layout.waitForLayout()
+    let whole = await makeLayoutAtOnce(document)
     #expect(lines(of: layout) == lines(of: whole))
     #expect(layout.height == whole.height)
 }
@@ -402,8 +402,8 @@ func scrollBeforeTheJobShowsTheItemsItReaches(to visible: Range<CGFloat>) async 
     #expect(last.top + last.layout.height >= visible.upperBound)
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
-    let whole = await laidOutAtOnce(document)
+    await layout.waitForLayout()
+    let whole = await makeLayoutAtOnce(document)
     #expect(lines(of: layout) == lines(of: whole))
     #expect(layout.height == whole.height)
 }
@@ -525,10 +525,10 @@ func scrollToLongParagraphReportsNoChange() async throws {
 @MainActor
 @Test("A document lays out again when its width changes")
 func newWidthLaysOutAgain() async {
-    let layout = await laidOutAtOnce(mixedDocument)
+    let layout = await makeLayoutAtOnce(mixedDocument)
     layout.setWidth(LayoutSample.width / 2)
-    await layout.laidOut()
-    let narrow = await laidOutAtOnce(mixedDocument, width: LayoutSample.width / 2)
+    await layout.waitForLayout()
+    let narrow = await makeLayoutAtOnce(mixedDocument, width: LayoutSample.width / 2)
     #expect(lines(of: layout) == lines(of: narrow))
     #expect(layout.height == narrow.height)
 }
@@ -542,13 +542,13 @@ func firstScreenUsesTheDrawnWidth() async throws {
     let jobs = HeldJobs()
     jobs.isHolding = false
     let layout = unlaidOut(document, width: 76, jobs: jobs)
-    await layout.laidOut()
+    await layout.waitForLayout()
     jobs.isHolding = true
     layout.setWidth(LayoutSample.width)
     try #require(layout.needsFirstLayout)
     layout.ensureLayout(in: 0..<300)
     let firstScreen = lines(of: layout)
-    let whole = await laidOutAtOnce(document)
+    let whole = await makeLayoutAtOnce(document)
     #expect(!firstScreen.isEmpty)
     #expect(firstScreen == Array(lines(of: whole).prefix(firstScreen.count)))
 }
@@ -562,7 +562,7 @@ func drawnDocumentKeepsLayoutAtProposedWidth() async {
     let jobs = HeldJobs()
     jobs.isHolding = false
     let layout = unlaidOut(document, jobs: jobs)
-    await layout.laidOut()
+    await layout.waitForLayout()
     layout.didDraw()
     let serials = layout.allFragments().map(\.serial)
     let height = layout.height
@@ -594,7 +594,7 @@ func drawnDocumentEstimatesItsHeightAtANewWidth() async throws {
 
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(fragmentAtPlace() == fragment.id)
 }
 
@@ -604,7 +604,7 @@ func newWidthKeepsThePartOfAParagraphAtTheAnchor() async throws {
     let jobs = HeldJobs()
     jobs.isHolding = false
     let layout = unlaidOut(paragraphAboveItems(), jobs: jobs)
-    await layout.laidOut()
+    await layout.waitForLayout()
     layout.didDraw()
     let wide = try #require(layout.allFragments().first)
     let place = wide.top + wide.layout.height * 0.75
@@ -629,7 +629,7 @@ func newWidthKeepsALongParagraphOnScreen(isLongLink: Bool) async {
     jobs.isHolding = false
     let paragraph = isLongLink ? longLink() : [.text(long)]
     let layout = unlaidOut(TestDocument([.paragraph(paragraph)]), jobs: jobs)
-    await layout.laidOut()
+    await layout.waitForLayout()
     layout.didDraw()
     jobs.isHolding = true
     layout.estimatesNewWidths = true
@@ -646,7 +646,7 @@ func selectedTextIsCompleteWhileTheDocumentLaysOutAtANewWidth() async throws {
     jobs.isHolding = false
     let paragraphs = ["First", "Second", "Third"].map { TestBlock.paragraph([.text($0)]) }
     let layout = unlaidOut(TestDocument(paragraphs), jobs: jobs)
-    await layout.laidOut()
+    await layout.waitForLayout()
     layout.didDraw()
     let start = try #require(layout.textStart)
     let end = try #require(layout.textEnd)
@@ -662,7 +662,7 @@ func selectedTextIsCompleteWhileTheDocumentLaysOutAtANewWidth() async throws {
 @MainActor
 @Test("A document whose blocks are unknown takes the height it answered at a new width")
 func documentWithUnknownBlocksTakesTheHeightItAnswered() async {
-    let layout = await laidOutAtOnce(TestDocument([.paragraph([.text("Row")])]))
+    let layout = await makeLayoutAtOnce(TestDocument([.paragraph([.text("Row")])]))
     layout.didDraw()
     layout.estimatesNewWidths = true
     layout.waitForBlocks(of: String(repeating: "Words that wrap across lines. ", count: 60))
@@ -725,7 +725,7 @@ func textThatArrivesDuringTheFirstScreenShows() async throws {
     jobs.isHolding = false
     jobs.startNext()
     frames.run()
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(layout.allFragments().suffix(2).map(\.layout.text) == ["•\tOne more", "•\tTwo more"])
 }
 
@@ -736,9 +736,9 @@ func textThatArrivesDuringTheFirstScreenShows() async throws {
 func fullReplacementReplacesPlainText() async throws {
     let layout = DocumentLayout(width: LayoutSample.width, style: TextSize.standard.style)
     try layout.showPlainText("First")
-    await layout.laidOut()
+    await layout.waitForLayout()
     try layout.showPlainText("Other")
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(layout.allFragments().map(\.layout.text) == ["Other"])
 }
 
@@ -750,7 +750,7 @@ func plainTextTailEstimateCountsLineEndings() async throws {
     layout.synchronousBudget = .zero
     try layout.showPlainText(text)
     let estimate = layout.height
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(abs(estimate - layout.height) < layout.height / 10, "\(estimate) for \(layout.height)")
 }
 
@@ -758,7 +758,7 @@ func plainTextTailEstimateCountsLineEndings() async throws {
 @Test("A paragraph of short lines is estimated near its height while its blocks are unknown")
 func shortLineEstimateNearHeight() async {
     let text = (1...30).map { "Line \($0) of a long poem" }.joined(separator: "\n")
-    let layout = await laidOutAtOnce(TestDocument([.paragraph([.text(text)])]))
+    let layout = await makeLayoutAtOnce(TestDocument([.paragraph([.text(text)])]))
     let height = layout.height
     layout.waitForBlocks(of: text)
     #expect(abs(layout.height - height) < height / 10, "\(layout.height) for \(height)")
@@ -778,8 +778,8 @@ func firstScreenLeavesLongParagraphToTheJob() async {
     #expect(layout.allFragments().map(\.layout.text) == ["Short opening."])
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
-    let whole = await laidOutAtOnce(document)
+    await layout.waitForLayout()
+    let whole = await makeLayoutAtOnce(document)
     #expect(lines(of: layout) == lines(of: whole))
     #expect(layout.height == whole.height)
 }
@@ -798,17 +798,17 @@ func codeScrollsAsFarAsItsWidestLine() async throws {
     jobs.isHolding = false
     var shown = code(lastLineLength: 200)
     let layout = unlaidOut(shown, jobs: jobs)
-    await layout.laidOut()
+    await layout.waitForLayout()
     let unchanged = layout.allFragments().dropLast().map(\.serial)
     try #require(unchanged.count > 1)
     for length in [60, 80, 150, 120, 200] {
         let changed = code(lastLineLength: length)
         layout.update(from: shown, to: changed)
         shown = changed
-        await layout.laidOut()
+        await layout.waitForLayout()
         #expect(layout.allFragments().dropLast().map(\.serial) == unchanged)
         let fresh = unlaidOut(changed)
-        await fresh.laidOut()
+        await fresh.waitForLayout()
         let expected = try #require(fresh.cards(in: whole).first)
         #expect(layout.cards(in: whole).first?.content == expected.content, "\(length)")
     }
@@ -829,7 +829,7 @@ func codeCardKeepsEarlierStyleUntilTheTextChanges() async throws {
     let jobs = HeldJobs()
     jobs.isHolding = false
     let layout = unlaidOut(document, jobs: jobs)
-    await layout.laidOut()
+    await layout.waitForLayout()
     let card = try #require(layout.cards(in: whole).first)
     jobs.isHolding = true
     layout.setStyle(TextSize.largest.style)
@@ -838,9 +838,9 @@ func codeCardKeepsEarlierStyleUntilTheTextChanges() async throws {
     #expect(waiting.style.codeHeader == card.style.codeHeader)
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     let larger = unlaidOut(document, style: TextSize.largest.style)
-    await larger.laidOut()
+    await larger.waitForLayout()
     let largerCard = try #require(larger.cards(in: whole).first)
     #expect(largerCard.frame != card.frame)
     let restyled = try #require(layout.cards(in: whole).first)
@@ -855,7 +855,7 @@ func shortCardRoundsItsCornersByHalfItsHeight() async throws {
     style.codeHeader = nil
     style.codeBlockPadding = LayoutStyle.codeBlockInsets
     let layout = unlaidOut(codeBetweenParagraphs, style: style)
-    await layout.laidOut()
+    await layout.waitForLayout()
     let card = try #require(layout.cards(in: .infinite).first)
     let radius = try #require(style.codeBlockBackground?.cornerRadius)
     try #require(card.frame.height < 2 * radius)
@@ -871,7 +871,7 @@ func styleBeforeFirstLayoutPlacesCodeCardsInIt() async throws {
     layout.setStyle(TextSize.largest.style)
     layout.ensureLayout(in: 0..<2_000)
     let larger = unlaidOut(codeBetweenParagraphs, style: TextSize.largest.style)
-    await larger.laidOut()
+    await larger.waitForLayout()
     let largerCard = try #require(larger.cards(in: whole).first)
 
     #expect(layout.cards(in: whole).first?.frame == largerCard.frame)
@@ -888,7 +888,7 @@ func blockLaidOutDuringAStyleChangeTakesItsPadding() async throws {
     layout.setStyle(TextSize.largest.style)
     layout.ensureLayout(in: 0..<2_000)
     let larger = unlaidOut(codeBetweenParagraphs, style: TextSize.largest.style)
-    await larger.laidOut()
+    await larger.waitForLayout()
     let code = try #require(layout.allFragments().first { $0.card != nil })
     let largerCode = try #require(larger.allFragments().first { $0.card != nil })
     let card = try #require(layout.cards(in: whole).first)
@@ -906,7 +906,7 @@ func textBelowABlockLaidOutInANewStyleIsLaidOut() async throws {
     try #require(style.codeBlockPadding.bottom > 1)
     style.codeBlockPadding.bottom = 0
     let reference = unlaidOut(codeBetweenParagraphs, style: style)
-    await reference.laidOut()
+    await reference.waitForLayout()
     let closing = try #require(reference.allFragments().last)
     let layout = unlaidOut(codeBetweenParagraphs, jobs: HeldJobs())
     layout.synchronousBudget = .zero
@@ -927,7 +927,7 @@ func textLaidOutWhileAStyleJobWaitsKeepsTheStyleOfItsBlock() async throws {
         .code(info: "swift", lines: (0..<96).map { "let value\($0) = \($0)" })
     ])
     let reference = unlaidOut(document)
-    await reference.laidOut()
+    await reference.waitForLayout()
     let layout = unlaidOut(document, jobs: HeldJobs())
     layout.synchronousBudget = .zero
     layout.ensureLayout(in: 0..<200)
@@ -951,7 +951,7 @@ func jobReplacesTextLaidOutInTheEarlierStyleWhileItRan() async throws {
         .code(info: "swift", lines: (0..<96).map { "let value\($0) = \($0)" })
     ])
     let reference = unlaidOut(document, style: taller)
-    await reference.laidOut()
+    await reference.waitForLayout()
     let jobs = HeldJobs()
     let layout = unlaidOut(document, jobs: jobs)
     layout.synchronousBudget = .zero
@@ -963,7 +963,7 @@ func jobReplacesTextLaidOutInTheEarlierStyleWhileItRan() async throws {
     jobs.startNext()
     layout.ensureLayout(in: 0..<(first.top + first.layout.height + 100))
     try #require(layout.allFragments().count == 2)
-    await layout.laidOut()
+    await layout.waitForLayout()
 
     #expect(
         layout.allFragments().map(\.layout.height) == reference.allFragments().map(\.layout.height)
@@ -1148,7 +1148,7 @@ func textInViewStaysWhenTheFragmentsAboveEndFirst(opensWithALongLink: Bool) asyn
     let distance = try distanceAfterScrollingUp(layout, to: "Item 20", by: 470)
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     let after = try #require(layout.allFragments().first { $0.layout.text.hasSuffix("Item 20") })
 
     #expect(abs(after.top - layout.anchor - distance) < 0.5)
@@ -1189,7 +1189,7 @@ func textInViewStaysWhenTheBlockAboveEndsInALongFragment() async throws {
     let distance = try distanceAfterScrollingUp(layout, to: "Item 20", by: 470)
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     let after = try #require(layout.allFragments().first { $0.layout.text.hasSuffix("Item 20") })
 
     #expect(abs(after.top - layout.anchor - distance) < 0.5)
@@ -1279,7 +1279,7 @@ func anchorStaysOnTheTextUntilTheHostResizes() async throws {
     resize()
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     resize()
     let after = try #require(layout.allFragments().first { $0.id == item.id })
 
@@ -1345,7 +1345,7 @@ func textInViewStaysWhenShorterFragmentsAboveItStopAtALongFragment() async throw
     let distance = item.top - layout.anchor
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     let after = try #require(layout.allFragments().first { $0.id == item.id })
 
     #expect(abs(after.top - layout.anchor - distance) < 0.5)
@@ -1365,7 +1365,7 @@ func textInViewStaysWhenTheFirstFragmentIsTooLong() async throws {
     let distance = try distanceAfterScrollingUp(layout, to: "Item 20", by: 470)
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     let after = try #require(layout.allFragments().first { $0.layout.text.hasSuffix("Item 20") })
 
     #expect(abs(after.top - layout.anchor - distance) < 0.5)
@@ -1392,7 +1392,7 @@ func textInViewStaysWhenFragmentsAboveItReachABlockTooLongToLayOut() async throw
     let distance = item.top - layout.anchor
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     let after = try #require(layout.allFragments().first { $0.id == item.id })
 
     #expect(abs(after.top - layout.anchor - distance) < 0.5)
@@ -1424,7 +1424,7 @@ func textInViewStaysWhenFragmentsAboveItReachABlockWithAnEstimatedEnd() async th
     let distance = shown.top - layout.anchor
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     let after = try #require(layout.allFragments().first { $0.id == item.id })
 
     #expect(abs(after.top - layout.anchor - distance) < 0.5)
@@ -1474,7 +1474,7 @@ private func drawnLongDocument(jobs: HeldJobs) async -> (DocumentLayout, Range<C
     let document = longDocument()
     jobs.isHolding = false
     let layout = unlaidOut(document, jobs: jobs)
-    await layout.laidOut()
+    await layout.waitForLayout()
     layout.didDraw()
     let middle = (layout.height / 2).rounded()
     let visible = middle..<(middle + 600)
@@ -1539,7 +1539,7 @@ func blocksThatAScrollShowsGoIntoTheNextJob() async throws {
 func blocksOffScreenWaitWithTheirHeightsAtANewWidth() async throws {
     let jobs = HeldJobs()
     let (layout, visible) = await drawnLongDocument(jobs: jobs)
-    let narrow = await laidOutAtOnce(longDocument(), width: 150)
+    let narrow = await makeLayoutAtOnce(longDocument(), width: 150)
     let height = layout.height
     layout.estimatesNewWidths = true
     layout.keepHeightsOffScreen()
@@ -1552,7 +1552,7 @@ func blocksOffScreenWaitWithTheirHeightsAtANewWidth() async throws {
     #expect(narrow.height - layout.height < (narrow.height - height) / 2)
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(abs(layout.height - narrow.height) < 1)
 }
 
@@ -1730,7 +1730,7 @@ func aChangingFarBlockDoesNotHoldBackTheOthers() async throws {
     let jobs = HeldJobs()
     jobs.isHolding = false
     let layout = unlaidOut(documentWithALongParagraph(version: 0), jobs: jobs)
-    await layout.laidOut()
+    await layout.waitForLayout()
     layout.didDraw()
     ensureLayoutAsAView(layout, in: 0..<600)
     jobs.isHolding = true
@@ -1757,7 +1757,7 @@ func changingNearAndFarBlocksDoNotHoldBackTheOthers() async throws {
     jobs.isHolding = false
     var shown = documentWithALongParagraph(version: 0)
     let layout = unlaidOut(shown, jobs: jobs)
-    await layout.laidOut()
+    await layout.waitForLayout()
     layout.didDraw()
     ensureLayoutAsAView(layout, in: 0..<600)
     jobs.isHolding = true
@@ -1783,7 +1783,7 @@ func twoChangingFarBlocksDoNotHoldBackTheOthers() async throws {
     jobs.isHolding = false
     var shown = documentWithALongParagraph(version: 0, long: [30, 31])
     let layout = unlaidOut(shown, jobs: jobs)
-    await layout.laidOut()
+    await layout.waitForLayout()
     layout.didDraw()
     ensureLayoutAsAView(layout, in: 0..<600)
     jobs.isHolding = true
@@ -1813,7 +1813,7 @@ func changingFarBlocksGetTheirTurnsWhileNewBlocksArrive() async throws {
     jobs.isHolding = false
     var shown = documentWithALongParagraph(version: 0, long: [30, 60])
     let layout = unlaidOut(shown, jobs: jobs)
-    await layout.laidOut()
+    await layout.waitForLayout()
     layout.didDraw()
     ensureLayoutAsAView(layout, in: 0..<600)
     jobs.isHolding = true
@@ -1823,7 +1823,7 @@ func changingFarBlocksGetTheirTurnsWhileNewBlocksArrive() async throws {
         await nextChange(of: layout)
     }
     try #require(layout.hasCurrentLayout(in: 0..<layout.height))
-    var fartherBlockWasLaidOut = false
+    var fartherBlockHadLayout = false
     for version in 1...3 {
         let changed = documentWithALongParagraph(
             version: version,
@@ -1838,11 +1838,11 @@ func changingFarBlocksGetTheirTurnsWhileNewBlocksArrive() async throws {
             $0.layout.text.firstMatch(of: /^[0-9]+ Long/) != nil
         }
         try #require(long.count == 2)
-        fartherBlockWasLaidOut =
-            fartherBlockWasLaidOut || layout.hasCurrentLayout(in: long[1].top..<(long[1].top + 1))
+        fartherBlockHadLayout =
+            fartherBlockHadLayout || layout.hasCurrentLayout(in: long[1].top..<(long[1].top + 1))
     }
 
-    #expect(fartherBlockWasLaidOut)
+    #expect(fartherBlockHadLayout)
 }
 
 @MainActor
@@ -1922,7 +1922,7 @@ func readerMovedToTheEndOfShorterContentReturnsWhenItGrows() async throws {
     try #require(host.scrollView.contentOffset.y < place - 1)
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     host.resize()
     let after = try host.distance(to: row)
 
@@ -1945,7 +1945,7 @@ func readerStaysWhenTheEndOfShorterContentLandsOnTheirOffset() async throws {
     try #require(abs(host.scrollView.contentOffset.y - host.end) < 0.5)
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     host.resize()
 
     #expect(host.scrollView.contentOffset.y == place)
@@ -1966,7 +1966,7 @@ func viewAddedAfterTheReaderScrolledKeepsTheirPlace() async throws {
     host.resize()
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     host.resize()
 
     #expect(host.scrollView.contentOffset.y == place)
@@ -1979,7 +1979,7 @@ func viewJoiningAfterTheContentGotShorterKeepsTheReadersPlace() async throws {
     let (layout, tall) = rowsAndCode(jobs: jobs)
     let next = DocumentStorage(width: layout.width, style: TextSize.standard.style)
     next.update(text: "First\n\n", isComplete: false)
-    await next.layout.laidOut()
+    await next.layout.waitForLayout()
     let host = try ScrolledDocument(layout)
     host.attach()
     host.viewBelow = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: layout.width, height: 1))
@@ -1993,11 +1993,11 @@ func viewJoiningAfterTheContentGotShorterKeepsTheReadersPlace() async throws {
     try #require(host.scrollView.contentOffset.y < place - 1)
     host.scrollView.addSubview(try #require(host.viewBelow))
     next.append("Second\n\n")
-    await next.layout.laidOut()
+    await next.layout.waitForLayout()
     host.resize()
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     host.resize()
 
     #expect(host.scrollView.contentOffset.y == place)
@@ -2032,7 +2032,7 @@ func textInViewStaysWhenAChangeMovesItPastTheEndOfShorterContent() async throws 
     host.resize()
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     host.resize()
     let after = try host.distance(to: row)
 
@@ -2127,10 +2127,10 @@ private func notesAboveRows(
 
 /// Returns a laid-out document of short notes.
 @MainActor
-private func notes(_ count: Int, laidOut: Bool = true) -> DocumentLayout {
+private func notes(_ count: Int, hasLayout: Bool = true) -> DocumentLayout {
     let list = TestList(items: (0..<count).map { (nil, [.paragraph([.text("Note \($0)")])]) })
     let layout = unlaidOut(TestDocument([.list(list)]), jobs: HeldJobs())
-    if laidOut {
+    if hasLayout {
         layout.ensureLayout(in: 0..<1_000)
     }
     return layout
@@ -2165,7 +2165,7 @@ private func rowDistance(
 func replacementMeasuredBeforeTheResizeMovesTheOffsetByTheShownHeight() throws {
     let (host, view, rows) = try notesAboveRows()
     let (row, distance) = try rowDistance(in: host, view: view, rows: rows)
-    let replacement = notes(14, laidOut: false)
+    let replacement = notes(14, hasLayout: false)
     let estimate = replacement.height
     host.surface.layout = replacement
     replacement.ensureLayout(in: 0..<1_000)
@@ -2225,7 +2225,7 @@ func rowBelowAnEmptiedDocumentStaysWhenItsDocumentChangesBeforeTheLayout() throw
     let (row, distance) = try rowDistance(in: host, view: view, rows: rows)
     host.layout.restart(with: TestDocument([]))
     let offset = host.scrollView.contentOffset.y
-    host.resize(laysOut: false)
+    host.resize(performsLayout: false)
     try #require(host.scrollView.contentOffset.y < offset)
     rows.setStyle(TextSize.standard.style)
     host.resize()
@@ -2261,7 +2261,7 @@ func readerReturnsToTheirTextWhenTheTextAboveItMovesWhileTheContentIsShorter() a
     try #require(host.scrollView.contentOffset.y < heading.top)
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     host.resize()
     let after = try host.distance(to: heading)
 
@@ -2286,7 +2286,7 @@ func dragAfterUIKitMovedTheOffsetToAShorterEndKeepsTheOffset() async throws {
     try scrollView.touchDown()
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     host.resize()
 
     #expect(host.scrollView.contentOffset.y == offset)
@@ -2309,7 +2309,7 @@ func dragThatStartsBeforeTheResizeKeepsTheOffset() async throws {
     try #require(abs(offset - host.end) < 0.5)
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     try scrollView.touchDown()
     host.resize()
 
@@ -2331,7 +2331,7 @@ func scrollThatSetsTheBoundsMovesTheReadersPlace() async throws {
     host.resize()
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     host.resize()
 
     #expect(host.scrollView.contentOffset.y == 100)
@@ -2366,7 +2366,7 @@ func rowStaysWhenThePaddingAroundItReturnsBeforeTheViewLaysOut() throws {
     let distance = try host.distance(to: row)
     layout.setStyle(TextSize.standard.style)
     let offset = host.scrollView.contentOffset.y
-    host.resize(laysOut: false)
+    host.resize(performsLayout: false)
     try #require(host.scrollView.contentOffset.y < offset)
     layout.setStyle(padded)
     host.resize()
@@ -2425,7 +2425,7 @@ func readerAtTheTopStaysWhenTheDocumentFitsForAMoment() async throws {
     try #require(host.scrollView.contentSize.height <= host.scrollView.bounds.height)
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     host.resize()
     try #require(host.end > 0)
 
@@ -2442,7 +2442,7 @@ extension SelectionTests {
         let layout = document.layout
         let paragraphs = String(repeating: "Hello hello\n\n", count: 45)
         document.update(text: "# Title\n\n" + paragraphs, isComplete: false)
-        await layout.laidOut()
+        await layout.waitForLayout()
         let host = try ScrolledDocument(layout)
         host.attach()
         host.footer = 100
@@ -2460,12 +2460,12 @@ extension SelectionTests {
         }
         let top = try selectionTop()
         document.append(String(repeating: "Some more\n\n", count: 10))
-        await layout.laidOut()
+        await layout.waitForLayout()
         host.resize()
         var tall = style
         tall.headingPadding = style.headingPadding.map { _ in BlockPadding(top: 200, bottom: 0) }
         layout.setStyle(tall)
-        await layout.laidOut()
+        await layout.waitForLayout()
         host.resize()
         let after = try selectionTop()
 
@@ -2585,10 +2585,10 @@ func viewAtTheEndOfADraggedScrollViewLaysOutItsVisibleArea() throws {
     host.resize()
     let offset = host.scrollView.contentOffset.y
     let visible = offset..<(offset + host.scrollView.bounds.height)
-    let laidOut = layout.allFragments().filter { $0.layout.text.contains("Item") }
+    let fragments = layout.allFragments().filter { $0.layout.text.contains("Item") }
 
-    #expect(!laidOut.isEmpty)
-    #expect(laidOut.allSatisfy { visible.overlaps($0.top..<($0.top + $0.layout.height)) })
+    #expect(!fragments.isEmpty)
+    #expect(fragments.allSatisfy { visible.overlaps($0.top..<($0.top + $0.layout.height)) })
 }
 
 private final class DraggedScrollView: UIScrollView {
@@ -2645,8 +2645,8 @@ private final class ScrolledDocument {
 
     /// Gives the Markdown views their heights and lays them out, as the host does.
     ///
-    /// If `laysOut` is `false`, the views keep their layout until the next layout pass.
-    func resize(laysOut: Bool = true) {
+    /// If `performsLayout` is `false`, the views keep their layout until the next layout pass.
+    func resize(performsLayout: Bool = true) {
         surface.frame.size.height = surface.intrinsicContentSize.height
         var bottom = surface.frame.maxY
         if let viewBelow {
@@ -2655,7 +2655,7 @@ private final class ScrolledDocument {
             bottom = viewBelow.frame.maxY
         }
         scrollView.contentSize = CGSize(width: layout.width, height: bottom + footer)
-        guard laysOut else {
+        guard performsLayout else {
             return
         }
         surface.layoutIfNeeded()
@@ -3000,7 +3000,7 @@ func firstScreenAfterAStyleChangeLaysOutTextInView() async throws {
         .paragraph([.text("Second paragraph.")]),
     ])
     let reference = unlaidOut(document, style: style)
-    await reference.laidOut()
+    await reference.waitForLayout()
     let referenceFragments = reference.allFragments()
     try #require(referenceFragments.count == 3)
     let layout = unlaidOut(document, style: earlier, jobs: HeldJobs())
@@ -3022,7 +3022,7 @@ func reusedViewKeepsTheCurrentViewSubscribed() async throws {
         .paragraph([.text(String(repeating: "A much longer opening that wraps. ", count: 8))]),
         .list(TestList(items: (1...30).map { (nil, [.paragraph([.text("Item number \($0)")])]) })),
     ])
-    let layout = await laidOutAtOnce(short)
+    let layout = await makeLayoutAtOnce(short)
     let anchored = try #require(
         layout.allFragments().first { $0.layout.text.hasSuffix("Item number 20") }
     )
@@ -3036,7 +3036,7 @@ func reusedViewKeepsTheCurrentViewSubscribed() async throws {
     var shifts: [CGFloat] = []
     current.onAnchorShift = { shifts.append($0) }
     layout.update(from: short, to: long)
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(shifts.reduce(0, +) > 0)
 }
 
@@ -3053,6 +3053,6 @@ func fullReplacementDropsRunningLayouts() async {
     #expect(layout.allFragments().isEmpty)
     jobs.isHolding = false
     jobs.startNext()
-    await layout.laidOut()
+    await layout.waitForLayout()
     #expect(layout.allFragments().map(\.layout.text) == ["Second version"])
 }

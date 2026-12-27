@@ -26,7 +26,7 @@ pub struct TextWidths {
 }
 
 impl TextWidths {
-    /// Measures the text of an element on the lines that [`lay_out`](super::lay_out) gave it.
+    /// Measures the text of an element on the lines that [`layout`](super::layout) gave it.
     ///
     /// `words` are the ranges that `measured` finds in the text, each on one line and in the order
     /// of the text. A line can end before each piece of a formula but the first, so the parts of a

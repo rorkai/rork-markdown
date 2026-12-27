@@ -57,10 +57,10 @@ struct CodeHeaderTests {
 
         let document = DocumentStorage(width: 300, style: TextSize.standard.style)
         document.update(text: "```javascript\n", isComplete: false)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         document.update(text: "```javascript\nl", isComplete: false)
         #expect(document.layout.cards(in: .infinite).map(\.hasCode) == [false])
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         #expect(document.layout.cards(in: .infinite).map(\.hasCode) == [true])
     }
 
@@ -106,7 +106,7 @@ struct CodeHeaderTests {
     ) async throws -> (view: CardView, label: UILabel, line: CGRect?)? {
         let document = DocumentStorage(width: 300, style: style)
         document.update(text: text, isComplete: isComplete)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         let bounds = CGRect(x: 0, y: 0, width: 300, height: 400)
         guard let block = document.layout.cards(in: bounds).first else {
             return nil
