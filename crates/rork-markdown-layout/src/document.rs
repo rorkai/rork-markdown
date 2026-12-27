@@ -1,0 +1,552 @@
+//! Where the blocks of a document lie, while their text changes and is laid out.
+//!
+//! A [`DocumentLayout`] stacks the parts of a text that a [`DocumentContent`] splits into elements.
+//! A block without a layout has an estimated height. A host lays out elements on any thread and
+//! hands the fragments back with [`install`](DocumentLayout::install). Every change keeps the text
+//! at the reader's place where it is and tells how far that place moved.
+//!
+//! # Examples
+//!
+//! The blocks of a text have estimated heights at first.
+//!
+//! ```
+//! use std::sync::Arc;
+//!
+//! use rork_markdown_core::{Parser, TextMetrics};
+//! use rork_markdown_layout::block_text::ImageRequest;
+//! use rork_markdown_layout::document::{
+//!     BlockValues, DocumentLayout, DocumentOptions, DocumentStyle, Host,
+//! };
+//! use rork_markdown_layout::reply::{LayoutUnit as TextElement, ReplyLayout as DocumentContent};
+//!
+//! struct App;
+//!
+//! impl Host for App {
+//!     fn card_insets(&mut self, _: &TextElement, _: &Arc<DocumentStyle>, _: f64) -> Vec<f64> {
+//!         Vec::new()
+//!     }
+//!
+//!     fn image_size(&mut self, _: &TextElement, _: &ImageRequest) -> Option<(f64, f64)> {
+//!         None
+//!     }
+//! }
+//!
+//! let text = TextMetrics {
+//!     point_size: 17.0,
+//!     line_height: 22.0,
+//!     paragraph_spacing: 11.0,
+//!     block_spacing: 11.0,
+//! };
+//! let style = Arc::new(DocumentStyle {
+//!     body: text,
+//!     table: text,
+//!     quoted_table: text,
+//!     code: text,
+//!     letter_height: 16.0,
+//!     thematic_break_height: 1.0,
+//!     text_size: 0,
+//!     spacing: BlockValues { other: 11.0, ..BlockValues::default() },
+//!     padding: BlockValues::default(),
+//!     has_background: BlockValues::default(),
+//!     code_header_baseline: None,
+//! });
+//!
+//! let mut parser = Parser::new();
+//! let mut content = DocumentContent::new();
+//! let mut layout: DocumentLayout<()> =
+//!     DocumentLayout::new(320.0, style, DocumentOptions::default());
+//! let _ = parser.push(b"One\n\nTwo\n");
+//! let change = content.update(&mut parser);
+//! let change = layout.apply(&content, &change, false, true, &mut App);
+//! assert_eq!(change.earlier_height, Some(0.0));
+//! let places: Vec<_> = layout.blocks().collect();
+//! assert_eq!(places[1].top, places[0].height + 11.0);
+//! ```
+//!
+//! [`DocumentContent`]: crate::reply::ReplyLayout
+
+mod anchor;
+mod block;
+mod change;
+mod elements;
+mod estimate;
+mod install;
+mod place;
+mod resize;
+mod style;
+#[cfg(test)]
+mod tests;
+mod view;
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::Arc;
+
+use rork_markdown_core::TextCounts;
+
+use crate::block_text::ImageRequest;
+use crate::reply::LayoutUnit as TextElement;
+
+pub use block::{CardInsets, CardKind, Fragment, FragmentMetrics, MeasuredTable};
+pub use install::BlockLayoutResult;
+pub use style::{BlockValues, DocumentStyle};
+pub use view::{CodeEvent, CodeViewKind};
+
+use anchor::ElementPart;
+use block::{Block, PlacedFragment};
+
+/// How deep in points the ink of two neighbors may overlap before one of them moves.
+const INK_TOLERANCE: f64 = crate::unit::INK_TOLERANCE;
+
+/// The most UTF-16 code units of source in an element that a host lays out while a frame waits.
+const LARGEST_FRAME_ELEMENT: usize = 2_048;
+
+/// What a document asks its host.
+pub trait Host {
+    /// Returns where the text starts in each list, item and quote around the card of an element, as
+    /// [`card_insets`](crate::block_text::card_insets) describes, or nothing when the host does not
+    /// find a font.
+    fn card_insets(
+        &mut self,
+        element: &TextElement,
+        style: &Arc<DocumentStyle>,
+        width: f64,
+    ) -> Vec<f64>;
+
+    /// Returns the width and the height of the box of an image, or `None` when it shows its
+    /// alternative text.
+    fn image_size(&mut self, element: &TextElement, image: &ImageRequest) -> Option<(f64, f64)>;
+
+    /// Returns whether the app draws any code blocks with views of its own.
+    fn has_code_views(&self) -> bool {
+        false
+    }
+
+    /// Returns when a view of the app shows the code blocks in a language, or `None` when the
+    /// built-in block shows them.
+    fn code_view(&mut self, language: Option<&str>) -> Option<CodeViewKind> {
+        let _ = language;
+        None
+    }
+}
+
+/// What a document takes from its host for as long as it exists.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DocumentOptions {
+    /// The most in points that drawing can move the ink of a line down to put the line on a whole
+    /// pixel.
+    ///
+    /// It is half a point at 2 pixels per point and more, and a whole point at 1 pixel per point.
+    pub drawing_shift: f64,
+    /// Whether a new width gives every block an estimated height at once, also after a view has
+    /// drawn the document.
+    ///
+    /// A list that asks each row for its height as soon as the width of the row changes needs it.
+    /// Otherwise the document keeps its fragments until they are laid out at the new width.
+    pub estimates_new_widths: bool,
+}
+
+impl Default for DocumentOptions {
+    fn default() -> Self {
+        Self {
+            drawing_shift: 0.5,
+            estimates_new_widths: false,
+        }
+    }
+}
+
+/// The element of a block that a fragment shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FragmentId {
+    /// The id of the block.
+    pub block: u64,
+    /// Tells the block apart from an earlier one with the same id.
+    pub version: u64,
+    /// The index of the element in the block.
+    pub element: usize,
+}
+
+/// What a call changed for the views that show a document.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DocumentLayoutChange {
+    /// How far in points the content at the anchor moved down, or `None` when the views show the
+    /// latest places already.
+    pub anchor_shift: Option<f64>,
+    /// The height that the document had for its host before, or `None` when it did not change.
+    pub earlier_height: Option<f64>,
+}
+
+/// The place of a block or of a part of one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlockPlace {
+    /// The id of the block.
+    pub id: u64,
+    /// Tells the block apart from an earlier one with the same id.
+    pub version: u64,
+    /// The distance in points from the top of the document to the content of the block, below its
+    /// padding.
+    pub top: f64,
+    /// The height of the content.
+    pub height: f64,
+    /// The part of the height that is only an estimate, below the last fragment.
+    pub estimate: f64,
+    /// The space above the content.
+    pub top_padding: f64,
+    /// The space below the content.
+    pub bottom_padding: f64,
+    /// The distance from the top of the card to the end of the markers beside it, or 0 without
+    /// them.
+    pub marker_height: f64,
+    /// What lies on the card of the block, or `None` without a card.
+    pub card: Option<CardKind>,
+    /// The index of the element that the first fragment shows.
+    pub first_fragment: usize,
+    /// The number of fragments.
+    pub fragment_count: usize,
+}
+
+/// The place of a fragment.
+#[derive(Clone, Copy, Debug)]
+pub struct FragmentPlace<'a, T> {
+    /// The element that the fragment shows.
+    pub id: FragmentId,
+    /// Tells the fragment apart from every other one of the document.
+    pub serial: u64,
+    /// The distance in points from the top of the document.
+    pub top: f64,
+    /// The fragment.
+    pub fragment: &'a Fragment<T>,
+}
+
+/// The blocks of a document with their places.
+///
+/// `T` is what the host keeps for each fragment.
+#[derive(Debug)]
+pub struct DocumentLayout<T> {
+    options: DocumentOptions,
+    width: f64,
+    style: Arc<DocumentStyle>,
+    blocks: Vec<Block<T>>,
+    /// The indexes of the blocks by their ids.
+    indexes: HashMap<u64, usize>,
+    /// The number of blocks before the plain text that the parser did not read.
+    block_count: usize,
+    height: f64,
+    anchor: f64,
+    /// The height of the area that a view shows, from the anchor down.
+    visible_height: f64,
+    /// Where the anchor is in an element that waits for its layout at a new width.
+    anchor_in_element: Option<ElementPart>,
+    pixel_origin: f64,
+    selection: Option<(FragmentId, FragmentId)>,
+    /// How far the ink of any fragment so far reaches past its box.
+    ink_overflow: InkOverflow,
+    /// The formulas that showed their source while they were open, by the offsets of their opening
+    /// delimiters in ascending order.
+    ///
+    /// They keep their source, so that no formula turns from its source into its typeset form.
+    source_formulas: Vec<u32>,
+    text: TextProgress,
+    first_layout: FirstLayout,
+    /// Tells the results of jobs apart that started before a new width, style or document.
+    generation: u64,
+    next_serial: u64,
+    next_version: u64,
+    revision: u64,
+    reset_count: u64,
+    last_reset_removed_anchor: bool,
+    /// The height that the host knows.
+    reported_height: f64,
+    change: DocumentLayoutChange,
+    events: Vec<CodeEvent>,
+    dropped: Dropped<T>,
+}
+
+/// How much of its text a document has.
+#[derive(Debug, Default)]
+struct TextProgress {
+    /// The counts of the text whose blocks the document waits for.
+    awaited: Option<TextCounts>,
+    /// Whether the next change comes from checked task boxes.
+    awaits_edit: bool,
+    has_started: bool,
+    is_complete: bool,
+    update_count: u64,
+}
+
+/// How much of a document has been laid out and shown.
+#[derive(Debug, Default)]
+struct FirstLayout {
+    /// Whether any block has been laid out since the document forgot its blocks.
+    has_fragments: bool,
+    has_been_drawn: bool,
+}
+
+/// How far ink reaches past the boxes of fragments, in points.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct InkOverflow {
+    above: f64,
+    below: f64,
+    /// How far ink reaches below the advance of its fragment, which can be more than `below` where a
+    /// box reaches past its advance.
+    below_advance: f64,
+}
+
+/// What a document no longer shows, which can take long to free.
+///
+/// A host drops it on another thread.
+#[derive(Debug)]
+pub struct Dropped<T> {
+    fragments: Vec<Fragment<T>>,
+    blocks: Vec<Block<T>>,
+}
+
+impl<T> Default for Dropped<T> {
+    fn default() -> Self {
+        Self {
+            fragments: Vec::new(),
+            blocks: Vec::new(),
+        }
+    }
+}
+
+impl<T> Dropped<T> {
+    /// Returns whether there is nothing to free.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.fragments.is_empty() && self.blocks.is_empty()
+    }
+}
+
+impl<T> DocumentLayout<T> {
+    /// Creates an empty document whose text wraps at a width in points.
+    #[must_use]
+    pub fn new(width: f64, style: Arc<DocumentStyle>, options: DocumentOptions) -> Self {
+        Self {
+            options,
+            width: width.max(0.0),
+            style,
+            blocks: Vec::new(),
+            indexes: HashMap::new(),
+            block_count: 0,
+            height: 0.0,
+            anchor: 0.0,
+            visible_height: 0.0,
+            anchor_in_element: None,
+            pixel_origin: 0.0,
+            selection: None,
+            ink_overflow: InkOverflow::default(),
+            source_formulas: Vec::new(),
+            text: TextProgress::default(),
+            first_layout: FirstLayout::default(),
+            generation: 0,
+            next_serial: 1,
+            next_version: 1,
+            revision: 0,
+            reset_count: 0,
+            last_reset_removed_anchor: false,
+            reported_height: 0.0,
+            change: DocumentLayoutChange::default(),
+            events: Vec::new(),
+            dropped: Dropped::default(),
+        }
+    }
+
+    /// Returns the height in points, with estimates for the blocks that are not laid out.
+    #[must_use]
+    pub const fn height(&self) -> f64 {
+        self.height
+    }
+
+    /// Returns the width in points that the text wraps at.
+    #[must_use]
+    pub const fn width(&self) -> f64 {
+        self.width
+    }
+
+    /// Returns the distance in points from the top of the document to the content that stays in
+    /// place, such as the top of the visible area.
+    ///
+    /// A change that moves this content moves the anchor with it.
+    #[must_use]
+    pub const fn anchor(&self) -> f64 {
+        self.anchor
+    }
+
+    /// Sets the anchor and the height of the area that a view shows from there down.
+    pub const fn set_visible_area(&mut self, anchor: f64, height: f64) {
+        self.anchor = anchor;
+        self.visible_height = height;
+    }
+
+    /// Returns the height that the views round the places of the content from.
+    ///
+    /// It moves with the content at the anchor. A change above that content then moves everything
+    /// below by the same number of whole pixels.
+    #[must_use]
+    pub const fn pixel_origin(&self) -> f64 {
+        self.pixel_origin
+    }
+
+    /// Sets the first and the last fragment of the text that the reader selected.
+    ///
+    /// Their blocks and those in between keep their fragments at a new width until the new ones are
+    /// there, so a copy meanwhile has all of its text.
+    pub const fn set_selection(&mut self, selection: Option<(FragmentId, FragmentId)>) {
+        self.selection = selection;
+    }
+
+    /// Records that a view drew the document.
+    ///
+    /// From then on, a new width keeps the fragments until the new ones are there, unless
+    /// [`estimates_new_widths`](DocumentOptions::estimates_new_widths) is on.
+    pub const fn did_draw(&mut self) {
+        self.first_layout.has_been_drawn = true;
+    }
+
+    /// Returns the number that tells the results of jobs apart that started before a new width, a
+    /// new style or another document.
+    #[must_use]
+    pub const fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Returns how many changes the document has told its views of.
+    #[must_use]
+    pub const fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Returns how many times the document got more text or ended since its first text.
+    ///
+    /// Checked task boxes, or another text in its place, count only if they end the document.
+    #[must_use]
+    pub const fn update_count(&self) -> u64 {
+        self.text.update_count
+    }
+
+    /// Returns how many times an id of a block started to name another block, and whether the last
+    /// time removed the text at the anchor.
+    #[must_use]
+    pub const fn resets(&self) -> (u64, bool) {
+        (self.reset_count, self.last_reset_removed_anchor)
+    }
+
+    /// Returns the formulas that show their source, by the offsets of their opening delimiters in
+    /// ascending order.
+    #[must_use]
+    pub fn source_formulas(&self) -> &[u32] {
+        &self.source_formulas
+    }
+
+    /// Returns the places of the blocks from top to bottom.
+    pub fn blocks(&self) -> impl ExactSizeIterator<Item = BlockPlace> + '_ {
+        self.blocks.iter().map(|block| {
+            let padding = self.padding(block);
+            BlockPlace {
+                id: block.id,
+                version: block.version,
+                top: block.top,
+                height: block.height(),
+                estimate: block.estimate,
+                top_padding: padding.top,
+                bottom_padding: padding.bottom,
+                marker_height: block.marker_height,
+                card: block.card(),
+                first_fragment: block.first_fragment,
+                fragment_count: block.fragments.len(),
+            }
+        })
+    }
+
+    /// Returns the fragments whose boxes overlap some heights of the document, from top to bottom.
+    pub fn fragments(&self, heights: Range<f64>) -> impl Iterator<Item = FragmentPlace<'_, T>> {
+        let first = self.first_block_below(heights.start);
+        let blocks = self.blocks[first..].iter();
+        let end = heights.end;
+        blocks
+            .take_while(move |block| block.top < end)
+            .flat_map(move |block| {
+                let first = block.first_fragment_below(heights.start);
+                let shown = block.fragments[first..].iter().enumerate();
+                shown
+                    .map(move |(index, placed)| place(block, first + index, placed))
+                    .take_while(move |place| place.top < end)
+            })
+    }
+
+    /// Takes what the calls since the last one meant for the views of an app and for the code
+    /// highlighter.
+    #[must_use]
+    pub fn take_events(&mut self) -> Vec<CodeEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// Takes what the document no longer shows.
+    #[must_use]
+    pub fn take_dropped(&mut self) -> Dropped<T> {
+        std::mem::take(&mut self.dropped)
+    }
+
+    /// Returns the index of a block by its id.
+    fn index(&self, id: u64) -> Option<usize> {
+        self.indexes.get(&id).copied()
+    }
+
+    /// Returns the index of a block by its id, unless another block has taken the id since.
+    fn index_of_version(&self, id: u64, version: u64) -> Option<usize> {
+        self.index(id)
+            .filter(|&index| self.blocks[index].version == version)
+    }
+
+    /// Returns the index of the first block that ends below a height.
+    fn first_block_below(&self, height: f64) -> usize {
+        self.blocks
+            .partition_point(|block| self.content_bottom(block) <= height)
+    }
+
+    fn take_serial(&mut self) -> u64 {
+        let serial = self.next_serial;
+        self.next_serial += 1;
+        serial
+    }
+
+    /// Returns whether a later block or the end of the document closed a block.
+    fn is_finished(&self, index: usize) -> bool {
+        index + 1 < self.block_count || self.text.is_complete
+    }
+
+    /// Records that the views need to show the document again.
+    fn notify(&mut self, shift: f64) {
+        self.revision += 1;
+        let earlier = self.change.anchor_shift.unwrap_or(0.0);
+        self.change.anchor_shift = Some(earlier + shift);
+    }
+
+    /// Returns what the call that ends changed.
+    fn take_change(&mut self) -> DocumentLayoutChange {
+        let mut change = std::mem::take(&mut self.change);
+        if self.height.total_cmp(&self.reported_height).is_ne() {
+            change.earlier_height = Some(self.reported_height);
+            self.reported_height = self.height;
+        }
+        change
+    }
+}
+
+fn place<'a, T>(
+    block: &Block<T>,
+    position: usize,
+    placed: &'a PlacedFragment<T>,
+) -> FragmentPlace<'a, T> {
+    FragmentPlace {
+        id: FragmentId {
+            block: block.id,
+            version: block.version,
+            element: block.first_fragment + position,
+        },
+        serial: placed.serial,
+        top: block.top + placed.offset,
+        fragment: &placed.fragment,
+    }
+}

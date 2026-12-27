@@ -1,0 +1,342 @@
+use std::sync::Arc;
+
+use rork_markdown_core::{MathDelimiters, Parser, TextCounts, TextMetrics};
+
+use super::{
+    BlockLayoutResult, BlockPlace, BlockValues, CardInsets, CodeEvent, CodeViewKind,
+    DocumentLayout, DocumentLayoutChange, DocumentOptions, DocumentStyle, Fragment,
+    FragmentMetrics, Host, TextElement,
+};
+use crate::block_text::ImageRequest;
+use crate::reply::ReplyLayout as DocumentContent;
+
+const LINE_HEIGHT: f64 = 20.0;
+const SPACING: f64 = 10.0;
+
+struct App {
+    view: Option<CodeViewKind>,
+}
+
+impl Host for App {
+    fn card_insets(&mut self, element: &TextElement, _: &Arc<DocumentStyle>, _: f64) -> Vec<f64> {
+        element.card_containers.iter().map(|_| 24.0).collect()
+    }
+
+    fn image_size(&mut self, _: &TextElement, _: &ImageRequest) -> Option<(f64, f64)> {
+        None
+    }
+
+    fn has_code_views(&self) -> bool {
+        self.view.is_some()
+    }
+
+    fn code_view(&mut self, _: Option<&str>) -> Option<CodeViewKind> {
+        self.view
+    }
+}
+
+/// A document whose fragments have the heights that a test chooses.
+struct Page {
+    parser: Parser,
+    content: DocumentContent,
+    layout: DocumentLayout<()>,
+    app: App,
+}
+
+impl Page {
+    fn new(options: DocumentOptions) -> Self {
+        let text = TextMetrics {
+            point_size: 16.0,
+            line_height: LINE_HEIGHT,
+            paragraph_spacing: SPACING,
+            block_spacing: SPACING,
+        };
+        let style = DocumentStyle {
+            body: text,
+            table: text,
+            quoted_table: text,
+            code: text,
+            letter_height: 12.0,
+            thematic_break_height: 1.0,
+            text_size: 0,
+            spacing: BlockValues {
+                headings: [SPACING; 6],
+                code: SPACING,
+                math: SPACING,
+                table: SPACING,
+                thematic_break: SPACING,
+                other: SPACING,
+            },
+            padding: BlockValues::default(),
+            has_background: BlockValues::default(),
+            code_header_baseline: Some(17.0),
+        };
+        Self {
+            parser: Parser::with_math(MathDelimiters::ALL),
+            content: DocumentContent::new(),
+            layout: DocumentLayout::new(300.0, Arc::new(style), options),
+            app: App { view: None },
+        }
+    }
+
+    fn of(text: &str) -> Self {
+        let mut page = Self::new(DocumentOptions::default());
+        page.push(text);
+        page
+    }
+
+    fn push(&mut self, text: &str) -> DocumentLayoutChange {
+        let _ = self.parser.push(text.as_bytes());
+        self.update(false)
+    }
+
+    /// Shows another text in place of the one so far without saying so.
+    fn replace(&mut self, text: &str) -> DocumentLayoutChange {
+        self.parser = Parser::with_math(MathDelimiters::ALL);
+        self.push(text)
+    }
+
+    fn update(&mut self, is_complete: bool) -> DocumentLayoutChange {
+        let change = self.content.update(&mut self.parser);
+        self.layout
+            .apply(&self.content, &change, false, is_complete, &mut self.app)
+    }
+
+    /// Lays out every element of a block with the same sizes.
+    fn install(&mut self, index: usize, metrics: &FragmentMetrics) -> DocumentLayoutChange {
+        let result = self.result(index, metrics);
+        let generation = self.layout.generation();
+        self.layout.install(vec![result], generation, &mut self.app)
+    }
+
+    fn result(&self, index: usize, metrics: &FragmentMetrics) -> BlockLayoutResult<()> {
+        let block = &self.layout.blocks[index];
+        let elements = block.elements.items().iter();
+        BlockLayoutResult {
+            block: block.id,
+            version: block.version,
+            revision: block.revision,
+            earlier_revision: block.shown_revision,
+            first: 0,
+            fragments: elements
+                .map(|element| Fragment {
+                    element: Arc::clone(element),
+                    metrics: metrics.clone(),
+                    value: (),
+                })
+                .collect(),
+            table: None,
+            card_insets: CardInsets::default(),
+            keeps_fragments_after: false,
+            is_complete: true,
+        }
+    }
+
+    fn install_all(&mut self) {
+        for index in 0..self.layout.blocks.len() {
+            self.install(index, &height(LINE_HEIGHT));
+        }
+    }
+
+    fn blocks(&self) -> Vec<BlockPlace> {
+        self.layout.blocks().collect()
+    }
+
+    fn tops(&self) -> Vec<f64> {
+        self.layout.blocks().map(|block| block.top).collect()
+    }
+}
+
+fn height(height: f64) -> FragmentMetrics {
+    FragmentMetrics {
+        height,
+        advance: height,
+        ink: Some((2.0, height - 2.0)),
+        clear_ink: Some((2.0, height - 2.0)),
+        can_overflow: true,
+        first_baseline: Some(15.0),
+        ..FragmentMetrics::default()
+    }
+}
+
+#[track_caller]
+fn assert_near(value: f64, expected: f64) {
+    assert!((value - expected).abs() < 1e-9, "{value} is not {expected}");
+}
+
+#[test]
+fn the_text_at_the_anchor_stays_while_blocks_above_it_get_their_heights() {
+    let mut page = Page::of("One\n\nTwo\n\nThree\n\nFour\n");
+    page.install(2, &height(50.0));
+    let anchor = page.tops()[2] + 5.0;
+    page.layout.set_visible_area(anchor, 100.0);
+    let earlier_height = page.layout.height();
+    let growth = 77.0 - page.blocks()[0].height;
+    let change = page.install(0, &height(77.0));
+    assert_near(page.layout.anchor(), page.tops()[2] + 5.0);
+    assert_eq!(change.anchor_shift, Some(growth));
+    assert_eq!(change.earlier_height, Some(earlier_height));
+    assert_near(page.layout.pixel_origin(), growth);
+}
+
+#[test]
+fn a_streamed_text_places_its_blocks_as_the_whole_text_does() {
+    let text = "Before\n\n1. One\n   ```\n   code\n   ```\n   below\n2. Two\n\n| a | b |\n|---|---|\n\
+                | c | d |\n\n> Quote\n>\n> | e |\n> |---|\n\nAfter\n";
+    let mut whole = Page::of(text);
+    whole.install_all();
+    let mut streamed = Page::new(DocumentOptions::default());
+    for character in text.chars() {
+        streamed.push(character.encode_utf8(&mut [0; 4]));
+        streamed.install_all();
+    }
+    assert_eq!(streamed.tops(), whole.tops());
+    assert_near(streamed.layout.height(), whole.layout.height());
+}
+
+#[test]
+fn a_new_width_keeps_the_anchor_at_the_same_part_of_its_element() {
+    let mut page = Page::new(DocumentOptions {
+        estimates_new_widths: true,
+        ..DocumentOptions::default()
+    });
+    page.push(&format!("Above\n\n{}\n\nBelow\n", "word ".repeat(100)));
+    page.install(0, &height(LINE_HEIGHT));
+    page.install(1, &height(400.0));
+    page.layout.did_draw();
+    page.layout.set_visible_area(page.tops()[1] + 100.0, 300.0);
+    page.layout.set_width(150.0, &mut page.app);
+    let block = page.blocks()[1];
+    assert!(block.height > 700.0, "{block:?}");
+    assert_near(page.layout.anchor(), block.top + block.height / 4.0);
+    page.install(0, &height(60.0));
+    page.install(1, &height(1_000.0));
+    assert_near(page.layout.anchor(), page.tops()[1] + 250.0);
+}
+
+#[test]
+fn the_blocks_of_an_awaited_text_have_its_estimated_height() {
+    let text = "# Title\n\nSome words\n\n- One\n- Two\n\n```\ncode\n```\n";
+    let mut page = Page::new(DocumentOptions::default());
+    let counts = TextCounts::from_bytes(text.as_bytes());
+    page.layout.wait_for_blocks(counts, &mut page.app);
+    let height = page.layout.height();
+    assert!(height > 0.0);
+    page.push(text);
+    assert_eq!(page.blocks().len(), 4);
+    assert_near(page.layout.height(), height);
+}
+
+#[test]
+fn ink_below_a_line_moves_the_next_block_down_by_whole_points() {
+    let mut page = Page::of("One\n\nTwo\n");
+    let reaches = |bottom: f64| FragmentMetrics {
+        ink: Some((2.0, bottom)),
+        clear_ink: Some((2.0, bottom)),
+        ..height(LINE_HEIGHT)
+    };
+    page.install_all();
+    assert_eq!(page.tops(), [0.0, 30.0]);
+    page.replace("One.\n\nTwo\n");
+    page.install(0, &reaches(32.0));
+    assert_eq!(page.tops(), [0.0, 30.0]);
+    page.replace("One\n\nTwo\n");
+    page.install(0, &reaches(34.7));
+    assert_eq!(page.tops(), [0.0, 33.0]);
+}
+
+#[test]
+fn markers_share_the_baseline_of_the_card_beside_them() {
+    let mut page = Page::of("1. ```swift\n   code\n   ```\n");
+    page.install_all();
+    let [marker, card] = page.blocks()[..] else {
+        panic!("The list has a part for its marker and one for its code.");
+    };
+    let fragments: Vec<_> = page.layout.fragments(0.0..100.0).collect();
+    assert_near(fragments[0].top + 15.0, card.top - card.top_padding + 17.0);
+    assert_near(marker.top, card.top - card.top_padding);
+}
+
+#[test]
+fn results_for_an_earlier_text_or_width_change_nothing() {
+    let mut page = Page::of("- One\n- Two\n");
+    let earlier = page.result(0, &height(90.0));
+    let generation = page.layout.generation();
+    page.push("- Three\n");
+    page.install(0, &height(LINE_HEIGHT));
+    let places = page.blocks();
+    page.layout
+        .install(vec![earlier], generation, &mut page.app);
+    assert_eq!(page.blocks(), places);
+    let earlier = page.result(0, &height(90.0));
+    page.layout.set_width(200.0, &mut page.app);
+    let places = page.blocks();
+    page.layout
+        .install(vec![earlier], generation, &mut page.app);
+    assert_eq!(page.blocks(), places);
+    assert!(!page.layout.take_dropped().is_empty());
+}
+
+#[test]
+fn a_text_in_place_of_another_keeps_the_blocks_around_a_part_that_is_gone() {
+    let mut page = Page::of("- One\n  ```\n  code\n  ```\n\nTwo\n");
+    page.install_all();
+    let [_, _, last] = page.blocks()[..] else {
+        panic!("The list has a part for its text and one for its code.");
+    };
+    page.replace("- One\n\nTwo\n");
+    let blocks = page.blocks();
+    assert_eq!(blocks.len(), 2);
+    assert_eq!((blocks[1].id, blocks[1].version), (last.id, last.version));
+    assert_eq!(blocks[1].fragment_count, 1);
+    assert_near(blocks[1].top, 30.0);
+}
+
+#[test]
+fn a_view_of_an_app_shows_closed_code_until_its_text_changes() {
+    let mut page = Page::new(DocumentOptions::default());
+    page.app.view = Some(CodeViewKind::WhenClosed);
+    page.push("```swift\na\n```\n");
+    assert_eq!(page.layout.take_events(), []);
+    page.push("\nText\n");
+    let events = page.layout.take_events();
+    let [CodeEvent::ViewAdded { block, serial, .. }] = events[..] else {
+        panic!("The block below the code closes it: {events:?}");
+    };
+    page.install_all();
+    page.layout.view_is_ready(block, serial);
+    assert!(page.blocks()[0].card.is_some());
+    page.layout
+        .set_view_heights(&[(block, 64.0)], &mut page.app);
+    let code = page.blocks()[0];
+    assert_eq!(
+        (code.height, code.card, code.fragment_count),
+        (64.0, None, 0)
+    );
+    page.replace("```swift\nb\n");
+    assert_eq!(
+        page.layout.take_events(),
+        [CodeEvent::ViewRemoved { block, serial }]
+    );
+    assert!(page.blocks()[0].card.is_some());
+}
+
+#[test]
+fn a_live_view_goes_when_the_language_of_its_code_changes() {
+    let mut page = Page::new(DocumentOptions::default());
+    page.app.view = Some(CodeViewKind::Live);
+    page.push("```swift\na\n");
+    page.push("b");
+    let events = page.layout.take_events();
+    let [CodeEvent::ViewAdded { block, serial, .. }, changed] = events[..] else {
+        panic!("The first line of code adds the view: {events:?}");
+    };
+    assert_eq!(changed, CodeEvent::CodeChanged { block, line: 1 });
+    page.replace("```rust\na\n");
+    let events = page.layout.take_events();
+    assert!(events.contains(&CodeEvent::ViewRemoved { block, serial }));
+    assert!(matches!(
+        events.last(),
+        Some(CodeEvent::ViewAdded { serial: next, .. }) if *next != serial
+    ));
+}

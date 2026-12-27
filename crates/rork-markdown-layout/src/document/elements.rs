@@ -1,0 +1,235 @@
+//! The elements of a block with what a document reads of all of them together.
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use rork_markdown_core::{Record, RecordKind};
+
+use super::TextElement;
+use crate::block_text::{lines, segment_text};
+use crate::display_list::WritingDirection;
+use crate::reply::{LINES_PER_UNIT as LINES_PER_ELEMENT, PartContent};
+
+const LINE_FEED: u16 = 0x0A;
+const CARRIAGE_RETURN: u16 = 0x0D;
+
+/// The elements of a block or of a part of one, at least one of them.
+#[derive(Clone, Debug)]
+pub(super) struct Elements {
+    items: Vec<Arc<TextElement>>,
+    /// The counts of the elements before each element, and at the end those of all of them.
+    sums: Vec<ElementCounts>,
+}
+
+/// The counts of the text of some elements, which estimate their height.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ElementCounts {
+    /// The width of the text in half ems.
+    pub(super) half_ems: usize,
+    /// The number of paragraphs, headings, table rows and lines of code.
+    pub(super) paragraphs: usize,
+    pub(super) line_breaks: usize,
+    /// The number of elements that hold an image outside the cells of a table.
+    with_images: usize,
+}
+
+impl Elements {
+    pub(super) fn new(items: &[Arc<TextElement>]) -> Self {
+        let mut elements = Self {
+            items: items.to_vec(),
+            sums: vec![ElementCounts::default()],
+        };
+        elements.add_counts();
+        elements
+    }
+
+    /// Replaces the elements from an index on, but not the last `same_count` of them.
+    pub(super) fn replace(&mut self, first: usize, items: &[Arc<TextElement>], same_count: usize) {
+        let end = self.items.len().saturating_sub(same_count);
+        let first = first.min(end);
+        self.items.splice(first..end, items.iter().cloned());
+        self.sums.truncate(first + 1);
+        self.add_counts();
+    }
+
+    /// Adds the counts of the elements that have none yet.
+    fn add_counts(&mut self) {
+        let mut sum = self.sums.last().copied().unwrap_or_default();
+        for item in self.items.iter().skip(self.sums.len() - 1) {
+            sum.half_ems += item.counts.half_ems as usize;
+            sum.paragraphs += item.counts.paragraphs as usize;
+            sum.line_breaks += item.counts.line_breaks as usize;
+            sum.with_images += usize::from(item.has_images);
+            self.sums.push(sum);
+        }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub(super) fn items(&self) -> &[Arc<TextElement>] {
+        &self.items
+    }
+
+    /// Returns the counts of the text of some elements.
+    pub(super) fn counts(&self, range: Range<usize>) -> ElementCounts {
+        let last = self.items.len();
+        let start = self.sums[range.start.min(last)];
+        let end = self.sums[range.end.min(last)];
+        ElementCounts {
+            half_ems: end.half_ems.saturating_sub(start.half_ems),
+            paragraphs: end.paragraphs.saturating_sub(start.paragraphs),
+            line_breaks: end.line_breaks.saturating_sub(start.line_breaks),
+            with_images: end.with_images.saturating_sub(start.with_images),
+        }
+    }
+
+    /// Returns the elements in a range that hold an image outside the cells of a table.
+    pub(super) fn with_images(&self, range: Range<usize>) -> impl Iterator<Item = &TextElement> {
+        let count = self.counts(range.clone()).with_images;
+        let items = self.items.get(range).unwrap_or_default().iter();
+        items
+            .map(Arc::as_ref)
+            .filter(|item| item.has_images)
+            .take(count)
+    }
+
+    /// Returns the index of the first element with an image outside the cells of a table.
+    pub(super) fn first_with_images(&self) -> Option<usize> {
+        let first = self.sums.partition_point(|sum| sum.with_images == 0);
+        (first < self.sums.len()).then(|| first.saturating_sub(1))
+    }
+
+    /// Returns the record at the root of the block, or that of the card for a part that is a card.
+    fn root(&self) -> Option<&Record> {
+        self.items.first()?.records.first()
+    }
+
+    pub(super) fn kind(&self) -> Option<RecordKind> {
+        self.root().map(|root| root.kind)
+    }
+
+    /// Returns the level of a heading, or 0 for another block.
+    pub(super) fn heading_level(&self) -> u32 {
+        let heading = self.root().filter(|root| root.kind == RecordKind::Heading);
+        heading.map_or(0, |heading| heading.values[0])
+    }
+
+    /// Returns whether the elements are only the markers of the list items that start with the card
+    /// in the next part.
+    pub(super) fn is_marker(&self) -> bool {
+        let first = self.items.first();
+        first.is_some_and(|first| first.content == PartContent::Marker)
+    }
+
+    /// Returns whether a card lies inside lists and quotes.
+    pub(super) fn has_card_containers(&self) -> bool {
+        let first = self.items.first();
+        first.is_some_and(|first| !first.card_containers.is_empty())
+    }
+
+    /// Returns whether a card lies inside a quote.
+    pub(super) fn is_quoted(&self) -> bool {
+        self.items.first().is_some_and(|first| {
+            let mut containers = first.card_containers.iter();
+            containers.any(|container| container.kind == RecordKind::Quote)
+        })
+    }
+
+    pub(super) fn is_right_to_left(&self) -> bool {
+        let direction = self.items.first().and_then(|first| first.direction);
+        direction == Some(WritingDirection::RightToLeft)
+    }
+
+    /// Returns the index in the block of the record at the root of the elements.
+    pub(super) fn root_record(&self) -> usize {
+        self.items.first().map_or(0, |first| {
+            let root = first.containers.get(first.card_containers.len());
+            root.map_or(first.first_record, |root| root.record) as usize
+        })
+    }
+
+    /// Returns the word that names the language of a code block.
+    pub(super) fn code_language(&self) -> Option<&str> {
+        let root = self.root().filter(|root| root.kind == RecordKind::Code)?;
+        let info = self.items.first()?.string(root.values[0])?;
+        let word = info.split(char::is_whitespace).next()?;
+        (!word.is_empty()).then_some(word)
+    }
+
+    /// Returns the index of the line of a code block that holds the record at an index in the block.
+    pub(super) fn code_line_holding(&self, record: usize) -> usize {
+        if record == 0 {
+            return 0;
+        }
+        let after = self
+            .items
+            .partition_point(|item| item.first_record as usize <= record);
+        let index = after.saturating_sub(1);
+        let Some(element) = self.items.get(index) else {
+            return 0;
+        };
+        let first = element.first_record as usize + usize::from(element.children.is_none());
+        let before = record.saturating_sub(first);
+        let records = element.records.iter().skip(1).take(before);
+        index * LINES_PER_ELEMENT + records.filter(|record| ends_line(element, record)).count()
+    }
+
+    /// Returns a run of the lines of a code block, without the indexes past the last line.
+    pub(super) fn code_lines(&self, range: Range<usize>) -> Vec<Box<[u16]>> {
+        let first = range.start / LINES_PER_ELEMENT;
+        let mut result = Vec::new();
+        for (index, element) in self.items.iter().enumerate().skip(first) {
+            let start = index * LINES_PER_ELEMENT;
+            if start >= range.end {
+                break;
+            }
+            let text = segment_text(element, element.records.get(1..).unwrap_or_default());
+            let skipped = range.start.saturating_sub(start);
+            let shown = lines(&text).take(range.end - start).skip(skipped);
+            result.extend(shown.map(Box::from));
+        }
+        result
+    }
+}
+
+/// Returns the last code unit that a record of a code block shows.
+fn last_unit(element: &TextElement, record: &Record) -> Option<u16> {
+    segment_text(element, std::slice::from_ref(record))
+        .last()
+        .copied()
+}
+
+fn ends_line(element: &TextElement, record: &Record) -> bool {
+    last_unit(element, record).is_some_and(is_line_end)
+}
+
+const fn is_line_end(unit: u16) -> bool {
+    matches!(unit, LINE_FEED | CARRIAGE_RETURN)
+}
+
+/// The language and a run of the lines of a code block, which tell whether a change altered them.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct CodeExcerpt {
+    language: Option<Box<str>>,
+    range: Range<usize>,
+    lines: Vec<Box<[u16]>>,
+}
+
+impl CodeExcerpt {
+    pub(super) fn new(elements: &Elements, range: Range<usize>) -> Self {
+        Self {
+            language: elements.code_language().map(Box::from),
+            lines: elements.code_lines(range.clone()),
+            range,
+        }
+    }
+
+    /// Returns whether some elements are code with the same language and the same lines.
+    pub(super) fn matches(&self, elements: &Elements) -> bool {
+        elements.kind() == Some(RecordKind::Code)
+            && elements.code_language() == self.language.as_deref()
+            && elements.code_lines(self.range.clone()) == self.lines
+    }
+}
