@@ -9606,9 +9606,9 @@ fn a_formula_draws_its_glyphs_in_one_order_whichever_font_was_added_first()
         let mut fonts = vec![TestFont::new(&[("a", 500)]).instance()?; 3];
         fonts[usize::from(script)].point_size = 7.0;
         let mut layout = formula_of_glyphs(4);
-        layout.glyphs[1].point_size = 7.0;
+        layout.glyphs[0].point_size = 7.0;
         layout.glyphs[2].font = GlyphFont::Text(text_font);
-        let glyph_fonts = [math, script, text_font, math];
+        let glyph_fonts = [script, math, text_font, math];
         let runs = [StyleRun {
             font: text_font,
             ..one_run(text).remove(0)
@@ -9630,7 +9630,7 @@ fn a_formula_draws_its_glyphs_in_one_order_whichever_font_was_added_first()
                 .ok_or("a run names a font that the formula does not use")?;
         }
         let order: Vec<u16> = groups[0].runs.iter().map(|run| run.font).collect();
-        assert_eq!(order, [1, 2, 0]);
+        assert_eq!(order, [1, 0, 2]);
         drawn.push(groups);
     }
     assert_eq!(drawn[0], drawn[1]);

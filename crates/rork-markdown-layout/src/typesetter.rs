@@ -318,6 +318,7 @@
 
 use std::borrow::Cow;
 use std::cell::Cell;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -5271,8 +5272,10 @@ impl Typesetter {
     /// each glyph's origin from the line's start and its y below the baseline.
     ///
     /// The glyphs form a glyph run for each font instance, text style and kind of glyph, color or
-    /// outline. The instances come in the order in which the glyphs first use them. Their indices
-    /// give no fixed order, because they depend on which thread adds its font first.
+    /// outline. The largest instances come first, because the first run decides where a strikethrough
+    /// of the formula lies. Instances of one size come in the order in which the glyphs first use
+    /// them. Their indices give no fixed order, because they depend on which thread adds its font
+    /// first.
     fn stage_formula_glyphs(
         &mut self,
         fonts: &[FontInstance],
@@ -5294,9 +5297,12 @@ impl Typesetter {
                 used_fonts.push(input.glyph_fonts[glyph]);
             }
         }
-        let first_use = |font| used_fonts.iter().position(|&used| used == font);
-        self.formula_glyphs
-            .sort_by_cached_key(|&glyph| (first_use(input.glyph_fonts[glyph]), style(glyph)));
+        self.formula_glyphs.sort_by_key(|&glyph| {
+            let font = input.glyph_fonts[glyph];
+            let size = input.layout.glyphs[glyph].point_size.to_bits();
+            let first_use = used_fonts.iter().position(|&used| used == font);
+            (Reverse(size), first_use, style(glyph))
+        });
         let first_run = self.staged_runs.len();
         for (nth, &glyph) in self.formula_glyphs.iter().enumerate() {
             let math = &input.layout.glyphs[glyph];
