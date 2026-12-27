@@ -354,10 +354,11 @@ impl<T> DocumentLayout<T> {
 /// Rounds how far the anchor moves to a place in an element, whose heights count from the anchor.
 ///
 /// Whole distances keep the text sharp on a host whose lengths are whole pixels. The anchor can
-/// itself be a fraction, as a scroll position is. It stays inside the element, because it would
-/// otherwise go on following this one while a view shows the element beside it.
-fn whole_shift(shift: f64, element: Range<f64>) -> f64 {
-    let rounded = shift.round();
+/// itself be a fraction, as a scroll position is. Half a point always goes down, so that an anchor
+/// that has reached its place stays there at the next change. It stays inside the element, because
+/// it would otherwise go on following this one while a view shows the element beside it.
+pub(super) fn whole_shift(shift: f64, element: Range<f64>) -> f64 {
+    let rounded = (shift + 0.5).floor();
     if rounded < element.start {
         rounded + 1.0
     } else if rounded >= element.end && !element.is_empty() {

@@ -408,20 +408,34 @@ impl<T> Block<T> {
         let count = self.elements.len();
         let shown = self.fragments.first().zip(self.fragments.last());
         let Some((first, last)) = shown.filter(|_| self.is_current()) else {
-            let scale = self.height().max(0.0) / heights.before(count).max(1.0);
-            return (heights.before(element) * scale).floor();
+            let height = self.height().max(0.0);
+            return whole_share(height, heights.before(element), heights.before(count));
         };
         if element < self.first_fragment {
-            let above = heights.before(self.first_fragment).max(1.0);
-            return (heights.before(element) * (first.offset.max(0.0) / above)).floor();
+            let above = heights.before(self.first_fragment);
+            return whole_share(first.offset.max(0.0), heights.before(element), above);
         }
         if let Some(placed) = self.fragment(element) {
             return placed.offset;
         }
         let end = heights.before(self.fragments_end());
         let bottom = last.bottom();
-        let scale = (self.height() - bottom).max(0.0) / (heights.before(count) - end).max(1.0);
-        bottom + ((heights.before(element) - end) * scale).floor()
+        let below = (self.height() - bottom).max(0.0);
+        let above_element = heights.before(element) - end;
+        bottom + whole_share(below, above_element, heights.before(count) - end)
+    }
+}
+
+/// Returns how much of a height goes to the elements that take `estimate` of an estimated `sum`, in
+/// whole points and rounded down.
+///
+/// All elements together take exactly the height, which a product with a quotient can miss.
+pub(super) fn whole_share(height: f64, estimate: f64, sum: f64) -> f64 {
+    let sum = sum.max(1.0);
+    if estimate >= sum {
+        height
+    } else {
+        (estimate * (height / sum)).floor()
     }
 }
 

@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use rork_markdown_core::{MathDelimiters, Parser, TextCounts, TextMetrics};
 
+use super::anchor::whole_shift;
+use super::block::whole_share;
 use super::{
     BlockLayoutResult, BlockPlace, BlockValues, CardInsets, CodeEvent, CodeViewKind,
     DocumentLayout, DocumentLayoutChange, DocumentStyle, Fragment, FragmentMetrics, Host,
@@ -243,6 +245,18 @@ fn a_new_width_keeps_the_anchor_at_the_same_part_of_its_element() {
     page.install(0, &height(60.0));
     page.install(1, &height(1_000.0));
     assert_near(page.layout.anchor(), page.tops()[1] + 250.0);
+}
+
+#[test]
+fn an_anchor_half_a_point_from_its_place_moves_there_once() {
+    let shift = whole_shift(0.5, -10.0..11.0);
+    assert_near(shift, 1.0);
+    assert_near(whole_shift(0.5 - shift, -11.0..10.0), 0.0);
+}
+
+#[test]
+fn the_last_estimated_element_ends_at_the_bottom_of_its_block() {
+    assert_near(whole_share(29.0, 50.0, 50.0), 29.0);
 }
 
 #[test]
