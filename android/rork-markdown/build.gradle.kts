@@ -92,9 +92,22 @@ android {
     defaultConfig {
         minSdk = 29
         consumerProguardFiles("consumer-rules.pro")
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     testOptions {
+        managedDevices {
+            for (level in listOf(29, 34)) {
+                localDevices.create("api$level") {
+                    device = "Pixel 4"
+                    apiLevel = level
+                    systemImageSource = "aosp"
+                }
+            }
+            groups.create("emulators") {
+                targetDevices.addAll(localDevices)
+            }
+        }
         unitTests.all {
             it.useJUnitPlatform()
             it.dependsOn(buildTestCore)
@@ -132,6 +145,8 @@ kotlin {
 }
 
 dependencies {
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.kotlin.test.junit4)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.kotlin.test.junit5)
     testRuntimeOnly(libs.junit.platform.launcher)
