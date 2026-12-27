@@ -4,7 +4,7 @@
 
 A change is proven by running it where people meet it, before its pull request opens. Unit tests you wrote are not that run.
 
-- A change to how something looks or behaves runs in the demo app on a simulator. The pull request shows a screenshot or a recording of each changed state.
+- A change to how something looks or behaves runs in the demo app on a simulator or an emulator. The pull request shows a screenshot or a recording of each changed state.
 - A change that claims a speedup, or touches code that runs for every streamed update, runs the benchmark before and after.
 - A change to what the library renders for some input runs the parity harness on the shared documents. The pull request names each difference it keeps on purpose.
 - A change to tooling, configuration or documentation is proven by running it. A new or changed check adds a sample it rejects and a sample it accepts to its tests, which `make check-rust` runs for the `xtask` crate and `make test-check-swift` runs for `ios/CheckSwift`, so the pull request does not need to paste their output.
@@ -78,6 +78,8 @@ The demo app in `ios/Demo` shows the `Markdown` view in a chat, the way an app u
 The sample documents are invented, and their links point only to example.com.
 
 `StreamingDocument.swift` is the example that the overview of the DocC documentation quotes and the README links to. It is a file of the app so that it always compiles. A change to it goes into the overview as well.
+
+The demo app for Android in `android/demo` shows a `MarkdownView` in a `ScrollView`, with an English and an Arabic text that show whole or in pieces. `make demo-android` builds it in Release, where R8 shrinks it as in an app from a store, and installs it on every device and emulator that adb finds. On Android 10 and 11, where the view draws no text yet, the app says so above it.
 
 ## Benchmarks
 

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <bool name="is_light">true</bool>
+    <style name="DemoTheme" parent="android:Theme.DeviceDefault.DayNight">
+        <item name="android:statusBarColor">?android:attr/colorBackground</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowLightStatusBar">@bool/is_light</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>

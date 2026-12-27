@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Markdown demo</string>
+    <string name="english">English</string>
+    <string name="arabic">Arabic</string>
+    <string name="stream">Stream</string>
+    <string name="no_text_yet">The text below stays empty on this version of Android. The library draws text on Android 12 and later so far.</string>
+</resources>

@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "rork-markdown-android"
-include(":rork-markdown")
+include(":rork-markdown", ":demo")

@@ -130,7 +130,7 @@ BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 GEOMETRY ?= .build/document-geometry
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link install-ndk check-android test-android check xcframework benchmark-build benchmark benchmark-core document-geometry demo-build demo fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font math-references notices check-notices release-archive check-release
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link install-ndk check-android test-android check xcframework benchmark-build benchmark benchmark-core document-geometry demo-build demo demo-android fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font math-references notices check-notices release-archive check-release
 
 setup:
 	mise install
@@ -379,6 +379,9 @@ check-android: install-ndk
 	$(GRADLE) build
 	scripts/check-build-paths.sh $(ANDROID_AAR)
 	scripts/check-android-library.sh $(ANDROID_AAR)
+
+demo-android: install-ndk
+	$(GRADLE) :demo:installRelease
 
 test-android:
 	mise exec -- android/scripts/install-sdk-packages.sh ndk emulator
