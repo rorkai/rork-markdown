@@ -651,6 +651,45 @@ private func newWidthKeepsTheLineBelowTheAnchor(place: AnchorPlace) async throws
     #expect(abs(newDistance - (textTop(in: wide.layout) - distance)) < 1)
 }
 
+/// The caret of a line starts below the ink that reaches into it from above, its box does not.
+@MainActor
+@Test("A new width keeps a line in place whose upper neighbor had ink that reached into it")
+func newWidthKeepsALineBelowLowInk() async throws {
+    let lowMarks = String(repeating: "\u{0331}", count: 6)
+    let sentence = "Words before a g\(lowMarks) with low marks go on in the same line. "
+    let paragraph = TestBlock.paragraph([.text(String(repeating: sentence, count: 20))])
+    let document = TestDocument([paragraph, paragraph])
+    let narrowLayout = makePendingLayout(document, width: 150)
+    await narrowLayout.waitForLayout()
+    let narrow = narrowLayout.allFragments()[1].layout
+    let layout = makePendingLayout(document)
+    await layout.waitForLayout()
+    layout.didDraw()
+    let wide = layout.allFragments()[1]
+    func newLine(ofLine line: Int) -> Int {
+        let start = wide.layout.start(ofLine: line)
+        return narrow.lines.indices.last { narrow.start(ofLine: $0) <= start } ?? 0
+    }
+    func reach(intoLine line: Int, of layout: any LayoutFragment) -> CGFloat {
+        layout.heights(ofLine: line).lowerBound - layout.lines[line].bounds.minY
+    }
+    let line = try #require(
+        wide.layout.lines.indices.first {
+            reach(intoLine: $0, of: wide.layout) > 2
+                && reach(intoLine: newLine(ofLine: $0), of: narrow) < 1
+        }
+    )
+    let anchor = wide.top + wide.layout.lines[line].bounds.minY
+    ensureLayoutAsAView(layout, in: anchor..<(anchor + 400))
+    layout.estimatesNewWidths = true
+
+    layout.setWidth(150)
+    layout.ensureLayout(in: layout.anchor..<(layout.anchor + 400), followsAnchor: true)
+    let top = try #require(layout.allFragments().first { $0.id == wide.id }).top
+    let moved = top + narrow.lines[newLine(ofLine: line)].bounds.minY - layout.anchor
+    #expect(abs(moved) < 1, "The line moved by \(moved)")
+}
+
 @MainActor
 @Test(
     "A new width keeps a paragraph on screen that is too long to lay out within a frame",

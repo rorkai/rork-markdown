@@ -1716,18 +1716,22 @@ package final class DocumentLayout {
             distanceAbove = max(0, -y)
             part = layout.height > 0 ? min(max(y / layout.height, 0), 1) : 0
             let line = layout.lines.firstIndex { $0.bounds.minY > y - 1 }
-            self.lineStart =
-                lineStart ?? line.map(layout.start(ofLine:))
-            distanceToText =
-                layout.lines.isEmpty ? nil : Self.textTop(from: self.lineStart, in: layout) - y
+            self.lineStart = lineStart ?? line.map(layout.start(ofLine:))
+            distanceToText = Self.textTop(from: self.lineStart, in: layout).map { $0 - y }
         }
 
-        /// Returns the distance of the text that the reader reads on from below the top of a fragment.
+        /// Returns the distance of the text that the reader reads on from below the top of a
+        /// fragment, or `nil` if the fragment has no lines.
         private static func textTop(
             from lineStart: Int?,
             in layout: any LayoutFragment
-        ) -> CGFloat {
-            lineStart.map { layout.caretRect(at: $0).minY } ?? layout.height
+        ) -> CGFloat? {
+            let lines = layout.lines
+            guard let lineStart, !lines.isEmpty else {
+                return lines.isEmpty ? nil : layout.height
+            }
+            let line = lines.indices.last { layout.start(ofLine: $0) <= lineStart } ?? 0
+            return lines[line].bounds.minY
         }
 
         /// Returns the distance of the anchor below the top of the fragment while only an estimate of
@@ -1741,8 +1745,10 @@ package final class DocumentLayout {
 
         /// Returns the distance of the anchor below the top of the fragment in its new layout.
         func distance(in layout: any LayoutFragment) -> CGFloat {
-            distanceToText.map { Self.textTop(from: lineStart, in: layout) - $0 }
-                ?? distance(atEstimatedHeight: layout.height)
+            guard let distanceToText, let top = Self.textTop(from: lineStart, in: layout) else {
+                return distance(atEstimatedHeight: layout.height)
+            }
+            return top - distanceToText
         }
     }
 
