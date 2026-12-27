@@ -70,6 +70,7 @@ package final class CardView: UIView, UIScrollViewDelegate {
     private let copyButton = UIButton(type: .system)
     private let headerBorder = UIView()
     private var card: BlockBackground?
+    private var edgeBorder: EdgeBorderLayer?
     private var symbolSize: CGFloat = 0
     private var isConfiguring = false
 
@@ -213,9 +214,15 @@ package final class CardView: UIView, UIScrollViewDelegate {
         if card != block.background {
             card = block.background
             layer.cornerRadius = card?.cornerRadius ?? 0
-            layer.borderWidth = card?.borderWidth ?? 0
+            edgeBorder?.removeFromSuperlayer()
+            edgeBorder = EdgeBorderLayer(of: card)
+            if let edgeBorder {
+                layer.addSublayer(edgeBorder)
+            }
+            layer.borderWidth = edgeBorder == nil ? card?.borderWidth ?? 0 : 0
             updateColors(traits: traits)
         }
+        edgeBorder?.frame = layer.bounds
         let headerHeight = configureHeader(block, width: frame.width, scale: traits.displayScale)
         let scrollFrame = CGRect(
             x: 0,
@@ -341,6 +348,7 @@ package final class CardView: UIView, UIScrollViewDelegate {
     func updateColors(traits: UITraitCollection) {
         layer.backgroundColor = card?.color.resolvedColor(with: traits).cgColor
         layer.borderColor = card?.borderColor.resolvedColor(with: traits).cgColor
+        edgeBorder?.fillColor = layer.borderColor
     }
 
     /// Tells the card that a touch landed on its content, as ``touchRecognizer`` does.

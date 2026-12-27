@@ -3306,10 +3306,11 @@ package final class ReplyLayout {
             return nil
         }
         let entry = entries[position]
-        let border = kind.background(in: styleReference(of: entry).style)?.borderWidth ?? 0
+        let background = kind.background(in: styleReference(of: entry).style)
         let card = cardExtent(of: entry)
-        let left = max(0, card.lowerBound + border)
-        return CardInterior(id: id, columns: left..<max(left, card.upperBound - border))
+        let left = max(0, card.lowerBound + (background?.borderWidth(on: .left) ?? 0))
+        let right = card.upperBound - (background?.borderWidth(on: .right) ?? 0)
+        return CardInterior(id: id, columns: left..<max(left, right))
     }
 
     /// Counts the units of a block.

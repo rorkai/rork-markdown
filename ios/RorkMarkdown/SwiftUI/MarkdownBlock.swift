@@ -31,6 +31,7 @@ public struct MarkdownBlock: Hashable, Sendable {
     var cornerRadius: CGFloat = 0
     var borderColor: Color?
     var borderWidth: CGFloat = 0
+    var borderEdges = Set(Edge.allCases)
     var spacingBelow: CGFloat?
 
     /// Returns the block with a font for its text.
@@ -181,20 +182,40 @@ public struct MarkdownBlock: Hashable, Sendable {
         return block
     }
 
-    /// Returns the block with a line of a color along the edge of its background.
+    /// Returns the block with a line of a color along edges of its background, in place of any
+    /// border that it has.
     ///
-    /// The line follows the corners of the background. Its color follows the appearance and the
-    /// contrast setting of the view without a new layout. A block without a background color draws
-    /// the line around a clear box.
+    /// The line lies inside the edges, over the padding of the block. It adds no space to the block,
+    /// so the padding makes the room for it. This example draws a line of 1 point below a heading and
+    /// leaves 6 points between the two.
+    ///
+    /// ```swift
+    /// configuration.content
+    ///     .padding(.bottom, 7)
+    ///     .border(Color(.separator), edges: .bottom)
+    /// ```
+    ///
+    /// The leading and trailing edges follow the layout direction of the view. A border on all edges
+    /// follows the rounded corners of the background. On some of the edges, each line is straight,
+    /// and the rounded corners cut off its ends.
+    ///
+    /// The color follows the appearance and the contrast setting of the view without a new layout. A
+    /// block without a background color draws the lines along the edges of a clear box.
     ///
     /// - Parameters:
     ///   - color: The color of the line.
-    ///   - width: The width of the line in points, inside the edge of the background.
+    ///   - width: The width of the line in points.
+    ///   - edges: The edges that get the line.
     /// - Returns: A copy of the block with the border.
-    public func border(_ color: Color, width: CGFloat = 1) -> MarkdownBlock {
+    public func border(
+        _ color: Color,
+        width: CGFloat = 1,
+        edges: Edge.Set = .all
+    ) -> MarkdownBlock {
         var block = self
         block.borderColor = color
         block.borderWidth = width
+        block.borderEdges = Set(Edge.allCases.filter { edges.contains(Edge.Set($0)) })
         return block
     }
 
