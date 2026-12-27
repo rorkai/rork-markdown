@@ -1,3 +1,4 @@
+mod line;
 mod next;
 
 use std::sync::Arc;
@@ -13,13 +14,50 @@ use super::{
 };
 use crate::block_text::ImageRequest;
 use crate::content::{DocumentContent, DocumentContentChange};
+use crate::fragment::{FragmentLines, LineStart};
 use crate::table::TableColumns;
 
 const LINE_HEIGHT: f64 = 20.0;
 const SPACING: f64 = 10.0;
 
+/// The lines of a fragment.
+#[derive(Clone, Debug, Default)]
+struct Lines(Vec<LineStart>);
+
+impl Lines {
+    /// Breaks a text of letters that are 8 wide.
+    fn of(length: usize, width: f64, line_height: f64) -> Self {
+        let line_of = |letter: u32| (f64::from(letter) * 8.0 / width).floor();
+        let letters = 0..u32::try_from(length).unwrap_or(u32::MAX);
+        let starts = letters.filter(|&letter| letter == 0 || line_of(letter) > line_of(letter - 1));
+        let lines = starts.map(|letter| LineStart {
+            top: line_of(letter) * line_height,
+            text_start: letter,
+        });
+        Self(lines.collect())
+    }
+
+    fn height(&self, line_height: f64) -> f64 {
+        let lines = self.0.iter().filter(|line| line.top < 1_000.0);
+        lines.fold(line_height, |height, line| {
+            height.max(line.top + line_height)
+        })
+    }
+}
+
+impl FragmentLines for Lines {
+    fn line_starts(&self) -> impl Iterator<Item = LineStart> {
+        self.0.iter().copied()
+    }
+}
+
 struct App {
     view: Option<CodeViewKind>,
+    line_height: f64,
+    /// Returns the lines of every table row at a width.
+    row_lines: Option<fn(f64) -> Lines>,
+    /// Whether fragments say where their lines start.
+    has_lines: bool,
     /// How many more questions a layout asks before the app stops it.
     time: usize,
     /// The columns of every table row that the app laid out.
@@ -48,7 +86,7 @@ impl Host for App {
 struct Page {
     parser: Parser,
     content: DocumentContent,
-    layout: DocumentLayout<()>,
+    layout: DocumentLayout<Lines>,
     app: App,
 }
 
@@ -89,6 +127,9 @@ impl Page {
             layout: DocumentLayout::new(300.0, Arc::new(style)),
             app: App {
                 view: None,
+                line_height: LINE_HEIGHT,
+                row_lines: None,
+                has_lines: true,
                 time: 0,
                 row_columns: Vec::new(),
             },
@@ -144,7 +185,7 @@ impl Page {
         self.layout.install(vec![result], generation, &mut self.app)
     }
 
-    fn result(&self, index: usize, metrics: &FragmentMetrics) -> BlockLayoutResult<()> {
+    fn result(&self, index: usize, metrics: &FragmentMetrics) -> BlockLayoutResult<Lines> {
         let block = &self.layout.blocks[index];
         let elements = block.elements.items().iter();
         BlockLayoutResult {
@@ -157,7 +198,7 @@ impl Page {
                 .map(|element| Fragment {
                     element: Arc::clone(element),
                     metrics: metrics.clone(),
-                    value: (),
+                    value: Lines::default(),
                 })
                 .collect(),
             table: None,

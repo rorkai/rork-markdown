@@ -7,6 +7,7 @@ use super::{
     DocumentLayout, DocumentLayoutChange, DocumentStyle, FragmentId, Host, InkOverflow,
     LARGEST_FRAME_ELEMENT,
 };
+use crate::fragment::FragmentLines;
 
 /// The fragments that a document keeps at a new width or in a new style until the new ones are
 /// there.
@@ -42,7 +43,7 @@ struct Estimate {
     width_off_screen: Option<f64>,
 }
 
-impl<T> DocumentLayout<T> {
+impl<T: FragmentLines> DocumentLayout<T> {
     /// Lays out the whole document again at a new width in points, in a new style or both.
     ///
     /// A block that keeps its fragments also keeps their style and its height until it is laid out
@@ -61,6 +62,25 @@ impl<T> DocumentLayout<T> {
     /// when the document gets the same `Arc` back.
     ///
     /// The views of the app need a new measurement in a new style.
+    ///
+    /// # The line of the reader
+    ///
+    /// A reader reads on from the first line that starts at the [anchor](Self::anchor) or below it.
+    /// Once a view has drawn the document, this line keeps its distance from the anchor in the new
+    /// layout, unless `kept` is [`All`](KeptFragments::All). If every line of the element at the
+    /// anchor starts above it, the end of the element keeps its distance. Until the new layout is
+    /// there, the anchor stays at the same part of the estimated height.
+    ///
+    /// The document follows this text until the host moves the anchor by 1 or more in all. Until
+    /// then, another new width keeps the same text in place, even if it is now in the middle of a
+    /// line. The text therefore does not move by a line each time a phone turns and turns back. The
+    /// document looks for a line again if a new style moved the text within its element, or if the
+    /// element is gone.
+    ///
+    /// Hosts round scroll positions, so a line also counts if it starts less than 1 above the
+    /// anchor. A new width moves the anchor by whole numbers, so the text can be up to half of 1
+    /// away from its place if the lengths of the host are fractions. These numbers are in the unit
+    /// that the host lays out in, which can be a point or a pixel.
     pub fn set_width_and_style(
         &mut self,
         width: f64,
@@ -86,7 +106,7 @@ impl<T> DocumentLayout<T> {
         let anchor = if estimates.is_none() {
             self.locate_anchor(None)
         } else {
-            self.locate_anchor_in_element()
+            self.locate_anchor_by_text()
         };
         self.width = width;
         self.style = style;

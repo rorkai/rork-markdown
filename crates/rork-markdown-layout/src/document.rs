@@ -47,6 +47,7 @@
 //!     BlockValues, DocumentLayout, DocumentStyle, Host,
 //! };
 //! use rork_markdown_layout::content::{DocumentContent, TextElement};
+//! use rork_markdown_layout::fragment::LayoutFragment;
 //!
 //! struct App;
 //!
@@ -85,7 +86,7 @@
 //!
 //! let mut parser = Parser::new();
 //! let mut content = DocumentContent::new();
-//! let mut layout: DocumentLayout<()> = DocumentLayout::new(320.0, style);
+//! let mut layout: DocumentLayout<LayoutFragment> = DocumentLayout::new(320.0, style);
 //! let _ = parser.push(b"One\n\nTwo\n");
 //! let change = content.update(&mut parser);
 //! let change = layout.apply(&content, &change, false, true, &mut App);
@@ -133,7 +134,7 @@ pub use style::{BlockValues, DocumentStyle};
 pub use view::{CodeEvent, CodeViewKind};
 pub use visible::VisibleAreaOptions;
 
-use anchor::{ElementPart, vertical_extent};
+use anchor::{PlaceInElement, vertical_extent};
 use block::{Block, PlacedFragment};
 use first::{FirstLayout, FirstScreen};
 use queue::Queue;
@@ -249,7 +250,9 @@ pub struct FragmentPlace<'a, T> {
 
 /// The blocks of a document with their places.
 ///
-/// `T` is what the host keeps for each fragment.
+/// `T` is what the host keeps for each fragment. The document finds the reader's line by it at a
+/// new width, so the calls that can move the text need its
+/// [`FragmentLines`](crate::fragment::FragmentLines).
 #[derive(Debug)]
 pub struct DocumentLayout<T> {
     width: f64,
@@ -272,8 +275,14 @@ pub struct DocumentLayout<T> {
     earlier_visible_height: Option<f64>,
     /// The part of the document that a view shows at the end of its scroll view.
     scroll_end_area: Option<Range<f64>>,
-    /// Where the anchor is in an element that waits for its layout at a new width.
-    anchor_in_element: Option<ElementPart>,
+    /// Where the anchor is in or above an element that waits for its layout at a new width.
+    anchor_in_element: Option<PlaceInElement>,
+    /// The place by the text that the reader read on from before the latest new width, until they
+    /// scroll.
+    ///
+    /// The anchor follows this element, because a fragment above it that still has the earlier
+    /// width can hold the anchor and change its height later.
+    reader_place: Option<PlaceInElement>,
     pixel_origin: f64,
     selection: Option<(FragmentId, FragmentId)>,
     /// How far the ink of any fragment so far reaches past its box.
@@ -367,6 +376,7 @@ impl<T> DocumentLayout<T> {
             earlier_visible_height: None,
             scroll_end_area: None,
             anchor_in_element: None,
+            reader_place: None,
             pixel_origin: 0.0,
             selection: None,
             ink_overflow: InkOverflow::default(),
@@ -410,6 +420,9 @@ impl<T> DocumentLayout<T> {
     }
 
     /// Sets the anchor and the height of the area that a view shows from there down.
+    ///
+    /// The anchor is where the reader reads from, such as the lower edge of a bar that covers the
+    /// top of the view.
     pub const fn set_visible_area(&mut self, anchor: f64, height: f64) {
         self.anchor = anchor;
         self.visible_height = height;

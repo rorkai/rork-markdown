@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use super::block::{Block, PlacedFragment};
 use super::{CardInsets, DocumentLayout, DocumentLayoutChange, Fragment, Host, MeasuredTable};
+use crate::fragment::FragmentLines;
 use crate::table::TableColumns;
 
 /// The fragments that a layout of a block gave.
@@ -32,7 +33,7 @@ pub struct BlockLayoutResult<T> {
     pub is_complete: bool,
 }
 
-impl<T> DocumentLayout<T> {
+impl<T: FragmentLines> DocumentLayout<T> {
     /// Puts the results of a job in place, unless the document changed its generation since the job
     /// started.
     pub fn install(
@@ -159,7 +160,7 @@ impl<T> DocumentLayout<T> {
         let kept = if result.keeps_fragments_after {
             let fits = result.is_complete
                 && result.earlier_revision == block.shown_revision
-                && self.shows_every_element(block);
+                && block.shows_every_element(&self.style);
             fits.then_some(result.first)?
         } else if block.first_fragment != 0
             || !Arc::ptr_eq(self.style_of(block), &self.style)
@@ -174,14 +175,6 @@ impl<T> DocumentLayout<T> {
             return None;
         };
         (result.first <= kept && kept <= block.fragments.len()).then_some(kept)
-    }
-
-    /// Returns whether a block shows every element of the text that it shows, in the latest style.
-    pub(super) fn shows_every_element(&self, block: &Block<T>) -> bool {
-        let style = block.fragments_style();
-        block.first_fragment == 0
-            && !block.is_partial
-            && style.is_some_and(|style| Arc::ptr_eq(style, &self.style))
     }
 }
 

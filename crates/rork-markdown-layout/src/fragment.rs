@@ -149,6 +149,39 @@ pub struct LayoutInput<'a, G: ?Sized> {
     pub scrolls_formulas: bool,
 }
 
+/// A fragment that knows where its lines start.
+///
+/// A [document](crate::document::DocumentLayout) finds the text that the reader sees by these lines
+/// when its width changes.
+pub trait FragmentLines {
+    /// Returns where each line starts, in the order of the text.
+    ///
+    /// Without lines, the anchor keeps its part of the height of the element.
+    ///
+    /// The document leaves out lines that start outside the box of the fragment. With lines in
+    /// another order or with other wrong places, the reader can see another part of the text after
+    /// a new width, and nothing else goes wrong. The iterator has to end.
+    fn line_starts(&self) -> impl Iterator<Item = LineStart>;
+}
+
+impl FragmentLines for LayoutFragment {
+    fn line_starts(&self) -> impl Iterator<Item = LineStart> {
+        self.lines.iter().map(|line| LineStart {
+            top: line.top,
+            text_start: line.text_start,
+        })
+    }
+}
+
+/// Where a line of a fragment starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LineStart {
+    /// The top of the line's box, from the top of the fragment.
+    pub top: f64,
+    /// The offset of the line's first character in the text that the fragment shows.
+    pub text_start: u32,
+}
+
 /// A line of a fragment.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Line {

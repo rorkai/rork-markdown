@@ -282,6 +282,16 @@ impl<T> Block<T> {
         style.filter(|_| !self.fragments.is_empty())
     }
 
+    /// Returns whether the block shows every element of the text that it shows, in the latest
+    /// style.
+    pub(super) fn shows_every_element(&self, latest: &Arc<DocumentStyle>) -> bool {
+        self.first_fragment == 0
+            && !self.is_partial
+            && self
+                .fragments_style()
+                .is_some_and(|style| Arc::ptr_eq(style, latest))
+    }
+
     /// Returns the height of the view, or of the fragments and the estimate below them.
     pub(super) fn height(&self) -> f64 {
         let view = self.view.as_ref().filter(|view| view.is_shown());
