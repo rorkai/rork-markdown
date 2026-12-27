@@ -137,9 +137,9 @@ public struct Markdown: View {
     /// ```
     ///
     /// The view takes the layout only if it is exactly as wide as `width` and has the same font,
-    /// styles, highlighter and image renderer. Read `environment` in a view under the modifiers that
-    /// style your Markdown, because it carries all of these. A view that differs in any of them lays
-    /// out the text itself, as it does without this call.
+    /// styles, math delimiters, highlighter and image renderer. Read `environment` in a view under
+    /// the modifiers that you put on your Markdown, because it carries all of these. A view that
+    /// differs in any of them lays out the text itself, as it does without this call.
     ///
     /// The layout waits at most 5 seconds until a view on the screen shows it. All waiting texts
     /// together take at most 32 MB, which is enough for about 350 KB of text, and the oldest ones go
