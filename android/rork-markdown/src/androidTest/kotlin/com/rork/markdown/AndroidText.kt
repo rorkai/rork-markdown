@@ -1,0 +1,26 @@
+package com.rork.markdown
+
+import android.annotation.TargetApi
+import android.graphics.fonts.Font
+import android.graphics.text.TextRunShaper
+import android.os.Build
+import android.text.TextDirectionHeuristics
+import android.text.TextPaint
+
+/**
+ * The glyphs that Android draws for a text.
+ *
+ * It stands apart from the tests, because Android 10 lacks the classes that it uses.
+ */
+@TargetApi(Build.VERSION_CODES.S)
+internal object AndroidText {
+    class Glyph(val font: Font, val id: Int, val x: Float, val y: Float)
+
+    fun glyphs(text: String, paint: TextPaint): List<Glyph> {
+        val isRightToLeft = TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, 0, text.length)
+        val glyphs = TextRunShaper.shapeTextRun(text, 0, text.length, 0, text.length, 0f, 0f, isRightToLeft, paint)
+        return List(glyphs.glyphCount()) {
+            Glyph(glyphs.getFont(it), glyphs.getGlyphId(it), glyphs.getGlyphX(it), glyphs.getGlyphY(it))
+        }
+    }
+}

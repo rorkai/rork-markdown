@@ -1,6 +1,10 @@
 package com.rork.markdown
 
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.icu.text.BreakIterator
+import android.text.TextPaint
+import java.util.Locale
 
 /** A text in the language that it is written in. */
 internal class Sample(val language: String, val text: String) {
@@ -39,6 +43,16 @@ internal class Sample(val language: String, val text: String) {
 
 /** A font family with a style, as a paint takes it and as [SystemFont.pick] does. */
 internal class Face(val family: String, val weight: Int, val isItalic: Boolean) {
+    /** Returns a paint with this face at 100 pixels, which places glyphs between whole pixels. */
+    fun paint(language: String): TextPaint =
+        TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 100f
+            isSubpixelText = true
+            isLinearText = true
+            textLocale = Locale.forLanguageTag(language)
+            typeface = Typeface.create(Typeface.create(family, Typeface.NORMAL), weight, isItalic)
+        }
+
     override fun toString(): String = "$family $weight${if (isItalic) " italic" else ""}"
 
     companion object {

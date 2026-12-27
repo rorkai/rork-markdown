@@ -1,1 +1,2 @@
 -keep class com.rork.markdown.CoreLibrary { native <methods>; }
+-keep class com.rork.markdown.CoreCallbacks { static <methods>; }

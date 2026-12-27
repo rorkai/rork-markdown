@@ -11,6 +11,16 @@
 #[cfg(not(panic = "unwind"))]
 compile_error!("A panic becomes an exception only when panics unwind.");
 
+#[cfg(target_os = "android")]
+mod callbacks;
+#[cfg(target_os = "android")]
+mod font_file;
+#[cfg(target_os = "android")]
+mod font_state;
+#[cfg_attr(
+    not(target_os = "android"),
+    expect(dead_code, reason = "only the fonts of Android need all of it")
+)]
 mod jni;
 #[cfg(target_os = "android")]
 mod ndk;
@@ -44,7 +54,12 @@ unsafe extern "system" fn JNI_OnLoad(machine: *mut VirtualMachine, _reserved: *m
         let environment = unsafe { Environment::of(machine) }?;
         environment.register(CORE_LIBRARY, &parser::functions())?;
         #[cfg(target_os = "android")]
-        environment.register(CORE_LIBRARY, &system_font::functions())?;
+        {
+            environment.register(CORE_LIBRARY, &system_font::functions())?;
+            environment.register(CORE_LIBRARY, &font_state::functions())?;
+            // SAFETY: The environment belongs to `machine`.
+            unsafe { callbacks::Callbacks::register(machine, &environment) }?;
+        }
         Some(JNI_VERSION_1_6)
     }))
     .unwrap_or_else(|payload| {
@@ -57,8 +72,8 @@ unsafe extern "system" fn JNI_OnLoad(machine: *mut VirtualMachine, _reserved: *m
 /// Runs the body of a function that Kotlin calls, and throws when it fails.
 ///
 /// A panic must not leave Rust, so it becomes an `IllegalStateException` with the message of the
-/// panic. A failed call returns the default of its type, which Kotlin never reads, because the
-/// exception comes first.
+/// panic. A panic whose payload is a [`Failure`] throws what that says instead. A failed call returns
+/// the default of its type, which Kotlin never reads, because the exception comes first.
 ///
 /// # Safety
 ///
@@ -73,7 +88,10 @@ unsafe fn call<T: Default>(
     let failure = match result {
         Ok(Ok(value)) => return value,
         Ok(Err(failure)) => failure,
-        Err(payload) => Failure::IllegalState(message(payload)),
+        Err(payload) => match payload.downcast::<Failure>() {
+            Ok(failure) => *failure,
+            Err(payload) => Failure::IllegalState(message(payload)),
+        },
     };
     match failure {
         Failure::Thrown => {}
@@ -130,6 +148,17 @@ fn give<T>(value: T) -> i64 {
 unsafe fn borrow<'a, T>(address: i64) -> &'a mut T {
     // SAFETY: The caller guarantees that the address is that of a live `T` that nothing else uses.
     unsafe { &mut *pointer(address) }
+}
+
+/// Borrows an object that Kotlin holds and that several calls may use at the same time.
+///
+/// # Safety
+///
+/// `address` came from [`give`] with the same type, and nothing frees it until the borrow ends.
+#[cfg(target_os = "android")]
+unsafe fn share<'a, T: Sync>(address: i64) -> &'a T {
+    // SAFETY: The caller guarantees that the address is that of a live `T`.
+    unsafe { &*pointer(address) }
 }
 
 /// Frees an object that Kotlin held.

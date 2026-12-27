@@ -7,7 +7,6 @@ import android.graphics.Typeface
 import android.graphics.fonts.Font
 import android.graphics.fonts.FontFamily
 import android.os.LocaleList
-import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -23,7 +22,7 @@ internal class SystemFontTest {
     fun eachClusterLooksLikeTheOneThatAndroidDraws() {
         val differences =
             forEachCluster { sample, face, cluster ->
-                val paint = paint(sample, face)
+                val paint = face.paint(sample.language)
                 val expected = draw(cluster, paint)
                 val font = pick(sample, face, cluster)
                 val family = FontFamily.Builder(font.open()).build()
@@ -78,13 +77,6 @@ internal class SystemFontTest {
             LocaleList.forLanguageTags(sample.language),
             cluster,
         )
-
-    private fun paint(sample: Sample, face: Face): Paint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 100f
-            textLocale = Locale.forLanguageTag(sample.language)
-            typeface = Typeface.create(Typeface.create(face.family, Typeface.NORMAL), face.weight, face.isItalic)
-        }
 
     private fun hasGlyph(font: SystemFont, codePoint: Int): Boolean =
         CharacterMap(font.open().buffer, font.collectionIndex).has(codePoint)

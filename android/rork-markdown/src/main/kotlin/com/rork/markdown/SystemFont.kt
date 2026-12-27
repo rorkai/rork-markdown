@@ -43,6 +43,33 @@ internal class SystemFont private constructor(
             .setFontVariationSettings(axes.toTypedArray())
             .build()
 
+    /**
+     * Writes the font for the core, which gives it back to [read].
+     *
+     * Every number has 32 bits and starts with its highest byte. They come in this order.
+     *
+     * 1. The font's index in its file.
+     * 2. 1 for a font that is made bolder, or 0.
+     * 3. 1 for a font that is slanted, or 0.
+     * 4. The number of axes.
+     * 5. For each axis its tag, and its value as a floating-point number.
+     *
+     * The remaining bytes are the path of the file as UTF-8.
+     */
+    fun toBytes(): ByteArray {
+        val path = file.path.encodeToByteArray()
+        val buffer = ByteBuffer.allocate(16 + 8 * axes.size + path.size)
+        buffer.putInt(collectionIndex)
+        buffer.putInt(if (isMadeBolder) 1 else 0)
+        buffer.putInt(if (isSlanted) 1 else 0)
+        buffer.putInt(axes.size)
+        for (axis in axes) {
+            axis.tag.forEach { buffer.put(it.code.toByte()) }
+            buffer.putFloat(axis.styleValue)
+        }
+        return buffer.put(path).array()
+    }
+
     companion object {
         /** How far Android slants the glyphs of a font without an italic face. */
         const val SLANT = -0.25f
@@ -80,6 +107,15 @@ internal class SystemFont private constructor(
                     null
                 }
             return shaped ?: match(family, weight, isItalic, languages, text)
+        }
+
+        /** Reads a font that [toBytes] wrote, up to the end of the buffer. */
+        fun read(buffer: ByteBuffer): SystemFont {
+            val collectionIndex = buffer.getInt()
+            val isMadeBolder = buffer.getInt() != 0
+            val isSlanted = buffer.getInt() != 0
+            val axes = readAxes(buffer)
+            return SystemFont(File(readPath(buffer)), collectionIndex, axes, isMadeBolder, isSlanted)
         }
 
         /** Returns the font of the first glyph, or `null` when there is none or it has no file. */
@@ -149,9 +185,9 @@ internal class SystemFont private constructor(
             val collectionIndex = buffer.getInt()
             val fontWeight = buffer.getInt()
             val isFontItalic = buffer.getInt() != 0
-            val axes = List(buffer.getInt()) { FontVariationAxis(tag(buffer.getInt()), buffer.getFloat()) }
+            val axes = readAxes(buffer)
             return SystemFont(
-                File(description.decodeToString(buffer.position())),
+                File(readPath(buffer)),
                 collectionIndex,
                 axes,
                 isMadeBolder = isMadeBolder(weight, fontWeight),
@@ -167,6 +203,13 @@ internal class SystemFont private constructor(
          */
         private fun isMadeBolder(textWeight: Int, fontWeight: Int): Boolean =
             textWeight >= 600 && textWeight - fontWeight >= 200
+
+        /** Reads the number of axes, and then the tag and the value of each. */
+        private fun readAxes(buffer: ByteBuffer): List<FontVariationAxis> =
+            List(buffer.getInt()) { FontVariationAxis(tag(buffer.getInt()), buffer.getFloat()) }
+
+        private fun readPath(buffer: ByteBuffer): String =
+            ByteArray(buffer.remaining()).also { buffer.get(it) }.decodeToString()
 
         /** Returns the four characters of an axis, such as `wght`, from the number that holds them. */
         private fun tag(number: Int): String =

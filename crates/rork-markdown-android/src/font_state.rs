@@ -1,0 +1,400 @@
+//! The functions behind the Kotlin class `FontState`, and the fonts of the system for the layout.
+
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+
+use rork_markdown_layout::analysis::BreakIterator;
+use rork_markdown_layout::font::Font;
+use rork_markdown_layout::font_state::{self, FontFallback, Host, ParagraphText};
+use rork_markdown_layout::shape::FontInstance;
+use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun};
+
+use crate::callbacks::{self, FontRequest};
+use crate::font_file::{self, MappedFile};
+use crate::jni::{Environment, NativeMethod, RawEnvironment, Reference};
+use crate::{Failure, call, free, give, share};
+
+/// The distance in pixels between the tab stops of a text, which is that of a `TextView`.
+const TAB_INTERVAL: f64 = 20.0;
+
+/// Returns the functions that `CoreLibrary` declares for a font state.
+pub fn functions() -> [NativeMethod; 5] {
+    [
+        NativeMethod::new(c"fontStateCreate", c"([B)J", create as *const _),
+        NativeMethod::new(c"fontStateAddFont", c"(J[BIZF)I", add_font as *const _),
+        NativeMethod::new(c"fontStateFont", c"(JI)[B", font as *const _),
+        NativeMethod::new(c"fontStateLayout", c"(J[B[ID[B)[B", layout as *const _),
+        NativeMethod::new(c"fontStateFree", c"(J)V", free_state as *const _),
+    ]
+}
+
+/// The font state of a Kotlin `FontState`, with the fonts of the system that it holds.
+struct FontState {
+    state: Arc<font_state::FontState>,
+    fonts: Arc<SystemFonts>,
+}
+
+impl FontState {
+    fn new(languages: String) -> Self {
+        let state = Arc::new(font_state::FontState::new());
+        let fonts = Arc::new(SystemFonts {
+            state: Arc::downgrade(&state),
+            languages,
+            added: Mutex::default(),
+        });
+        let fallback: Arc<dyn FontFallback> = Arc::clone(&fonts) as _;
+        state.set_fallback(Some(fallback));
+        state.set_break_iterator(Some(Arc::new(LineBreaks)));
+        Self { state, fonts }
+    }
+
+    /// Lays out a paragraph and returns the line groups of its display list, one after another.
+    fn layout(
+        &self,
+        text: &str,
+        runs: &[StyleRun],
+        width: f64,
+        language: Option<&str>,
+    ) -> Result<Vec<u8>, Failure> {
+        let paragraph = ParagraphText {
+            text,
+            runs,
+            ..ParagraphText::default()
+        };
+        let style = ParagraphStyle {
+            width,
+            language,
+            tab_stops: &[],
+            default_tab_interval: TAB_INTERVAL,
+            ..ParagraphStyle::default()
+        };
+        let display_list = self
+            .state
+            .layout_paragraph(&paragraph, &style, &*self.fonts)
+            .map_err(|error| Failure::IllegalArgument(error.to_string()))?;
+        Ok((0..display_list.line_group_count())
+            .filter_map(|index| display_list.line_group(index))
+            .flatten()
+            .copied()
+            .collect())
+    }
+}
+
+/// What a font was picked for.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Style {
+    /// The name of the family, such as `sans-serif`.
+    family: Arc<str>,
+    /// The weight from 1 to 1000, where 400 is regular and 700 is bold.
+    weight: u16,
+    italic: bool,
+    /// The size in pixels, as the bits of an `f32`.
+    size: u32,
+}
+
+/// A font of the system in one size.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct AddedFont {
+    style: Style,
+    /// The font as the Kotlin class `SystemFont` writes it.
+    description: Arc<[u8]>,
+}
+
+/// The fonts of the system in a font state, which adds those that a text needs.
+struct SystemFonts {
+    /// The state, which holds this value as its fallback and would never be freed otherwise.
+    state: Weak<font_state::FontState>,
+    /// The languages of the device, as BCP 47 tags with commas between them.
+    languages: String,
+    added: Mutex<AddedFonts>,
+}
+
+#[derive(Default)]
+struct AddedFonts {
+    /// Each font at the index that it has in the state.
+    fonts: Vec<AddedFont>,
+    indices: HashMap<AddedFont, u16>,
+    files: HashMap<PathBuf, FontFile>,
+}
+
+/// A font file with the fonts that were read from it.
+struct FontFile {
+    file: Arc<MappedFile>,
+    /// The font at each index of the file, before it moves along its axes.
+    fonts: HashMap<u32, Font>,
+}
+
+impl SystemFonts {
+    /// Returns the index of the font that Android picks for the start of `text`, or `None` when the
+    /// layout cannot read it.
+    ///
+    /// Such a text then shows the sign for a missing glyph for as long as the state lives. Every app
+    /// may read the fonts of the system, and one glyph is no reason to end the whole layout.
+    fn pick(&self, style: Style, language: Option<&str>, text: &str) -> Option<u16> {
+        let languages = language.map(|language| format!("{language},{}", self.languages));
+        let request = FontRequest {
+            family: &style.family,
+            weight: style.weight,
+            italic: style.italic,
+            languages: languages.as_ref().unwrap_or(&self.languages),
+        };
+        let description = callbacks::pick_font(&request, text)?.into();
+        self.add(AddedFont { style, description })
+    }
+
+    /// Returns the index of a font, and adds the font when the state does not have it yet.
+    fn add(&self, font: AddedFont) -> Option<u16> {
+        let state = self.state.upgrade()?;
+        let mut added = self.added.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(index) = added.indices.get(&font) {
+            return Some(*index);
+        }
+        let description = Description::read(&font.description)?;
+        let size = f32::from_bits(font.style.size);
+        let instance = FontInstance::with_point_size(added.open(&description)?, size);
+        let index = state.add_font(instance)?;
+        added.fonts.push(font.clone());
+        added.indices.insert(font, index);
+        Some(index)
+    }
+
+    /// Returns the font at an index.
+    fn get(&self, index: u16) -> Option<AddedFont> {
+        let added = self.added.lock().unwrap_or_else(PoisonError::into_inner);
+        added.fonts.get(usize::from(index)).cloned()
+    }
+}
+
+impl AddedFonts {
+    /// Returns a font at its place on its axes.
+    ///
+    /// Each file is mapped only once, because the file of the Chinese, Japanese and Korean fonts
+    /// holds a font for each language and takes 20 MB of addresses.
+    fn open(&mut self, description: &Description<'_>) -> Option<Font> {
+        if !self.files.contains_key(description.file) {
+            let file = FontFile {
+                file: Arc::new(MappedFile::open(description.file)?),
+                fonts: HashMap::new(),
+            };
+            self.files.insert(description.file.to_owned(), file);
+        }
+        let FontFile { file, fonts } = self.files.get_mut(description.file)?;
+        let font = match fonts.entry(description.index) {
+            Entry::Occupied(font) => font.into_mut(),
+            Entry::Vacant(place) => place.insert(font_file::font(file, description.index)?),
+        };
+        Some(font.with_variation(&description.axes))
+    }
+}
+
+impl FontFallback for SystemFonts {
+    fn fallback_font(&self, base: u16, language: Option<&str>, cluster: &str) -> Option<u16> {
+        self.pick(self.get(base)?.style, language, cluster)
+    }
+
+    /// Returns `None`, because Android has no such list. It picks a font for the whole cluster, and
+    /// a variation selector in the cluster counts for that.
+    fn cascade_font(&self, _: u16, _: Option<&str>, _: usize) -> Option<u16> {
+        None
+    }
+}
+
+impl Host for SystemFonts {
+    fn sized_font(&self, font: u16, point_size: f32) -> Option<u16> {
+        let mut font = self.get(font)?;
+        font.style.size = point_size.to_bits();
+        self.add(font)
+    }
+
+    /// Returns `true`, because a `TextView` shapes the text on both sides of such a change apart.
+    fn splits_ligature(&self, _: u16, _: &[u16], _: usize) -> bool {
+        true
+    }
+}
+
+/// The line breaks that Android finds with its dictionaries.
+struct LineBreaks;
+
+impl BreakIterator for LineBreaks {
+    fn line_breaks(&self, text: &str, breaks: &mut Vec<usize>) {
+        let units = callbacks::line_breaks(text).unwrap_or_default();
+        let mut units = units
+            .into_iter()
+            .filter_map(|unit| usize::try_from(unit).ok());
+        let mut next = units.next();
+        let mut unit = 0;
+        for (offset, character) in text.char_indices() {
+            while next.is_some_and(|next| next < unit) {
+                next = units.next();
+            }
+            if next == Some(unit) {
+                breaks.push(offset);
+            }
+            unit += character.len_utf16();
+        }
+    }
+}
+
+/// The part of a font that the layout reads, from the bytes that the Kotlin class `SystemFont` writes.
+///
+/// The bytes also say whether Android makes the glyphs bolder or slants them. Neither moves a glyph,
+/// so only the renderer needs to know.
+struct Description<'a> {
+    file: &'a Path,
+    /// The index of the font in the file.
+    index: u32,
+    axes: Vec<([u8; 4], f32)>,
+}
+
+impl<'a> Description<'a> {
+    fn read(mut bytes: &'a [u8]) -> Option<Self> {
+        let mut number = || {
+            let (number, rest) = bytes.split_first_chunk::<4>()?;
+            bytes = rest;
+            Some(*number)
+        };
+        let index = u32::from_be_bytes(number()?);
+        let _is_made_bolder = number()?;
+        let _is_slanted = number()?;
+        let count = u32::from_be_bytes(number()?);
+        let axes = (0..count)
+            .map(|_| Some((number()?, f32::from_be_bytes(number()?))))
+            .collect::<Option<_>>()?;
+        Some(Self {
+            file: Path::new(OsStr::from_bytes(bytes)),
+            index,
+            axes,
+        })
+    }
+}
+
+/// Copies a string that Kotlin passes as UTF-8.
+fn string(environment: &Environment, bytes: Reference) -> Result<String, Failure> {
+    String::from_utf8(environment.all_bytes(bytes)?)
+        .map_err(|_| Failure::IllegalArgument("The text is not UTF-8.".to_owned()))
+}
+
+/// Reads the runs of a text, each as its length in bytes, its font and its style.
+fn runs(numbers: &[i32]) -> Option<Vec<StyleRun>> {
+    let mut start = 0_u32;
+    let runs = numbers.chunks(3).map(|run| {
+        let [length, font, style] = *run else {
+            return None;
+        };
+        let end = start.checked_add(u32::try_from(length).ok()?)?;
+        let range = start..end;
+        start = end;
+        Some(StyleRun {
+            range,
+            font: u16::try_from(font).ok()?,
+            style: u16::try_from(style).ok()?,
+        })
+    });
+    runs.collect()
+}
+
+unsafe extern "system" fn create(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    languages: Reference,
+) -> i64 {
+    // SAFETY: The virtual machine passes the environment of the thread.
+    unsafe {
+        call(environment, |environment| {
+            Ok(give(FontState::new(string(environment, languages)?)))
+        })
+    }
+}
+
+unsafe extern "system" fn add_font(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    state: i64,
+    family: Reference,
+    weight: i32,
+    italic: u8,
+    size: f32,
+) -> i32 {
+    // SAFETY: The virtual machine passes the environment of the thread, and `FontState` a state
+    // that nothing frees during the call.
+    unsafe {
+        call(environment, |environment| {
+            let style = Style {
+                family: string(environment, family)?.into(),
+                weight: u16::try_from(weight.clamp(1, 1000)).unwrap_or(400),
+                italic: italic != 0,
+                size: size.to_bits(),
+            };
+            let index = share::<FontState>(state).fonts.pick(style, None, "a");
+            index.map(i32::from).ok_or_else(|| {
+                Failure::IllegalState("The core cannot read the font of the system.".to_owned())
+            })
+        })
+    }
+}
+
+/// Returns the size of a font as an `f32` that starts with its highest byte, and then the font as
+/// the Kotlin class `SystemFont` writes it.
+unsafe extern "system" fn font(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    state: i64,
+    index: i32,
+) -> Reference {
+    // SAFETY: As in `add_font`.
+    unsafe {
+        call(environment, |environment| {
+            let font = u16::try_from(index)
+                .ok()
+                .and_then(|index| share::<FontState>(state).fonts.get(index))
+                .ok_or_else(|| Failure::IllegalArgument(format!("There is no font {index}.")))?;
+            let size = font.style.size.to_be_bytes();
+            environment.byte_array(&[&size, &*font.description].concat())
+        })
+    }
+}
+
+unsafe extern "system" fn layout(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    state: i64,
+    text: Reference,
+    numbers: Reference,
+    width: f64,
+    language: Reference,
+) -> Reference {
+    // SAFETY: As in `add_font`.
+    unsafe {
+        call(environment, |environment| {
+            let text = string(environment, text)?;
+            let language = if language.is_null() {
+                None
+            } else {
+                Some(string(environment, language)?)
+            };
+            let runs = runs(&environment.integers(numbers)?).ok_or_else(|| {
+                Failure::IllegalArgument("A run has a number that is out of range.".to_owned())
+            })?;
+            let state = share::<FontState>(state);
+            environment.byte_array(&state.layout(&text, &runs, width, language.as_deref())?)
+        })
+    }
+}
+
+unsafe extern "system" fn free_state(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    state: i64,
+) {
+    // SAFETY: As in `add_font`. Nothing uses the address again.
+    unsafe {
+        call(environment, |_| {
+            free::<FontState>(state);
+            Ok(())
+        });
+    }
+}

@@ -35,6 +35,13 @@ type Unused = *const c_void;
 #[derive(Clone, Copy)]
 pub struct Reference(*mut c_void);
 
+impl Reference {
+    /// Returns whether the reference names no object.
+    pub fn is_null(self) -> bool {
+        self.0.is_null()
+    }
+}
+
 impl Default for Reference {
     fn default() -> Self {
         Self(ptr::null_mut())
@@ -48,14 +55,35 @@ pub struct Functions {
     find_class: unsafe extern "system" fn(*mut RawEnvironment, *const c_char) -> Reference,
     after_find_class: [Unused; 7],
     throw_new: unsafe extern "system" fn(*mut RawEnvironment, Reference, *const c_char) -> i32,
-    after_throw_new: [Unused; 156],
+    after_throw_new: [Unused; 4],
+    push_local_frame: unsafe extern "system" fn(*mut RawEnvironment, i32) -> i32,
+    pop_local_frame: unsafe extern "system" fn(*mut RawEnvironment, Reference) -> Reference,
+    new_global_reference: unsafe extern "system" fn(*mut RawEnvironment, Reference) -> Reference,
+    after_new_global_reference: [Unused; 91],
+    get_static_method: unsafe extern "system" fn(
+        *mut RawEnvironment,
+        Reference,
+        *const c_char,
+        *const c_char,
+    ) -> *mut c_void,
+    after_get_static_method: [Unused; 2],
+    call_static_object_method: unsafe extern "system" fn(
+        *mut RawEnvironment,
+        Reference,
+        *mut c_void,
+        *const Argument,
+    ) -> Reference,
+    after_call_static_object_method: [Unused; 54],
     get_array_length: unsafe extern "system" fn(*mut RawEnvironment, Reference) -> i32,
     after_get_array_length: [Unused; 4],
     new_byte_array: unsafe extern "system" fn(*mut RawEnvironment, i32) -> Reference,
     after_new_byte_array: [Unused; 23],
     get_byte_array_region:
         unsafe extern "system" fn(*mut RawEnvironment, Reference, i32, i32, *mut u8),
-    after_get_byte_array_region: [Unused; 7],
+    after_get_byte_array_region: [Unused; 2],
+    get_int_array_region:
+        unsafe extern "system" fn(*mut RawEnvironment, Reference, i32, i32, *mut i32),
+    after_get_int_array_region: [Unused; 4],
     set_byte_array_region:
         unsafe extern "system" fn(*mut RawEnvironment, Reference, i32, i32, *const u8),
     after_set_byte_array_region: [Unused; 6],
@@ -77,9 +105,15 @@ const _: () = {
     let place = size_of::<Unused>();
     assert!(offset_of!(Functions, find_class) == 6 * place);
     assert!(offset_of!(Functions, throw_new) == 14 * place);
+    assert!(offset_of!(Functions, push_local_frame) == 19 * place);
+    assert!(offset_of!(Functions, pop_local_frame) == 20 * place);
+    assert!(offset_of!(Functions, new_global_reference) == 21 * place);
+    assert!(offset_of!(Functions, get_static_method) == 113 * place);
+    assert!(offset_of!(Functions, call_static_object_method) == 116 * place);
     assert!(offset_of!(Functions, get_array_length) == 171 * place);
     assert!(offset_of!(Functions, new_byte_array) == 176 * place);
     assert!(offset_of!(Functions, get_byte_array_region) == 200 * place);
+    assert!(offset_of!(Functions, get_int_array_region) == 203 * place);
     assert!(offset_of!(Functions, set_byte_array_region) == 208 * place);
     assert!(offset_of!(Functions, register_natives) == 215 * place);
     assert!(offset_of!(Functions, exception_check) == 228 * place);
@@ -106,6 +140,49 @@ impl NativeMethod {
             name: name.as_ptr(),
             signature: signature.as_ptr(),
             function,
+        }
+    }
+}
+
+/// A static function of a Kotlin object, which every thread of the virtual machine can call.
+pub struct StaticMethod {
+    /// A global reference, which keeps the class and so the method.
+    class: Reference,
+    method: *mut c_void,
+}
+
+// SAFETY: JNI allows a global reference and the identifier of a method on every thread.
+unsafe impl Send for StaticMethod {}
+// SAFETY: As above, and nothing changes either of them.
+unsafe impl Sync for StaticMethod {}
+
+/// An argument for a [`StaticMethod`], which JNI calls `jvalue`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union Argument {
+    object: Reference,
+    int: i32,
+    boolean: u8,
+    /// The largest type that JNI passes, which gives the union its size.
+    long: i64,
+}
+
+impl From<Reference> for Argument {
+    fn from(object: Reference) -> Self {
+        Self { object }
+    }
+}
+
+impl From<i32> for Argument {
+    fn from(int: i32) -> Self {
+        Self { int }
+    }
+}
+
+impl From<bool> for Argument {
+    fn from(boolean: bool) -> Self {
+        Self {
+            boolean: boolean.into(),
         }
     }
 }
@@ -164,6 +241,68 @@ impl Environment {
         (status == JNI_OK).then_some(())
     }
 
+    /// Finds a static function of a class, or returns `None` after the virtual machine threw,
+    /// because the class or the function does not exist.
+    ///
+    /// Only the thread that loads the library finds the classes of the app this way.
+    pub fn static_method(
+        &self,
+        class: &CStr,
+        name: &CStr,
+        signature: &CStr,
+    ) -> Option<StaticMethod> {
+        // SAFETY: The strings end with a zero, and neither the class nor the reference to it is
+        // null when the next function gets it.
+        unsafe {
+            let class = (self.functions().find_class)(self.0, class.as_ptr());
+            if class.is_null() {
+                return None;
+            }
+            let class = (self.functions().new_global_reference)(self.0, class);
+            if class.is_null() {
+                return None;
+            }
+            let find = self.functions().get_static_method;
+            let method = find(self.0, class, name.as_ptr(), signature.as_ptr());
+            (!method.is_null()).then_some(StaticMethod { class, method })
+        }
+    }
+
+    /// Calls a static function that returns an object, and fails when it throws.
+    ///
+    /// # Safety
+    ///
+    /// The arguments have the number and the types of the function's signature.
+    pub unsafe fn call(
+        &self,
+        method: &StaticMethod,
+        arguments: &[Argument],
+    ) -> Result<Reference, Failure> {
+        // SAFETY: The method belongs to the class, and the caller guarantees the arguments.
+        let result = unsafe {
+            let call = self.functions().call_static_object_method;
+            call(self.0, method.class, method.method, arguments.as_ptr())
+        };
+        self.check()?;
+        Ok(result)
+    }
+
+    /// Runs `body` and drops the local references that it created, so that a long call from Kotlin
+    /// does not collect them.
+    pub fn frame<T>(&self, body: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failure> {
+        const REFERENCES: i32 = 8;
+        // SAFETY: Both functions take the environment of the calling thread. The second one may run
+        // while an exception waits, and ends the frame that the first one started.
+        unsafe {
+            if (self.functions().push_local_frame)(self.0, REFERENCES) != JNI_OK {
+                return Err(Failure::Thrown);
+            }
+            let result = body();
+            (self.functions().pop_local_frame)(self.0, Reference::default());
+            result
+        }
+    }
+
     /// Copies a part of a byte array.
     ///
     /// The virtual machine throws an `ArrayIndexOutOfBoundsException` when the array has no such
@@ -183,14 +322,25 @@ impl Environment {
     }
 
     /// Copies a whole byte array.
-    #[cfg_attr(
-        not(target_os = "android"),
-        expect(dead_code, reason = "only the fonts of Android need it")
-    )]
     pub fn all_bytes(&self, array: Reference) -> Result<Vec<u8>, Failure> {
         // SAFETY: Kotlin declares the parameter as an array that is not null.
         let length = unsafe { (self.functions().get_array_length)(self.0, array) };
         self.bytes(array, 0, length)
+    }
+
+    /// Copies a whole array of integers.
+    pub fn integers(&self, array: Reference) -> Result<Vec<i32>, Failure> {
+        // SAFETY: Kotlin declares the array as one of integers that is not null, and `integers` has
+        // room for as many as it holds.
+        let integers = unsafe {
+            let length = (self.functions().get_array_length)(self.0, array);
+            let mut integers = vec![0; usize::try_from(length).unwrap_or(0)];
+            let copy = self.functions().get_int_array_region;
+            copy(self.0, array, 0, length, integers.as_mut_ptr());
+            integers
+        };
+        self.check()?;
+        Ok(integers)
     }
 
     /// Returns a new byte array for Kotlin, or fails after the virtual machine threw an

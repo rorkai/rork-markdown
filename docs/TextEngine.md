@@ -159,6 +159,14 @@ A thin Swift layer draws display lists with Core Graphics, as [Drawing on iOS](#
 
 Android uses the same layout crate with a font provider of its own and a native drawing layer, which this document does not design. The core keeps that layer possible. It reaches Apple's APIs only through callbacks, such as the font provider and the break iterator, and the display list and the geometry contain no Apple types.
 
+On Android the provider asks the system which font it draws a grapheme cluster with, and the core reads the tables from that font's file. The provider has no cascade list to give, because Android already takes the whole cluster into account, with its variation selectors. When a family has no bold or no italic face, Android thickens or slants the glyphs of another one as it draws them. That moves no glyph, so the core does not need to know, and the renderer does the same as it draws.
+
+For nearly all text that was compared, the core gives the glyphs and the lines of a `TextView`, as the [checks](TextEngineMeasurements.md#checks) record. The most common differences come from rules that the core follows on every platform.
+
+- Android shapes each word alone. The core also applies the kerning between a letter and the space next to it.
+- Android leaves a full stop or a comma in the fallback font of the word before it, such as after an Arabic or a Korean word. The core takes the base font, because that font has the character.
+- Android shapes a text in its language, or in that of the device. The core shapes in none, so Turkish, Romanian, Marathi and Urdu miss the letter forms that a font has only for them.
+
 ## Fonts
 
 The platform chooses fonts, and the core shapes with them. The core never lists the system's fonts and never picks a fallback font by rules of its own.
