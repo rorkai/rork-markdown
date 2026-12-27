@@ -253,12 +253,12 @@ private final class PreparedTexts {
     }
 
     /// Shows a text in a new reply.
-    func show(_ text: String, isComplete: Bool = true) -> ReplyDocument {
-        let document = ReplyDocument(
-            width: 0,
-            style: style,
-            schedule: HeldJobs().schedule
-        )
+    func show(
+        _ text: String,
+        isComplete: Bool = true,
+        jobs: HeldJobs = HeldJobs()
+    ) -> ReplyDocument {
+        let document = ReplyDocument(width: 0, style: style, schedule: jobs.schedule)
         document.layout.recentCodeColors = codeColors
         document.layout.recentBlockLayouts = store
         document.layout.codeHighlighter = highlighter
@@ -352,26 +352,43 @@ func preparedTextOutlastsAViewThatShowsAnother() async throws {
 }
 
 @MainActor
-@Test("A view that turns before it shows a prepared text lays the text out itself")
-func viewAtAnotherWidthTakesNoPreparedLayout() async throws {
+@Test(
+    "A view that turns while a prepared text waits lays the text out itself",
+    arguments: [false, true]
+)
+func viewAtAnotherWidthTakesNoPreparedLayout(isOnScreen: Bool) async throws {
     let texts = PreparedTexts()
     let text = Sample.longText.text
     let prepared = await texts.prepare(text)
-    let document = texts.show(text)
-    #expect(document.layout.layouts == prepared)
-    document.layout.keepHeightsOffScreen()
-    _ = document.layout.height(forProposedWidth: LayoutSample.width * 2)
-    #expect(!document.isLaidOut)
+    let jobs = HeldJobs()
+    let document = texts.show(text, jobs: jobs)
+    let reply = document.layout
     let view = document.makeView()
-    view.frame.size.width = LayoutSample.width * 2
     let window = try makeWindow()
+    if isOnScreen {
+        window.putOnScreen(view)
+    }
+    #expect(reply.layouts == prepared)
+    reply.estimatesNewWidths = true
+    reply.keepHeightsOffScreen()
+    let width = LayoutSample.width * 2
+    _ = reply.height(forProposedWidth: width)
+    reply.setWidth(width)
+    view.frame.size.width = width
     window.putOnScreen(view)
-    let layouts = document.layout.layouts
-    #expect(!layouts.isEmpty)
-    #expect(Set(layouts).isDisjoint(with: prepared))
-    document.layout.updateHeightsOffScreen()
-    texts.frames.startNext()
+    #expect(!reply.layouts.isEmpty)
+    #expect(Set(reply.layouts).isDisjoint(with: prepared))
     #expect(texts.show(text).layout.layouts == prepared)
+
+    reply.updateHeightsOffScreen()
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let exact = ReplyDocument(width: width, style: TextSize.standard.style)
+    exact.update(text: text, isComplete: true)
+    await exact.layout.laidOut()
+    #expect(abs(reply.height - exact.layout.height) < 1)
+    #expect(Set(reply.layouts).isDisjoint(with: prepared))
 }
 
 @MainActor
