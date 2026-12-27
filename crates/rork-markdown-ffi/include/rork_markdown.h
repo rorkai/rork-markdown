@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 33u
+#define RMD_ABI_VERSION 34u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -2028,6 +2028,11 @@ typedef struct {
    */
   uint32_t level;
   /**
+   * The offset in UTF-16 code units of the source where the marker of a task starts, such as
+   * `[ ]`, or 0 for a bullet.
+   */
+  uint32_t source_start;
+  /**
    * The host's number of the font of the text beside the marker.
    */
   uint32_t font;
@@ -3364,7 +3369,8 @@ typedef struct {
 #define RMD_RECORD_LIST 4
 
 /**
- * A list item. Flag bit 0 marks a task and bit 1 a checked task.
+ * A list item. Flag bit 0 marks a task and bit 1 a checked task. Value 0 is the offset in UTF-16
+ * code units of the source where the marker of a task starts, such as `[ ]`.
  */
 #define RMD_RECORD_ITEM 5
 

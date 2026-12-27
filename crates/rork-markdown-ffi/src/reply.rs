@@ -36,7 +36,8 @@ pub const RMD_RECORD_QUOTE: RmdRecordKind = 3_u16;
 /// an ordered list and value 1 the ASCII code of its delimiter.
 pub const RMD_RECORD_LIST: RmdRecordKind = 4_u16;
 
-/// A list item. Flag bit 0 marks a task and bit 1 a checked task.
+/// A list item. Flag bit 0 marks a task and bit 1 a checked task. Value 0 is the offset in UTF-16
+/// code units of the source where the marker of a task starts, such as `[ ]`.
 pub const RMD_RECORD_ITEM: RmdRecordKind = 5_u16;
 
 /// A code block. Flag bit 0 marks a fenced block, and its string is the info string.

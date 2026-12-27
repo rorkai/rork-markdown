@@ -223,6 +223,9 @@ pub enum TextMarkerKind {
     TaskBox {
         /// Whether the task is done.
         is_checked: bool,
+        /// The offset in UTF-16 code units of the source where the marker of the task starts, such
+        /// as `[ ]`.
+        source_start: u32,
     },
     /// A bullet, which the text holds as a character that draws nothing.
     Bullet {

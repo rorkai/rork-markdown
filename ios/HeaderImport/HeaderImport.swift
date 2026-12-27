@@ -655,7 +655,7 @@ private func isInsideContainers(_ contents: RmdUnitTextContents) -> Bool {
         .compactMap(\.self)
     return ends.allSatisfy { Int($0) <= contents.unit.text_length }
         && kinds.contains(marker?.kind ?? RMD_LIST_MARKER_TASK)
-        && marker?.level ?? 1 > 0 && marker?.is_ordered != true
+        && marker?.level ?? 1 > 0 && marker?.is_ordered != true && marker?.source_start ?? 0 >= 0
         && quote?.inset ?? 0 >= 0 && quoted?.is_start ?? true && quote?.is_open != true
 }
 
