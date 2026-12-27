@@ -337,14 +337,14 @@ package struct PlacedCard {
 
 /// The layout of one document, kept up to date as its blocks change.
 ///
-/// The core splits each block into fragments, as ``TextElements`` describes, and the document
-/// stacks the fragments from top to bottom. After a change, only the fragments from the first
+/// The core splits each block into elements, as ``TextElements`` describes, and the document stacks
+/// their layout fragments from top to bottom. After a change, only the elements from the first
 /// changed one to the end of each changed block lay out again. The core copies the records and the
-/// text of only those fragments, so the time that an update at the end of a block takes does not
+/// text of only those elements, so the time that an update at the end of a block takes does not
 /// grow with the block. The layout runs off the main actor, one job at a time. Each job takes the
 /// waiting blocks near the visible area, and then the others nearest to it until their text reaches
 /// a budget, so that a new width or style shows on screen before the rest of the document lays out.
-/// Changes that arrive while a job runs wait for a later job, and a fragment keeps its earlier
+/// Changes that arrive while a job runs wait for a later job, and an element keeps its earlier
 /// layout until its new one is ready.
 ///
 /// Until a document is first laid out, its blocks have heights estimated from the width of their
@@ -461,7 +461,7 @@ package final class DocumentLayout {
             thematicBreakHeight = style.thematicBreakHeight
         }
 
-        /// Estimates the height of some fragments of a block in the style.
+        /// Estimates the height of some elements of a block in the style.
         ///
         /// An image that shares its line with no text counts with the height of its box.
         ///
@@ -641,7 +641,7 @@ package final class DocumentLayout {
     /// ready, so the selection stays and a copy meanwhile has all of its text.
     package var selectedFragments: (first: LayoutFragmentID, last: LayoutFragmentID)?
 
-    /// Where the anchor is in a fragment that has no layout at the document's width yet, or `nil`.
+    /// Where the anchor is in an element that has no layout at the document's width yet, or `nil`.
     ///
     /// It keeps the anchor at the same part of the element from the estimated height to the exact
     /// one.
@@ -1486,7 +1486,7 @@ package final class DocumentLayout {
         let elementCount: Int
         let firstElement: Int
 
-        /// The elements of the block to lay out, from ``firstElement`` to the end or to a fragment
+        /// The elements of the block to lay out, from ``firstElement`` to the end or to an element
         /// that the work stops before.
         ///
         /// Work for a layout on the main actor shares the storage of the block's elements. Work for
@@ -1697,8 +1697,8 @@ package final class DocumentLayout {
             isInInk: Bool
         )
 
-        /// The anchor is inside a laid-out fragment whose estimated height takes its place, at a
-        /// part of the fragment's height from 0 to 1.
+        /// The anchor is inside an element whose estimated height takes the place of its fragment,
+        /// at a part of the element's height from 0 to 1.
         ///
         /// The text moves within the element about as the element's height changes, so the anchor
         /// stays close to its text while only the estimate is known.
@@ -4171,12 +4171,12 @@ package final class DocumentLayout {
         return own
     }
 
-    /// Lays out the fragments of a block that the visible area shows with estimated heights, from
+    /// Lays out the elements of a block that the visible area shows with estimated heights, from
     /// where the visible area starts to where it ends.
     ///
     /// The new fragments take the style of the block's fragments, or the latest style if it has
     /// none, so the block keeps its place and its padding until a job lays it out in the latest
-    /// style. The new fragments take the places that their fragments have now, so the visible text
+    /// style. The new fragments take the places that their elements have now, so the visible text
     /// does not move. If the visible area starts in fragments that are laid out, the new fragments
     /// follow them. The area also starts in a laid-out fragment whose ink reaches into it below the
     /// fragment's box.
@@ -4184,7 +4184,7 @@ package final class DocumentLayout {
     /// If the visible area starts above the laid-out fragments and reaches them or the ink that
     /// rises from the first of them, and the anchor that it follows lies in those fragments, the
     /// new fragments go above them from the bottom up. They stop once they fill the visible space
-    /// above the laid-out fragments or reach a fragment too long to lay out on the main actor. The
+    /// above the laid-out fragments or reach an element too long to lay out on the main actor. The
     /// laid-out fragments then follow the new ones, so the text in view stays in place, and the
     /// visible area moves with the anchor. If it then ends below the laid-out fragments, more
     /// fragments follow them to its end. An area that reaches only that ink does the same without
@@ -4204,7 +4204,7 @@ package final class DocumentLayout {
     ///     moves with the block's laid-out fragments, the heights move with it.
     ///   - anchor: Where the anchor was before this layout, or `nil` if the visible area does
     ///     not follow the anchor.
-    /// - Returns: Whether the block got new elements.
+    /// - Returns: Whether the block got new fragments.
     private func layoutVisibleElements(
         at index: Int,
         in visible: inout Range<CGFloat>,
@@ -4413,7 +4413,7 @@ package final class DocumentLayout {
     /// - Parameters:
     ///   - index: The index of the block's entry.
     ///   - visible: The visible heights, in points from the top of the document.
-    /// - Returns: Whether the block got new elements.
+    /// - Returns: Whether the block got new fragments.
     private func layoutElementsAboveAnchor(at index: Int, in visible: Range<CGFloat>) -> Bool {
         guard !entries[index].isCustom,
             entries[index].layoutRevision == nil || showsEstimate(entries[index], in: visible)
@@ -4458,10 +4458,10 @@ package final class DocumentLayout {
         return showsEarlierText ? .none : .rows(height: height)
     }
 
-    /// Lays out the fragments of a block above one of its fragments, from the bottom up, until they
-    /// fill a height in points or reach a fragment too long to lay out on the main actor.
+    /// Lays out the elements of a block above one of its elements, from the bottom up, until they
+    /// fill a height in points or reach an element too long to lay out on the main actor.
     ///
-    /// If the block's laid-out fragments of its current plan start at that fragment, they stay and
+    /// If the block's laid-out fragments of its current plan start at that element, they stay and
     /// follow the new fragments. Otherwise the new fragments replace them. The new fragments start
     /// at the estimated place of the first of them.
     ///
@@ -4470,7 +4470,7 @@ package final class DocumentLayout {
     ///   - end: The index of the element to lay out above, or the number of elements to lay out the
     ///     block from its end.
     ///   - space: The height in points that the new fragments should fill.
-    /// - Returns: Whether the block got new elements.
+    /// - Returns: Whether the block got new fragments.
     private func layoutElementsUpward(
         at index: Int,
         before end: Int,
@@ -4554,7 +4554,7 @@ package final class DocumentLayout {
     /// Nothing is laid out when the laid-out fragments start below the visible area, which only the
     /// ink that rises from them then reaches.
     ///
-    /// - Returns: Whether the block got new elements.
+    /// - Returns: Whether the block got new fragments.
     private func layoutElementsBelow(
         at index: Int,
         in visible: Range<CGFloat>,
@@ -4631,14 +4631,14 @@ package final class DocumentLayout {
         entry.plan.rootKind == .table ? width - shownCardInsets(of: entry).leading : width
     }
 
-    /// Returns what laying out the fragments of a block from one of them needs.
+    /// Returns what laying out the elements of a block from one of them needs.
     ///
     /// - Parameters:
     ///   - index: The index of the block's entry.
     ///   - element: The index of the first element to lay out.
     ///   - end: The index of the element to stop before. Without it, the work goes to the end of
     ///     the block.
-    ///   - keepsFragmentsAfter: Whether the block keeps the layouts of the fragments from `end` on.
+    ///   - keepsFragmentsAfter: Whether the block keeps the layouts of the elements from `end` on.
     ///   - preparesDrawing: Whether the work also does what the first draw of each fragment would
     ///     do on the main thread. Pass `true` for work that runs off the main actor.
     ///   - sharesElements: Whether the work shares the storage of the block's elements instead of
@@ -5408,7 +5408,7 @@ package final class DocumentLayout {
         return overlap > tolerance ? (overlap - tolerance).rounded(.up) : 0
     }
 
-    /// Lays out a fragment that is not a table row with the core.
+    /// Lays out an element that is not a table row with the core.
     ///
     /// The text gives up its look while the core refuses it, as
     /// ``CoreFontState/simplifyingOnFailure(_:)`` describes. Text that the core still refuses takes
@@ -5651,7 +5651,7 @@ package final class DocumentLayout {
         }
     }
 
-    /// Invalidates a block's layout from one of its fragments, after something other than its
+    /// Invalidates a block's layout from one of its elements, after something other than its
     /// records changed, such as its colors.
     ///
     /// The next job lays the block out again from that element or from an earlier one.

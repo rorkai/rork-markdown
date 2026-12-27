@@ -2,10 +2,10 @@ import CRorkMarkdown
 
 /// The selected part of a document, which the core writes as Markdown or as HTML.
 ///
-/// The excerpt keeps the fragments that were on the screen when it was made. It gives the same text
-/// after the document changes, and any thread can write it.
+/// The excerpt keeps the elements that it was made from. It gives the same text after the document
+/// changes, and any thread can write it.
 struct DocumentExcerpt: Sendable {
-    /// The fragments that hold the part, in document order.
+    /// The elements that hold the part, in document order.
     ///
     /// The first element of a table or a code block always comes with the others of its block,
     /// because only that element holds the header row or the language.

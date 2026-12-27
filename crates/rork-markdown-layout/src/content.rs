@@ -254,7 +254,7 @@ impl DocumentContent {
     /// Shows a whole document as plain text in place of the blocks, after the parser failed.
     ///
     /// When the text grows, the next call takes the whole text again and splits only its last part.
-    /// If the text does not start with the text of the last call, it needs new content.
+    /// If the text does not start with the text of the last call, it needs a new `DocumentContent`.
     pub fn show_plain_text(&mut self, text: &str) -> DocumentContentChange {
         let mut change = DocumentContentChange::default();
         change

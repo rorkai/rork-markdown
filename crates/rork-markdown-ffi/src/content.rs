@@ -465,7 +465,7 @@ pub unsafe extern "C" fn rmd_document_content_update(
 ///
 /// `bytes` holds the UTF-8 text of the document so far. When the document grows, the host passes
 /// all of it again, and the call splits only the last part again. If the text does not start with
-/// the text of the last call, it needs new content.
+/// the text of the last call, it needs a new `RmdDocumentContent`.
 ///
 /// On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdDocumentContentChange` says.
 /// `bytes` may be null when `len` is 0. Another null argument returns `RMD_INVALID_ARGUMENT`. The

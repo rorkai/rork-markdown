@@ -218,10 +218,10 @@ package final class CoreBlockLayout: LayoutFragment {
         case plainText
     }
 
-    /// Lays out a fragment that is not a table row.
+    /// Lays out an element that is not a table row.
     ///
     /// - Parameters:
-    ///   - records: The records of the fragment.
+    ///   - records: The records of the element.
     ///   - style: The fonts, colors and spacing of the block. The layout does not keep the style,
     ///     because the hundreds of layouts of a long document would each hold a copy.
     ///   - width: The width in points that the text wraps at. A width of 0 or less sets no limit.
@@ -283,7 +283,7 @@ package final class CoreBlockLayout: LayoutFragment {
     /// - Parameters:
     ///   - text: The text of the fragment.
     ///   - fragment: The core's layout of the text.
-    ///   - records: The records of the fragment.
+    ///   - records: The records of the element.
     ///   - style: The style that the core built the text in.
     ///   - width: The width in points of the area that the block fills, or the distance from the
     ///     left edge of the document to the right edge of the table for a row.

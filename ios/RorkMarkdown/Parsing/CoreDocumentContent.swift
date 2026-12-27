@@ -35,7 +35,8 @@ package final class CoreDocumentContent {
     ///   same generation that no other content has followed yet, and then compares the whole
     ///   document with the one that it had.
     /// - Returns: What changed since the last call.
-    /// - Throws: ``CoreParser/Failure`` if the core fails. The document needs new content then.
+    /// - Throws: ``CoreParser/Failure`` if the core fails. The document needs a new
+    ///   `CoreDocumentContent` then.
     package func update(to parser: CoreParser) throws(CoreParser.Failure) -> DocumentContentChange {
         try parser.withPointer { parser throws(CoreParser.Failure) in
             try change { rmd_document_content_update($0, parser, &$1) }
