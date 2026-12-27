@@ -102,6 +102,7 @@ android {
                     device = "Pixel 4"
                     apiLevel = level
                     systemImageSource = "aosp"
+                    require64Bit = true
                 }
             }
             groups.create("emulators") {
