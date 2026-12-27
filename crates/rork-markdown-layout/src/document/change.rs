@@ -96,8 +96,9 @@ impl<T> DocumentLayout<T> {
     /// arrive.
     ///
     /// A host calls it when it starts to parse a long text on another thread. The next
-    /// [`apply`](Self::apply) gives the blocks estimated heights that add up to the same height, so
-    /// that the content around the document stays where it is.
+    /// [`apply`](Self::apply) scales the estimated heights of the blocks so that they add up to the
+    /// same height, and the content around the document stays where it is. If the padding and the
+    /// spacing of the blocks alone are higher than that, the document grows.
     pub fn wait_for_blocks(
         &mut self,
         text: TextCounts,

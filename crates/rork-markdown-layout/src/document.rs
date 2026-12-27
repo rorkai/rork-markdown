@@ -189,6 +189,9 @@ pub struct BlockPlace {
     /// The height of the content.
     pub height: f64,
     /// The part of the height that is only an estimate, below the last fragment.
+    ///
+    /// A block that a view of the app shows keeps here the height that it takes before the view has
+    /// one.
     pub estimate: f64,
     /// The space above the content.
     pub top_padding: f64,

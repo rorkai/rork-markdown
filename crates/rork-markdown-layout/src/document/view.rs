@@ -1,5 +1,6 @@
 //! The views of an app that show code blocks in place of the built-in ones.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use rork_markdown_core::RecordKind;
@@ -65,8 +66,8 @@ pub(super) struct CodeView {
     language: Option<Box<str>>,
     /// Whether the app has made the view.
     is_ready: bool,
-    /// The heights that the view asked for, by the widths of the block.
-    heights: Vec<(f64, f64)>,
+    /// The heights that the view asked for, by the bits of the widths of the block.
+    heights: HashMap<u64, f64>,
     /// The height that the block shows, or `None` before the view was measured.
     pub(super) height: Option<f64>,
 }
@@ -88,16 +89,11 @@ impl CodeView {
 
     /// Returns the height that the view asked for at a width.
     pub(super) fn height_at(&self, width: f64) -> Option<f64> {
-        let mut heights = self.heights.iter();
-        heights
-            .find(|(measured, _)| measured.total_cmp(&width).is_eq())
-            .map(|(_, height)| *height)
+        self.heights.get(&width.to_bits()).copied()
     }
 
     fn set_height(&mut self, width: f64, height: f64) {
-        self.heights
-            .retain(|(measured, _)| measured.total_cmp(&width).is_ne());
-        self.heights.push((width, height));
+        self.heights.insert(width.to_bits(), height);
     }
 
     pub(super) fn forget_heights(&mut self) {
@@ -191,6 +187,9 @@ impl<T> DocumentLayout<T> {
         blocks: &[u64],
         host: &mut dyn Host,
     ) -> DocumentLayoutChange {
+        if blocks.is_empty() {
+            return self.take_change();
+        }
         let anchor = self.locate_anchor(None);
         let mut first_resized = None;
         for &id in blocks {
@@ -294,7 +293,7 @@ impl<T> DocumentLayout<T> {
             kind,
             language: self.blocks[index].elements.code_language().map(Box::from),
             is_ready: false,
-            heights: Vec::new(),
+            heights: HashMap::new(),
             height: None,
         };
         self.events.push(CodeEvent::ViewAdded {

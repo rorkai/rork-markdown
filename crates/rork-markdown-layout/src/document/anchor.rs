@@ -80,7 +80,7 @@ impl<T> DocumentLayout<T> {
     /// The visible area ends at `visible_bottom`, or at the height that the view set.
     pub(super) fn locate_anchor(&self, visible_bottom: Option<f64>) -> Option<AnchorPlace> {
         let anchor = self.anchor;
-        if anchor <= 0.0 {
+        if anchor.is_nan() || anchor <= 0.0 {
             return None;
         }
         let below = AnchorPlace::Below {
@@ -194,7 +194,8 @@ impl<T> DocumentLayout<T> {
         }
         let anchor = self.anchor;
         let mut owner: Option<Owned<'_, T>> = None;
-        let (start, end) = (anchor - overflow.below, anchor + overflow.above);
+        let start = anchor - overflow.below;
+        let end = start + (overflow.below + overflow.above);
         let first = self.first_block_below(start);
         for block in self.blocks[first..]
             .iter()

@@ -178,8 +178,11 @@ impl Elements {
 
     /// Returns a run of the lines of a code block, without the indexes past the last line.
     pub(super) fn code_lines(&self, range: Range<usize>) -> Vec<Box<[u16]>> {
-        let first = range.start / LINES_PER_ELEMENT;
         let mut result = Vec::new();
+        if range.is_empty() {
+            return result;
+        }
+        let first = range.start / LINES_PER_ELEMENT;
         for (index, element) in self.items.iter().enumerate().skip(first) {
             let start = index * LINES_PER_ELEMENT;
             if start >= range.end {

@@ -340,3 +340,11 @@ fn a_live_view_goes_when_the_language_of_its_code_changes() {
         Some(CodeEvent::ViewAdded { serial: next, .. }) if *next != serial
     ));
 }
+
+#[test]
+fn an_anchor_that_is_not_a_number_leaves_the_pixel_origin_alone() {
+    let mut page = Page::of("One\n\nTwo\n\nThree\n");
+    page.layout.set_visible_area(f64::NAN, 100.0);
+    page.install(0, &FragmentMetrics::default());
+    assert_eq!(page.layout.pixel_origin(), 0.0);
+}
