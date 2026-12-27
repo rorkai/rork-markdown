@@ -90,6 +90,8 @@ package final class CoreBlockLayout: UnitLayout {
 
     package let tasks: [TaskBoxSpan]
 
+    package private(set) var taskBoxes: [TaskBox] = []
+
     package let headings: [HeadingSpan]
 
     package let listItemStarts: [ListItemStart]
@@ -637,16 +639,26 @@ package final class CoreBlockLayout: UnitLayout {
                     level: Int(marker.level),
                     isOrdered: marker.is_ordered
                 ]
-                blockDrawing.shapes.listMarkers.append(
-                    list.shape(
-                        of: marker,
-                        font: style.fonts[Int(marker.font)],
-                        at: extent.left...extent.right,
-                        baseline: line.baseline,
-                        line: index,
-                        isRightToLeft: line.is_right_to_left
-                    )
+                let shape = list.shape(
+                    of: marker,
+                    font: style.fonts[Int(marker.font)],
+                    at: extent.left...extent.right,
+                    baseline: line.baseline,
+                    line: index,
+                    isRightToLeft: line.is_right_to_left
                 )
+                blockDrawing.shapes.listMarkers.append(shape)
+                if marker.isTask {
+                    taskBoxes.append(
+                        TaskBox(
+                            markerStart: Int(marker.source_start),
+                            frame: shape.frame,
+                            line: index,
+                            textEdge: line.is_right_to_left ? extent.left : extent.right,
+                            isRightToLeft: line.is_right_to_left
+                        )
+                    )
+                }
             case let .thematicBreak(thematicBreak, ascent):
                 let rule = style.style.rule(
                     of: thematicBreak,
@@ -711,6 +723,7 @@ package final class CoreBlockLayout: UnitLayout {
             $0 + MemoryLayout<ListMarker>.stride
                 + MemoryLayout<TextRectangle>.stride * $1.rectangles.count
         }
+        bytes += MemoryLayout<TaskBox>.stride * taskBoxes.count
         bytes += MemoryLayout<LaidOutFormula>.stride * formulas.count
         bytes += MemoryLayout<FormulaCard>.stride * formulaCards.count
         bytes += images.reduce(0) { $0 + $1.retainedBytes }

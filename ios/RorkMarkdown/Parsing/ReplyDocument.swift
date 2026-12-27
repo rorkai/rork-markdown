@@ -366,6 +366,40 @@ package final class ReplyDocument {
         textAfterParse?.text ?? text
     }
 
+    /// Returns the task whose marker starts at an offset of the text that the layout shows.
+    ///
+    /// - Parameter markerStart: The offset in UTF-16 code units of ``text``.
+    /// - Returns: The task, or `nil` if the text has no marker there.
+    func task(markedAt markerStart: Int) -> MarkdownTask? {
+        let units = text.utf16
+        guard
+            let start = units.index(
+                units.startIndex,
+                offsetBy: markerStart,
+                limitedBy: units.endIndex
+            ),
+            let end = units.index(start, offsetBy: 3, limitedBy: units.endIndex)
+        else {
+            return nil
+        }
+        return MarkdownTask(markerRange: start..<end, in: text)
+    }
+
+    /// Returns a task of an earlier text as the newest text has it.
+    ///
+    /// - Parameter task: The task.
+    /// - Returns: The task with its place in ``latestText``, or `nil` if that text differs up to the
+    ///   end of the marker or no longer has a task there.
+    func latest(_ task: MarkdownTask) -> MarkdownTask? {
+        let latestText = latestText
+        guard let latest = task.located(in: latestText),
+            layout.hasTask(markedAt: latest.markerRange.lowerBound.utf16Offset(in: latestText))
+        else {
+            return nil
+        }
+        return latest
+    }
+
     /// Whether the height that the layout shows can still change without a change to the text, the
     /// style or the width, as it does when the text after a single `$` shows.
     package var isHeightEstimated: Bool {

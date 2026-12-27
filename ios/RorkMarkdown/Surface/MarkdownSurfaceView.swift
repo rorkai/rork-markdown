@@ -214,6 +214,21 @@ package final class MarkdownSurfaceView: UIView {
     /// The app's menu for selected text, or `nil` for the menu of the system.
     package var editMenu: MarkdownEditMenu?
 
+    /// What a tap on the box of a task does, or `nil` for boxes that do not react.
+    package var taskResponder: TaskResponder? {
+        didSet {
+            updateTaskPointerView()
+        }
+    }
+
+    /// Gives the pointer of an iPad its shape on the boxes of tasks, or `nil` while no box reacts.
+    var taskPointerView: TaskPointerView?
+
+    /// The task under the finger that touched the view last, or `nil` when it touched none.
+    ///
+    /// The text can grow until the finger lifts, and another box can then lie under it.
+    var touchedTask: MarkdownTask?
+
     /// Whether the menu of a link to a web page shows a preview, which loads the page.
     package var showsLinkPreviews = false
 
@@ -347,7 +362,8 @@ package final class MarkdownSurfaceView: UIView {
     /// The reply's ``ReplyLayout/updateCount`` when the view last saw a change of it.
     private var shownUpdateCount: UInt64 = 0
 
-    private let linkTap = UITapGestureRecognizer()
+    /// Opens links and runs the action of tasks.
+    private let tap = UITapGestureRecognizer()
 
     /// The menu of links, or `nil` until a touch or a click lands on a link.
     private var linkMenu: LinkMenu?
@@ -582,8 +598,9 @@ package final class MarkdownSurfaceView: UIView {
         isOpaque = false
         layer.insertSublayer(backgroundContainer, at: 0)
         addSubview(cardContainer)
-        linkTap.addTarget(self, action: #selector(openTappedLink))
-        addGestureRecognizer(linkTap)
+        tap.addTarget(self, action: #selector(didTap))
+        tap.delegate = self
+        addGestureRecognizer(tap)
         registerForTraitChanges(
             [
                 UITraitUserInterfaceStyle.self,
@@ -1108,10 +1125,10 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns whether a gesture can begin where it is.
     ///
-    /// A tap begins only on a link, so taps elsewhere reach the views below. A right click on a link
-    /// opens the link's menu, so the text interaction does not take it. Both would accept the click,
-    /// and UIKit then opens the link's menu or the edit menu of the text at random (iPadOS 27.2,
-    /// 2026-12-23).
+    /// A tap begins only on a link and on the box of a task that reacts, so taps elsewhere reach the
+    /// views below. A right click on a link opens the link's menu, so the text interaction does not
+    /// take it. Both would accept the click, and UIKit then opens the link's menu or the edit menu of
+    /// the text at random (iPadOS 27.2, 2026-12-23).
     ///
     /// UIKit also asks the view about the recognizers of its ancestors, such as the pan of an
     /// enclosing scroll view, and those begin as they would without the view.
@@ -1119,8 +1136,8 @@ package final class MarkdownSurfaceView: UIView {
         _ gestureRecognizer: UIGestureRecognizer
     ) -> Bool {
         let point = gestureRecognizer.location(in: self)
-        if gestureRecognizer === linkTap {
-            return link(at: point) != nil
+        if gestureRecognizer === tap {
+            return touchedTask != nil || link(at: point) != nil
         }
         if gestureRecognizer.view === self, gestureRecognizer.buttonMask.contains(.secondary),
             let linkMenu, !linkMenu.gestureRecognizers.contains(gestureRecognizer),
@@ -1131,10 +1148,32 @@ package final class MarkdownSurfaceView: UIView {
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 
-    @objc private func openTappedLink(_ recognizer: UITapGestureRecognizer) {
-        if let link = link(at: recognizer.location(in: self)) {
+    @objc private func didTap(_ recognizer: UITapGestureRecognizer) {
+        if let touchedTask {
+            taskResponder?.perform(touchedTask)
+            stopWaitingForSecondTap()
+        } else if let link = link(at: recognizer.location(in: self)) {
             onOpenLink?(link.destination)
         }
+    }
+
+    /// Ends the gestures that select text and still wait for a second tap.
+    ///
+    /// UIKit gives ``tap`` no new touch before they end. A tap on the next box within about a third of
+    /// a second would do nothing (iOS 27.2, 2026-12-26).
+    private func stopWaitingForSecondTap() {
+        for gesture in textInteraction?.gesturesForFailureRequirements ?? [] where gesture.isEnabled
+        {
+            gesture.isEnabled = false
+            gesture.isEnabled = true
+        }
+    }
+
+    /// Returns whether the view takes a touch at a point, which can lie beside the view where the
+    /// touch area of a task's box reaches past its edge.
+    package override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        super.point(inside: point, with: event)
+            || (bounds.minY..<bounds.maxY).contains(point.y) && reactingTaskBox(at: point) != nil
     }
 
     /// Returns the view for a touch, and adds the menu of links for the first touch or click that
@@ -2539,7 +2578,7 @@ package final class MarkdownSurfaceView: UIView {
         _ interaction: UITextInteraction,
         at point: CGPoint
     ) -> Bool {
-        guard shownLink(at: point) == nil else {
+        guard shownLink(at: point) == nil, reactingTaskBox(at: point) == nil else {
             return false
         }
         let views = customHosts.values.map(\.view) + imageHosts.values.map(\.view)

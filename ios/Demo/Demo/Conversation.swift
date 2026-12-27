@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import RorkMarkdown
 
 /// One message of the conversation.
 struct Message: Identifiable {
@@ -120,6 +121,14 @@ final class Conversation {
         messages.insert(contentsOf: batch, at: 0)
     }
 
+    /// Checks or unchecks a task that the reader tapped in a reply.
+    func toggle(_ task: MarkdownTask, in message: Message) {
+        guard let index = messages.firstIndex(where: { $0.id == message.id }) else {
+            return
+        }
+        task.toggle(in: &messages[index].text)
+    }
+
     func askForHike() {
         add(.reader, SampleReplies.hikeQuestion)
         streamReply(SampleReplies.hikeAnswer)
@@ -138,6 +147,10 @@ final class Conversation {
         nextID += 1
     }
 
+    /// Streams a reply into the transcript.
+    ///
+    /// Each update adds to the text of the message, so that the tasks that the reader checked in the
+    /// meantime stay checked.
     private func streamReply(_ reply: String) {
         stopStreaming()
         add(.assistant, "", isWriting: true)
@@ -152,10 +165,11 @@ final class Conversation {
                 guard let self, !Task.isCancelled else {
                     return
                 }
+                let start = end
                 end =
-                    reply.index(end, offsetBy: charactersPerUpdate, limitedBy: reply.endIndex)
+                    reply.index(start, offsetBy: charactersPerUpdate, limitedBy: reply.endIndex)
                     ?? reply.endIndex
-                messages[index].text = String(reply[..<end])
+                messages[index].text += reply[start..<end]
             }
             self?.stopStreaming()
         }

@@ -40,8 +40,8 @@ final class SpokenUnit {
     /// What VoiceOver says about a part of a text after its words, which the reader sees as a box,
     /// an indent or a rule.
     struct Description {
-        /// Whether the task that the part starts is done, or `nil` for any other part.
-        var isChecked: Bool?
+        /// The task that the part starts, or `nil` for any other part.
+        var task: TaskBoxSpan?
 
         /// The number of lists around the item that the part starts, or `nil` for any other part
         /// and for an item of a list that no other list holds.
@@ -337,8 +337,7 @@ final class SpokenUnit {
         var tasks = tasks[...]
         for (section, description) in sections() {
             var description = description
-            description.isChecked =
-                tasks.prefix { $0.location < section.upperBound }.last?.isChecked
+            description.task = tasks.prefix { $0.location < section.upperBound }.last
             tasks = tasks.drop { $0.location < section.upperBound }
             appendParts(of: section, description: description)
         }
@@ -401,7 +400,7 @@ final class SpokenUnit {
             }
             appendHeadings(upTo: section.upperBound)
             appendText(upTo: section.upperBound, fillsLines: true)
-            if description.isChecked != nil || description.startsQuote, first == parts.count {
+            if description.task != nil || description.startsQuote, first == parts.count {
                 parts.append(Part(range: section.lowerBound..<section.lowerBound, fillsLines: true))
             }
             endParagraph(at: section.upperBound)
@@ -582,8 +581,8 @@ final class SpokenUnitElement: CardContentElement {
                 return nil
             }
             var words: [String] = []
-            if let isChecked = spokenDescription.isChecked {
-                words.append(surface.state(ofTaskThatIsDone: isChecked))
+            if let task = spokenDescription.task {
+                words.append(surface.state(ofTaskThatIsDone: task.isChecked))
             }
             if let level = spokenDescription.listLevel {
                 words.append(String(localized: "Level \(level)", bundle: #bundle))
@@ -621,12 +620,51 @@ final class SpokenUnitElement: CardContentElement {
         set {}
     }
 
+    /// The task that the reader checks or unchecks with the element, or `nil` for a part that starts
+    /// no task and in a view whose boxes do not react.
+    private var reactingTask: TaskBoxSpan? {
+        spoken == nil || surface?.taskResponder == nil ? nil : spokenDescription.task
+    }
+
+    /// The traits of the part, where a task that reacts is a toggle.
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get {
+            takeLatestText()
+            let traits = super.accessibilityTraits
+            return reactingTask == nil ? traits : traits.union(.toggleButton)
+        }
+        set {
+            super.accessibilityTraits = newValue
+        }
+    }
+
+    /// Whether Full Keyboard Access and Switch Control stop at the element to press it.
+    override var accessibilityRespondsToUserInteraction: Bool {
+        get {
+            reactingTask != nil || super.accessibilityRespondsToUserInteraction
+        }
+        set {
+            super.accessibilityRespondsToUserInteraction = newValue
+        }
+    }
+
+    /// Opens the link that the element stands for, or runs the app's action for its task.
+    ///
+    /// - Returns: Whether the element did one of them.
     override func accessibilityActivate() -> Bool {
         takeLatestText()
-        guard let destination, spoken != nil, let surface else {
+        guard spoken != nil, let surface else {
             return false
         }
-        surface.onOpenLink?(destination)
-        return true
+        if let destination {
+            surface.onOpenLink?(destination)
+            return true
+        }
+        guard let responder = surface.taskResponder, let task = reactingTask,
+            let shown = responder.task(markedAt: task.markerStart)
+        else {
+            return false
+        }
+        return responder.perform(shown)
     }
 }
