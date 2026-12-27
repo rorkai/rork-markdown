@@ -181,6 +181,7 @@ private struct MarkdownSurface: UIViewRepresentable {
         uiView: MarkdownSurfaceView,
         context: Context
     ) -> CGSize? {
+        uiView.keepHeightsOffScreenDuringWidthAnimation()
         guard let width = proposal.width, width.isFinite, width > 0,
             let height = context.coordinator.height(forProposedWidth: width)
         else {

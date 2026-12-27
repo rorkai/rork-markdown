@@ -601,6 +601,20 @@ package final class ReplyLayout {
     /// it out at the new one.
     package var estimatesNewWidths = false
 
+    /// Whether the blocks outside the visible area keep their heights at a new width until
+    /// ``updateHeightsOffScreen()``.
+    package var keepsHeightsOffScreen: Bool {
+        earlierVisibleHeight != nil
+    }
+
+    /// The height of the visible area when the blocks outside it began to keep their heights, or
+    /// `nil` if they do not.
+    ///
+    /// A list can measure the reply before it reports the visible height at the new width. Without
+    /// this height, more blocks would keep their heights once the reply takes the width than when the
+    /// list measured it.
+    private var earlierVisibleHeight: CGFloat?
+
     /// How long the first layout may run on the main actor beyond the visible units.
     ///
     /// Replies that first appear within a frame of each other share this time, so that a
@@ -1081,7 +1095,17 @@ package final class ReplyLayout {
         /// block before it has units.
         ///
         /// A block with units estimates in their style.
-        var estimate: CGFloat = 0
+        var estimate: CGFloat = 0 {
+            didSet {
+                earlierWidth = nil
+            }
+        }
+
+        /// The earlier width of the reply that the height of the block belongs to while the block
+        /// waits for ``ReplyLayout/updateHeightsOffScreen()``, or `nil` if it does not wait.
+        ///
+        /// A new ``estimate`` ends the wait.
+        var earlierWidth: CGFloat?
         var top: CGFloat = 0
 
         /// The distance in points from the top of the card to the end of the markers beside it, or
@@ -1972,9 +1996,18 @@ package final class ReplyLayout {
         guard width != self.width else {
             return
         }
+        let shown = blocksOnScreen(atNewWidth: width)
         let estimates =
             hasBeenDrawn && estimatesNewWidths
-            ? entries.map { estimateHeight(of: $0, atNewWidth: width) } : nil
+            ? entries.indices.map { index in
+                shown?.contains(index) == false
+                    ? entries[index].unitsHeight
+                    : estimateHeight(of: entries[index], atNewWidth: width)
+            } : nil
+        let earlierWidths = entries.indices.map { index in
+            estimates != nil && shown?.contains(index) == false
+                ? entries[index].earlierWidth ?? self.width : nil
+        }
         let dropsLayouts = !hasBeenDrawn || estimates != nil
         let anchorLocation = estimates == nil ? locateAnchor() : locateAnchorInUnitPart()
         self.width = width
@@ -2006,6 +2039,7 @@ package final class ReplyLayout {
             for index in entries.indices where !entries[index].isCustom {
                 if estimates != nil, keepsUnitsAtNewWidth(entries[index]) {
                     measureUnits(at: index)
+                    entries[index].earlierWidth = earlierWidths[index]
                     continue
                 }
                 dropped.append(contentsOf: entries[index].units)
@@ -2018,6 +2052,7 @@ package final class ReplyLayout {
                 entries[index].estimate =
                     estimates?[index]
                     ?? estimateHeight(of: entries[index], units: 0..<entries[index].plan.count)
+                entries[index].earlierWidth = earlierWidths[index]
             }
             Self.release(consume dropped)
             if !hasBeenDrawn {
@@ -2060,13 +2095,8 @@ package final class ReplyLayout {
         if entries.isEmpty, let awaitedText {
             return estimateHeight(of: awaitedText, width: newWidth)
         }
-        return entries.reduce(height) { height, entry in
-            guard !entry.isCustom, !entry.isMarker else {
-                return height
-            }
-            return height + estimateHeight(of: entry, atNewWidth: newWidth)
-                - entry.unitsHeight
-        }
+        return entries[blocksOnScreen(atNewWidth: newWidth) ?? entries.indices]
+            .reduce(height) { $0 + growth(of: $1, atNewWidth: newWidth) }
     }
 
     /// Estimates the height of a block's units at another width.
@@ -2076,12 +2106,82 @@ package final class ReplyLayout {
     /// block that ``keepsUnitsAtNewWidth(_:)`` keeps its height with its units.
     private func estimateHeight(of entry: Entry, atNewWidth newWidth: CGFloat) -> CGFloat {
         let units = 0..<entry.plan.count
-        let estimate = estimateHeight(of: entry, units: units)
+        let estimate = estimateHeight(of: entry, units: units, width: entry.earlierWidth)
         guard estimate > 0, !keepsUnitsAtNewWidth(entry) else {
             return entry.unitsHeight
         }
         let newEstimate = estimateHeight(of: entry, units: units, width: newWidth)
         return entry.unitsHeight * newEstimate / estimate
+    }
+
+    /// Returns the height that a block gains at a new width, with the estimate for its units there.
+    private func growth(of entry: Entry, atNewWidth newWidth: CGFloat) -> CGFloat {
+        entry.isCustom || entry.isMarker
+            ? 0 : estimateHeight(of: entry, atNewWidth: newWidth) - entry.unitsHeight
+    }
+
+    /// Returns the blocks in the visible area at a new width while the others keep their heights, or
+    /// `nil` if no block does.
+    ///
+    /// They include the blocks that come into the area because the text around them gets shorter.
+    /// The row of the reply then takes almost its whole new height in one step. UIKit animates a
+    /// second step on another curve than the content of the row, so a large one would draw the text
+    /// over the row above (iOS 27.2 simulator, 2026-12-26). A reply that begins in the visible area
+    /// can move up to its top, because the rows above it get shorter too.
+    private func blocksOnScreen(atNewWidth newWidth: CGFloat) -> Range<Int>? {
+        guard let earlierVisibleHeight else {
+            return nil
+        }
+        var first = entries.partitioningIndex { contentBottom(of: $0) >= anchor }
+        var end = first
+        var shrinkage: CGFloat = 0
+        let bottom = max(0, anchor) + max(visibleHeight, earlierVisibleHeight)
+        while end < entries.count, entries[end].top - shrinkage <= bottom {
+            shrinkage += max(0, -growth(of: entries[end], atNewWidth: newWidth))
+            end += 1
+        }
+        guard let scrollEndArea, anchor > scrollEndArea.lowerBound - 1 else {
+            return first..<end
+        }
+        while first > 0, contentBottom(of: entries[first - 1]) + shrinkage >= anchor {
+            first -= 1
+            shrinkage += max(0, -growth(of: entries[first], atNewWidth: newWidth))
+        }
+        return first..<end
+    }
+
+    /// Makes the blocks outside the visible area keep their heights at a new width until
+    /// ``updateHeightsOffScreen()``.
+    ///
+    /// The blocks in the visible area, and those that come into it, still take their new heights at
+    /// once. The others wait for layout until then. Text that the visible area gets meanwhile and new
+    /// blocks do not wait.
+    package func keepHeightsOffScreen() {
+        earlierVisibleHeight = earlierVisibleHeight ?? visibleHeight
+    }
+
+    /// Gives the blocks that kept the height of an earlier width an estimate for the current one,
+    /// and lays them out in layout jobs.
+    package func updateHeightsOffScreen() {
+        guard keepsHeightsOffScreen else {
+            return
+        }
+        earlierVisibleHeight = nil
+        let anchorLocation = locateAnchor()
+        var firstChange = entries.count
+        for index in entries.indices where entries[index].earlierWidth != nil {
+            if entries[index].units.isEmpty {
+                entries[index].estimate = estimateHeight(of: entries[index], atNewWidth: width)
+                firstChange = min(firstChange, index)
+            } else {
+                entries[index].earlierWidth = nil
+            }
+        }
+        if firstChange < entries.count {
+            restack(from: firstChange)
+            report(anchorLocation)
+        }
+        startJob()
     }
 
     /// Returns whether a drawn block keeps its units at a new width until a job has laid it out.
@@ -3842,7 +3942,7 @@ package final class ReplyLayout {
         }
         index = 0
         while index < entries.count, clock.now < deadline {
-            if pending[entries[index].key] != nil {
+            if pending[entries[index].key] != nil, entries[index].earlierWidth == nil {
                 layoutNow(at: index) { _ in clock.now < deadline }
             }
             index += 1
@@ -4543,14 +4643,20 @@ package final class ReplyLayout {
         )
     }
 
+    /// Starts a layout job if a block waits for one, unless a job runs.
     private func startJob() {
-        guard !isLayingOut, !pending.isEmpty else {
+        guard !isLayingOut, pending.keys.contains(where: { !waitsAtEarlierWidth($0) }) else {
             return
         }
         isLayingOut = true
         schedule { [weak self] in
             self?.runJob()
         }
+    }
+
+    /// Returns whether a block waits for ``updateHeightsOffScreen()`` before a job lays it out.
+    private func waitsAtEarlierWidth(_ key: Key) -> Bool {
+        positions[key].map { entries[$0].earlierWidth != nil } ?? false
     }
 
     /// Takes the next blocks that wait for layout and lays them out off the main actor.
@@ -4635,7 +4741,8 @@ package final class ReplyLayout {
     /// keep arriving cannot hold the others back. A block counts as near if any part of its box or
     /// of the ink that the reply's units draw past their boxes lies near. If no view set a visible
     /// area, every block counts as near. The visible area is the one that a view set last, so a
-    /// block that a scroll shows while a job runs goes into the next job.
+    /// block that a scroll shows while a job runs goes into the next job. A block that waits for
+    /// ``updateHeightsOffScreen()`` stays in ``pending``.
     ///
     /// - Returns: The indices of the blocks' entries in no particular order, each with the first
     ///   unit to lay out.
@@ -4654,6 +4761,9 @@ package final class ReplyLayout {
         for (key, unit) in pending {
             guard let index = positions[key], !entries[index].isCustom else {
                 skipped.append(key)
+                continue
+            }
+            guard entries[index].earlierWidth == nil else {
                 continue
             }
             let plan = entries[index].plan

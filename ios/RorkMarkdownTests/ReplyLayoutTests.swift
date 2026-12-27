@@ -1,8 +1,9 @@
 import CoreGraphics
-import RorkMarkdown
 import SwiftUI
 import Testing
 import UIKit
+
+@testable import RorkMarkdown
 
 private let mixedDocument = TestDocument([
     .heading(1, [.text("Release notes")]),
@@ -1474,6 +1475,146 @@ func blocksThatAScrollShowsGoIntoTheNextJob() async throws {
     await nextChange(of: reply)
 
     #expect(reply.hasCurrentLayout(in: top))
+}
+
+@MainActor
+@Test("Blocks that wait off screen at a new width take the heights of that width afterwards")
+func blocksOffScreenWaitWithTheirHeightsAtANewWidth() async throws {
+    let jobs = HeldJobs()
+    let (reply, visible) = await drawnLongReply(jobs: jobs)
+    let narrow = await laidOutAtOnce(longReplyDocument(), width: 150)
+    let height = reply.height
+    reply.estimatesNewWidths = true
+    reply.keepHeightsOffScreen()
+
+    reply.setWidth(150)
+    ensureLayoutAsAView(reply, in: visible)
+    #expect(reply.height - height < (narrow.height - height) / 10)
+
+    reply.updateHeightsOffScreen()
+    #expect(narrow.height - reply.height < (narrow.height - height) / 2)
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    #expect(abs(reply.height - narrow.height) < 1)
+}
+
+@MainActor
+@Test("A reply whose blocks off screen wait takes the height it answered in a shorter visible area")
+func replyWithWaitingBlocksTakesTheHeightItAnswered() async throws {
+    let (reply, _) = await drawnLongReply(jobs: HeldJobs())
+    reply.estimatesNewWidths = true
+    reply.keepHeightsOffScreen()
+    let height = reply.height(forProposedWidth: 150)
+    reply.visibleHeight /= 2
+    reply.setWidth(150)
+    #expect(abs(reply.height - height) < 1)
+}
+
+/// Where a view shows a reply before it gets a larger width.
+private enum PlaceInReply: CaseIterable {
+    /// The reply begins in the middle of the visible area.
+    case aroundTheStart
+
+    /// The visible area is in the middle of the reply.
+    case middle
+
+    /// The visible area ends with the reply, where the scroll view shows the end of its content.
+    case end
+}
+
+@MainActor
+@Test(
+    "A reply counts the blocks that come on screen at a larger width in the height it answers",
+    arguments: PlaceInReply.allCases
+)
+private func replyAnswersWithTheBlocksThatComeOnScreen(place: PlaceInReply) async {
+    let (reply, middle) = await drawnLongReply(jobs: HeldJobs())
+    let earlierHeight = reply.height
+    switch place {
+    case .aroundTheStart:
+        ensureLayoutAsAView(reply, in: -300..<300)
+    case .middle:
+        break
+    case .end:
+        reply.scrollEndArea = (earlierHeight - 600)..<earlierHeight
+        ensureLayoutAsAView(reply, in: (earlierHeight - 600)..<earlierHeight)
+    }
+    reply.estimatesNewWidths = true
+    reply.keepHeightsOffScreen()
+    let height = reply.height(forProposedWidth: 3 * LayoutSample.width)
+    reply.setWidth(3 * LayoutSample.width)
+    let visible: Range<CGFloat> =
+        switch place {
+        case .aroundTheStart: 0..<600
+        case .middle: middle
+        case .end: (reply.height - 600)..<reply.height
+        }
+    ensureLayoutAsAView(reply, in: visible)
+    #expect(abs(reply.height - height) < (earlierHeight - height) / 2)
+}
+
+@MainActor
+@Test("Text that a reply gets while its blocks off screen wait for their heights goes into a job")
+func textArrivesWhileBlocksOffScreenWait() async throws {
+    let jobs = HeldJobs()
+    let (reply, visible) = await drawnLongReply(jobs: jobs)
+    let first = try #require(reply.allUnits().first)
+    reply.selectedUnits = (first.id, first.id)
+    reply.estimatesNewWidths = true
+    reply.keepHeightsOffScreen()
+    reply.setWidth(150)
+    ensureLayoutAsAView(reply, in: visible)
+    let shown = try #require(reply.allUnits().first { $0.layout.text.hasPrefix("200 ") })
+    let area = shown.top..<(shown.top + 1)
+    reply.update(from: longReplyDocument(), to: longReplyDocument(addition: "More words."))
+    try #require(!reply.hasCurrentLayout(in: area))
+
+    try startNextJob(jobs)
+    await nextChange(of: reply)
+    #expect(reply.hasCurrentLayout(in: area))
+    for _ in 0..<2 where jobs.isHoldingAJob {
+        jobs.startNext()
+        await nextChange(of: reply)
+    }
+    #expect(!jobs.isHoldingAJob)
+    #expect(!reply.hasCurrentLayout(in: (reply.anchor - 300)..<(reply.anchor - 299)))
+    #expect(!reply.hasCurrentLayout(in: 0..<1))
+}
+
+@MainActor
+@Test(
+    "Blocks that wait off screen have their exact heights again at the width they were laid out at"
+)
+func waitingBlocksKeepTheirHeightsWhenTheWidthComesBack() async {
+    let (reply, visible) = await drawnLongReply(jobs: HeldJobs())
+    let height = reply.height
+    reply.estimatesNewWidths = true
+    reply.keepHeightsOffScreen()
+    reply.setWidth(150)
+    ensureLayoutAsAView(reply, in: visible)
+    reply.setWidth(LayoutSample.width)
+    reply.updateHeightsOffScreen()
+    #expect(abs(reply.height - height) < height / 100)
+}
+
+@MainActor
+@Test("The time that a first screen may take does not go to blocks that wait off screen")
+func firstScreenLeavesWaitingBlocksAlone() {
+    ReplyLayout.sharedFirstLayoutDeadline = nil
+    defer { ReplyLayout.sharedFirstLayoutDeadline = nil }
+    let jobs = HeldJobs()
+    let reply = unlaidOut(longReplyDocument(), jobs: jobs)
+    reply.synchronousBudget = .seconds(60)
+    reply.layoutFromTop()
+    reply.didDraw()
+    reply.visibleHeight = 600
+    reply.estimatesNewWidths = true
+    reply.keepHeightsOffScreen()
+    reply.setWidth(150)
+    reply.ensureLayout(in: 0..<600)
+    #expect(reply.hasCurrentLayout(in: 0..<600))
+    #expect(!reply.hasCurrentLayout(in: 10_000..<10_001))
 }
 
 @MainActor
