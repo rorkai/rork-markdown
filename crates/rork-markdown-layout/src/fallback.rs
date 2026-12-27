@@ -3,7 +3,9 @@
 //!
 //! The rules are those by which iOS fixes the fonts of an attributed string, and
 //! [`FallbackProvider`] answers with the platform's own choices, so the layout never picks a font
-//! by rules of its own.
+//! by rules of its own. The provider also decides which cluster keeps the fallback font of the
+//! cluster before it. What this module says about that is the rule of iOS, which
+//! [`FontFallback`](crate::font_state::FontFallback) follows by default.
 //! [`Typesetter::layout_with_fallback`](crate::typesetter::Typesetter::layout_with_fallback)
 //! describes the order in which grapheme clusters take fonts. With Core Text's choices, the rules
 //! picked fonts that draw each fallback sample of the parity tests as the fonts of font fixing do,
@@ -108,7 +110,7 @@ use icu_properties::props::{EmojiPresentation, VariationSelector};
 
 use crate::font::Font;
 use crate::shape::{FontInstance, shaping_hides};
-use crate::typesetter::ends_line;
+use crate::typesetter::{SOFT_HYPHEN, ends_line};
 
 /// The most positions of a cascade list that the layout asks about for one grapheme cluster.
 ///
@@ -119,11 +121,49 @@ const CASCADE_LIMIT: usize = 256;
 /// The length in bytes of the longest grapheme cluster that a [`FallbackCache`] keeps a font for.
 const LONGEST_CACHED_CLUSTER: usize = 64;
 
+/// How the font of its style run covers a grapheme cluster, as the module's documentation defines
+/// it.
+///
+/// It tells [`FallbackProvider::keeps_fallback_font`] all that the rule of iOS looks at. When
+/// several cases apply, it is the first of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BaseCoverage {
+    /// The font covers the whole cluster.
+    Whole,
+    /// The font has a glyph for the first character and does not cover the whole cluster, such as e
+    /// followed by U+0332 in Georgia.
+    FirstCharacter,
+    /// The font has no glyph for the first character, and the cluster holds a variation selector or
+    /// comes directly after one.
+    Selector,
+    /// The font has no glyph for the first character.
+    Missing,
+}
+
+impl BaseCoverage {
+    /// Returns how `font` covers `cluster`, which follows the text `before`.
+    pub(crate) fn new(font: &Font, cluster: &str, before: &str) -> Self {
+        if covers_with_selectors(font, cluster) {
+            Self::Whole
+        } else if cluster.chars().next().is_none_or(|first| maps(font, first)) {
+            Self::FirstCharacter
+        } else if cluster
+            .chars()
+            .chain(before.chars().next_back())
+            .any(is_variation_selector)
+        {
+            Self::Selector
+        } else {
+            Self::Missing
+        }
+    }
+}
+
 /// The platform's choices of fonts for grapheme clusters that the font of their style run cannot
 /// show, and the font instances that style runs and those choices name by index.
 ///
-/// Each method gets the paragraph's language as a BCP 47 tag, such as `"ja"`, or `None` when the
-/// language is not known.
+/// The methods that give a font get the paragraph's language as a BCP 47 tag, such as `"ja"`, or
+/// `None` when the language is not known.
 ///
 /// A provider gives the same font for the same arguments for as long as it lives, because a
 /// [`FallbackCache`] keeps the fonts that it gave.
@@ -160,6 +200,22 @@ pub trait FallbackProvider {
     /// index [`Self::fonts`] does not hold, and over a font without color glyphs when U+FE0F
     /// follows the cluster's first character, and asks about the next one.
     fn cascade_font(&mut self, base: u16, language: Option<&str>, position: usize) -> Option<u16>;
+
+    /// Returns whether `cluster` keeps the fallback font of the cluster directly before it, whose
+    /// style run has the same font. `coverage` says how that font covers `cluster`.
+    ///
+    /// The answer `true` is not enough on its own, because the cluster keeps the font only when
+    /// that font covers it. When the font of the style run has the cluster's first character, all
+    /// of these have to hold as well.
+    ///
+    /// - Both clusters have the same style and run in the same direction.
+    /// - The fallback font lists each character that draws something. A glyph that stands in for
+    ///   another character, such as a space for a no-break space, does not count.
+    /// - For a soft hyphen, the fallback font has a hyphen instead, which a line can end with.
+    ///
+    /// A cluster that does not keep the font takes the one that it takes after any other cluster.
+    /// The layout asks each time, so the answer has to be quick.
+    fn keeps_fallback_font(&self, cluster: &str, coverage: BaseCoverage) -> bool;
 }
 
 /// The font that fallback picked for each grapheme cluster on its own, which every layout with
@@ -245,6 +301,10 @@ impl FallbackProvider for FixedFonts<'_> {
     fn cascade_font(&mut self, _: u16, _: Option<&str>, _: usize) -> Option<u16> {
         None
     }
+
+    fn keeps_fallback_font(&self, _: &str, _: BaseCoverage) -> bool {
+        false
+    }
 }
 
 /// A provider with the cache of its answers and the language of the paragraph that it picks
@@ -256,6 +316,39 @@ pub(crate) struct Fallback<'a> {
 }
 
 impl Fallback<'_> {
+    /// Returns whether `cluster` keeps the font at `font`, the fallback font of the cluster before
+    /// it. `coverage` says how the font of its style run covers it, and `starts_run` whether text of
+    /// another style, direction or embedding ends before it.
+    ///
+    /// Where the font of the style run has the cluster's first character, the cluster only keeps a
+    /// font that serves it as well. Both clusters have to belong to one style and one level run,
+    /// because Android, which prefers the fallback font there, picks the fonts of each such run
+    /// anew. The font has to list each character itself, because the space that stands in for a
+    /// no-break space is far too wide in an emoji font. For a soft hyphen it has to have the hyphen
+    /// that a line can end with.
+    pub(crate) fn keeps(
+        &self,
+        font: u16,
+        cluster: &str,
+        coverage: BaseCoverage,
+        starts_run: bool,
+    ) -> bool {
+        let font = &self.instance(font).font;
+        let serves_as_well = || {
+            !starts_run
+                && cluster.chars().all(|character| match character {
+                    SOFT_HYPHEN => font.glyph('\u{2010}').is_some(),
+                    _ => needs_no_glyph(character) || font.own_glyph(character).is_some(),
+                })
+        };
+        self.provider.keeps_fallback_font(cluster, coverage)
+            && covers(font, cluster)
+            && match coverage {
+                BaseCoverage::Whole | BaseCoverage::FirstCharacter => serves_as_well(),
+                BaseCoverage::Selector | BaseCoverage::Missing => true,
+            }
+    }
+
     /// Returns the font for `cluster` on its own, when the font at `base` cannot show it, which is
     /// `base` when no font can.
     ///

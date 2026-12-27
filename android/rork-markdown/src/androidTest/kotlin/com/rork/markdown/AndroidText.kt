@@ -6,6 +6,7 @@ import android.graphics.text.TextRunShaper
 import android.os.Build
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
+import android.text.TextShaper
 
 /**
  * The glyphs that Android draws for a text.
@@ -21,6 +22,16 @@ internal object AndroidText {
         val glyphs = TextRunShaper.shapeTextRun(text, 0, text.length, 0, text.length, 0f, 0f, isRightToLeft, paint)
         return List(glyphs.glyphCount()) {
             Glyph(glyphs.getFont(it), glyphs.getGlyphId(it), glyphs.getGlyphX(it), glyphs.getGlyphY(it))
+        }
+    }
+
+    /** Returns the font and the id of each glyph of a text with several directions or styles, in no order. */
+    fun glyphsOfAllRuns(text: CharSequence, paint: TextPaint): List<Pair<Font, Int>> = buildList {
+        val direction = TextDirectionHeuristics.FIRSTSTRONG_LTR
+        TextShaper.shapeText(text, 0, text.length, direction, paint) { _, _, glyphs, _ ->
+            for (index in 0 until glyphs.glyphCount()) {
+                add(glyphs.getFont(index) to glyphs.getGlyphId(index))
+            }
         }
     }
 }

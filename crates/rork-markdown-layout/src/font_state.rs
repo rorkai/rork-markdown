@@ -60,6 +60,7 @@ use self::formulas::MathState;
 use crate::analysis::BreakIterator;
 use crate::block_text::{MarkerWidths, MeasuredLine};
 use crate::display_list as line_group;
+use crate::fallback::BaseCoverage;
 use crate::fragment::GlyphInkCache;
 use crate::shape::FontInstance;
 use crate::typesetter::{self, ParagraphStyle, StyleRun, Typesetter};
@@ -81,12 +82,12 @@ const POOL_LIMIT: usize = 4;
 /// The platform's choices of fonts for text that the fonts of its runs cannot show.
 ///
 /// A layout asks for them on its own thread, and layouts on several threads can ask at the same
-/// time. Both methods can [add](FontState::add_font) the font that they give to the state first,
-/// which holds no lock while they run. They give the same font for the same arguments for as long
-/// as the state has them, because it keeps their answers. The [`fallback`](crate::fallback) module
+/// time. The methods that give a font can [add](FontState::add_font) it to the state first, which
+/// holds no lock while they run. They give the same font for the same arguments for as long as the
+/// state has them, because it keeps their answers. The [`fallback`](crate::fallback) module
 /// describes when a layout asks which one.
 ///
-/// Each method gets the paragraph's language as a BCP 47 tag, such as `"ja"`, or `None` when it is
+/// These methods get the paragraph's language as a BCP 47 tag, such as `"ja"`, or `None` when it is
 /// not known.
 pub trait FontFallback: Send + Sync {
     /// Returns the index of the font that the platform picks for `cluster` when the font at `base`
@@ -98,6 +99,20 @@ pub trait FontFallback: Send + Sync {
     /// Returns the index of the font at `position`, counting from 0, of the font list that the
     /// platform falls back through from the font at `base`, or `None` past its end.
     fn cascade_font(&self, base: u16, language: Option<&str>, position: usize) -> Option<u16>;
+
+    /// Returns whether `cluster` keeps the fallback font of the grapheme cluster directly before
+    /// it, whose run has the same font. `coverage` says how that font covers `cluster`.
+    ///
+    /// The answer `true` is not enough on its own. The cluster keeps the font only when the
+    /// conditions hold that the documentation of
+    /// [`FallbackProvider`](crate::fallback::FallbackProvider::keeps_fallback_font) names for this
+    /// method. Otherwise it takes the font that it takes after any other cluster. The layout asks
+    /// each time, so the answer has to be quick.
+    ///
+    /// The default is the rule of iOS, which the [`fallback`](crate::fallback) module describes.
+    fn keeps_fallback_font(&self, _cluster: &str, coverage: BaseCoverage) -> bool {
+        coverage == BaseCoverage::Missing
+    }
 }
 
 /// What a layout asks the platform about the fonts of its text.

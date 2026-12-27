@@ -1,0 +1,27 @@
+# The characters that Android keeps in the fallback font of the character before them when that
+# font has them. For any other character it picks a font anew.
+#
+# Checked on 2026-12-27 on emulators with Android 10, 14, 15 and 16. Android 14, 15 and 16 name the
+# font of each glyph, and all three gave these 18 characters. Android 10 does not name it, so there
+# only pictures were compared, and they confirm the characters from U+0021 to U+003F, the two
+# hyphens at U+2010 and U+2011, U+2640 and U+2642.
+#
+# Each line holds a code point and its name in Unicode.
+0021 EXCLAMATION MARK
+002C COMMA
+002D HYPHEN-MINUS
+002E FULL STOP
+003A COLON
+003B SEMICOLON
+003F QUESTION MARK
+00A0 NO-BREAK SPACE
+00AD SOFT HYPHEN
+061C ARABIC LETTER MARK
+200C ZERO WIDTH NON-JOINER
+200D ZERO WIDTH JOINER
+2010 HYPHEN
+2011 NON-BREAKING HYPHEN
+2640 FEMALE SIGN
+2642 MALE SIGN
+2695 STAFF OF AESCULAPIUS
+FEFF ZERO WIDTH NO-BREAK SPACE

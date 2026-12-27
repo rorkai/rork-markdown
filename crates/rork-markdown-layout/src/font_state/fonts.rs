@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rork_markdown_math::Formula;
 
 use super::{FontFallback, FontState};
-use crate::fallback::{FallbackCache, FallbackProvider};
+use crate::fallback::{BaseCoverage, FallbackCache, FallbackProvider};
 use crate::math::{self, FormulaLayout, MathFont, TextFonts};
 use crate::shape::FontInstance;
 
@@ -71,6 +71,10 @@ impl FallbackProvider for FallbackFonts<'_> {
         let font = self.fallback.fonts.cascade_font(base, language, position);
         self.refresh_fonts();
         font
+    }
+
+    fn keeps_fallback_font(&self, cluster: &str, coverage: BaseCoverage) -> bool {
+        self.fallback.fonts.keeps_fallback_font(cluster, coverage)
     }
 }
 

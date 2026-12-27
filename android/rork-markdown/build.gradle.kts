@@ -68,7 +68,7 @@ abstract class TestArguments : CommandLineArgumentProvider {
 val repository = layout.projectDirectory.dir("../..")
 val coreFiles =
     files(
-        fileTree(repository.dir("crates")) { include("**/*.rs", "**/Cargo.toml") },
+        fileTree(repository.dir("crates")) { include("**/*.rs", "**/Cargo.toml", "**/tables/*.txt") },
         repository.files("Cargo.toml", "Cargo.lock", "rust-toolchain.toml"),
     )
 val testCoreBuild = layout.buildDirectory.dir("core/test")
@@ -94,6 +94,10 @@ android {
         minSdk = 29
         consumerProguardFiles("consumer-rules.pro")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    sourceSets.named("androidTest") {
+        assets.directories.add(repository.dir("crates/rork-markdown-android/tables").asFile.path)
     }
 
     testOptions {
