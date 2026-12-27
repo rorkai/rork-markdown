@@ -748,7 +748,10 @@ package final class ReplyLayout {
     package var recentBlockLayouts: RecentBlockLayouts?
 
     /// The text of ``recentBlockLayouts`` that this reply shows, or `nil` once it was on screen.
-    var preparedText: RecentBlockLayouts.PreparedText?
+    ///
+    /// The layouts of the text stay in the store alone, so that a reply that never comes on screen
+    /// does not keep them.
+    var preparedText: (text: String, mathDelimiters: MarkdownMathDelimiters)?
 
     /// The renderers of the app that draw code blocks in place of the built-in block, the first one
     /// to try first.
@@ -1949,7 +1952,11 @@ package final class ReplyLayout {
     package func viewDidShow() {
         if let preparedText {
             self.preparedText = nil
-            recentBlockLayouts?.viewDidShow(preparedText, under: layoutConditions)
+            recentBlockLayouts?.viewDidShow(
+                preparedText.text,
+                mathDelimiters: preparedText.mathDelimiters,
+                under: layoutConditions
+            )
         }
     }
 

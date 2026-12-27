@@ -275,6 +275,26 @@ extension ReplyDocument {
     fileprivate var isLaidOut: Bool {
         !layout.needsFirstLayout && !layout.isHeightEstimated
     }
+
+    /// Returns a view of the first part of the text.
+    @MainActor
+    fileprivate func makeView() -> MarkdownSurfaceView {
+        let view = MarkdownSurfaceView(
+            frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 400)
+        )
+        view.reply = layout
+        return view
+    }
+}
+
+extension UIWindow {
+    /// Shows a view on the screen.
+    fileprivate func putOnScreen(_ view: UIView) {
+        addSubview(view)
+        isHidden = false
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+    }
 }
 
 @MainActor
@@ -300,22 +320,30 @@ func preparedTextWaitsUntilAViewShowsIt() async throws {
     texts.frames.startNext()
     let document = texts.show(text)
     #expect(document.isLaidOut)
-    let view = MarkdownSurfaceView(
-        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 400)
-    )
-    view.reply = document.layout
+    let view = document.makeView()
     view.layoutIfNeeded()
     texts.frames.startNext()
     #expect(texts.show(text).isLaidOut)
     let window = try makeWindow()
-    window.addSubview(view)
-    window.isHidden = false
-    view.setNeedsLayout()
-    view.layoutIfNeeded()
+    window.putOnScreen(view)
     #expect(texts.show(text).isLaidOut)
     texts.frames.startNext()
     #expect(!texts.show(text).isLaidOut)
     #expect(texts.store.byteCount == 0)
+}
+
+@MainActor
+@Test("A text goes on waiting if the view that took it shows another text on screen")
+func preparedTextOutlastsAViewThatShowsAnother() async throws {
+    let texts = PreparedTexts()
+    let text = Sample.longText.text
+    await texts.prepare(text)
+    let document = texts.show(text)
+    document.update(text: "The water stood low.", isComplete: true)
+    let window = try makeWindow()
+    window.putOnScreen(document.makeView())
+    texts.frames.startNext()
+    #expect(texts.show(text).isLaidOut)
 }
 
 @MainActor

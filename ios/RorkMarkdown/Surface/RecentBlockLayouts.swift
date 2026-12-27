@@ -247,11 +247,16 @@ package final class RecentBlockLayouts {
     ///
     /// - Parameters:
     ///   - text: The text.
+    ///   - mathDelimiters: The TeX delimiters that the view reads as math.
     ///   - conditions: The conditions of the view. The same text laid out under others goes on
     ///     waiting.
-    func viewDidShow(_ text: PreparedText, under conditions: Conditions) {
+    func viewDidShow(
+        _ text: String,
+        mathDelimiters: MarkdownMathDelimiters,
+        under conditions: Conditions
+    ) {
         for waiting in waiting
-        where waiting.text.isText(text.text, with: text.mathDelimiters)
+        where waiting.text.isText(text, with: mathDelimiters)
             && waiting.text.blocks.conditions.isSame(as: conditions)
         {
             shownTexts.insert(waiting.number)

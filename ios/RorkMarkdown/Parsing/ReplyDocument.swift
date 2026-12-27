@@ -266,6 +266,7 @@ package final class ReplyDocument {
         if startsWithText, length == shownLength, self.isComplete || !isComplete {
             return
         }
+        layout.preparedText = nil
         let isOpen = startsWithText && !self.isComplete
         if !(isOpen && shownLength > 0), showPreparedText(text, isComplete: isComplete) {
             return
@@ -296,7 +297,7 @@ package final class ReplyDocument {
         }
         self.text = text
         self.isComplete = true
-        layout.preparedText = prepared
+        layout.preparedText = (text, mathDelimiters)
         show(prepared.parsed)
         releaseParsedBlocks()
         return true
