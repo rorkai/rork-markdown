@@ -9598,6 +9598,45 @@ fn a_formula_piece_longer_than_a_line_group_repeats_in_each_group()
 }
 
 #[test]
+fn a_formula_draws_its_glyphs_in_one_order_whichever_font_was_added_first()
+-> Result<(), Box<dyn std::error::Error>> {
+    let layout = formula_of_glyphs(4);
+    let text = "\u{2066}x\u{2069}";
+    let mut drawn = Vec::new();
+    for [text_font, math, script] in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
+        let mut fonts = vec![TestFont::new(&[("a", 500)]).instance()?; 3];
+        fonts[usize::from(script)].point_size = 7.0;
+        let glyph_fonts = [math, script, text_font, math];
+        let runs = [StyleRun {
+            font: text_font,
+            ..one_run(text).remove(0)
+        }];
+        let formulas = [inline_formula(0..7, &layout, &glyph_fonts)].map(InlineObject::Formula);
+        let mut groups = Vec::new();
+        Typesetter::new().lay_out(
+            text,
+            &runs,
+            &formulas,
+            &fonts,
+            &ParagraphStyle::default(),
+            &mut groups,
+        )?;
+        for run in groups.iter_mut().flat_map(|group| &mut group.runs) {
+            run.font = (0..)
+                .zip([text_font, math, script])
+                .find_map(|(position, font)| (font == run.font).then_some(position))
+                .ok_or("a run names a font that the formula does not use")?;
+        }
+        let order: Vec<u16> = groups[0].runs.iter().map(|run| run.font).collect();
+        assert_eq!(order, [1, 2, 0]);
+        drawn.push(groups);
+    }
+    assert_eq!(drawn[0], drawn[1]);
+    assert_eq!(drawn[0], drawn[2]);
+    Ok(())
+}
+
+#[test]
 fn formulas_that_do_not_fit_the_text_or_their_layouts_are_rejected()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("a", 500)]).instance()?];

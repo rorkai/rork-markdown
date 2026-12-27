@@ -5271,7 +5271,8 @@ impl Typesetter {
     /// each glyph's origin from the line's start and its y below the baseline.
     ///
     /// The glyphs form a glyph run for each font instance, text style and kind of glyph, color or
-    /// outline, in the order of those keys.
+    /// outline. The instances come in the order in which the glyphs first use them. Their indices
+    /// give no fixed order, because they depend on which thread adds its font first.
     fn stage_formula_glyphs(
         &mut self,
         fonts: &[FontInstance],
@@ -5287,8 +5288,15 @@ impl Typesetter {
                 input.style
             }
         };
+        let mut used_fonts = Vec::new();
+        for &glyph in &self.formula_glyphs {
+            if !used_fonts.contains(&input.glyph_fonts[glyph]) {
+                used_fonts.push(input.glyph_fonts[glyph]);
+            }
+        }
+        let first_use = |font| used_fonts.iter().position(|&used| used == font);
         self.formula_glyphs
-            .sort_by_key(|&glyph| (input.glyph_fonts[glyph], style(glyph)));
+            .sort_by_key(|&glyph| (first_use(input.glyph_fonts[glyph]), style(glyph)));
         let first_run = self.staged_runs.len();
         for (nth, &glyph) in self.formula_glyphs.iter().enumerate() {
             let math = &input.layout.glyphs[glyph];
