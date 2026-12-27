@@ -9,7 +9,7 @@ use crate::block_text::{IS_OPEN, is_break};
 use crate::reply::{SHOWS_WAITING_TEXT, WAITS};
 
 use super::escape::{
-    code_span, escaped, escaped_lines, escaping, escaping_block_start, fenced, indent,
+    code_span, escaped, escaped_lines, escaping, escaping_block_start, fenced, indent, list_item,
 };
 use super::joined::JoinedRecords;
 use super::with_line_feeds;
@@ -377,7 +377,7 @@ impl MarkdownWriter<'_> {
             let mark = if flags & 2 != 0 { 'x' } else { ' ' };
             text.insert_str(0, &format!("[{mark}]{space}"));
         }
-        indent(&text, marker, &" ".repeat(marker.len()))
+        list_item(&text, marker)
     }
 
     fn table(&self, index: usize) -> String {

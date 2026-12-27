@@ -18,6 +18,36 @@ pub(super) fn indent(text: &str, first: &str, others: &str) -> String {
     lines.collect::<Vec<_>>().join("\n")
 }
 
+/// Puts the marker of a list item before its text.
+///
+/// A first line of three or more equal `-` or `*` marks would be a thematic break and not a list. In
+/// the `- - -` of empty items inside each other, the last bullet goes on the next line. In the
+/// `- ---` of an item that starts with a break, the break gets other marks.
+pub(super) fn list_item(text: &str, marker: &str) -> String {
+    let indentation = " ".repeat(marker.len());
+    let (first_line, others) = text.split_at(text.find('\n').unwrap_or(text.len()));
+    if !is_thematic_break(&format!("{marker} {first_line}")) {
+        return indent(text, marker, &indentation);
+    }
+    let text = if is_thematic_break(first_line) {
+        format!("___{others}")
+    } else {
+        let (above, last) = first_line.split_at(first_line.rfind(marker).unwrap_or(0));
+        let above_last = " ".repeat(above.len());
+        format!("{}\n{above_last}{last}{others}", above.trim_end())
+    };
+    indent(&text, marker, &indentation)
+}
+
+/// Returns whether a line holds at least three equal marks and nothing else but white space.
+fn is_thematic_break(line: &str) -> bool {
+    let mut marks = line.chars().filter(|character| !character.is_whitespace());
+    let first = marks.next();
+    matches!(first, Some('-' | '*' | '_'))
+        && marks.clone().all(|mark| Some(mark) == first)
+        && marks.count() >= 2
+}
+
 /// Puts text between fences that none of its lines closes.
 pub(super) fn fenced(text: &str, info: &str) -> String {
     let mark = if info.contains('`') { '~' } else { '`' };
