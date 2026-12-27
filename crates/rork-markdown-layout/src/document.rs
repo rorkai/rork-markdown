@@ -5,6 +5,20 @@
 //! hands the fragments back with [`install`](DocumentLayout::install). Every change keeps the text
 //! at the reader's place where it is and tells how far that place moved.
 //!
+//! # Frames
+//!
+//! A view takes these steps in a frame.
+//!
+//! - It tells the part that it shows with [`set_visible_area`](DocumentLayout::set_visible_area).
+//! - It calls [`layout_visible`](DocumentLayout::layout_visible) if that part
+//!   [needs a layout](DocumentLayout::needs_layout).
+//! - It draws the [`fragments`](DocumentLayout::fragments) there and calls
+//!   [`did_draw`](DocumentLayout::did_draw).
+//!
+//! The rest of the document gets its layout from jobs. While the document
+//! [needs one](DocumentLayout::needs_job) and none runs, the host
+//! [takes a job](DocumentLayout::take_job), runs it on another thread and installs its results.
+//!
 //! # Examples
 //!
 //! The blocks of a text have estimated heights at first.
@@ -41,6 +55,8 @@
 //!     body: text,
 //!     table: text,
 //!     quoted_table: text,
+//!     cell_left_padding: 8.0,
+//!     cell_right_padding: 8.0,
 //!     code: text,
 //!     letter_height: 16.0,
 //!     thematic_break_height: 1.0,
@@ -70,13 +86,18 @@ mod block;
 mod change;
 mod elements;
 mod estimate;
+mod first;
 mod install;
+mod off_screen;
 mod place;
+mod queue;
+mod request;
 mod resize;
 mod style;
 #[cfg(test)]
 mod tests;
 mod view;
+mod visible;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -88,12 +109,18 @@ use crate::block_text::ImageRequest;
 use crate::reply::LayoutUnit as TextElement;
 
 pub use block::{CardInsets, CardKind, Fragment, FragmentMetrics, MeasuredTable};
+pub use first::RecentLayouts;
 pub use install::BlockLayoutResult;
+pub use queue::LayoutJob;
+pub use request::{BlockRequest, ElementRequest, FrameHost, LayoutElements};
 pub use style::{BlockValues, DocumentStyle};
 pub use view::{CodeEvent, CodeViewKind};
+pub use visible::VisibleAreaOptions;
 
 use anchor::ElementPart;
 use block::{Block, PlacedFragment};
+use first::{FirstLayout, FirstScreen};
+use queue::Queue;
 
 /// How deep in points the ink of two neighbors may overlap before one of them moves.
 const INK_TOLERANCE: f64 = crate::unit::INK_TOLERANCE;
@@ -245,6 +272,15 @@ pub struct DocumentLayout<T> {
     anchor: f64,
     /// The height of the area that a view shows, from the anchor down.
     visible_height: f64,
+    /// The height of that area when the blocks outside it began to keep their heights at a new width,
+    /// or `None` if they do not.
+    ///
+    /// A list can ask for the height at the new width before it tells the visible height there.
+    /// Without this one, more blocks would keep their heights once the document has the width than
+    /// when the list asked.
+    earlier_visible_height: Option<f64>,
+    /// The part of the document that a view shows at the end of its scroll view.
+    scroll_end_area: Option<Range<f64>>,
     /// Where the anchor is in an element that waits for its layout at a new width.
     anchor_in_element: Option<ElementPart>,
     pixel_origin: f64,
@@ -255,9 +291,11 @@ pub struct DocumentLayout<T> {
     /// delimiters in ascending order.
     ///
     /// They keep their source, so that no formula turns from its source into its typeset form.
-    source_formulas: Vec<u32>,
+    source_formulas: Arc<Vec<u32>>,
     text: TextProgress,
+    queue: Queue,
     first_layout: FirstLayout,
+    first_screen: FirstScreen,
     /// Tells the results of jobs apart that started before a new width, style or document.
     generation: u64,
     next_serial: u64,
@@ -282,14 +320,6 @@ struct TextProgress {
     has_started: bool,
     is_complete: bool,
     update_count: u64,
-}
-
-/// How much of a document has been laid out and shown.
-#[derive(Debug, Default)]
-struct FirstLayout {
-    /// Whether any block has been laid out since the document forgot its blocks.
-    has_fragments: bool,
-    has_been_drawn: bool,
 }
 
 /// How far ink reaches past the boxes of fragments, in points.
@@ -344,13 +374,17 @@ impl<T> DocumentLayout<T> {
             height: 0.0,
             anchor: 0.0,
             visible_height: 0.0,
+            earlier_visible_height: None,
+            scroll_end_area: None,
             anchor_in_element: None,
             pixel_origin: 0.0,
             selection: None,
             ink_overflow: InkOverflow::default(),
-            source_formulas: Vec::new(),
+            source_formulas: Arc::default(),
             text: TextProgress::default(),
+            queue: Queue::default(),
             first_layout: FirstLayout::default(),
+            first_screen: FirstScreen::default(),
             generation: 0,
             next_serial: 1,
             next_version: 1,
@@ -389,6 +423,17 @@ impl<T> DocumentLayout<T> {
     pub const fn set_visible_area(&mut self, anchor: f64, height: f64) {
         self.anchor = anchor;
         self.visible_height = height;
+    }
+
+    /// Sets the part of the document that a view shows when its scroll view shows the end of its
+    /// content, or `None` when the view then shows none of the document.
+    ///
+    /// A scroll view that keeps its end in view, such as one anchored at the bottom, can move there
+    /// in the frame that gives the document its exact height. Jobs lay out this area together with
+    /// the visible one, so that the move does not show blocks that still have estimated heights or
+    /// an earlier width.
+    pub fn set_scroll_end_area(&mut self, area: Option<Range<f64>>) {
+        self.scroll_end_area = area;
     }
 
     /// Returns the height that the views round the places of the content from.
@@ -437,8 +482,8 @@ impl<T> DocumentLayout<T> {
         self.text.update_count
     }
 
-    /// Returns how many times an id of a block started to name another block, and whether the last
-    /// time removed the text at the anchor.
+    /// Returns how many times the document forgot its blocks, after which an id can name another
+    /// block, and whether the last time removed the text at the anchor.
     #[must_use]
     pub const fn resets(&self) -> (u64, bool) {
         (self.reset_count, self.last_reset_removed_anchor)
@@ -460,7 +505,7 @@ impl<T> DocumentLayout<T> {
                 version: block.version,
                 top: block.top,
                 height: block.height(),
-                estimate: block.estimate,
+                estimate: block.estimate(),
                 top_padding: padding.top,
                 bottom_padding: padding.bottom,
                 marker_height: block.marker_height,
@@ -513,8 +558,26 @@ impl<T> DocumentLayout<T> {
 
     /// Returns the index of the first block that ends below a height.
     fn first_block_below(&self, height: f64) -> usize {
-        self.blocks
-            .partition_point(|block| self.content_bottom(block) <= height)
+        self.first_block(|bottom| bottom > height)
+    }
+
+    /// Returns the index of the first block whose end meets a condition that the ends of all blocks
+    /// after it meet too.
+    ///
+    /// A marker taller than its card can end below the blocks after it, so the ends of the blocks are
+    /// not always in order. The search is written out because the standard library does not say what
+    /// it finds then, and a document has to find the same block with each version of the compiler.
+    fn first_block(&self, ends: impl Fn(f64) -> bool) -> usize {
+        let (mut low, mut high) = (0, self.blocks.len());
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if ends(self.content_bottom(&self.blocks[middle])) {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        low
     }
 
     fn take_serial(&mut self) -> u64 {

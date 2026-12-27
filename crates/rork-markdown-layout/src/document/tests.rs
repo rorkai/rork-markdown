@@ -1,3 +1,5 @@
+mod next;
+
 use std::sync::Arc;
 
 use rork_markdown_core::{MathDelimiters, Parser, TextCounts, TextMetrics};
@@ -15,6 +17,8 @@ const SPACING: f64 = 10.0;
 
 struct App {
     view: Option<CodeViewKind>,
+    /// How many more questions a layout asks before the app stops it.
+    time: usize,
 }
 
 impl Host for App {
@@ -55,6 +59,8 @@ impl Page {
             body: text,
             table: text,
             quoted_table: text,
+            cell_left_padding: 8.0,
+            cell_right_padding: 8.0,
             code: text,
             letter_height: 12.0,
             thematic_break_height: 1.0,
@@ -75,7 +81,10 @@ impl Page {
             parser: Parser::with_math(MathDelimiters::ALL),
             content: DocumentContent::new(),
             layout: DocumentLayout::new(300.0, Arc::new(style), options),
-            app: App { view: None },
+            app: App {
+                view: None,
+                time: 0,
+            },
         }
     }
 
@@ -319,6 +328,31 @@ fn a_view_of_an_app_shows_closed_code_until_its_text_changes() {
         [CodeEvent::ViewRemoved { block, serial }]
     );
     assert!(page.blocks()[0].card.is_some());
+}
+
+#[test]
+fn a_view_stays_when_a_checked_task_leaves_its_code_alone() {
+    let mut page = Page::new(DocumentOptions::default());
+    page.app.view = Some(CodeViewKind::WhenClosed);
+    page.push("- [ ] Pack\n  ```md\n  - [ ] Coat\n  ```\n- [ ] Leave\n");
+    let events = page.layout.take_events();
+    let [CodeEvent::ViewAdded { block, serial, .. }] = events[..] else {
+        panic!("The item below the code closes it: {events:?}");
+    };
+    page.layout.wait_for_edit();
+    page.replace("- [x] Pack\n  ```md\n  - [ ] Coat\n  ```\n- [ ] Leave\n");
+    assert_eq!(page.layout.take_events(), []);
+    page.layout.wait_for_edit();
+    page.replace("- [x] Pack\n  ```md\n  - [x] Coat\n  ```\n- [ ] Leave\n");
+    let events = page.layout.take_events();
+    assert_eq!(
+        events.first(),
+        Some(&CodeEvent::ViewRemoved { block, serial })
+    );
+    assert!(matches!(
+        events.last(),
+        Some(CodeEvent::ViewAdded { serial: next, .. }) if *next != serial
+    ));
 }
 
 #[test]

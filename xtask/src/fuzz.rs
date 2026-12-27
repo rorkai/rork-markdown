@@ -12,7 +12,9 @@
 //! or in one push and a finish once the reply has ended. A copy of the parser that ends the reply
 //! after that step equals a parser that read the same text and finished, and for a reply that holds
 //! little besides emphasis, code and links it finds the content that comrak finds. The text of each
-//! unit that the core builds has runs and paragraphs that cover it. A panic fails the case as well.
+//! unit that the core builds has runs and paragraphs that cover it. A document that a view scrolls and
+//! draws between the steps keeps its blocks one below the other and the text at the reader's place,
+//! and ends with the places of a document that is laid out whole. A panic fails the case as well.
 //!
 //! The replies come from a seeded generator, so a seed and a case number name one case for good.
 //! They mix lines built from Markdown syntax with spec examples, slices of long documents, deep
@@ -21,6 +23,7 @@
 //! to a smaller one that still fails before the run reports it.
 
 mod case;
+mod document;
 mod excerpt;
 mod math;
 mod random;

@@ -1,0 +1,420 @@
+//! The places of the blocks of a document while its text streams.
+//!
+//! A stand-in for the platform gives every element a height that follows from its text and the
+//! width alone, so a streamed document has to end with the places of one that is laid out whole.
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use rork_markdown_core::{RecordKind, TextCounts, TextMetrics};
+use rork_markdown_layout::block_text::ImageRequest;
+use rork_markdown_layout::document::{
+    BlockValues, DocumentLayout, DocumentLayoutChange, DocumentOptions, DocumentStyle,
+    ElementRequest, FragmentMetrics, Host, LayoutElements, LayoutJob, VisibleAreaOptions,
+};
+use rork_markdown_layout::reply::{LayoutUnit, PartContent, ReplyChange, ReplyLayout};
+use rork_markdown_layout::style::Padding;
+use rork_markdown_layout::table::{CellWidths, RowWidths, TableMeasures};
+
+use super::random::Random;
+
+const LINE_HEIGHT: f64 = 20.0;
+const SPACING: f64 = 11.0;
+
+/// The width that a document ends with.
+const LAST_WIDTH: f64 = 320.0;
+
+/// The most jobs that the end of a document may take.
+const LARGEST_JOB_COUNT: usize = 10_000;
+
+/// A document that a view shows, scrolls and draws between the steps of a case.
+pub struct Page {
+    layout: DocumentLayout<()>,
+    platform: Platform,
+    job: Option<LayoutJob>,
+    first_screen_job: Option<LayoutJob>,
+    random: Random,
+}
+
+impl Default for Page {
+    fn default() -> Self {
+        let options = DocumentOptions {
+            estimates_new_widths: true,
+            ..DocumentOptions::default()
+        };
+        Self {
+            layout: DocumentLayout::new(LAST_WIDTH, Arc::new(style()), options),
+            platform: Platform::default(),
+            job: None,
+            first_screen_job: None,
+            random: Random::for_case(0, 0),
+        }
+    }
+}
+
+impl Page {
+    /// Applies a change of the text, and then takes a few steps of a view.
+    ///
+    /// The steps depend on nothing but the document, so a smaller case that still fails takes the
+    /// same ones.
+    pub fn follow(
+        &mut self,
+        content: &ReplyLayout,
+        change: &ReplyChange,
+        starts_over: bool,
+        is_complete: bool,
+    ) -> Result<(), String> {
+        self.random = Random::for_case(self.layout.revision(), self.layout.height().to_bits());
+        if starts_over && self.random.one_in(2) {
+            let text = TextCounts {
+                half_ems: self.random.below(4_000),
+                lines: 1,
+                paragraphs: 1,
+            };
+            let _ = self.layout.wait_for_blocks(text, &mut self.platform);
+        }
+        let before = self.anchored();
+        let applied = self.layout.apply(
+            content,
+            change,
+            starts_over,
+            is_complete,
+            &mut self.platform,
+        );
+        self.check("a change of the text", content, before, applied)?;
+        self.keep_first_screen_job();
+        for _ in 0..self.random.below(5) {
+            self.step(content)?;
+        }
+        Ok(())
+    }
+
+    /// Lays out the rest of the document, and compares its blocks with those of the same text laid
+    /// out whole.
+    pub fn finish(&mut self, whole: &ReplyLayout, change: &ReplyChange) -> Result<(), String> {
+        let _ = self.layout.set_width(LAST_WIDTH, &mut self.platform);
+        let _ = self.layout.update_heights_off_screen(&mut self.platform);
+        self.layout_rest()?;
+        let mut other = Self::default();
+        let _ = other
+            .layout
+            .apply(whole, change, true, false, &mut other.platform);
+        other.layout_rest()?;
+        let (blocks, expected) = (self.blocks(), other.blocks());
+        if blocks == expected {
+            Ok(())
+        } else {
+            Err(format!(
+                "the streamed document has other blocks than one that is laid out whole.\n  streamed: {blocks:?}\n  whole: {expected:?}"
+            ))
+        }
+    }
+
+    fn blocks(&self) -> Vec<(u64, f64, f64, f64, usize)> {
+        let blocks = self.layout.blocks();
+        blocks
+            .map(|block| {
+                let count = block.fragment_count;
+                (block.id, block.top, block.height, block.estimate, count)
+            })
+            .collect()
+    }
+
+    fn step(&mut self, content: &ReplyLayout) -> Result<(), String> {
+        let before = self.anchored();
+        let (name, change) = match self.random.below(9) {
+            0 | 1 => {
+                self.scroll();
+                return Ok(());
+            }
+            2 | 3 => ("a draw", self.draw()),
+            4 => {
+                self.job = self
+                    .job
+                    .take()
+                    .or_else(|| self.layout.take_job(&mut self.platform));
+                return Ok(());
+            }
+            5 => ("a job", self.finish_job()),
+            6 => (
+                "the job of the first screen",
+                self.finish_first_screen_job(),
+            ),
+            7 => (
+                "new heights off screen",
+                self.layout.update_heights_off_screen(&mut self.platform),
+            ),
+            _ => ("a new width", self.resize()),
+        };
+        self.check(name, content, before, change)
+    }
+
+    fn resize(&mut self) -> DocumentLayoutChange {
+        if self.random.one_in(2) {
+            self.layout.keep_heights_off_screen();
+        }
+        let width = *self.random.pick(&[LAST_WIDTH, 500.0, 90.0]);
+        self.layout.set_width(width, &mut self.platform)
+    }
+
+    fn scroll(&mut self) {
+        #[expect(clippy::cast_precision_loss, reason = "the numbers are small")]
+        let part = self.random.below(1_000) as f64 / 1_000.0;
+        let height = *self.random.pick(&[0.0, 100.0, 700.0]);
+        let top = part * self.layout.height();
+        self.layout.set_visible_area(top, height);
+    }
+
+    fn draw(&mut self) -> DocumentLayoutChange {
+        let top = self.layout.anchor();
+        let visible = top..top + *self.random.pick(&[50.0, 700.0]);
+        self.platform.time = self.random.below(20);
+        let options = VisibleAreaOptions {
+            follows_anchor: true,
+            is_shared: false,
+        };
+        let change = if self.layout.needs_layout(visible.clone()) {
+            self.layout
+                .layout_visible(visible, options, &mut self.platform)
+        } else {
+            self.layout.layout_from_top(None, &mut self.platform)
+        };
+        self.keep_first_screen_job();
+        self.layout.did_draw();
+        change
+    }
+
+    fn keep_first_screen_job(&mut self) {
+        let job = self.layout.take_first_screen_job(&mut self.platform);
+        self.first_screen_job = job.or_else(|| self.first_screen_job.take());
+    }
+
+    fn finish_job(&mut self) -> DocumentLayoutChange {
+        let Some(job) = self.job.take() else {
+            return DocumentLayoutChange::default();
+        };
+        self.platform.time = usize::MAX;
+        let results = job.run(&mut self.platform);
+        self.layout
+            .install(results, job.generation(), &mut self.platform)
+    }
+
+    fn finish_first_screen_job(&mut self) -> DocumentLayoutChange {
+        let Some(job) = self.first_screen_job.take() else {
+            return DocumentLayoutChange::default();
+        };
+        self.platform.time = usize::MAX;
+        let results = job.run(&mut self.platform);
+        let generation = job.generation();
+        let change = self
+            .layout
+            .install_first_screen(results, generation, &mut self.platform);
+        self.layout.did_show_first_screen(generation);
+        change
+    }
+
+    fn layout_rest(&mut self) -> Result<(), String> {
+        let _ = self.finish_first_screen_job();
+        let _ = self.finish_job();
+        for _ in 0..LARGEST_JOB_COUNT {
+            self.job = self.layout.take_job(&mut self.platform);
+            if self.job.is_none() {
+                break;
+            }
+            let _ = self.finish_job();
+        }
+        let is_estimated = self.layout.is_height_estimated(&mut self.platform);
+        let everything = 0.0..self.layout.height();
+        if is_estimated || !self.layout.has_current_layout(everything) {
+            return Err("the document has blocks without a layout after its last job".into());
+        }
+        Ok(())
+    }
+
+    fn anchored(&self) -> Anchored {
+        let anchor = self.layout.anchor();
+        let mut fragments = self.layout.fragments(anchor..anchor + 1.0);
+        let holds = |heights: Range<f64>| heights.contains(&anchor);
+        let fragment = fragments
+            .find(|place| holds(place.top..place.top + place.fragment.metrics.height))
+            .map(|place| (place.serial, place.top));
+        Anchored { anchor, fragment }
+    }
+
+    /// Checks that the blocks lie one below the other, and that the anchor and the text there moved as
+    /// far as the document says.
+    fn check(
+        &self,
+        name: &str,
+        content: &ReplyLayout,
+        before: Anchored,
+        change: DocumentLayoutChange,
+    ) -> Result<(), String> {
+        let mut bottom = 0.0;
+        for (index, block) in self.layout.blocks().enumerate() {
+            let first = content
+                .part(index)
+                .and_then(|(_, units)| units.units().first());
+            if block.height <= 0.0 || first.is_some_and(|unit| unit.content == PartContent::Marker)
+            {
+                continue;
+            }
+            if block.top - block.top_padding < bottom - 1e-6 {
+                return Err(format!(
+                    "block {} starts at {} after {name}, above the end of the block before it at {bottom}",
+                    block.id, block.top
+                ));
+            }
+            bottom = block.top + block.height + block.bottom_padding;
+        }
+        let told = change.anchor_shift.unwrap_or(0.0);
+        let moved = self.layout.anchor() - before.anchor;
+        if (moved - told).abs() > 1e-6 {
+            return Err(format!(
+                "the anchor moved by {moved} after {name}, but the document tells of {told}"
+            ));
+        }
+        let Some((serial, top)) = before.fragment else {
+            return Ok(());
+        };
+        let mut fragments = self.layout.fragments(0.0..f64::INFINITY);
+        let Some(place) = fragments.find(|place| place.serial == serial) else {
+            return Ok(());
+        };
+        let moved = place.top - top;
+        if (moved - told).abs() > 1e-6 {
+            return Err(format!(
+                "the text at the anchor moved by {moved} after {name}, but the document tells of {told}"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The anchor before a step.
+#[derive(Clone, Copy)]
+struct Anchored {
+    anchor: f64,
+    /// The fragment whose box holds it, by its serial number, with its top.
+    fragment: Option<(u64, f64)>,
+}
+
+/// The stand-in for a platform.
+#[derive(Default)]
+struct Platform {
+    /// How many more questions it has time for.
+    time: usize,
+}
+
+impl Host for Platform {
+    fn card_insets(&mut self, element: &LayoutUnit, _: &Arc<DocumentStyle>, _: f64) -> Vec<f64> {
+        element.card_containers.iter().map(|_| 24.0).collect()
+    }
+
+    fn image_size(&mut self, _: &LayoutUnit, _: &ImageRequest, _: u32) -> Option<(f64, f64)> {
+        None
+    }
+}
+
+impl LayoutElements<()> for Platform {
+    fn element(&mut self, element: &ElementRequest<'_>) -> (FragmentMetrics, ()) {
+        #[expect(clippy::cast_precision_loss, reason = "an element is short")]
+        let width = element.element.text.len() as f64 * 8.0;
+        let lines = (width / element.block.width.max(1.0)).ceil().max(1.0);
+        let leading_spacing = if element.index > 0 { 4.0 } else { 0.0 };
+        (metrics(lines * LINE_HEIGHT, leading_spacing), ())
+    }
+
+    fn row(
+        &mut self,
+        _: &ElementRequest<'_>,
+        _: &TableMeasures,
+        minimum_height: f64,
+    ) -> (FragmentMetrics, ()) {
+        (metrics(LINE_HEIGHT.max(minimum_height), 0.0), ())
+    }
+
+    fn row_widths(&mut self, row: &ElementRequest<'_>) -> Option<RowWidths> {
+        let records = row.element.records.iter();
+        let cells = records.filter(|record| record.kind == RecordKind::Cell);
+        let cells = cells.enumerate().map(|(column, cell)| {
+            #[expect(clippy::cast_precision_loss, reason = "a cell is short")]
+            let text = (cell.end - cell.start) as f32 * 8.0;
+            CellWidths {
+                column,
+                text,
+                word: text.min(40.0),
+                piece: 0.0,
+            }
+        });
+        Some(RowWidths {
+            cells: cells.collect(),
+            direction: None,
+        })
+    }
+
+    fn cell_widths(&mut self, row: &ElementRequest<'_>, column: usize) -> Option<CellWidths> {
+        self.row_widths(row)?.cells.get(column).copied()
+    }
+
+    fn has_room(&mut self, row: &ElementRequest<'_>, _: &TableMeasures) -> bool {
+        !row.element.text.len().is_multiple_of(7)
+    }
+
+    fn goes_on(&mut self) -> bool {
+        self.time = self.time.saturating_sub(1);
+        self.time > 0
+    }
+}
+
+fn metrics(height: f64, leading_spacing: f64) -> FragmentMetrics {
+    FragmentMetrics {
+        height,
+        advance: height,
+        leading_spacing,
+        ink: Some((2.0, height - 2.0)),
+        clear_ink: Some((2.0, height - 2.0)),
+        can_overflow: true,
+        first_baseline: Some(15.0),
+        ..FragmentMetrics::default()
+    }
+}
+
+fn style() -> DocumentStyle {
+    let text = TextMetrics {
+        point_size: 16.0,
+        line_height: LINE_HEIGHT,
+        paragraph_spacing: 4.0,
+        block_spacing: SPACING,
+    };
+    let card = Padding {
+        top: 9.0,
+        bottom: 9.0,
+        ..Padding::default()
+    };
+    DocumentStyle {
+        body: text,
+        table: text,
+        quoted_table: text,
+        cell_left_padding: 8.0,
+        cell_right_padding: 8.0,
+        code: text,
+        letter_height: 12.0,
+        thematic_break_height: 1.0,
+        text_size: 0,
+        spacing: BlockValues {
+            headings: [SPACING; 6],
+            code: SPACING,
+            math: SPACING,
+            table: SPACING,
+            thematic_break: SPACING,
+            other: SPACING,
+        },
+        padding: BlockValues {
+            code: card,
+            ..BlockValues::default()
+        },
+        has_background: BlockValues::default(),
+        code_header_baseline: Some(17.0),
+    }
+}
