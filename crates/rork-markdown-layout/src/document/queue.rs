@@ -222,7 +222,7 @@ impl<T> DocumentLayout<T> {
             && block.fragments.len() == block.elements.len()
             && width.is_some_and(|width| width.total_cmp(&self.width).is_eq())
             && block.elements.kind() != Some(RecordKind::Table)
-            && block.fragments_insets == self.insets(block, &self.style, host);
+            && block.fragments_insets == Self::insets(block, &self.style, self.width, host);
         is_kept.then_some(changed.range.end)
     }
 

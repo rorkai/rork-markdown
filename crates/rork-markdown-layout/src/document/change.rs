@@ -157,6 +157,9 @@ impl<T> DocumentLayout<T> {
     ///
     /// The heights of fragments, the padding and the spacing stay as they are, so a target that they
     /// alone reach leaves every estimate alone. Markers beside a card take no room of their own.
+    ///
+    /// Every estimate becomes a whole number above zero. What rounding takes from one block goes to
+    /// the next, so that the error does not grow with the number of blocks.
     fn keep_height(&mut self, target: f64) {
         let blocks = self.blocks.iter().filter(|block| !block.is_marker());
         let estimated = blocks.fold(0.0, |sum, block| sum + block.estimate());
@@ -165,10 +168,20 @@ impl<T> DocumentLayout<T> {
             return;
         }
         let scale = (target - fixed) / estimated;
+        let mut rest = 0.0;
         for block in &mut self.blocks {
-            if block.estimate() > 0.0 {
-                block.set_estimate(block.estimate() * scale);
+            if block.estimate() <= 0.0 {
+                continue;
             }
+            let scaled = block.estimate() * scale;
+            if block.is_marker() {
+                block.set_estimate(scaled.round().max(1.0));
+                continue;
+            }
+            rest += scaled;
+            let estimate = rest.round().max(1.0);
+            rest -= estimate;
+            block.set_estimate(estimate);
         }
         self.restack(0);
     }

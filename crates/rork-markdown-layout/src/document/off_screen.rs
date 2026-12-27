@@ -1,8 +1,10 @@
 //! A new width that at first changes only the heights of the blocks on the screen.
 
 use std::ops::Range;
+use std::sync::Arc;
 
-use super::{DocumentLayout, DocumentLayoutChange, Host};
+use super::resize::NextLayout;
+use super::{DocumentLayout, DocumentLayoutChange, Host, KeptFragments};
 
 impl<T> DocumentLayout<T> {
     /// Returns whether the blocks outside the visible area keep their heights at a new width until
@@ -21,8 +23,8 @@ impl<T> DocumentLayout<T> {
     /// others wait for their layout until then. Elements that the visible area gets meanwhile and
     /// new blocks do not wait.
     ///
-    /// It has an effect only on a width at which the document drops its fragments, as
-    /// [`estimates_new_widths`](super::DocumentOptions::estimates_new_widths) says.
+    /// It has an effect only on a new width at which the document drops fragments. In a new style,
+    /// every block that loses its fragments takes its new height at once.
     pub const fn keep_heights_off_screen(&mut self) {
         if self.earlier_visible_height.is_none() {
             self.earlier_visible_height = Some(self.visible_height);
@@ -36,6 +38,12 @@ impl<T> DocumentLayout<T> {
             return self.take_change();
         }
         let anchor = self.locate_anchor(None);
+        let style = Arc::clone(&self.style);
+        let next = NextLayout {
+            width: self.width,
+            style: &style,
+            kept: KeptFragments::None,
+        };
         let mut first_changed = None;
         for index in 0..self.blocks.len() {
             let block = &mut self.blocks[index];
@@ -43,7 +51,7 @@ impl<T> DocumentLayout<T> {
                 continue;
             }
             if block.fragments.is_empty() {
-                let estimate = self.estimate_at_width(index, self.width, host);
+                let estimate = self.next_estimate(index, &next, host);
                 self.blocks[index].set_estimate(estimate);
                 first_changed = first_changed.or(Some(index));
             } else {
@@ -64,14 +72,18 @@ impl<T> DocumentLayout<T> {
     /// list then gives the document almost its whole new height in one step. A document that begins
     /// in the visible area can move up to the top of it, because what the list shows above it gets
     /// shorter too.
-    pub(super) fn blocks_on_screen(&self, width: f64, host: &mut dyn Host) -> Option<Range<usize>> {
+    pub(super) fn blocks_on_screen(
+        &self,
+        next: &NextLayout<'_>,
+        host: &mut dyn Host,
+    ) -> Option<Range<usize>> {
         let earlier_height = self.earlier_visible_height?;
-        let mut first = self.first_block(|bottom| bottom >= self.anchor);
+        let mut first = self.first_block(|block| self.content_bottom(block) >= self.anchor);
         let mut end = first;
         let mut shrinkage = 0.0;
         let bottom = self.anchor.max(0.0) + self.visible_height.max(earlier_height);
         while end < self.blocks.len() && self.blocks[end].top - shrinkage <= bottom {
-            shrinkage += (-self.growth_at_width(end, width, host)).max(0.0);
+            shrinkage += (-self.growth(end, next, host)).max(0.0);
             end += 1;
         }
         let shows_end = self
@@ -82,7 +94,7 @@ impl<T> DocumentLayout<T> {
             && let Some(above) = first.checked_sub(1)
             && self.content_bottom(&self.blocks[above]) + shrinkage >= self.anchor
         {
-            shrinkage += (-self.growth_at_width(above, width, host)).max(0.0);
+            shrinkage += (-self.growth(above, next, host)).max(0.0);
             first = above;
         }
         Some(first..end)

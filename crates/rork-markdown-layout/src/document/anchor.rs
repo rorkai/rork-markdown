@@ -1,7 +1,10 @@
 //! The place of the reader, which a change keeps where it is.
 
+use std::ops::Range;
+use std::sync::Arc;
+
 use super::block::{Block, PlacedFragment};
-use super::{DocumentLayout, Host, INK_TOLERANCE};
+use super::{DocumentLayout, FragmentMetrics, Host, INK_TOLERANCE};
 
 /// Where the anchor is before a change.
 #[derive(Clone, Copy, Debug)]
@@ -186,15 +189,16 @@ impl<T> DocumentLayout<T> {
         }))
     }
 
-    /// Returns whether the element that holds the anchor waits for its fragment at the width of the
-    /// document.
+    /// Returns whether the element that holds the anchor waits for its fragment at the width and in
+    /// the style of the document.
     fn awaits_element(&self, part: &ElementPart) -> bool {
         let index = self.index_of_version(part.block.id, part.block.version);
         let block = index.map(|index| &self.blocks[index]);
         block.is_some_and(|block| {
             let is_current = block
                 .fragments_width
-                .is_some_and(|width| width.total_cmp(&self.width).is_eq());
+                .is_some_and(|width| width.total_cmp(&self.width).is_eq())
+                && Arc::ptr_eq(self.style_of(block), &self.style);
             part.element < block.elements.len()
                 && (!is_current || block.fragment(part.element).is_none())
         })
@@ -225,7 +229,7 @@ impl<T> DocumentLayout<T> {
                 if block.top + placed.offset >= end {
                     break;
                 }
-                let (top, bottom) = vertical_extent(block, placed);
+                let (top, bottom) = vertical_extent(block.top + placed.offset, placed.metrics());
                 let is_held =
                     owner.is_some_and(|upper| upper_holds(anchor, upper, (block, index, placed)));
                 if bottom > anchor && top < anchor && !is_held {
@@ -334,23 +338,44 @@ impl<T> DocumentLayout<T> {
                     return 0.0;
                 }
                 let block_top = block.top;
-                if let Some(placed) = block.fragment(*element) {
-                    return block_top + placed.offset + part * placed.metrics().height - anchor;
-                }
-                let top = self.element_top(index, *element, host);
-                let height = self.element_top(index, element + 1, host) - top;
-                block_top + top + part * height - anchor
+                let (top, height) = if let Some(placed) = block.fragment(*element) {
+                    (placed.offset, placed.metrics().height)
+                } else {
+                    let top = self.element_top(index, *element, host);
+                    (top, self.element_top(index, element + 1, host) - top)
+                };
+                let top = block_top + top - anchor;
+                whole_shift(top + part * height, top..top + height)
             }
         }
     }
 }
 
-/// Returns the heights of the document that the box and the ink of a fragment span together.
-fn vertical_extent<T>(block: &Block<T>, placed: &PlacedFragment<T>) -> (f64, f64) {
-    let metrics = placed.metrics();
-    let (ink_top, ink_bottom) = metrics.ink.unwrap_or_default();
-    let top = block.top + placed.offset;
-    (top + ink_top.min(0.0), top + metrics.height.max(ink_bottom))
+/// Rounds how far the anchor moves to a place in an element, whose heights count from the anchor.
+///
+/// Whole distances keep the text sharp on a host whose lengths are whole pixels. The anchor can
+/// itself be a fraction, as a scroll position is. Half a point always goes down, so that an anchor
+/// that has reached its place stays there at the next change. It stays inside the element, because
+/// it would otherwise go on following this one while a view shows the element beside it.
+pub(super) fn whole_shift(shift: f64, element: Range<f64>) -> f64 {
+    let rounded = (shift + 0.5).floor();
+    if rounded < element.start {
+        rounded + 1.0
+    } else if rounded >= element.end && !element.is_empty() {
+        rounded - 1.0
+    } else {
+        rounded
+    }
+}
+
+/// Returns the heights that the box and the ink of a fragment span together, for a box that starts
+/// at `top`.
+pub(super) fn vertical_extent(top: f64, fragment: &FragmentMetrics) -> (f64, f64) {
+    let (ink_top, ink_bottom) = fragment.ink.unwrap_or_default();
+    (
+        top + ink_top.min(0.0),
+        top + fragment.height.max(ink_bottom),
+    )
 }
 
 /// Returns whether a height that two fragments reach belongs to the upper one.

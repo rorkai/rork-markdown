@@ -7,10 +7,13 @@ use std::sync::Arc;
 use super::anchor::AnchorPlace;
 use super::block::{Block, PlacedFragment, distance};
 use super::request::{Limit, TableMeasuring};
-use super::{BlockLayoutResult, DocumentLayout, DocumentLayoutChange, DocumentStyle, FrameHost};
+use super::{
+    BlockLayoutResult, DocumentLayout, DocumentLayoutChange, DocumentStyle, FrameHost,
+    LARGEST_FRAME_ELEMENT,
+};
 
 /// How a view shows the visible area of a document.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VisibleAreaOptions {
     /// Whether the visible area moves with the content at the anchor, which lies at the top of the
     /// area or below it.
@@ -22,6 +25,23 @@ pub struct VisibleAreaOptions {
     ///
     /// A block then keeps the fragments of its latest text, because another view can show them.
     pub is_shared: bool,
+    /// The most UTF-16 code units in an element that the frame lays out, which is 2,048 by default.
+    ///
+    /// A longer element waits for a job, and its place in the visible area stays blank until then.
+    /// The first frame after a change that dropped every fragment can take a larger number, because
+    /// the system still shows an earlier picture and a late frame looks better than a blank one.
+    /// The larger number counts only in the visible area.
+    pub longest_element: usize,
+}
+
+impl Default for VisibleAreaOptions {
+    fn default() -> Self {
+        Self {
+            follows_anchor: false,
+            is_shared: false,
+            longest_element: LARGEST_FRAME_ELEMENT,
+        }
+    }
 }
 
 /// Where new fragments of a block go.
@@ -41,6 +61,7 @@ struct Pass {
     /// Where the anchor was before the layout, or `None` when the visible area does not follow it.
     anchor: Option<AnchorPlace>,
     is_shared: bool,
+    longest_element: usize,
     /// The index of the first block with new fragments, whose place and those below it can change.
     first_change: Option<usize>,
     /// The number of rows of each table that the pass laid out, by the id of the block.
@@ -111,7 +132,7 @@ impl<T> DocumentLayout<T> {
         !self.waits_for_first_screen()
             && (self.needs_first_layout()
                 || self
-                    .blocks_in(&visible)
+                    .blocks_with_content_in(&visible)
                     .any(|block| block.shows_estimate(&visible)))
     }
 
@@ -122,7 +143,7 @@ impl<T> DocumentLayout<T> {
     /// that a view of the app shows counts as laid out.
     #[must_use]
     pub fn has_current_layout(&self, visible: Range<f64>) -> bool {
-        self.blocks_in(&visible).all(|block| {
+        self.blocks_with_content_in(&visible).all(|block| {
             block.is_in_view()
                 || block.is_current()
                     && Arc::ptr_eq(self.style_of(block), &self.style)
@@ -130,8 +151,8 @@ impl<T> DocumentLayout<T> {
         })
     }
 
-    /// Returns the blocks that reach into a part of the document.
-    fn blocks_in(&self, visible: &Range<f64>) -> impl Iterator<Item = &Block<T>> {
+    /// Returns the blocks whose content or markers reach into a part of the document.
+    fn blocks_with_content_in(&self, visible: &Range<f64>) -> impl Iterator<Item = &Block<T>> {
         let first = self.first_block_below(visible.start);
         let blocks = self.blocks[first..].iter();
         blocks.take_while(|block| block.top < visible.end)
@@ -173,6 +194,7 @@ impl<T> DocumentLayout<T> {
         let mut pass = Pass {
             anchor: followed,
             is_shared: options.is_shared,
+            longest_element: options.longest_element,
             first_change: is_first.then_some(0),
             rows: HashMap::new(),
         };
@@ -200,7 +222,7 @@ impl<T> DocumentLayout<T> {
             self.layout_blocks_down(start, &mut shown, &mut pass, host);
         }
         if is_first && !self.first_layout.arrived_with_estimates {
-            self.layout_rest(host);
+            self.layout_rest(options.longest_element.min(LARGEST_FRAME_ELEMENT), host);
         }
         if let Some(first) = pass.first_change {
             self.restack(first);
@@ -209,8 +231,9 @@ impl<T> DocumentLayout<T> {
         self.take_change()
     }
 
-    /// Lays out the blocks that wait from the top on while the host goes on.
-    fn layout_rest(&mut self, host: &mut dyn FrameHost<T>) {
+    /// Lays out the blocks that wait from the top on while the host goes on, but no element with
+    /// more code units than `longest_element`.
+    fn layout_rest(&mut self, longest_element: usize, host: &mut dyn FrameHost<T>) {
         for index in 0..self.blocks.len() {
             if !host.goes_on() {
                 return;
@@ -224,7 +247,8 @@ impl<T> DocumentLayout<T> {
             {
                 continue;
             }
-            let request = self.request(index, 0..usize::MAX, &self.style, host);
+            let mut request = self.request(index, 0..usize::MAX, &self.style, host);
+            request.longest_element = longest_element;
             let result = request.layout_down(0, None, host);
             if !result.fragments.is_empty() {
                 self.queue.remove(result.block);
@@ -454,6 +478,8 @@ impl<T> DocumentLayout<T> {
         let style = Arc::clone(self.style_of(block));
         let top = block.top + above.map_or(start_top, |above| above.offset);
         let mut request = self.request(index, start..usize::MAX, &style, host);
+        request.longest_element = pass.longest_element;
+        request.joins_rows = side == Side::Below;
         request.measuring = Self::table_measuring(block, visible.end - top);
         request.limit = Limit {
             start: top,
@@ -528,6 +554,8 @@ impl<T> DocumentLayout<T> {
         let side = below.map_or(Side::InPlace, |_| Side::Above);
         let style = Arc::clone(self.style_of(block));
         let mut request = self.request(index, 0..end, &style, host);
+        request.longest_element = pass.longest_element;
+        request.joins_rows = side == Side::Above;
         request.measuring = Self::table_measuring(block, space);
         request.limit = Limit {
             start: 0.0,

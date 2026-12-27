@@ -4,13 +4,16 @@ use std::sync::Arc;
 
 use rork_markdown_core::{MathDelimiters, Parser, TextCounts, TextMetrics};
 
+use super::anchor::whole_shift;
+use super::block::whole_share;
 use super::{
     BlockLayoutResult, BlockPlace, BlockValues, CardInsets, CodeEvent, CodeViewKind,
-    DocumentLayout, DocumentLayoutChange, DocumentOptions, DocumentStyle, Fragment,
-    FragmentMetrics, Host, TextElement,
+    DocumentLayout, DocumentLayoutChange, DocumentStyle, Fragment, FragmentMetrics, Host,
+    KeptFragments, TextElement,
 };
 use crate::block_text::ImageRequest;
 use crate::content::{DocumentContent, DocumentContentChange};
+use crate::table::TableColumns;
 
 const LINE_HEIGHT: f64 = 20.0;
 const SPACING: f64 = 10.0;
@@ -19,6 +22,8 @@ struct App {
     view: Option<CodeViewKind>,
     /// How many more questions a layout asks before the app stops it.
     time: usize,
+    /// The columns of every table row that the app laid out.
+    row_columns: Vec<TableColumns>,
 }
 
 impl Host for App {
@@ -48,7 +53,7 @@ struct Page {
 }
 
 impl Page {
-    fn new(options: DocumentOptions) -> Self {
+    fn new() -> Self {
         let text = TextMetrics {
             point_size: 16.0,
             line_height: LINE_HEIGHT,
@@ -76,22 +81,43 @@ impl Page {
             padding: BlockValues::default(),
             has_background: BlockValues::default(),
             code_header_baseline: Some(17.0),
+            drawing_shift: 0.5,
         };
         Self {
             parser: Parser::with_math(MathDelimiters::ALL),
             content: DocumentContent::new(),
-            layout: DocumentLayout::new(300.0, Arc::new(style), options),
+            layout: DocumentLayout::new(300.0, Arc::new(style)),
             app: App {
                 view: None,
                 time: 0,
+                row_columns: Vec::new(),
             },
         }
     }
 
     fn of(text: &str) -> Self {
-        let mut page = Self::new(DocumentOptions::default());
+        let mut page = Self::new();
         page.push(text);
         page
+    }
+
+    fn set_width(&mut self, width: f64, kept: KeptFragments) -> DocumentLayoutChange {
+        let style = Arc::clone(&self.layout.style);
+        self.layout
+            .set_width_and_style(width, style, kept, &mut self.app)
+    }
+
+    /// Shows the document in a style that differs from the one before.
+    fn change_style(
+        &mut self,
+        kept: KeptFragments,
+        change: impl FnOnce(&mut DocumentStyle),
+    ) -> DocumentLayoutChange {
+        let mut style = DocumentStyle::clone(&self.layout.style);
+        change(&mut style);
+        let width = self.layout.width();
+        self.layout
+            .set_width_and_style(width, Arc::new(style), kept, &mut self.app)
     }
 
     fn push(&mut self, text: &str) -> DocumentLayoutChange {
@@ -194,7 +220,7 @@ fn a_streamed_text_places_its_blocks_as_the_whole_text_does() {
                 | c | d |\n\n> Quote\n>\n> | e |\n> |---|\n\nAfter\n";
     let mut whole = Page::of(text);
     whole.install_all();
-    let mut streamed = Page::new(DocumentOptions::default());
+    let mut streamed = Page::new();
     for character in text.chars() {
         streamed.push(character.encode_utf8(&mut [0; 4]));
         streamed.install_all();
@@ -205,28 +231,38 @@ fn a_streamed_text_places_its_blocks_as_the_whole_text_does() {
 
 #[test]
 fn a_new_width_keeps_the_anchor_at_the_same_part_of_its_element() {
-    let mut page = Page::new(DocumentOptions {
-        estimates_new_widths: true,
-        ..DocumentOptions::default()
-    });
+    let mut page = Page::new();
     page.push(&format!("Above\n\n{}\n\nBelow\n", "word ".repeat(100)));
     page.install(0, &height(LINE_HEIGHT));
     page.install(1, &height(400.0));
     page.layout.did_draw();
     page.layout.set_visible_area(page.tops()[1] + 100.0, 300.0);
-    page.layout.set_width(150.0, &mut page.app);
+    page.set_width(150.0, KeptFragments::SelectedOrLong);
     let block = page.blocks()[1];
     assert!(block.height > 700.0, "{block:?}");
-    assert_near(page.layout.anchor(), block.top + block.height / 4.0);
+    let quarter = (block.top + block.height / 4.0).round();
+    assert_near(page.layout.anchor(), quarter);
     page.install(0, &height(60.0));
     page.install(1, &height(1_000.0));
     assert_near(page.layout.anchor(), page.tops()[1] + 250.0);
 }
 
 #[test]
+fn an_anchor_half_a_point_from_its_place_moves_there_once() {
+    let shift = whole_shift(0.5, -10.0..11.0);
+    assert_near(shift, 1.0);
+    assert_near(whole_shift(0.5 - shift, -11.0..10.0), 0.0);
+}
+
+#[test]
+fn the_last_estimated_element_ends_at_the_bottom_of_its_block() {
+    assert_near(whole_share(29.0, 50.0, 50.0), 29.0);
+}
+
+#[test]
 fn the_blocks_of_an_awaited_text_have_its_estimated_height() {
     let text = "# Title\n\nSome words\n\n- One\n- Two\n\n```\ncode\n```\n";
-    let mut page = Page::new(DocumentOptions::default());
+    let mut page = Page::new();
     let counts = TextCounts::from_bytes(text.as_bytes());
     page.layout.wait_for_blocks(counts, &mut page.app);
     let height = page.layout.height();
@@ -278,7 +314,7 @@ fn results_for_an_earlier_text_or_width_change_nothing() {
         .install(vec![earlier], generation, &mut page.app);
     assert_eq!(page.blocks(), places);
     let earlier = page.result(0, &height(90.0));
-    page.layout.set_width(200.0, &mut page.app);
+    page.set_width(200.0, KeptFragments::All);
     let places = page.blocks();
     page.layout
         .install(vec![earlier], generation, &mut page.app);
@@ -303,7 +339,7 @@ fn a_text_in_place_of_another_keeps_the_blocks_around_a_part_that_is_gone() {
 
 #[test]
 fn a_view_of_an_app_shows_closed_code_until_its_text_changes() {
-    let mut page = Page::new(DocumentOptions::default());
+    let mut page = Page::new();
     page.app.view = Some(CodeViewKind::WhenClosed);
     page.push("```swift\na\n```\n");
     assert_eq!(page.layout.take_events(), []);
@@ -332,7 +368,7 @@ fn a_view_of_an_app_shows_closed_code_until_its_text_changes() {
 
 #[test]
 fn a_view_stays_when_a_checked_task_leaves_its_code_alone() {
-    let mut page = Page::new(DocumentOptions::default());
+    let mut page = Page::new();
     page.app.view = Some(CodeViewKind::WhenClosed);
     page.push("- [ ] Pack\n  ```md\n  - [ ] Coat\n  ```\n- [ ] Leave\n");
     let events = page.layout.take_events();
@@ -357,7 +393,7 @@ fn a_view_stays_when_a_checked_task_leaves_its_code_alone() {
 
 #[test]
 fn a_live_view_goes_when_the_language_of_its_code_changes() {
-    let mut page = Page::new(DocumentOptions::default());
+    let mut page = Page::new();
     page.app.view = Some(CodeViewKind::Live);
     page.push("```swift\na\n");
     page.push("b");
@@ -378,7 +414,7 @@ fn a_live_view_goes_when_the_language_of_its_code_changes() {
 #[test]
 fn a_view_goes_with_its_block() {
     for starts_over in [false, true] {
-        let mut page = Page::new(DocumentOptions::default());
+        let mut page = Page::new();
         page.app.view = Some(CodeViewKind::Live);
         page.push("Text\n\n```swift\na\n```\n\nText\n");
         let events = page.layout.take_events();

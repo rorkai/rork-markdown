@@ -53,7 +53,7 @@ impl<T> DocumentLayout<T> {
         let ink = self.lowest_ink(self.blocks.len(), height);
         self.height = height
             + ink.map_or(0.0, |ink| {
-                clearance(ink + self.options.drawing_shift - height)
+                clearance(ink + self.style.drawing_shift - height)
             });
     }
 
@@ -104,8 +104,9 @@ impl<T> DocumentLayout<T> {
 
     /// Grows the ink overflow to a fragment, and keeps its open formulas that show their source.
     fn include(&mut self, index: usize, position: usize) {
-        let metrics = self.blocks[index].fragments[position].metrics();
-        let shift = self.options.drawing_shift;
+        let block = &self.blocks[index];
+        let metrics = block.fragments[position].metrics();
+        let shift = self.style_of(block).drawing_shift;
         self.ink_overflow.include(metrics, shift);
         for formula in &metrics.open_formulas {
             if let Err(place) = self.source_formulas.binary_search(formula) {
@@ -351,9 +352,8 @@ impl<T> DocumentLayout<T> {
             let clear_ink = clear_ink.map_or(f64::NEG_INFINITY, |(_, bottom)| bottom);
             let height = block.height();
             let overlap = last.offset + ink - height;
-            padding.bottom += clearance(last.offset + clear_ink - height).max(clearance(
-                overlap + self.options.drawing_shift - padding.bottom,
-            ));
+            padding.bottom += clearance(last.offset + clear_ink - height)
+                .max(clearance(overlap + style.drawing_shift - padding.bottom));
         }
         padding
     }
@@ -377,6 +377,17 @@ impl<T> DocumentLayout<T> {
         (block.top + height + padding).max(self.marker_bottom(block))
     }
 
+    /// Returns the distance from the top of the document to the start of the padding of a block.
+    ///
+    /// A block without height has no padding.
+    pub(super) fn top_with_padding(&self, block: &Block<T>) -> f64 {
+        if block.height() > 0.0 {
+            block.top - self.padding(block).top
+        } else {
+            block.top
+        }
+    }
+
     /// Returns the distance from the top of the document to the end of a block without its padding,
     /// or to the end of the markers beside it when they reach further down.
     ///
@@ -396,37 +407,32 @@ impl<T> DocumentLayout<T> {
         if block.marker_height <= 0.0 || (!block.is_in_view() && height <= 0.0) {
             return block.top;
         }
-        let padding = if height > 0.0 {
-            self.padding(block).top
-        } else {
-            0.0
-        };
-        block.top - padding + block.marker_height
+        self.top_with_padding(block) + block.marker_height
     }
 
     /// Returns where the card lies that the fragments of a block were laid out for, or where the card
     /// of a block without fragments will lie.
     fn shown_insets(&self, block: &Block<T>, host: &mut dyn Host) -> CardInsets {
         if block.fragments.is_empty() {
-            self.insets(block, &self.style, host)
+            Self::insets(block, &self.style, self.width, host)
         } else {
             block.fragments_insets.clone()
         }
     }
 
-    /// Returns where the card of a block lies in a style, which is across the whole width outside
-    /// lists and quotes.
+    /// Returns where the card of a block lies in a style and a width of the document, which is
+    /// across the whole width outside lists and quotes.
     pub(super) fn insets(
-        &self,
         block: &Block<T>,
         style: &Arc<DocumentStyle>,
+        width: f64,
         host: &mut dyn Host,
     ) -> CardInsets {
         let first = block.elements.items().first();
         let Some(first) = first.filter(|_| block.elements.has_card_containers()) else {
             return CardInsets::default();
         };
-        let starts = host.card_insets(first, style, self.width);
+        let starts = host.card_insets(first, style, width);
         CardInsets::new(first, &starts, block.elements.is_right_to_left())
     }
 
@@ -457,6 +463,26 @@ impl<T> DocumentLayout<T> {
         let metrics = EstimateMetrics::new(self.style_of(block), &block.elements);
         let width = self.estimate_width(block, width, host);
         metrics.height(&block.elements, elements, width, host)
+    }
+
+    /// Estimates the height of every element of a block in a style and at a width of the document,
+    /// as if the block had no fragments.
+    pub(super) fn estimate_in_style(
+        &self,
+        index: usize,
+        style: &Arc<DocumentStyle>,
+        width: f64,
+        host: &mut dyn Host,
+    ) -> f64 {
+        let block = &self.blocks[index];
+        let elements = &block.elements;
+        let leading = if elements.kind() == Some(RecordKind::Table) {
+            Self::insets(block, style, width, host).leading
+        } else {
+            0.0
+        };
+        let metrics = EstimateMetrics::new(style, elements);
+        metrics.height(elements, 0..elements.len(), width - leading, host)
     }
 
     /// Estimates the height of every element of a block, and gives it to the block.

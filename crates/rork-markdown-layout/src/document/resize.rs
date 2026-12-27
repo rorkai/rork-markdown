@@ -8,54 +8,127 @@ use super::{
     LARGEST_FRAME_ELEMENT,
 };
 
-/// The height that a block takes at a new width until it is laid out there.
+/// The fragments that a document keeps at a new width or in a new style until the new ones are
+/// there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KeptFragments {
+    /// Every one, so that the views go on showing the earlier layout.
+    #[default]
+    All,
+    /// Those of the blocks that hold a part of the [selection](DocumentLayout::set_selection) or a
+    /// fragment of an element with more than 2,048 UTF-16 code units.
+    ///
+    /// A list that asks a row for its height as soon as the width of the row changes needs the new
+    /// heights of the other blocks at once. A copy still has all of the selected text. A frame lays
+    /// out no element of that length by default, so nothing would show in its place.
+    SelectedOrLong,
+    /// None, so that the next frame shows only the new width and style.
+    None,
+}
+
+/// The width and the style that a document gets, and what it keeps of its layout.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct NextLayout<'a> {
+    pub(super) width: f64,
+    pub(super) style: &'a Arc<DocumentStyle>,
+    pub(super) kept: KeptFragments,
+}
+
+/// The height that a block takes at a new width or in a new style until it is laid out again.
 #[derive(Clone, Copy, Debug)]
 struct Estimate {
     height: f64,
-    /// The width that the height belongs to if the block keeps it.
-    earlier_width: Option<f64>,
+    /// The width that the height belongs to if the block is off screen and waits with its layout.
+    width_off_screen: Option<f64>,
 }
 
 impl<T> DocumentLayout<T> {
-    /// Lays out the whole document again at a new width in points.
+    /// Lays out the whole document again at a new width in points, in a new style or both.
     ///
-    /// Until a view has drawn the document, the call also drops the fragments at the old width and
-    /// estimates the height of each block at the new one. A view that measures the document at
-    /// several widths before it shows it then gets the first layout at the width that it shows. With
-    /// [`estimates_new_widths`](super::DocumentOptions::estimates_new_widths), the call does so for
-    /// a document that a view has drawn too.
-    pub fn set_width(&mut self, width: f64, host: &mut dyn Host) -> DocumentLayoutChange {
+    /// A block that keeps its fragments also keeps their style and its height until it is laid out
+    /// again. A block without any takes the new padding and spacing at once. A block that loses its
+    /// fragments gets an estimated height, which follows from the height that it had.
+    ///
+    /// Until a view has drawn the document, a new width drops every fragment, whatever `kept` says.
+    /// A view that measures the document at several widths before it shows it then gets the first
+    /// layout at the width that it shows. A new style drops them too, unless `kept` is
+    /// [`All`](KeptFragments::All).
+    ///
+    /// The document compares styles by their `Arc`, and with an equal width and the same `Arc` the
+    /// call does nothing. A host therefore shares one only between styles that lay out every
+    /// element alike. It passes a new one after any other change, such as that of a color, which
+    /// the [`DocumentStyle`] does not hold. Fragments of an earlier style count as laid out again
+    /// when the document gets the same `Arc` back.
+    ///
+    /// The views of the app need a new measurement in a new style.
+    pub fn set_width_and_style(
+        &mut self,
+        width: f64,
+        style: Arc<DocumentStyle>,
+        kept: KeptFragments,
+        host: &mut dyn Host,
+    ) -> DocumentLayoutChange {
         let width = width.max(0.0);
-        if width.total_cmp(&self.width).is_eq() {
+        let is_new_width = width.total_cmp(&self.width).is_ne();
+        let is_new_style = !Arc::ptr_eq(&style, &self.style);
+        if !is_new_width && !is_new_style {
             return self.take_change();
         }
-        let estimates = (self.first_layout.has_been_drawn && self.options.estimates_new_widths)
-            .then(|| self.estimates_at_width(width, host));
-        let drops_fragments = !self.first_layout.has_been_drawn || estimates.is_some();
+        let has_been_drawn = self.first_layout.has_been_drawn;
+        let drops_fragments = kept != KeptFragments::All || is_new_width && !has_been_drawn;
+        let next = NextLayout {
+            width,
+            style: &style,
+            kept,
+        };
+        let estimates =
+            (drops_fragments && has_been_drawn).then(|| self.next_estimates(&next, host));
         let anchor = if estimates.is_none() {
             self.locate_anchor(None)
         } else {
             self.locate_anchor_in_element()
         };
         self.width = width;
-        let first_resized = self.resize_views(host);
-        if first_resized < self.blocks.len() {
-            self.restack(first_resized);
+        self.style = style;
+        let mut first_moved = self.blocks.len();
+        if is_new_style {
+            first_moved = self.restyle_views(host);
+        }
+        if is_new_width {
+            first_moved = first_moved.min(self.resize_views(host));
         }
         if drops_fragments {
-            self.drop_fragments_at_old_width(estimates.as_deref(), host);
-            self.restack(0);
+            self.drop_earlier_fragments(kept, estimates.as_deref(), host);
+            first_moved = 0;
         }
-        if first_resized < self.blocks.len() || drops_fragments {
+        if is_new_style || drops_fragments || first_moved < self.blocks.len() {
+            self.restack(first_moved);
             self.report(anchor, host);
         }
-        for block in &mut self.blocks {
-            if !block.is_in_view() {
-                block.revision += 1;
+        if is_new_width {
+            for block in &mut self.blocks {
+                if !block.is_in_view() {
+                    block.revision += 1;
+                }
             }
         }
         self.invalidate_all();
         self.take_change()
+    }
+
+    /// Forgets the heights of the views, which belong to the style before, and returns the first
+    /// block that takes the new padding and spacing at once.
+    fn restyle_views(&mut self, host: &mut dyn Host) -> usize {
+        for index in 0..self.blocks.len() {
+            if let Some(view) = &mut self.blocks[index].view {
+                view.forget_heights();
+                self.forget_empty_height(index, host);
+            }
+        }
+        let mut blocks = self.blocks.iter();
+        blocks
+            .position(|block| block.fragments_style().is_none())
+            .unwrap_or(self.blocks.len())
     }
 
     /// Gives the views the heights that they had at the width of the document before, and returns
@@ -87,25 +160,30 @@ impl<T> DocumentLayout<T> {
         first_resized
     }
 
-    /// Drops the fragments at the old width, except those that a block keeps until it is laid out
-    /// again.
-    fn drop_fragments_at_old_width(&mut self, estimates: Option<&[Estimate]>, host: &mut dyn Host) {
+    /// Drops the fragments of the width and the style before, except those that a drawn document
+    /// keeps.
+    fn drop_earlier_fragments(
+        &mut self,
+        kept: KeptFragments,
+        estimates: Option<&[Estimate]>,
+        host: &mut dyn Host,
+    ) {
         self.ink_overflow = InkOverflow::default();
         for index in 0..self.blocks.len() {
             if self.blocks[index].is_in_view() {
                 continue;
             }
             let estimate = estimates.and_then(|estimates| estimates.get(index));
-            if estimate.is_some() && self.keeps_fragments_at_new_width(&self.blocks[index]) {
+            if estimate.is_some() && self.keeps_fragments(&self.blocks[index], kept) {
                 let count = self.blocks[index].fragments.len();
                 self.include_fragments(index, 0..count);
-                self.blocks[index].earlier_width = estimate.and_then(|new| new.earlier_width);
+                self.blocks[index].earlier_width = estimate.and_then(|new| new.width_off_screen);
                 continue;
             }
             self.clear_fragments(index);
             if let Some(estimate) = estimate {
                 self.blocks[index].set_estimate(estimate.height);
-                self.blocks[index].earlier_width = estimate.earlier_width;
+                self.blocks[index].earlier_width = estimate.width_off_screen;
             } else {
                 self.estimate_whole_block(index, host);
             }
@@ -115,83 +193,125 @@ impl<T> DocumentLayout<T> {
         }
     }
 
-    /// Estimates the height of the document at another width from its height at the current one.
-    pub fn height_at_width(&self, width: f64, host: &mut dyn Host) -> f64 {
+    /// Returns the height that the document takes at another width in the style that it has, once a
+    /// view has drawn it.
+    ///
+    /// It is the height that [`set_width_and_style`](Self::set_width_and_style) then gives the
+    /// document if it keeps the same fragments, with two exceptions. The views of the app count
+    /// with the heights that they have now. The room around the fragments does too, although some
+    /// of it goes with the fragments that the call drops. That is the room for ink outside a box
+    /// and for markers above their card, and what the padding and the spacing of an earlier style
+    /// took more than those of the latest one.
+    pub fn height_at_width(&self, width: f64, kept: KeptFragments, host: &mut dyn Host) -> f64 {
         let width = width.max(0.0);
+        if kept == KeptFragments::All || width.total_cmp(&self.width).is_eq() {
+            return self.height;
+        }
         if self.blocks.is_empty()
             && let Some(text) = self.text.awaited
         {
             return text.estimated_height(&self.style.body, width, 0.0);
         }
-        let blocks = self.blocks_on_screen(width, host);
+        let next = NextLayout {
+            width,
+            style: &self.style,
+            kept,
+        };
+        let blocks = self.blocks_on_screen(&next, host);
         blocks
             .unwrap_or(0..self.blocks.len())
             .fold(self.height, |height, index| {
-                height + self.growth_at_width(index, width, host)
+                height + self.growth(index, &next, host)
             })
     }
 
-    /// Returns the height that a block gains at another width.
-    pub(super) fn growth_at_width(&self, index: usize, width: f64, host: &mut dyn Host) -> f64 {
+    /// Returns the height that a block gains in the next layout.
+    pub(super) fn growth(&self, index: usize, next: &NextLayout<'_>, host: &mut dyn Host) -> f64 {
         let block = &self.blocks[index];
         if block.is_in_view() || block.is_marker() {
             0.0
         } else {
-            self.estimate_at_width(index, width, host) - block.fragments_height()
+            self.next_estimate(index, next, host) - block.fragments_height()
         }
     }
 
-    /// Estimates the height of each block at another width.
+    /// Estimates the height of each block in the next layout.
     ///
-    /// The blocks outside the visible area keep their heights if a host
+    /// At a new width, the blocks outside the visible area keep their heights if a host
     /// [asked for that](Self::keep_heights_off_screen).
-    fn estimates_at_width(&self, width: f64, host: &mut dyn Host) -> Vec<Estimate> {
-        let on_screen = self.blocks_on_screen(width, host);
+    fn next_estimates(&self, next: &NextLayout<'_>, host: &mut dyn Host) -> Vec<Estimate> {
+        let on_screen = if Arc::ptr_eq(next.style, &self.style) {
+            self.blocks_on_screen(next, host)
+        } else {
+            None
+        };
         let blocks = self.blocks.iter().enumerate();
         blocks
             .map(|(index, block)| {
-                if on_screen
+                let is_off_screen = on_screen
                     .as_ref()
-                    .is_none_or(|blocks| blocks.contains(&index))
-                {
+                    .is_some_and(|blocks| !blocks.contains(&index));
+                if is_off_screen && !block.is_in_view() {
                     Estimate {
-                        height: self.estimate_at_width(index, width, host),
-                        earlier_width: None,
+                        height: block.fragments_height(),
+                        width_off_screen: Some(self.width_of_height(block)),
                     }
                 } else {
                     Estimate {
-                        height: block.fragments_height(),
-                        earlier_width: block.earlier_width.or(Some(self.width)),
+                        height: self.next_estimate(index, next, host),
+                        width_off_screen: is_off_screen.then_some(next.width),
                     }
                 }
             })
             .collect()
     }
 
-    /// Estimates the height of the fragments of a block at another width.
+    /// Estimates the height of the fragments of a block in the next layout, in whole points.
     ///
     /// An estimate is off by about as much at one width as at another. The height that the block has
-    /// therefore scales it, so that the text moves little when its exact height arrives.
-    pub(super) fn estimate_at_width(&self, index: usize, width: f64, host: &mut dyn Host) -> f64 {
+    /// therefore scales it, so that the text moves little when its exact height arrives. A block
+    /// that a view shows has no such height, and gets the estimate for when the view goes.
+    pub(super) fn next_estimate(
+        &self,
+        index: usize,
+        next: &NextLayout<'_>,
+        host: &mut dyn Host,
+    ) -> f64 {
         let block = &self.blocks[index];
-        let elements = 0..block.elements.len();
-        let current = block.earlier_width.unwrap_or(self.width);
-        let estimate = self.estimate(index, elements.clone(), current, host);
-        if estimate <= 0.0 || self.keeps_fragments_at_new_width(block) {
-            return block.fragments_height();
+        if block.is_in_view() {
+            return self.estimate_in_style(index, next.style, next.width, host);
         }
-        let new_estimate = self.estimate(index, elements, width, host);
-        block.fragments_height() * new_estimate / estimate
+        let height = block.fragments_height();
+        if height <= 0.0 || self.keeps_fragments(block, next.kept) {
+            return height;
+        }
+        let elements = 0..block.elements.len();
+        let estimate = self.estimate(index, elements, self.width_of_height(block), host);
+        if estimate <= 0.0 {
+            return height;
+        }
+        let next_estimate = self.estimate_in_style(index, next.style, next.width, host);
+        (height * next_estimate / estimate).round().max(1.0)
     }
 
-    /// Returns whether a drawn block keeps its fragments at a new width until it is laid out again.
-    ///
-    /// A block with an element too long for a frame does, because nothing would show in its place
-    /// meanwhile. So does a selected block, because a copy reads its fragments.
-    fn keeps_fragments_at_new_width(&self, block: &Block<T>) -> bool {
-        let mut fragments = block.fragments.iter();
-        self.is_selected(block)
-            || fragments.any(|placed| placed.fragment.element.text.len() > LARGEST_FRAME_ELEMENT)
+    /// Returns the width that the height of a block's fragments belongs to.
+    fn width_of_height(&self, block: &Block<T>) -> f64 {
+        let width = block.earlier_width.or(block.fragments_width);
+        width.unwrap_or(self.width)
+    }
+
+    /// Returns whether a block of a drawn document keeps its fragments until it is laid out again.
+    fn keeps_fragments(&self, block: &Block<T>, kept: KeptFragments) -> bool {
+        match kept {
+            KeptFragments::All => true,
+            KeptFragments::SelectedOrLong => {
+                let mut fragments = block.fragments.iter();
+                !block.fragments.is_empty() && self.is_selected(block)
+                    || fragments
+                        .any(|placed| placed.fragment.element.text.len() > LARGEST_FRAME_ELEMENT)
+            }
+            KeptFragments::None => false,
+        }
     }
 
     /// Returns whether a block holds a part of the selection.
@@ -203,38 +323,6 @@ impl<T> DocumentLayout<T> {
         selection
             .zip(self.index(block.id))
             .is_some_and(|((first, last), index)| (first..=last).contains(&index))
-    }
-
-    /// Lays out the whole document again in another style.
-    ///
-    /// A block with fragments keeps them and their style until it is laid out again. A block without
-    /// any takes the new padding and spacing at once, so the document places the blocks again from
-    /// the first such block. The views of the app need a new measurement.
-    ///
-    /// Fragments of an earlier style count as laid out again when the document gets the same `Arc`
-    /// back, so a host shares one only between styles that lay out every element alike.
-    pub fn set_style(
-        &mut self,
-        style: Arc<DocumentStyle>,
-        host: &mut dyn Host,
-    ) -> DocumentLayoutChange {
-        let anchor = self.locate_anchor(None);
-        self.style = style;
-        for index in 0..self.blocks.len() {
-            if let Some(view) = &mut self.blocks[index].view {
-                view.forget_heights();
-                self.forget_empty_height(index, host);
-            }
-        }
-        let mut blocks = self.blocks.iter();
-        if let Some(first) = blocks.position(|block| block.fragments_style().is_none()) {
-            self.restack(first);
-        } else if self.blocks.is_empty() {
-            self.restack(0);
-        }
-        self.report(anchor, host);
-        self.invalidate_all();
-        self.take_change()
     }
 
     /// Lays out the blocks with images again, after the host started to draw images in another way.

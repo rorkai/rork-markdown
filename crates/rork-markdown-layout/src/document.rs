@@ -13,7 +13,7 @@
 //! - It sets the part that it shows with [`set_visible_area`](DocumentLayout::set_visible_area).
 //! - It calls [`layout_visible`](DocumentLayout::layout_visible) if that part
 //!   [needs a layout](DocumentLayout::needs_layout).
-//! - It draws the [`fragments`](DocumentLayout::fragments) there and calls
+//! - It draws the [fragments](DocumentLayout::fragments_drawing_in) there and calls
 //!   [`did_draw`](DocumentLayout::did_draw).
 //!
 //! The rest of the document gets its layout from jobs. While the document
@@ -28,6 +28,12 @@
 //! [`install_first_screen`](DocumentLayout::install_first_screen) and calls
 //! [`did_show_first_screen`](DocumentLayout::did_show_first_screen) one frame later.
 //!
+//! # Whole numbers
+//!
+//! A host can measure in pixels and give only whole numbers. Every place and every height of the
+//! document is then a whole number too. So is the distance that a change moves the text by, if the
+//! visible area starts at a whole number.
+//!
 //! # Examples
 //!
 //! The blocks of a new document have estimated heights at first.
@@ -38,7 +44,7 @@
 //! use rork_markdown_core::{Parser, TextMetrics};
 //! use rork_markdown_layout::block_text::ImageRequest;
 //! use rork_markdown_layout::document::{
-//!     BlockValues, DocumentLayout, DocumentOptions, DocumentStyle, Host,
+//!     BlockValues, DocumentLayout, DocumentStyle, Host,
 //! };
 //! use rork_markdown_layout::content::{DocumentContent, TextElement};
 //!
@@ -74,12 +80,12 @@
 //!     padding: BlockValues::default(),
 //!     has_background: BlockValues::default(),
 //!     code_header_baseline: None,
+//!     drawing_shift: 0.5,
 //! });
 //!
 //! let mut parser = Parser::new();
 //! let mut content = DocumentContent::new();
-//! let mut layout: DocumentLayout<()> =
-//!     DocumentLayout::new(320.0, style, DocumentOptions::default());
+//! let mut layout: DocumentLayout<()> = DocumentLayout::new(320.0, style);
 //! let _ = parser.push(b"One\n\nTwo\n");
 //! let change = content.update(&mut parser);
 //! let change = layout.apply(&content, &change, false, true, &mut App);
@@ -122,11 +128,12 @@ pub use first::RecentLayouts;
 pub use install::BlockLayoutResult;
 pub use queue::LayoutJob;
 pub use request::{BlockRequest, ElementRequest, FrameHost, LayoutElements};
+pub use resize::KeptFragments;
 pub use style::{BlockValues, DocumentStyle};
 pub use view::{CodeEvent, CodeViewKind};
 pub use visible::VisibleAreaOptions;
 
-use anchor::ElementPart;
+use anchor::{ElementPart, vertical_extent};
 use block::{Block, PlacedFragment};
 use first::{FirstLayout, FirstScreen};
 use queue::Queue;
@@ -134,7 +141,8 @@ use queue::Queue;
 /// How deep in points the ink of two neighbors may overlap before one of them moves.
 const INK_TOLERANCE: f64 = crate::fragment::INK_TOLERANCE;
 
-/// The most UTF-16 code units of source in an element that a host lays out while a frame waits.
+/// The most UTF-16 code units of source in an element that a host lays out while a frame waits,
+/// unless [`VisibleAreaOptions::longest_element`] says otherwise.
 const LARGEST_FRAME_ELEMENT: usize = 2_048;
 
 /// What a document asks its host.
@@ -170,31 +178,6 @@ pub trait Host {
     fn code_view(&mut self, language: Option<&str>) -> Option<CodeViewKind> {
         let _ = language;
         None
-    }
-}
-
-/// What a document takes from its host for as long as it exists.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DocumentOptions {
-    /// The most in points that drawing can move the ink of a line down to put the line on a whole
-    /// pixel.
-    ///
-    /// It is half a point at 2 pixels per point and more, and a whole point at 1 pixel per point.
-    pub drawing_shift: f64,
-    /// Whether a new width gives every block an estimated height at once, also after a view has
-    /// drawn the document.
-    ///
-    /// A list that asks each row for its height as soon as the width of the row changes needs it.
-    /// Otherwise the document keeps its fragments until they are laid out at the new width.
-    pub estimates_new_widths: bool,
-}
-
-impl Default for DocumentOptions {
-    fn default() -> Self {
-        Self {
-            drawing_shift: 0.5,
-            estimates_new_widths: false,
-        }
     }
 }
 
@@ -269,7 +252,6 @@ pub struct FragmentPlace<'a, T> {
 /// `T` is what the host keeps for each fragment.
 #[derive(Debug)]
 pub struct DocumentLayout<T> {
-    options: DocumentOptions,
     width: f64,
     style: Arc<DocumentStyle>,
     blocks: Vec<Block<T>>,
@@ -372,9 +354,8 @@ impl<T> Dropped<T> {
 impl<T> DocumentLayout<T> {
     /// Creates an empty document whose text wraps at a width in points.
     #[must_use]
-    pub fn new(width: f64, style: Arc<DocumentStyle>, options: DocumentOptions) -> Self {
+    pub fn new(width: f64, style: Arc<DocumentStyle>) -> Self {
         Self {
-            options,
             width: width.max(0.0),
             style,
             blocks: Vec::new(),
@@ -456,16 +437,17 @@ impl<T> DocumentLayout<T> {
 
     /// Sets the first and the last fragment of the text that the reader selected.
     ///
-    /// Once a view [drew](Self::did_draw) the document, their blocks and those in between keep their
-    /// fragments at a new width until the new ones are there, so a copy meanwhile has all of its text.
+    /// With [`KeptFragments::SelectedOrLong`], a document that a view [drew](Self::did_draw) keeps
+    /// the fragments of their blocks and of those in between until the new ones are there. A copy
+    /// meanwhile has all of its text.
     pub const fn set_selection(&mut self, selection: Option<(FragmentId, FragmentId)>) {
         self.selection = selection;
     }
 
     /// Records that a view drew the document.
     ///
-    /// From then on, a new width keeps the fragments until the new ones are there, unless
-    /// [`estimates_new_widths`](DocumentOptions::estimates_new_widths) is on.
+    /// From then on, a [new width](Self::set_width_and_style) can keep the fragments until the new
+    /// ones are there.
     pub const fn did_draw(&mut self) {
         self.first_layout.has_been_drawn = true;
     }
@@ -507,25 +489,50 @@ impl<T> DocumentLayout<T> {
 
     /// Returns the places of the blocks from top to bottom.
     pub fn blocks(&self) -> impl ExactSizeIterator<Item = BlockPlace> + '_ {
-        self.blocks.iter().map(|block| {
-            let padding = self.padding(block);
-            BlockPlace {
-                id: block.id,
-                version: block.version,
-                top: block.top,
-                height: block.height(),
-                estimate: block.estimate(),
-                top_padding: padding.top,
-                bottom_padding: padding.bottom,
-                marker_height: block.marker_height,
-                card: block.card(),
-                first_fragment: block.first_fragment,
-                fragment_count: block.fragments.len(),
-            }
-        })
+        self.blocks.iter().map(|block| self.block_place(block))
+    }
+
+    /// Returns the place of a block by its id, or `None` when the document has no such block.
+    #[must_use]
+    pub fn block(&self, id: u64) -> Option<BlockPlace> {
+        let index = self.index(id)?;
+        Some(self.block_place(&self.blocks[index]))
+    }
+
+    /// Returns the places of the blocks that overlap some heights of the document, from top to
+    /// bottom.
+    ///
+    /// The padding of a block counts as a part of it. The markers beside a card are a block of
+    /// their own.
+    pub fn blocks_in(&self, heights: Range<f64>) -> impl Iterator<Item = BlockPlace> + '_ {
+        let first = self.first_block(|block| self.bottom(block) > heights.start);
+        let blocks = self.blocks[first..].iter();
+        blocks
+            .take_while(move |block| self.top_with_padding(block) < heights.end)
+            .map(|block| self.block_place(block))
+    }
+
+    fn block_place(&self, block: &Block<T>) -> BlockPlace {
+        let padding = self.padding(block);
+        BlockPlace {
+            id: block.id,
+            version: block.version,
+            top: block.top,
+            height: block.height(),
+            estimate: block.estimate(),
+            top_padding: padding.top,
+            bottom_padding: padding.bottom,
+            marker_height: block.marker_height,
+            card: block.card(),
+            first_fragment: block.first_fragment,
+            fragment_count: block.fragments.len(),
+        }
     }
 
     /// Returns the fragments whose boxes overlap some heights of the document, from top to bottom.
+    ///
+    /// A view that draws the document needs
+    /// [`fragments_drawing_in`](Self::fragments_drawing_in) instead.
     pub fn fragments(&self, heights: Range<f64>) -> impl Iterator<Item = FragmentPlace<'_, T>> {
         let first = self.first_block_below(heights.start);
         let blocks = self.blocks[first..].iter();
@@ -539,6 +546,23 @@ impl<T> DocumentLayout<T> {
                     .map(move |(index, placed)| place(block, first + index, placed))
                     .take_while(move |place| place.top < end)
             })
+    }
+
+    /// Returns the fragments whose boxes or ink overlap some heights of the document, from top to
+    /// bottom.
+    ///
+    /// Ink such as marks stacked on a letter can reach past the box of its fragment, so a view that
+    /// draws these heights draws these fragments.
+    pub fn fragments_drawing_in(
+        &self,
+        heights: Range<f64>,
+    ) -> impl Iterator<Item = FragmentPlace<'_, T>> {
+        let start = heights.start - self.ink_overflow.below;
+        let end = heights.end + self.ink_overflow.above;
+        self.fragments(start..end).filter(move |place| {
+            let (top, bottom) = vertical_extent(place.top, &place.fragment.metrics);
+            bottom > heights.start && top < heights.end
+        })
     }
 
     /// Takes what the calls since the last one meant for the views of an app and for the code
@@ -567,7 +591,7 @@ impl<T> DocumentLayout<T> {
 
     /// Returns the index of the first block that ends below a height.
     fn first_block_below(&self, height: f64) -> usize {
-        self.first_block(|bottom| bottom > height)
+        self.first_block(|block| self.content_bottom(block) > height)
     }
 
     /// Returns the index of the first block whose end meets a condition that the ends of all blocks
@@ -576,11 +600,11 @@ impl<T> DocumentLayout<T> {
     /// A marker taller than its card can end below the blocks after it, so the ends of the blocks are
     /// not always in order. The search is written out because the standard library does not say what
     /// it finds then, and a document has to find the same block with each version of the compiler.
-    fn first_block(&self, ends: impl Fn(f64) -> bool) -> usize {
+    fn first_block(&self, ends: impl Fn(&Block<T>) -> bool) -> usize {
         let (mut low, mut high) = (0, self.blocks.len());
         while low < high {
             let middle = low + (high - low) / 2;
-            if ends(self.content_bottom(&self.blocks[middle])) {
+            if ends(&self.blocks[middle]) {
                 high = middle;
             } else {
                 low = middle + 1;
