@@ -22,6 +22,7 @@ XTASK_MANIFEST ?= Cargo.toml
 XTASK = $(CARGO) run --quiet --locked --manifest-path "$(XTASK_MANIFEST)" --package xtask --
 CBINDGEN ?= mise exec -- cbindgen
 GRADLE := mise exec -- android/gradlew --project-dir android
+ANDROID_RUST_TARGETS := aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 ANDROID_AAR := android/rork-markdown/build/outputs/aar/rork-markdown-release.aar
 TYPOS := mise exec -- typos
 FFI_CRATE := rork-markdown-ffi
@@ -371,6 +372,7 @@ check-link: check-link-build
 	@cat $(LINK_CHECK_BUILD)/outcome.txt
 
 check-android:
+	$(CARGO) build -p $(FFI_CRATE) --locked $(addprefix --target ,$(ANDROID_RUST_TARGETS))
 	$(GRADLE) build
 	scripts/check-build-paths.sh $(ANDROID_AAR)
 

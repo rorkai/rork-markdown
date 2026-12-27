@@ -729,6 +729,7 @@ package final class MarkdownSurfaceView: UIView {
             endGrowthFromNothing()
             readerPlace?.keepEndOnScreen(in: table)
         }
+        startTurnAtReaderPlace()
     }
 
     /// Compares the height of the row with the height that the content needs at the next frame, and
@@ -883,9 +884,60 @@ package final class MarkdownSurfaceView: UIView {
         }
         latestPassArea?.origin.y += distance
         areaBeforeResize?.origin.y += distance
+        moveStartOfAnimation(by: -distance)
+    }
+
+    /// Starts the turn of a collection view with the line at the reader's place where it was.
+    ///
+    /// ``moveText(by:)`` corrects the start for the new width of the document, but the text can
+    /// move again before the turn starts. A later layout pass can give the blocks above it their
+    /// exact heights. The row takes its new height in two steps, and SwiftUI animates only the
+    /// position of the view for the second one, not its size. The text would start up to 111 points
+    /// from its place (iOS 26.5 simulator, 2026-12-27).
+    ///
+    /// The view therefore adds up the distances from which UIKit is about to animate the list, the
+    /// row and the text, and moves the start to where the line was. Every layout pass of the turn
+    /// does that again. The row can take its last step after such a pass, so the view asks for another
+    /// one whenever the height of the content changes.
+    ///
+    /// The line can end lower than it was, because the list stops at the end of its content. The
+    /// method does nothing if the reader follows the end or the app scrolls in the turn, because the
+    /// list then moves away from the line.
+    private func startTurnAtReaderPlace() {
+        guard startsTurnAtReaderPlace, let list = scrollView, let reply, let readerPlace else {
+            return
+        }
+        let line = convert(CGPoint(x: 0, y: reply.anchor), to: list).y
+        let layers = sequence(first: layer) { $0.superlayer }.prefix { $0 !== list.layer }
+        let start = layers.reduce(
+            line - list.contentOffset.y
+                - list.layer.startOfNewMoves(of: "bounds.origin", \.cgPointValue.y)
+        ) {
+            $0 + $1.startOfNewMoves(of: "position", \.cgPointValue.y)
+                - $1.startOfNewMoves(of: "bounds.size", \.cgSizeValue.height) * $1.anchorPoint.y
+        }
+        if start != readerPlace.distanceAtEarlierWidth {
+            moveStartOfAnimation(by: readerPlace.distanceAtEarlierWidth - start)
+        }
+    }
+
+    /// Whether UIKit is about to animate a collection view to a new width, and the view holds the line
+    /// at the reader's place and does not scroll to the end.
+    private var startsTurnAtReaderPlace: Bool {
+        guard let list = scrollView as? UICollectionView, list.startsWidthAnimation,
+            let readerPlace, readerPlace.viewAtEarlierWidth === self, movesOffset
+        else {
+            return false
+        }
+        return !readerPlace.returnsToEnd(of: list, hasSelection: hasSelection(in: list))
+    }
+
+    /// Makes the running animation move the view to its place from a start that is a distance further
+    /// down.
+    private func moveStartOfAnimation(by distance: CGFloat) {
         let center = center
         UIView.performWithoutAnimation {
-            self.center.y -= distance
+            self.center.y += distance
         }
         self.center = center
     }
@@ -1630,6 +1682,7 @@ package final class MarkdownSurfaceView: UIView {
                 if !isPrior, let self {
                     self.readerPlace?.awaitsContentSize = false
                     if self.pendingShift != nil || self.readerPlace?.movesWithText(of: self) == true
+                        || self.startsTurnAtReaderPlace
                     {
                         self.setNeedsLayout()
                     }
@@ -4292,6 +4345,16 @@ private final class ReaderPlace {
     /// The value of ``bottomInset`` before the latest new width.
     private var bottomInsetAtEarlierWidth: CGFloat?
 
+    /// The distance from the top of the scroll view down to the place before the latest new width.
+    ///
+    /// It is more than 0 after an earlier new width that made the content below the place too short
+    /// to scroll the place to the top.
+    private(set) var distanceAtEarlierWidth: CGFloat = 0
+
+    /// The Markdown view at the place before the latest new width, or the first one below it, or `nil`
+    /// if there was none on screen, or if the reader or the app has scrolled since.
+    private(set) weak var viewAtEarlierWidth: MarkdownSurfaceView?
+
     /// Whether the content of a list or a table view did not fit on the screen before the latest new
     /// width, so that its end was at the bottom for a reader there.
     var filledScreenAtEarlierWidth: Bool {
@@ -4456,6 +4519,10 @@ private final class ReaderPlace {
             return
         }
         bottomInsetAtEarlierWidth = bottomInset
+        let earlierOffset =
+            scrollView.contentOffset.y
+            + scrollView.layer.startOfNewMoves(of: "bounds.origin", \.cgPointValue.y)
+        distanceAtEarlierWidth = takesNextChange ? 0 : offset - earlierOffset
         if let wasAtEnd, takesNextChange || wasAtEnd && scrollView is UITableView {
             followsEnd = wasAtEnd
             takesNextChange = false
@@ -4465,6 +4532,7 @@ private final class ReaderPlace {
         }
         let keepsText = followsEnd || !(scrollView is UITableView)
         let nearest = keepsText ? distances.min { $0.distance < $1.distance } : nil
+        viewAtEarlierWidth = nearest?.view
         if let nearest {
             offset = nearest.view.offsetOfReaderPlace(in: scrollView)
             viewWithText = followsEnd ? nil : nearest.view
@@ -5321,6 +5389,7 @@ private final class ReaderPlace {
     /// All checks allow for a point, because UIKit rounds the offset to whole pixels.
     private func take(from scrollView: UIScrollView) {
         offset = scrollView.contentOffset.y
+        viewAtEarlierWidth = nil
         let end = Self.end(of: scrollView, growth: 0)
         let isMovedByReader = isTouched(scrollView) || scrollView.isDecelerating
         if offset >= end - 1, isMovedByReader || offset <= end + 1 {

@@ -18,7 +18,7 @@ func readerAboveAReplyKeepsItAtANewWidth() async throws {
 @MainActor
 @Test(
     "A reader at the end of a collection view stays there when it gets another width",
-    arguments: ReplyLength.allCases
+    arguments: [ReplyLength.long, .short]
 )
 private func readerAtTheEndOfACollectionViewStaysAtANewWidth(length: ReplyLength) async throws {
     let list = try await ListOfReplies(length)
@@ -60,7 +60,7 @@ func endOfAReplyStaysInPlaceWhenATurnStarts() async throws {
 }
 
 @MainActor
-@Test("A reader who holds the end of a long reply starts a turn within a line of their place")
+@Test("A reader who holds the end of a long reply starts a turn at their place")
 func readerWhoHoldsTheEndStaysInPlaceWhenATurnStarts() async throws {
     let list = try await ListOfReplies()
     _ = try await list.showReply(inRow: 5)
@@ -68,9 +68,21 @@ func readerWhoHoldsTheEndStaysInPlaceWhenATurnStarts() async throws {
     list.view.scroll = .finger
     let distance = try #require(list.distanceOfFirstLineFromTop)
     list.startTurn()
-    let distanceAtStart = try #require(list.distanceOfFirstLineFromTop)
-    let lineHeight = UIFont.preferredFont(forTextStyle: .body).lineHeight
-    #expect(abs(distanceAtStart - distance) < lineHeight)
+    #expect(abs(try #require(list.distanceOfFirstLineFromTop) - distance) < 1)
+}
+
+/// The code below the line gets no taller at the smaller width, so it does not fill the taller list.
+@MainActor
+@Test("A line that moves down in a turn starts at its place")
+func lineThatMovesDownInATurnStartsAtItsPlace() async throws {
+    let list = try await ListOfReplies(.endsInCode, isWide: true)
+    let reply = try await list.showReply(inRow: 5)
+    list.view.contentOffset.y = list.end - 20
+    let distance = try #require(list.distanceOfFirstLineFromTop)
+    list.startTurn()
+    let finalDistance = try #require(list.top(ofRow: 5)) + reply.anchor - list.view.contentOffset.y
+    try #require(finalDistance > 40)
+    #expect(abs(try #require(list.distanceOfFirstLineFromTop) - distance) < 1)
 }
 
 /// The first line starts a little below its place, because the cell has more room for the text while
@@ -86,6 +98,35 @@ func replyThatFitsStaysAtTheTopWhenATurnStarts() async throws {
     let lostHeight = height - (try #require(list.cell(ofRow: 0)).bounds.height)
     try #require(lostHeight > 0)
     #expect(abs(try #require(list.distanceOfFirstLineFromTop) - distance) < lostHeight / 2)
+}
+
+/// The views scroll to the new end, so another line is at the top when the turn ends.
+@MainActor
+@Test("The first line of a list that no longer fits on the screen starts a turn near its place")
+func replyThatNoLongerFitsStartsATurnNearItsPlace() async throws {
+    let list = try await ListOfReplies(.fitsAtTheSmallerWidth, rows: 1)
+    try #require(list.end < 0)
+    let distance = try #require(list.distanceOfTextFromTop)
+    list.startTurn()
+    let scrolled = list.view.contentOffset.y
+    try #require(scrolled > 100)
+    #expect(abs(try #require(list.distanceOfTextFromTop) - distance) < scrolled / 4)
+}
+
+/// The list animates the scroll, so the line that is at the top afterwards starts above the screen.
+@MainActor
+@Test("A list that the app scrolls in a turn starts where it was", arguments: [false, true])
+func listThatTheAppScrollsStartsATurnWhereItWas(laysOutFirst: Bool) async throws {
+    let list = try await ListOfReplies()
+    _ = try await list.showReply(inRow: 5)
+    list.view.contentOffset.y = list.end - 400
+    list.startTurn {
+        if laysOutFirst {
+            list.view.layoutIfNeeded()
+        }
+        list.view.contentOffset.y -= 300
+    }
+    #expect(try #require(list.distanceOfFirstLineFromTop) < -100)
 }
 
 /// What ends the turn of a collection view for a document before the animation is over.
@@ -202,14 +243,21 @@ func readerInsideAReplyKeepsTheirLineInATurn(scrollsMeanwhile: Bool) async throw
 
 /// How much text the documents of a list have.
 ///
-/// Both kinds are taller than the list. The turn makes them shorter by more than the list's height,
-/// so the reader at the end is past the new end until a view scrolls.
-private enum ReplyLength: CaseIterable {
+/// ``long`` and ``short`` are taller than the list. A turn to the larger width makes them shorter by
+/// more than the list's height, so the reader at the end is past the new end until a view scrolls.
+private enum ReplyLength {
     /// So much that a document first shows with an estimated height.
     case long
 
     /// So little, in a large font, that a document has its exact height in its first frame.
     case short
+
+    /// As much as ``long``, but with a block of code at the end.
+    case endsInCode
+
+    /// So little that all of it is on screen at the smaller width, but not at the larger one, where
+    /// the list is less tall.
+    case fitsAtTheSmallerWidth
 }
 
 /// How the reader scrolls a collection view.
@@ -258,11 +306,16 @@ private final class ListOfReplies {
     private let window: UIWindow
     private let source: UICollectionViewDiffableDataSource<Int, Int>
 
-    init(_ length: ReplyLength = .long, rows: Int = 6, adjustsScroll: Bool = true) async throws {
+    init(
+        _ length: ReplyLength = .long,
+        rows: Int = 6,
+        isWide: Bool = false,
+        adjustsScroll: Bool = true
+    ) async throws {
         self.adjustsScroll = adjustsScroll
         window = try makeWindow()
         view = ScrolledCollectionView(
-            frame: CGRect(x: 0, y: 0, width: 320, height: 640),
+            frame: CGRect(x: 0, y: 0, width: isWide ? 640 : 320, height: isWide ? 320 : 640),
             collectionViewLayout: UICollectionViewCompositionalLayout.list(
                 using: UICollectionLayoutListConfiguration(appearance: .plain)
             )
@@ -296,21 +349,27 @@ private final class ListOfReplies {
             Markdown(text(ofRow: row, length))
                 .font(length == .short ? .system(size: 60) : .body)
                 .markdownScrollAdjustmentDisabled(!adjustsScroll)
+                .dynamicTypeSize(.large)
         }
         .margins(.vertical, 60)
     }
 
     private static func text(ofRow row: Int, _ length: ReplyLength) -> String {
+        let sentence = "The gauge was clean at the visit. "
+        let code = { "\n\n```\n" + String(repeating: "print(level)\n", count: $0) + "```" }
+        guard length != .fitsAtTheSmallerWidth else {
+            return sentence + code(15)
+        }
         guard !row.isMultiple(of: 2) else {
             return "Question \(row) about the gauge at the lake?"
         }
-        let sentence = "The gauge was clean at the visit. "
-        guard length == .long else {
+        guard length != .short else {
             return String(repeating: sentence, count: 8)
         }
         let sentences = String(repeating: sentence, count: 12)
-        return (0..<8).map { "Paragraph \($0) of reply \(row). " + sentences }
+        let text = (0..<8).map { "Paragraph \($0) of reply \(row). " + sentences }
             .joined(separator: "\n\n")
+        return length == .endsInCode ? text + code(20) : text
     }
 
     /// The largest content offset at which the collection view rests.
@@ -370,6 +429,12 @@ private final class ListOfReplies {
         startOfAnimations.map { $0.top + $0.reply.anchor - $0.visible.lowerBound }
     }
 
+    /// The distance from the upper edge of the collection view down to the top of the last
+    /// document, where the animations of both begin, or `nil` if the document is not on screen.
+    var distanceOfTextFromTop: CGFloat? {
+        startOfAnimations.map { $0.top - $0.visible.lowerBound }
+    }
+
     /// The last document with the content offsets of its top and of the visible area where their
     /// animations begin, or `nil` if the document is not on screen.
     private var startOfAnimations:
@@ -414,9 +479,12 @@ private final class ListOfReplies {
     }
 
     /// Starts a turn with an animation that ends only when a test removes it.
-    func startTurn() {
+    ///
+    /// - Parameter change: Runs in the animation after the list has its new size.
+    func startTurn(change: @escaping @MainActor () -> Void = {}) {
         UIView.animate(withDuration: 3_600) {
             self.turn()
+            change()
         }
     }
 
