@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 33u
+#define RMD_ABI_VERSION 34u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -166,6 +166,15 @@ typedef struct RmdParser RmdParser;
  * lines. The host never reads the fields.
  */
 typedef struct RmdReplyLayout RmdReplyLayout;
+
+/**
+ * The widths of the text in a table's cells and the columns that fit them.
+ *
+ * Create one with `rmd_table_measures_create` and free it with `rmd_table_measures_free`. It never
+ * changes, and every call that takes one, except the free call, may run on any thread at the same
+ * time as others.
+ */
+typedef struct RmdTableMeasures RmdTableMeasures;
 
 /**
  * The cells of a table row on lines that do not wrap.
@@ -2204,33 +2213,6 @@ typedef struct {
 } RmdUnitTextContents;
 
 /**
- * The column of a table cell and the widths of its text in points, measured on lines that do not
- * wrap.
- */
-typedef struct {
-  /**
-   * The index of the cell's column, from 0 for the first one of a row.
-   */
-  uint32_t column;
-  /**
-   * The width of the cell's widest line.
-   */
-  float text;
-  /**
-   * The width of the widest word in a cell of the header row. In any other cell, the width of
-   * the text from its start to the end of its first word, so that white space before the word
-   * counts too. The width is 0 for a cell without words. `rmd_table_row_widths` measures
-   * the words that `RmdCellText` asks for.
-   */
-  float word;
-  /**
-   * The width of the widest piece of a formula in the cell, or 0 for a cell without formulas. A
-   * piece is a part that no line can break, such as a fraction.
-   */
-  float piece;
-} RmdCellWidths;
-
-/**
  * Where a cell lies in its row, in points.
  */
 typedef struct {
@@ -2244,7 +2226,7 @@ typedef struct {
    */
   double width;
   /**
-   * The width of the cell's text that `rmd_table_row_widths` gave, or infinity when the caller
+   * The width of the cell's text that `rmd_table_measures_row` gave, or infinity when the caller
    * does not know it.
    *
    * A cell that fits its column by this width lays out without wrapping first. With an
@@ -2870,22 +2852,181 @@ typedef struct {
 } RmdLayoutUnitContents;
 
 /**
- * The measures of a table that all its columns share, in points.
+ * Lays out a row of a table, or one of its cells, on lines that do not wrap.
+ *
+ * `row` is the index of the row in the table. `column` is the index of a cell in it, or
+ * `RMD_NO_INDEX` for all of them. The callback returns a row from `rmd_table_row_create` with
+ * these cells, or null when it has none. The host owns the row and keeps it until the next call of
+ * the callback, or until the export that called it returns.
+ *
+ * The callback runs on the thread of that export, before it returns. No lock of the core is held.
+ */
+typedef const RmdTableRow *(*RmdMeasureCellsCallback)(void *context, size_t row, uint32_t column);
+
+/**
+ * Returns whether to measure the next row of a table.
+ *
+ * The callback runs as `RmdMeasureCellsCallback` does.
+ */
+typedef bool (*RmdShouldContinueCallback)(void *context);
+
+/**
+ * What the columns of a table depend on besides its rows.
  */
 typedef struct {
   /**
-   * The width that the table can take without scrolling.
+   * The measures of the table's latest layout in the same style, or null to measure every row.
    */
-  float width;
+  const RmdTableMeasures *earlier;
+  /**
+   * The number of rows from the top that did not change since `earlier`.
+   */
+  size_t unchanged_row_count;
+  /**
+   * The left edge of the room that the table can take, in points from the left edge of the
+   * text around it.
+   */
+  double left;
+  /**
+   * The right edge of the room, which does not lie left of `left`.
+   */
+  double right;
+  /**
+   * The direction of the text around the table, which decides the side that a table narrower
+   * than its room lies at.
+   *
+   * `RMD_WRITING_DIRECTION_NATURAL` leaves the side to the direction of the table itself, as
+   * outside lists and quotes.
+   */
+  RmdWritingDirection direction;
   /**
    * The point size of the table's text, which is one em.
    */
-  float point_size;
+  double point_size;
   /**
-   * The padding of a cell on its left and right sides together.
+   * The space in points between the left edge of a cell and its text.
    */
-  float cell_padding;
-} RmdTableMetrics;
+  double left_padding;
+  /**
+   * The space in points between the text of a cell and its right edge.
+   */
+  double right_padding;
+  /**
+   * The indexes of the rows that show, the most important first.
+   */
+  const size_t *shown_rows;
+  /**
+   * The number of `shown_rows`.
+   */
+  size_t shown_row_count;
+  /**
+   * The most UTF-16 code units of source in a row to measure, or 0 to measure every row however
+   * long that takes.
+   */
+  size_t longest_row;
+  /**
+   * What the callbacks work with. The caller keeps it valid until the call returns, and the core
+   * never retains or releases it.
+   */
+  void *context;
+  /**
+   * Lays out the cells to measure.
+   */
+  RmdMeasureCellsCallback measure_cells;
+  /**
+   * Tells whether to go on before each row of a table that measures all of them, or is null to
+   * always go on.
+   */
+  RmdShouldContinueCallback should_continue;
+  /**
+   * Whether the columns can be estimated from some of the rows.
+   */
+  bool can_estimate;
+} RmdTableOptions;
+
+/**
+ * Where the text of a column lies, in points.
+ */
+typedef struct {
+  /**
+   * The distance from the left edge of the text around the table.
+   */
+  double left;
+  /**
+   * The width that the lines of the column's cells wrap at.
+   */
+  double width;
+} RmdColumn;
+
+/**
+ * The columns of a table, which `rmd_table_measures_contents` gives.
+ *
+ * `columns` stays valid until the host frees the measures, and it is null when `column_count` is
+ * 0.
+ */
+typedef struct {
+  /**
+   * The columns in the order of the source.
+   *
+   * In a right-to-left table the first column is the rightmost one.
+   */
+  const RmdColumn *columns;
+  /**
+   * The number of `columns`.
+   */
+  size_t column_count;
+  /**
+   * The left edge of the leftmost column with its padding, in points from the left edge of the
+   * text around the table.
+   */
+  double left;
+  /**
+   * The right edge of the rightmost column with its padding.
+   */
+  double right;
+  /**
+   * The most rows that a frame lays out at once, which is at least 1.
+   */
+  size_t largest_frame_row_count;
+  /**
+   * Whether the columns were fitted to only some of the rows.
+   */
+  bool is_estimate;
+  /**
+   * Whether the columns run from right to left.
+   */
+  bool is_right_to_left;
+  /**
+   * Whether the columns are wider together than their room, so that the table scrolls sideways.
+   */
+  bool scrolls;
+} RmdTableContents;
+
+/**
+ * The column of a table cell and the widths of its text in points, measured on lines that do not
+ * wrap.
+ */
+typedef struct {
+  /**
+   * The index of the cell's column, from 0 for the first one of a row.
+   */
+  uint32_t column;
+  /**
+   * The width of the cell's widest line.
+   */
+  float text;
+  /**
+   * The width of the widest word in a cell of the header row. In any other cell, the width of
+   * the text from its start to the end of its first word, so that white space before the word
+   * counts too. The width is 0 for a cell without words.
+   */
+  float word;
+  /**
+   * The width of the widest piece of a formula in the cell, or 0 for a cell without formulas. A
+   * piece is a part that no line can break, such as a fraction.
+   */
+  float piece;
+} RmdCellWidths;
 
 /**
  * The call succeeded and its outputs are set.
@@ -4596,28 +4737,6 @@ RmdStatus rmd_table_row_create(const RmdFontState *state,
                                RmdTableRow **out_row);
 
 /**
- * Gives the widths of the text in the cells of a row, which `rmd_table_column_widths` takes.
- *
- * The call writes up to `capacity` widths to `out_widths` and sets `*out_count` to the number of
- * cells, which can exceed `capacity`. `out_widths` may be null when `capacity` is 0. The column of
- * a cell is its index in the row.
- *
- * The call returns `RMD_INVALID_ARGUMENT` when `row` or `out_count` is null, and when `out_widths`
- * is null with a nonzero capacity. A panic leaves `*out_count` at 0.
- *
- * # Safety
- *
- * `row` is null or a row from `rmd_table_row_create` that is not being freed. `out_widths` points
- * to `capacity` writable values unless `capacity` is 0, and they may be uninitialized. `out_count`
- * is null or points to aligned storage for a `size_t`, which may be uninitialized. The outputs do
- * not overlap, and nothing else reads or writes them during the call.
- */
-RmdStatus rmd_table_row_widths(const RmdTableRow *row,
-                               RmdCellWidths *out_widths,
-                               size_t capacity,
-                               size_t *out_count);
-
-/**
  * Frees a table row and sets the caller's pointer to null.
  *
  * A null `row` returns `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing and
@@ -4960,57 +5079,94 @@ RmdStatus rmd_layout_unit_is_equal(const RmdLayoutUnit *first,
 RmdStatus rmd_layout_unit_free(RmdLayoutUnit **unit);
 
 /**
- * Sets the widths in points of a table's columns, without the padding of its cells.
+ * Measures the rows of a table that have no widths yet and fits the columns to all rows.
  *
- * `cells` holds `cell_count` cells in reading order. The first `column_count` of them are the
- * header row, and a later row can leave out cells without text. The call writes one width for
- * each of the `column_count` columns to `out_widths`.
+ * `rows` holds every unit of the table, each with one row, and the first one is the header row. In
+ * a room of another width, the columns fit the text of the rows as if the table had never been
+ * wider. The time grows with the text of the rows to measure and with the number of all cells.
  *
- * A table whose cells all fit on one line within `metrics.width` takes just the width that its
- * text needs, rounded up to steps of 8 points as far as they fit. In a wider table, columns with
- * little text keep the width of their text, and the others share the rest equally and wrap. A
- * column that wraps stays at least 8 em wide. Half of `metrics.width` is enough when it holds 6
- * em, so that two columns fit side by side in larger text too.
+ * With a `longest_row`, a table with too much to measure gets an estimate of its columns instead.
+ * That is a table with a longer row to measure, with more than twice as much source in all of
+ * them or with more than 256 cells. An estimate in `earlier` stays, so that new rows lie in line
+ * with those that show already. Otherwise the estimate comes from the rows at the top, the rows
+ * that show and the cells with the longest text in each column.
  *
- * When even these least widths do not fit, the table is wider than `metrics.width` and has to
- * scroll. Each column then takes the width of its text up to 16 em before it wraps. The limit is
- * lower when less than 3 em of `metrics.width` would stay free beside such a column with its
- * padding, but never below the least width.
- *
- * A column is also as wide as each `word` in its header cell, and in any other cell that comes
- * before the first cell of the column that wraps. A later word that is wider than its column ends
- * up on several lines. No word makes a column wider than `metrics.width` without the padding of
- * one cell.
- *
- * Every column is at least as wide as each `piece` in its cells, even when that makes the table
- * wider than `metrics.width`.
- *
- * While a table streams, its last cell gets wider and new cells follow it. That makes no column
- * wider while an earlier cell of the column wraps, as long as no measure gets smaller and the
- * `word` of the last cell stays as it is once more text follows the word. There are two
- * exceptions. The cell that makes the table wider than `metrics.width` can change the width of
- * every column once, and no column of such a table gets narrower while more of it arrives. A
- * `piece` widens its column wherever it arrives. A cell that is back on one line after either of
- * them counts as one that never wrapped. The widths depend only on the arguments, so a table that
- * streamed ends up with the widths that it has when it is laid out at once.
- *
- * The call returns `RMD_INVALID_ARGUMENT` when a measure is negative or not finite, when the
- * column of a cell is not below `column_count`, and when `cells` is null with a nonzero
- * `cell_count` or `out_widths` is null with a nonzero `column_count`. It reads `cells` only while
- * it runs, and it may run on any thread. Every width is 0 after an error or a panic.
+ * On `RMD_OK`, `*out_measures` holds the measures, which the caller owns and frees with
+ * `rmd_table_measures_free`, or null when the table waits for a later layout. It waits when
+ * `should_continue` returns `false`, when it needs an estimate and `can_estimate` is `false`, and
+ * when its header row holds more source than `longest_row` or too many cells for a frame. The call
+ * returns `RMD_INVALID_ARGUMENT` when an argument, a row or `measure_cells` is null, when
+ * `shown_rows` is null with a nonzero count, when a size or an edge is not finite, when `right` is
+ * smaller than `left`, and for an unknown `direction`. `rows` may be null if `row_count` is 0. A
+ * panic leaves `*out_measures` null, and there is nothing to free.
  *
  * # Safety
  *
- * `cells` points to `cell_count` readable values unless `cell_count` is 0, which stay unchanged
- * during the call. `out_widths` points to `column_count` writable `float` values unless
- * `column_count` is 0, which may be uninitialized, do not overlap `cells`, and which nothing else
- * reads or writes during the call.
+ * `rows` points to `row_count` pointers unless `row_count` is 0. Each of them is null or a unit
+ * from `rmd_reply_layout_unit` that is not being freed. `options` is null or points to readable
+ * options whose `shown_rows` is null or points to `shown_row_count` readable values and whose
+ * `earlier` is null or came from this function and is not being freed. Its callbacks keep the
+ * promises of their types with its `context`. All of them stay unchanged until the call returns.
+ * `out_measures` is null or points to aligned storage for a pointer, which may be uninitialized
+ * and which nothing else reads or writes until the call returns.
  */
-RmdStatus rmd_table_column_widths(const RmdCellWidths *cells,
-                                  size_t cell_count,
-                                  size_t column_count,
-                                  RmdTableMetrics metrics,
-                                  float *out_widths);
+RmdStatus rmd_table_measures_create(const RmdLayoutUnit *const *rows,
+                                    size_t row_count,
+                                    const RmdTableOptions *options,
+                                    RmdTableMeasures **out_measures);
+
+/**
+ * Gives the columns of a table.
+ *
+ * A null argument returns `RMD_INVALID_ARGUMENT`. A panic leaves `*out_contents` without columns.
+ *
+ * # Safety
+ *
+ * `measures` is null or came from `rmd_table_measures_create` and is not being freed.
+ * `out_contents` is null or points to aligned storage for the contents, which may be uninitialized
+ * and which nothing else reads or writes until the call returns.
+ */
+RmdStatus rmd_table_measures_contents(const RmdTableMeasures *measures,
+                                      RmdTableContents *out_contents);
+
+/**
+ * Gives the widths of the text in the cells of a row.
+ *
+ * A row whose text got narrower keeps its widest widths until its room gets another width. The
+ * call writes up to `capacity` widths to `out_widths` and sets `*out_count` to the number of
+ * cells, which can exceed `capacity`. It is 0 for a row that an estimate passed over. `out_widths`
+ * may be null when `capacity` is 0.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `measures` or `out_count` is null, and when
+ * `out_widths` is null with a nonzero capacity. A panic leaves `*out_count` at 0.
+ *
+ * # Safety
+ *
+ * `measures` is null or came from `rmd_table_measures_create` and is not being freed. `out_widths`
+ * points to `capacity` writable values unless `capacity` is 0, and they may be uninitialized.
+ * `out_count` is null or points to aligned storage for a `size_t`, which may be uninitialized. The
+ * outputs do not overlap, and nothing else reads or writes them during the call.
+ */
+RmdStatus rmd_table_measures_row(const RmdTableMeasures *measures,
+                                 size_t row,
+                                 RmdCellWidths *out_widths,
+                                 size_t capacity,
+                                 size_t *out_count);
+
+/**
+ * Frees the measures of a table and sets the caller's pointer to null.
+ *
+ * A null `measures` returns `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing
+ * and returns `RMD_OK`. If freeing them panics, the call returns `RMD_PANIC` and the pointer is
+ * null anyway. The call may run on any thread. Measures that were made with these as `earlier` stay
+ * valid.
+ *
+ * # Safety
+ *
+ * `measures` is null or points to a null pointer or to measures from `rmd_table_measures_create`
+ * that the caller owns and that no other call uses.
+ */
+RmdStatus rmd_table_measures_free(RmdTableMeasures **measures);
 
 #ifdef __cplusplus
 }  // extern "C"

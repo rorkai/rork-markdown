@@ -1179,9 +1179,9 @@ package final class CoreFontState: Sendable {
     ///   - text: The text of the row, which the core built with this state.
     ///   - unwrapped: What ``unwrappedRow(of:)`` gave for the text, or `nil` when nothing measured
     ///     the row. A cell that fits its column keeps its lines.
-    ///   - columns: The columns of the table, at least one for each cell.
-    ///   - measures: The widths of the cells, which tell whether a cell wraps when `unwrapped` is
-    ///     `nil`, or `nil` when they are not known.
+    ///   - columns: The columns of the table. The core refuses fewer columns than cells.
+    ///   - cells: The widths of the cells, which tell whether a cell wraps when `unwrapped` is `nil`,
+    ///     or nothing when they are not known.
     ///   - borderWidth: The width in points of the lines between two rows.
     ///   - leastWrappingWidth: The least width in points of a column in which text may wrap, or 0
     ///     for columns that fit the text of the row.
@@ -1192,23 +1192,22 @@ package final class CoreFontState: Sendable {
         of text: CoreUnitText,
         unwrapped: CoreTableRow?,
         in columns: TableColumns,
-        measures: TableRowMeasures?,
+        cells: [RmdCellWidths],
         borderWidth: CGFloat,
         leastWrappingWidth: CGFloat
     ) throws(Failure) -> CoreUnitLayout? {
-        let widths = measures?.cells.map(\.text) ?? []
-        let cells = text.cells.indices.map { column in
+        let places = columns.widths.indices.prefix(text.cells.count).map { column in
             RmdCellPlacement(
                 left: columns.textEdge(ofColumn: column),
                 width: columns.widths[column],
-                text_width: widths[safe: column] ?? .infinity
+                text_width: cells[safe: column].map { Double($0.text) } ?? .infinity
             )
         }
         var layout: OpaquePointer?
-        let status = cells.withUnsafeBufferPointer { cells in
+        let status = places.withUnsafeBufferPointer { places in
             var placement = RmdRowPlacement(
-                cells: cells.baseAddress,
-                cell_count: cells.count,
+                cells: places.baseAddress,
+                cell_count: places.count,
                 top_padding: columns.padding.top,
                 bottom_padding: columns.padding.bottom,
                 border_width: borderWidth,
