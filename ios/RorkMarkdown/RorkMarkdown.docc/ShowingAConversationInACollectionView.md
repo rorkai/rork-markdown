@@ -123,7 +123,7 @@ final class ReplyCell: UITableViewCell {
 
 Put the modifiers of a Markdown view inside the `UIHostingConfiguration`. In a UIKit app, no SwiftUI
 view around the collection view can pass them on. If your view of an image or a code block opens a
-sheet, let the page present it, as <doc:ShowingImages> describes.
+sheet, let the page present it, as [Showing Images](doc:ShowingImages) describes.
 
 ### Lay out long texts before their rows appear
 

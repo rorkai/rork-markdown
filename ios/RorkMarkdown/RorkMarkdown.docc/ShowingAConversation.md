@@ -72,11 +72,11 @@ Apple's developer forums describe the same behavior in the threads
 [839688](https://developer.apple.com/forums/thread/839688) and
 [848608](https://developer.apple.com/forums/thread/848608).
 
-A `VStack` lays out every message when the transcript opens, so it knows the height of its
-content and opens at the end. That work grows with the number of messages in the stack, so show
-the latest messages first and let the reader ask for earlier ones. If your chat is in UIKit, or has
-to hold all of its messages, use a collection view as
-<doc:ShowingAConversationInACollectionView> describes.
+A `VStack` lays out every message when the transcript opens, so it knows the height of its content
+and opens at the end. That work grows with the number of messages in the stack, so show the latest
+messages first and let the reader ask for earlier ones. If your chat is in UIKit, or has to hold all
+of its messages, use a collection view as
+[Showing a Conversation in a Collection View](doc:ShowingAConversationInACollectionView) describes.
 
 ### Show earlier messages
 
