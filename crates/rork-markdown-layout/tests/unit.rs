@@ -9,9 +9,12 @@ use std::collections::HashMap;
 use rork_markdown_layout::analysis::{Analysis, Analyzer};
 use rork_markdown_layout::display_list::{LineGroup, LineGroupContents, RectangleKind};
 use rork_markdown_layout::font::{Font, TableData};
+use rork_markdown_layout::math::{FormulaLayout, FormulaPiece, MathGlyph};
 use rork_markdown_layout::shape::{FontInstance, FontMatrix, FontMetrics};
 use rork_markdown_layout::table::{CellAlignment, MeasuredWords};
-use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun, Typesetter};
+use rork_markdown_layout::typesetter::{
+    InlineFormula, InlineObject, ParagraphStyle, StyleRun, Typesetter,
+};
 use rork_markdown_layout::unit::{
     GlyphInkCache, Paragraph, Rectangle, RowCell, RowMetrics, Shape, TextExtent, TextRun,
     TextWidths, Unit, UnitLayout, lay_out, lay_out_row,
@@ -292,6 +295,81 @@ fn an_underline_breaks_around_descenders_and_a_strikethrough_does_not() -> Resul
     assert_eq!((struck.1[0], struck.1[2]), (0.0, 15.0));
     assert_eq!(*first, (RectangleKind::Underline, [0.0, 9.0, 5.0, 10.0]));
     assert_eq!(*second, (RectangleKind::Underline, [8.0, 9.0, 15.0, 10.0]));
+    Ok(())
+}
+
+#[test]
+fn an_underline_breaks_around_the_descenders_of_every_run_of_a_formula() -> Result {
+    let glyph = |id: u16, point_size: f32, x: f32| MathGlyph {
+        id,
+        point_size,
+        x,
+        advance: 5.0,
+        ..MathGlyph::default()
+    };
+    let formula = FormulaLayout {
+        width: 10.0,
+        height: 5.0,
+        depth: 3.0,
+        glyphs: vec![glyph(3, 10.0, 0.0), glyph(4, 9.0, 5.0)],
+        rules: Vec::new(),
+        pieces: vec![FormulaPiece {
+            glyphs: 0..2,
+            right: 10.0,
+            height: 5.0,
+            depth: 3.0,
+            ..FormulaPiece::default()
+        }],
+        rows: Vec::new(),
+    };
+    let text = "\u{2066}x\u{2069}";
+    let script = FontInstance {
+        point_size: 9.0,
+        ..font()?
+    };
+    let fonts = [font()?, script];
+    for glyph_fonts in [[0, 1], [1, 0]] {
+        let object = InlineObject::Formula(InlineFormula {
+            range: 0..7,
+            closed: true,
+            identity: 1,
+            layout: &formula,
+            glyph_fonts: &glyph_fonts,
+            style: 0,
+            error_style: 0,
+            rule_color: 0,
+        });
+        let run = StyleRun {
+            range: 0..7,
+            font: 0,
+            style: 0,
+        };
+        let style = ParagraphStyle::default();
+        let mut groups = Vec::new();
+        Typesetter::new().lay_out(text, &[run], &[object], &fonts, &style, &mut groups)?;
+        let bytes = groups[0].to_bytes()?;
+        let paragraph = Paragraph {
+            line_groups: &[LineGroup::new(&bytes)?][..],
+            text: &text.encode_utf16().collect::<Vec<_>>(),
+            style: &style,
+        };
+        let look = TextRun {
+            is_underlined: true,
+            ..plain(3)
+        };
+        let unit = Unit {
+            paragraphs: &[paragraph],
+            runs: &[look],
+            fonts: &fonts,
+            scrolls_formulas: false,
+        };
+        let layout = lay_out(&unit, &mut GlyphInkCache::default());
+        let drawn = edges(&layout.decorations(0..1, 1.0));
+        let [(_, [.., end, _]), (_, [start, ..])] = drawn.as_slice() else {
+            return Err(format!("{drawn:?} is not an underline in two").into());
+        };
+        assert!(*end < 6.0 && 7.0 < *start, "{glyph_fonts:?}");
+    }
     Ok(())
 }
 

@@ -385,6 +385,10 @@ impl Collector<'_> {
     }
 
     /// Places the segments on the grapheme clusters of the line and sorts them from left to right.
+    ///
+    /// The first run with a glyph of a cluster covers it. The glyphs of a formula share one cluster
+    /// and can lie in several runs. The underlines of its later runs start and end where the first
+    /// one ends, so they join it and it breaks around their ink too.
     fn place<G: LineGroups + ?Sized>(
         self,
         text: &mut Text<'_, G>,
@@ -405,12 +409,13 @@ impl Collector<'_> {
         cluster_ends.sort_by_key(|&(start, _)| start);
         let start = text.paragraph_start(lines[index].paragraph);
         let clusters = text.clusters(index, &lines[index]);
-        let mut is_claimed = [vec![false; clusters.len()], vec![false; clusters.len()]];
-        let owned: Vec<Option<Range<u32>>> = covered
+        let mut owners = [vec![None; clusters.len()], vec![None; clusters.len()]];
+        let owned: Vec<(Option<Range<u32>>, Option<usize>)> = covered
             .iter()
             .zip(&found.segments[first_segment..])
-            .map(|(covered, segment)| {
-                let is_claimed = &mut is_claimed[usize::from(segment.is_underline)];
+            .zip(first_segment..)
+            .map(|((covered, segment), position)| {
+                let owners = &mut owners[usize::from(segment.is_underline)];
                 let known = cluster_ends.partition_point(|&(start, _)| start <= covered.last);
                 let end = known
                     .checked_sub(1)
@@ -422,22 +427,34 @@ impl Collector<'_> {
                 let from = covered.first.max(characters.start);
                 let next = clusters.partition_point(|cluster| start + cluster.text.start < from);
                 let mut owned: Option<Range<u32>> = None;
-                for (cluster, is_claimed) in clusters[next..].iter().zip(&mut is_claimed[next..]) {
+                let mut earlier = None;
+                for (cluster, owner) in clusters[next..].iter().zip(&mut owners[next..]) {
                     let first = start + cluster.text.start;
                     if first >= end {
                         break;
                     }
-                    if !*is_claimed {
-                        *is_claimed = true;
+                    if owner.is_some() {
+                        earlier = *owner;
+                    } else {
+                        *owner = Some(position);
                         let first = owned.map_or(first, |owned| owned.start);
                         owned = Some(first..start + cluster.text.end);
                     }
                 }
-                owned
+                (owned, earlier)
             })
             .collect();
-        for (segment, owned) in found.segments[first_segment..].iter_mut().zip(owned) {
-            if let Some(extent) = owned.and_then(|owned| text.extent(owned, index, lines)) {
+        for ((owned, earlier), position) in owned.into_iter().zip(first_segment..) {
+            let extent = match (owned, earlier) {
+                (Some(owned), _) => text.extent(owned, index, lines),
+                (None, Some(earlier)) if found.segments[position].is_underline => {
+                    let end = found.segments[earlier].right;
+                    Some((end, end))
+                }
+                _ => None,
+            };
+            if let Some(extent) = extent {
+                let segment = &mut found.segments[position];
                 (segment.left, segment.right) = extent;
             }
         }
