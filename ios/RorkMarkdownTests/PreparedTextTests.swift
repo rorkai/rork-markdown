@@ -173,7 +173,7 @@ extension ReplyLayout {
 @MainActor
 @Test(
     "The first measurement of a cell takes a text that was laid out ahead and lays out nothing",
-    arguments: [Sample.table, .list, .code, .formula, .image, .longText]
+    arguments: [Sample.table, .list, .code, .longCode, .formula, .image, .longText]
 )
 private func firstMeasurementTakesAPreparedText(sample: Sample) async throws {
     let cell = try StyledCell()

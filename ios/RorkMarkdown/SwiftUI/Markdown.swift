@@ -83,7 +83,7 @@ import UIKit
 ///
 /// If your app has the whole text before the view appears, lay it out ahead with
 /// ``prepareForDisplay(_:width:environment:)``. The view then has its exact height from its first
-/// frame, however long the text is.
+/// frame.
 ///
 /// If a scroll view encloses the view and shows the end of its content, it keeps showing the end
 /// as the text grows, until the reader scrolls. Otherwise the view scrolls it by the distance
@@ -110,8 +110,9 @@ public struct Markdown: View {
     /// exact height in its first frame.
     ///
     /// Call it before the text comes on screen, such as before you push the page that shows it. The
-    /// function returns once every height is exact and code blocks have their colors. The next
-    /// `Markdown` view with the same text takes the finished layout.
+    /// function returns once every height is exact and code blocks have their colors. A code block of
+    /// more than 16,384 UTF-16 code units has its exact height too, but gets its colors only after a
+    /// view shows it. The next `Markdown` view with the same text takes the finished layout.
     ///
     /// ```swift
     /// struct ArticleRow: View {
@@ -142,8 +143,8 @@ public struct Markdown: View {
     ///
     /// The layout waits at most 5 seconds until a view on the screen shows it. All waiting texts
     /// together take at most 32 MB, which is enough for about 350 KB of text, and the oldest ones go
-    /// first. A memory warning drops them all. If the task is canceled, the work stops and nothing is
-    /// kept.
+    /// first. A single text that needs more than that is not kept. A memory warning drops
+    /// them all. If the task is canceled, the work stops and no layout is kept.
     ///
     /// The call does not help with a text that still grows, because a view whose `isComplete` is
     /// `false` does not take the layout. It also leaves out what a ``MarkdownCodeBlockRenderer``
