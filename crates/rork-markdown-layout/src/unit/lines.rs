@@ -46,8 +46,8 @@ impl Stack {
     /// typesetter places such a paragraph so only when it sees the paragraph before.
     ///
     /// The typesetter adds an empty line after a separator that ends its text, which only the last
-    /// paragraph keeps. That line is a paragraph of its own, so it lies below the paragraph
-    /// spacing, except after a paragraph that holds only its separator.
+    /// paragraph keeps. That line stacks like a paragraph of its own, so it lies below the
+    /// paragraph spacing, except after a paragraph that holds only its separator.
     pub(super) fn new<G: LineGroups + ?Sized>(
         paragraphs: &[Paragraph<'_, G>],
         runs: &[TextRun],

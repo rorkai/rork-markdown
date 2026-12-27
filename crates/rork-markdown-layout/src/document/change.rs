@@ -41,8 +41,9 @@ impl<'a> PartUpdate<'a> {
 impl<T> DocumentLayout<T> {
     /// Applies a change of the text, which `content` holds right after the change.
     ///
-    /// If `starts_over` is `true`, the change replaces the whole text, and the document drops the
-    /// blocks that it has. `is_complete` tells whether the text is final now.
+    /// Set `starts_over` to `true` if the change replaces the whole text and names every part as
+    /// new. The document then drops the blocks that it has. `is_complete` tells whether the text is
+    /// final now.
     ///
     /// The first blocks after [`wait_for_blocks`](Self::wait_for_blocks) need a job for the visible
     /// area, which [`take_first_screen_job`](Self::take_first_screen_job) gives.

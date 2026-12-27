@@ -288,7 +288,7 @@ package final class ReplyDocument {
     /// If the text only checks or unchecks task boxes of the text on screen, the document keeps its
     /// blocks instead.
     ///
-    /// - Returns: Whether the document shows a layout that was made ahead.
+    /// - Returns: Whether the document took text that was laid out ahead.
     private func showPreparedText(_ text: String, isComplete: Bool) -> Bool {
         guard isComplete, coreWithBlocks == nil || !Self.isEdit(text, of: self.text),
             let prepared = layout.recentBlockLayouts?.text(text, mathDelimiters: mathDelimiters)

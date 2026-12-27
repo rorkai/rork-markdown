@@ -3,7 +3,7 @@ import CoreGraphics
 import Testing
 import UIKit
 
-/// The layout of a document that reads every math delimiter, whose text the core lays out.
+/// Returns an empty document that reads every math delimiter.
 @MainActor
 private func mathDocument(
     style: LayoutStyle = TextSize.standard.style,

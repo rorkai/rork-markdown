@@ -2890,10 +2890,10 @@ impl Typesetter {
     ///
     /// A line that starts the text or follows a break where a line must end, and that ends at such
     /// a break, also fits when its content fits with its tab stops measured from the left edge of
-    /// the width, as [`TabOrigin::Width`] places them, because the layout first checks whether the
-    /// rest of the paragraph fits that way. That check grants the content no tolerance past
-    /// `width`, as observed on macOS 27.0.1 (2026-12-18). A right-to-left line then fits with all
-    /// of the text after its last tab, whitespace included.
+    /// the width, as [`TabOrigin::Width`] places them, because iOS measures them from there when it
+    /// checks whether the rest of a paragraph fits on one line. That check grants the content no
+    /// tolerance past `width`, as observed on macOS 27.0.1 (2026-12-18). A right-to-left line then
+    /// fits with all of the text after its last tab, whitespace included.
     #[expect(
         clippy::too_many_arguments,
         reason = "the check needs the line, its measured advance, the width and the glyphs that measure it"
