@@ -2888,12 +2888,16 @@ package final class ReplyLayout {
     /// layout. Its earlier text would otherwise still show beside the new card for a frame.
     ///
     /// A renderer's view keeps the start of its code, because a stream changes code only at its
-    /// end. After an edit, the block gets a new view.
+    /// end. After an edit of the code, the block gets a new view. A block inside a list item whose
+    /// box was checked has the same code as before, so it keeps its view.
     private func updateParts(of change: ReplyChange, isEdit: Bool) -> Int {
         var firstMoved = entries.count
         var shorterParts: Set<Int> = []
         for part in change.parts {
             let framedInk = framesInk(entries[part.index])
+            let customCode =
+                isEdit && entries[part.index].custom != nil
+                ? CodeExcerpt(of: entries[part.index].plan) : nil
             switch part.change {
             case .new:
                 if let above = entries[part.index].partAbove, let index = positions[above] {
@@ -2908,7 +2912,7 @@ package final class ReplyLayout {
             case let .units(from: unit, record: record):
                 update(part, fromUnit: unit, record: record)
             }
-            if isEdit, entries[part.index].custom != nil {
+            if let customCode, !customCode.isAll(of: entries[part.index].plan) {
                 entries[part.index].isClosed = false
                 if dropCustomBlock(at: part.index) {
                     firstMoved = min(firstMoved, part.index)
@@ -2954,9 +2958,7 @@ package final class ReplyLayout {
     /// block.
     private func shownCode(of entry: Entry) -> CodeExcerpt? {
         entry.custom.flatMap { custom in
-            custom.isLive
-                ? nil
-                : CodeExcerpt(of: entry.plan, lines: 0..<entry.plan.codeLineCounts.all)
+            custom.isLive ? nil : CodeExcerpt(of: entry.plan)
         }
     }
 
