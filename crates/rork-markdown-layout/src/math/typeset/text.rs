@@ -8,7 +8,7 @@ use rork_markdown_math::{Mode, Style, Tag, Text, TextRun, Variant};
 
 use super::{MathStyle, Typesetter};
 use crate::display_list::LineGroupContents;
-use crate::fallback::{Fallback, FallbackProvider};
+use crate::fallback::{BaseCoverage, Fallback, FallbackProvider};
 use crate::math::boxes::{MathBox, PlacedGlyph};
 use crate::math::{Error, GlyphFont, MathGlyph, MathSize, TextFonts, narrow};
 use crate::shape::FontInstance;
@@ -277,6 +277,10 @@ impl FallbackProvider for Scaled<'_> {
         let font = self.provider.cascade_font(base, language, position);
         self.update();
         font
+    }
+
+    fn keeps_fallback_font(&self, cluster: &str, coverage: BaseCoverage) -> bool {
+        self.provider.keeps_fallback_font(cluster, coverage)
     }
 }
 

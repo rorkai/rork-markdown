@@ -39,7 +39,7 @@ use read_fonts::model;
 use read_fonts::tables::math::StretchAxis;
 use read_fonts::types::GlyphId;
 use read_fonts::{FontRef, TableProvider as _};
-use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
+use rork_markdown_layout::fallback::{BaseCoverage, FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{Font, TableData};
 use rork_markdown_layout::math::{
     Error, FormulaLayout, GlyphFont, MathFont, MathGlyph, MathRule, TextFonts,
@@ -388,6 +388,10 @@ impl FallbackProvider for LastFont {
 
     fn cascade_font(&mut self, _: u16, _: Option<&str>, _: usize) -> Option<u16> {
         None
+    }
+
+    fn keeps_fallback_font(&self, _: &str, _: BaseCoverage) -> bool {
+        false
     }
 }
 

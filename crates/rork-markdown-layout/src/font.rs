@@ -546,19 +546,22 @@ impl Font {
     /// 2026-12-17.
     #[must_use]
     pub fn glyph(&self, character: char) -> Option<u16> {
+        self.own_glyph(character).or_else(|| {
+            stand_ins(character)
+                .iter()
+                .find_map(|stand_in| self.stand_in_glyph(*stand_in))
+        })
+    }
+
+    /// Returns the glyph that [`Self::glyph`] gives `character` without a stand-in.
+    pub(crate) fn own_glyph(&self, character: char) -> Option<u16> {
         let listed = match self.subtable {
             Subtable::Symbol(_) if u32::from(character) <= 0xFF => {
                 char::from_u32(u32::from(character) | 0xF000)
             }
             _ => Some(character),
         };
-        listed
-            .and_then(|listed| self.mapped_glyph(listed))
-            .or_else(|| {
-                stand_ins(character)
-                    .iter()
-                    .find_map(|stand_in| self.stand_in_glyph(*stand_in))
-            })
+        listed.and_then(|listed| self.mapped_glyph(listed))
     }
 
     /// Returns whether a format 4 symbol subtable gives `character` the glyph of a stand-in that it

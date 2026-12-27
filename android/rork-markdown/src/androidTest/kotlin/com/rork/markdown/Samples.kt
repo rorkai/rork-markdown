@@ -41,6 +41,10 @@ internal class Sample(val language: String, val text: String) {
                 Sample("ro", "Ţară şi oraş"),
                 Sample("mr", "शाळा श्री"),
                 Sample("ur", "گفتگو کہ"),
+                Sample("ko", "네! 서울-부산, 정말? 1: 가; 나."),
+                Sample("ar", "نعم، لا. حقا! كيف:"),
+                Sample("hi", "हाँ, नहीं! क्या? अब; तब: एक-दो."),
+                Sample("en", "设置→通用 한국어↔中文 😀✈ 🚶♂ 女♀ ✅\u00A0ok"),
             )
     }
 }

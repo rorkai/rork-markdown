@@ -1,9 +1,13 @@
 package com.rork.markdown
 
+import android.graphics.Color
 import android.os.Build
 import android.os.LocaleList
 import android.text.Layout
+import android.text.SpannableString
 import android.text.StaticLayout
+import android.text.style.ForegroundColorSpan
+import androidx.test.platform.app.InstrumentationRegistry
 import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.test.Test
@@ -151,6 +155,83 @@ internal class FontStateTest {
             }
         }
     }
+
+    /** Android gives a comma the font of the word before it only when both run in the same direction. */
+    @Test
+    fun aMarkAfterAWordOfAnotherDirectionHasTheFontThatAndroidGivesIt() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        for (text in listOf("The word سلام, or سلام! is Arabic: سلام.", "سلام, سلام: Word! سلام. Word, سلام")) {
+            for (face in Face.all) {
+                assertEquals(androidGlyphs(text, face), sortedGlyphs(layout(text, face, "en")), "$text in $face")
+            }
+        }
+    }
+
+    /** Android gives a comma the font of the word before it only when both have the same color. */
+    @Test
+    fun aMarkAfterAWordOfAnotherStyleHasTheFontThatAndroidGivesIt() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        val text = "한국어, 한국어! 한국어."
+        for (colored in listOf(0..2, 3..3, 0..3, 5..6)) {
+            val styled = SpannableString(text)
+            styled.setSpan(ForegroundColorSpan(Color.RED), colored.first, colored.last + 1, 0)
+            for (face in Face.all) {
+                val font = state.addFont(face.family, face.weight, face.isItalic, SIZE)
+                val runs =
+                    listOf(
+                        TextRun(text.substring(0, colored.first), font, 0),
+                        TextRun(text.substring(colored), font, 1),
+                        TextRun(text.substring(colored.last + 1), font, 0),
+                    )
+                val actual = DisplayListReader(state.layout(runs, Double.POSITIVE_INFINITY, "en"))
+                assertEquals(androidGlyphs(styled, face), sortedGlyphs(actual), "$colored of $text in $face")
+            }
+        }
+    }
+
+    private fun androidGlyphs(text: CharSequence, face: Face): List<String> =
+        AndroidText.glyphsOfAllRuns(text, face.paint("en")).map { (font, id) ->
+            "$id of ${font.file?.name} ${font.ttcIndex}"
+        }.sorted()
+
+    private fun sortedGlyphs(layout: DisplayListReader): List<String> =
+        layout.glyphs.map { "${it.id} of ${name(state, it.font)}" }.sorted()
+
+    /**
+     * The table that the core reads holds each character that Android draws in the font of a Korean
+     * letter or of an emoji before it, and in another font on its own.
+     */
+    @Test
+    fun theTableOfKeptCharactersIsThatOfAndroid() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        val table =
+            assets.open("kept-in-fallback-font.txt").bufferedReader().readLines()
+                .filterNot { it.startsWith('#') }
+                .map { it.substringBefore(' ').toInt(16) }
+        val paint = Face.all.first().paint("en")
+        val fonts = { text: String -> AndroidText.glyphs(text, paint).map { it.font.file }.distinct() }
+        val kept =
+            listOf("한", "😀").flatMap { before ->
+                val font = fonts(before)
+                charactersThatStartACluster.filter { character ->
+                    val text = String(Character.toChars(character))
+                    fonts(text).let { it.isNotEmpty() && it != font } && fonts(before + text) == font
+                }
+            }
+        assertEquals(table, kept.distinct().sorted())
+    }
+
+    /** The characters of Unicode without the ideographs, the Hangul syllables and those that join others. */
+    private val charactersThatStartACluster =
+        listOf(0x20..0x33FF, 0xA000..0xABFF, 0xF900..0xFFFF, 0x1F000..0x1FAFF).flatten().filter {
+            when (Character.getType(it).toByte()) {
+                Character.UNASSIGNED, Character.CONTROL, Character.NON_SPACING_MARK, Character.ENCLOSING_MARK,
+                Character.COMBINING_SPACING_MARK,
+                -> false
+                else -> true
+            }
+        }
 
     private fun glyphs(text: String, family: String, device: String, language: String?): List<Int> {
         val state = FontState(LocaleList.forLanguageTags(device))

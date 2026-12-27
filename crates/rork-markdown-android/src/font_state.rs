@@ -5,9 +5,10 @@ use std::collections::hash_map::Entry;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 
 use rork_markdown_layout::analysis::BreakIterator;
+use rork_markdown_layout::fallback::BaseCoverage;
 use rork_markdown_layout::font::Font;
 use rork_markdown_layout::font_state::{self, FontFallback, Host, ParagraphText};
 use rork_markdown_layout::language::Languages;
@@ -21,6 +22,18 @@ use crate::{Failure, call, free, give, share};
 
 /// The distance in pixels between the tab stops of a text, which is that of a `TextView`.
 const TAB_INTERVAL: f64 = 20.0;
+
+/// The characters that Android keeps in the fallback font of the character before them.
+///
+/// The table names the versions of Android that it was checked on, and a test on the emulators
+/// compares it with Android.
+static KEPT_IN_FALLBACK_FONT: LazyLock<Vec<char>> = LazyLock::new(|| {
+    include_str!("../tables/kept-in-fallback-font.txt")
+        .lines()
+        .filter_map(|line| u32::from_str_radix(line.split(' ').next()?, 16).ok())
+        .filter_map(char::from_u32)
+        .collect()
+});
 
 /// Returns the functions that `CoreLibrary` declares for a font state.
 pub fn functions() -> [NativeMethod; 5] {
@@ -207,6 +220,13 @@ impl FontFallback for SystemFonts {
     /// a variation selector in the cluster counts for that.
     fn cascade_font(&self, _: u16, _: Option<&str>, _: usize) -> Option<u16> {
         None
+    }
+
+    /// Decides by the first character alone. Android keeps a comma after a Korean word in the font
+    /// of that word, although the font of the text has a comma, and it picks a font anew for an
+    /// arrow.
+    fn keeps_fallback_font(&self, cluster: &str, _: BaseCoverage) -> bool {
+        cluster.starts_with(|first| KEPT_IN_FALLBACK_FONT.contains(&first))
     }
 }
 

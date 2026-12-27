@@ -13,8 +13,9 @@ use rork_markdown_layout::analysis::BreakIterator;
 use rork_markdown_layout::display_list::{
     InlineBox, LineGroup, LineGroupContents, MAX_GLYPHS, WritingDirection,
 };
-use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
+use rork_markdown_layout::fallback::{BaseCoverage, FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{self, Font, TableData};
+use rork_markdown_layout::font_state::FontFallback;
 use rork_markdown_layout::math::{self, FormulaLayout, GlyphFont, MathGlyph, MathRule};
 use rork_markdown_layout::shape::{
     FontInstance, FontMatrix, FontMetrics, SegmentProperties, shape,
@@ -8465,6 +8466,21 @@ struct Provider {
     cascade: Vec<u16>,
     asked: Vec<(u16, Option<String>, String)>,
     cascade_calls: usize,
+    /// The clusters that keep the fallback font before them, or `None` for the rule of iOS.
+    kept: Option<Vec<&'static str>>,
+}
+
+/// A fallback that leaves to the default which clusters keep a fallback font.
+struct DefaultRule;
+
+impl FontFallback for DefaultRule {
+    fn fallback_font(&self, _: u16, _: Option<&str>, _: &str) -> Option<u16> {
+        None
+    }
+
+    fn cascade_font(&self, _: u16, _: Option<&str>, _: usize) -> Option<u16> {
+        None
+    }
 }
 
 impl Provider {
@@ -8477,6 +8493,7 @@ impl Provider {
             cascade: cascade.to_vec(),
             asked: Vec::new(),
             cascade_calls: 0,
+            kept: None,
         }
     }
 
@@ -8563,6 +8580,13 @@ impl FallbackProvider for Provider {
         self.cascade_calls += 1;
         self.cascade.get(position).copied()
     }
+
+    fn keeps_fallback_font(&self, cluster: &str, coverage: BaseCoverage) -> bool {
+        self.kept.as_ref().map_or_else(
+            || DefaultRule.keeps_fallback_font(cluster, coverage),
+            |kept| kept.contains(&cluster),
+        )
+    }
 }
 
 /// Returns a base font for "ab " and its bold, with a font for 가 and 漢 and one for 漢 and 字,
@@ -8595,6 +8619,130 @@ fn a_cluster_keeps_the_fallback_font_before_it_only_when_that_font_covers_it_and
         .map(|(base, _, cluster)| (*base, cluster.as_str()))
         .collect();
     assert_eq!(asked, [(0, "漢"), (0, "가"), (0, "가"), (3, "漢")]);
+    Ok(())
+}
+
+#[test]
+fn a_cluster_that_the_platform_keeps_in_a_fallback_font_stays_there_if_the_font_covers_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("ab \u{A0}", 500)]).instance()?,
+        TestFont::new(&[("가漢a ", 1000)]).instance()?,
+        TestFont::new(&[("漢", 1000)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("가", 1), ("漢", 2)], &[]);
+    let text = "가aa 가b 가漢 가\u{A0}";
+    let default = provider.runs(text, &[(23, 0)])?;
+    provider.kept = Some(vec!["a", "b", "\u{A0}"]);
+    let kept = provider.runs(text, &[(23, 0)])?;
+    let fonts_and_starts = |runs: Vec<GlyphRun>| -> Vec<_> {
+        runs.iter().map(|&(font, start, _)| (font, start)).collect()
+    };
+    assert_eq!(
+        fonts_and_starts(default),
+        [
+            (1, 0),
+            (0, 1),
+            (1, 4),
+            (0, 5),
+            (1, 7),
+            (1, 8),
+            (0, 9),
+            (1, 10),
+            (0, 11)
+        ]
+    );
+    assert_eq!(
+        fonts_and_starts(kept),
+        [
+            (1, 0),
+            (1, 1),
+            (0, 3),
+            (1, 4),
+            (0, 5),
+            (1, 7),
+            (2, 8),
+            (0, 9),
+            (1, 10),
+            (0, 11)
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_character_of_the_run_font_keeps_only_a_fallback_font_that_serves_it_as_well()
+-> Result<(), Box<dyn std::error::Error>> {
+    let base = [("ab! \u{A0}-", 500)];
+    for (fallback, cluster, text, expected) in [
+        ("س!", "!", "aس!س", 1),
+        ("س!", "!", "aس!a", 0),
+        ("س ", "\u{A0}", "س\u{A0}س", 0),
+        ("س\u{A0}", "\u{A0}", "س\u{A0}س", 1),
+        ("س ", "\u{A0}\u{FE0E}", "س\u{A0}\u{FE0E}س", 0),
+        ("س", "\u{AD}", "س\u{AD}س", 0),
+        ("س-", "\u{AD}", "س\u{AD}س", 1),
+    ] {
+        let fonts = vec![
+            TestFont::new(&base).instance()?,
+            TestFont::new(&[(fallback, 1000)]).instance()?,
+        ];
+        let mut provider = Provider::new(fonts, &[("س", 1)], &[]);
+        provider.kept = Some(vec![cluster]);
+        let runs = provider.runs(text, &[(u32::try_from(text.len())?, 0)])?;
+        let offset = text[..text.find(cluster).ok_or("no cluster")?]
+            .chars()
+            .count();
+        let offset = u32::try_from(offset)?;
+        let font = runs
+            .iter()
+            .find(|(_, start, length)| (*start..start + u32::from(*length)).contains(&offset))
+            .map(|(font, ..)| *font);
+        assert_eq!(font, Some(expected), "{text:?} with {fallback:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_character_of_the_run_font_keeps_no_fallback_font_of_another_style()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("!", 500)]).instance()?,
+        TestFont::new(&[("한글!", 1000)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("한", 1), ("글", 1)], &[]);
+    provider.kept = Some(vec!["!", "글"]);
+    for (styles, expected) in [
+        ([0, 0, 0], vec![(1, 0, 3)]),
+        ([0, 1, 1], vec![(1, 0, 1), (1, 1, 2)]),
+        ([0, 0, 1], vec![(1, 0, 2), (0, 2, 1)]),
+    ] {
+        let runs: Vec<_> = [0..3, 3..6, 6..7]
+            .into_iter()
+            .zip(styles)
+            .map(|(range, style)| StyleRun {
+                range,
+                font: 0,
+                style,
+            })
+            .collect();
+        let mut groups = Vec::new();
+        Typesetter::new().layout_with_fallback(
+            "한글!",
+            &runs,
+            &[],
+            &mut provider,
+            &FallbackCache::new(),
+            &ParagraphStyle::default(),
+            &mut groups,
+        )?;
+        let fonts: Vec<_> = groups[0]
+            .runs
+            .iter()
+            .map(|run| (run.font, run.text_start, run.text_length))
+            .collect();
+        assert_eq!(fonts, expected, "{styles:?}");
+    }
     Ok(())
 }
 

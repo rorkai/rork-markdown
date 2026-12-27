@@ -333,8 +333,8 @@ use crate::display_list::{
     Run, WritingDirection,
 };
 use crate::fallback::{
-    Fallback, FallbackCache, FallbackProvider, FixedFonts, covers, covers_character,
-    covers_with_selectors, fits, is_variation_selector, maps, needs_no_glyph,
+    BaseCoverage, Fallback, FallbackCache, FallbackProvider, FixedFonts, covers_character, fits,
+    needs_no_glyph,
 };
 use crate::font::Font;
 use crate::language::Language;
@@ -880,16 +880,16 @@ impl Typesetter {
     ///
     /// The fonts are those that `provider` holds. Clusters take their fonts in order, and the
     /// [`fallback`](crate::fallback) module defines when a font covers a cluster or fits its
-    /// presentation, and what more a font that a cluster keeps needs. A cluster keeps the font of
-    /// its run when that font covers it. Otherwise it keeps the font of the cluster before it when
-    /// all of these hold.
+    /// presentation. A cluster keeps the font of the cluster before it when all of these hold.
     ///
     /// - Both clusters have the same font in their runs.
-    /// - The run's font has no glyph for the cluster's first character.
-    /// - The cluster holds no variation selector, and the earlier cluster does not end with one.
     /// - The earlier cluster took a fallback font that covers this one.
+    /// - [`FallbackProvider::keeps_fallback_font`] allows it, and the conditions hold that its
+    ///   documentation names.
     ///
-    /// Otherwise the cluster takes the font for it on its own, which `cache` keeps for the run's
+    /// Otherwise it keeps the font of its run when that font covers it.
+    ///
+    /// Any other cluster takes the font for it on its own, which `cache` keeps for the run's
     /// font, `style.language` and the cluster's text, unless the cluster is longer than 64 bytes.
     /// That font is the first of these that exists. Finding it asks the provider for its pick at
     /// most once, so a cluster that `cache` does not keep asks again each time the layout needs
@@ -1415,6 +1415,8 @@ impl Typesetter {
     ) {
         let mut fixed = fixed.iter().peekable();
         let mut previous: Option<(u16, u16)> = None;
+        let levels = self.analysis.level_runs().iter();
+        let mut level_starts = levels.map(|run| run.range.start).peekable();
         for run in given {
             let mut start = run.range.start;
             while start < run.range.end {
@@ -1435,33 +1437,36 @@ impl Typesetter {
                     .peek()
                     .map_or(run.range.end, |refit| refit.range.start.min(run.range.end))
                     .min(self.objects.next_start(start, run.range.end));
-                let covered =
-                    self.covered_ascii_end(text, start, limit, fallback.instance(run.font));
-                if covered > start {
-                    push_run(runs, start..covered, run.font, run.style);
-                    previous = Some((run.font, run.font));
-                    start = covered;
-                    continue;
+                let before = previous
+                    .filter(|&(base, font)| base == run.font && font != run.font)
+                    .map(|(_, font)| font);
+                if before.is_none() {
+                    let covered =
+                        self.covered_ascii_end(text, start, limit, fallback.instance(run.font));
+                    if covered > start {
+                        push_run(runs, start..covered, run.font, run.style);
+                        previous = Some((run.font, run.font));
+                        start = covered;
+                        continue;
+                    }
                 }
                 let end = self.next_grapheme_boundary(start, run.range.end);
                 let cluster = &text[bytes(&(start..end))];
-                let base_font = &fallback.instance(run.font).font;
-                let font = if covers_with_selectors(base_font, cluster) {
-                    run.font
-                } else {
-                    let may_keep = cluster.chars().next().is_some_and(|c| !maps(base_font, c))
-                        && !cluster.chars().any(is_variation_selector)
-                        && !ends_with_selector(text, start);
-                    match previous {
-                        Some((base, font))
-                            if base == run.font
-                                && may_keep
-                                && covers(&fallback.instance(font).font, cluster) =>
-                        {
-                            font
-                        }
-                        _ => fallback.alone(run.font, cluster),
-                    }
+                let coverage = BaseCoverage::new(
+                    &fallback.instance(run.font).font,
+                    cluster,
+                    &text[..index(start)],
+                );
+                let kept = before.filter(|&font| {
+                    while level_starts.next_if(|&offset| offset < start).is_some() {}
+                    let starts_run = level_starts.peek() == Some(&start)
+                        || runs.last().is_some_and(|last| last.style != run.style);
+                    fallback.keeps(font, cluster, coverage, starts_run)
+                });
+                let font = match kept {
+                    Some(font) => font,
+                    None if coverage == BaseCoverage::Whole => run.font,
+                    None => fallback.alone(run.font, cluster),
                 };
                 previous = Some((run.font, font));
                 push_run(runs, start..end, font, run.style);
@@ -5454,7 +5459,7 @@ const MAX_RUN_UNITS: u32 = 65_535;
 
 /// The soft hyphen U+00AD, which marks where a word can break and is drawn as a hyphen only at
 /// the end of a line that breaks there.
-const SOFT_HYPHEN: char = '\u{AD}';
+pub(crate) const SOFT_HYPHEN: char = '\u{AD}';
 
 /// The no-break space U+00A0. When no break opportunity fits a line, the line can end right after
 /// one instead of between grapheme clusters, as [`Typesetter::line_end`] describes.
@@ -8233,14 +8238,6 @@ impl<'a> GraphemeStarts<'a> {
         self.known.set((found, offset));
         found
     }
-}
-
-/// Returns whether the character before `offset` is a variation selector.
-fn ends_with_selector(text: &str, offset: u32) -> bool {
-    text[..index(offset)]
-        .chars()
-        .next_back()
-        .is_some_and(is_variation_selector)
 }
 
 /// A grapheme cluster that shaping did not show in the first font that it took.
