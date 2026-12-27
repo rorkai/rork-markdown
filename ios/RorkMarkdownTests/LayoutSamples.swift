@@ -31,7 +31,8 @@ extension LayoutStyle {
     var listIndent: CGFloat {
         let list = TestBlock.list(TestList(items: [(nil, [.paragraph([.text("a")])])]))
         let document = TestDocument([list])
-        let text = try? UnitString(unit: document.units[0], style: self, width: 1_000).string
+        let text = try? ElementString(element: document.elements[0], style: self, width: 1_000)
+            .string
         let paragraph = text?.attribute(.paragraphStyle, at: 0, effectiveRange: nil)
         return (paragraph as? NSParagraphStyle)?.headIndent ?? .nan
     }
@@ -47,11 +48,11 @@ struct LayoutSample: Sendable, CustomTestStringConvertible {
     /// The width in points that the tests lay samples out at.
     static let width: CGFloat = 340
 
-    /// Lays out every unit of the sample.
+    /// Lays out every element of the sample.
     func layouts(style: LayoutStyle) throws -> [CoreBlockLayout] {
         let fonts = try #require(CoreFontState.shared)
-        return try document.units.map { unit in
-            try CoreBlockLayout(unit: unit, style: style, width: Self.width, fonts: fonts)
+        return try document.elements.map { element in
+            try CoreBlockLayout(element: element, style: style, width: Self.width, fonts: fonts)
         }
     }
 }

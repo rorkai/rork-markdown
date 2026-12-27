@@ -1,6 +1,6 @@
 //! The widths of a table's columns, and the words of a cell that they depend on.
 //!
-//! Each cell is laid out on lines that do not wrap, where [`TextWidths`](crate::unit::TextWidths)
+//! Each cell is laid out on lines that do not wrap, where [`TextWidths`](crate::fragment::TextWidths)
 //! measures its text, its words and the pieces of its formulas. [`column_widths`] takes these
 //! widths in reading order and follows five rules.
 //!
@@ -60,7 +60,7 @@ use crate::analysis::Analysis;
 use crate::shape::narrow;
 use crate::typesetter::is_tab_whitespace;
 
-pub use columns::{CellMetrics, ColumnPlace, TableColumns, TableRoom};
+pub use columns::{AvailableTableWidth, CellMetrics, ColumnPlace, TableColumns};
 pub use measures::{MeasureCells, RowWidths, TableMeasures, TableOptions, row_direction};
 
 /// The widths of columns that show their whole text grow in steps of this many points, so that a

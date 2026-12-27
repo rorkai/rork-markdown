@@ -590,9 +590,9 @@ func equalFontsOfTwoStatesShareAnIndex() throws {
 @Test("A layout draws after the font state that it was built with is freed")
 func layoutOutlivesItsFontState() throws {
     let document = TestDocument([.paragraph([.text("Bread 面包 🍞")])])
-    func layOut(with fonts: CoreFontState) throws -> CoreBlockLayout {
+    func makeLayout(with fonts: CoreFontState) throws -> CoreBlockLayout {
         try CoreBlockLayout(
-            unit: document.units[0],
+            element: document.elements[0],
             style: TextSize.standard.style,
             width: LayoutSample.width,
             fonts: fonts
@@ -606,10 +606,10 @@ func layoutOutlivesItsFontState() throws {
     let kept = try CoreFontState()
     var state: CoreFontState? = try CoreFontState()
     weak let freed = state
-    let layout = try layOut(with: #require(state))
+    let layout = try makeLayout(with: #require(state))
     state = nil
     #expect(freed == nil)
-    #expect(try ink(of: layout).differingPixels(from: ink(of: layOut(with: kept))) == 0)
+    #expect(try ink(of: layout).differingPixels(from: ink(of: makeLayout(with: kept))) == 0)
 }
 
 @Test("A face created from the data of the emoji font's file shapes like Core Text")
@@ -1094,9 +1094,9 @@ func fallbackPicksTheFontsOfTextKit(sample: FallbackSample) throws {
 @Test("A glyph without an advance still has a position at the start of its line")
 func glyphWithoutAdvanceHasAPosition() throws {
     let state = try CoreFontState()
-    let laidOut = try state.glyphPositions(of: "\u{0315}", in: UIFont.systemFont(ofSize: 17))
-    #expect(laidOut.positions == [0])
-    #expect(laidOut.width == 0)
+    let glyphs = try state.glyphPositions(of: "\u{0315}", in: UIFont.systemFont(ofSize: 17))
+    #expect(glyphs.positions == [0])
+    #expect(glyphs.width == 0)
 }
 
 /// Returns the ids of `glyphs` without the blank glyphs of unlisted variation selectors.

@@ -67,7 +67,7 @@ private struct LoggingHighlighter: MarkdownCodeHighlighter {
 @Test("A block waits as long as its last highlighter call took before it calls again")
 func blockWaitsAfterEachCall() async throws {
     let log = HighlightLog()
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         pause: { log.record(.pause($0)) }
@@ -75,7 +75,7 @@ func blockWaitsAfterEachCall() async throws {
     document.layout.codeHighlighter = CodeHighlighter(LoggingHighlighter(log: log))
     document.update(text: "```swift\nlet a = 1\n", isComplete: false)
     document.update(text: "```swift\nlet a = 1\nlet b = 2\n", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     let events = log.events
     try #require(events.count == 4)
     guard case let .call(first, callDuration) = events[0], case let .pause(pause) = events[1],
@@ -93,12 +93,12 @@ func blockWaitsAfterEachCall() async throws {
 @Test("Lines that end during a highlighter call reach the highlighter in one later call")
 func linesDuringACallWaitForOneLaterCall() async {
     let highlighter = RecordingHighlighter()
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.layout.codeHighlighter = CodeHighlighter(highlighter)
     document.update(text: "```swift\nlet a = 1\n", isComplete: false)
     document.update(text: "```swift\nlet a = 1\nlet b = 2\n", isComplete: false)
     document.update(text: "```swift\nlet a = 1\nlet b = 2\nlet c = 3\nlet d", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(
         highlighter.receivedCode == [
             MarkdownCode(text: "let a = 1", language: "swift"),
@@ -107,22 +107,22 @@ func linesDuringACallWaitForOneLaterCall() async {
     )
 
     document.update(text: "```swift\nlet a = 1\nlet b = 2\nlet c = 3\nlet d", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(highlighter.receivedCode.count == 3)
     #expect(highlighter.receivedCode.last?.text == "let a = 1\nlet b = 2\nlet c = 3\nlet d")
 }
 
 @MainActor
-@Test("A reply that replaces a complete one colors its first line once the line ends")
-func replacementReplyColorsItsFirstLine() async {
+@Test("A document that replaces a complete one colors its first line once the line ends")
+func replacementDocumentColorsItsFirstLine() async {
     let highlighter = RecordingHighlighter()
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.layout.codeHighlighter = CodeHighlighter(highlighter)
     document.update(text: "Done.", isComplete: true)
     document.update(text: "```swift\nle", isComplete: false)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     document.update(text: "```swift\nlet x = 1\n```", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(highlighter.receivedCode == [MarkdownCode(text: "let x = 1", language: "swift")])
 }
 
@@ -131,24 +131,24 @@ func replacementReplyColorsItsFirstLine() async {
 func replacementOfHighlightedLinesColorsAgain() async {
     let highlighter = RecordingHighlighter()
     let jobs = HeldJobs()
-    let reply = ReplyLayout(
+    let layout = DocumentLayout(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         schedule: jobs.schedule
     )
-    reply.codeHighlighter = CodeHighlighter(highlighter)
+    layout.codeHighlighter = CodeHighlighter(highlighter)
     let first = TestDocument([.code(info: "swift", lines: ["let a"])])
     let otherText = TestDocument([.code(info: "swift", lines: ["var b"])])
     let otherLanguage = TestDocument([.code(info: "python", lines: ["var b"])])
-    reply.show(first, isComplete: true)
+    layout.show(first, isComplete: true)
     while jobs.isHoldingAJob {
         jobs.startNext()
     }
     jobs.isHolding = false
-    reply.update(from: first, to: otherText, isComplete: true)
-    await reply.laidOut()
-    reply.update(from: otherText, to: otherLanguage, isComplete: true)
-    await reply.laidOut()
+    layout.update(from: first, to: otherText, isComplete: true)
+    await layout.waitForLayout()
+    layout.update(from: otherText, to: otherLanguage, isComplete: true)
+    await layout.waitForLayout()
     #expect(
         highlighter.receivedCode == [
             MarkdownCode(text: "let a", language: "swift"),
@@ -159,15 +159,15 @@ func replacementOfHighlightedLinesColorsAgain() async {
 }
 
 @MainActor
-@Test("A highlighter set together with a new reply receives only the new reply's code")
-func newHighlighterWithNewReplyGetsOnlyItsCode() async {
+@Test("A highlighter set together with a new document receives only the new document's code")
+func newHighlighterWithNewDocumentGetsOnlyItsCode() async {
     let highlighter = RecordingHighlighter()
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     document.layout.codeHighlighter = CodeHighlighter(highlighter)
     document.update(text: "```python\nb = 2\n```", isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     #expect(highlighter.receivedCode == [MarkdownCode(text: "b = 2", language: "python")])
 }
 
@@ -180,15 +180,15 @@ func codeComparesUnicodeScalars() {
     #expect(composed == MarkdownCode(text: "let caf\u{E9} = 1", language: "swift"))
 }
 
-@Test("A highlight across the lines of two units colors the same characters in each unit")
-func highlightAcrossUnitsColorsEachUnit() throws {
+@Test("A highlight across the lines of two elements colors the same characters in each element")
+func highlightAcrossElementsColorsEachElement() throws {
     let lines = (0..<40).map { "value\($0) = \($0)" }
     let document = TestDocument([.code(info: "swift", lines: lines)])
-    let units = document.parts[0]
-    #expect(units.count == 2)
-    #expect(units.codeLineCounts.all == 40)
-    #expect(units.codeLineCounts.ended == 40)
-    let codeLines = (0..<units.count).flatMap { units[$0].codeLines() }
+    let elements = document.parts[0]
+    #expect(elements.count == 2)
+    #expect(elements.codeLineCounts.all == 40)
+    #expect(elements.codeLineCounts.ended == 40)
+    let codeLines = (0..<elements.count).flatMap { elements[$0].codeLines() }
     #expect(codeLines == lines)
     let text = codeLines.joined(separator: "\n")
     let start = try #require(text.range(of: "= 30"))
@@ -203,9 +203,9 @@ func highlightAcrossUnitsColorsEachUnit() throws {
         lines: codeLines,
         text: text
     )
-    let texts = try (0..<units.count).map { index in
-        try UnitString(
-            unit: units[index],
+    let texts = try (0..<elements.count).map { index in
+        try ElementString(
+            element: elements[index],
             style: TextSize.standard.style,
             width: LayoutSample.width,
             codeColors: colors,
@@ -243,7 +243,7 @@ func overlappingHighlightsKeepVisibleRuns() {
     }
 }
 
-private func redText(of text: UnitString) -> String {
+private func redText(of text: ElementString) -> String {
     let traits = UITraitCollection(userInterfaceStyle: .light)
     let red = UIColor.systemRed.resolvedColor(with: traits)
     let string = text.string

@@ -8,11 +8,13 @@ use std::sync::Arc;
 
 use rork_markdown_core::{RecordKind, TextCounts, TextMetrics};
 use rork_markdown_layout::block_text::ImageRequest;
+use rork_markdown_layout::content::{
+    DocumentContent, DocumentContentChange, PartContent, TextElement,
+};
 use rork_markdown_layout::document::{
     BlockValues, DocumentLayout, DocumentLayoutChange, DocumentOptions, DocumentStyle,
     ElementRequest, FragmentMetrics, Host, LayoutElements, LayoutJob, VisibleAreaOptions,
 };
-use rork_markdown_layout::reply::{LayoutUnit, PartContent, ReplyChange, ReplyLayout};
 use rork_markdown_layout::style::Padding;
 use rork_markdown_layout::table::{CellWidths, RowWidths, TableMeasures};
 
@@ -62,8 +64,8 @@ impl Page {
     /// same ones.
     pub fn follow(
         &mut self,
-        content: &ReplyLayout,
-        change: &ReplyChange,
+        content: &DocumentContent,
+        change: &DocumentContentChange,
         starts_over: bool,
         is_complete: bool,
     ) -> Result<(), String> {
@@ -101,7 +103,11 @@ impl Page {
     /// Lays out the rest of the document, and compares its blocks with those of the same text laid
     /// out whole, and with those of a document that waited for the text and scrolled before its
     /// first frame.
-    pub fn finish(&mut self, whole: &ReplyLayout, change: &ReplyChange) -> Result<(), String> {
+    pub fn finish(
+        &mut self,
+        whole: &DocumentContent,
+        change: &DocumentContentChange,
+    ) -> Result<(), String> {
         let _ = self.layout.set_width(LAST_WIDTH, &mut self.platform);
         let _ = self.layout.update_heights_off_screen(&mut self.platform);
         self.layout_rest()?;
@@ -129,7 +135,11 @@ impl Page {
     }
 
     /// Returns a document that waited for its blocks and scrolled before its first frame.
-    fn awaited(&self, whole: &ReplyLayout, change: &ReplyChange) -> Result<Self, String> {
+    fn awaited(
+        &self,
+        whole: &DocumentContent,
+        change: &DocumentContentChange,
+    ) -> Result<Self, String> {
         let mut page = Self {
             random: Random::for_case(self.layout.revision(), self.layout.height().to_bits()),
             ..Self::default()
@@ -166,7 +176,7 @@ impl Page {
         fragments.map(|place| &*place.fragment.element.text)
     }
 
-    fn step(&mut self, content: &ReplyLayout) -> Result<(), String> {
+    fn step(&mut self, content: &DocumentContent) -> Result<(), String> {
         let before = self.anchored();
         let (name, change) = match self.random.below(10) {
             0 | 1 => {
@@ -306,7 +316,7 @@ impl Page {
     fn check(
         &self,
         name: &str,
-        content: &ReplyLayout,
+        content: &DocumentContent,
         before: Anchored,
         change: DocumentLayoutChange,
     ) -> Result<(), String> {
@@ -314,8 +324,9 @@ impl Page {
         for (index, block) in self.layout.blocks().enumerate() {
             let first = content
                 .part(index)
-                .and_then(|(_, units)| units.units().first());
-            if block.height <= 0.0 || first.is_some_and(|unit| unit.content == PartContent::Marker)
+                .and_then(|(_, elements)| elements.elements().first());
+            if block.height <= 0.0
+                || first.is_some_and(|element| element.content == PartContent::Marker)
             {
                 continue;
             }
@@ -367,11 +378,11 @@ struct Platform {
 }
 
 impl Host for Platform {
-    fn card_insets(&mut self, element: &LayoutUnit, _: &Arc<DocumentStyle>, _: f64) -> Vec<f64> {
+    fn card_insets(&mut self, element: &TextElement, _: &Arc<DocumentStyle>, _: f64) -> Vec<f64> {
         element.card_containers.iter().map(|_| 24.0).collect()
     }
 
-    fn image_size(&mut self, _: &LayoutUnit, _: &ImageRequest, _: u32) -> Option<(f64, f64)> {
+    fn image_size(&mut self, _: &TextElement, _: &ImageRequest, _: u32) -> Option<(f64, f64)> {
         None
     }
 }

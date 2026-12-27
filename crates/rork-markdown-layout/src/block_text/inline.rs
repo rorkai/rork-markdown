@@ -4,10 +4,10 @@ use std::ops::Range;
 
 use rork_markdown_core::{Record, RecordKind};
 
-use crate::reply::{LayoutUnit, is_line_break};
+use crate::content::{TextElement, is_line_break};
+use crate::fragment::TextRun;
 use crate::shape::narrow;
 use crate::style::{FontTraits, TextStyle};
-use crate::unit::TextRun;
 
 use super::{
     Attachment, BlockText, Boundaries, Builder, CARRIAGE_RETURN, ImageRequest, LINE_FEED,
@@ -21,7 +21,7 @@ const ATTACHMENT: u16 = 0xFFFC;
 #[derive(Clone, Copy, Default)]
 pub(super) struct Inline {
     pub(super) traits: FontTraits,
-    /// The index of the address of the link around the text among the strings of the unit.
+    /// The index of the address of the link around the text among the strings of the element.
     pub(super) destination: Option<u32>,
     pub(super) is_struck: bool,
     pub(super) is_code: bool,
@@ -40,26 +40,27 @@ pub(super) enum Place {
     AlternativeText,
 }
 
-/// The looks of the parts of a paragraph, before the grapheme clusters decide where they change.
+/// The attributes of the parts of a paragraph, before the grapheme clusters decide where they
+/// change.
 #[derive(Default)]
-pub(super) struct ParagraphLooks {
+pub(super) struct ParagraphAttributes {
     parts: Vec<Part>,
 }
 
-/// A part of a paragraph in one look.
+/// A part of a paragraph with the same attributes.
 struct Part {
     end: u32,
-    look: TextRun,
-    /// The index of the address of the part's link among the strings of the unit.
+    run: TextRun,
+    /// The index of the address of the part's link among the strings of the element.
     destination: Option<u32>,
 }
 
-impl ParagraphLooks {
-    /// Gives the text of the block from the last part up to `end` a look.
-    pub(super) fn add(&mut self, end: u32, look: TextRun, destination: Option<u32>) {
+impl ParagraphAttributes {
+    /// Gives the text of the block from the last part up to `end` its attributes.
+    pub(super) fn add(&mut self, end: u32, run: TextRun, destination: Option<u32>) {
         self.parts.push(Part {
             end,
-            look,
+            run,
             destination,
         });
     }
@@ -67,9 +68,9 @@ impl ParagraphLooks {
     /// Turns the parts of the paragraph that starts at `start` into runs and links of the block.
     ///
     /// A record can end inside a grapheme cluster, for example when the text of a link is a letter
-    /// and the text after it starts with a combining accent. The cluster then takes the look and
-    /// the link of its first character.
-    pub(super) fn finish(self, unit: &LayoutUnit, block: &mut BlockText, start: usize) {
+    /// and the text after it starts with a combining accent. The cluster then takes the attributes
+    /// and the link of its first character.
+    pub(super) fn finish(self, element: &TextElement, block: &mut BlockText, start: usize) {
         let text = &block.text[start..];
         let mut boundaries = Boundaries::new(text);
         let base = to_u32(start);
@@ -83,11 +84,12 @@ impl ParagraphLooks {
             let link = part
                 .destination
                 .filter(|&destination| {
-                    unit.string(destination)
+                    element
+                        .string(destination)
                         .is_some_and(|text| !text.is_empty())
                 })
-                .map(|destination| add_link(unit, &mut block.links, first..end, destination));
-            add_run(&mut block.runs, end, &TextRun { link, ..part.look });
+                .map(|destination| add_link(element, &mut block.links, first..end, destination));
+            add_run(&mut block.runs, end, &TextRun { link, ..part.run });
             first = end;
         }
     }
@@ -100,12 +102,12 @@ impl Builder<'_> {
         parent: usize,
         inline: Inline,
         text: &TextStyle,
-        looks: &mut ParagraphLooks,
+        attributes: &mut ParagraphAttributes,
     ) -> Option<()> {
-        let unit = self.unit;
-        for child in children(&unit.records, parent) {
+        let element = self.element;
+        for child in children(&element.records, parent) {
             let start = self.block.len();
-            self.add_inline(child, inline, text, looks)?;
+            self.add_inline(child, inline, text, attributes)?;
             self.locate(child, start);
         }
         Some(())
@@ -116,47 +118,57 @@ impl Builder<'_> {
         index: usize,
         inline: Inline,
         text: &TextStyle,
-        looks: &mut ParagraphLooks,
+        attributes: &mut ParagraphAttributes,
     ) -> Option<()> {
-        let unit = self.unit;
-        let record = &unit.records[index];
+        let element = self.element;
+        let record = &element.records[index];
         if record.depth >= MAX_DEPTH && record.size != 1 {
-            let look = self.look(inline, text)?;
+            let run = self.run(inline, text)?;
             self.add_text(
-                &segment_text(unit, &unit.records[descendants(&unit.records, index)]),
-                look,
+                &segment_text(
+                    element,
+                    &element.records[descendants(&element.records, index)],
+                ),
+                run,
                 inline,
-                looks,
+                attributes,
             );
             return Some(());
         }
         let nested = match record.kind {
             RecordKind::Text => {
-                let look = self.look(inline, text)?;
-                self.add_text(source(unit, record.start..record.end), look, inline, looks);
+                let run = self.run(inline, text)?;
+                self.add_text(
+                    source(element, record.start..record.end),
+                    run,
+                    inline,
+                    attributes,
+                );
                 return Some(());
             }
             RecordKind::Replaced => {
-                let look = self.look(inline, text)?;
-                let string: Vec<u16> = unit
+                let run = self.run(inline, text)?;
+                let string: Vec<u16> = element
                     .string(record.values[0])
                     .unwrap_or("")
                     .encode_utf16()
                     .collect();
-                self.add_text(&string, look, inline, looks);
+                self.add_text(&string, run, inline, attributes);
                 return Some(());
             }
-            RecordKind::InlineMath => return self.add_inline_formula(index, inline, text, looks),
+            RecordKind::InlineMath => {
+                return self.add_inline_formula(index, inline, text, attributes);
+            }
             RecordKind::Image
                 if self.options.shows_images
                     && !self.options.is_plain_text
                     && inline.place == Place::Paragraph =>
             {
-                return self.add_image(index, inline, text, looks);
+                return self.add_image(index, inline, text, attributes);
             }
-            RecordKind::InlineHtml if inline.place == Place::Cell && is_break(unit, record) => {
-                let look = self.look(inline, text)?;
-                self.add_text(&[LINE_FEED], look, inline, looks);
+            RecordKind::InlineHtml if inline.place == Place::Cell && is_break(element, record) => {
+                let run = self.run(inline, text)?;
+                self.add_text(&[LINE_FEED], run, inline, attributes);
                 return Some(());
             }
             RecordKind::Emphasis => Inline {
@@ -187,17 +199,17 @@ impl Builder<'_> {
             },
             _ => inline,
         };
-        self.add_inlines(index, nested, text, looks)
+        self.add_inlines(index, nested, text, attributes)
     }
 
-    /// Adds text in a look, with U+2028 in place of each line break so that it stays inside the
-    /// paragraph.
+    /// Adds text with attributes, with U+2028 in place of each line break so that it stays inside
+    /// the paragraph.
     pub(super) fn add_text(
         &mut self,
         text: &[u16],
-        look: TextRun,
+        run: TextRun,
         inline: Inline,
-        looks: &mut ParagraphLooks,
+        attributes: &mut ParagraphAttributes,
     ) {
         let mut rest = text;
         while let Some(position) = rest.iter().position(|unit| breaks_line(*unit)) {
@@ -207,7 +219,7 @@ impl Builder<'_> {
             rest = &rest[position + 1 + usize::from(is_pair)..];
         }
         self.block.text.extend_from_slice(rest);
-        looks.add(self.block.len(), look, inline.destination);
+        attributes.add(self.block.len(), run, inline.destination);
     }
 
     /// Adds the U+FFFC that stands for the box of an image, or the alternative text when the host
@@ -225,11 +237,11 @@ impl Builder<'_> {
         index: usize,
         inline: Inline,
         text: &TextStyle,
-        looks: &mut ParagraphLooks,
+        attributes: &mut ParagraphAttributes,
     ) -> Option<()> {
-        let unit = self.unit;
-        let image = &unit.records[index];
-        if waits_for_address(unit, image) {
+        let element = self.element;
+        let image = &element.records[index];
+        if waits_for_address(element, image) {
             return Some(());
         }
         let font = self.font(text.font)?;
@@ -245,7 +257,7 @@ impl Builder<'_> {
                 place: Place::AlternativeText,
                 ..inline
             };
-            return self.add_inlines(index, inline, text, looks);
+            return self.add_inlines(index, inline, text, attributes);
         };
         let depth = descent - (line_height - height).max(0.0) / 2.0;
         self.block.attachments.push(Attachment {
@@ -255,17 +267,17 @@ impl Builder<'_> {
             height: narrow(height - depth),
             depth: narrow(depth),
         });
-        let look = TextRun {
+        let run = TextRun {
             is_struck: false,
             is_underlined: false,
-            ..self.look(inline, text)?
+            ..self.run(inline, text)?
         };
-        self.add_text(&[ATTACHMENT], look, inline, looks);
+        self.add_text(&[ATTACHMENT], run, inline, attributes);
         Some(())
     }
 
-    /// Returns the look of text inside some inline elements.
-    pub(super) fn look(&mut self, inline: Inline, text: &TextStyle) -> Option<TextRun> {
+    /// Returns the attributes of text inside some inline elements.
+    pub(super) fn run(&mut self, inline: Inline, text: &TextStyle) -> Option<TextRun> {
         let code_font = self.style.code_span.font.filter(|_| inline.is_code);
         let font = self.face(code_font.unwrap_or(text.font), inline.traits)?;
         Some(TextRun {
@@ -274,23 +286,23 @@ impl Builder<'_> {
         })
     }
 
-    /// Returns the look of text inside some inline elements without its font.
+    /// Returns the attributes of text inside some inline elements without its font.
     pub(super) fn colors(&self, inline: Inline, text: &TextStyle) -> TextRun {
         let style = self.style;
-        let mut look = TextRun {
+        let mut run = TextRun {
             color: text.color,
             is_struck: inline.is_struck,
             ..TextRun::default()
         };
         if inline.is_code {
-            look.color = style.code_span.color.unwrap_or(look.color);
-            look.background = style.code_span.background;
+            run.color = style.code_span.color.unwrap_or(run.color);
+            run.background = style.code_span.background;
         }
         if inline.destination.is_some() {
-            look.color = style.link.color.unwrap_or(look.color);
-            look.is_underlined = style.link.is_underlined;
+            run.color = style.link.color.unwrap_or(run.color);
+            run.is_underlined = style.link.is_underlined;
         }
-        look
+        run
     }
 }
 
@@ -298,9 +310,14 @@ impl Builder<'_> {
 ///
 /// A stretch that follows a link to the same address goes on with that link, which then names the
 /// address by the index of the stretch, so that the next one does not compare the addresses again.
-fn add_link(unit: &LayoutUnit, links: &mut Vec<Link>, range: Range<u32>, destination: u32) -> u32 {
+fn add_link(
+    element: &TextElement,
+    links: &mut Vec<Link>,
+    range: Range<u32>,
+    destination: u32,
+) -> u32 {
     let is_same =
-        |other: u32| other == destination || unit.string(other) == unit.string(destination);
+        |other: u32| other == destination || element.string(other) == element.string(destination);
     match links.last_mut() {
         Some(last) if last.range.end == range.start && is_same(last.destination) => {
             last.range.end = range.end;
@@ -342,9 +359,9 @@ pub(crate) const fn breaks_line(unit: u16) -> bool {
 }
 
 /// Returns whether inline HTML is a `<br>` tag.
-pub(crate) fn is_break(unit: &LayoutUnit, html: &Record) -> bool {
+pub(crate) fn is_break(element: &TextElement, html: &Record) -> bool {
     is_line_break(&String::from_utf16_lossy(source(
-        unit,
+        element,
         html.start..html.end,
     )))
 }
@@ -352,6 +369,6 @@ pub(crate) fn is_break(unit: &LayoutUnit, html: &Record) -> bool {
 /// Returns whether the address of an image is still arriving.
 ///
 /// The record of such an image ends with the parenthesis that opens the address.
-pub(crate) fn waits_for_address(unit: &LayoutUnit, image: &Record) -> bool {
-    source(unit, image.start..image.end).last() == Some(&0x28)
+pub(crate) fn waits_for_address(element: &TextElement, image: &Record) -> bool {
+    source(element, image.start..image.end).last() == Some(&0x28)
 }

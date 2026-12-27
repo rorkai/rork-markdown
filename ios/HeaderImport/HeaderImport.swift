@@ -191,8 +191,8 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                 context: context,
                 sized_font: sizedFont
             )
-            let unitText: [UInt16] = [0x2066, 0x78, 0x2069, 0xFFFC]
-            let unitRun = RmdTextRun(
+            let attributedText: [UInt16] = [0x2066, 0x78, 0x2069, 0xFFFC]
+            let textRun = RmdTextRun(
                 end: 4,
                 color: 0,
                 background: RMD_NO_INDEX,
@@ -202,7 +202,7 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                 is_underlined: false
             )
             let styledParagraphs = RmdStyledParagraphs(style: style, end: 4)
-            let unitFormula = RmdTextFormula(
+            let textFormula = RmdTextFormula(
                 start: 0,
                 end: 3,
                 identity: 0,
@@ -213,7 +213,7 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                 shows_source: false
             )
             let formulaFonts = RmdFormulaFonts(math: 0, text: formulas.text_fonts)
-            let unitAttachment = RmdTextAttachment(
+            let textAttachment = RmdTextAttachment(
                 offset: 3,
                 identity: 0,
                 width: 1,
@@ -221,10 +221,10 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                 depth: 0
             )
             let shape = RmdTextShape(ascent: 1, height: 1, start: 0, end: 1, is_aligned: true)
-            var unitParagraph = RmdUnitParagraph()
-            var unitLayout: OpaquePointer?
-            var unitContents = RmdUnitContents()
-            var decorations = [RmdUnitRectangle](repeating: RmdUnitRectangle(), count: 4)
+            var fragmentParagraph = RmdFragmentParagraph()
+            var layoutFragment: OpaquePointer?
+            var fragmentContents = RmdLayoutFragmentContents()
+            var decorations = [RmdFragmentRectangle](repeating: RmdFragmentRectangle(), count: 4)
             return [
                 rmd_font_state_create(&state),
                 rmd_font_state_add_font(
@@ -300,21 +300,21 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                     identities.count,
                     &identityCount
                 ),
-                withUnit(
-                    text: unitText,
-                    textLength: unitText.count,
-                    run: [unitRun],
+                withLayoutInput(
+                    text: attributedText,
+                    textLength: attributedText.count,
+                    run: [textRun],
                     paragraphs: [styledParagraphs],
-                    formula: [unitFormula],
+                    formula: [textFormula],
                     formulaFonts: [formulaFonts],
-                    attachment: [unitAttachment],
+                    attachment: [textAttachment],
                     shape: [shape],
                     context: context
-                ) { rmd_unit_layout_create(state, $0, &unitLayout) },
-                rmd_unit_layout_contents(unitLayout, &unitContents),
-                rmd_unit_layout_paragraph(unitLayout, 0, &unitParagraph),
-                rmd_unit_layout_decorations(
-                    unitLayout,
+                ) { rmd_layout_fragment_create(state, $0, &layoutFragment) },
+                rmd_layout_fragment_contents(layoutFragment, &fragmentContents),
+                rmd_layout_fragment_paragraph(layoutFragment, 0, &fragmentParagraph),
+                rmd_layout_fragment_decorations(
+                    layoutFragment,
                     0,
                     1,
                     2,
@@ -322,7 +322,7 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                     decorations.count,
                     &rectCount
                 ),
-                rmd_unit_layout_free(&unitLayout),
+                rmd_layout_fragment_free(&layoutFragment),
                 rmd_display_list_free(&displayList),
                 rmd_font_state_free(&state),
             ]
@@ -330,7 +330,7 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
     }
 }
 
-func withUnit(
+func withLayoutInput(
     text: UnsafePointer<UInt16>,
     textLength: Int,
     run: UnsafePointer<RmdTextRun>,
@@ -340,14 +340,14 @@ func withUnit(
     attachment: UnsafePointer<RmdTextAttachment>,
     shape: UnsafePointer<RmdTextShape>,
     context: UnsafeMutableRawPointer?,
-    _ body: (UnsafePointer<RmdUnit>) -> RmdStatus
+    _ body: (UnsafePointer<RmdLayoutInput>) -> RmdStatus
 ) -> RmdStatus {
     let sizedFont: RmdSizedFontCallback = { _, _, _, _ in false }
     let splitsLigature: RmdSplitsLigatureCallback = { _, font, text, length, change in
         guard let text, change < length else { return false }
         return font == 0 && text[change] == 0x66
     }
-    var unit = RmdUnit(
+    var input = RmdLayoutInput(
         text: text,
         text_length: textLength,
         runs: run,
@@ -372,7 +372,7 @@ func withUnit(
         scrolls_formulas: true,
         is_plain_text: false
     )
-    return body(&unit)
+    return body(&input)
 }
 
 func cellAlignments() -> [RmdCellAlignment] {
@@ -382,7 +382,9 @@ func cellAlignments() -> [RmdCellAlignment] {
     ]
 }
 
-func callEveryTableRowExport(state: OpaquePointer?, unit: UnsafePointer<RmdUnit>) -> [RmdStatus] {
+func callEveryTableRowExport(state: OpaquePointer?, input: UnsafePointer<RmdLayoutInput>)
+    -> [RmdStatus]
+{
     let texts = cellAlignments().map { alignment in
         RmdCellText(
             start: 0,
@@ -395,12 +397,12 @@ func callEveryTableRowExport(state: OpaquePointer?, unit: UnsafePointer<RmdUnit>
     }
     let places = [RmdCellPlacement(left: 0, width: 100, text_width: .infinity)]
     var row: OpaquePointer?
-    var layout: OpaquePointer?
-    var unit = unit.pointee
+    var fragment: OpaquePointer?
+    var input = input.pointee
     return texts.withUnsafeBufferPointer { texts in
         places.withUnsafeBufferPointer { places in
-            unit.cells = texts.baseAddress
-            unit.cell_count = texts.count
+            input.cells = texts.baseAddress
+            input.cell_count = texts.count
             var placement = RmdRowPlacement(
                 cells: places.baseAddress,
                 cell_count: places.count,
@@ -411,16 +413,16 @@ func callEveryTableRowExport(state: OpaquePointer?, unit: UnsafePointer<RmdUnit>
                 is_right_to_left: false
             )
             return [
-                rmd_table_row_create(state, &unit, &row),
-                rmd_unit_layout_create_row(state, &unit, row, &placement, &layout),
-                rmd_unit_layout_free(&layout),
+                rmd_table_row_create(state, &input, &row),
+                rmd_layout_fragment_create_row(state, &input, row, &placement, &fragment),
+                rmd_layout_fragment_free(&fragment),
                 rmd_table_row_free(&row),
             ]
         }
     }
 }
 
-func callEveryTableExport(units: [OpaquePointer?], shownRows: [Int]) -> [RmdStatus] {
+func callEveryTableExport(elements: [OpaquePointer?], shownRows: [Int]) -> [RmdStatus] {
     let measureCells: RmdMeasureCellsCallback = { _, _, _ in nil }
     let shouldContinue: RmdShouldContinueCallback = { _ in true }
     var measures: OpaquePointer?
@@ -446,7 +448,7 @@ func callEveryTableExport(units: [OpaquePointer?], shownRows: [Int]) -> [RmdStat
             can_estimate: true
         )
         return [
-            rmd_table_measures_create(units, units.count, &options, &measures),
+            rmd_table_measures_create(elements, elements.count, &options, &measures),
             rmd_table_measures_contents(measures, &contents),
             rmd_table_measures_row(measures, 0, &widths, widths.count, &count),
         ]
@@ -537,7 +539,7 @@ func partContents() -> [RmdPartContent] {
 }
 
 func partChanges() -> [RmdPartChange] {
-    [RMD_PART_NEW, RMD_PART_REPLACED, RMD_PART_UNITS_CHANGED]
+    [RMD_PART_NEW, RMD_PART_REPLACED, RMD_PART_ELEMENTS_CHANGED]
 }
 
 func lineHeightRules() -> [RmdLineHeightRule] {
@@ -547,7 +549,7 @@ func lineHeightRules() -> [RmdLineHeightRule] {
     ]
 }
 
-func callEveryTextExport(state: OpaquePointer?, unit: OpaquePointer?) -> [RmdStatus] {
+func callEveryTextExport(state: OpaquePointer?, element: OpaquePointer?) -> [RmdStatus] {
     let text = RmdTextStyle(
         point_size: 17,
         x_height: 9,
@@ -611,13 +613,13 @@ func callEveryTextExport(state: OpaquePointer?, unit: OpaquePointer?) -> [RmdSta
         bounds?.pointee = RmdGlyphBounds(x: 1, y: 4, width: 6, height: 6)
     }
     var style: OpaquePointer?
-    var unitText: OpaquePointer?
-    var contents = RmdUnitTextContents()
+    var attributedText: OpaquePointer?
+    var contents = RmdAttributedTextContents()
     var insets = [Double](repeating: 0, count: Int(RMD_MAXIMUM_TEXT_DEPTH))
     var insetCount = 0
     let created = rmd_layout_style_create(&values, &style)
     let statuses = codeColors.withUnsafeBufferPointer { codeColors in
-        var options = RmdUnitTextOptions(
+        var options = RmdAttributedTextOptions(
             width: 370,
             wrapping_width: .infinity,
             inset: 0,
@@ -635,9 +637,9 @@ func callEveryTextExport(state: OpaquePointer?, unit: OpaquePointer?) -> [RmdSta
             locates_records: true
         )
         return [
-            rmd_unit_text_create(state, style, unit, &options, &unitText),
-            rmd_layout_unit_card_insets(
-                unit,
+            rmd_attributed_text_create(state, style, element, &options, &attributedText),
+            rmd_text_element_card_insets(
+                element,
                 state,
                 style,
                 &options,
@@ -647,7 +649,7 @@ func callEveryTextExport(state: OpaquePointer?, unit: OpaquePointer?) -> [RmdSta
             ),
         ]
     }
-    let read = rmd_unit_text_contents(unitText, &contents)
+    let read = rmd_attributed_text_contents(attributedText, &contents)
     let rule: RmdThematicBreak? =
         contents.thematic_break_count > 0 ? contents.thematic_breaks?.pointee : nil
     let width: Double = (rule?.inset ?? 0) + (rule?.trailing_inset ?? 0)
@@ -657,20 +659,20 @@ func callEveryTextExport(state: OpaquePointer?, unit: OpaquePointer?) -> [RmdSta
         contents.delimiter_count > 0 ? contents.delimiters?.pointee : nil
     let ends: [UInt32] = [rule?.offset, link?.end, heading?.end].compactMap(\.self)
     let isInside =
-        ends.allSatisfy { Int($0) <= contents.unit.text_length } && width >= 0
+        ends.allSatisfy { Int($0) <= contents.input.text_length } && width >= 0
         && link?.destination != RMD_NO_INDEX && heading?.level ?? 1 <= 6
         && delimiters?.opening_length ?? 1 > 0 && delimiters?.closing_length ?? 0 >= 0
     return [
         created,
         read,
         isInside && isInsideContainers(contents) ? RMD_OK : RMD_INVALID_ARGUMENT,
-        rmd_unit_text_free(&unitText),
+        rmd_attributed_text_free(&attributedText),
         rmd_layout_style_free(&style),
     ] + statuses
 }
 
 /// Returns whether the markers, the quotes, the list items and the records of a text lie inside it.
-private func isInsideContainers(_ contents: RmdUnitTextContents) -> Bool {
+private func isInsideContainers(_ contents: RmdAttributedTextContents) -> Bool {
     let marker: RmdListMarker? =
         contents.list_marker_count > 0 ? contents.list_markers?.pointee : nil
     let quote: RmdQuote? = contents.quote_count > 0 ? contents.quotes?.pointee : nil
@@ -689,41 +691,46 @@ private func isInsideContainers(_ contents: RmdUnitTextContents) -> Bool {
     ]
     let ends: [UInt32] = [marker?.end, quote?.end, quoted?.end, item?.offset, record?.end]
         .compactMap(\.self)
-    return ends.allSatisfy { Int($0) <= contents.unit.text_length }
+    return ends.allSatisfy { Int($0) <= contents.input.text_length }
         && kinds.contains(marker?.kind ?? RMD_LIST_MARKER_TASK)
         && marker?.level ?? 1 > 0 && marker?.is_ordered != true && marker?.source_start ?? 0 >= 0
         && quote?.inset ?? 0 >= 0 && quoted?.is_start ?? true && quote?.is_open != true
 }
 
-func callEveryReplyExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatus] {
-    var layout: OpaquePointer?
-    var unit: OpaquePointer?
-    var change = RmdReplyChange()
-    var contents = RmdLayoutUnitContents()
+func callEveryDocumentExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatus] {
+    var content: OpaquePointer?
+    var element: OpaquePointer?
+    var change = RmdDocumentContentChange()
+    var contents = RmdTextElementContents()
     var isEqual: Bool = false
     var excerpt: OpaquePointer?
     var statuses: [RmdStatus] = [
-        rmd_reply_layout_create(&layout),
-        rmd_reply_layout_update(layout, parser, &change),
-        rmd_reply_layout_show_waiting_text(layout, &change),
-        rmd_reply_layout_show_plain_text(layout, text, text.count, &change),
+        rmd_document_content_create(&content),
+        rmd_document_content_update(content, parser, &change),
+        rmd_document_content_show_waiting_text(content, &change),
+        rmd_document_content_show_plain_text(content, text, text.count, &change),
     ]
     let part: RmdChangedPart? = change.part_count > 0 ? change.parts?.pointee : nil
     let removed: UInt64? = change.removed_count > 0 ? change.removed?.pointee : nil
     let isPlainText = (part?.id ?? removed ?? 0) & RMD_PLAIN_TEXT_PART != 0
     let block: UInt64 = (part?.id ?? 0) & (1 << RMD_PART_BLOCK_BITS - 1)
     statuses += [
-        rmd_reply_layout_unit(layout, part?.index ?? 0, Int(part?.first_unit ?? 0), &unit),
-        rmd_layout_unit_contents(unit, &contents),
-        rmd_layout_unit_is_equal(unit, unit, &isEqual),
+        rmd_document_content_element(
+            content,
+            part?.index ?? 0,
+            Int(part?.first_element ?? 0),
+            &element
+        ),
+        rmd_text_element_contents(element, &contents),
+        rmd_text_element_is_equal(element, element, &isEqual),
     ]
-    let units: [OpaquePointer?] = [unit]
+    let elements: [OpaquePointer?] = [element]
     let formats: [RmdExportFormat] = [RMD_EXPORT_MARKDOWN, RMD_EXPORT_HTML]
     let start = contents.text_start
     let end = start + UInt32(contents.text_length)
     for format in formats {
         statuses += [
-            rmd_layout_units_export(units, units.count, start, end, format, &excerpt),
+            rmd_text_elements_export(elements, elements.count, start, end, format, &excerpt),
             rmd_buffer_free(&excerpt),
         ]
     }
@@ -733,8 +740,8 @@ func callEveryReplyExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatus] 
     let showsWaitingText = (record?.flags ?? 0) & UInt16(RMD_RECORD_SHOWS_WAITING_TEXT) != 0
     let numbers: [UInt32] = [
         record?.values.0 ?? 0, container?.record ?? 0, cut?.first_position ?? 0,
-        change.waiting_start, part?.first_record ?? 0, part?.same_unit_count ?? 0,
-        UInt32(RMD_LINES_PER_UNIT),
+        change.waiting_start, part?.first_record ?? 0, part?.same_element_count ?? 0,
+        UInt32(RMD_LINES_PER_ELEMENT),
     ]
     let isKnown =
         partContents().contains(contents.content)
@@ -743,8 +750,8 @@ func callEveryReplyExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatus] 
     statuses += [
         isKnown && isEqual && isPlainText && !showsWaitingText && block < UInt64(numbers.count)
             ? RMD_OK : RMD_INVALID_ARGUMENT,
-        rmd_layout_unit_free(&unit),
-        rmd_reply_layout_free(&layout),
+        rmd_text_element_free(&element),
+        rmd_document_content_free(&content),
     ]
     return statuses
 }

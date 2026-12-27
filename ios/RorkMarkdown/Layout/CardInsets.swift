@@ -26,15 +26,15 @@ extension CardInsets {
     /// around it starts.
     ///
     /// - Parameters:
-    ///   - unit: Any unit of the card.
+    ///   - element: Any element of the card.
     ///   - style: The spacing of the lists and quotes.
     ///   - width: The width of the document in points. The card takes at least two fifths of it.
-    init(ofCardIn unit: LayoutUnit, style: CoreLayoutStyle, width: CGFloat) {
-        self.init(isRightToLeft: unit.isRightToLeft)
-        let containers = zip(unit.cardContainers, unit.containers)
+    init(ofCardIn element: TextElement, style: CoreLayoutStyle, width: CGFloat) {
+        self.init(isRightToLeft: element.isRightToLeft)
+        let containers = zip(element.cardContainers, element.containers)
         let distances = CoreFontState.simplifyingOnFailure { fonts, simplification in
             try fonts.cardInsets(
-                in: unit,
+                in: element,
                 style: style.simplified(by: simplification),
                 width: width
             )

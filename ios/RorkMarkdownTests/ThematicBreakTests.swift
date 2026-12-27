@@ -4,17 +4,17 @@ import Testing
 import UIKit
 
 @MainActor
-private func laidOutReply(
+private func makeStorage(
     _ text: String,
     width: CGFloat = LayoutSample.width,
     style: LayoutStyle = TextSize.standard.style
-) async -> ReplyDocument {
-    let document = ReplyDocument(
+) async -> DocumentStorage {
+    let document = DocumentStorage(
         width: width,
         style: style
     )
     document.update(text: text, isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     return document
 }
 
@@ -24,9 +24,9 @@ private func laidOutReply(
 )
 func thematicBreakDrawsARule() async throws {
     let style = TextSize.standard.style
-    let reply = await laidOutReply("Above\n\n---\n\n> Quoted\n>\n> ***\n\n- ___")
+    let layout = await makeStorage("Above\n\n---\n\n> Quoted\n>\n> ***\n\n- ___")
         .layout
-    let layouts = reply.allUnits().map(\.layout)
+    let layouts = layout.allFragments().map(\.layout)
     try #require(layouts.count == 4)
     #expect(layouts.map(\.text) == ["Above", "\u{200B}", "Quoted\n\u{200B}", "•\t"])
 
@@ -64,31 +64,31 @@ func thematicBreakStyleSetsTheSpaceAroundTheRule() async throws {
     environment.markdownThematicBreakStyle = MarkdownThematicBreakStyleBox(WideThematicBreakStyle())
     environment.markdownBlockSpacing = 10
     let style = MarkdownTheme(environment: environment).layoutStyle()
-    let units = await laidOutReply("Above\n\n---\n\nBelow\n\n> ---", style: style)
-        .layout.allUnits()
-    try #require(units.count == 4)
-    #expect(units[1].layout.height == 1)
-    let above = units[1].top - units[0].top - units[0].layout.height
-    let below = units[2].top - units[1].top - units[1].layout.height
+    let fragments = await makeStorage("Above\n\n---\n\nBelow\n\n> ---", style: style)
+        .layout.allFragments()
+    try #require(fragments.count == 4)
+    #expect(fragments[1].layout.height == 1)
+    let above = fragments[1].top - fragments[0].top - fragments[0].layout.height
+    let below = fragments[2].top - fragments[1].top - fragments[1].layout.height
     #expect(abs(above - (10 + 16)) < 0.001)
     #expect(abs(below - (16 + 17)) < 0.001)
-    let rules = [units[1], units[3]].map { unit in
-        unit.layout.rectangles(lines: unit.layout.lines.indices, scale: 2)
+    let rules = [fragments[1], fragments[3]].map { fragment in
+        fragment.layout.rectangles(lines: fragment.layout.lines.indices, scale: 2)
             .first { $0.color == UIColor(.red) }
     }
     #expect(rules[0]?.frame == CGRect(x: 12, y: 0, width: LayoutSample.width - 32, height: 1))
     #expect(rules[1]?.frame.minX == style.quoteIndent)
 }
 
-/// Returns the layout of the only unit of a document, and the rule of its only thematic break.
+/// Returns the layout of the only fragment of a document, and the rule of its only thematic break.
 @MainActor
 private func layoutAndRule(
     _ text: String,
     width: CGFloat = LayoutSample.width
-) async throws -> (layout: any UnitLayout, rule: CGRect) {
-    let units = await laidOutReply(text, width: width).layout.allUnits()
-    try #require(units.count == 1)
-    let layout = units[0].layout
+) async throws -> (layout: any LayoutFragment, rule: CGRect) {
+    let fragments = await makeStorage(text, width: width).layout.allFragments()
+    try #require(fragments.count == 1)
+    let layout = fragments[0].layout
     let rules = layout.rectangles(lines: layout.lines.indices, scale: 2)
         .filter { $0.frame.height == TextSize.standard.style.thematicBreakHeight }
     try #require(rules.count == 1)
@@ -164,22 +164,22 @@ func inkStaysClearOfAThematicBreak() async throws {
 func copyLeavesOutThematicBreaks(
     sample: (source: String, copy: String)
 ) async throws {
-    let reply = await laidOutReply(sample.source).layout
-    let start = try #require(reply.textStart)
-    let end = try #require(reply.textEnd)
-    #expect(reply.copiedText(from: start, to: end) == sample.copy)
+    let layout = await makeStorage(sample.source).layout
+    let start = try #require(layout.textStart)
+    let end = try #require(layout.textEnd)
+    #expect(layout.copiedText(from: start, to: end) == sample.copy)
 }
 
 @MainActor
 @Test("A selection on a thematic break copies only the text below it")
 func copyStartsBelowAThematicBreak() async throws {
-    let reply = await laidOutReply("> ***\n>\n> Two").layout
-    let start = try #require(reply.textStart)
-    let end = try #require(reply.textEnd)
-    let onBreak = ReplyTextPosition(unit: start.unit, offset: start.offset + 1)
-    #expect(reply.copiedText(from: onBreak, to: end) == "Two")
-    #expect(reply.hasTextToCopy(from: onBreak, to: end))
-    #expect(!reply.hasTextToCopy(from: start, to: onBreak))
+    let layout = await makeStorage("> ***\n>\n> Two").layout
+    let start = try #require(layout.textStart)
+    let end = try #require(layout.textEnd)
+    let onBreak = DocumentTextPosition(fragment: start.fragment, offset: start.offset + 1)
+    #expect(layout.copiedText(from: onBreak, to: end) == "Two")
+    #expect(layout.hasTextToCopy(from: onBreak, to: end))
+    #expect(!layout.hasTextToCopy(from: start, to: onBreak))
 }
 
 @MainActor
@@ -188,21 +188,21 @@ func copyStartsBelowAThematicBreak() async throws {
     arguments: [("---\n\n***", false), ("> ---\n> ***", false), ("---\n\nBelow", true)]
 )
 func menuOffersCopyForText(sample: (source: String, hasText: Bool)) async throws {
-    let reply = await laidOutReply(sample.source).layout
-    let start = try #require(reply.textStart)
-    let end = try #require(reply.textEnd)
-    #expect(reply.hasTextToCopy(from: start, to: end) == sample.hasText)
-    #expect(reply.copiedText(from: start, to: end).isEmpty != sample.hasText)
+    let layout = await makeStorage(sample.source).layout
+    let start = try #require(layout.textStart)
+    let end = try #require(layout.textEnd)
+    #expect(layout.hasTextToCopy(from: start, to: end) == sample.hasText)
+    #expect(layout.copiedText(from: start, to: end).isEmpty != sample.hasText)
 }
 
 @MainActor
 @Test("VoiceOver passes over a thematic break")
 func voiceOverPassesOverAThematicBreak() async {
-    let document = await laidOutReply("Above\n\n---\n\nBelow")
+    let document = await makeStorage("Above\n\n---\n\nBelow")
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
     )
-    surface.reply = document.layout
+    surface.layout = document.layout
     let labels = (surface.accessibilityElements ?? []).map {
         ($0 as? UIAccessibilityElement)?.accessibilityLabel ?? "?"
     }

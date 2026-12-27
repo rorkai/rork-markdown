@@ -12,7 +12,7 @@ struct TableRow {
         let fonts: CoreFontState
 
         let simplification: CoreBlockLayout.Simplification
-        let text: CoreUnitText
+        let text: CoreAttributedText
         let cells: CoreTableRow
     }
 
@@ -24,7 +24,7 @@ struct TableRow {
         case tooNarrow
     }
 
-    private let unit: LayoutUnit
+    private let element: TextElement
     private let style: CoreLayoutStyle
     private let sourceFormulas: Set<UInt32>
 
@@ -37,12 +37,12 @@ struct TableRow {
     /// Creates a row.
     ///
     /// - Parameters:
-    ///   - unit: A unit of a table, which holds the table's record and one row.
+    ///   - element: An element of a table, which holds the table's record and one row.
     ///   - style: The look of the text.
     ///   - sourceFormulas: The formulas that show their source without the core reading them, by
     ///     the offsets of their opening delimiters in the source text.
-    init(unit: LayoutUnit, style: CoreLayoutStyle, sourceFormulas: Set<UInt32> = []) {
-        self.unit = unit
+    init(element: TextElement, style: CoreLayoutStyle, sourceFormulas: Set<UInt32> = []) {
+        self.element = element
         self.style = style
         self.sourceFormulas = sourceFormulas
     }
@@ -51,42 +51,42 @@ struct TableRow {
     ///
     /// - Parameters:
     ///   - column: The index of the cell's column.
-    ///   - unit: A unit of a table, which holds the table's record and one row.
+    ///   - element: An element of a table, which holds the table's record and one row.
     ///   - style: The look of the text.
     /// - Returns: The text of the cell, or `nil` if the row has no such cell.
-    static func spokenText(
+    static func accessibilityText(
         ofColumn column: Int,
-        in unit: LayoutUnit,
+        in element: TextElement,
         style: CoreLayoutStyle
-    ) -> SpokenText? {
-        let row = TableRow(unit: unit, style: style)
+    ) -> AccessibilityText? {
+        let row = TableRow(element: element, style: style)
         guard let records = row.records(ofColumn: column) else {
             return nil
         }
         let text = CoreFontState.simplifyingOnFailure { fonts, simplification in
             try row.text(of: records, fonts: fonts, simplification: simplification)
         }
-        return text.map(SpokenText.init(ofCell:))
+        return text.map(AccessibilityText.init(ofCell:))
     }
 
-    /// The index of the row among the records of the unit.
-    private var row: Int? { unit.records.firstIndex { $0.kind == .row } }
+    /// The index of the row among the records of the element.
+    private var row: Int? { element.records.firstIndex { $0.kind == .row } }
 
     /// Returns the records of a cell, or `nil` if the row has no such cell.
-    private func records(ofColumn column: Int) -> UnitRecords? {
-        guard let row, let cell = unit.records.children(of: row).dropFirst(column).first else {
+    private func records(ofColumn column: Int) -> ElementRecords? {
+        guard let row, let cell = element.records.children(of: row).dropFirst(column).first else {
             return nil
         }
-        return UnitRecords(cell: cell, ofRow: row, in: unit)
+        return ElementRecords(cell: cell, ofRow: row, in: element)
     }
 
     /// Builds the text of the row or of one of its cells.
     private func text(
-        of records: UnitRecords,
+        of records: ElementRecords,
         fonts: CoreFontState,
         simplification: CoreBlockLayout.Simplification
-    ) throws(CoreFontState.Failure) -> CoreUnitText {
-        try fonts.unitText(
+    ) throws(CoreFontState.Failure) -> CoreAttributedText {
+        try fonts.attributedText(
             of: records,
             style: style.simplified(by: simplification),
             width: 0,
@@ -98,7 +98,7 @@ struct TableRow {
 
     /// Lays out the row or one of its cells on lines that do not wrap, or returns `nil` if the core
     /// refuses even its plain text.
-    private func unwrap(_ records: UnitRecords) -> Unwrapped? {
+    private func unwrap(_ records: ElementRecords) -> Unwrapped? {
         CoreFontState.simplifyingOnFailure { fonts, simplification in
             let text = try text(of: records, fonts: fonts, simplification: simplification)
             return Unwrapped(
@@ -126,7 +126,7 @@ struct TableRow {
     ///
     /// - Returns: The cells, or `nil` when the core refuses them.
     mutating func measure() -> CoreTableRow? {
-        let row = unwrap(unit.records)
+        let row = unwrap(element.records)
         if row?.simplification == CoreBlockLayout.Simplification.none {
             unwrapped = row
         }
@@ -157,7 +157,7 @@ struct TableRow {
             block: block ?? CoreBlockLayout(emptyWithWidth: columns.extent.upperBound),
             columns: columns,
             style: style.style.table,
-            isHeader: row.map { unit.records[$0].flags & 1 != 0 } ?? false,
+            isHeader: row.map { element.records[$0].flags & 1 != 0 } ?? false,
             minimumHeight: minimumHeight
         )
     }
@@ -196,7 +196,7 @@ struct TableRow {
         leastWrappingWidth: CGFloat
     ) -> Placement? {
         func place(
-            _ text: CoreUnitText,
+            _ text: CoreAttributedText,
             unwrapped: CoreTableRow?,
             fonts: CoreFontState,
             simplification: CoreBlockLayout.Simplification
@@ -215,8 +215,8 @@ struct TableRow {
             return .placed(
                 try CoreBlockLayout(
                     text: text,
-                    unit: layout,
-                    records: unit.records,
+                    fragment: layout,
+                    records: element.records,
                     style: style.simplified(by: simplification),
                     width: columns.extent.upperBound,
                     fonts: fonts,
@@ -239,7 +239,7 @@ struct TableRow {
             return placement
         }
         return CoreFontState.simplifyingOnFailure { fonts, simplification in
-            let text = try text(of: unit.records, fonts: fonts, simplification: simplification)
+            let text = try text(of: element.records, fonts: fonts, simplification: simplification)
             return try place(text, unwrapped: nil, fonts: fonts, simplification: simplification)
         }
     }

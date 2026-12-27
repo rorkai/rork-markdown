@@ -636,7 +636,7 @@ fn a_table_shows_once_its_delimiter_row_ends_and_a_cell_as_soon_as_its_bytes_arr
 }
 
 #[test]
-fn short_table_rows_add_at_most_as_many_empty_cells_as_the_reply_has_bytes_or_10_000() {
+fn short_table_rows_add_at_most_as_many_empty_cells_as_the_document_has_bytes_or_10_000() {
     let columns = "|a".repeat(1000) + "\n" + &"|-".repeat(1000);
     let text = columns + "\n" + &"x\n".repeat(20);
     let blocks = parsed(&text, true);
@@ -644,7 +644,7 @@ fn short_table_rows_add_at_most_as_many_empty_cells_as_the_reply_has_bytes_or_10
 }
 
 #[test]
-fn a_link_to_a_definition_later_in_the_reply_shows_at_the_finish() {
+fn a_link_to_a_definition_later_in_the_document_shows_at_the_finish() {
     let text = "[a]\n\n[a]: /u\n";
     assert_eq!(
         parsed(text, false),
@@ -657,7 +657,7 @@ fn a_link_to_a_definition_later_in_the_reply_shows_at_the_finish() {
 }
 
 #[test]
-fn reference_links_copy_at_most_as_much_text_as_the_reply_holds_or_100_000_bytes() {
+fn reference_links_copy_at_most_as_much_text_as_the_document_holds_or_100_000_bytes() {
     let text = format!("[a]: /{}\n\nx [a] [a]\n", "d".repeat(60_000));
     let blocks = parsed(&text, true);
     assert_eq!(blocks.matches("link ").count(), 1);
@@ -791,7 +791,7 @@ fn a_number_that_ends_a_line_inside_a_container_reads_as_text_once() {
 }
 
 #[test]
-fn a_reply_that_nests_too_deep_shows_as_plain_text_from_that_line() {
+fn a_document_that_nests_too_deep_shows_as_plain_text_from_that_line() {
     let header = |text: &str| {
         let mut parser = Parser::new();
         let mut consumer = Consumer::new();

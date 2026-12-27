@@ -17,15 +17,15 @@ use std::{fmt::Write as _, fs};
 
 use rork_markdown_core::{Block, MathDelimiters, Parser, Record, RecordKind, Strings};
 use rork_markdown_layout::analysis::grapheme_cluster_ends;
+use rork_markdown_layout::content::{DocumentContent, TextElement};
 use rork_markdown_layout::excerpt;
-use rork_markdown_layout::reply::{LayoutUnit, ReplyLayout};
 
 use super::random::Random;
 
 /// A document and the part of its source that is selected, in UTF-16 code units.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Selection {
-    pub reply: String,
+    pub text: String,
     pub range: Range<u32>,
 }
 
@@ -108,9 +108,9 @@ pub fn report(
 ) -> Result<u8, String> {
     let Range { start, end } = selection.range;
     let mut text = format!(
-        "Case {number} of seed {seed} fails on the selection {start}..{end} of the reply below, because {}\n{:?}\n",
+        "Case {number} of seed {seed} fails on the selection {start}..{end} of the document below, because {}\n{:?}\n",
         super::sentence(problem),
-        selection.reply
+        selection.text
     );
     let _ = write!(
         text,
@@ -134,7 +134,7 @@ fn parse(text: &str) -> Parser {
 }
 
 fn check(selection: &Selection) -> Result<(), String> {
-    let mut parser = parse(&selection.reply);
+    let mut parser = parse(&selection.text);
     let range = &selection.range;
     let markdown = markdown(&mut parser, range);
     let written = shown(&parse(&markdown), &(0..u32::MAX), true);
@@ -147,27 +147,28 @@ fn check(selection: &Selection) -> Result<(), String> {
 
 /// Writes a selection as the platform does, as Markdown and as HTML, and returns the Markdown.
 fn markdown(parser: &mut Parser, range: &Range<u32>) -> String {
-    let mut layout = ReplyLayout::new();
-    let _ = layout.update(parser);
-    let mut selected: Vec<&LayoutUnit> = Vec::new();
-    for index in 0..layout.part_count() {
-        let units = layout
+    let mut content = DocumentContent::new();
+    let _ = content.update(parser);
+    let mut selected: Vec<&TextElement> = Vec::new();
+    for index in 0..content.part_count() {
+        let elements = content
             .part(index)
-            .map_or(&[][..], |(_, units)| units.units());
-        let is_selected = |unit: &LayoutUnit| {
-            unit.records
+            .map_or(&[][..], |(_, elements)| elements.elements());
+        let is_selected = |element: &TextElement| {
+            element
+                .records
                 .first()
                 .is_some_and(|root| touches(root, range))
         };
-        let Some(first) = units.iter().position(|unit| is_selected(unit)) else {
+        let Some(first) = elements.iter().position(|element| is_selected(element)) else {
             continue;
         };
-        let root = units[0].records.first().map(|root| root.kind);
+        let root = elements[0].records.first().map(|root| root.kind);
         if first > 0 && matches!(root, Some(RecordKind::Table | RecordKind::Code)) {
-            selected.push(&units[0]);
+            selected.push(&elements[0]);
         }
-        let units = units[first..].iter().map(|unit| &**unit);
-        selected.extend(units.take_while(|unit| is_selected(unit)));
+        let elements = elements[first..].iter().map(|element| &**element);
+        selected.extend(elements.take_while(|element| is_selected(element)));
     }
     let _ = excerpt::html(&selected, range);
     excerpt::markdown(&selected, range)
@@ -235,7 +236,7 @@ fn compare(selected: &[Shown], written: &[Shown], range: &Range<u32>) -> Result<
     for (before, after) in selected.windows(2).zip(written.windows(2)) {
         if shared(before) != shared(after) + left_out {
             return Err(format!(
-                "{:?} and {:?} are not in the same quotes, items and rows as in the reply",
+                "{:?} and {:?} are not in the same quotes, items and rows as in the document",
                 after[0].text(),
                 after[1].text()
             ));
@@ -638,8 +639,8 @@ const FORMULAS: [&str; 5] = [
 
 /// Builds a document of ordinary blocks and selects a part of it.
 pub fn selection(random: &mut Random) -> Selection {
-    let reply = blocks(random, 0);
-    let places = places(&reply);
+    let text = blocks(random, 0);
+    let places = places(&text);
     let first = random.below(places.len());
     let length = match random.below(4) {
         0 => 1,
@@ -651,14 +652,14 @@ pub fn selection(random: &mut Random) -> Selection {
     let start = places.get(first).map_or(0, |place| place.start);
     let end = places.get(last).map_or(0, |place| place.end);
     Selection {
-        reply,
+        text,
         range: start..end,
     }
 }
 
 /// Returns the source of each character that a reader can select in a document.
-fn places(reply: &str) -> Vec<Range<u32>> {
-    let parser = parse(reply);
+fn places(text: &str) -> Vec<Range<u32>> {
+    let parser = parse(text);
     let source: Vec<u16> = parser.text().encode_utf16().collect();
     let document = parser.document();
     let readers = document.blocks.iter().map(|block| Reader {
@@ -855,17 +856,17 @@ mod tests {
     use super::{Selection, markdown, parse, run, selection};
 
     /// Selects the first occurrence of some text in a document.
-    fn select(reply: &str, selected: &str) -> Selection {
+    fn select(text: &str, selected: &str) -> Selection {
         let offset = |text: &str| u32::try_from(text.encode_utf16().count()).unwrap();
-        let start = offset(&reply[..reply.find(selected).unwrap()]);
+        let start = offset(&text[..text.find(selected).unwrap()]);
         Selection {
-            reply: reply.to_owned(),
+            text: text.to_owned(),
             range: start..start + offset(selected),
         }
     }
 
     fn written(selection: &Selection) -> String {
-        markdown(&mut parse(&selection.reply), &selection.range)
+        markdown(&mut parse(&selection.text), &selection.range)
     }
 
     #[test]
@@ -903,10 +904,10 @@ mod tests {
             ),
             ("- one\n  - > 1. b", "- one\n  - > 1", "- one"),
         ];
-        for (reply, selected, expected) in cases {
-            let selection = select(reply, selected);
-            assert_eq!(written(&selection), expected, "{reply:?}");
-            assert_eq!(run(&selection), Ok(()), "{reply:?}");
+        for (text, selected, expected) in cases {
+            let selection = select(text, selected);
+            assert_eq!(written(&selection), expected, "{text:?}");
+            assert_eq!(run(&selection), Ok(()), "{text:?}");
         }
     }
 
@@ -932,10 +933,10 @@ mod tests {
             ),
             ("- ***\n- Tuesday", "- ***\n- Tuesday", "- ***\n- Tuesday"),
         ];
-        for (reply, selected, expected) in cases {
-            let selection = select(reply, selected);
-            assert_eq!(written(&selection), expected, "{reply:?}");
-            assert_eq!(run(&selection), Ok(()), "{reply:?}");
+        for (text, selected, expected) in cases {
+            let selection = select(text, selected);
+            assert_eq!(written(&selection), expected, "{text:?}");
+            assert_eq!(run(&selection), Ok(()), "{text:?}");
         }
     }
 
@@ -1004,8 +1005,8 @@ mod tests {
                 "**so *it's**",
             ),
         ];
-        for (name, (reply, selected), expected) in cases {
-            let selection = select(reply, selected);
+        for (name, (text, selected), expected) in cases {
+            let selection = select(text, selected);
             assert_eq!(written(&selection), expected, "{name}");
             assert!(run(&selection).is_err(), "{name}");
         }

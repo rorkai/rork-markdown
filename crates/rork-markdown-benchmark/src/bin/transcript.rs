@@ -1,13 +1,13 @@
-//! Streams each document it is given through the core and prints the transcript of its units that
-//! `make check-abi` compares with the Swift program's.
+//! Streams each document it is given through the core and prints the transcript of its elements
+//! that `make check-abi` compares with the Swift program's.
 //!
 //! The arguments are the paths of the documents, which are read in the order given. Each document
-//! streams with math on in the appends that [`appends`] returns, and a layout follows the parser
-//! after each of them. After the finish, the document is reset to generation 2 with its whole text
-//! and finished again.
+//! streams with math on in the appends that [`appends`] returns, and the document's content follows
+//! the parser after each of them. After the finish, the document is reset to generation 2 with its
+//! whole text and finished again.
 //!
-//! The transcript gives what each call changed, with a digest of the units that changed, and every
-//! unit in full after each finish.
+//! The transcript gives what each call changed, with a digest of the elements that changed, and
+//! every element in full after each finish.
 
 use std::fmt::Write;
 use std::fs;
@@ -16,8 +16,10 @@ use std::process::ExitCode;
 
 use rork_markdown_benchmark::appends;
 use rork_markdown_core::{MathDelimiters, Parser, Record};
+use rork_markdown_layout::content::{
+    DocumentContent, DocumentContentChange, PartChange, PartContent, TextElement,
+};
 use rork_markdown_layout::display_list::WritingDirection;
-use rork_markdown_layout::reply::{LayoutUnit, PartChange, PartContent, ReplyChange, ReplyLayout};
 
 fn main() -> ExitCode {
     let paths: Vec<String> = std::env::args().skip(1).collect();
@@ -44,128 +46,132 @@ fn main() -> ExitCode {
 fn stream(name: &str, text: &str, transcript: &mut String) {
     let _ = writeln!(transcript, "document {name}");
     let mut parser = Parser::with_math(MathDelimiters::ALL);
-    let mut layout = ReplyLayout::new();
+    let mut content = DocumentContent::new();
     for (index, piece) in appends(text).iter().enumerate() {
         let _ = parser.push(piece.as_bytes());
         let _ = writeln!(transcript, "append {}", index + 1);
-        let change = layout.update(&mut parser);
-        write_change(&change, &layout, transcript);
+        let change = content.update(&mut parser);
+        write_change(&change, &content, transcript);
     }
     let _ = parser.finish();
     transcript.push_str("finish\n");
-    let change = layout.update(&mut parser);
-    write_change(&change, &layout, transcript);
-    write_units(&layout, transcript);
+    let change = content.update(&mut parser);
+    write_change(&change, &content, transcript);
+    write_elements(&content, transcript);
     let _ = parser.reset(2, text.as_bytes());
     transcript.push_str("reset 2\n");
-    let change = layout.update(&mut parser);
-    write_change(&change, &layout, transcript);
+    let change = content.update(&mut parser);
+    write_change(&change, &content, transcript);
     let _ = parser.finish();
     transcript.push_str("finish\n");
-    let change = layout.update(&mut parser);
-    write_change(&change, &layout, transcript);
-    write_units(&layout, transcript);
+    let change = content.update(&mut parser);
+    write_change(&change, &content, transcript);
+    write_elements(&content, transcript);
 }
 
-/// Writes every unit of the document.
-fn write_units(layout: &ReplyLayout, transcript: &mut String) {
-    for (_, units) in (0..layout.part_count()).filter_map(|index| layout.part(index)) {
-        for unit in units.units() {
-            write_unit(unit, transcript);
+/// Writes every element of the document.
+fn write_elements(content: &DocumentContent, transcript: &mut String) {
+    for (_, elements) in (0..content.part_count()).filter_map(|index| content.part(index)) {
+        for element in elements.elements() {
+            write_element(element, transcript);
         }
     }
 }
 
-fn write_change(change: &ReplyChange, layout: &ReplyLayout, transcript: &mut String) {
+fn write_change(
+    change: &DocumentContentChange,
+    content: &DocumentContent,
+    transcript: &mut String,
+) {
     for part in &change.parts {
-        let Some((id, units)) = layout.part(part.index) else {
+        let Some((id, elements)) = content.part(part.index) else {
             let _ = writeln!(transcript, "part {} has no index", part.id);
             continue;
         };
-        let units = units.units();
+        let elements = elements.elements();
         let (change, first, record) = match part.change {
             PartChange::New => ("new", 0, 0),
             PartChange::Replaced => ("replaced", 0, 0),
-            PartChange::Units { from, record } => ("units", from, record),
+            PartChange::Elements { from, record } => ("units", from, record),
         };
         let mut changed = String::new();
-        for unit in &units[first..units.len() - part.same_unit_count] {
-            write_unit(unit, &mut changed);
+        for element in &elements[first..elements.len() - part.same_element_count] {
+            write_element(element, &mut changed);
         }
         let _ = writeln!(
             transcript,
             "part {id} at {} {change} {first} record {record} of {} same {} fnv1a={:016x}",
             part.index,
-            units.len(),
-            part.same_unit_count,
+            elements.len(),
+            part.same_element_count,
             fnv1a(changed.bytes().map(u64::from))
         );
     }
     for id in &change.removed {
         let _ = writeln!(transcript, "removed {id}");
     }
-    if let Some(start) = layout.hidden_wait() {
+    if let Some(start) = content.hidden_wait() {
         let _ = writeln!(transcript, "waiting {start}");
     }
 }
 
-/// Writes everything that a unit holds, with its text and its strings as digests.
-fn write_unit(unit: &LayoutUnit, transcript: &mut String) {
-    let content = match unit.content {
+/// Writes everything that an element holds, with its text and its strings as digests.
+fn write_element(element: &TextElement, transcript: &mut String) {
+    let content = match element.content {
         PartContent::Text => "text",
         PartContent::Marker => "marker",
         PartContent::Card => "card",
     };
-    let direction = match unit.direction {
+    let direction = match element.direction {
         Some(WritingDirection::LeftToRight) => "left-to-right",
         Some(WritingDirection::RightToLeft) => "right-to-left",
         None => "natural",
     };
-    let (strings, ends) = unit.strings();
+    let (strings, ends) = element.strings();
     let _ = write!(
         transcript,
         "unit {} {content} {direction} first={} digits={} counts={},{},{} images={} strings={},{}",
-        unit.block,
-        unit.first_record,
-        unit.marker_digits,
-        unit.counts.half_ems,
-        unit.counts.paragraphs,
-        unit.counts.line_breaks,
-        unit.has_images,
+        element.block,
+        element.first_record,
+        element.marker_digits,
+        element.counts.half_ems,
+        element.counts.paragraphs,
+        element.counts.line_breaks,
+        element.has_images,
         ends.len(),
         strings.len(),
     );
-    if let Some(children) = &unit.children {
+    if let Some(children) = &element.children {
         let _ = write!(transcript, " children={}..{}", children.start, children.end);
     }
     let _ = writeln!(
         transcript,
         "\n  source {}+{} fnv1a={:016x}",
-        unit.text_start,
-        unit.text.len(),
-        fnv1a(unit.text.iter().copied().map(u64::from))
+        element.text_start,
+        element.text.len(),
+        fnv1a(element.text.iter().copied().map(u64::from))
     );
-    for container in &unit.containers {
+    for container in &element.containers {
         let _ = writeln!(
             transcript,
             "  container {} {} {}",
             container.record, container.position, container.marker_digits
         );
     }
-    for cut in &unit.cuts {
+    for cut in &element.cuts {
         let _ = writeln!(
             transcript,
             "  cut {} {} {}",
             cut.record, cut.first_position, cut.marker_digits
         );
     }
-    for quote in &unit.open_quotes {
+    for quote in &element.open_quotes {
         let _ = writeln!(transcript, "  open-quote {quote}");
     }
-    for record in &unit.card_containers {
+    for record in &element.card_containers {
         write_record("around", record, transcript);
     }
-    for record in &unit.records {
+    for record in &element.records {
         write_record("record", record, transcript);
     }
     let mut start = 0;

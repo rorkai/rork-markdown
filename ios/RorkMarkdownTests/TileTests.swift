@@ -3,23 +3,24 @@ import Testing
 import UIKit
 
 @MainActor
-@Test("Tiles draw the ink of a unit whose box lies far below the visible area")
-func inkFarAboveItsUnitDraws() async throws {
+@Test("Tiles draw the ink of a fragment whose box lies far below the visible area")
+func inkFarAboveItsFragmentDraws() async throws {
     let marks = String(repeating: "\u{0301}", count: 160)
     let viewport: CGFloat = 320
     let hosted = try await HostedSurface(
         text: "An introduction.\n\nA\(marks) rises far above its line.",
         viewportHeight: viewport
     )
-    let units = hosted.document.layout.allUnits()
-    try #require(units.count == 2)
-    let ink = try #require(units[1].layout.verticalInkExtent)
-    try #require(units[1].top > 2 * viewport)
-    try #require(units[1].top + ink.lowerBound < viewport / 4)
+    let fragments = hosted.document.layout.allFragments()
+    try #require(fragments.count == 2)
+    let ink = try #require(fragments[1].layout.verticalInkExtent)
+    try #require(fragments[1].top > 2 * viewport)
+    try #require(fragments[1].top + ink.lowerBound < viewport / 4)
     let scale = hosted.surface.traitCollection.displayScale
     let width = Int(hosted.surface.bounds.width * scale)
     let pixels = hosted.renderedPixels()
-    let rows = Int((units[0].top + units[0].layout.height + 8) * scale)..<Int(viewport * scale)
+    let rows =
+        Int((fragments[0].top + fragments[0].layout.height + 8) * scale)..<Int(viewport * scale)
     let inkRows = rows.count { row in
         (0..<width).contains { pixels[(row * width + $0) * 4 + 3] >= 24 }
     }
@@ -34,12 +35,12 @@ func tilesOfVeryTallInkStayBounded() async throws {
         text: "An introduction.\n\nA\(marks) rises far above its line.",
         viewportHeight: 320
     )
-    let units = hosted.document.layout.allUnits()
-    try #require(units.count == 2 && units[1].layout is CoreBlockLayout)
-    let ink = try #require(units[1].layout.verticalInkExtent)
-    try #require(ink.upperBound - ink.lowerBound > 8 * ReplyLayout.maximumTileHeight)
+    let fragments = hosted.document.layout.allFragments()
+    try #require(fragments.count == 2 && fragments[1].layout is CoreBlockLayout)
+    let ink = try #require(fragments[1].layout.verticalInkExtent)
+    try #require(ink.upperBound - ink.lowerBound > 8 * DocumentLayout.maximumTileHeight)
     try #require(!hosted.tiles.isEmpty)
-    #expect(hosted.tiles.allSatisfy { $0.bounds.height <= ReplyLayout.maximumTileHeight })
+    #expect(hosted.tiles.allSatisfy { $0.bounds.height <= DocumentLayout.maximumTileHeight })
 }
 
 @MainActor
@@ -55,16 +56,16 @@ func tilesBelowAChangeMoveTogether() async throws {
     }
     let short = TestDocument([.paragraph([.text("An opening.")])] + paragraphs)
     let long = TestDocument([.heading(1, [.text("An opening.")])] + paragraphs)
-    let reply = ReplyLayout(width: LayoutSample.width, style: style)
-    reply.show(short)
-    await reply.laidOut()
+    let layout = DocumentLayout(width: LayoutSample.width, style: style)
+    layout.show(short)
+    await layout.waitForLayout()
     let scrollView = UIScrollView(frame: window.bounds)
     window.addSubview(scrollView)
     window.isHidden = false
     let surface = MarkdownSurfaceView(frame: scrollView.bounds)
-    surface.reply = reply
+    surface.layout = layout
     scrollView.addSubview(surface)
-    surface.frame.size.height = reply.height
+    surface.frame.size.height = layout.height
     scrollView.contentSize = surface.frame.size
     scrollView.contentOffset.y = scrollView.bounds.height / 2
     surface.layoutIfNeeded()
@@ -75,11 +76,11 @@ func tilesBelowAChangeMoveTogether() async throws {
             .sorted()
     }
     let before = pixelTops()
-    reply.update(from: short, to: long)
-    await reply.laidOut()
-    surface.frame.size.height = reply.height
+    layout.update(from: short, to: long)
+    await layout.waitForLayout()
+    surface.frame.size.height = layout.height
     surface.layoutIfNeeded()
-    let origin = reply.pixelOrigin * scale
+    let origin = layout.pixelOrigin * scale
     try #require(abs(origin - origin.rounded()) >= 0.25, "\(origin)")
     let after = pixelTops()
     try #require(before.count > 2 && before.count <= after.count)
@@ -120,7 +121,7 @@ func sizeClassChangeDrawsTilesAgain() async throws {
     }
     try #require(ink().red > 100)
     hosted.surface.traitOverrides.horizontalSizeClass = .regular
-    hosted.layOut()
+    hosted.layoutSurface()
     #expect(ink().red == 0)
     #expect(ink().blue > 100)
 }

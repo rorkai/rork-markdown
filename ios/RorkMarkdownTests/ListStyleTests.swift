@@ -17,34 +17,34 @@ extension Bullet {
 
 /// Lays out a document in the style of an environment.
 @MainActor
-private func laidOutReply(
+private func makeLayout(
     of text: String,
     in environment: EnvironmentValues,
     width: CGFloat = LayoutSample.width
-) async -> ReplyLayout {
-    let document = ReplyDocument(
+) async -> DocumentLayout {
+    let document = DocumentStorage(
         width: width,
         style: MarkdownTheme(environment: environment).layoutStyle()
     )
     document.update(text: text, isComplete: true)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     return document.layout
 }
 
-/// Returns the units of a document laid out in the style of an environment.
+/// Returns the fragments of a document laid out in the style of an environment.
 @MainActor
-private func units(
+private func fragments(
     of text: String,
     in environment: EnvironmentValues,
     width: CGFloat = LayoutSample.width
-) async -> [PlacedUnit] {
-    let reply = await laidOutReply(of: text, in: environment, width: width)
-    let units = reply.allUnits()
-    #expect(units.allSatisfy { $0.layout is CoreBlockLayout })
-    return units
+) async -> [PlacedFragment] {
+    let layout = await makeLayout(of: text, in: environment, width: width)
+    let fragments = layout.allFragments()
+    #expect(fragments.allSatisfy { $0.layout is CoreBlockLayout })
+    return fragments
 }
 
-extension UnitLayout {
+extension LayoutFragment {
     /// The shapes that the layout draws beside its text.
     fileprivate var shapes: [TextRectangle] {
         rectangles(lines: lines.indices, scale: 2)
@@ -83,14 +83,14 @@ func listStylePlacesItems() async throws {
     var environment = EnvironmentValues()
     environment.markdownListStyle = MarkdownListStyleBox(ChatListStyle())
     let text = "- One\n  - Two\n\n- [ ] Open\n\n- [x] Done\n\nBetween\n\n1. First\n   - Last"
-    let units = await units(of: text, in: environment)
+    let fragments = await fragments(of: text, in: environment)
     let words = ["One", "Two", "Open", "Done", "First", "Last"]
     let starts = try words.map { word in
-        let unit = units.first { $0.layout.text.contains(word) }
-        return try #require(unit).layout.start(of: word)
+        let fragment = fragments.first { $0.layout.text.contains(word) }
+        return try #require(fragment).layout.start(of: word)
     }
     #expect(zip(starts, [16, 38, 25, 25, 40, 62]).allSatisfy { abs($0 - $1) < 0.01 }, "\(starts)")
-    let shapes = units.flatMap(\.layout.shapes)
+    let shapes = fragments.flatMap(\.layout.shapes)
     let markers = shapes.map { [$0.frame.minX, $0.frame.width] }
     let expected: [[CGFloat]] = [
         [0, 6.3], [21.37, 6.93], [0.3, 15], [0.3, 15], [0.3, 15], [45.37, 6.93],
@@ -105,7 +105,7 @@ func listStylePlacesItems() async throws {
             UIColor(.red),
         ]
     )
-    let gaps = zip(units, units.dropFirst()).map { $1.top - $0.top - $0.layout.height }
+    let gaps = zip(fragments, fragments.dropFirst()).map { $1.top - $0.top - $0.layout.height }
     #expect(gaps.contains { abs($0 - 3) < 0.01 }, "\(gaps)")
 }
 
@@ -125,8 +125,8 @@ func markersKeepTheirSpace(size: DynamicTypeSize) async throws {
         let style = MarkdownTheme(environment: environment).layoutStyle()
         let spacing = style.lists[level: 1, isOrdered: false].markerSpacing
         var count = 0
-        for unit in await units(of: text, in: environment) {
-            let layout = unit.layout
+        for fragment in await fragments(of: text, in: environment) {
+            let layout = fragment.layout
             let characters = layout.text as NSString
             for shape in layout.shapes where shape.kind != .checkMark {
                 let index = try #require(
@@ -165,8 +165,8 @@ func numberWithoutSpacingKeepsItsTabStop() async throws {
     var environment = EnvironmentValues()
     environment.font = .custom("Times New Roman", fixedSize: 16)
     environment.markdownListStyle = MarkdownListStyleBox(TightListStyle())
-    let units = await units(of: "1. " + LayoutSamples.latin, in: environment)
-    let layout = units[0].layout
+    let fragments = await fragments(of: "1. " + LayoutSamples.latin, in: environment)
+    let layout = fragments[0].layout
     let text = layout.text as NSString
     let first = try layout.start(ofCharacterAt: text.range(of: "\t").location + 1)
     let second = try layout.start(ofCharacterAt: layout.start(ofLine: 1))
@@ -199,8 +199,8 @@ func textOfEveryListStartsInOnePlace(family: String?) async throws {
             environment.markdownListStyle = MarkdownListStyleBox(SpacedListStyle(spacing: spacing))
             var starts: Set<CGFloat> = []
             for item in items {
-                for unit in await units(of: item, in: environment) {
-                    starts.insert(try unit.layout.start(of: "word").rounded())
+                for fragment in await fragments(of: item, in: environment) {
+                    starts.insert(try fragment.layout.start(of: "word").rounded())
                 }
             }
             #expect(starts.count == 1, "\(starts) at \(size) with a spacing of \(spacing)")
@@ -214,8 +214,8 @@ func bulletBesideAHeadingHasItsFont() async throws {
     let environment = EnvironmentValues()
     let style = MarkdownTheme(environment: environment).layoutStyle()
     let text = "- # Title\n- Text"
-    let units = await units(of: text, in: environment)
-    let bullets = units.flatMap(\.layout.shapes).map(\.frame)
+    let fragments = await fragments(of: text, in: environment)
+    let bullets = fragments.flatMap(\.layout.shapes).map(\.frame)
     let discs = [style.heading(level: 1).font, style.body.font].map(Bullet.discBounds)
     #expect(bullets.count == 2)
     for (bullet, disc) in zip(bullets, discs) {
@@ -236,8 +236,8 @@ func deepListsLookLikeTheTenthLevel() async throws {
     environment.markdownListStyle = MarkdownListStyleBox(LevelListStyle())
     let text = (0..<12).map { String(repeating: "  ", count: $0) + "- Item" }
         .joined(separator: "\n")
-    let units = await units(of: text, in: environment, width: 1_000)
-    let sizes = units.flatMap(\.layout.shapes).map { shape in
+    let fragments = await fragments(of: text, in: environment, width: 1_000)
+    let sizes = fragments.flatMap(\.layout.shapes).map { shape in
         guard case let .bullet(bullet) = shape.kind else {
             return CGFloat.nan
         }
@@ -272,14 +272,14 @@ func blockQuoteStylePlacesTheLine(
     environment.markdownBlockQuoteStyle = MarkdownBlockQuoteStyleBox(
         ChatQuoteStyle(width: lengths.indent, borderWidth: lengths.border)
     )
-    let units = await units(of: "> One\n>\n> Two\n\n> שלום", in: environment)
-    let quote = units[0].layout
+    let fragments = await fragments(of: "> One\n>\n> Two\n\n> שלום", in: environment)
+    let quote = fragments[0].layout
     let start = try quote.start(of: "One")
     #expect(abs(start - max(lengths.indent, lengths.border)) < 0.01)
     let font = UIFont.systemFont(ofSize: 30)
     let distance = quote.lines[1].baseline - quote.lines[0].baseline
     #expect(abs(distance - font.lineHeight - max(0, font.leading) - 5) < 1, "\(distance)")
-    let rules = [units[0], units[units.count - 1]].map(\.layout.shapes)
+    let rules = [fragments[0], fragments[fragments.count - 1]].map(\.layout.shapes)
     guard lengths.border > 0 else {
         #expect(rules.joined().isEmpty)
         return
@@ -304,23 +304,24 @@ func blockQuoteStylePlacesTheLine(
 func quoteInAListKeepsItsLineClear(text: String) async throws {
     var environment = EnvironmentValues()
     environment.dynamicTypeSize = .accessibility5
-    let reply = await laidOutReply(of: text, in: environment)
-    let unit = try #require(reply.allUnits().first { $0.layout.text.contains("word") }).layout
-    let line = try #require(unit.shapes.first { $0.kind == .rule }).frame
-    let start = try unit.start(of: "word")
+    let layout = await makeLayout(of: text, in: environment)
+    let fragment = try #require(layout.allFragments().first { $0.layout.text.contains("word") })
+        .layout
+    let line = try #require(fragment.shapes.first { $0.kind == .rule }).frame
+    let start = try fragment.start(of: "word")
     #expect(line.maxX < start)
     if text.contains("10.") {
-        let layouts = reply.allUnits().map(\.layout)
+        let layouts = layout.allFragments().map(\.layout)
         let number = try #require(layouts.first { $0.text.contains("10.") }).start(of: "10.")
         let first = try #require(layouts.first { $0.text.contains("first") }).start(of: "first")
         #expect(line.maxX <= number)
         #expect(abs(first - start) < 0.01)
     }
-    let markers = unit.shapes.filter { $0.kind != .rule && $0.frame.minY >= line.minY }
+    let markers = fragment.shapes.filter { $0.kind != .rule && $0.frame.minY >= line.minY }
     #expect(markers.count == (text.contains("[ ]") ? 1 : 0))
     #expect(markers.allSatisfy { line.maxX <= $0.frame.minX })
-    let area = CGRect(x: 0, y: 0, width: reply.width, height: reply.height)
-    for card in reply.cards(in: area) {
+    let area = CGRect(x: 0, y: 0, width: layout.width, height: layout.height)
+    for card in layout.cards(in: area) {
         #expect(abs(card.frame.minX - start) < 0.01)
     }
 }
@@ -331,9 +332,9 @@ func quoteInAListKeepsItsLineClear(text: String) async throws {
 )
 func deepListsAndQuotesLeaveRoomForText() async throws {
     let text = String(repeating: "- > ", count: 10) + "word"
-    let units = await units(of: text, in: EnvironmentValues())
-    let unit = try #require(units.first { $0.layout.text.contains("word") }).layout
-    let start = try unit.start(of: "word")
+    let fragments = await fragments(of: text, in: EnvironmentValues())
+    let fragment = try #require(fragments.first { $0.layout.text.contains("word") }).layout
+    let start = try fragment.start(of: "word")
     #expect(abs(start - LayoutSample.width * 3 / 5) < 0.01, "The text starts at \(start).")
 }
 
@@ -358,22 +359,22 @@ func cardFollowsTheStylesAroundIt(text: String) async throws {
     environment.markdownBlockQuoteStyle = MarkdownBlockQuoteStyleBox(
         ChatQuoteStyle(width: 21, borderWidth: 5)
     )
-    let reply = await laidOutReply(of: text, in: environment)
-    let area = CGRect(x: 0, y: 0, width: reply.width, height: reply.height)
-    let card = try #require(reply.cards(in: area).first).frame
-    var rules = reply.backgrounds(in: area).filter { $0.background.cornerRadius == 0 }
+    let layout = await makeLayout(of: text, in: environment)
+    let area = CGRect(x: 0, y: 0, width: layout.width, height: layout.height)
+    let card = try #require(layout.cards(in: area).first).frame
+    var rules = layout.backgrounds(in: area).filter { $0.background.cornerRadius == 0 }
         .map { TextRectangle(kind: .rule, frame: $0.frame, color: $0.background.color) }
     #expect(rules.count == (text.contains(">") ? 1 : 0))
-    for unit in reply.allUnits() where unit.card == nil {
-        if unit.layout.text.contains("Text") {
-            let start = try unit.layout.start(of: "Text")
+    for fragment in layout.allFragments() where fragment.card == nil {
+        if fragment.layout.text.contains("Text") {
+            let start = try fragment.layout.start(of: "Text")
             #expect(abs(start - card.minX) < 0.01, "\(start) above or below \(card)")
         }
-        for shape in unit.layout.shapes {
+        for shape in fragment.layout.shapes {
             switch shape.kind {
             case .rule:
                 var rule = shape
-                rule.frame.origin.y += unit.top
+                rule.frame.origin.y += fragment.top
                 rules.append(rule)
             case let .bullet(bullet):
                 #expect(abs(shape.frame.width - 6.3 * bullet.relativeWidth) < 0.01)

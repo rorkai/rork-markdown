@@ -37,7 +37,7 @@ pub struct RmdFormula {
     /// before the separator that ends the paragraph there.
     pub end: u32,
     /// The formula's identity, which is the offset of its opening delimiter in the source text, in
-    /// UTF-16 code units, and which its pieces in the display list keep.
+    /// UTF-16 code units, and which its inline boxes in the display list keep.
     pub identity: u32,
     /// Whether the formula's closing delimiter has arrived.
     pub closed: bool,
@@ -272,7 +272,7 @@ pub(crate) struct BoxKey {
 
 /// What a closed formula lays out as.
 #[derive(Clone, Debug)]
-pub(crate) enum Shown {
+pub(crate) enum FormulaContent {
     /// The formula's box.
     Typeset(Arc<Typeset>),
     /// The formula's text, because it cannot be typeset.
@@ -281,7 +281,7 @@ pub(crate) enum Shown {
 
 /// One formula that a [`BoxCache`] keeps, with the time it was last used and the bytes it takes.
 struct Entry {
-    shown: Shown,
+    shown: FormulaContent,
     used: u64,
     bytes: usize,
 }
@@ -321,7 +321,7 @@ impl BoxCache {
 
     /// Returns what the formula kept under `key` lays out as, and marks it as the one used most
     /// recently.
-    pub(crate) fn get(&mut self, key: &BoxKey) -> Option<Shown> {
+    pub(crate) fn get(&mut self, key: &BoxKey) -> Option<FormulaContent> {
         self.clock += 1;
         let entry = self.entries.get_mut(key)?;
         let shared = self.order.remove(&entry.used)?;
@@ -332,7 +332,7 @@ impl BoxCache {
 
     /// Keeps what the formula under `key` lays out as, and drops the formulas used least recently
     /// until the cache fits its limit. A formula larger than the limit is not kept.
-    pub(crate) fn insert(&mut self, key: BoxKey, shown: Shown) {
+    pub(crate) fn insert(&mut self, key: BoxKey, shown: FormulaContent) {
         let bytes = Self::cost(&key, &shown);
         if bytes > self.limit {
             return;
@@ -370,7 +370,7 @@ impl BoxCache {
 
     /// Returns about how many bytes a formula under `key` takes in the cache, counting the
     /// capacity of each buffer and the counts of each `Arc`.
-    fn cost(key: &BoxKey, shown: &Shown) -> usize {
+    fn cost(key: &BoxKey, shown: &FormulaContent) -> usize {
         let counts = 2 * mem::size_of::<usize>();
         let kept = mem::size_of::<Entry>()
             + counts
@@ -380,7 +380,7 @@ impl BoxCache {
             + key.content.capacity()
             + key.language.as_ref().map_or(0, String::capacity);
         kept + match shown {
-            Shown::Typeset(typeset) => {
+            FormulaContent::Typeset(typeset) => {
                 let layout = &typeset.layout;
                 counts
                     + mem::size_of::<Typeset>()
@@ -390,7 +390,7 @@ impl BoxCache {
                     + layout.rows.capacity() * mem::size_of::<FormulaRow>()
                     + typeset.glyph_fonts.capacity() * mem::size_of::<u16>()
             }
-            Shown::Source => 0,
+            FormulaContent::Source => 0,
         }
     }
 

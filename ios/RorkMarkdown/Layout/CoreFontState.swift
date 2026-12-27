@@ -136,11 +136,11 @@ package final class CoreFontState: Sendable {
         /// overlap the line before it.
         package var lineSpacing: CGFloat
 
-        /// The space in points above the first line, which a ``CoreUnitLayout`` adds between two
-        /// paragraphs and a display list does not.
+        /// The space in points above the first line, which a ``CoreLayoutFragment`` adds between
+        /// two paragraphs and a display list does not.
         package var paragraphSpacingBefore: CGFloat
 
-        /// The space in points below the last line, which a ``CoreUnitLayout`` adds between two
+        /// The space in points below the last line, which a ``CoreLayoutFragment`` adds between two
         /// paragraphs and a display list does not.
         package var paragraphSpacing: CGFloat
 
@@ -190,7 +190,7 @@ package final class CoreFontState: Sendable {
         package var range: Range<Int>
 
         /// The offset of the formula's opening delimiter in the source text, in UTF-16 code units,
-        /// which the formula's pieces in the display list keep.
+        /// which the formula's inline boxes in the display list keep.
         package var identity: UInt32
 
         /// Whether the formula's closing delimiter has arrived.
@@ -316,7 +316,7 @@ package final class CoreFontState: Sendable {
         /// The offset of the attachment's U+FFFC in the paragraph's UTF-8 text.
         package var offset: Int
 
-        /// The attachment's identity, which its piece in the display list keeps.
+        /// The attachment's identity, which its inline box in the display list keeps.
         package var identity: UInt32
 
         /// The width of the box in points, at least 0.
@@ -383,8 +383,8 @@ package final class CoreFontState: Sendable {
     /// the core walks the list from its start for each grapheme cluster that it looks up.
     private let cascades = Mutex([CascadeKey: Cascade]())
 
-    /// The state that a document lays out its next unit with, or `nil` when the core was built for
-    /// another version of the C ABI or cannot create a state.
+    /// The state that a document lays out its next element with, or `nil` when the core was built
+    /// for another version of the C ABI or cannot create a state.
     ///
     /// Read it once for each layout, because a new state can take its place, as
     /// ``SharedFontStates/stateForLayout()`` describes. Any thread can lay out with it and add
@@ -1014,9 +1014,9 @@ package final class CoreFontState: Sendable {
     ///
     /// The runs cover the text in order without gaps, and each names a font that ``add(_:)``
     /// added to this state. Empty text gives a display list without line groups. A paragraph with
-    /// formulas lays each one out as pieces of its display list, or as its text when the core
+    /// formulas lays each one out as inline boxes of its display list, or as its text when the core
     /// cannot typeset it, which ``CoreDisplayList/formulasShownAsSource()`` then names. Each
-    /// attachment is one piece. The attachments come in the order of the text, outside the
+    /// attachment is one inline box. The attachments come in the order of the text, outside the
     /// formulas.
     ///
     /// - Throws: ``Failure/status(_:)`` if the core refuses the runs, the formulas, the
@@ -1136,7 +1136,7 @@ package final class CoreFontState: Sendable {
         return CoreDisplayList(taking: displayList)
     }
 
-    /// Lays out the text of a unit that the core built with this state.
+    /// Lays out the text of an element that the core built with this state.
     ///
     /// - Parameters:
     ///   - text: The text.
@@ -1144,19 +1144,19 @@ package final class CoreFontState: Sendable {
     ///     card of its own.
     /// - Returns: The lines and what lies on them.
     /// - Throws: ``Failure/status(_:)`` if the core refuses the text.
-    func unitLayout(
-        of text: CoreUnitText,
+    func layoutFragment(
+        of text: CoreAttributedText,
         scrollsFormulas: Bool
-    ) throws(Failure) -> CoreUnitLayout {
+    ) throws(Failure) -> CoreLayoutFragment {
         var layout: OpaquePointer?
-        let status = withUnit(of: text) { unit in
-            unit.scrolls_formulas = scrollsFormulas
-            return rmd_unit_layout_create(state, &unit, &layout)
+        let status = withLayoutInput(of: text) { input in
+            input.scrolls_formulas = scrollsFormulas
+            return rmd_layout_fragment_create(state, &input, &layout)
         }
         guard status == RMD_OK, let layout else {
             throw .status(status)
         }
-        return try CoreUnitLayout(taking: layout)
+        return try CoreLayoutFragment(taking: layout)
     }
 
     /// Lays out the cells of a table row on lines that do not wrap.
@@ -1164,9 +1164,9 @@ package final class CoreFontState: Sendable {
     /// - Parameter text: The text of the row, which the core built with this state.
     /// - Returns: The cells with the widths of their text.
     /// - Throws: ``Failure/status(_:)`` if the core refuses the text.
-    func unwrappedRow(of text: CoreUnitText) throws(Failure) -> CoreTableRow {
+    func unwrappedRow(of text: CoreAttributedText) throws(Failure) -> CoreTableRow {
         var row: OpaquePointer?
-        let status = withUnit(of: text) { rmd_table_row_create(state, &$0, &row) }
+        let status = withLayoutInput(of: text) { rmd_table_row_create(state, &$0, &row) }
         guard status == RMD_OK, let row else {
             throw .status(status)
         }
@@ -1189,13 +1189,13 @@ package final class CoreFontState: Sendable {
     ///   part of a formula that no line can break is wider than its column.
     /// - Throws: ``Failure/status(_:)`` if the core refuses the text.
     func rowLayout(
-        of text: CoreUnitText,
+        of text: CoreAttributedText,
         unwrapped: CoreTableRow?,
         in columns: TableColumns,
         cells: [RmdCellWidths],
         borderWidth: CGFloat,
         leastWrappingWidth: CGFloat
-    ) throws(Failure) -> CoreUnitLayout? {
+    ) throws(Failure) -> CoreLayoutFragment? {
         let places = columns.widths.indices.prefix(text.cells.count).map { column in
             RmdCellPlacement(
                 left: columns.textEdge(ofColumn: column),
@@ -1214,11 +1214,11 @@ package final class CoreFontState: Sendable {
                 least_wrapping_width: leastWrappingWidth,
                 is_right_to_left: columns.isRightToLeft
             )
-            return withUnit(of: text) { unit in
+            return withLayoutInput(of: text) { input in
                 withExtendedLifetime(unwrapped) {
-                    rmd_unit_layout_create_row(
+                    rmd_layout_fragment_create_row(
                         state,
-                        &unit,
+                        &input,
                         unwrapped?.pointer,
                         &placement,
                         &layout
@@ -1232,20 +1232,20 @@ package final class CoreFontState: Sendable {
         guard let layout else {
             return nil
         }
-        return try CoreUnitLayout(taking: layout)
+        return try CoreLayoutFragment(taking: layout)
     }
 
     /// Calls a closure with text and what the core asks this state for while it lays it out.
-    private func withUnit(
-        of text: CoreUnitText,
-        _ body: (inout RmdUnit) -> RmdStatus
+    private func withLayoutInput(
+        of text: CoreAttributedText,
+        _ body: (inout RmdLayoutInput) -> RmdStatus
     ) -> RmdStatus {
         withExtendedLifetime(text) {
-            var unit = text.contents.unit
-            unit.context = Unmanaged.passUnretained(self).toOpaque()
-            unit.sized_font = Self.sizedFont
-            unit.splits_ligature = Self.splitsLigature
-            return body(&unit)
+            var input = text.contents.input
+            input.context = Unmanaged.passUnretained(self).toOpaque()
+            input.sized_font = Self.sizedFont
+            input.splits_ligature = Self.splitsLigature
+            return body(&input)
         }
     }
 
@@ -1264,8 +1264,8 @@ package final class CoreFontState: Sendable {
         return state.splitsLigature(in: characters, at: change, font: font)
     }
 
-    /// Returns whether Core Text starts a glyph at a change of look inside a glyph of the core,
-    /// because it splits a ligature there.
+    /// Returns whether Core Text starts a glyph at a change of attributes inside a glyph of the
+    /// core, because it splits a ligature there.
     ///
     /// Core Text gives all the letters around the glyph the font that the core drew it in, because
     /// fallback depends on the text before them. It splits a ligature alike for any attribute that

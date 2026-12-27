@@ -4,24 +4,24 @@ import UIKit
 
 /// Lays out a document with every math delimiter on.
 @MainActor
-private func mathReply(
+private func makeMathStorage(
     _ text: String,
     width: CGFloat = LayoutSample.width,
     isComplete: Bool = true
-) async -> ReplyDocument {
-    let document = ReplyDocument(
+) async -> DocumentStorage {
+    let document = DocumentStorage(
         width: width,
         style: TextSize.standard.style,
         mathDelimiters: .all
     )
     document.update(text: text, isComplete: isComplete)
-    await document.layout.laidOut()
+    await document.layout.waitForLayout()
     return document
 }
 
 @MainActor
 @Test(
-    "Copied formulas are the TeX of the reply with its delimiters",
+    "Copied formulas are the TeX of the document with its delimiters",
     arguments: [
         ("Let $x^2$ and \\(y\\) be.", nil),
         ("$$\nx = 1 \\\\\ny = 2\n$$", nil),
@@ -40,10 +40,10 @@ private func mathReply(
     ] as [(String, String?)]
 )
 func copiedFormulasAreTheirSource(sample: (source: String, copy: String?)) async throws {
-    let reply = await mathReply(sample.source).layout
-    let start = try #require(reply.textStart)
-    let end = try #require(reply.textEnd)
-    let copy = reply.copiedText(from: start, to: end)
+    let layout = await makeMathStorage(sample.source).layout
+    let start = try #require(layout.textStart)
+    let end = try #require(layout.textEnd)
+    let copy = layout.copiedText(from: start, to: end)
     #expect(copy == sample.copy ?? sample.source)
 }
 
@@ -60,45 +60,45 @@ func copiedFormulasAreTheirSource(sample: (source: String, copy: String?)) async
     ] as [(String, String?)]
 )
 func openFormulaCopiesItsSource(sample: (source: String, copy: String?)) async throws {
-    let reply = await mathReply(sample.source, isComplete: false).layout
-    let start = try #require(reply.textStart)
-    let end = try #require(reply.textEnd)
-    #expect(reply.copiedText(from: start, to: end) == sample.copy ?? sample.source)
+    let layout = await makeMathStorage(sample.source, isComplete: false).layout
+    let start = try #require(layout.textStart)
+    let end = try #require(layout.textEnd)
+    #expect(layout.copiedText(from: start, to: end) == sample.copy ?? sample.source)
 }
 
 @MainActor
 @Test("A selection that touches a formula takes in all of it")
 func selectionTakesInWholeFormulas() async throws {
-    let reply = await mathReply("Let $a + b$ be.\n\n$$x + y$$").layout
-    let start = try #require(reply.textStart)
-    let end = try #require(reply.textEnd)
+    let layout = await makeMathStorage("Let $a + b$ be.\n\n$$x + y$$").layout
+    let start = try #require(layout.textStart)
+    let end = try #require(layout.textEnd)
     let inline = try #require(
-        reply.characterAlignedRange(
-            from: ReplyTextPosition(unit: start.unit, offset: 6),
-            to: ReplyTextPosition(unit: start.unit, offset: 8)
+        layout.characterAlignedRange(
+            from: DocumentTextPosition(fragment: start.fragment, offset: 6),
+            to: DocumentTextPosition(fragment: start.fragment, offset: 8)
         )
     )
-    #expect(reply.copiedText(from: inline.start, to: inline.end) == "$a + b$")
-    #expect(reply.position(inline.start, movedByCharacters: 1) == inline.end)
-    #expect(reply.position(inline.end, movedByCharacters: -1) == inline.start)
+    #expect(layout.copiedText(from: inline.start, to: inline.end) == "$a + b$")
+    #expect(layout.position(inline.start, movedByCharacters: 1) == inline.end)
+    #expect(layout.position(inline.end, movedByCharacters: -1) == inline.start)
 
     let display = try #require(
-        reply.characterAlignedRange(
-            from: ReplyTextPosition(unit: end.unit, offset: 1),
-            to: ReplyTextPosition(unit: end.unit, offset: 2)
+        layout.characterAlignedRange(
+            from: DocumentTextPosition(fragment: end.fragment, offset: 1),
+            to: DocumentTextPosition(fragment: end.fragment, offset: 2)
         )
     )
-    #expect(reply.copiedText(from: display.start, to: display.end) == "$$x + y$$")
+    #expect(layout.copiedText(from: display.start, to: display.end) == "$$x + y$$")
 }
 
 @MainActor
 @Test("A double tap on either side of a formula finds the whole formula as a word")
 func formulaIsOneWord() async throws {
-    let document = await mathReply("Let $a + b$ be")
+    let document = await makeMathStorage("Let $a + b$ be")
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
     )
-    surface.reply = document.layout
+    surface.layout = document.layout
     let words = surface.tokenizer
     let forward = UITextDirection.storage(.forward)
     let backward = UITextDirection.storage(.backward)
@@ -134,11 +134,11 @@ func formulaIsOneWord() async throws {
 @MainActor
 @Test("Punctuation around a formula is not part of the formula's word")
 func punctuationIsNotPartOfAFormulasWord() async throws {
-    let document = await mathReply("Use ($+$) here")
+    let document = await makeMathStorage("Use ($+$) here")
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
     )
-    surface.reply = document.layout
+    surface.layout = document.layout
     let words = surface.tokenizer
     func position(_ offset: Int) throws -> UITextPosition {
         try #require(surface.position(from: surface.beginningOfDocument, offset: offset))
@@ -166,11 +166,11 @@ func punctuationIsNotPartOfAFormulasWord() async throws {
 @Test("An open formula that ends with a line break takes no line after it")
 func openFormulaEndsOnItsLine() async throws {
     let layouts = [
-        await mathReply("Let \\(x + y\n\\fra", isComplete: false),
-        await mathReply("Let \\(x + y", isComplete: false),
+        await makeMathStorage("Let \\(x + y\n\\fra", isComplete: false),
+        await makeMathStorage("Let \\(x + y", isComplete: false),
     ].map(\.layout)
-    #expect(layouts.map { $0.allUnits().first?.layout.lines.count } == [1, 1])
-    let layout = try #require(layouts[0].allUnits().first?.layout)
+    #expect(layouts.map { $0.allFragments().first?.layout.lines.count } == [1, 1])
+    let layout = try #require(layouts[0].allFragments().first?.layout)
     let formula = try #require(layout.formulas.first?.range)
     let frame = try #require(layout.selectionRects(in: formula).first?.rect)
     for place in [0.2, 0.8] {
@@ -190,11 +190,11 @@ func wordMovesStopAtFormulas() async throws {
         ("Sign:$+$\n\nEnd", 9, .storage(.backward), 8),
     ]
     for (text, offset, direction, stop) in samples {
-        let document = await mathReply(text)
+        let document = await makeMathStorage(text)
         let surface = MarkdownSurfaceView(
             frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
         )
-        surface.reply = document.layout
+        surface.layout = document.layout
         let start = surface.beginningOfDocument
         let position = try #require(surface.position(from: start, offset: offset))
         let boundary = try #require(
@@ -212,7 +212,7 @@ func tapFindsTheNearerEndOfAFormula() async throws {
         ("Let \\(x+👍🏽\\)שלום", true, 0.3), ("שלום \\(abc👍🏽abc\\) סוף", true, 0.7),
     ]
     for (text, showsSource, start) in samples {
-        let layout = try #require(await mathReply(text).layout.allUnits().first?.layout)
+        let layout = try #require(await makeMathStorage(text).layout.allFragments().first?.layout)
         #expect(layout.formulas.first?.showsSource == showsSource)
         let formula = try #require(layout.formulas.first?.range)
         let frame = layout.selectionRects(in: formula).reduce(CGRect.null) { $0.union($1.rect) }
@@ -231,17 +231,17 @@ func tapFindsTheNearerEndOfAFormula() async throws {
 @Test("A move by lines passes through a formula that wraps")
 func linesPassThroughAWrappedFormula() async throws {
     let terms = (1...30).map { "x_{\($0)}" }.joined(separator: " + ")
-    let reply = await mathReply("Let $\(terms)$ be the sum.\n\nEnd").layout
-    let end = try #require(reply.textEnd)
-    var position = try #require(reply.textStart)
-    let lines = try #require(reply.resolve(position)?.unit.layout.lines.count)
+    let layout = await makeMathStorage("Let $\(terms)$ be the sum.\n\nEnd").layout
+    let end = try #require(layout.textEnd)
+    var position = try #require(layout.textStart)
+    let lines = try #require(layout.resolve(position)?.fragment.layout.lines.count)
     #expect(lines > 3)
-    for _ in 0..<lines where position.unit != end.unit {
-        position = try #require(reply.position(position, movedByLines: 1))
+    for _ in 0..<lines where position.fragment != end.fragment {
+        position = try #require(layout.position(position, movedByLines: 1))
     }
-    #expect(position.unit == end.unit)
+    #expect(position.fragment == end.fragment)
     for _ in 0..<lines where position.offset != "Let ".count {
-        position = try #require(reply.position(position, movedByLines: -1))
+        position = try #require(layout.position(position, movedByLines: -1))
     }
     #expect(position.offset == "Let ".count)
 }
@@ -249,7 +249,7 @@ func linesPassThroughAWrappedFormula() async throws {
 @MainActor
 @Test("VoiceOver reads each formula in words, in the language of the text around it")
 func voiceOverReadsFormulasInWords() async {
-    let document = await mathReply(
+    let document = await makeMathStorage(
         """
         ## Roots of a\\(x\\)b
 
@@ -269,7 +269,7 @@ func voiceOverReadsFormulasInWords() async {
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
     )
-    surface.reply = document.layout
+    surface.layout = document.layout
     let elements = (surface.accessibilityElements ?? []).compactMap {
         $0 as? UIAccessibilityElement
     }
@@ -297,13 +297,13 @@ func voiceOverReadsFormulasInWords() async {
 @MainActor
 @Test("A heading with a formula inside a quote or a list item is one heading")
 func nestedHeadingIsOneElement() async {
-    let document = await mathReply(
+    let document = await makeMathStorage(
         "> Above $a$\n>\n> ## Roots of $x$ and $y$\n>\n> Let $b$ be.\n\n- # Step $n$"
     )
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
     )
-    surface.reply = document.layout
+    surface.layout = document.layout
     let elements = (surface.accessibilityElements ?? []).compactMap {
         $0 as? UIAccessibilityElement
     }
@@ -326,11 +326,11 @@ func tableWordsTellTheLanguageOfAFormula() async {
         ("```\nДлина и ширина комнаты\n```", "en"),
     ]
     for (block, language) in samples {
-        let document = await mathReply("\(block)\n\n$$c$$")
+        let document = await makeMathStorage("\(block)\n\n$$c$$")
         let surface = MarkdownSurfaceView(
             frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
         )
-        surface.reply = document.layout
+        surface.layout = document.layout
         let formula = surface.accessibilityElements?.last as? UIAccessibilityElement
         #expect(formula?.accessibilityLanguage == language)
     }

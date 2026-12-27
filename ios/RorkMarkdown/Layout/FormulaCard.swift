@@ -24,19 +24,19 @@ package struct FormulaPieceID: Hashable, Sendable {
 /// A part of a formula that is wider than its line and scrolls sideways on a card of its own.
 ///
 /// The card has the line to itself. It takes the line's glyphs, the rules of the formula, and the
-/// strikethroughs and underlines with it, while quote bars stay with the unit.
+/// strikethroughs and underlines with it, while quote bars stay with the fragment.
 package struct FormulaCard: Equatable, Sendable {
     /// Names the part.
     package let id: FormulaPieceID
 
-    /// The index of the line in ``UnitLayout/lines``.
+    /// The index of the line in ``LayoutFragment/lines``.
     package let line: Int
 
-    /// The area that shows the formula, in the unit's coordinates.
+    /// The area that shows the formula, in the fragment's coordinates.
     package let frame: CGRect
 
     /// Where the formula lies before the reader scrolls it, in points from the left edge of the
-    /// unit.
+    /// fragment.
     ///
     /// It starts at the left edge of ``frame`` and goes on past its right edge.
     package let content: Range<CGFloat>

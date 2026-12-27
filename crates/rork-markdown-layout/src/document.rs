@@ -40,7 +40,7 @@
 //! use rork_markdown_layout::document::{
 //!     BlockValues, DocumentLayout, DocumentOptions, DocumentStyle, Host,
 //! };
-//! use rork_markdown_layout::reply::{LayoutUnit as TextElement, ReplyLayout as DocumentContent};
+//! use rork_markdown_layout::content::{DocumentContent, TextElement};
 //!
 //! struct App;
 //!
@@ -88,7 +88,7 @@
 //! assert_eq!(places[1].top, places[0].height + 11.0);
 //! ```
 //!
-//! [`DocumentContent`]: crate::reply::ReplyLayout
+//! [`DocumentContent`]: crate::content::DocumentContent
 
 mod anchor;
 mod block;
@@ -115,7 +115,7 @@ use std::sync::Arc;
 use rork_markdown_core::TextCounts;
 
 use crate::block_text::ImageRequest;
-use crate::reply::LayoutUnit as TextElement;
+use crate::content::TextElement;
 
 pub use block::{CardInsets, CardKind, Fragment, FragmentMetrics, MeasuredTable};
 pub use first::RecentLayouts;
@@ -132,7 +132,7 @@ use first::{FirstLayout, FirstScreen};
 use queue::Queue;
 
 /// How deep in points the ink of two neighbors may overlap before one of them moves.
-const INK_TOLERANCE: f64 = crate::unit::INK_TOLERANCE;
+const INK_TOLERANCE: f64 = crate::fragment::INK_TOLERANCE;
 
 /// The most UTF-16 code units of source in an element that a host lays out while a frame waits.
 const LARGEST_FRAME_ELEMENT: usize = 2_048;

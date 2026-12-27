@@ -169,7 +169,7 @@ pub fn matches_comrak(document: &Document, text: &str) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "the finished reply holds other content than comrak finds\n  comrak: {}\n  parser: {}",
+        "the finished document holds other content than comrak finds\n  comrak: {}\n  parser: {}",
         expected.join("\n          "),
         found.join("\n          ")
     ))

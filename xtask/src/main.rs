@@ -55,9 +55,9 @@ Commands:
   spec <commonmark> <gfm>   Check the core parser against the examples of a CommonMark spec and
                             the extension examples of a GitHub Flavored Markdown spec, as make
                             check-spec does after it downloads the pinned specs.
-  fuzz [documents...]       Stream seeded random replies into the core parser in random chunks
-                            and check what the platform sees, cutting some replies from the
-                            documents. Pass --spec with a CommonMark spec to cut replies from
+  fuzz [documents...]       Stream seeded random texts into the core parser in random chunks
+                            and check what the platform sees, cutting some texts from the
+                            documents. Pass --spec with a CommonMark spec to cut texts from
                             its examples too, --seed to repeat a run, one of --cases, --seconds
                             or --case to choose the cases, and --output with a directory for the
                             failing case.
@@ -65,12 +65,12 @@ Commands:
                             font that --font names and the text fonts, and check that neither
                             panics, that the crate's limits hold and that each layout is finite.
                             It takes the options of fuzz apart from --spec.
-  fuzz-excerpts             Select parts of seeded random replies and check that the Markdown of
+  fuzz-excerpts             Select parts of seeded random texts and check that the Markdown of
                             each shows the same text with the same formatting. It takes the
                             options of fuzz apart from --spec.
   compare-geometry <before> <after>
                             List what lies elsewhere in the second of two folders that make
-                            reply-geometry wrote. Pass --tolerance to leave out differences of
+                            document-geometry wrote. Pass --tolerance to leave out differences of
                             at most that many points.
   tables <categories> <case-folding> <entities> <grapheme-breaks> <east-asian-widths>
                             Write the core's character tables from DerivedGeneralCategory.txt,

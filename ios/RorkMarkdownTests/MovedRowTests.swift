@@ -18,7 +18,7 @@ private func drawnFrames(of surface: MarkdownSurfaceView) -> Set<CGRect> {
 /// Returns whether each paragraph of a view's document on screen has a layer that drew it.
 @MainActor
 private func showsTextOnScreen(_ surface: MarkdownSurfaceView) -> Bool {
-    guard let window = surface.window, let reply = surface.reply else {
+    guard let window = surface.window, let layout = surface.layout else {
         return false
     }
     let visible = window.convert(window.bounds, to: surface).intersection(surface.bounds)
@@ -26,8 +26,8 @@ private func showsTextOnScreen(_ surface: MarkdownSurfaceView) -> Bool {
         return true
     }
     let drawn = drawnFrames(of: surface)
-    return reply.units(in: visible).allSatisfy { unit in
-        drawn.contains { $0.contains(CGPoint(x: 1, y: unit.top + unit.layout.height / 2)) }
+    return layout.fragments(in: visible).allSatisfy { fragment in
+        drawn.contains { $0.contains(CGPoint(x: 1, y: fragment.top + fragment.layout.height / 2)) }
     }
 }
 
@@ -59,19 +59,19 @@ private struct DistantCell {
     let scrollView: UIScrollView
     let cell: UIView
     let surface: MarkdownSurfaceView
-    let document: ReplyDocument
+    let document: DocumentStorage
 
     init(adjustsScroll: Bool, name: String = "Line") async throws {
-        document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+        document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
         document.update(text: text(name, lineCount: 200), isComplete: true)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         window = try makeWindow()
         window.frame = window.frame.insetBy(dx: 0, dy: 100)
         let height = document.layout.height
         cell = UIView(frame: CGRect(x: 0, y: -3_000, width: LayoutSample.width, height: height))
         surface = MarkdownSurfaceView(frame: cell.bounds)
         surface.keepsVisibleContentInPlace = adjustsScroll
-        surface.reply = document.layout
+        surface.layout = document.layout
         cell.addSubview(surface)
         scrollView = UIScrollView(frame: window.bounds)
         scrollView.addSubview(cell)
@@ -254,11 +254,11 @@ func shorterScrollViewLaysOutTheTextItJumpsTo() async throws {
     let distant = try await DistantCell(adjustsScroll: false)
     let jobs = HeldJobs()
     let document = TestDocument((0..<200).map { .paragraph([.text("Line \($0)")]) })
-    let reply = unlaidOut(document, jobs: jobs)
-    reply.synchronousBudget = .zero
-    distant.surface.reply = reply
-    distant.surface.frame.size.height = reply.height
-    distant.scrollView.contentSize.height = reply.height
+    let layout = makePendingLayout(document, jobs: jobs)
+    layout.synchronousBudget = .zero
+    distant.surface.layout = layout
+    distant.surface.frame.size.height = layout.height
+    distant.scrollView.contentSize.height = layout.height
     await distant.moveCell(to: 0)
     let height = distant.scrollView.frame.height
     await distant.resizeScrollView(to: height / 4)
@@ -266,7 +266,7 @@ func shorterScrollViewLaysOutTheTextItJumpsTo() async throws {
     CATransaction.flush()
 
     let top = distant.surface.convert(CGPoint.zero, from: distant.window).y
-    #expect(!reply.needsLayout(in: top..<top + height))
+    #expect(!layout.needsLayout(in: top..<top + height))
     #expect(showsTextOnScreen(distant.surface))
 }
 
@@ -312,7 +312,7 @@ func widerScrollViewShowsTheTextAroundTheReader() async throws {
     await distant.resizeScrollView(to: distant.scrollView.frame.height / 4)
     distant.surface.frame.size.width *= 2
     distant.surface.layoutIfNeeded()
-    await distant.document.layout.laidOut()
+    await distant.document.layout.waitForLayout()
     distant.surface.frame.size.height = distant.surface.intrinsicContentSize.height
     CATransaction.flush()
 
@@ -335,10 +335,10 @@ func movedViewShowsItsTextInASlidingPage() async throws {
 
 @MainActor
 @Test(
-    "A reply that moves above the screen from it or from below keeps the reader's place",
+    "A document that moves above the screen from it or from below keeps the reader's place",
     arguments: [0.0, 1_500.0]
 )
-func replyThatMovedAboveTheScreenKeepsThePlace(distanceBelowTop: CGFloat) async throws {
+func documentThatMovedAboveTheScreenKeepsThePlace(distanceBelowTop: CGFloat) async throws {
     let distant = try await DistantCell(adjustsScroll: true)
     let height = distant.cell.frame.height
     distant.scrollView.contentSize.height = height + 3_000
@@ -349,7 +349,7 @@ func replyThatMovedAboveTheScreenKeepsThePlace(distanceBelowTop: CGFloat) async 
 
     let longerText = text("Line", lineCount: 210)
     distant.document.update(text: longerText, isComplete: true)
-    await distant.document.layout.laidOut()
+    await distant.document.layout.waitForLayout()
     distant.cell.frame.size.height = distant.document.layout.height
     distant.surface.frame.size.height = distant.surface.intrinsicContentSize.height
     distant.surface.layoutIfNeeded()
@@ -392,7 +392,7 @@ private func expectReversedRowsShowTheirText(
     let surfaces = surfaces(in: window)
     #expect(surfaces.count == rowTexts.count)
     for surface in surfaces {
-        await surface.reply?.laidOut()
+        await surface.layout?.waitForLayout()
     }
     await mainRunLoopSleeps(times: 5)
 
@@ -483,7 +483,7 @@ func resizedCellShowsItsText(adjustsScroll: Bool) async throws {
     await source.apply(snapshot, animatingDifferences: false)
     window.layoutIfNeeded()
     let surface = try #require(surfaces(in: collectionView).first)
-    await surface.reply?.laidOut()
+    await surface.layout?.waitForLayout()
 
     await mainRunLoopSleeps(times: 5)
 

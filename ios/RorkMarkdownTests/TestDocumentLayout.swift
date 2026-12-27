@@ -7,20 +7,20 @@ extension TestDocument {
     ///
     /// A list or a quote with code blocks or tables inside can give several parts, and every other
     /// block gives one.
-    var parts: [LayoutUnits] {
-        change.parts.map { LayoutUnits($0.units) }
+    var parts: [TextElements] {
+        change.parts.map { TextElements($0.elements) }
     }
 
-    /// The units of all parts, from top to bottom.
-    var units: [LayoutUnit] {
-        change.parts.flatMap(\.units)
+    /// The elements of all parts, from top to bottom.
+    var elements: [TextElement] {
+        change.parts.flatMap(\.elements)
     }
 }
 
 extension CoreBlockLayout {
-    /// Lays out a unit that is not a table row in a style that nothing else shares.
+    /// Lays out an element that is not a table row in a style that nothing else shares.
     convenience init(
-        records: UnitRecords,
+        records: ElementRecords,
         style: LayoutStyle,
         width: CGFloat,
         fonts: CoreFontState,
@@ -45,9 +45,9 @@ extension CoreBlockLayout {
         )
     }
 
-    /// Lays out a unit.
+    /// Lays out an element.
     convenience init(
-        unit: LayoutUnit,
+        element: TextElement,
         style: LayoutStyle,
         width: CGFloat,
         fonts: CoreFontState,
@@ -56,7 +56,7 @@ extension CoreBlockLayout {
         simplification: Simplification = .none
     ) throws {
         try self.init(
-            records: unit.records,
+            records: element.records,
             style: style,
             width: width,
             fonts: fonts,
@@ -67,10 +67,10 @@ extension CoreBlockLayout {
     }
 }
 
-extension ReplyLayout {
+extension DocumentLayout {
     /// Shows a document in a layout without blocks.
     func show(_ document: TestDocument, isComplete: Bool = false) {
-        precondition(height == 0, "The reply shows blocks already.")
+        precondition(height == 0, "The document shows blocks already.")
         apply(document.change, startsOver: false, isComplete: isComplete)
     }
 
@@ -97,6 +97,6 @@ extension ReplyLayout {
 
     /// Shows text that the core could not parse.
     func showPlainText(_ text: String) throws {
-        apply(try CoreReplyLayout().showPlainText(text), startsOver: true)
+        apply(try CoreDocumentContent().showPlainText(text), startsOver: true)
     }
 }

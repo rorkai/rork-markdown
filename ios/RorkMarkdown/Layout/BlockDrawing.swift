@@ -5,13 +5,13 @@ import UIKit
 /// What a ``CoreBlockLayout`` draws, which any thread can read.
 ///
 /// The arrays share their storage with the layout, so a copy takes no more memory than the
-/// references. Lines count as in ``UnitLayout/lines``.
+/// references. Lines count as in ``LayoutFragment/lines``.
 struct BlockDrawing: Sendable {
     /// The paragraphs of the block's text, in order.
     var paragraphs: [Paragraph] = []
 
     /// The lines, and what their text draws besides its glyphs.
-    var unit = CoreUnitLayout.empty
+    var fragment = CoreLayoutFragment.empty
 
     /// The core's font instances that the runs use, which are few, and their fonts.
     var instanceFonts: [(instance: UInt16, font: UIFont)] = []
@@ -20,13 +20,13 @@ struct BlockDrawing: Sendable {
     /// text.
     var textColors: [(end: Int, color: UIColor)] = []
 
-    /// The colors of the text and behind it, which the rectangles of ``unit`` name by their
+    /// The colors of the text and behind it, which the rectangles of ``fragment`` name by their
     /// indices, and then those of ``shapes``.
     var colors: [UIColor] = []
 
     /// The strikethroughs and underlines that ``prepareDecorations()`` placed, by the pixels per
     /// point.
-    private(set) var preparedDecorations: [CGFloat: [RmdUnitRectangle]] = [:]
+    private(set) var preparedDecorations: [CGFloat: [RmdFragmentRectangle]] = [:]
 
     /// The rules, task boxes and bullets beside the text.
     var shapes = BlockShapes()
@@ -47,18 +47,21 @@ struct BlockDrawing: Sendable {
 
     /// Places the strikethroughs and underlines at 1, 2 and 3 pixels per point.
     mutating func prepareDecorations() {
-        guard unit.contents.is_decorated else {
+        guard fragment.contents.is_decorated else {
             return
         }
         for scale in [1, 2, 3] as [CGFloat] {
-            preparedDecorations[scale] = unit.decorations(onLines: unit.lines.indices, scale: scale)
+            preparedDecorations[scale] = fragment.decorations(
+                onLines: fragment.lines.indices,
+                scale: scale
+            )
         }
     }
 
     /// Returns the strikethroughs and the underlines of at least some lines, in the order of the
     /// lines.
-    private func decorations(onLines lines: Range<Int>, scale: CGFloat) -> [RmdUnitRectangle] {
-        preparedDecorations[scale] ?? unit.decorations(onLines: lines, scale: scale)
+    private func decorations(onLines lines: Range<Int>, scale: CGFloat) -> [RmdFragmentRectangle] {
+        preparedDecorations[scale] ?? fragment.decorations(onLines: lines, scale: scale)
     }
 
     /// Returns the font of a font instance, or `nil` for one that no run uses.
@@ -79,7 +82,7 @@ struct BlockDrawing: Sendable {
         drawingIn heights: Range<CGFloat>,
         origins: Range<CGFloat>
     ) -> [GlyphRun] {
-        range.clamped(to: unit.lines.indices)
+        range.clamped(to: fragment.lines.indices)
             .filter { formulaCards.card(onLine: $0) == nil }
             .flatMap { glyphRuns(onLine: $0, drawingIn: heights, origins: origins) }
     }
@@ -120,13 +123,13 @@ struct BlockDrawing: Sendable {
         origins: Range<CGFloat> = allOrigins
     ) -> [GlyphRun] {
         var runs: [GlyphRun] = []
-        let unitLine = unit.lines[index]
-        let paragraph = paragraphs[Int(unitLine.paragraph)]
+        let fragmentLine = fragment.lines[index]
+        let paragraph = paragraphs[Int(fragmentLine.paragraph)]
         var lineOrigin: CGPoint?
-        for part in unitLine.parts {
+        for part in fragmentLine.parts {
             let group = paragraph.displayList.lineGroups[part.group]
             let line = group.line(at: part.line)
-            let baseline = unitLine.y_offset + CGFloat(line.baseline)
+            let baseline = fragmentLine.y_offset + CGFloat(line.baseline)
             for runIndex in line.runIndices {
                 let run = group.run(at: runIndex)
                 guard let font = font(at: run.fontInstance), !run.glyphIndices.isEmpty
@@ -134,7 +137,7 @@ struct BlockDrawing: Sendable {
                     continue
                 }
                 let origin =
-                    lineOrigin ?? CGPoint(x: CGFloat(run.x) + unitLine.x_offset, y: baseline)
+                    lineOrigin ?? CGPoint(x: CGFloat(run.x) + fragmentLine.x_offset, y: baseline)
                 lineOrigin = origin
                 let textStart = paragraph.start + run.textRange.lowerBound
                 let baselines =
@@ -152,7 +155,7 @@ struct BlockDrawing: Sendable {
                         continue
                     }
                     let glyph = group.glyph(at: glyphIndex)
-                    let x = CGFloat(run.x + glyph.x) + unitLine.x_offset
+                    let x = CGFloat(run.x + glyph.x) + fragmentLine.x_offset
                     guard glyph.id != 0xFFFF, origins.contains(x) else {
                         continue
                     }
@@ -219,8 +222,8 @@ struct BlockDrawing: Sendable {
     /// It compares what the core stores, because building the runs of both blocks takes several
     /// times as long.
     private func drawsGlyphs(onLine index: Int, like other: Self) -> Bool {
-        let line = unit.lines[index]
-        let otherLine = other.unit.lines[index]
+        let line = fragment.lines[index]
+        let otherLine = other.fragment.lines[index]
         guard line.x_offset == otherLine.x_offset, line.y_offset == otherLine.y_offset,
             line.part_count == otherLine.part_count
         else {
@@ -287,7 +290,7 @@ struct BlockDrawing: Sendable {
         drawingIn heights: Range<CGFloat>,
         scale: CGFloat
     ) -> [TextRectangle] {
-        let lines = range.clamped(to: unit.lines.indices)
+        let lines = range.clamped(to: fragment.lines.indices)
         let decorations = decorations(onLines: lines, scale: scale)
         return
             lines
@@ -317,11 +320,11 @@ struct BlockDrawing: Sendable {
 
     private func textRectangles(
         onLine line: Int,
-        decorations: [RmdUnitRectangle],
+        decorations: [RmdFragmentRectangle],
         drawingIn heights: Range<CGFloat>,
         scale: CGFloat
     ) -> [TextRectangle] {
-        var rectangles = unit.backgrounds.onLine(line).map { rectangle in
+        var rectangles = fragment.backgrounds.onLine(line).map { rectangle in
             TextRectangle(
                 kind: .background,
                 frame: rectangle.frame,
@@ -338,7 +341,7 @@ struct BlockDrawing: Sendable {
                 )
             )
         }
-        for rule in unit.formulaRules.onLine(line)
+        for rule in fragment.formulaRules.onLine(line)
         where rule.frame.maxY > heights.lowerBound && rule.frame.minY < heights.upperBound {
             rectangles.append(
                 TextRectangle(
@@ -357,7 +360,7 @@ struct BlockDrawing: Sendable {
     /// as its sign, so that the two meet. Core Graphics first moves the glyph up by a thousandth of
     /// a pixel, so a baseline that arithmetic leaves a hair below a pixel draws on that pixel (iOS
     /// 27.2 simulator, 2026-12-15).
-    private static func frame(of rule: RmdUnitRectangle, scale: CGFloat) -> CGRect {
+    private static func frame(of rule: RmdFragmentRectangle, scale: CGFloat) -> CGRect {
         var frame = rule.frame
         if !rule.sign_baseline.isNaN, scale > 0 {
             let baseline = rule.sign_baseline

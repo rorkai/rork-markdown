@@ -5,17 +5,18 @@ use std::mem::{self, MaybeUninit};
 use std::ptr;
 use std::sync::Arc;
 
+use rork_markdown_layout::content::TextElement;
 use rork_markdown_layout::display_list::WritingDirection;
-use rork_markdown_layout::reply::LayoutUnit;
 use rork_markdown_layout::table::{
-    CellMetrics, CellWidths, MeasureCells, RowWidths, TableMeasures, TableOptions, TableRoom,
+    AvailableTableWidth, CellMetrics, CellWidths, MeasureCells, RowWidths, TableMeasures,
+    TableOptions,
 };
 
+use crate::content::RmdTextElement;
 use crate::layout::{
     RMD_NO_INDEX, RMD_WRITING_DIRECTION_LEFT_TO_RIGHT, RMD_WRITING_DIRECTION_NATURAL,
     RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdTableRow, RmdWritingDirection, outputs, values, write,
 };
-use crate::reply::RmdLayoutUnit;
 use crate::{
     Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RmdStatus, clear, guarded, panic_if_selected,
 };
@@ -151,8 +152,8 @@ pub struct RmdTableMeasures {
 
 /// Measures the rows of a table that have no widths yet and fits the columns to all rows.
 ///
-/// `rows` holds every unit of the table, each with one row, and the first one is the header row. In
-/// a room of another width, the columns fit the text of the rows as if the table had never been
+/// `rows` holds every element of the table, each with one row, and the first one is the header row.
+/// In a room of another width, the columns fit the text of the rows as if the table had never been
 /// wider. The time grows with the text of the rows to measure and with the number of all cells.
 ///
 /// With a `longest_row`, a table with too much to measure gets an estimate of its columns instead.
@@ -174,16 +175,16 @@ pub struct RmdTableMeasures {
 ///
 /// # Safety
 ///
-/// `rows` points to `row_count` pointers unless `row_count` is 0. Each of them is null or a unit
-/// from `rmd_reply_layout_unit` that is not being freed. `options` is null or points to readable
-/// options whose `shown_rows` is null or points to `shown_row_count` readable values and whose
-/// `earlier` is null or came from this function and is not being freed. Its callbacks keep the
-/// promises of their types with its `context`. All of them stay unchanged until the call returns.
-/// `out_measures` is null or points to aligned storage for a pointer, which may be uninitialized
-/// and which nothing else reads or writes until the call returns.
+/// `rows` points to `row_count` pointers unless `row_count` is 0. Each of them is null or an
+/// element from `rmd_document_content_element` that is not being freed. `options` is null or points
+/// to readable options whose `shown_rows` is null or points to `shown_row_count` readable values
+/// and whose `earlier` is null or came from this function and is not being freed. Its callbacks
+/// keep the promises of their types with its `context`. All of them stay unchanged until the call
+/// returns. `out_measures` is null or points to aligned storage for a pointer, which may be
+/// uninitialized and which nothing else reads or writes until the call returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_table_measures_create(
-    rows: *const *const RmdLayoutUnit,
+    rows: *const *const RmdTextElement,
     row_count: usize,
     options: Option<&RmdTableOptions>,
     out_measures: Option<&mut MaybeUninit<*mut RmdTableMeasures>>,
@@ -196,10 +197,11 @@ pub unsafe extern "C" fn rmd_table_measures_create(
         let (Some(rows), Some(options), Some(out_measures)) = (rows, options, out_measures) else {
             return RMD_INVALID_ARGUMENT;
         };
-        // SAFETY: The caller guarantees that each pointer is null or a unit that nothing frees
+        // SAFETY: The caller guarantees that each pointer is null or an element that nothing frees
         // during the call.
         let rows = rows.iter().map(|row| unsafe { row.as_ref() });
-        let rows: Option<Vec<&LayoutUnit>> = rows.map(|row| row.map(RmdLayoutUnit::unit)).collect();
+        let rows: Option<Vec<&TextElement>> =
+            rows.map(|row| row.map(RmdTextElement::element)).collect();
         // SAFETY: The caller guarantees the same of `shown_rows` as of `rows`.
         let shown_rows = unsafe { values(options.shown_rows, options.shown_row_count) };
         // SAFETY: The caller guarantees that `earlier` is null or came from this function and that
@@ -334,7 +336,7 @@ pub unsafe extern "C" fn rmd_table_measures_free(
 
 impl RmdTableOptions {
     /// Returns the room of the table, or `None` when it is not valid.
-    fn room(&self) -> Option<TableRoom> {
+    fn room(&self) -> Option<AvailableTableWidth> {
         let direction = match self.direction {
             RMD_WRITING_DIRECTION_LEFT_TO_RIGHT => Some(WritingDirection::LeftToRight),
             RMD_WRITING_DIRECTION_RIGHT_TO_LEFT => Some(WritingDirection::RightToLeft),
@@ -342,7 +344,7 @@ impl RmdTableOptions {
             _ => return None,
         };
         let is_valid = self.left.is_finite() && self.right.is_finite() && self.left <= self.right;
-        is_valid.then_some(TableRoom {
+        is_valid.then_some(AvailableTableWidth {
             left: self.left,
             right: self.right,
             direction,

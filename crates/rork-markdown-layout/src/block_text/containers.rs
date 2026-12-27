@@ -2,9 +2,9 @@
 
 use rork_markdown_core::{Record, RecordKind};
 
-use crate::reply::{LayoutUnit, PartContent, is_numbered};
+use crate::content::{PartContent, TextElement, is_numbered};
+use crate::fragment::TextRun;
 use crate::style::{FontTraits, LayoutStyle, ListStyle, TextStyle};
-use crate::unit::TextRun;
 
 use super::inline::children;
 use super::markers::{Bounds, Bullet, Delimiter, MIN_DIGITS, MarkerWidths};
@@ -99,11 +99,11 @@ pub(super) struct FirstLine {
 /// Returns where the text starts in each list, item and quote around a card, as the distance from
 /// the edge of the document where the lines of the text start.
 ///
-/// The distances are in the order of [`LayoutUnit::card_containers`]. The card starts at the last
+/// The distances are in the order of [`TextElement::card_containers`]. The card starts at the last
 /// of them, and the rule of a quote lies at the one before its own, or at 0 when it comes first.
 /// `width` is the width of the document. Returns `None` when the host does not find a font.
 pub fn card_insets(
-    unit: &LayoutUnit,
+    element: &TextElement,
     style: &LayoutStyle,
     width: f64,
     marker_widths: &MarkerWidths,
@@ -121,7 +121,7 @@ pub fn card_insets(
         locates_records: false,
         marker_widths,
     };
-    let mut builder = Builder::new(unit, style, &options, host);
+    let mut builder = Builder::new(element, style, &options, host);
     let mut font = style.body.font;
     let mut indent = Indent {
         text: 0.0,
@@ -130,8 +130,8 @@ pub fn card_insets(
     let mut level = 0;
     let mut numbers = None;
     let mut number = 0;
-    let mut insets = Vec::with_capacity(unit.card_containers.len());
-    for (record, container) in unit.card_containers.iter().zip(&unit.containers) {
+    let mut insets = Vec::with_capacity(element.card_containers.len());
+    for (record, container) in element.card_containers.iter().zip(&element.containers) {
         match record.kind {
             RecordKind::Quote => {
                 indent.text = quote_text_start(indent.text, style, width);
@@ -168,7 +168,7 @@ pub fn card_insets(
 impl Builder<'_> {
     /// Adds the blocks of a quote.
     pub(super) fn add_quote(&mut self, index: usize, context: &Context) -> Option<()> {
-        let (unit, style) = (self.unit, self.style);
+        let (element, style) = (self.element, self.style);
         let mut inner = Context {
             is_quoted: true,
             indent: quote_text_start(context.indent, style, self.options.width),
@@ -181,13 +181,16 @@ impl Builder<'_> {
         let range = start..self.block.len();
         self.block.quoted_text.push(QuotedText {
             range: range.clone(),
-            is_start: cut(unit, index).is_none(),
+            is_start: cut(element, index).is_none(),
         });
-        if unit.content != PartContent::Marker {
+        if element.content != PartContent::Marker {
             self.block.quotes.push(Quote {
                 range,
                 inset: context.indent,
-                is_open: unit.open_quotes.iter().any(|open| *open as usize == index),
+                is_open: element
+                    .open_quotes
+                    .iter()
+                    .any(|open| *open as usize == index),
             });
         }
         Some(())
@@ -195,27 +198,27 @@ impl Builder<'_> {
 
     /// Adds the items of a list.
     pub(super) fn add_list(&mut self, index: usize, context: &Context) -> Option<()> {
-        let unit = self.unit;
-        let list = &unit.records[index];
+        let element = self.element;
+        let list = &element.records[index];
         let is_ordered = is_numbered(list);
         let level = context.list_level + 1;
-        let look = self.style.list(level, is_ordered);
+        let style = self.style.list(level, is_ordered);
         let spacing = if list.flags & IS_LOOSE == 0 {
             0.0
         } else {
-            look.paragraph_spacing
+            style.paragraph_spacing
         };
-        let item_count = children(&unit.records, index).count();
+        let item_count = children(&element.records, index).count();
         let delimiter = delimiter(list);
         let numbers = is_ordered.then(|| ListNumbers {
             digits: self.marker_digits(index, item_count),
             delimiter,
         });
-        let gutter = self.gutter(look, numbers, context.text.font)?;
+        let gutter = self.gutter(style, numbers, context.text.font)?;
         let first_position = self.first_position(index);
-        for (position, item) in (first_position..).zip(children(&unit.records, index)) {
+        for (position, item) in (first_position..).zip(children(&element.records, index)) {
             let start = self.next_paragraph_start();
-            let record = &unit.records[item];
+            let record = &element.records[item];
             let kind = if record.flags & IS_TASK != 0 {
                 MarkerKind::task(record)
             } else if is_ordered {
@@ -231,7 +234,7 @@ impl Builder<'_> {
                 indent: self.item_text_start(
                     kind,
                     gutter,
-                    (look, is_ordered),
+                    (style, is_ordered),
                     Indent {
                         text: context.indent,
                         quote: context.quote_indent,
@@ -250,7 +253,7 @@ impl Builder<'_> {
                     text: context.text,
                 });
             }
-            inner.marker = cut(unit, item).is_none().then_some(Marker {
+            inner.marker = cut(element, item).is_none().then_some(Marker {
                 kind,
                 list: (level, is_ordered),
                 text_start: inner.indent,
@@ -268,7 +271,7 @@ impl Builder<'_> {
     /// Adds the blocks of a quote or of a list item, `spacing` apart, or an empty paragraph without
     /// any. The markers that wait lie before the first of them.
     fn add_blocks(&mut self, parent: usize, context: &mut Context, spacing: f64) -> Option<()> {
-        let mut blocks = children(&self.unit.records, parent).peekable();
+        let mut blocks = children(&self.element.records, parent).peekable();
         if blocks.peek().is_none() {
             return self.add_paragraph(context, |_, _, _| Some(()));
         }
@@ -330,12 +333,12 @@ impl Builder<'_> {
     /// stays in the text for copying, the selection and screen readers.
     fn add_marker(&mut self, marker: &Marker, text: &TextStyle) -> Option<()> {
         let (level, is_ordered) = marker.list;
-        let look = self.style.list(level, is_ordered);
+        let style = self.style.list(level, is_ordered);
         let start = self.block.len();
         let (characters, color, traits) = match marker.kind {
             MarkerKind::Number(number, delimiter) => (
                 format!("{number}{}\t", delimiter.as_str()),
-                look.number_color,
+                style.number_color,
                 MARKER,
             ),
             MarkerKind::Bullet(bullet) => (
@@ -358,8 +361,8 @@ impl Builder<'_> {
             MarkerKind::Bullet(bullet) => {
                 let disc = self.disc(text.font)?;
                 let room = self.place(marker, text.font)?.1;
-                let mut bounds = bullet.bounds(look.bullet_size, disc);
-                bounds.x = room - look.marker_spacing - bounds.width;
+                let mut bounds = bullet.bounds(style.bullet_size, disc);
+                bounds.x = room - style.marker_spacing - bounds.width;
                 (
                     TextMarkerKind::Bullet { bullet, bounds },
                     bounds.y + bounds.height,
@@ -374,8 +377,8 @@ impl Builder<'_> {
                     is_checked,
                     source_start,
                 },
-                f64::midpoint(text.x_height, look.task_box_size),
-                look.task_box_size,
+                f64::midpoint(text.x_height, style.task_box_size),
+                style.task_box_size,
             ),
         };
         self.block.markers.push(TextMarker {
@@ -395,8 +398,8 @@ impl Builder<'_> {
     /// Every marker ends right before the text, so it starts later the narrower it is.
     fn place(&mut self, marker: &Marker, font: u32) -> Option<(f64, f64)> {
         let (level, is_ordered) = marker.list;
-        let look = self.style.list(level, is_ordered);
-        let room = self.room(marker.kind, look, font)?;
+        let style = self.style.list(level, is_ordered);
+        let room = self.room(marker.kind, style, font)?;
         Some(((marker.text_start - room).max(0.0), room))
     }
 
@@ -495,25 +498,25 @@ impl Builder<'_> {
         )
     }
 
-    /// Returns the position of the first child that the unit holds of a list among all of the
+    /// Returns the position of the first child that the element holds of a list among all of the
     /// list's items.
     fn first_position(&self, index: usize) -> u32 {
-        match &self.unit.children {
+        match &self.element.children {
             Some(children) if index == 0 => children.start,
-            _ => cut(self.unit, index).map_or(0, |cut| cut.0),
+            _ => cut(self.element, index).map_or(0, |cut| cut.0),
         }
     }
 
     /// Returns the number of digits that an ordered list keeps room for, which are those of its
-    /// last number, whether the unit holds it or not.
+    /// last number, whether the element holds it or not.
     fn marker_digits(&self, index: usize, item_count: usize) -> u32 {
-        if let Some((_, digits)) = cut(self.unit, index) {
+        if let Some((_, digits)) = cut(self.element, index) {
             return digits;
         }
         if index == 0 {
-            return self.unit.marker_digits;
+            return self.element.marker_digits;
         }
-        let first = u64::from(self.unit.records[index].values[0]);
+        let first = u64::from(self.element.records[index].values[0]);
         let last = first + (item_count as u64).saturating_sub(1);
         last.checked_ilog10().unwrap_or(0) + 1
     }
@@ -527,9 +530,10 @@ const MARKER: FontTraits = FontTraits {
 };
 
 /// Returns the position of the first child and the digits of a list, an item or a quote that the
-/// unit holds in part, or `None` for a record that it holds whole.
-fn cut(unit: &LayoutUnit, index: usize) -> Option<(u32, u32)> {
-    unit.cuts
+/// element holds in part, or `None` for a record that it holds whole.
+fn cut(element: &TextElement, index: usize) -> Option<(u32, u32)> {
+    element
+        .cuts
         .iter()
         .find(|cut| cut.record as usize == index)
         .map(|cut| (cut.first_position, cut.marker_digits))

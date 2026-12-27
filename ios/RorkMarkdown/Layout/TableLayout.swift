@@ -35,9 +35,10 @@ package struct MeasuredTable: Sendable {
 /// The layout of a table's rows in columns that fit the text of all of them.
 ///
 /// The widths of the columns depend on the text of every row. A view that has to show the first
-/// rows of a long table at once cannot wait for that, so the core can also estimate the columns from
-/// a few rows, as
-/// ``init(units:earlier:room:style:sourceFormulas:showing:maximumRowLength:while:)`` describes.
+/// rows of a long table at once cannot wait for that, so the core can also estimate the columns
+/// from a few rows, as
+/// ``init(elements:earlier:availableWidth:style:sourceFormulas:showing:maximumRowLength:while:)``
+/// describes.
 package struct TableLayout {
     /// The widths and the columns that the rows lie in.
     package let measured: MeasuredTable
@@ -52,7 +53,7 @@ package struct TableLayout {
         measured.measures?.contents.largest_frame_row_count ?? 1
     }
 
-    private let units: ArraySlice<LayoutUnit>
+    private let elements: ArraySlice<TextElement>
     private let style: CoreLayoutStyle
     private let sourceFormulas: Set<UInt32>
 
@@ -77,10 +78,10 @@ package struct TableLayout {
     /// core cannot measure has no columns, and its rows no text.
     ///
     /// - Parameters:
-    ///   - units: Every unit of the table, each of which holds one row.
+    ///   - elements: Every element of the table, each of which holds one row.
     ///   - earlier: The measures from the table's latest layout in the same style, or `nil` to
     ///     measure every row.
-    ///   - room: The part of the document's width that the columns can take.
+    ///   - availableWidth: The part of the document's width that the columns can take.
     ///   - style: The style of the text.
     ///   - sourceFormulas: The formulas that show their source without the core reading them, by
     ///     the offsets of their opening delimiters in the source text.
@@ -90,9 +91,9 @@ package struct TableLayout {
     ///   - shouldContinue: Whether to go on. The layout asks before it measures each row, unless it
     ///     estimates the columns.
     package init?(
-        units: ArraySlice<LayoutUnit>,
+        elements: ArraySlice<TextElement>,
         earlier: MeasuredTable?,
-        room: TableRoom,
+        availableWidth: AvailableTableWidth,
         style: CoreLayoutStyle,
         sourceFormulas: Set<UInt32> = [],
         showing shown: [Int]? = nil,
@@ -102,10 +103,10 @@ package struct TableLayout {
         let table = style.style.table
         var options = RmdTableOptions()
         options.unchanged_row_count = earlier?.unchangedRowCount ?? 0
-        options.left = room.left
-        options.right = room.right
+        options.left = availableWidth.left
+        options.right = availableWidth.right
         options.direction =
-            room.isFilledFromRight.map {
+            availableWidth.isFilledFromRight.map {
                 $0 ? RMD_WRITING_DIRECTION_RIGHT_TO_LEFT : RMD_WRITING_DIRECTION_LEFT_TO_RIGHT
             } ?? RMD_WRITING_DIRECTION_NATURAL
         options.point_size = style.style.tableText.font.pointSize
@@ -116,13 +117,13 @@ package struct TableLayout {
         let (measures, rows) = withoutActuallyEscaping(shouldContinue) { shouldContinue in
             let cells = CellMeasuring(while: shouldContinue) { row in
                 TableRow(
-                    unit: units[units.startIndex + row],
+                    element: elements[elements.startIndex + row],
                     style: style,
                     sourceFormulas: sourceFormulas
                 )
             }
             let measures = cells.measures(
-                of: units,
+                of: elements,
                 earlier: earlier?.measures,
                 showing: shown ?? [],
                 options: options
@@ -135,7 +136,7 @@ package struct TableLayout {
         case .success(let measures?):
             measured = MeasuredTable(
                 columns: TableColumns(measures, padding: table.cellPadding),
-                unchangedRowCount: units.count,
+                unchangedRowCount: elements.count,
                 measures: measures
             )
         case .failure:
@@ -144,15 +145,15 @@ package struct TableLayout {
                     widths: [],
                     padding: table.cellPadding,
                     isRightToLeft: false,
-                    extent: room.left..<room.left,
+                    extent: availableWidth.left..<availableWidth.left,
                     scrolls: false,
                     textEdges: []
                 ),
-                unchangedRowCount: units.count,
+                unchangedRowCount: elements.count,
                 measures: nil
             )
         }
-        self.units = units
+        self.elements = elements
         self.style = style
         self.sourceFormulas = sourceFormulas
         measuredRows = rows
@@ -181,7 +182,7 @@ package struct TableLayout {
     private func row(at index: Int) -> TableRow {
         measuredRows[index]
             ?? TableRow(
-                unit: units[units.startIndex + index],
+                element: elements[elements.startIndex + index],
                 style: style,
                 sourceFormulas: sourceFormulas
             )
@@ -226,13 +227,13 @@ private final class CellMeasuring {
     /// Lets the core measure a table.
     ///
     /// - Parameters:
-    ///   - units: Every unit of the table, each of which holds one row.
+    ///   - elements: Every element of the table, each of which holds one row.
     ///   - earlier: The measures from the table's latest layout in the same style.
     ///   - shown: The rows that show, the most important first.
     ///   - options: The other options without callbacks.
     /// - Returns: The measures, or `nil` when the table waits for a later layout.
     func measures(
-        of units: ArraySlice<LayoutUnit>,
+        of elements: ArraySlice<TextElement>,
         earlier: CoreTableMeasures?,
         showing shown: [Int],
         options: RmdTableOptions
@@ -253,12 +254,12 @@ private final class CellMeasuring {
         }
         var measures: OpaquePointer?
         let status = withExtendedLifetime((self, earlier)) {
-            LayoutUnit.withPointers(to: units) { units in
+            TextElement.withPointers(to: elements) { elements in
                 shown.withUnsafeBufferPointer { shown in
                     options.earlier = earlier?.pointer
                     options.shown_rows = shown.baseAddress
                     options.shown_row_count = shown.count
-                    return rmd_table_measures_create(units, units.count, &options, &measures)
+                    return rmd_table_measures_create(elements, elements.count, &options, &measures)
                 }
             }
         }

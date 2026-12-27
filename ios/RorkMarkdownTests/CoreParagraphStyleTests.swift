@@ -425,7 +425,7 @@ struct ParagraphStyleSample: CustomTestStringConvertible, Sendable {
 
 /// A line of a paragraph, with the horizontal edges of the characters that start it or follow a
 /// tab.
-private struct LaidOutLine: Equatable, CustomStringConvertible {
+private struct LineFragment: Equatable, CustomStringConvertible {
     var range: Range<Int>
     var edges: [Int: ClosedRange<CGFloat>]
 
@@ -466,7 +466,7 @@ private func characterRange(in text: String, at offset: Int) -> Range<Int> {
 }
 
 /// Lays the sample out with TextKit 2 in `font`.
-private func textKitLines(_ sample: ParagraphStyleSample, font: UIFont) -> [LaidOutLine] {
+private func textKitLines(_ sample: ParagraphStyleSample, font: UIFont) -> [LineFragment] {
     let storage = NSTextContentStorage()
     let layoutManager = NSTextLayoutManager()
     storage.addTextLayoutManager(layoutManager)
@@ -508,12 +508,12 @@ private func textKitLines(_ sample: ParagraphStyleSample, font: UIFont) -> [Laid
                 return false
             }
         }
-        return LaidOutLine(range: range, edges: edges)
+        return LineFragment(range: range, edges: edges)
     }
 }
 
 /// Lays the sample out with the core in `font`.
-private func coreLines(_ sample: ParagraphStyleSample, font: UIFont) throws -> [LaidOutLine] {
+private func coreLines(_ sample: ParagraphStyleSample, font: UIFont) throws -> [LineFragment] {
     let state = try CoreFontState()
     let instance = try state.add(font)
     let displayList = try state.displayList(
@@ -530,7 +530,7 @@ private func coreLines(_ sample: ParagraphStyleSample, font: UIFont) throws -> [
     let ranges = displayList.lineGroups.flatMap(\.lines).map(\.textRange)
     let checked = checkedOffsets(in: sample.text, lines: ranges)
     return try ranges.map { range in
-        var line = LaidOutLine(range: range, edges: [:])
+        var line = LineFragment(range: range, edges: [:])
         for offset in checked where range.contains(offset) {
             let character = characterRange(in: sample.text, at: offset)
             let rects = try displayList.selectionRects(for: character, in: .infinite)

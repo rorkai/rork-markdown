@@ -42,8 +42,8 @@ pub const RECTANGLE_LENGTH: usize = 20;
 /// The length of a stroke's entry, in bytes.
 pub const STROKE_LENGTH: usize = 24;
 
-/// The length of a piece's entry, in bytes.
-pub const PIECE_LENGTH: usize = 64;
+/// The length of an inline box's entry, in bytes.
+pub const INLINE_BOX_LENGTH: usize = 64;
 
 /// The most lines that a line group holds.
 pub const MAX_LINES: usize = 32;
@@ -77,11 +77,11 @@ pub struct Line {
     pub height: f32,
     /// The baseline, on which the glyphs of the line's runs sit.
     pub baseline: f32,
-    /// The top of what the line's glyphs and the boxes of its pieces cover, which can lie above the
-    /// line box.
+    /// The top of what the line's glyphs and its inline boxes cover, which can lie above the line
+    /// box.
     pub ink_top: f32,
-    /// The bottom of what the line's glyphs and the boxes of its pieces cover, which can lie below
-    /// the line box, and at or below the ink's top.
+    /// The bottom of what the line's glyphs and its inline boxes cover, which can lie below the
+    /// line box, and at or below the ink's top.
     pub ink_bottom: f32,
     /// The top of the ink that the lines around stay clear of, which lies at or below the ink's
     /// top.
@@ -94,10 +94,10 @@ pub struct Line {
     /// bottom. In a line without such ink, both edges lie at the ink's top.
     pub clear_ink_bottom: f32,
     /// The left edge of the line's content, leaving out whitespace at the line's logical end and
-    /// holding every piece that does not scroll.
+    /// holding every inline box that does not scroll.
     pub left: f32,
     /// The right edge of the line's content, leaving out whitespace at the line's logical end and
-    /// holding every piece that does not scroll.
+    /// holding every inline box that does not scroll.
     pub right: f32,
     /// The start of the line's text range.
     pub text_start: u32,
@@ -106,12 +106,12 @@ pub struct Line {
     /// The index of the line's first run in the line group.
     pub first_run: u32,
     /// The number of the line's runs, which follow one another in visual order, apart from the
-    /// runs inside a formula piece.
+    /// runs inside a formula inline box.
     pub run_count: u32,
-    /// The index of the line's first piece in the line group.
-    pub first_piece: u32,
-    /// The number of the line's pieces, which follow one another in visual order.
-    pub piece_count: u32,
+    /// The index of the line's first inline box in the line group.
+    pub first_inline_box: u32,
+    /// The number of the line's inline boxes, which follow one another in visual order.
+    pub inline_box_count: u32,
     /// The paragraph's direction.
     pub direction: WritingDirection,
 }
@@ -151,7 +151,7 @@ pub struct Run {
     /// The index of the run's first glyph in the line group.
     pub first_glyph: u32,
     /// The number of the run's glyphs, at least 1, which follow one another in visual order unless
-    /// the run lies inside a formula piece.
+    /// the run lies inside a formula inline box.
     pub glyph_count: u32,
     /// The index of the run's first vertical offset, or 0 when the run has none.
     pub first_vertical_offset: u32,
@@ -263,11 +263,11 @@ pub struct Stroke {
 /// may break.
 ///
 /// An attachment is a box in which the host shows a picture or another view of its own. A display
-/// formula is one piece, which has a line of its own unless it follows other text, such as the
-/// marker of a list item. The piece's box, not its glyphs, gives its caret positions and hit area,
+/// formula is one inline box, which has a line of its own unless it follows other text, such as the
+/// marker of a list item. The inline box, not its glyphs, gives its caret positions and hit area,
 /// and the runs of a formula and their glyphs may overlap and come in any order.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Piece {
+pub struct InlineBox {
     /// The identity of the formula, which is the offset of its opening delimiter in the source
     /// text, in UTF-16 code units, or the identity that the host gave the attachment.
     pub object_id: u32,
@@ -276,47 +276,47 @@ pub struct Piece {
     /// The length of the text range of the whole formula or of the attachment, in UTF-16 code
     /// units.
     pub object_text_length: u32,
-    /// The start of the piece's text range, which lies inside the object's and the line's.
+    /// The start of the inline box's text range, which lies inside the object's and the line's.
     pub text_start: u32,
-    /// The length of the piece's text range, in UTF-16 code units, at least 1.
+    /// The length of the inline box's text range, in UTF-16 code units, at least 1.
     pub text_length: u32,
-    /// The left edge of the piece's box, at or left of its right edge.
+    /// The left edge of the inline box, at or left of its right edge.
     pub left: f32,
-    /// The right edge of the piece's box.
+    /// The right edge of the inline box.
     pub right: f32,
-    /// The height of the piece's box above the line's baseline.
+    /// The height of the inline box above the line's baseline.
     pub height: f32,
-    /// The depth of the piece's box below the line's baseline, which can be negative but not below
+    /// The depth of the inline box below the line's baseline, which can be negative but not below
     /// the negative of the height.
     pub depth: f32,
-    /// The index of the piece's first run in the line group.
+    /// The index of the inline box's first run in the line group.
     pub first_run: u32,
-    /// The number of the piece's runs, which lie inside its line's runs.
+    /// The number of the inline box's runs, which lie inside its line's runs.
     pub run_count: u32,
-    /// The index of the piece's first rectangle in the line group.
+    /// The index of the inline box's first rectangle in the line group.
     pub first_rectangle: u32,
-    /// The number of the piece's rectangles.
+    /// The number of the inline box's rectangles.
     pub rectangle_count: u32,
-    /// The index of the piece's first stroke in the line group.
+    /// The index of the inline box's first stroke in the line group.
     pub first_stroke: u32,
-    /// The number of the piece's strokes.
+    /// The number of the inline box's strokes.
     pub stroke_count: u32,
     /// The bidi level, at most [`MAX_BIDI_LEVEL`], which is even for left to right and odd for
     /// right to left. The content of a formula always runs from left to right.
     pub bidi_level: u8,
-    /// Whether the piece is an attachment, which has no runs, rectangles or strokes and does not
-    /// scroll.
+    /// Whether the inline box is an attachment, which has no runs, rectangles or strokes and does
+    /// not scroll.
     pub is_attachment: bool,
-    /// Whether the piece is wider than its line and scrolls sideways in a view of its own, where
-    /// a renderer draws its runs, rectangles and strokes.
+    /// Whether the inline box is wider than its line and scrolls sideways in a view of its own,
+    /// where a renderer draws its runs, rectangles and strokes.
     pub scrolls: bool,
 }
 
 /// Everything a line group holds, as values.
 ///
 /// [`LineGroup::to_contents`] reads one, and [`LineGroupContents::to_bytes`] writes one. The
-/// indices in lines, runs and pieces refer to the arrays of the same value, as the
-/// format's arrays do.
+/// indices in lines, runs and inline boxes refer to the arrays of the same value, as the format's
+/// arrays do.
 ///
 /// # Examples
 ///
@@ -374,8 +374,8 @@ pub struct LineGroupContents {
     pub rectangles: Vec<Rectangle>,
     /// The strokes, in the order a renderer draws them.
     pub strokes: Vec<Stroke>,
-    /// The pieces of every line, line after line.
-    pub pieces: Vec<Piece>,
+    /// The inline boxes of every line, line after line.
+    pub inline_boxes: Vec<InlineBox>,
     /// The pen position of each glyph, in the order of `glyphs`, or nothing when every glyph sits
     /// at its pen position.
     ///

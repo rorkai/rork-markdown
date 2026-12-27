@@ -16,16 +16,16 @@ private func makeDocument(text: String) -> MarkdownDocument {
 @Test("A document reports each change of its height with the height before it")
 func documentReportsHeightChanges() async {
     let document = makeDocument(text: "# Plan\n\nFirst step")
-    await document.reply.layout.laidOut()
+    await document.storage.layout.waitForLayout()
     let start = document.height
     var changes: [MarkdownLayoutChange] = []
     document.layoutChangeHandler = { changes.append($0) }
 
     document.append("\n\nSecond step, which is long enough to wrap onto a second line of text")
     document.finish()
-    await document.reply.layout.laidOut()
+    await document.storage.layout.waitForLayout()
     document.width = LayoutSample.width / 2
-    await document.reply.layout.laidOut()
+    await document.storage.layout.waitForLayout()
 
     #expect(changes.count >= 2)
     #expect(changes.first?.oldHeight == start)
@@ -38,7 +38,7 @@ func documentReportsHeightChanges() async {
 @Test("A Markdown view of a document is as tall as the document whatever the environment's font")
 func markdownViewTakesDocumentHeight() async {
     let document = makeDocument(text: "# Plan\n\nFirst step")
-    await document.reply.layout.laidOut()
+    await document.storage.layout.waitForLayout()
     let host = UIHostingController(rootView: Markdown(document).font(.largeTitle))
     let proposal = CGSize(width: LayoutSample.width, height: 10_000)
     let first = host.sizeThatFits(in: proposal).height
@@ -46,7 +46,7 @@ func markdownViewTakesDocumentHeight() async {
 
     document.append("\n\nSecond step")
     document.finish()
-    await document.reply.layout.laidOut()
+    await document.storage.layout.waitForLayout()
     let grown = host.sizeThatFits(in: proposal).height
     #expect(grown > first)
     #expect(grown >= document.height && grown < document.height + 1)
@@ -58,7 +58,7 @@ func markdownViewTakesDocumentHeight() async {
 )
 func markdownViewMeasuresWithoutResizingTheDocument() async {
     let document = makeDocument(text: "# Plan\n\nA first step that wraps when the view is narrow")
-    await document.reply.layout.laidOut()
+    await document.storage.layout.waitForLayout()
     let width = document.width
     let height = document.height
     var changes = 0
@@ -86,7 +86,7 @@ func surfaces(in view: UIView) -> [MarkdownSurfaceView] {
 @Test("A Markdown view laid out at another width leaves its document's width to the host")
 func markdownViewLeavesDocumentWidthToTheHost() async throws {
     let document = makeDocument(text: "# Plan\n\nA first step that wraps when the view is narrow")
-    await document.reply.layout.laidOut()
+    await document.storage.layout.waitForLayout()
     let width = document.width
     let window = try makeWindow()
     window.isHidden = false
@@ -107,6 +107,6 @@ func markdownViewLeavesDocumentWidthToTheHost() async throws {
 func documentHeightIsEstimatedUntilLaidOut() async {
     let document = makeDocument(text: "# Plan\n\nFirst step\n\n- One\n- Two")
     #expect(document.isHeightEstimated)
-    await document.reply.layout.laidOut()
+    await document.storage.layout.waitForLayout()
     #expect(!document.isHeightEstimated)
 }

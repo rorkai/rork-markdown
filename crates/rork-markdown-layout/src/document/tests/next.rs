@@ -194,12 +194,12 @@ fn a_second_view_of_a_text_takes_the_layouts_of_the_first_one() {
     second
         .layout
         .layout_from_top(Some(&mut recent), &mut second.app);
-    let laid_out = |page: &Page| {
+    let layout_count = |page: &Page| {
         let blocks = page.blocks().into_iter();
         blocks.filter(|block| block.fragment_count > 0).count()
     };
-    assert_eq!(laid_out(&first), 10);
-    assert_eq!(laid_out(&second), 10);
+    assert_eq!(layout_count(&first), 10);
+    assert_eq!(layout_count(&second), 10);
     assert_near(first.layout.height(), second.layout.height());
     assert!(first.layout.needs_first_layout());
 
@@ -212,7 +212,7 @@ fn a_second_view_of_a_text_takes_the_layouts_of_the_first_one() {
     other
         .layout
         .layout_from_top(Some(&mut recent), &mut other.app);
-    assert_eq!(laid_out(&other), 0);
+    assert_eq!(layout_count(&other), 0);
 }
 
 #[test]

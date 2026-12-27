@@ -1,14 +1,14 @@
 //! A selected part of a document, written as Markdown or as HTML.
 //!
 //! Both show the same text with the same formatting as the document. They are written from the
-//! records of the units and not cut out of the source, because the source of a selection can start
-//! inside bold text or below the header row of its table, and would then mean something else.
+//! records of the elements and not cut out of the source, because the source of a selection can
+//! start inside bold text or below the header row of its table, and would then mean something else.
 //!
-//! A selection is the units that it touches, in the order of the document, with a range of UTF-16
-//! offsets in the source. The first unit of a table or a code block always comes with the others of
-//! its block, because only that unit holds the header row or the language. The range holds the
-//! marker of a list item if it holds the start of the item. The work grows with the length of the
-//! units and with the depth of their lists and quotes.
+//! A selection is the elements that it touches, in the order of the document, with a range of
+//! UTF-16 offsets in the source. The first element of a table or a code block always comes with the
+//! others of its block, because only that element holds the header row or the language. The range
+//! holds the marker of a list item if it holds the start of the item. The work grows with the
+//! length of the elements and with the depth of their lists and quotes.
 
 mod escape;
 mod html;
@@ -17,7 +17,7 @@ mod markdown;
 
 use std::ops::Range;
 
-use crate::reply::{LayoutUnit, PLAIN_TEXT_PART};
+use crate::content::{PLAIN_TEXT_PART, TextElement};
 
 use html::HtmlWriter;
 use joined::JoinedRecords;
@@ -35,11 +35,11 @@ use markdown::MarkdownWriter;
 /// The Markdown is empty when the range is empty or holds only white space of one block, apart from
 /// a block that the document shows as its source.
 #[must_use]
-pub fn markdown(units: &[&LayoutUnit], range: &Range<u32>) -> String {
+pub fn markdown(elements: &[&TextElement], range: &Range<u32>) -> String {
     if range.is_empty() {
         return String::new();
     }
-    let blocks = joined_blocks(units);
+    let blocks = joined_blocks(elements);
     let writers: Vec<MarkdownWriter<'_>> = blocks
         .iter()
         .map(|(block, is_plain_text)| MarkdownWriter::new(block, range.clone(), *is_plain_text))
@@ -63,11 +63,11 @@ pub fn markdown(units: &[&LayoutUnit], range: &Range<u32>) -> String {
 /// Returns `None` when the selection has no formatting. Text without a `<` in its HTML pastes the
 /// same as plain text.
 #[must_use]
-pub fn html(units: &[&LayoutUnit], range: &Range<u32>) -> Option<String> {
+pub fn html(elements: &[&TextElement], range: &Range<u32>) -> Option<String> {
     if range.is_empty() {
         return None;
     }
-    let blocks = joined_blocks(units);
+    let blocks = joined_blocks(elements);
     let writers: Vec<HtmlWriter<'_>> = blocks
         .iter()
         .map(|(block, _)| HtmlWriter::new(block, range.clone()))
@@ -85,12 +85,12 @@ pub fn html(units: &[&LayoutUnit], range: &Range<u32>) -> Option<String> {
 }
 
 /// Returns the records of each block, and whether the document shows its source as it is.
-fn joined_blocks<'a>(units: &[&'a LayoutUnit]) -> Vec<(JoinedRecords<'a>, bool)> {
-    units
+fn joined_blocks<'a>(elements: &[&'a TextElement]) -> Vec<(JoinedRecords<'a>, bool)> {
+    elements
         .chunk_by(|above, below| above.block == below.block)
-        .map(|units| {
-            let is_plain_text = units[0].block & PLAIN_TEXT_PART != 0;
-            (JoinedRecords::new(units), is_plain_text)
+        .map(|elements| {
+            let is_plain_text = elements[0].block & PLAIN_TEXT_PART != 0;
+            (JoinedRecords::new(elements), is_plain_text)
         })
         .filter(|(block, _)| !block.records().is_empty())
         .collect()

@@ -308,7 +308,7 @@ fn check_layout(formula: &Formula, font: &MathFontFile) -> Result<(), String> {
             && source.is_char_boundary(range.start)
             && source.is_char_boundary(range.end)
     };
-    let layout = match font.lay_out(formula, 16.0) {
+    let layout = match font.layout(formula, 16.0) {
         Ok(layout) => layout,
         Err(math::Error::Unsupported(range)) if within(&range) => return Ok(()),
         Err(math::Error::TooLarge) => return Ok(()),

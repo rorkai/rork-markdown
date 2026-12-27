@@ -128,15 +128,15 @@ private final class StyledCell {
         ).height
         cell.frame.size.height = height
         cell.layoutIfNeeded()
-        let reply = try #require(surfaces(in: cell).first?.reply)
-        return (height, reply.layouts)
+        let layout = try #require(surfaces(in: cell).first?.layout)
+        return (height, layout.layouts)
     }
 
     /// Returns a document whose every block is laid out.
-    func laidOut(_ text: String) async -> ReplyLayout {
+    func makeLayout(_ text: String) async -> DocumentLayout {
         let document = makeDocument()
         document.update(text: text, isComplete: true)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         return document.layout
     }
 
@@ -149,11 +149,11 @@ private final class StyledCell {
         document.layout.synchronousBudget = .zero
         document.update(text: text, isComplete: true)
         _ = document.layout.height(forProposedWidth: Self.width)
-        return document.isLaidOut ? document.layout.layouts : []
+        return document.hasLayout ? document.layout.layouts : []
     }
 
-    private func makeDocument() -> ReplyDocument {
-        let document = ReplyDocument(
+    private func makeDocument() -> DocumentStorage {
+        let document = DocumentStorage(
             width: Self.width,
             style: SharedLayoutStyle.of(MarkdownTheme(environment: environment)).style,
             mathDelimiters: environment.markdownMathDelimiters
@@ -164,10 +164,10 @@ private final class StyledCell {
     }
 }
 
-extension ReplyLayout {
-    /// The identifiers of the layouts of all units.
+extension DocumentLayout {
+    /// The identifiers of the layouts of all elements.
     fileprivate var layouts: [ObjectIdentifier] {
-        allUnits().map { ObjectIdentifier($0.layout) }
+        allFragments().map { ObjectIdentifier($0.layout) }
     }
 }
 
@@ -187,7 +187,7 @@ private func firstMeasurementTakesAPreparedText(sample: Sample) async throws {
     let measured = try cell.measure(sample.text)
     #expect(!prepared.isEmpty)
     #expect(measured.layouts == prepared)
-    let exact = await cell.laidOut(sample.text).height
+    let exact = await cell.makeLayout(sample.text).height
     #expect(abs(measured.height - exact) < 1)
 }
 
@@ -235,17 +235,17 @@ private final class PreparedTexts {
 
     /// Lays out text ahead.
     ///
-    /// - Returns: The identifiers of the layouts of its units, which are empty if the task was
+    /// - Returns: The identifiers of the layouts of its elements, which are empty if the task was
     ///   canceled.
     @discardableResult
     func prepare(_ text: String) async -> [ObjectIdentifier] {
-        let layout = ReplyLayout(width: LayoutSample.width, style: style, pause: { _ in })
+        let layout = DocumentLayout(width: LayoutSample.width, style: style, pause: { _ in })
         layout.recentCodeColors = codeColors
         layout.highlightsLongCode = false
         layout.codeHighlighter = highlighter
         layout.setImageRenderer(ImageRenderer(BoxRenderer()))
         guard
-            let prepared = await ReplyDocument.prepare(text, mathDelimiters: .all, in: layout)
+            let prepared = await DocumentStorage.prepare(text, mathDelimiters: .all, in: layout)
         else {
             return []
         }
@@ -258,8 +258,8 @@ private final class PreparedTexts {
         _ text: String,
         isComplete: Bool = true,
         jobs: HeldJobs = HeldJobs()
-    ) -> ReplyDocument {
-        let document = ReplyDocument(width: 0, style: style, schedule: jobs.schedule)
+    ) -> DocumentStorage {
+        let document = DocumentStorage(width: 0, style: style, schedule: jobs.schedule)
         document.layout.recentCodeColors = codeColors
         document.layout.recentBlockLayouts = store
         document.layout.codeHighlighter = highlighter
@@ -271,9 +271,9 @@ private final class PreparedTexts {
     }
 }
 
-extension ReplyDocument {
+extension DocumentStorage {
     /// Whether every block has its layout, so that nothing is left for the main thread.
-    fileprivate var isLaidOut: Bool {
+    fileprivate var hasLayout: Bool {
         !layout.needsFirstLayout && !layout.isHeightEstimated
     }
 
@@ -283,7 +283,7 @@ extension ReplyDocument {
         let view = MarkdownSurfaceView(
             frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 400)
         )
-        view.reply = layout
+        view.layout = layout
         return view
     }
 }
@@ -317,24 +317,24 @@ func preparedTextWaitsUntilAViewShowsIt() async throws {
     let texts = PreparedTexts()
     let text = Sample.longText.text
     await texts.prepare(text)
-    #expect(texts.show(text).isLaidOut)
+    #expect(texts.show(text).hasLayout)
     texts.frames.startNext()
     let document = texts.show(text)
-    #expect(document.isLaidOut)
+    #expect(document.hasLayout)
     let view = document.makeView()
     view.layoutIfNeeded()
     texts.frames.startNext()
-    #expect(texts.show(text).isLaidOut)
+    #expect(texts.show(text).hasLayout)
     let window = try makeWindow()
     view.isHidden = true
     window.putOnScreen(view)
     texts.frames.startNext()
-    #expect(texts.show(text).isLaidOut)
+    #expect(texts.show(text).hasLayout)
     view.isHidden = false
     window.putOnScreen(view)
-    #expect(texts.show(text).isLaidOut)
+    #expect(texts.show(text).hasLayout)
     texts.frames.startNext()
-    #expect(!texts.show(text).isLaidOut)
+    #expect(!texts.show(text).hasLayout)
     #expect(texts.store.byteCount == 0)
 }
 
@@ -349,7 +349,7 @@ func preparedTextOutlastsAViewThatShowsAnother() async throws {
     let window = try makeWindow()
     window.putOnScreen(document.makeView())
     texts.frames.startNext()
-    #expect(texts.show(text).isLaidOut)
+    #expect(texts.show(text).hasLayout)
 }
 
 @MainActor
@@ -363,33 +363,33 @@ func viewAtAnotherWidthTakesNoPreparedLayout(isOnScreen: Bool) async throws {
     let prepared = await texts.prepare(text)
     let jobs = HeldJobs()
     let document = texts.show(text, jobs: jobs)
-    let reply = document.layout
+    let layout = document.layout
     let view = document.makeView()
     let window = try makeWindow()
     if isOnScreen {
         window.putOnScreen(view)
     }
-    #expect(reply.layouts == prepared)
-    reply.estimatesNewWidths = true
-    reply.keepHeightsOffScreen()
+    #expect(layout.layouts == prepared)
+    layout.estimatesNewWidths = true
+    layout.keepHeightsOffScreen()
     let width = LayoutSample.width * 2
-    _ = reply.height(forProposedWidth: width)
-    reply.setWidth(width)
+    _ = layout.height(forProposedWidth: width)
+    layout.setWidth(width)
     view.frame.size.width = width
     window.putOnScreen(view)
-    #expect(!reply.layouts.isEmpty)
-    #expect(Set(reply.layouts).isDisjoint(with: prepared))
+    #expect(!layout.layouts.isEmpty)
+    #expect(Set(layout.layouts).isDisjoint(with: prepared))
     #expect(texts.show(text).layout.layouts == prepared)
 
-    reply.updateHeightsOffScreen()
+    layout.updateHeightsOffScreen()
     jobs.isHolding = false
     jobs.startNext()
-    await reply.laidOut()
-    let exact = ReplyDocument(width: width, style: TextSize.standard.style)
+    await layout.waitForLayout()
+    let exact = DocumentStorage(width: width, style: TextSize.standard.style)
     exact.update(text: text, isComplete: true)
-    await exact.layout.laidOut()
-    #expect(abs(reply.height - exact.layout.height) < 1)
-    #expect(Set(reply.layouts).isDisjoint(with: prepared))
+    await exact.layout.waitForLayout()
+    #expect(abs(layout.height - exact.layout.height) < 1)
+    #expect(Set(layout.layouts).isDisjoint(with: prepared))
 }
 
 @MainActor
@@ -412,8 +412,8 @@ func viewsOfAPreparedTextEditItAlone() async {
 func growingTextTakesNoPreparedLayout() async {
     let texts = PreparedTexts()
     await texts.prepare(Sample.table.text)
-    #expect(!texts.show(Sample.table.text, isComplete: false).isLaidOut)
-    #expect(texts.show(Sample.table.text).isLaidOut)
+    #expect(!texts.show(Sample.table.text, isComplete: false).hasLayout)
+    #expect(texts.show(Sample.table.text).hasLayout)
 }
 
 @MainActor
@@ -431,7 +431,7 @@ func waitingTextsKeepToTheirLimit() async {
         await texts.prepare(sample)
     }
     #expect(texts.store.byteCount == sums[2] - sums[0])
-    #expect(samples.map { texts.show($0).isLaidOut } == [false, true, true])
+    #expect(samples.map { texts.show($0).hasLayout } == [false, true, true])
 }
 
 @MainActor
@@ -443,7 +443,7 @@ func waitingTextsGo() async {
         texts.lifetimes.end()
         await Task.yield()
     }
-    #expect(!texts.show(Sample.table.text).isLaidOut)
+    #expect(!texts.show(Sample.table.text).hasLayout)
     await texts.prepare(Sample.list.text)
     texts.memoryWarnings.post(
         name: UIApplication.didReceiveMemoryWarningNotification,

@@ -91,7 +91,7 @@ impl MathFontFile {
 
     /// Lays out `formula` at `point_size`, with its text in the text font at [`TEXT_SCALE`] of
     /// that size and the fallback font after it.
-    pub fn lay_out(&self, formula: &Formula, point_size: f32) -> Result<FormulaLayout, Error> {
+    pub fn layout(&self, formula: &Formula, point_size: f32) -> Result<FormulaLayout, Error> {
         let mut provider = PinnedFonts(
             self.text
                 .iter()
@@ -100,7 +100,7 @@ impl MathFontFile {
                 })
                 .collect(),
         );
-        self.math.lay_out_with_fallback(
+        self.math.layout_with_fallback(
             formula,
             point_size,
             &mut provider,

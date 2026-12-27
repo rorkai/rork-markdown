@@ -4,13 +4,13 @@ package import UIKit
 /// and the documents that ``Markdown/prepareForDisplay(_:width:environment:)`` laid out.
 ///
 /// SwiftUI can create two views for one row of a list in the same frame, one that measures the row
-/// and one that shows it. The first layouts of a frame share ``ReplyLayout/synchronousBudget``, so
-/// the first view can leave no time for the second. The second view takes the finished blocks from
-/// here instead of estimating their heights, so both views have the same height.
+/// and one that shows it. The first layouts of a frame share ``DocumentLayout/synchronousBudget``,
+/// so the first view can leave no time for the second. The second view takes the finished blocks
+/// from here instead of estimating their heights, so both views have the same height.
 ///
 /// A document finds only blocks that its own layout would give it, as ``Conditions`` and
-/// ``Blocks/block(units:codeColors:cardInsets:tableRoom:)`` describe. The next frame drops them
-/// all, so a view that goes away frees its text as soon as it does without them.
+/// ``Blocks/block(elements:codeColors:cardInsets:availableTableWidth:)`` describe. The next frame
+/// drops them all, so a view that goes away frees its text as soon as it does without them.
 ///
 /// A document that was laid out ahead stays until it is on screen, because a collection view can
 /// create a cell some frames before it shows the row, and then show another cell. The documents
@@ -47,15 +47,15 @@ package final class RecentBlockLayouts {
         }
     }
 
-    /// A block whose every unit is laid out.
+    /// A block whose every element is laid out.
     struct Block {
-        let units: [ReplyLayout.LaidOutUnit]
+        let fragments: [DocumentLayout.ElementLayoutResult]
 
         /// The columns of a table, or `nil` for another block.
         let table: MeasuredTable?
 
         /// The part of the document's width that a table could take, or `nil` for another block.
-        let tableRoom: TableRoom?
+        let availableTableWidth: AvailableTableWidth?
 
         /// The colors of the lines of a code block.
         let codeColors: CodeColors
@@ -78,9 +78,9 @@ package final class RecentBlockLayouts {
             /// a quote have the identifier of that list or quote.
             let firstRecord: Int
 
-            init(_ unit: LayoutUnit) {
-                block = unit.block
-                firstRecord = unit.firstRecord
+            init(_ element: TextElement) {
+                block = element.block
+                firstRecord = element.firstRecord
             }
         }
 
@@ -92,15 +92,17 @@ package final class RecentBlockLayouts {
         }
 
         /// Creates blocks that a document laid out ahead under the same conditions.
-        init(_ laidOut: [Block], under conditions: Conditions) {
+        init(_ preparedBlocks: [Block], under conditions: Conditions) {
             self.conditions = conditions
-            laidOut.forEach(keep)
+            preparedBlocks.forEach(keep)
         }
 
         /// About how many bytes of memory the blocks keep.
         fileprivate var byteCount: Int {
             blocks.values.joined().reduce(0) { bytes, block in
-                block.units.reduce(bytes) { $0 + $1.shown.retainedBytes + $1.layout.retainedBytes }
+                block.fragments.reduce(bytes) {
+                    $0 + $1.shown.retainedBytes + $1.layout.retainedBytes
+                }
             }
         }
 
@@ -110,7 +112,7 @@ package final class RecentBlockLayouts {
 
         /// Adds a block that a document laid out under these conditions.
         func keep(_ block: Block) {
-            if let first = block.units.first?.shown {
+            if let first = block.fragments.first?.shown {
                 blocks[Place(first), default: []].append(block)
             }
         }
@@ -118,30 +120,30 @@ package final class RecentBlockLayouts {
         /// Finds a block whose layout depended on equal values.
         ///
         /// - Parameters:
-        ///   - units: Every unit of the block.
+        ///   - elements: Every element of the block.
         ///   - codeColors: The colors of the lines of a code block.
         ///   - cardInsets: Where the card of the block lies.
-        ///   - tableRoom: The part of the document's width that a table can take, or `nil` for
-        ///     another block.
+        ///   - availableTableWidth: The part of the document's width that a table can take, or
+        ///     `nil` for another block.
         /// - Returns: The block, or `nil` if no view laid out such a block in this frame.
         func block(
-            units: ArraySlice<LayoutUnit>,
+            elements: ArraySlice<TextElement>,
             codeColors: CodeColors,
             cardInsets: CardInsets,
-            tableRoom: TableRoom?
+            availableTableWidth: AvailableTableWidth?
         ) -> Block? {
-            units.first.flatMap { blocks[Place($0)] }?.first { block in
-                block.units.count == units.count && block.cardInsets == cardInsets
-                    && block.tableRoom == tableRoom
-                    && zip(block.units, units).allSatisfy { $0.shown == $1 }
+            elements.first.flatMap { blocks[Place($0)] }?.first { block in
+                block.fragments.count == elements.count && block.cardInsets == cardInsets
+                    && block.availableTableWidth == availableTableWidth
+                    && zip(block.fragments, elements).allSatisfy { $0.shown == $1 }
                     && block.codeColors == codeColors
             }
         }
 
         fileprivate func release() {
-            let layouts = blocks.values.joined().flatMap { $0.units.map(\.layout) }
+            let layouts = blocks.values.joined().flatMap { $0.fragments.map(\.layout) }
             blocks = [:]
-            ReplyLayout.release(layouts)
+            DocumentLayout.release(layouts)
         }
     }
 
@@ -149,7 +151,7 @@ package final class RecentBlockLayouts {
     package struct PreparedText {
         let text: String
         let mathDelimiters: MarkdownMathDelimiters
-        let parsed: ReplyDocument.ParsedText
+        let parsed: DocumentStorage.ParsedText
         let blocks: Blocks
 
         /// The style of ``blocks``, which a view finds only while something holds it.
@@ -160,7 +162,7 @@ package final class RecentBlockLayouts {
             _ other: String,
             with mathDelimiters: MarkdownMathDelimiters
         ) -> Bool {
-            self.mathDelimiters == mathDelimiters && ReplyDocument.hasSameBytes(text, other)
+            self.mathDelimiters == mathDelimiters && DocumentStorage.hasSameBytes(text, other)
         }
     }
 
@@ -177,8 +179,8 @@ package final class RecentBlockLayouts {
     /// About how many bytes of memory the documents that wait for a view keep.
     package private(set) var byteCount = 0
 
-    private let nextFrame: ReplyLayout.FrameScheduler
-    private let wait: ReplyLayout.HighlightPause
+    private let nextFrame: DocumentLayout.FrameScheduler
+    private let wait: DocumentLayout.HighlightPause
     private var kept: [Blocks] = []
 
     /// The documents that wait for a view, from the oldest to the newest.
@@ -206,8 +208,8 @@ package final class RecentBlockLayouts {
     package init(
         byteLimit: Int,
         notificationCenter: NotificationCenter = .default,
-        wait: @escaping ReplyLayout.HighlightPause = { try? await Task.sleep(for: $0) },
-        nextFrame: @escaping ReplyLayout.FrameScheduler
+        wait: @escaping DocumentLayout.HighlightPause = { try? await Task.sleep(for: $0) },
+        nextFrame: @escaping DocumentLayout.FrameScheduler
     ) {
         self.byteLimit = byteLimit
         self.wait = wait

@@ -2,12 +2,12 @@
 
 use rork_markdown_core::{Record, RecordKind};
 
+use crate::content::{SHOWS_WAITING_TEXT, TextElement, WAITS};
 use crate::display_list::WritingDirection;
-use crate::reply::{LayoutUnit, SHOWS_WAITING_TEXT, WAITS};
+use crate::fragment::TextRun;
 use crate::style::{LineHeight, TextStyle};
-use crate::unit::TextRun;
 
-use super::inline::{Inline, ParagraphLooks, descendants};
+use super::inline::{Inline, ParagraphAttributes, descendants};
 use super::{
     Builder, CARRIAGE_RETURN, Context, Formula, FormulaKind, LINE_FEED, lines, segment_text, source,
 };
@@ -43,8 +43,8 @@ impl Builder<'_> {
             paragraph.text = formula;
             paragraph.direction = Some(WritingDirection::LeftToRight);
         }
-        let is_open = self.unit.records[index].flags & IS_OPEN != 0;
-        self.add_paragraph(&paragraph, |builder, looks, _| {
+        let is_open = self.element.records[index].flags & IS_OPEN != 0;
+        self.add_paragraph(&paragraph, |builder, attributes, _| {
             let source = builder.formula_text(index);
             let mut shown = Vec::with_capacity(source.len() + 2);
             if follows_marker {
@@ -63,9 +63,9 @@ impl Builder<'_> {
             if follows_marker && !is_open {
                 shown.push(POP_DIRECTIONAL_ISOLATE);
             }
-            let look = builder.look(Inline::default(), &formula)?;
+            let run = builder.run(Inline::default(), &formula)?;
             let start = builder.block.len();
-            builder.add_text(&shown, look, Inline::default(), looks);
+            builder.add_text(&shown, run, Inline::default(), attributes);
             let kind = if follows_marker {
                 FormulaKind::DisplayAfterMarker
             } else {
@@ -85,25 +85,25 @@ impl Builder<'_> {
         index: usize,
         inline: Inline,
         text: &TextStyle,
-        looks: &mut ParagraphLooks,
+        attributes: &mut ParagraphAttributes,
     ) -> Option<()> {
-        let flags = self.unit.records[index].flags;
+        let flags = self.element.records[index].flags;
         let source = self.formula_text(index);
         if flags & WAITS != 0 {
             if flags & SHOWS_WAITING_TEXT != 0 {
-                let look = self.look(inline, text)?;
-                self.add_text(&source, look, inline, looks);
+                let run = self.run(inline, text)?;
+                self.add_text(&source, run, inline, attributes);
             }
             return Some(());
         }
-        let look = self.colors(inline, text);
-        let look = TextRun {
+        let run = self.colors(inline, text);
+        let run = TextRun {
             font: self.font(text.font)?.index(),
-            color: self.style.inline_formula_color.unwrap_or(look.color),
-            ..look
+            color: self.style.inline_formula_color.unwrap_or(run.color),
+            ..run
         };
         let start = self.block.len();
-        self.add_text(&source, look, inline, looks);
+        self.add_text(&source, run, inline, attributes);
         let source_font = self.style.code_span.font.unwrap_or(text.font);
         self.end_formula(
             index,
@@ -129,12 +129,12 @@ impl Builder<'_> {
         font: u32,
         source_font: u32,
     ) -> Option<()> {
-        let record = &self.unit.records[index];
+        let record = &self.element.records[index];
         let fonts = self.fonts_of_formulas(font);
         let source_font = self.font(source_font).or_else(|| self.font(font))?.index();
-        let records = &self.unit.records;
+        let records = &self.element.records;
         let formula = &records[index..descendants(records, index).end];
-        let (opening, closing) = delimiters(self.unit, formula, content);
+        let (opening, closing) = delimiters(self.element, formula, content);
         self.block.formulas.push(Formula {
             range: start..self.block.len(),
             identity: record.start,
@@ -166,8 +166,8 @@ impl Builder<'_> {
 
     /// Returns the text of the segments of a formula.
     fn formula_text(&self, index: usize) -> Vec<u16> {
-        let records = &self.unit.records;
-        segment_text(self.unit, &records[descendants(records, index)])
+        let records = &self.element.records;
+        segment_text(self.element, &records[descendants(records, index)])
     }
 }
 
@@ -178,9 +178,9 @@ impl Builder<'_> {
 /// opening.
 ///
 /// `formula` is the record of the formula with the records under it, and `content` is the text of
-/// its segments. The unit holds their source.
+/// its segments. The element holds their source.
 pub(crate) fn delimiters(
-    unit: &LayoutUnit,
+    element: &TextElement,
     formula: &[Record],
     content: &[u16],
 ) -> (Vec<u16>, Vec<u16>) {
@@ -206,12 +206,12 @@ pub(crate) fn delimiters(
     let is_open = record.flags & IS_OPEN != 0;
     if is_open {
         let end = segments.last().map_or(record.end, |last| last.end);
-        closing = without_container_markers(source(unit, end..record.end), ends_line);
+        closing = without_container_markers(source(element, end..record.end), ends_line);
     }
     if record.kind == RecordKind::Math {
         let gap = segments
             .first()
-            .map_or(&[][..], |first| source(unit, record.start..first.start));
+            .map_or(&[][..], |first| source(element, record.start..first.start));
         if gap.iter().any(|unit| is_newline(*unit)) {
             opening.push(LINE_FEED);
         }

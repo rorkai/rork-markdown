@@ -25,7 +25,7 @@ enum BenchmarkDocuments {
 
     /// A document of about `length` UTF-16 code units, made of repeating sections with headings,
     /// paragraphs, lists, code, quotes, tables and Japanese and Burmese text.
-    static func longReply(length: Int = 318_000) -> TestDocument {
+    static func longDocument(length: Int = 318_000) -> TestDocument {
         var blocks: [TestBlock] = []
         var size = 0
         var section = 0
@@ -94,28 +94,28 @@ enum BenchmarkDocuments {
     ///
     /// Its formulas, list items and paragraphs are about as many and as long as those of the
     /// Claude attempt with the most formulas in s1K, one of the datasets of `docs/Math.md`.
-    static func mathReply() -> String {
-        String(decoding: resource("math-reply", extension: "txt"), as: UTF8.self)
+    static func mathText() -> String {
+        String(decoding: resource("math-document", extension: "txt"), as: UTF8.self)
     }
 
     /// The Markdown source of eight documents with 150 formulas each.
     ///
-    /// Each is the text of ``mathReply()`` with the letters of its formulas moved along the
-    /// alphabet by another distance, because the replies of a chat rarely repeat a formula and the
-    /// library lays out a repeated one only once.
+    /// Each is the text of ``mathText()`` with the letters of its formulas moved along the alphabet
+    /// by another distance, because the replies of a chat rarely repeat a formula and the library
+    /// lays out a repeated one only once.
     static func mathChat() -> [String] {
-        let reply = Array(mathReply().utf8)
+        let document = Array(mathText().utf8)
         let distances: Range<UInt8> = 0..<8
         return distances.map { distance in
-            var shifted = reply
+            var shifted = document
             var isInFormula = false
-            for (index, byte) in reply.enumerated() {
+            for (index, byte) in document.enumerated() {
                 if byte == UInt8(ascii: "$") {
-                    if reply[index - 1] != byte {
+                    if document[index - 1] != byte {
                         isInFormula.toggle()
                     }
-                } else if isInFormula, isLetter(byte), !isLetter(reply[index - 1]),
-                    reply[index - 1] != UInt8(ascii: "\\"), !isLetter(reply[index + 1])
+                } else if isInFormula, isLetter(byte), !isLetter(document[index - 1]),
+                    document[index - 1] != UInt8(ascii: "\\"), !isLetter(document[index + 1])
                 {
                     let first = byte < UInt8(ascii: "a") ? UInt8(ascii: "A") : UInt8(ascii: "a")
                     shifted[index] = first + (byte - first + distance) % 26
@@ -194,7 +194,7 @@ enum BenchmarkDocuments {
     }
 
     /// A document that holds one code block of `lines` lines.
-    static func codeReply(lines: Int = 400) -> TestDocument {
+    static func codeDocument(lines: Int = 400) -> TestDocument {
         TestDocument([
             .paragraph([.text("Here is the whole module:")]),
             .code(info: "swift", lines: (0..<lines).map(codeLine)),
@@ -202,7 +202,7 @@ enum BenchmarkDocuments {
     }
 
     /// A document that is one code block of about `length` UTF-16 code units.
-    static func longCodeReply(length: Int = 1_048_576) -> TestDocument {
+    static func longCodeDocument(length: Int = 1_048_576) -> TestDocument {
         var lines: [String] = []
         var size = 0
         while size < length {
@@ -214,7 +214,7 @@ enum BenchmarkDocuments {
     }
 
     /// A document that is one HTML table of about `length` UTF-16 code units.
-    static func longHTMLReply(length: Int = 65_536) -> TestDocument {
+    static func longHTMLDocument(length: Int = 65_536) -> TestDocument {
         var lines = ["<table>"]
         var size = 0
         while size < length {
@@ -226,7 +226,7 @@ enum BenchmarkDocuments {
     }
 
     /// A document of Japanese and Burmese paragraphs.
-    static func scriptsReply() -> TestDocument {
+    static func scriptsDocument() -> TestDocument {
         TestDocument(
             (0..<40).map { index in
                 let source = index.isMultiple(of: 2) ? japanese : burmese
@@ -244,7 +244,7 @@ enum BenchmarkDocuments {
     }
 
     /// A document that holds a table of 50 rows and 8 columns.
-    static func tableReply() -> TestDocument {
+    static func tableDocument() -> TestDocument {
         TestDocument([
             .paragraph([.text("The measurements for each run:")]),
             .table(table(rows: 50, columns: 8)),
@@ -252,7 +252,7 @@ enum BenchmarkDocuments {
     }
 
     /// A document that holds a table of 1,000 rows, whose last column holds sentences.
-    static func longTableReply(columns: Int) -> TestDocument {
+    static func longTableDocument(columns: Int) -> TestDocument {
         let rows = table(rows: 1_000, columns: columns - 1).enumerated().map { index, cells in
             cells + [[.text(index == 0 ? "Notes" : sentence(index))]]
         }
@@ -296,7 +296,7 @@ enum BenchmarkDocuments {
     /// Returns the conversation of ``transcript(messages:)`` with every 16th reply replaced by a
     /// list of six Japanese paragraphs of 1,000 to 2,000 characters.
     ///
-    /// Each paragraph is one layout unit, short enough for the main thread to lay out.
+    /// Each paragraph is one text element, short enough for the main thread to lay out.
     static func scrollUpTranscript() -> [TestDocument] {
         transcript().enumerated().map { index, document in
             guard index % 32 == 31 else {

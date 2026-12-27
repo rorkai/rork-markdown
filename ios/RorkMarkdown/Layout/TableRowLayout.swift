@@ -12,7 +12,7 @@ package import UIKit
 ///
 /// Lines count in the order of the text, so the lines of the second cell follow those of the first
 /// one although they lie beside them. An empty cell has one line without text.
-package final class TableRowLayout: UnitLayout {
+package final class TableRowLayout: LayoutFragment {
     /// The lines of all cells.
     let block: CoreBlockLayout
 
@@ -48,8 +48,8 @@ package final class TableRowLayout: UnitLayout {
 
     package var text: String { block.text }
     package var textLength: Int { block.textLength }
-    package var lines: LaidOutLines { block.lines }
-    package var formulas: [LaidOutFormula] { block.formulas }
+    package var lines: LineFragments { block.lines }
+    package var formulas: [FormulaAttachment] { block.formulas }
     package var openFormulasShownAsSource: [UInt32] { block.openFormulasShownAsSource }
     package var verticalInkExtent: ClosedRange<CGFloat>? { 0...height }
     package var clearInkExtent: ClosedRange<CGFloat>? { verticalInkExtent }
@@ -304,7 +304,7 @@ package final class TableRowLayout: UnitLayout {
     package func selectionRects(
         in range: Range<Int>,
         onLinesIn heights: Range<CGFloat>
-    ) -> [UnitSelectionRect] {
+    ) -> [FragmentSelectionRect] {
         cells.flatMap { selectionRects(in: range, onLinesIn: heights, of: $0) }
     }
 
@@ -312,7 +312,7 @@ package final class TableRowLayout: UnitLayout {
     ///
     /// The rectangles of a cell come together, in the order of the text. A tab between two cells
     /// has no rectangle.
-    package func selectionRects(in range: Range<Int>) -> [UnitSelectionRect] {
+    package func selectionRects(in range: Range<Int>) -> [FragmentSelectionRect] {
         cells.flatMap { selectionRects(in: range, onLinesIn: nil, of: $0) }
     }
 
@@ -325,7 +325,7 @@ package final class TableRowLayout: UnitLayout {
         in range: Range<Int>,
         onLinesIn heights: Range<CGFloat>?,
         of cell: LineStack
-    ) -> [UnitSelectionRect] {
+    ) -> [FragmentSelectionRect] {
         let range = range.clamped(to: cell.text)
         guard !range.isEmpty else {
             return []
@@ -405,7 +405,7 @@ package final class TableRowLayout: UnitLayout {
             }
         }
         drawShapes(.background)
-        let heights = area.minY - ReplyLayout.lineReach..<area.maxY + ReplyLayout.lineReach
+        let heights = area.minY - DocumentLayout.lineReach..<area.maxY + DocumentLayout.lineReach
         for cell in cells {
             let drawn = block.lineIndices(of: cell, drawingIn: heights, placedAt: 0)
                 .clamped(to: range)

@@ -154,40 +154,40 @@ private let growths = [
 @MainActor
 @Test("Only the text that an update adds is new, whatever its marks turn into", arguments: growths)
 private func findsAddedText(growth: Growth) async throws {
-    let document = ReplyDocument(
+    let document = DocumentStorage(
         width: LayoutSample.width,
         style: TextSize.standard.style,
         pause: { _ in await suspendForever() }
     )
-    func show(_ text: String) async throws -> [(text: String, source: SourcedText)] {
+    func show(_ text: String) async throws -> [(text: String, source: SourceMappedText)] {
         document.update(text: text, isComplete: false)
-        await document.layout.laidOut()
-        return try document.layout.allUnits().map { unit in
-            let (shown, ranges) = try #require(document.layout.locatedRecords(of: unit))
-            let text = unit.layout.text
-            return (text, SourcedText(text, of: shown, ranges: ranges))
+        await document.layout.waitForLayout()
+        return try document.layout.allFragments().map { fragment in
+            let (shown, ranges) = try #require(document.layout.locatedRecords(of: fragment))
+            let text = fragment.layout.text
+            return (text, SourceMappedText(text, of: shown, ranges: ranges))
         }
     }
     let shownEnd = try await show(growth.text).compactMap(\.source.sourceEnd).max() ?? 0
-    let added = try await show(growth.text + growth.added).map { unit in
-        let start = unit.source.textOffset(from: shownEnd) ?? unit.source.length
-        return String(decoding: Array(unit.text.utf16)[start...], as: UTF16.self)
+    let added = try await show(growth.text + growth.added).map { element in
+        let start = element.source.textOffset(from: shownEnd) ?? element.source.length
+        return String(decoding: Array(element.text.utf16)[start...], as: UTF16.self)
     }
     #expect(added.joined(separator: "\n").trimmingCharacters(in: .newlines) == growth.newText)
 }
 
 /// A surface in a window that shows a growing document with a clock of its own.
 @MainActor
-private final class FadingReply {
+private final class FadingDocument {
     let jobs = HeldJobs()
-    let document: ReplyDocument
+    let document: DocumentStorage
     let surface: MarkdownSurfaceView
     let window: UIWindow
     private var now: CFTimeInterval = 1_000_000_000
 
     init() throws {
         jobs.isHolding = false
-        document = ReplyDocument(
+        document = DocumentStorage(
             width: LayoutSample.width,
             style: TextSize.standard.style,
             schedule: jobs.schedule
@@ -196,21 +196,21 @@ private final class FadingReply {
         surface = MarkdownSurfaceView(frame: window.bounds)
         surface.currentTime = { [unowned self] in now }
         surface.fadesNewContent = true
-        surface.reply = document.layout
+        surface.layout = document.layout
         window.addSubview(surface)
     }
 
     func show(_ text: String, isComplete: Bool = false) async {
         document.update(text: text, isComplete: isComplete)
-        await layOut()
+        await waitForLayout()
     }
 
-    func layOut() async {
-        await document.layout.laidOut()
-        layOutSurface()
+    func waitForLayout() async {
+        await document.layout.waitForLayout()
+        layoutSurface()
     }
 
-    func layOutSurface() {
+    func layoutSurface() {
         surface.setNeedsLayout()
         surface.layoutIfNeeded()
     }
@@ -246,39 +246,39 @@ private final class FadingReply {
 }
 
 @MainActor
-@Test("Only what a reply gains on screen while it streams fades in")
+@Test("Only what a document gains on screen while it streams fades in")
 func onlyGainedContentFadesIn() async throws {
-    let reply = try FadingReply()
-    await reply.show("The period of [one")
-    #expect(reply.fades() == 0, "The first text of a reply faded in.")
-    await reply.show("The period of [one swing](https://example.com)")
-    #expect(reply.fades() > 0)
+    let document = try FadingDocument()
+    await document.show("The period of [one")
+    #expect(document.fades() == 0, "The first text of a document faded in.")
+    await document.show("The period of [one swing](https://example.com)")
+    #expect(document.fades() > 0)
 
-    let other = MarkdownSurfaceView(frame: reply.window.bounds)
+    let other = MarkdownSurfaceView(frame: document.window.bounds)
     other.fadesNewContent = true
-    other.setsReplyWidth = false
-    other.reply = reply.document.layout
-    reply.window.addSubview(other)
+    other.setsDocumentWidth = false
+    other.layout = document.document.layout
+    document.window.addSubview(other)
     other.layoutIfNeeded()
-    #expect(reply.fades(in: other) == 0, "Text faded in for a second view of the reply.")
+    #expect(document.fades(in: other) == 0, "Text faded in for a second view of the document.")
     other.removeFromSuperview()
 
-    reply.wait()
-    reply.surface.frame.size.width = 200
-    await reply.layOut()
-    #expect(reply.fades() == 0, "Text faded in again at a new width.")
-    reply.surface.removeFromSuperview()
-    reply.document.update(
+    document.wait()
+    document.surface.frame.size.width = 200
+    await document.waitForLayout()
+    #expect(document.fades() == 0, "Text faded in again at a new width.")
+    document.surface.removeFromSuperview()
+    document.document.update(
         text: "The period of [one swing](https://example.com) grows",
         isComplete: false
     )
-    reply.window.addSubview(reply.surface)
-    await reply.layOut()
-    #expect(reply.fades() == 0, "Text that arrived off screen faded in.")
-    await reply.show("The period of [one swing](https://example.com) grows with its length")
-    #expect(reply.fades() > 0)
-    await reply.show("Another reply", isComplete: true)
-    #expect(reply.fades() == 0, "Another reply in the same view faded in.")
+    document.window.addSubview(document.surface)
+    await document.waitForLayout()
+    #expect(document.fades() == 0, "Text that arrived off screen faded in.")
+    await document.show("The period of [one swing](https://example.com) grows with its length")
+    #expect(document.fades() > 0)
+    await document.show("Another document", isComplete: true)
+    #expect(document.fades() == 0, "Another document in the same view faded in.")
 }
 
 /// Draws code blocks in views that show each line as it arrives.
@@ -299,27 +299,30 @@ private struct LineCountRenderer: MarkdownCodeBlockUIViewRepresentable {
 @MainActor
 @Test("Text above a view that shows first and an image that waits for its address still fade in")
 func waitingContentFadesIn() async throws {
-    let reply = try FadingReply()
-    reply.document.layout.codeBlockRenderers = [CodeBlockRenderer(LineCountRenderer())]
-    reply.document.layout.setImageRenderer(ImageRenderer(BoxRenderer()))
-    await reply.show("The period")
-    reply.wait()
+    let document = try FadingDocument()
+    document.document.layout.codeBlockRenderers = [CodeBlockRenderer(LineCountRenderer())]
+    document.document.layout.setImageRenderer(ImageRenderer(BoxRenderer()))
+    await document.show("The period")
+    document.wait()
 
-    reply.jobs.isHolding = true
-    reply.document.update(text: "The period of a swing\n\n```\nlet width = 1\n", isComplete: false)
-    reply.layOutSurface()
-    #expect(reply.fadingViews() > 0, "The view of the code block appeared at once.")
-    reply.wait()
-    reply.jobs.isHolding = false
-    reply.jobs.startNext()
-    await reply.layOut()
-    #expect(reply.fades() > 0, "The text above the code block appeared at once.")
-    reply.wait()
+    document.jobs.isHolding = true
+    document.document.update(
+        text: "The period of a swing\n\n```\nlet width = 1\n",
+        isComplete: false
+    )
+    document.layoutSurface()
+    #expect(document.fadingViews() > 0, "The view of the code block appeared at once.")
+    document.wait()
+    document.jobs.isHolding = false
+    document.jobs.startNext()
+    await document.waitForLayout()
+    #expect(document.fades() > 0, "The text above the code block appeared at once.")
+    document.wait()
 
     let code = "The period of a swing\n\n```\nlet width = 1\n```\n\n"
-    await reply.show(code + "!")
-    await reply.show(code + "![Swing](https://exam")
-    reply.wait()
-    await reply.show(code + "![Swing](https://example.com/swing.png)")
-    #expect(reply.fadingViews() > 0, "The image appeared at once.")
+    await document.show(code + "!")
+    await document.show(code + "![Swing](https://exam")
+    document.wait()
+    await document.show(code + "![Swing](https://example.com/swing.png)")
+    #expect(document.fadingViews() > 0, "The image appeared at once.")
 }

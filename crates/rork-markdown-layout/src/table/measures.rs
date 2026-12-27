@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use rork_markdown_core::{Record, RecordKind};
 
-use super::{CellMetrics, CellWidths, TableColumns, TableRoom};
+use super::{AvailableTableWidth, CellMetrics, CellWidths, TableColumns};
 use crate::block_text::{children, descendants, is_break, size};
+use crate::content::{FirstLetter, TextElement};
 use crate::display_list::WritingDirection;
-use crate::reply::{FirstLetter, LayoutUnit};
 use crate::shape::narrow;
 
 /// The most cells that a layout measures when it can estimate the columns instead, and the most
@@ -85,7 +85,7 @@ pub struct TableOptions<'a> {
     /// The number of rows from the top that did not change since `earlier`.
     pub unchanged_rows: usize,
     /// The part of the width of the text that the columns can take.
-    pub room: TableRoom,
+    pub room: AvailableTableWidth,
     /// The size of the text and the space beside it.
     pub metrics: CellMetrics,
     /// The most UTF-16 code units of source in a row to measure, or `None` to measure every row
@@ -116,7 +116,7 @@ pub struct TableMeasures {
     /// The columns that fit the rows.
     columns: TableColumns,
     /// The room that the columns were fitted to.
-    room: TableRoom,
+    room: AvailableTableWidth,
     is_estimate: bool,
 }
 
@@ -138,7 +138,7 @@ struct Row {
 impl TableMeasures {
     /// Measures the rows of a table that have no widths yet and fits the columns to all rows.
     ///
-    /// `rows` holds every unit of the table, each with one row. In a room of another width, the
+    /// `rows` holds every element of the table, each with one row. In a room of another width, the
     /// columns fit the text of the rows as if the table had never been wider. The time grows with
     /// the text of the rows to measure and with the number of all cells.
     ///
@@ -158,7 +158,7 @@ impl TableMeasures {
     /// result `None`, even if every row has widths. For a table that needs no estimate, it is
     /// `None` when `cells` stops before a row.
     pub fn new(
-        rows: &[&LayoutUnit],
+        rows: &[&TextElement],
         options: &TableOptions<'_>,
         cells: &mut impl MeasureCells,
     ) -> Option<Arc<Self>> {
@@ -243,7 +243,7 @@ impl TableMeasures {
 
 /// The rows of a table to measure.
 struct Table<'a> {
-    rows: &'a [&'a LayoutUnit],
+    rows: &'a [&'a TextElement],
     /// The number of rows from the top that have widths already.
     known: usize,
     /// The number of columns, which is that of the cells in the header row.
@@ -267,11 +267,11 @@ impl Table<'_> {
     /// Measures every row without widths, or returns `None` when `cells` stops before one.
     fn measure(&self, cells: &mut impl MeasureCells) -> Option<TableMeasures> {
         let mut known = KnownRows::new(self);
-        for (row, unit) in self.rows.iter().enumerate().skip(self.known) {
+        for (row, element) in self.rows.iter().enumerate().skip(self.known) {
             if !cells.should_continue() {
                 return None;
             }
-            let widths = known.measure(row, unit, cells);
+            let widths = known.measure(row, element, cells);
             known.rows.push(&widths);
         }
         Some(TableMeasures {
@@ -298,15 +298,15 @@ impl Table<'_> {
         let half_em = options.metrics.point_size / 2.0;
         let mut remaining = longest_row.saturating_mul(2);
         for (row, columns) in sample.rows {
-            let unit = self.rows[row];
+            let element = self.rows[row];
             let SampledRow::Cells(lengths) = columns else {
-                fitted.push(&known.measure(row, unit, cells));
+                fitted.push(&known.measure(row, element, cells));
                 continue;
             };
             let mut widths = self.same_cells(0.0);
             for (column, length) in lengths {
                 let estimate = f64::from(length) * half_em;
-                let source_length = source_length(unit, column);
+                let source_length = source_length(element, column);
                 widths[column] = CellWidths {
                     column,
                     text: narrow(estimate),
@@ -418,11 +418,11 @@ impl<'a> KnownRows<'a> {
     fn measure(
         &mut self,
         row: usize,
-        unit: &LayoutUnit,
+        element: &TextElement,
         cells: &mut impl MeasureCells,
     ) -> RowWidths {
         let current = cells.row(row).unwrap_or_else(|| RowWidths {
-            cells: (0..cell_count(unit))
+            cells: (0..cell_count(element))
                 .map(|column| CellWidths {
                     column,
                     ..CellWidths::default()
@@ -512,7 +512,7 @@ impl Sample {
         let mut total = 0;
         for row in (0..SAMPLED_TOP_ROWS).chain(shown.iter().copied()) {
             let is_new = (table.known..table.rows.len()).contains(&row) && !rows.contains_key(&row);
-            let length = table.rows.get(row).map_or(0, |unit| unit.text.len());
+            let length = table.rows.get(row).map_or(0, |element| element.text.len());
             if is_new
                 && rows.len() < most_rows
                 && length <= longest_row
@@ -557,16 +557,16 @@ fn longest_texts(
     let mut compares_every_row = first == table.known && table.rows.len() - first <= COMPARED_ROWS;
     let mut record_count = 0;
     let compared = table.rows.iter().enumerate();
-    for (row, unit) in compared.skip(first).take(COMPARED_ROWS) {
+    for (row, element) in compared.skip(first).take(COMPARED_ROWS) {
         if whole.contains_key(&row) {
             continue;
         }
-        if record_count + unit.records.len() > COMPARED_RECORDS {
+        if record_count + element.records.len() > COMPARED_RECORDS {
             compares_every_row = false;
             continue;
         }
-        record_count += unit.records.len();
-        for (texts, length) in longest.iter_mut().zip(text_lengths(unit)) {
+        record_count += element.records.len();
+        for (texts, length) in longest.iter_mut().zip(text_lengths(element)) {
             let least = texts.get(count - 1).map_or(0, |&(_, length)| length);
             if length > least {
                 let position = texts.partition_point(|&(_, longer)| longer >= length);
@@ -578,24 +578,25 @@ fn longest_texts(
     (longest, compares_every_row)
 }
 
-/// Returns the index of the row among the records of a unit of a table.
-fn row_index(unit: &LayoutUnit) -> Option<usize> {
-    unit.records
+/// Returns the index of the row among the records of an element of a table.
+fn row_index(element: &TextElement) -> Option<usize> {
+    element
+        .records
         .iter()
         .position(|record| record.kind == RecordKind::Row)
 }
 
 /// Returns the number of cells in a row.
-fn cell_count(unit: &LayoutUnit) -> usize {
+fn cell_count(element: &TextElement) -> usize {
     let is_cell = |record: &&Record| record.kind == RecordKind::Cell;
-    unit.records.iter().filter(is_cell).count()
+    element.records.iter().filter(is_cell).count()
 }
 
 /// Returns the number of UTF-16 code units of source in a cell, or 0 when the row has no such cell.
-fn source_length(unit: &LayoutUnit, column: usize) -> usize {
-    let cell = row_index(unit).and_then(|row| children(&unit.records, row).nth(column));
+fn source_length(element: &TextElement, column: usize) -> usize {
+    let cell = row_index(element).and_then(|row| children(&element.records, row).nth(column));
     cell.map_or(0, |cell| {
-        let cell = &unit.records[cell];
+        let cell = &element.records[cell];
         (cell.end - cell.start) as usize
     })
 }
@@ -604,17 +605,17 @@ fn source_length(unit: &LayoutUnit, column: usize) -> usize {
 ///
 /// The call reads only the records of the row and short HTML tags, so it is much faster than
 /// measuring the text. A `<br>` of up to 16 UTF-16 code units has no length.
-fn text_lengths(unit: &LayoutUnit) -> impl Iterator<Item = u32> + '_ {
-    let cells = row_index(unit).map(|row| children(&unit.records, row));
+fn text_lengths(element: &TextElement) -> impl Iterator<Item = u32> + '_ {
+    let cells = row_index(element).map(|row| children(&element.records, row));
     cells.into_iter().flatten().map(|cell| {
-        let records = descendants(&unit.records, cell);
+        let records = descendants(&element.records, cell);
         let mut length = 0_u32;
         let mut index = records.start;
         while index < records.end {
-            let record = &unit.records[index];
+            let record = &element.records[index];
             let is_line_break = record.kind == RecordKind::InlineHtml
                 && record.end - record.start <= LONGEST_BREAK
-                && is_break(unit, record);
+                && is_break(element, record);
             if is_line_break {
                 index += size(record);
                 continue;

@@ -70,7 +70,7 @@ pub fn run(
     for line in formulas.lines().filter(|line| !line.is_empty()) {
         let formula = formula(line)?;
         let layout = font
-            .lay_out(&formula, REFERENCE_SIZE)
+            .layout(&formula, REFERENCE_SIZE)
             .map_err(|error| format!("{line} cannot be laid out: {error}"))?;
         let layout = scaled(with_tags_beside(layout), EM / REFERENCE_SIZE);
         let reference = references

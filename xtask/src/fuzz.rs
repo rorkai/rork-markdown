@@ -12,7 +12,7 @@
 //! or in one push and a finish once the document has ended. A copy of the parser that ends the
 //! document after that step equals a parser that read the same text and finished, and for a
 //! document that holds little besides emphasis, code and links it finds the content that comrak
-//! finds. The text of each unit that the core builds has runs and paragraphs that cover it. A
+//! finds. The text of each element that the core builds has runs and paragraphs that cover it. A
 //! document that a view scrolls and draws between the steps keeps its blocks one below the other
 //! and the text at the reader's place, and ends with the places of a document that is laid out
 //! whole. A panic fails the case as well.
@@ -26,9 +26,9 @@
 mod case;
 mod document;
 mod excerpt;
+mod markdown;
 mod math;
 mod random;
-mod reply;
 mod text;
 
 use std::collections::HashMap;
@@ -38,8 +38,8 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use case::{Case, Failure};
+use markdown::Corpus;
 use random::Random;
-use reply::Corpus;
 
 use crate::{counted, spec};
 
@@ -70,7 +70,7 @@ pub fn run(options: &HashMap<String, String>, documents: &[String]) -> Result<u8
     let first = cases.first();
     let mut number = first;
     while cases.includes(number, started) {
-        let case = reply::case(&mut Random::for_case(seed, number), &corpus);
+        let case = markdown::case(&mut Random::for_case(seed, number), &corpus);
         if let Err(failure) = case::run(&case.steps, case.math) {
             return report(seed, number, case, &failure, options.get("--output"));
         }
@@ -275,8 +275,8 @@ fn report(
 #[cfg(test)]
 mod tests {
     use super::case::{Quoted, Step, run, shrink};
+    use super::markdown::{Corpus, case};
     use super::random::Random;
-    use super::reply::{Corpus, case};
 
     fn corpus() -> Corpus {
         Corpus {

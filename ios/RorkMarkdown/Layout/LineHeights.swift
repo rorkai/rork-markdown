@@ -1,26 +1,26 @@
 package import CoreGraphics
 
-/// Finds the lines of a unit that reach into a band of heights.
+/// Finds the lines of a fragment that reach into a band of heights.
 ///
 /// The heights of a line need not grow with its index, because the ink of a line can reach above
-/// the lines before it or below the lines after it. A unit with more than 32 lines therefore keeps
-/// the lowest bottom of the lines up to the end of each stretch of 32 lines, and the highest top of
-/// the lines from its start on, which do grow. Two binary searches find the stretches where a
-/// search begins, and it then asks the caller for the heights of single lines. It visits the lines
-/// near the band, and also those that the ink of another line reaches across into the band.
+/// the lines before it or below the lines after it. A fragment with more than 32 lines therefore
+/// keeps the lowest bottom of the lines up to the end of each stretch of 32 lines, and the highest
+/// top of the lines from its start on, which do grow. Two binary searches find the stretches where
+/// a search begins, and it then asks the caller for the heights of single lines. It visits the
+/// lines near the band, and also those that the ink of another line reaches across into the band.
 package struct LineHeights: Sendable {
     /// The number of lines in each stretch but the last.
     private static let stretchLength = 32
 
     private let lineCount: Int
 
-    /// The lowest bottom up to the end of each stretch, or nothing in a unit of one stretch.
+    /// The lowest bottom up to the end of each stretch, or nothing in a fragment of one stretch.
     private let lowestBottoms: [CGFloat]
 
-    /// The highest top from the start of each stretch on, or nothing in a unit of one stretch.
+    /// The highest top from the start of each stretch on, or nothing in a fragment of one stretch.
     private let highestTops: [CGFloat]
 
-    /// Reads the heights of the lines of a unit with more than one stretch.
+    /// Reads the heights of the lines of a fragment with more than one stretch.
     ///
     /// - Parameters:
     ///   - lineCount: The number of lines.
@@ -64,7 +64,7 @@ package struct LineHeights: Sendable {
     ///
     /// - Parameters:
     ///   - band: Heights in the coordinates that `top` is in.
-    ///   - top: The height of the top of the lines' unit.
+    ///   - top: The height of the top of the lines' fragment.
     ///   - heights: Returns the heights of the line at an index, as in ``init(lineCount:heights:)``.
     /// - Returns: The run of line indices, which is empty when no line reaches into the band.
     package func lines(

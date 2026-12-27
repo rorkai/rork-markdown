@@ -239,7 +239,7 @@ mod tests {
             text: indoc! {"
                 //! Parsing: one pass
 
-                /// Parses a reply — fast; streaming: supported.
+                /// Parses a document — fast; streaming: supported.
                 pub fn parse() {}
             "},
             lines: &[1, 3, 3],

@@ -33,7 +33,7 @@ use crate::font::Font;
 /// })?;
 /// let font = MathFont::try_from(font)?;
 /// let formula = Formula::parse(r"\quad", Mode::Inline)?;
-/// let layout = font.lay_out(&formula, 20.0, &[], TextFonts::default())?;
+/// let layout = font.layout(&formula, 20.0, &[], TextFonts::default())?;
 /// assert_eq!(layout.width, 20.0);
 /// assert!(layout.glyphs.is_empty());
 /// # Ok::<(), Box<dyn std::error::Error>>(())

@@ -2,23 +2,23 @@ package import SwiftUI
 package import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// A view that draws a ``ReplyLayout`` in tiles near the visible area.
+/// A view that draws a ``DocumentLayout`` in tiles near the visible area.
 ///
-/// The view draws only the units that are on screen or within half a screen of it, in tiles of at
-/// most ``ReplyLayout/maximumTileHeight``. A run of lines that is taller, as a line whose ink
+/// The view draws only the fragments that are on screen or within half a screen of it, in tiles of
+/// at most ``DocumentLayout/maximumTileHeight``. A run of lines that is taller, as a line whose ink
 /// reaches far past its box can be, draws in rows of tiles, and only the rows near the visible area
 /// get one. It finds the visible area through the nearest enclosing scroll view, so it can sit
 /// inside a scroll view or a collection view cell many screens tall. Its intrinsic height is the
 /// document's height.
 ///
 /// A tile on screen draws in the frame that first shows it. The tiles in the half screen around it
-/// wait in a ``SpareTimeQueue``, nearest first, for main run loop turns with time to spare. A
-/// waiting tile that comes on screen draws at once. A cell that scrolls in then draws only its
-/// visible tiles in the frame that adds it. The views that renderers of the app draw for closed
-/// code blocks in that half screen wait in the same queue to be made and measured. A live view,
-/// which shows a block's code as it streams, is made, fed and measured in the layout pass. If a
-/// view that the document shows needs a new height, for example after a change of width, the layout
-/// pass measures it too.
+/// wait in an ``IdleQueue``, nearest first, for main run loop turns with time to spare. A waiting
+/// tile that comes on screen draws at once. A cell that scrolls in then draws only its visible
+/// tiles in the frame that adds it. The views that renderers of the app draw for closed code blocks
+/// in that half screen wait in the same queue to be made and measured. A live view, which shows a
+/// block's code as it streams, is made, fed and measured in the layout pass. If a view that the
+/// document shows needs a new height, for example after a change of width, the layout pass measures
+/// it too.
 ///
 /// The views of closed blocks on screen whose height the document already knows come first, because
 /// those blocks show no built-in text. A layout pass makes them while the main run loop turn has
@@ -28,53 +28,53 @@ import UIKit.UIGestureRecognizerSubclass
 /// Block backgrounds are layers below the tiles, one for each block near the visible area. Colors
 /// resolve when a tile draws, so a change of appearance or contrast draws the tiles again and
 /// recolors the backgrounds without a new layout. A tap on a link calls ``onOpenLink``, and a long
-/// press or a right click opens its ``LinkMenu``. VoiceOver reads each unit as one element, with
-/// headings marked as headers and links that can be activated.
+/// press or a right click opens its ``LinkMenu``. VoiceOver reads each fragment as one element,
+/// with headings marked as headers and links that can be activated.
 ///
 /// Each code block, each table and each formula wider than its line near the visible area sits on a
 /// ``CardView`` card. The card of a code block shows the block's language and a copy button. The
 /// tiles of a card scroll sideways when its content is wider than the card. The view keeps the
 /// horizontal offset of each card, so the selection moves with the content. VoiceOver reads each
-/// unit of a code block or a table in a frame as wide as the document.
+/// fragment of a code block or a table in a frame as wide as the document.
 ///
 /// If ``allowsTextSelection`` is on, the reader selects text with a long press or a double tap
 /// and copies it from the edit menu, as in a text view that cannot be edited.
 @MainActor
 package final class MarkdownSurfaceView: UIView {
     /// The document that the view draws.
-    package var reply: ReplyLayout? {
+    package var layout: DocumentLayout? {
         didSet {
-            guard reply !== oldValue else {
+            guard layout !== oldValue else {
                 return
             }
             if keepsVisibleContentInPlace, let scrollView {
-                readerPlace?.takeUnobservedScroll(in: scrollView)
+                scrollAnchor?.takeUnobservedScroll(in: scrollView)
             }
-            let change = oldValue.map(placeChange(replacing:)) ?? (shift: 0, removesPlace: false)
+            let change = oldValue.map(anchorChange(replacing:)) ?? (shift: 0, removesAnchor: false)
             oldValue?.removeChangeObserver(self)
-            oldValue?.selectedUnits = nil
-            reply?.addChangeObserver(self) { [weak self] shift in
-                self?.replyDidChange(anchorShift: shift)
+            oldValue?.selectedFragments = nil
+            layout?.addChangeObserver(self) { [weak self] shift in
+                self?.documentDidChange(anchorShift: shift)
             }
             unreportedAnchorShift = 0
             hasChangeToShow = false
             removeAllLayers()
             forgetCards()
             forgetElements()
-            if let reply {
-                loadCopySymbols(for: reply)
+            if let layout {
+                loadCopySymbols(for: layout)
             }
-            if change.removesPlace {
+            if change.removesAnchor {
                 pendingShift = nil
             }
-            readerPlace?.stopMovingWithText(of: self)
+            scrollAnchor?.stopMovingWithText(of: self)
             positionAtAnchor = nil
             heightAfterLatestPass = nil
-            shownResets = reply?.resets ?? 0
-            shownUpdateCount = reply?.updateCount ?? 0
+            shownResets = layout?.resets ?? 0
+            shownUpdateCount = layout?.updateCount ?? 0
             touchedTask = nil
             clearSelection()
-            replyDidChange(anchorShift: change.shift, startsOver: change.removesPlace)
+            documentDidChange(anchorShift: change.shift, startsOver: change.removesAnchor)
         }
     }
 
@@ -96,7 +96,7 @@ package final class MarkdownSurfaceView: UIView {
     /// A view that owns its document keeps the document at its width. A view of a host's document
     /// leaves the width to the host, so two views of one document at different widths never resize
     /// it in turn.
-    package var setsReplyWidth = true
+    package var setsDocumentWidth = true
 
     /// Whether the view scrolls the enclosing scroll view after a change to the document, so that
     /// the reader keeps their place or keeps following the end.
@@ -111,7 +111,7 @@ package final class MarkdownSurfaceView: UIView {
                 return
             }
             pendingShift = nil
-            updateReaderPlace()
+            updateScrollAnchor()
             updateAnchor()
         }
     }
@@ -183,7 +183,7 @@ package final class MarkdownSurfaceView: UIView {
 
     /// The layout that the layers of a view show.
     private struct Presentation {
-        /// The document's ``ReplyLayout/revision`` when the layers showed it.
+        /// The document's ``DocumentLayout/revision`` when the layers showed it.
         var revision: UInt64
 
         /// The document's height then, in points.
@@ -250,21 +250,21 @@ package final class MarkdownSurfaceView: UIView {
     /// The changes and the resets of the document that ``fades`` counts in.
     private var fadesVersion: (revision: UInt64, resets: UInt64) = (0, 0)
 
-    /// The texts of the units that fade in.
-    private var sourcedTexts: [ReplyUnitID: LocatedText] = [:]
+    /// The texts of the fragments that fade in.
+    private var sourceMappedTexts: [LayoutFragmentID: LocatedText] = [:]
 
     private var fadeEndTimer: Timer?
 
     /// The selected text, from its start to its end.
-    var selection: (start: ReplyTextPosition, end: ReplyTextPosition)? {
+    var selection: (start: DocumentTextPosition, end: DocumentTextPosition)? {
         didSet {
-            holdSelectedUnitTexts()
-            reply?.selectedUnits = selection.map { ($0.start.unit, $0.end.unit) }
+            holdSelectedFragmentTexts()
+            layout?.selectedFragments = selection.map { ($0.start.fragment, $0.end.fragment) }
             if selection != nil {
                 let takesHold = Self.selectingView !== self
                 Self.selectingView = self
                 if takesHold, let scrollView {
-                    readerPlace?.readerTookHold(in: scrollView)
+                    scrollAnchor?.readerTookHold(in: scrollView)
                 }
             } else if Self.selectingView === self {
                 Self.selectingView = nil
@@ -275,29 +275,29 @@ package final class MarkdownSurfaceView: UIView {
     /// Whether the view updates the handles of the selection at the next frame.
     var waitsToUpdateHandles = false
 
-    /// The texts of the units that hold the two ends of the selection, from the layout that the
+    /// The texts of the fragments that hold the two ends of the selection, from the layout that the
     /// selection last matched.
-    private var selectedUnitTexts: (start: ReplyUnitText, end: ReplyUnitText)?
+    private var selectedFragmentTexts: (start: FragmentText, end: FragmentText)?
 
-    /// Remembers the current texts of the units that hold the two ends of the selection.
-    func holdSelectedUnitTexts() {
-        guard let selection, let start = reply?.unitText(at: selection.start),
-            let end = reply?.unitText(at: selection.end)
+    /// Remembers the current texts of the fragments that hold the two ends of the selection.
+    func holdSelectedFragmentTexts() {
+        guard let selection, let start = layout?.fragmentText(at: selection.start),
+            let end = layout?.fragmentText(at: selection.end)
         else {
-            selectedUnitTexts = nil
+            selectedFragmentTexts = nil
             return
         }
-        selectedUnitTexts = (start, end)
+        selectedFragmentTexts = (start, end)
     }
 
     /// Returns whether the text before both ends of the selection is the text that the selection
     /// last matched.
     func selectionKeepsItsText() -> Bool {
-        guard let selection, let reply, let texts = selectedUnitTexts else {
+        guard let selection, let layout, let texts = selectedFragmentTexts else {
             return false
         }
-        return reply.hasSameText(before: selection.start, as: texts.start)
-            && reply.hasSameText(before: selection.end, as: texts.end)
+        return layout.hasSameText(before: selection.start, as: texts.start)
+            && layout.hasSameText(before: selection.end, as: texts.end)
     }
 
     /// The part of the view that the selection rectangles UIKit got last cover, or `.null` before
@@ -337,10 +337,10 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Where the view was before a document in its cell got a height that the cell has not taken
     /// yet, or `nil` before a document has changed in a cell.
-    private var placeBeforeGrowth: PlaceBeforeGrowth?
+    private var anchorBeforeGrowth: AnchorBeforeGrowth?
 
     /// Where a view was before a document in its cell grew, and how far it has scrolled for that.
-    private struct PlaceBeforeGrowth {
+    private struct AnchorBeforeGrowth {
         let cellHeight: CGFloat
         let height: CGFloat
         let top: CGFloat
@@ -356,12 +356,12 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// The views in one scroll view that have it on share the place. It ends with the last of
     /// them, so a view that turns it on again never scrolls to where the reader was before.
-    private var readerPlace: ReaderPlace?
+    private var scrollAnchor: ScrollAnchor?
 
-    /// The document's ``ReplyLayout/resets`` when the view last saw a change of it.
+    /// The document's ``DocumentLayout/resets`` when the view last saw a change of it.
     private var shownResets: UInt64 = 0
 
-    /// The document's ``ReplyLayout/updateCount`` when the view last saw a change of it.
+    /// The document's ``DocumentLayout/updateCount`` when the view last saw a change of it.
     private var shownUpdateCount: UInt64 = 0
 
     /// Opens links and runs the action of tasks.
@@ -401,7 +401,7 @@ package final class MarkdownSurfaceView: UIView {
     /// The waits that end the check marks of copy buttons, by the ids of their blocks.
     private var copyConfirmations: [UInt64: Task<Void, Never>] = [:]
 
-    /// The document's ``ReplyLayout/resets`` when the view last dropped the state of its cards.
+    /// The document's ``DocumentLayout/resets`` when the view last dropped the state of its cards.
     private var cardResets: UInt64 = 0
 
     /// The views of the code blocks near the visible area that renderers of the app draw, by the
@@ -422,7 +422,7 @@ package final class MarkdownSurfaceView: UIView {
 
     /// The queue that draws the tiles near the visible area and makes and measures the views of
     /// renderers there, in the main thread's spare time.
-    package var spareTimeQueue = SpareTimeQueue.main
+    package var idleQueue = IdleQueue.main
 
     /// Whether the view of a closed block near the visible area waits to be made or measured.
     ///
@@ -457,11 +457,11 @@ package final class MarkdownSurfaceView: UIView {
     private weak var scrollView: UIScrollView?
     private var cachedElements: [Any]?
 
-    /// What VoiceOver reads for the units outside tables.
-    private var spokenUnits: [ReplyUnitID: SpokenUnit] = [:]
+    /// What VoiceOver reads for the fragments outside tables.
+    private var accessibilityByFragment: [LayoutFragmentID: FragmentAccessibility] = [:]
 
     /// The first words of a document with tasks, or `nil` for a document without tasks.
-    private var taskWords: SpokenUnit.Words? {
+    private var taskWords: FragmentAccessibility.Words? {
         didSet {
             if taskWords?.serials != oldValue?.serials {
                 taskLanguage = nil
@@ -473,11 +473,12 @@ package final class MarkdownSurfaceView: UIView {
     private var taskLanguage: FormulaAccessibility.Language?
 
     /// The VoiceOver elements of the row at the top of each code block, by the cards of the blocks.
-    private var codeHeaders: [CardID: (language: CardContentElement, button: CopyCodeElement)] =
-        [:]
+    private var codeHeaders:
+        [CardID: (language: CardContentAccessibilityElement, button: CopyCodeAccessibilityElement)] =
+            [:]
 
     /// The VoiceOver containers of the tables, by the cards of the tables.
-    private var tableElements: [CardID: TableElement] = [:] {
+    private var tableElements: [CardID: TableAccessibilityElement] = [:] {
         didSet {
             for (id, table) in oldValue where tableElements[id] !== table {
                 table.retire()
@@ -515,30 +516,30 @@ package final class MarkdownSurfaceView: UIView {
     /// once a layout pass has run after the animation.
     private var areaBeforeResize: CGRect?
 
-    /// The text of a unit with its places in the source.
+    /// The text of a fragment with its places in the source.
     private struct LocatedText {
         /// The layout that the text belongs to.
-        var layout: any UnitLayout
+        var layout: any LayoutFragment
 
-        var text: SourcedText
+        var text: SourceMappedText
 
-        /// The part of the source that the unit covers.
+        /// The part of the source that the fragment covers.
         var source: Range<Int>
     }
 
-    /// Names a tile across the layouts of its unit.
+    /// Names a tile across the layouts of its fragment.
     private struct TileKey: Hashable {
-        var unit: ReplyUnitID
+        var fragment: LayoutFragmentID
 
-        /// The index in ``PlacedUnit/lineRuns`` of the lines that the tile draws, or `nil` for a
-        /// tile of a wide formula.
+        /// The index in ``PlacedFragment/lineRuns`` of the lines that the tile draws, or `nil` for
+        /// a tile of a wide formula.
         var run: Int?
 
         /// The formula that the tile draws, or `nil` for a tile of a run of lines.
         var formulaPiece: FormulaPieceID?
 
         /// The index of the tile's row in the area that the run or the formula draws, which is 0
-        /// unless the area is taller than ``ReplyLayout/maximumTileHeight``, as a line whose ink
+        /// unless the area is taller than ``DocumentLayout/maximumTileHeight``, as a line whose ink
         /// reaches far past its box can be.
         var row: Int
 
@@ -547,24 +548,24 @@ package final class MarkdownSurfaceView: UIView {
         var column: Int
     }
 
-    /// A part of a unit that draws in tiles of its own.
+    /// A part of a fragment that draws in tiles of its own.
     private struct TilePart {
         var content: TileLayer.Content
 
-        /// The index in ``PlacedUnit/lineRuns`` of the lines, or `nil` for a wide formula.
+        /// The index in ``PlacedFragment/lineRuns`` of the lines, or `nil` for a wide formula.
         var run: Int?
 
         /// The card that the part scrolls on, or `nil` for a part without one.
         var card: CardID?
 
-        /// The area that the part draws, in the unit's coordinates.
+        /// The area that the part draws, in the fragment's coordinates.
         var drawing: CGRect
 
-        /// Returns the part of a unit's wide formula.
-        static func formula(_ card: FormulaCard, of unit: PlacedUnit) -> Self {
+        /// Returns the part of a fragment's wide formula.
+        static func formula(_ card: FormulaCard, of fragment: PlacedFragment) -> Self {
             Self(
                 content: .formula(card),
-                card: CardID(block: unit.id.block, formulaPiece: card.id),
+                card: CardID(block: fragment.id.block, formulaPiece: card.id),
                 drawing: CGRect(
                     x: card.content.lowerBound,
                     y: card.frame.minY,
@@ -574,20 +575,20 @@ package final class MarkdownSurfaceView: UIView {
             )
         }
 
-        /// Returns the parts of a unit's lines without its wide formulas.
-        static func lines(of unit: PlacedUnit) -> [Self] {
-            let drawing = unit.layout.drawingBounds
-            return unit.lineRuns.enumerated().map { index, run in
-                let top = unit.layout.top(ofLines: run)
+        /// Returns the parts of a fragment's lines without its wide formulas.
+        static func lines(of fragment: PlacedFragment) -> [Self] {
+            let drawing = fragment.layout.drawingBounds
+            return fragment.lineRuns.enumerated().map { index, run in
+                let top = fragment.layout.top(ofLines: run)
                 return Self(
                     content: .lines(run),
                     run: index,
-                    card: unit.card,
+                    card: fragment.card,
                     drawing: CGRect(
                         x: drawing.minX,
                         y: top,
                         width: drawing.width,
-                        height: unit.layout.bottom(ofLines: run) - top
+                        height: fragment.layout.bottom(ofLines: run) - top
                     )
                 )
             }
@@ -627,7 +628,7 @@ package final class MarkdownSurfaceView: UIView {
     /// The document's height, rounded up to whole pixels.
     package override var intrinsicContentSize: CGSize {
         let scale = max(1, traitCollection.displayScale)
-        let height = ((reply?.height ?? 0) * scale).rounded(.up) / scale
+        let height = ((layout?.height ?? 0) * scale).rounded(.up) / scale
         return CGSize(width: UIView.noIntrinsicMetric, height: height)
     }
 
@@ -653,7 +654,7 @@ package final class MarkdownSurfaceView: UIView {
         super.didMoveToWindow()
         if window == nil {
             removeHiddenCards()
-            reply?.updateHeightsOffScreen()
+            layout?.updateHeightsOffScreen()
         } else {
             setParentOfHostingControllers(pageController)
             heightAfterLatestPass = nil
@@ -681,33 +682,33 @@ package final class MarkdownSurfaceView: UIView {
         defer { isUpdatingLayers = false }
         let heightBeforePass = intrinsicContentSize.height
         if let scrollView {
-            readerPlace?.takeNewWidth(of: scrollView)
-            readerPlace?.moveWithText(of: self, in: scrollView)
+            scrollAnchor?.takeNewWidth(of: scrollView)
+            scrollAnchor?.moveWithText(of: self, in: scrollView)
         }
-        if setsReplyWidth, let reply, bounds.width > 0, reply.width != bounds.width {
-            let anchor = reply.anchor
-            let height = reply.height
-            reply.setWidth(bounds.width)
-            if movesOffset, reply.estimatesNewWidths {
-                moveText(by: keepsEndInPlace ? reply.height - height : reply.anchor - anchor)
+        if setsDocumentWidth, let layout, bounds.width > 0, layout.width != bounds.width {
+            let anchor = layout.anchor
+            let height = layout.height
+            layout.setWidth(bounds.width)
+            if movesOffset, layout.estimatesNewWidths {
+                moveText(by: keepsEndInPlace ? layout.height - height : layout.anchor - anchor)
             }
         }
         performPendingScroll()
         updateAreaBeforeResize()
         latestPassArea = visibleRect()
-        layOutVisibleArea()
+        layoutVisibleArea()
         showLatestLayout()
         updateTiles()
         showLatestLayout()
-        clipsToBounds = cardViews.values.contains { $0.frame.maxX > reply?.width ?? 0 }
-        if let reply, window != nil, reply.waitsForFirstScreen {
-            prepareCards(for: reply)
+        clipsToBounds = cardViews.values.contains { $0.frame.maxX > layout?.width ?? 0 }
+        if let layout, window != nil, layout.waitsForFirstScreen {
+            prepareCards(for: layout)
         }
         if window != nil {
             setParentOfHostingControllers(pageController)
-            reply?.didDraw()
-            if setsReplyWidth {
-                reply?.estimatesNewWidths = scrollView?.isListOrTable == true
+            layout?.didDraw()
+            if setsDocumentWidth {
+                layout?.estimatesNewWidths = scrollView?.isListOrTable == true
             }
             layer.setNeedsDisplay()
         }
@@ -727,7 +728,7 @@ package final class MarkdownSurfaceView: UIView {
         }
         if let table = scrollView as? UITableView, table.animatesWidth {
             endGrowthFromNothing()
-            readerPlace?.keepEndOnScreen(in: table)
+            scrollAnchor?.keepEndOnScreen(in: table)
         }
         startTurnAtReaderPlace()
     }
@@ -745,13 +746,13 @@ package final class MarkdownSurfaceView: UIView {
     /// The list can ignore the request of the view for the same reason, so the view compares the
     /// heights again at the frame after each request.
     private func checkRowHeightAtNextFrame() {
-        guard !isRowHeightCheckScheduled, window != nil, let reply, enclosingCell != nil,
+        guard !isRowHeightCheckScheduled, window != nil, let layout, enclosingCell != nil,
             !listKeepsRowHeights
         else {
             return
         }
         isRowHeightCheckScheduled = true
-        reply.nextFrame { [weak self] in
+        layout.nextFrame { [weak self] in
             self?.isRowHeightCheckScheduled = false
             self?.checkRowHeight()
         }
@@ -904,10 +905,10 @@ package final class MarkdownSurfaceView: UIView {
     /// method does nothing if the reader follows the end or the app scrolls in the turn, because the
     /// list then moves away from the line.
     private func startTurnAtReaderPlace() {
-        guard startsTurnAtReaderPlace, let list = scrollView, let reply, let readerPlace else {
+        guard startsTurnAtReaderPlace, let list = scrollView, let layout, let scrollAnchor else {
             return
         }
-        let line = convert(CGPoint(x: 0, y: reply.anchor), to: list).y
+        let line = convert(CGPoint(x: 0, y: layout.anchor), to: list).y
         let layers = sequence(first: layer) { $0.superlayer }.prefix { $0 !== list.layer }
         let start = layers.reduce(
             line - list.contentOffset.y
@@ -916,8 +917,8 @@ package final class MarkdownSurfaceView: UIView {
             $0 + $1.startOfNewMoves(of: "position", \.cgPointValue.y)
                 - $1.startOfNewMoves(of: "bounds.size", \.cgSizeValue.height) * $1.anchorPoint.y
         }
-        if start != readerPlace.distanceAtEarlierWidth {
-            moveStartOfAnimation(by: readerPlace.distanceAtEarlierWidth - start)
+        if start != scrollAnchor.distanceAtEarlierWidth {
+            moveStartOfAnimation(by: scrollAnchor.distanceAtEarlierWidth - start)
         }
     }
 
@@ -925,11 +926,11 @@ package final class MarkdownSurfaceView: UIView {
     /// at the reader's place and does not scroll to the end.
     private var startsTurnAtReaderPlace: Bool {
         guard let list = scrollView as? UICollectionView, list.startsWidthAnimation,
-            let readerPlace, readerPlace.viewAtEarlierWidth === self, movesOffset
+            let scrollAnchor, scrollAnchor.viewAtEarlierWidth === self, movesOffset
         else {
             return false
         }
-        return !readerPlace.returnsToEnd(of: list, hasSelection: hasSelection(in: list))
+        return !scrollAnchor.returnsToEnd(of: list, hasSelection: hasSelection(in: list))
     }
 
     /// Makes the running animation move the view to its place from a start that is a distance further
@@ -964,14 +965,14 @@ package final class MarkdownSurfaceView: UIView {
             let list = scrollView as? UICollectionView, list.animatesToLargerWidth,
             !list.isTracking, !list.isDecelerating
         {
-            reply?.keepHeightsOffScreen()
+            layout?.keepHeightsOffScreen()
         }
     }
 
     /// Whether the document still keeps heights off screen, although the animation has ended or a
     /// finger has landed on the list.
     var canUpdateHeightsOffScreen: Bool {
-        guard reply?.keepsHeightsOffScreen == true else {
+        guard layout?.keepsHeightsOffScreen == true else {
             return false
         }
         guard let scrollView else {
@@ -988,11 +989,11 @@ package final class MarkdownSurfaceView: UIView {
     /// so the view does it here.
     func updateHeightsOffScreen() {
         if let scrollView {
-            readerPlace?.startMovingWithVisibleText(in: scrollView)
+            scrollAnchor?.startMovingWithVisibleText(in: scrollView)
         }
         UIView.performWithoutAnimation {
             enclosingCell?.invalidateIntrinsicContentSize()
-            reply?.updateHeightsOffScreen()
+            layout?.updateHeightsOffScreen()
         }
     }
 
@@ -1032,7 +1033,7 @@ package final class MarkdownSurfaceView: UIView {
         }
         guard isNear else {
             self.latestPassArea = visible
-            if reply?.anchorOwner === self {
+            if layout?.anchorOwner === self {
                 updateAnchor()
             }
             return false
@@ -1099,22 +1100,22 @@ package final class MarkdownSurfaceView: UIView {
     private func performPendingScroll() {
         let scale = max(1, traitCollection.displayScale)
         guard abs(bounds.height - intrinsicContentSize.height) <= 1.01 / scale,
-            readerPlace?.awaitsContentSize != true,
+            scrollAnchor?.awaitsContentSize != true,
             let shift = pendingShift
         else {
             return
         }
         pendingShift = nil
-        if let scrollView, let readerPlace {
+        if let scrollView, let scrollAnchor {
             let distance = isInCellWithoutRow ? 0 : shift
-            readerPlace.scroll(
+            scrollAnchor.scroll(
                 scrollView,
                 by: distance,
                 hasSelection: hasSelection(in: scrollView)
             )
-            placeBeforeGrowth?.scrolledDistance += distance
-            if readerPlace.followsEnd, growthBeforeCell != 0, !isInCellWithoutRow {
-                readerPlace.scrollsAfterContentGrows = true
+            anchorBeforeGrowth?.scrolledDistance += distance
+            if scrollAnchor.followsEnd, growthBeforeCell != 0, !isInCellWithoutRow {
+                scrollAnchor.scrollsAfterContentGrows = true
             }
         }
     }
@@ -1140,22 +1141,22 @@ package final class MarkdownSurfaceView: UIView {
     /// The view gets its new height before the cell does. Once the cell takes another height, the
     /// growth is over, so a later change of other content in the cell does not count.
     fileprivate var growthBeforeCell: CGFloat {
-        guard let placeBeforeGrowth,
-            enclosingCell?.bounds.height == placeBeforeGrowth.cellHeight
+        guard let anchorBeforeGrowth,
+            enclosingCell?.bounds.height == anchorBeforeGrowth.cellHeight
         else {
             return 0
         }
-        return bounds.height - placeBeforeGrowth.height
+        return bounds.height - anchorBeforeGrowth.height
     }
 
     /// The distance that the view has scrolled for changes whose growth its cell has not taken yet.
     fileprivate var distanceScrolledBeforeCell: CGFloat {
-        growthBeforeCell == 0 ? 0 : placeBeforeGrowth?.scrolledDistance ?? 0
+        growthBeforeCell == 0 ? 0 : anchorBeforeGrowth?.scrolledDistance ?? 0
     }
 
     /// Notes where the view is before a document in its cell grows.
-    fileprivate func notePlaceBeforeGrowth(in cell: UIView) {
-        placeBeforeGrowth = PlaceBeforeGrowth(
+    fileprivate func noteAnchorBeforeGrowth(in cell: UIView) {
+        anchorBeforeGrowth = AnchorBeforeGrowth(
             cellHeight: cell.bounds.height,
             height: bounds.height,
             top: convert(CGPoint.zero, to: cell).y
@@ -1165,8 +1166,8 @@ package final class MarkdownSurfaceView: UIView {
     /// Forgets the place before a growth once the cell has taken another height, so that it does not
     /// count again if other content later gives the cell the height from before.
     private func endGrowthOfCell() {
-        if let placeBeforeGrowth, enclosingCell?.bounds.height != placeBeforeGrowth.cellHeight {
-            self.placeBeforeGrowth = nil
+        if let anchorBeforeGrowth, enclosingCell?.bounds.height != anchorBeforeGrowth.cellHeight {
+            self.anchorBeforeGrowth = nil
         }
     }
 
@@ -1177,10 +1178,10 @@ package final class MarkdownSurfaceView: UIView {
     /// document in the cell grew, or below that if a Markdown view above it grew. In a cell that
     /// keeps the content at the top, the view is already there.
     fileprivate var moveWithCellHeight: CGFloat {
-        guard let cell = enclosingCell, let readerPlace else {
+        guard let cell = enclosingCell, let scrollAnchor else {
             return 0
         }
-        return readerPlace.growth(above: self, in: cell) - moveInCell
+        return scrollAnchor.growth(above: self, in: cell) - moveInCell
     }
 
     /// The distance that the view has moved down in its cell for a height that the cell has not taken
@@ -1193,10 +1194,10 @@ package final class MarkdownSurfaceView: UIView {
             return 0
         }
         let top = convert(CGPoint.zero, to: cell).y
-        if let placeBeforeGrowth, cell.bounds.height == placeBeforeGrowth.cellHeight,
-            readerPlace?.hasGrowth(in: cell) == true
+        if let anchorBeforeGrowth, cell.bounds.height == anchorBeforeGrowth.cellHeight,
+            scrollAnchor?.hasGrowth(in: cell) == true
         {
-            return top - placeBeforeGrowth.top
+            return top - anchorBeforeGrowth.top
         }
         guard let positionAtAnchor, positionAtAnchor.cell === cell,
             positionAtAnchor.cellHeight == cell.bounds.height
@@ -1220,7 +1221,7 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// Scrolls to the reader's place in the next layout pass at the document's height.
-    fileprivate func returnToReaderPlace() {
+    fileprivate func returnToScrollAnchor() {
         pendingShift = pendingShift ?? 0
         setNeedsLayout()
     }
@@ -1228,19 +1229,19 @@ package final class MarkdownSurfaceView: UIView {
     /// Whether the view sets the offset of the enclosing scroll view after a change of the
     /// document.
     private var movesOffset: Bool {
-        guard keepsVisibleContentInPlace, let scrollView, let readerPlace else {
+        guard keepsVisibleContentInPlace, let scrollView, let scrollAnchor else {
             return false
         }
-        return readerPlace.movesOffset(of: scrollView, hasSelection: hasSelection(in: scrollView))
+        return scrollAnchor.movesOffset(of: scrollView, hasSelection: hasSelection(in: scrollView))
     }
 
     /// Whether the end of the text stays in place at a new width instead of the text at the reader's
     /// place.
     private var keepsEndInPlace: Bool {
-        guard let scrollView, let readerPlace, readerPlace.filledScreenAtEarlierWidth else {
+        guard let scrollView, let scrollAnchor, scrollAnchor.filledScreenAtEarlierWidth else {
             return false
         }
-        return readerPlace.returnsToEnd(
+        return scrollAnchor.returnsToEnd(
             of: scrollView,
             hasSelection: hasSelection(in: scrollView)
         )
@@ -1323,18 +1324,18 @@ package final class MarkdownSurfaceView: UIView {
     /// - Parameter point: The point in the view's coordinates.
     /// - Returns: The link whose text the reader sees at the point, or `nil` if there is none.
     package func link(at point: CGPoint) -> PlacedLink? {
-        reply?.link(at: point, scrolledBy: cardOffsets)
+        layout?.link(at: point, scrolledBy: cardOffsets)
     }
 
     /// Returns the link that the reader sees at a point, with the rectangles that its text covers
     /// in the visible part of the view, or `nil` if there is no link that can have a menu.
-    func shownLink(at point: CGPoint) -> ShownLink? {
+    func shownLink(at point: CGPoint) -> VisibleLink? {
         guard let placed = link(at: point) else {
             return nil
         }
-        return ShownLink(
+        return VisibleLink(
             destination: placed.destination,
-            frames: visibleFrames(of: areas(of: placed.link.frames, in: placed.unit))
+            frames: visibleFrames(of: areas(of: placed.link.frames, in: placed.fragment))
         )
     }
 
@@ -1347,38 +1348,38 @@ package final class MarkdownSurfaceView: UIView {
     ///   - anchorShift: The distance that the change moved the text at the anchor.
     ///   - startsOver: Whether the view shows another document in place of the one that held the
     ///     reader's place. A reset that removes the text at the place starts over too.
-    private func replyDidChange(anchorShift: CGFloat, startsOver: Bool = false) {
+    private func documentDidChange(anchorShift: CGFloat, startsOver: Bool = false) {
         cachedElements = nil
         setNeedsLayout()
         selectionDidMove()
-        let resets = reply?.resets ?? shownResets
+        let resets = layout?.resets ?? shownResets
         let startsOver =
             startsOver
-            || (resets != shownResets && reply?.anchorOwner === self
-                && reply?.lastResetRemovedTextAtAnchor == true)
+            || (resets != shownResets && layout?.anchorOwner === self
+                && layout?.lastResetRemovedTextAtAnchor == true)
         if resets != shownResets {
             forgetElements()
             rowHeightCheck.requests = 0
         }
         shownResets = resets
-        let updateCount = reply?.updateCount ?? shownUpdateCount
+        let updateCount = layout?.updateCount ?? shownUpdateCount
         let isUpdate = updateCount != shownUpdateCount
         shownUpdateCount = updateCount
         if isUpdate {
             rowHeightCheck.requests = 0
         }
-        if keepsVisibleContentInPlace, let scrollView, let readerPlace {
-            readerPlace.changeDidArrive(
+        if keepsVisibleContentInPlace, let scrollView, let scrollAnchor {
+            scrollAnchor.changeDidArrive(
                 in: scrollView,
                 startsOver: startsOver,
                 hasSelection: hasSelection(in: scrollView),
                 isUpdate: isUpdate
             )
-            if startsOver || isUpdate && reply?.isComplete == false {
-                readerPlace.stopMovingWithText(of: self)
+            if startsOver || isUpdate && layout?.isComplete == false {
+                scrollAnchor.stopMovingWithText(of: self)
             }
             if let cell = enclosingCell {
-                readerPlace.notePlacesBeforeGrowth(in: cell)
+                scrollAnchor.noteAnchorsBeforeGrowth(in: cell)
             }
             pendingShift = (pendingShift ?? 0) + (isInCellWithoutRow ? 0 : anchorShift)
         }
@@ -1393,23 +1394,23 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// The view lays out the part that will be visible once it shows the latest layout and makes
     /// the scroll that it waits for, and the anchor moves to the top of that part.
-    private func layOutVisibleArea() {
-        guard let reply, window != nil else {
+    private func layoutVisibleArea() {
+        guard let layout, window != nil else {
             return
         }
-        let visible = latestVisibleRect(of: reply)
+        let visible = latestVisibleRect(of: layout)
         let shown = includingAreaBeforeResize(visible)
-        if reply.preparedText != nil, shown.intersects(bounds), !isInHiddenView,
+        if layout.preparedText != nil, shown.intersects(bounds), !isInHiddenView,
             !isInCellWithoutRow
         {
-            reply.viewDidShow()
+            layout.viewDidShow()
         }
         let heights = max(0, shown.minY)..<max(0, shown.maxY)
-        guard reply.needsLayout(in: heights) else {
+        guard layout.needsLayout(in: heights) else {
             return
         }
-        setAnchor(of: reply)
-        reply.ensureLayout(
+        setAnchor(of: layout)
+        layout.ensureLayout(
             in: heights,
             followsAnchor: onAnchorShift != nil || movesOffset
         )
@@ -1422,13 +1423,13 @@ package final class MarkdownSurfaceView: UIView {
     /// ``keepsVisibleContentInPlace`` is on, and it follows the text if ``onAnchorShift`` scrolls
     /// by the distance that the text moved. The content then has grown by the difference between
     /// the document's latest height and the shown one.
-    private func latestVisibleRect(of reply: ReplyLayout) -> CGRect {
+    private func latestVisibleRect(of layout: DocumentLayout) -> CGRect {
         var visible = visibleRect()
-        if movesOffset, let shift = pendingShift, let scrollView, let readerPlace {
-            let target = readerPlace.target(
+        if movesOffset, let shift = pendingShift, let scrollView, let scrollAnchor {
+            let target = scrollAnchor.target(
                 in: scrollView,
                 shift: shift,
-                growth: reply.height - (presentation?.height ?? reply.height),
+                growth: layout.height - (presentation?.height ?? layout.height),
                 hasSelection: hasSelection(in: scrollView)
             )
             visible.origin.y += target - scrollView.contentOffset.y
@@ -1443,45 +1444,46 @@ package final class MarkdownSurfaceView: UIView {
     /// The distance is more than 0 only while the end of shorter content keeps the offset above
     /// the place. The anchor then stays on the text at the place, so that changes move the place
     /// with that text.
-    private func readerPlaceBelowTop(of reply: ReplyLayout) -> CGFloat {
-        guard movesOffset, let scrollView, let readerPlace else {
+    private func scrollAnchorBelowTop(of layout: DocumentLayout) -> CGFloat {
+        guard movesOffset, let scrollView, let scrollAnchor else {
             return 0
         }
-        return readerPlace.distanceBelowTarget(
+        return scrollAnchor.distanceBelowTarget(
             in: scrollView,
             shift: pendingShift ?? 0,
-            growth: pendingShift == nil ? 0 : reply.height - (presentation?.height ?? reply.height),
+            growth: pendingShift == nil
+                ? 0 : layout.height - (presentation?.height ?? layout.height),
             hasSelection: hasSelection(in: scrollView)
         )
     }
 
-    /// Returns how showing ``reply`` in place of `oldReply` moves the reader's place.
+    /// Returns how showing ``layout`` in place of `oldDocument` moves the reader's place.
     ///
-    /// If the place lies below `oldReply`, the anchor of ``reply`` lies the same distance below
+    /// If the place lies below `oldDocument`, the anchor of ``layout`` lies the same distance below
     /// it from then on, so that its later changes of height move the place too.
     ///
-    /// - Parameter oldReply: The document that the view showed.
+    /// - Parameter oldDocument: The document that the view showed.
     /// - Returns: The distance that the text below the view moves if the place lies below
-    ///   `oldReply`, and whether the place lay in the text of `oldReply`.
-    private func placeChange(
-        replacing oldReply: ReplyLayout
-    ) -> (shift: CGFloat, removesPlace: Bool) {
+    ///   `oldDocument`, and whether the place lay in the text of `oldDocument`.
+    private func anchorChange(
+        replacing oldDocument: DocumentLayout
+    ) -> (shift: CGFloat, removesAnchor: Bool) {
         guard keepsVisibleContentInPlace, scrollView != nil else {
             return (0, false)
         }
-        let place = latestVisibleRect(of: oldReply).minY + readerPlaceBelowTop(of: oldReply)
+        let place = latestVisibleRect(of: oldDocument).minY + scrollAnchorBelowTop(of: oldDocument)
         guard place >= 0 else {
             return (0, false)
         }
-        guard place >= oldReply.height else {
+        guard place >= oldDocument.height else {
             return (0, true)
         }
-        guard let reply else {
-            return (-oldReply.height, false)
+        guard let layout else {
+            return (-oldDocument.height, false)
         }
-        reply.anchor = reply.height + place - oldReply.height
-        reply.anchorOwner = self
-        return (reply.height - oldReply.height, false)
+        layout.anchor = layout.height + place - oldDocument.height
+        layout.anchorOwner = self
+        return (layout.height - oldDocument.height, false)
     }
 
     /// The distance from the reader's place down to the document, which is 0 if the place is in the
@@ -1489,14 +1491,14 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// A collection view hides the cells that it keeps for other rows, so a view in one of them has
     /// no distance.
-    fileprivate var distanceBelowReaderPlace: CGFloat? {
-        guard window != nil, let reply, reply.anchorOwner === self,
-            reply.anchor < reply.height, reply.anchor > -reply.visibleHeight,
+    fileprivate var distanceBelowScrollAnchor: CGFloat? {
+        guard window != nil, let layout, layout.anchorOwner === self,
+            layout.anchor < layout.height, layout.anchor > -layout.visibleHeight,
             !isInHiddenView
         else {
             return nil
         }
-        return max(0, -reply.anchor)
+        return max(0, -layout.anchor)
     }
 
     /// Whether the view or a view that holds it is hidden.
@@ -1527,14 +1529,14 @@ package final class MarkdownSurfaceView: UIView {
     /// Whether the document's anchor is the one that this view set, and not that of another view
     /// that shows the same document.
     fileprivate var ownsAnchor: Bool {
-        reply?.anchorOwner === self
+        layout?.anchorOwner === self
     }
 
     /// Sets the document's anchor to the text that was at a content offset before the rows on
     /// screen got other heights.
     fileprivate func setAnchor(toOffset offset: CGFloat, in scrollView: UIScrollView) {
         let shift = (pendingShift ?? 0) + distanceScrolledBeforeCell
-        reply?.anchor = offset - topBeforeGrowth(in: scrollView) + shift
+        layout?.anchor = offset - topBeforeGrowth(in: scrollView) + shift
     }
 
     /// The top of the view in the content of a scroll view before its cell got content of another
@@ -1546,8 +1548,8 @@ package final class MarkdownSurfaceView: UIView {
     /// The content offset at which the document is where it was when the view last set its anchor.
     ///
     /// The scroll that the view still has to make is not part of the offset.
-    fileprivate func offsetOfReaderPlace(in scrollView: UIScrollView) -> CGFloat {
-        let place = (reply?.anchor ?? 0) - (pendingShift ?? 0)
+    fileprivate func offsetOfScrollAnchor(in scrollView: UIScrollView) -> CGFloat {
+        let place = (layout?.anchor ?? 0) - (pendingShift ?? 0)
         return convert(CGPoint(x: 0, y: place), to: scrollView).y
     }
 
@@ -1585,7 +1587,7 @@ package final class MarkdownSurfaceView: UIView {
         guard let id = cardViews.first(where: { $0.value === card })?.key else {
             return nil
         }
-        return presentation?.revision != reply?.revision
+        return presentation?.revision != layout?.revision
             || tilesCoverContent(of: id, on: card, in: card.frame.intersection(visibleRect()))
     }
 
@@ -1595,7 +1597,7 @@ package final class MarkdownSurfaceView: UIView {
         on card: CardView,
         in rect: CGRect
     ) -> Bool {
-        guard let reply, !rect.isNull, !rect.isEmpty else {
+        guard let layout, !rect.isNull, !rect.isEmpty else {
             return true
         }
         let scroll = card.scrollView
@@ -1610,12 +1612,12 @@ package final class MarkdownSurfaceView: UIView {
             $0.superlayer === card.contentView.layer && $0.contents != nil && !$0.waitsToDraw
         }
         let scale = max(1, traitCollection.displayScale)
-        return reply.units(drawingIn: rect).allSatisfy { unit in
-            let unitTop = Self.pixelAligned(unit.top, in: reply, scale: scale)
-            let formulas = unit.layout.formulaCards.map { TilePart.formula($0, of: unit) }
-            return (TilePart.lines(of: unit) + formulas).filter { $0.card == id }.allSatisfy {
-                let partTop = Self.round(unitTop + $0.drawing.minY, scale: scale)
-                let partBottom = Self.round(unitTop + $0.drawing.maxY, scale: scale)
+        return layout.fragments(drawingIn: rect).allSatisfy { fragment in
+            let fragmentTop = Self.pixelAligned(fragment.top, in: layout, scale: scale)
+            let formulas = fragment.layout.formulaCards.map { TilePart.formula($0, of: fragment) }
+            return (TilePart.lines(of: fragment) + formulas).filter { $0.card == id }.allSatisfy {
+                let partTop = Self.round(fragmentTop + $0.drawing.minY, scale: scale)
+                let partBottom = Self.round(fragmentTop + $0.drawing.maxY, scale: scale)
                 let shown = CGRect(
                     x: $0.drawing.minX - card.contentLeft,
                     y: partTop - top,
@@ -1666,22 +1668,23 @@ package final class MarkdownSurfaceView: UIView {
         }
         if enclosing !== scrollView {
             pendingShift = nil
-            placeBeforeGrowth = nil
+            anchorBeforeGrowth = nil
         }
         scrollView = enclosing
-        updateReaderPlace()
+        updateScrollAnchor()
         contentSizeObservation = enclosing?.observe(\.contentSize, options: [.prior]) {
             [weak self] scrollView, change in
             let isPrior = change.isPrior
             MainActor.assumeIsolated {
                 if isPrior {
-                    self?.readerPlace?.takeUnobservedScroll(in: scrollView)
+                    self?.scrollAnchor?.takeUnobservedScroll(in: scrollView)
                     self?.endGrowthOfCell()
                 }
-                self?.readerPlace?.contentSizeChanges(in: scrollView, isPrior: isPrior)
+                self?.scrollAnchor?.contentSizeChanges(in: scrollView, isPrior: isPrior)
                 if !isPrior, let self {
-                    self.readerPlace?.awaitsContentSize = false
-                    if self.pendingShift != nil || self.readerPlace?.movesWithText(of: self) == true
+                    self.scrollAnchor?.awaitsContentSize = false
+                    if self.pendingShift != nil
+                        || self.scrollAnchor?.movesWithText(of: self) == true
                         || self.startsTurnAtReaderPlace
                     {
                         self.setNeedsLayout()
@@ -1697,9 +1700,9 @@ package final class MarkdownSurfaceView: UIView {
                     return
                 }
                 if moves {
-                    self.readerPlace?.offsetDidMove(in: scrollView)
+                    self.scrollAnchor?.offsetDidMove(in: scrollView)
                 }
-                if !self.keepsVisibleContentInPlace || self.readerPlace?.isResizing != true {
+                if !self.keepsVisibleContentInPlace || self.scrollAnchor?.isResizing != true {
                     self.updateAnchor()
                 }
                 self.setNeedsLayout()
@@ -1709,15 +1712,15 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Joins the reader's place of the enclosing scroll view if ``keepsVisibleContentInPlace`` is
     /// on, and leaves the place that the view shared before.
-    private func updateReaderPlace() {
-        readerPlace?.remove(self)
+    private func updateScrollAnchor() {
+        scrollAnchor?.remove(self)
         guard keepsVisibleContentInPlace, let scrollView else {
-            readerPlace = nil
+            scrollAnchor = nil
             return
         }
-        let place = ReaderPlace.shared(by: scrollView)
-        place.add(self, in: scrollView)
-        readerPlace = place
+        let anchor = ScrollAnchor.shared(by: scrollView)
+        anchor.add(self, in: scrollView)
+        scrollAnchor = anchor
     }
 
     /// Returns the visible part of the view, or the whole view when no scroll view encloses it.
@@ -1769,7 +1772,7 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns the heights of the document that the view shows when the enclosing scroll view shows
     /// the end of its content, or `nil` when it then shows none of the document.
-    private func scrollEndArea(of reply: ReplyLayout) -> Range<CGFloat>? {
+    private func scrollEndArea(of layout: DocumentLayout) -> Range<CGFloat>? {
         guard let scrollView else {
             return nil
         }
@@ -1784,7 +1787,7 @@ package final class MarkdownSurfaceView: UIView {
             ),
             to: self
         )
-        guard shown.minY < reply.height, shown.maxY > 0 else {
+        guard shown.minY < layout.height, shown.maxY > 0 else {
             return nil
         }
         return max(0, shown.minY)..<shown.maxY
@@ -1798,16 +1801,16 @@ package final class MarkdownSurfaceView: UIView {
     /// collection view and the next layout pass, because the anchor is then the only record of the
     /// text at the reader's place. The anchor also stays while the place moves with that text.
     private func updateAnchor() {
-        guard let reply, window != nil else {
+        guard let layout, window != nil else {
             return
         }
-        if let scrollView, readerPlace?.isAtOtherWidth(than: scrollView) == true {
+        if let scrollView, scrollAnchor?.isAtOtherWidth(than: scrollView) == true {
             return
         }
-        setAnchor(of: reply)
+        setAnchor(of: layout)
         let visible = visibleRect()
-        reply.visibleHeight = visible.height
-        reply.scrollEndArea = scrollEndArea(of: reply)
+        layout.visibleHeight = visible.height
+        layout.scrollEndArea = scrollEndArea(of: layout)
     }
 
     /// Sets the document's anchor to the text at the reader's place, unless the place moves with
@@ -1817,10 +1820,10 @@ package final class MarkdownSurfaceView: UIView {
     /// adds a row of buttons below the document, the view therefore moves up until the cell takes
     /// its height in the same layout pass (iOS 26.5 and 27.2 simulators, 2026-12-25). The reader
     /// never sees that, so the text from before the move is still at the place.
-    private func setAnchor(of reply: ReplyLayout) {
-        let isOwner = reply.anchorOwner === self
-        reply.anchorOwner = self
-        guard readerPlace?.movesWithText(of: self) != true else {
+    private func setAnchor(of layout: DocumentLayout) {
+        let isOwner = layout.anchorOwner === self
+        layout.anchorOwner = self
+        guard scrollAnchor?.movesWithText(of: self) != true else {
             positionAtAnchor = nil
             return
         }
@@ -1831,7 +1834,7 @@ package final class MarkdownSurfaceView: UIView {
             return
         }
         positionAtAnchor = position
-        reply.anchor = latestVisibleRect(of: reply).minY + readerPlaceBelowTop(of: reply)
+        layout.anchor = latestVisibleRect(of: layout).minY + scrollAnchorBelowTop(of: layout)
     }
 
     /// Where a view is in a cell of a collection view, and the offset of the collection view.
@@ -1870,10 +1873,10 @@ package final class MarkdownSurfaceView: UIView {
     /// when they start to show the new blocks. Their copy buttons copy again only from then on.
     private func updateTiles() {
         showRendererEnvironment()
-        if let reply, reply.resets != cardResets {
+        if let layout, layout.resets != cardResets {
             forgetCards()
         }
-        guard let reply, window != nil else {
+        guard let layout, window != nil else {
             removeAllLayers()
             return
         }
@@ -1882,49 +1885,49 @@ package final class MarkdownSurfaceView: UIView {
         if selection != nil, !selectionArea.contains(visible) {
             updateSelectionDisplay()
         }
-        guard !reply.waitsForFirstScreen else {
+        guard !layout.waitsForFirstScreen else {
             removeAllLayers()
             return
         }
-        var area = nearArea(of: visible, in: reply)
+        var area = nearArea(of: visible, in: layout)
         guard !area.isNull, !area.isEmpty else {
             removeAllLayers()
-            if fadesNewContent, reply.height == 0, !reply.isComplete {
+            if fadesNewContent, layout.height == 0, !layout.isComplete {
                 fades = FadeSchedule(shownEnd: 0)
-                fadesVersion = (reply.revision, reply.resets)
+                fadesVersion = (layout.revision, layout.resets)
             }
             return
         }
-        updateFades(of: reply, in: area)
+        updateFades(of: layout, in: area)
         let scale = max(1, traitCollection.displayScale)
         if let presentation, !Self.drawsAlike(presentation.traits, traitCollection) {
             redrawTiles()
         }
-        if updateCustomBlocks(in: area, visible: visible, of: reply, scale: scale) {
-            area = nearArea(of: visible, in: reply)
+        if updateCustomBlocks(in: area, visible: visible, of: layout, scale: scale) {
+            area = nearArea(of: visible, in: layout)
             guard !area.isNull, !area.isEmpty else {
                 removeAllLayers()
                 return
             }
         }
-        updateImages(in: area, visible: visible, of: reply, scale: scale)
-        placeCards(in: area, of: reply, scale: scale)
+        updateImages(in: area, visible: visible, of: layout, scale: scale)
+        placeCards(in: area, of: layout, scale: scale)
         var needed: Set<TileKey> = []
         var tilesOffScreen: [(tile: TileLayer, distance: CGFloat)] = []
-        for unit in reply.units(drawingIn: area) {
-            var parts = unit.layout.formulaCards.map { TilePart.formula($0, of: unit) }
-            parts += TilePart.lines(of: unit)
+        for fragment in layout.fragments(drawingIn: area) {
+            var parts = fragment.layout.formulaCards.map { TilePart.formula($0, of: fragment) }
+            parts += TilePart.lines(of: fragment)
             var fadingAreas: [FadeArea]?
-            let unitTop = Self.pixelAligned(unit.top, in: reply, scale: scale)
+            let fragmentTop = Self.pixelAligned(fragment.top, in: layout, scale: scale)
             for part in parts {
                 let host = tileHost(for: part)
                 let drawing = Self.integral(part.drawing, scale: scale)
-                let partTop = Self.round(unitTop + part.drawing.minY, scale: scale)
-                let partBottom = Self.round(unitTop + part.drawing.maxY, scale: scale)
+                let partTop = Self.round(fragmentTop + part.drawing.minY, scale: scale)
+                let partBottom = Self.round(fragmentTop + part.drawing.maxY, scale: scale)
                 guard partBottom > area.minY, partTop < area.maxY, partBottom > partTop else {
                     continue
                 }
-                let rowHeight = ReplyLayout.maximumTileHeight
+                let rowHeight = DocumentLayout.maximumTileHeight
                 let firstRow = Int(max(0, ((area.minY - partTop) / rowHeight).rounded(.down)))
                 let rowEnd = Int(((min(partBottom, area.maxY) - partTop) / rowHeight).rounded(.up))
                 for row in firstRow..<max(firstRow, rowEnd) {
@@ -1936,7 +1939,7 @@ package final class MarkdownSurfaceView: UIView {
                     let rowDistance = max(0, visible.minY - bottom, top - visible.maxY)
                     for (column, span) in host.columns(of: drawing) {
                         let key = TileKey(
-                            unit: unit.id,
+                            fragment: fragment.id,
                             run: part.run,
                             formulaPiece: part.card?.formulaPiece,
                             row: row,
@@ -1949,14 +1952,14 @@ package final class MarkdownSurfaceView: UIView {
                             width: span.upperBound - span.lowerBound,
                             height: bottom - top
                         )
-                        let origin = CGPoint(x: span.lowerBound, y: top - unitTop)
+                        let origin = CGPoint(x: span.lowerBound, y: top - fragmentTop)
                         let distance = max(rowDistance, host.distance(to: span))
                         let shown = tiles[key]
-                        let isCurrent = shown?.layout === unit.layout
+                        let isCurrent = shown?.layout === fragment.layout
                         let staysDrawn =
                             isCurrent
                             || shown?.takeLayout(
-                                unit.layout,
+                                fragment.layout,
                                 content: part.content,
                                 size: frame.size,
                                 origin: origin,
@@ -1966,7 +1969,7 @@ package final class MarkdownSurfaceView: UIView {
                         if !staysDrawn {
                             shown?.clear()
                             tile.configure(
-                                layout: unit.layout,
+                                layout: fragment.layout,
                                 content: part.content,
                                 origin: origin,
                                 traits: traitCollection,
@@ -1978,7 +1981,8 @@ package final class MarkdownSurfaceView: UIView {
                             var areas: [FadeArea] = []
                             if part.run != nil {
                                 fadingAreas =
-                                    fadingAreas ?? self.fadingAreas(of: unit, in: reply, near: area)
+                                    fadingAreas
+                                    ?? self.fadingAreas(of: fragment, in: layout, near: area)
                                 areas = fadingAreas ?? []
                             }
                             tile.fadeIn(areas)
@@ -2005,16 +2009,16 @@ package final class MarkdownSurfaceView: UIView {
         }
         for (tile, _) in tilesOffScreen.sorted(by: { $0.distance < $1.distance }) {
             tile.waitsToDraw = true
-            spareTimeQueue.add(tile)
+            idleQueue.add(tile)
         }
         for (key, tile) in tiles where !needed.contains(key) {
             tiles[key] = nil
             recycle(tile)
         }
-        updateBackgrounds(in: area, of: reply, scale: scale)
+        updateBackgrounds(in: area, of: layout, scale: scale)
         presentation = Presentation(
-            revision: reply.revision,
-            height: reply.height,
+            revision: layout.revision,
+            height: layout.height,
             traits: traitCollection
         )
     }
@@ -2028,53 +2032,53 @@ package final class MarkdownSurfaceView: UIView {
     /// view of the app below it shows first.
     ///
     /// - Parameters:
-    ///   - reply: The document that the view shows.
+    ///   - layout: The document that the view shows.
     ///   - area: The part of the document that the view draws.
-    private func updateFades(of reply: ReplyLayout, in area: CGRect) {
+    private func updateFades(of layout: DocumentLayout, in area: CGRect) {
         guard fadesNewContent else {
             return
         }
         let isReplaced =
-            fadesVersion.resets != reply.resets || (fades?.shownEnd == 0 && reply.isComplete)
+            fadesVersion.resets != layout.resets || (fades?.shownEnd == 0 && layout.isComplete)
         if isReplaced {
             removeFades()
         }
         guard var schedule = fades else {
-            fades = FadeSchedule(shownEnd: shownEnd(of: reply, in: area))
-            sourcedTexts = [:]
-            fadesVersion = (reply.revision, reply.resets)
+            fades = FadeSchedule(shownEnd: shownEnd(of: layout, in: area))
+            sourceMappedTexts = [:]
+            fadesVersion = (layout.revision, layout.resets)
             return
         }
-        guard fadesVersion.revision != reply.revision else {
+        guard fadesVersion.revision != layout.revision else {
             return
         }
-        fadesVersion = (reply.revision, reply.resets)
+        fadesVersion = (layout.revision, layout.resets)
         let shownEnd = schedule.shownEnd
-        let waitingStart = reply.firstWaitingOffset(in: area.minY..<area.maxY)
+        let waitingStart = layout.firstWaitingOffset(in: area.minY..<area.maxY)
         var end = shownEnd
         var words: [Int] = []
-        for unit in reply.units(drawingIn: area) {
-            guard let root = reply.shownUnit(unit.id)?.unit.records.first,
+        for fragment in layout.fragments(drawingIn: area) {
+            guard let root = layout.shownFragment(fragment.id)?.element.records.first,
                 root.end > shownEnd
             else {
                 continue
             }
-            guard unit.layout.textLength <= FadeSchedule.longestText else {
+            guard fragment.layout.textLength <= FadeSchedule.longestText else {
                 end = max(end, Int(root.end))
                 continue
             }
-            guard let text = sourcedText(of: unit, in: reply) else {
+            guard let text = sourceMappedText(of: fragment, in: layout) else {
                 continue
             }
             let start = Int(root.start)
             end = max(end, text.sourceEnd ?? start + 1)
-            if let card = unit.card, cardViews[card] == nil,
-                let cardStart = reply.sourceRange(ofBlock: card.block)?.lowerBound,
+            if let card = fragment.card, cardViews[card] == nil,
+                let cardStart = layout.sourceRange(ofBlock: card.block)?.lowerBound,
                 cardStart >= shownEnd
             {
                 words.append(cardStart)
             } else if start >= shownEnd {
-                let isRow = unit.layout is TableRowLayout
+                let isRow = fragment.layout is TableRowLayout
                 words.append(start)
                 words += isRow ? [] : text.wordStarts(from: shownEnd).dropFirst()
             } else {
@@ -2082,8 +2086,8 @@ package final class MarkdownSurfaceView: UIView {
             }
         }
         var wordsEnd = end
-        for block in reply.customBlocks(in: area) where block.isShown {
-            guard let source = reply.sourceRange(ofBlock: block.id) else {
+        for block in layout.customBlocks(in: area) where block.isShown {
+            guard let source = layout.sourceRange(ofBlock: block.id) else {
                 continue
             }
             if source.lowerBound >= shownEnd, customHosts[block.id] == nil {
@@ -2094,8 +2098,8 @@ package final class MarkdownSurfaceView: UIView {
                 end = max(end, source.upperBound)
             }
         }
-        if waitingStart == nil, area.maxY < reply.height {
-            end = max(end, reply.sourceEnd)
+        if waitingStart == nil, area.maxY < layout.height {
+            end = max(end, layout.sourceEnd)
         }
         words.sort()
         let distinct = words.indices.filter { $0 == 0 || words[$0] != words[$0 - 1] }
@@ -2111,33 +2115,35 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// Blocks that wait for their first layout count, because the document had them before the view
     /// showed it. Text at the end that the parser holds back does not.
-    private func shownEnd(of reply: ReplyLayout, in area: CGRect) -> Int {
-        guard !reply.isComplete, area.maxY >= reply.height,
-            reply.firstWaitingOffset(in: area.minY..<area.maxY) == nil,
-            let last = reply.lastUnit, last.layout.textLength <= FadeSchedule.longestText,
-            let text = sourcedText(of: last, in: reply),
-            let block = reply.sourceRange(ofBlock: last.id.block),
-            block.upperBound == reply.sourceEnd
+    private func shownEnd(of layout: DocumentLayout, in area: CGRect) -> Int {
+        guard !layout.isComplete, area.maxY >= layout.height,
+            layout.firstWaitingOffset(in: area.minY..<area.maxY) == nil,
+            let last = layout.lastFragment, last.layout.textLength <= FadeSchedule.longestText,
+            let text = sourceMappedText(of: last, in: layout),
+            let block = layout.sourceRange(ofBlock: last.id.block),
+            block.upperBound == layout.sourceEnd
         else {
-            return reply.sourceEnd
+            return layout.sourceEnd
         }
         return text.sourceEnd ?? block.lowerBound
     }
 
-    /// Returns the text of a unit with its places in the source, or `nil` while a new style waits
-    /// for the layout.
-    private func sourcedText(of unit: PlacedUnit, in reply: ReplyLayout) -> SourcedText? {
-        if let known = sourcedTexts[unit.id], known.layout === unit.layout {
+    /// Returns the text of a fragment with its places in the source, or `nil` while a new style
+    /// waits for the layout.
+    private func sourceMappedText(of fragment: PlacedFragment, in layout: DocumentLayout)
+        -> SourceMappedText?
+    {
+        if let known = sourceMappedTexts[fragment.id], known.layout === fragment.layout {
             return known.text
         }
-        guard let (shown, ranges) = reply.locatedRecords(of: unit),
+        guard let (shown, ranges) = layout.locatedRecords(of: fragment),
             let root = shown.records.first
         else {
             return nil
         }
-        let text = SourcedText(unit.layout.text, of: shown, ranges: ranges)
-        sourcedTexts[unit.id] = LocatedText(
-            layout: unit.layout,
+        let text = SourceMappedText(fragment.layout.text, of: shown, ranges: ranges)
+        sourceMappedTexts[fragment.id] = LocatedText(
+            layout: fragment.layout,
             text: text,
             source: Int(root.start)..<Int(max(root.start, root.end))
         )
@@ -2171,16 +2177,16 @@ package final class MarkdownSurfaceView: UIView {
         for tile in tiles.values {
             tile.removeEndedFade(at: now)
         }
-        sourcedTexts = sourcedTexts.filter { id, located in
+        sourceMappedTexts = sourceMappedTexts.filter { id, located in
             fades?.isFading(located.source, now: now) ?? false
-                && reply?.unit(id)?.layout === located.layout
+                && layout?.fragment(id)?.layout === located.layout
         }
     }
 
     /// Shows everything that still fades in, and forgets what the view has shown.
     private func removeFades() {
         fades = nil
-        sourcedTexts = [:]
+        sourceMappedTexts = [:]
         for tile in tiles.values {
             tile.removeFade()
         }
@@ -2203,49 +2209,49 @@ package final class MarkdownSurfaceView: UIView {
     /// Returns when a block that the view starts to show fades in, or `nil` when it appears at
     /// once.
     private func fadeStart(ofBlock id: UInt64) -> CFTimeInterval? {
-        guard fades?.end != nil, let start = reply?.sourceRange(ofBlock: id)?.lowerBound else {
+        guard fades?.end != nil, let start = layout?.sourceRange(ofBlock: id)?.lowerBound else {
             return nil
         }
         return fadeStart(at: start)
     }
 
-    /// Returns the areas of a unit that fade in, in the coordinates of the unit.
+    /// Returns the areas of a fragment that fade in, in the coordinates of the fragment.
     ///
     /// The areas cover the lines of every tile that reaches into the drawn part of the document.
     ///
-    /// A unit that is new fades in with its first word, except for the words that start later. What
-    /// starts with the unit's card fades in with the card, so it gives no area.
+    /// A fragment that is new fades in with its first word, except for the words that start later.
+    /// What starts with the fragment's card fades in with the card, so it gives no area.
     ///
     /// - Returns: `nil` while a new style waits for the layout, which then shows what it showed
     ///   before.
     private func fadingAreas(
-        of unit: PlacedUnit,
-        in reply: ReplyLayout,
+        of fragment: PlacedFragment,
+        in layout: DocumentLayout,
         near area: CGRect
     ) -> [FadeArea]? {
-        guard let fades, unit.layout.textLength <= FadeSchedule.longestText,
-            let root = reply.shownUnit(unit.id)?.unit.records.first,
+        guard let fades, fragment.layout.textLength <= FadeSchedule.longestText,
+            let root = layout.shownFragment(fragment.id)?.element.records.first,
             fades.isFading(Int(root.start)..<Int(max(root.start, root.end)), now: currentTime())
         else {
             return []
         }
-        guard let text = sourcedText(of: unit, in: reply) else {
+        guard let text = sourceMappedText(of: fragment, in: layout) else {
             return nil
         }
         var ranges = fades.fadingRanges(in: text, now: currentTime())
-        var unitStart = fadeStart(at: Int(root.start))
-        if let card = unit.card, let start = cardViews[card]?.fadeStart {
+        var elementStart = fadeStart(at: Int(root.start))
+        if let card = fragment.card, let start = cardViews[card]?.fadeStart {
             ranges.removeAll { $0.start == start }
-            unitStart = unitStart == start ? nil : unitStart
+            elementStart = elementStart == start ? nil : elementStart
         }
-        let heights = area.insetBy(dx: 0, dy: -ReplyLayout.maximumTileHeight)
+        let heights = area.insetBy(dx: 0, dy: -DocumentLayout.maximumTileHeight)
         return FadeArea.areas(
             of: ranges,
-            unitStart: unitStart,
-            in: unit.layout,
-            lines: unit.layout.lineIndices(
+            elementStart: elementStart,
+            in: fragment.layout,
+            lines: fragment.layout.lineIndices(
                 drawingIn: heights.minY..<heights.maxY,
-                placedAt: unit.top
+                placedAt: fragment.top
             ),
             text: text
         )
@@ -2253,26 +2259,26 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns the whole pixel on which tiles, backgrounds and cards place a height of a document.
     ///
-    /// The method rounds ``ReplyLayout/pixelOrigin`` and the height's distance from it, each half
-    /// up, and adds them. When the origin moves with the text, every height moves by the same number
-    /// of pixels.
+    /// The method rounds ``DocumentLayout/pixelOrigin`` and the height's distance from it, each
+    /// half up, and adds them. When the origin moves with the text, every height moves by the same
+    /// number of pixels.
     ///
     /// - Parameters:
     ///   - height: The distance in points from the document's top.
-    ///   - reply: The document whose origin the pixels follow.
+    ///   - layout: The document whose origin the pixels follow.
     ///   - scale: The number of pixels in a point.
     /// - Returns: The distance in points from the document's top to that pixel.
-    private static func pixelAligned(_ height: CGFloat, in reply: ReplyLayout, scale: CGFloat)
+    private static func pixelAligned(_ height: CGFloat, in layout: DocumentLayout, scale: CGFloat)
         -> CGFloat
     {
-        let origin = (reply.pixelOrigin * scale + 0.5).rounded(.down)
-        return (origin + ((height - reply.pixelOrigin) * scale + 0.5).rounded(.down)) / scale
+        let origin = (layout.pixelOrigin * scale + 0.5).rounded(.down)
+        return (origin + ((height - layout.pixelOrigin) * scale + 0.5).rounded(.down)) / scale
     }
 
     /// Returns the part of the document within half a screen of the visible area.
-    private func nearArea(of visible: CGRect, in reply: ReplyLayout) -> CGRect {
+    private func nearArea(of visible: CGRect, in layout: DocumentLayout) -> CGRect {
         visible.insetBy(dx: 0, dy: -visible.height / 2).intersection(
-            CGRect(x: bounds.minX, y: 0, width: bounds.width, height: reply.height)
+            CGRect(x: bounds.minX, y: 0, width: bounds.width, height: layout.height)
         )
     }
 
@@ -2286,23 +2292,22 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// The pass then makes and measures the views of other closed blocks on screen in the order
     /// that ``order(of:visible:)`` gives, as ``mayPrepare(_:)`` allows. The views of the other
-    /// closed blocks wait for the ``spareTimeQueue``, which does one step of this work at a time.
-    /// A closed block on screen that shows no built-in text and still has no view gets a
-    /// placeholder. The pass records the heights that it measures together, so the blocks below
-    /// them move once.
+    /// closed blocks wait for the ``idleQueue``, which does one step of this work at a time. A
+    /// closed block on screen that shows no built-in text and still has no view gets a placeholder.
+    /// The pass records the heights that it measures together, so the blocks below them move once.
     ///
     /// - Returns: Whether the pass measured a view, which can move the blocks below it.
     private func updateCustomBlocks(
         in area: CGRect,
         visible: CGRect,
-        of reply: ReplyLayout,
+        of layout: DocumentLayout,
         scale: CGFloat
     ) -> Bool {
-        let blocks = reply.customBlocks(in: area)
+        let blocks = layout.customBlocks(in: area)
         guard !blocks.isEmpty || !customHosts.isEmpty || !placeholders.isEmpty else {
             return false
         }
-        let measuringStart = spareTimeQueue.timeInTurn
+        let measuringStart = idleQueue.timeInTurn
         var heights: [UInt64: CGFloat] = [:]
         var waits = false
         var measuresLater = false
@@ -2319,13 +2324,13 @@ package final class MarkdownSurfaceView: UIView {
         let shownInPass = ordered.filter { $0.isLive || showsView(of: $0) }
         let waitingForViews = ordered.filter { !$0.isLive && !showsView(of: $0) }
         for block in shownInPass {
-            let blockHost = preparedHost(for: block, in: reply)
+            let blockHost = preparedHost(for: block, in: layout)
             guard block.needsHeight else {
                 continue
             }
             guard
                 heights.isEmpty
-                    || spareTimeQueue.timeInTurn - measuringStart < Self.measurementBudget
+                    || idleQueue.timeInTurn - measuringStart < Self.measurementBudget
             else {
                 measuresLater = true
                 continue
@@ -2358,23 +2363,23 @@ package final class MarkdownSurfaceView: UIView {
         }
         if waits {
             hasWaitingBlocks = true
-            spareTimeQueue.add(self)
+            idleQueue.add(self)
         }
-        reply.setHeights(heights)
+        layout.setHeights(heights)
         let measured = !heights.isEmpty
         var shownPlaceholders: Set<UInt64> = []
         UIView.performWithoutAnimation {
-            for block in measured ? reply.customBlocks(in: area) : blocks {
-                let top = Self.pixelAligned(block.frame.minY, in: reply, scale: scale)
+            for block in measured ? layout.customBlocks(in: area) : blocks {
+                let top = Self.pixelAligned(block.frame.minY, in: layout, scale: scale)
                 let frame = CGRect(
                     x: block.frame.minX,
                     y: top,
                     width: block.frame.width,
-                    height: Self.pixelAligned(block.frame.maxY, in: reply, scale: scale) - top
+                    height: Self.pixelAligned(block.frame.maxY, in: layout, scale: scale) - top
                 )
                 guard let host = customHosts[block.id] else {
                     if block.isShown, Self.isOnScreen(block.frame, in: visible),
-                        let card = reply.style.codeBlockBackground
+                        let card = layout.style.codeBlockBackground
                     {
                         shownPlaceholders.insert(block.id)
                         showPlaceholder(card, of: block.id, in: frame)
@@ -2401,14 +2406,14 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// The pass makes the views of all images on screen that lack one, so that an image whose
     /// content is at hand, such as in a cache of the app, never shows an empty box first. The views
-    /// of the other images wait for the ``spareTimeQueue``.
+    /// of the other images wait for the ``idleQueue``.
     private func updateImages(
         in area: CGRect,
         visible: CGRect,
-        of reply: ReplyLayout,
+        of layout: DocumentLayout,
         scale: CGFloat
     ) {
-        let images = reply.images(in: area)
+        let images = layout.images(in: area)
         guard !images.isEmpty || !imageHosts.isEmpty else {
             return
         }
@@ -2418,11 +2423,11 @@ package final class MarkdownSurfaceView: UIView {
         for image in images {
             guard let host = imageHosts[image.id] ?? makeImageHost(for: image, in: visible) else {
                 hasWaitingImages = true
-                spareTimeQueue.add(self)
+                idleQueue.add(self)
                 continue
             }
             host.show(image)
-            let frame = Self.frame(of: image, in: reply, scale: scale)
+            let frame = Self.frame(of: image, in: layout, scale: scale)
             UIView.performWithoutAnimation {
                 host.view.isHidden = false
                 if host.view.frame != frame {
@@ -2436,12 +2441,12 @@ package final class MarkdownSurfaceView: UIView {
     /// Returns the frame of an image's view, whose size stays the same wherever the image moves.
     private static func frame(
         of image: PlacedImage,
-        in reply: ReplyLayout,
+        in layout: DocumentLayout,
         scale: CGFloat
     ) -> CGRect {
         CGRect(
             x: round(image.frame.minX, scale: scale),
-            y: pixelAligned(image.frame.minY, in: reply, scale: scale),
+            y: pixelAligned(image.frame.minY, in: layout, scale: scale),
             width: round(image.frame.width, scale: scale),
             height: round(image.frame.height, scale: scale)
         )
@@ -2454,7 +2459,7 @@ package final class MarkdownSurfaceView: UIView {
 
     private func makeImageHost(for image: PlacedImage) -> ImageHost {
         let host = ImageHost(image, environment: rendererEnvironment)
-        if let start = fadeStart(at: SourcedText.imageStart(at: Int(image.id))) {
+        if let start = fadeStart(at: SourceMappedText.imageStart(at: Int(image.id))) {
             host.view.layer.fadeIn(from: start)
         }
         addHidden(host.view, of: host.controller)
@@ -2543,13 +2548,13 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// - Returns: `false` if no image waits.
     private func makeNextImageHost() -> Bool {
-        guard let reply, window != nil else {
+        guard let layout, window != nil else {
             return false
         }
         let visible = visibleRect()
-        let area = nearArea(of: visible, in: reply)
+        let area = nearArea(of: visible, in: layout)
         guard !area.isNull, !area.isEmpty,
-            let image = reply.images(in: area).filter({ imageHosts[$0.id] == nil }).min(by: {
+            let image = layout.images(in: area).filter({ imageHosts[$0.id] == nil }).min(by: {
                 Self.distance(of: $0.frame, from: visible)
                     < Self.distance(of: $1.frame, from: visible)
             })
@@ -2557,7 +2562,7 @@ package final class MarkdownSurfaceView: UIView {
             return false
         }
         let scale = max(1, traitCollection.displayScale)
-        makeImageHost(for: image).layout(at: Self.frame(of: image, in: reply, scale: scale).size)
+        makeImageHost(for: image).layout(at: Self.frame(of: image, in: layout, scale: scale).size)
         setNeedsLayout()
         return true
     }
@@ -2590,11 +2595,11 @@ package final class MarkdownSurfaceView: UIView {
     /// for less than ``viewsOnScreenLimit``. A block that still shows the built-in block gets its
     /// view only while the turn has time to spare.
     private func mayPrepare(_ block: PlacedCustomBlock) -> Bool {
-        let limit = block.isShown ? Self.viewsOnScreenLimit : SpareTimeQueue.turnLimit
-        guard spareTimeQueue.timeInTurn < limit || !spareTimeQueue.hasStepOnScreenInTurn else {
+        let limit = block.isShown ? Self.viewsOnScreenLimit : IdleQueue.turnLimit
+        guard idleQueue.timeInTurn < limit || !idleQueue.hasStepOnScreenInTurn else {
             return false
         }
-        spareTimeQueue.recordStepOnScreen()
+        idleQueue.recordStepOnScreen()
         return true
     }
 
@@ -2606,15 +2611,15 @@ package final class MarkdownSurfaceView: UIView {
     /// Returns the first closed block in the order of ``order(of:visible:)`` whose view waits to be
     /// made or measured before it shows, and whether the block is on screen.
     private func nearestWaitingBlock() -> (block: PlacedCustomBlock, isOnScreen: Bool)? {
-        guard let reply, window != nil else {
+        guard let layout, window != nil else {
             return nil
         }
         let visible = visibleRect()
-        let area = nearArea(of: visible, in: reply)
+        let area = nearArea(of: visible, in: layout)
         guard !area.isNull, !area.isEmpty else {
             return nil
         }
-        let first = reply.customBlocks(in: area).filter {
+        let first = layout.customBlocks(in: area).filter {
             !$0.isLive && !showsView(of: $0) && needsWork($0)
         }.min {
             Self.order(of: $0, visible: visible) < Self.order(of: $1, visible: visible)
@@ -2660,17 +2665,17 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// Returns the host of a block's view after giving a UIKit view the block's latest code.
-    private func preparedHost(for block: PlacedCustomBlock, in reply: ReplyLayout)
+    private func preparedHost(for block: PlacedCustomBlock, in layout: DocumentLayout)
         -> CustomBlockHost
     {
         var blockHost = host(for: block)
         guard needsCode(blockHost, block) else {
             return blockHost
         }
-        if !blockHost.appendCode(ofBlock: block.id, in: reply) {
+        if !blockHost.appendCode(ofBlock: block.id, in: layout) {
             removeHost(of: block.id)
             blockHost = host(for: block)
-            _ = blockHost.appendCode(ofBlock: block.id, in: reply)
+            _ = blockHost.appendCode(ofBlock: block.id, in: layout)
         }
         blockHost.receivedRevision = block.revision
         return blockHost
@@ -2748,7 +2753,7 @@ package final class MarkdownSurfaceView: UIView {
         remove(host.view, of: host.controller)
     }
 
-    /// Where the tiles of a part of a unit go, and which columns of the part they draw.
+    /// Where the tiles of a part of a fragment go, and which columns of the part they draw.
     private struct TileHost {
         /// The layer that the tiles are sublayers of.
         var layer: CALayer
@@ -2756,12 +2761,12 @@ package final class MarkdownSurfaceView: UIView {
         /// The point in the view's coordinates at the origin of ``layer``.
         var origin: CGPoint
 
-        /// The horizontal range in the unit's coordinates that the reader sees, or `nil` when the
-        /// part does not scroll sideways and draws its whole width.
+        /// The horizontal range in the fragment's coordinates that the reader sees, or `nil` when
+        /// the part does not scroll sideways and draws its whole width.
         var visible: Range<CGFloat>?
 
-        /// Returns the columns to draw, each with its index and its horizontal range in the unit's
-        /// coordinates.
+        /// Returns the columns to draw, each with its index and its horizontal range in the
+        /// fragment's coordinates.
         ///
         /// A part that does not scroll draws one column as wide as the part. A part on a card draws
         /// the columns of ``MarkdownSurfaceView/cardColumnWidth`` that lie within half the card's
@@ -2792,14 +2797,14 @@ package final class MarkdownSurfaceView: UIView {
     /// however wide it is.
     nonisolated static let cardColumnWidth: CGFloat = 512
 
-    /// Returns the columns of a card's unit that lie within half the card's width of the
-    /// part that the reader sees.
+    /// Returns the columns of a card's fragment that lie within half the card's width of the part
+    /// that the reader sees.
     ///
-    /// A unit narrower than the content has no columns once the reader scrolls past its end.
+    /// A fragment narrower than the content has no columns once the reader scrolls past its end.
     ///
     /// - Parameters:
-    ///   - drawing: The area that the unit draws, in the unit's coordinates.
-    ///   - visible: The horizontal range that the reader sees, in the unit's coordinates.
+    ///   - drawing: The area that the fragment draws, in the fragment's coordinates.
+    ///   - visible: The horizontal range that the reader sees, in the fragment's coordinates.
     /// - Returns: Each column's index and horizontal range, from left to right.
     package nonisolated static func cardColumns(
         of drawing: CGRect,
@@ -2821,7 +2826,7 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Returns the host of the tiles of a part of a unit.
+    /// Returns the host of the tiles of a part of a fragment.
     ///
     /// A part on a card draws in the card's content, and any other part draws in the view's own
     /// layer.
@@ -2845,18 +2850,18 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    private func placeCards(in area: CGRect, of reply: ReplyLayout, scale: CGFloat) {
+    private func placeCards(in area: CGRect, of layout: DocumentLayout, scale: CGFloat) {
         var needed: Set<CardID> = []
         var showedCard = false
         UIView.performWithoutAnimation {
-            for placed in reply.cards(in: area) {
+            for placed in layout.cards(in: area) {
                 needed.insert(placed.id)
-                let top = Self.pixelAligned(placed.frame.minY, in: reply, scale: scale)
+                let top = Self.pixelAligned(placed.frame.minY, in: layout, scale: scale)
                 let frame = CGRect(
                     x: placed.frame.minX,
                     y: top,
                     width: placed.frame.width,
-                    height: Self.pixelAligned(placed.frame.maxY, in: reply, scale: scale) - top
+                    height: Self.pixelAligned(placed.frame.maxY, in: layout, scale: scale) - top
                 )
                 showedCard = showedCard || cardViews[placed.id] == nil
                 let card = cardViews[placed.id] ?? makeCard(for: placed.id)
@@ -2879,7 +2884,7 @@ package final class MarkdownSurfaceView: UIView {
         if !needed.isEmpty, let window {
             CardPool.pool(for: window).buildSpareCards(
                 in: self,
-                queue: spareTimeQueue,
+                queue: idleQueue,
                 showedCard: showedCard
             )
         }
@@ -2927,11 +2932,11 @@ package final class MarkdownSurfaceView: UIView {
     /// moves into this view's container first.
     func prepareSpareCard(_ card: CardView) {
         var block: PlacedCard?
-        if let reply {
+        if let layout {
             let visible = visibleRect()
-            let reach = CGRect(x: bounds.minX, y: 0, width: bounds.width, height: reply.height)
+            let reach = CGRect(x: bounds.minX, y: 0, width: bounds.width, height: layout.height)
             let area = visible.insetBy(dx: 0, dy: -visible.height).intersection(reach)
-            block = reply.cards(in: area, limit: 1).first
+            block = layout.cards(in: area, limit: 1).first
         }
         prepareHiddenCard(card, for: block)
     }
@@ -2963,8 +2968,8 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Starts loading the copy button's symbols off the main actor if the document's code blocks
     /// have a row with the language, so that the first card that the view configures finds them.
-    private func loadCopySymbols(for reply: ReplyLayout) {
-        if let header = reply.style.codeHeader {
+    private func loadCopySymbols(for layout: DocumentLayout) {
+        if let header = layout.style.codeHeader {
             CardView.loadSymbols(pointSize: header.symbolSize)
         }
     }
@@ -2979,27 +2984,27 @@ package final class MarkdownSurfaceView: UIView {
     /// window's ``CardPool``. The areas reach a screen beyond what the view shows, because the
     /// blocks still have estimated places. A job that ends before a frame starts leaves the cards
     /// that are still missing to the frame that installs its results.
-    private func prepareCards(for reply: ReplyLayout) {
-        loadCopySymbols(for: reply)
+    private func prepareCards(for layout: DocumentLayout) {
+        loadCopySymbols(for: layout)
         guard !preparesCards else {
             return
         }
         preparesCards = true
-        buildCardAtNextFrame(for: reply)
+        buildCardAtNextFrame(for: layout)
     }
 
-    private func buildCardAtNextFrame(for reply: ReplyLayout) {
-        reply.nextFrame { [weak self, weak reply] in
+    private func buildCardAtNextFrame(for layout: DocumentLayout) {
+        layout.nextFrame { [weak self, weak layout] in
             guard let self else {
                 return
             }
-            guard let reply, reply === self.reply, window != nil, reply.waitsForFirstScreen,
-                !reply.firstScreenIsReady, buildReusableCard(for: reply)
+            guard let layout, layout === self.layout, window != nil, layout.waitsForFirstScreen,
+                !layout.firstScreenIsReady, buildReusableCard(for: layout)
             else {
                 preparesCards = false
                 return
             }
-            buildCardAtNextFrame(for: reply)
+            buildCardAtNextFrame(for: layout)
         }
     }
 
@@ -3007,7 +3012,7 @@ package final class MarkdownSurfaceView: UIView {
     /// unless the cards in the window's pool cover them.
     ///
     /// - Returns: Whether those blocks need another card.
-    private func buildReusableCard(for reply: ReplyLayout) -> Bool {
+    private func buildReusableCard(for layout: DocumentLayout) -> Bool {
         let limit = CardPool.limit
         guard let window else {
             return false
@@ -3017,7 +3022,7 @@ package final class MarkdownSurfaceView: UIView {
             return false
         }
         var shown = [visibleRect()]
-        if let end = reply.scrollEndArea {
+        if let end = layout.scrollEndArea {
             shown.append(
                 CGRect(
                     x: bounds.minX,
@@ -3027,10 +3032,10 @@ package final class MarkdownSurfaceView: UIView {
                 )
             )
         }
-        let reach = CGRect(x: bounds.minX, y: 0, width: bounds.width, height: reply.height)
+        let reach = CGRect(x: bounds.minX, y: 0, width: bounds.width, height: layout.height)
         let areas = shown.map { $0.insetBy(dx: 0, dy: -$0.height).intersection(reach) }
         var ids: Set<CardID> = []
-        let blocks = areas.flatMap { reply.cards(in: $0, limit: limit) }.filter {
+        let blocks = areas.flatMap { layout.cards(in: $0, limit: limit) }.filter {
             ids.insert($0.id).inserted
         }
         let wanted = min(blocks.count, limit)
@@ -3101,11 +3106,11 @@ package final class MarkdownSurfaceView: UIView {
     /// Otherwise the view first shows the document's latest layout, as ``showLatestLayoutNow()``
     /// does, so that it copies the code that the reader then sees.
     func copyCode(of id: UInt64) {
-        guard let reply, reply.resets == cardResets else {
+        guard let layout, layout.resets == cardResets else {
             return
         }
         showLatestLayoutNow()
-        guard let code = reply.code(ofBlock: id), !code.isEmpty else {
+        guard let code = layout.code(ofBlock: id), !code.isEmpty else {
             return
         }
         UIPasteboard.general.string = code
@@ -3136,7 +3141,7 @@ package final class MarkdownSurfaceView: UIView {
     /// Drops the scroll offsets and check marks of cards, so that a block that reuses an id
     /// starts unscrolled and without a check mark.
     private func forgetCards() {
-        cardResets = reply?.resets ?? 0
+        cardResets = layout?.resets ?? 0
         cardOffsets = [:]
         for confirmation in copyConfirmations.values {
             confirmation.cancel()
@@ -3153,16 +3158,16 @@ package final class MarkdownSurfaceView: UIView {
         copyConfirmations[id] != nil
     }
 
-    private func updateBackgrounds(in area: CGRect, of reply: ReplyLayout, scale: CGFloat) {
+    private func updateBackgrounds(in area: CGRect, of layout: DocumentLayout, scale: CGFloat) {
         var needed: Set<PlacedBackground.ID> = []
-        for placed in reply.backgrounds(in: area) {
+        for placed in layout.backgrounds(in: area) {
             needed.insert(placed.id)
-            let top = Self.pixelAligned(placed.frame.minY, in: reply, scale: scale)
+            let top = Self.pixelAligned(placed.frame.minY, in: layout, scale: scale)
             let frame = CGRect(
                 x: placed.frame.minX,
                 y: top,
                 width: placed.frame.width,
-                height: Self.pixelAligned(placed.frame.maxY, in: reply, scale: scale) - top
+                height: Self.pixelAligned(placed.frame.maxY, in: layout, scale: scale) - top
             )
             let box: BackgroundLayer
             if let existing = backgrounds[placed.id] {
@@ -3231,7 +3236,7 @@ package final class MarkdownSurfaceView: UIView {
             return
         }
         waitsToAddTextInteraction = true
-        let nextFrame = reply?.nextFrame ?? { NextFrame.main.schedule($0) }
+        let nextFrame = layout?.nextFrame ?? { NextFrame.main.schedule($0) }
         nextFrame { [weak self] in
             guard let self else {
                 return
@@ -3340,15 +3345,15 @@ package final class MarkdownSurfaceView: UIView {
         set {}
     }
 
-    /// The units as VoiceOver elements, each followed by the elements of its links, and a container
-    /// for each table.
+    /// The fragments as VoiceOver elements, each followed by the elements of its links, and a
+    /// container for each table.
     ///
-    /// Each heading and each item of a list in a unit has an element, and so has each formula and
-    /// each run of text between two of them. The elements stay while the document has the unit, so
-    /// that VoiceOver keeps its place while text streams in. The number of an item whose text turns
-    /// into a table keeps the element of the item. An image that a renderer draws is part of the
-    /// text around it, as its alternative text, and has an element of its own after the links of
-    /// the unit, so that VoiceOver reaches a button in the renderer's view.
+    /// Each heading and each item of a list in a fragment has an element, and so has each formula
+    /// and each run of text between two of them. The elements stay while the document has the
+    /// fragment, so that VoiceOver keeps its place while text streams in. The number of an item
+    /// whose text turns into a table keeps the element of the item. An image that a renderer draws
+    /// is part of the text around it, as its alternative text, and has an element of its own after
+    /// the links of the fragment, so that VoiceOver reaches a button in the renderer's view.
     package override var accessibilityElements: [Any]? {
         get {
             if let cachedElements {
@@ -3366,52 +3371,52 @@ package final class MarkdownSurfaceView: UIView {
     /// Lets go of the elements, because the view shows another document whose blocks can have the
     /// same ids.
     private func forgetElements() {
-        spokenUnits = [:]
+        accessibilityByFragment = [:]
         codeHeaders = [:]
         tableElements = [:]
         taskWords = nil
     }
 
     private func makeAccessibilityElements() -> [Any] {
-        guard let reply else {
+        guard let layout else {
             return []
         }
         var elements: [Any] = []
-        let whole = CGRect(x: 0, y: 0, width: bounds.width, height: reply.height)
+        let whole = CGRect(x: 0, y: 0, width: bounds.width, height: layout.height)
         let cards = Dictionary(
-            reply.cards(in: whole).map { ($0.id, $0) },
+            layout.cards(in: whole).map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        let customBlocks = reply.customBlocks(in: whole).filter(\.isShown)
+        let customBlocks = layout.customBlocks(in: whole).filter(\.isShown)
         var nextCustomBlock = 0
         func appendCustomBlocks(above top: CGFloat) {
             while nextCustomBlock < customBlocks.count,
                 customBlocks[nextCustomBlock].frame.minY < top
             {
-                elements.append(customElement(for: customBlocks[nextCustomBlock], of: reply))
+                elements.append(customElement(for: customBlocks[nextCustomBlock], of: layout))
                 nextCustomBlock += 1
             }
         }
         var lastCard: CardID?
-        let units = reply.allUnits()
-        var words = Self.openingWords(of: units)
-        var knownUnits = self.spokenUnits
-        var spokenUnits: [ReplyUnitID: SpokenUnit] = [:]
-        var tableElements: [CardID: TableElement] = [:]
+        let fragments = layout.allFragments()
+        var words = Self.openingWords(of: fragments)
+        var knownFragments = self.accessibilityByFragment
+        var accessibilityByFragment: [LayoutFragmentID: FragmentAccessibility] = [:]
+        var tableElements: [CardID: TableAccessibilityElement] = [:]
         var hasTasks = false
-        for (index, unit) in units.enumerated() {
-            let startsCard = unit.card != lastCard
-            lastCard = unit.card
-            if let id = unit.card, unit.layout is TableRowLayout {
+        for (index, fragment) in fragments.enumerated() {
+            let startsCard = fragment.card != lastCard
+            lastCard = fragment.card
+            if let id = fragment.card, fragment.layout is TableRowLayout {
                 if startsCard {
-                    appendCustomBlocks(above: unit.top)
-                    let end = units[index...].firstIndex { $0.card != id } ?? units.endIndex
-                    let rows = units[index..<end]
-                    let known = self.tableElements[id].flatMap { $0.holds(unit) ? $0 : nil }
-                    let table = known ?? TableElement(surface: self)
+                    appendCustomBlocks(above: fragment.top)
+                    let end = fragments[index...].firstIndex { $0.card != id } ?? fragments.endIndex
+                    let rows = fragments[index..<end]
+                    let known = self.tableElements[id].flatMap { $0.holds(fragment) ? $0 : nil }
+                    let table = known ?? TableAccessibilityElement(surface: self)
                     table.update(
                         rows: rows,
-                        rowCount: reply.unitCount(ofBlock: id.block),
+                        rowCount: layout.elementCount(ofBlock: id.block),
                         words: words
                     )
                     tableElements[id] = table
@@ -3419,39 +3424,46 @@ package final class MarkdownSurfaceView: UIView {
                 }
                 continue
             }
-            appendCustomBlocks(above: unit.top)
-            if let id = unit.card, startsCard, let card = cards[id] {
+            appendCustomBlocks(above: fragment.top)
+            if let id = fragment.card, startsCard, let card = cards[id] {
                 elements.append(contentsOf: makeHeaderElements(of: card))
             }
-            guard !unit.isMarker || Self.isRead(marker: unit.layout) else {
+            guard !fragment.isMarker || Self.isRead(marker: fragment.layout) else {
                 continue
             }
-            if unit.isMarker, knownUnits[unit.id] == nil, index > 0 {
-                let above = units[index - 1].id
-                knownUnits[unit.id] =
-                    knownUnits[above.next]
-                    ?? spokenUnits[above].map { SpokenUnit(unit, in: self, splitFrom: $0) }
+            if fragment.isMarker, knownFragments[fragment.id] == nil, index > 0 {
+                let above = fragments[index - 1].id
+                knownFragments[fragment.id] =
+                    knownFragments[above.next]
+                    ?? accessibilityByFragment[above].map {
+                        FragmentAccessibility(fragment, in: self, splitFrom: $0)
+                    }
             }
-            let spoken = knownUnits[unit.id] ?? SpokenUnit(unit, in: self)
-            spoken.update(unit, in: self)
-            spokenUnits[unit.id] = spoken
-            if unit.card == nil || spoken.hasFormulas {
-                words = spoken.ownWords ?? words
-                spoken.words = words
+            let accessibility =
+                knownFragments[fragment.id] ?? FragmentAccessibility(fragment, in: self)
+            accessibility.update(fragment, in: self)
+            accessibilityByFragment[fragment.id] = accessibility
+            if fragment.card == nil || accessibility.hasFormulas {
+                words = accessibility.ownWords ?? words
+                accessibility.words = words
             }
-            hasTasks = hasTasks || spoken.hasTasks
-            elements += spoken.elements(of: unit, in: self, frame: accessibilityFrame(of: unit))
-            elements += unit.layout.images.compactMap { image in
-                spoken.isInLink(image)
-                    ? nil : imageElement(for: PlacedImage(image, unitTop: unit.top))
+            hasTasks = hasTasks || accessibility.hasTasks
+            elements += accessibility.elements(
+                of: fragment,
+                in: self,
+                frame: accessibilityFrame(of: fragment)
+            )
+            elements += fragment.layout.images.compactMap { image in
+                accessibility.isInLink(image)
+                    ? nil : imageElement(for: PlacedImage(image, fragmentTop: fragment.top))
             }
         }
-        self.spokenUnits = spokenUnits
+        self.accessibilityByFragment = accessibilityByFragment
         self.tableElements = tableElements
         taskWords =
             hasTasks
-            ? Self.firstWords(of: units.lazy.filter { $0.card == nil })
-                ?? Self.openingWords(of: units) : nil
+            ? Self.firstWords(of: fragments.lazy.filter { $0.card == nil })
+                ?? Self.openingWords(of: fragments) : nil
         codeHeaders = codeHeaders.filter { cards[$0.key] != nil }
         appendCustomBlocks(above: .infinity)
         return elements
@@ -3463,21 +3475,24 @@ package final class MarkdownSurfaceView: UIView {
     /// They are the first words outside code and tables. In a document without such words, they are
     /// those of its first 32 table rows together, because one row often has too few of them to tell
     /// a language. The limit keeps an update of a long table of numbers fast.
-    private static func openingWords(of units: [PlacedUnit]) -> SpokenUnit.Words? {
-        let text = units.lazy.filter { $0.card == nil }.compactMap(words(of:)).first
+    private static func openingWords(of fragments: [PlacedFragment]) -> FragmentAccessibility.Words?
+    {
+        let text = fragments.lazy.filter { $0.card == nil }.compactMap(words(of:)).first
         if let text {
             return text
         }
-        return firstWords(of: units.lazy.filter { $0.layout is TableRowLayout })
+        return firstWords(of: fragments.lazy.filter { $0.layout is TableRowLayout })
     }
 
-    /// Returns the words of the first 32 units together, or `nil` if they have no words.
-    private static func firstWords(of units: some Sequence<PlacedUnit>) -> SpokenUnit.Words? {
-        let words = units.prefix(32).compactMap(words(of:))
+    /// Returns the words of the first 32 fragments together, or `nil` if they have no words.
+    private static func firstWords(of elements: some Sequence<PlacedFragment>)
+        -> FragmentAccessibility.Words?
+    {
+        let words = elements.prefix(32).compactMap(words(of:))
         guard !words.isEmpty else {
             return nil
         }
-        return SpokenUnit.Words(
+        return FragmentAccessibility.Words(
             serials: words.flatMap(\.serials),
             text: words.map(\.text).joined(separator: "\n")
         )
@@ -3496,28 +3511,28 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Returns the words of a unit beside its formulas, or `nil` for a unit without words.
-    private static func words(of unit: PlacedUnit) -> SpokenUnit.Words? {
-        let text = unit.layout.textBesideFormulas
-        return SpokenUnit.hasWords(text)
-            ? SpokenUnit.Words(serials: [unit.serial], text: text) : nil
+    /// Returns the words of a fragment beside its formulas, or `nil` for a fragment without words.
+    private static func words(of fragment: PlacedFragment) -> FragmentAccessibility.Words? {
+        let text = fragment.layout.textBesideFormulas
+        return FragmentAccessibility.hasWords(text)
+            ? FragmentAccessibility.Words(serials: [fragment.serial], text: text) : nil
     }
 
     /// Returns whether VoiceOver reads the markers beside a card, which it does for a number and
     /// for a task.
     ///
     /// A bullet alone would only stop the reader before the card.
-    private static func isRead(marker: any UnitLayout) -> Bool {
+    private static func isRead(marker: any LayoutFragment) -> Bool {
         !marker.tasks.isEmpty
             || marker.text.unicodeScalars.contains { $0.properties.numericType != nil }
     }
 
-    private func accessibilityFrame(of unit: PlacedUnit) -> CGRect {
-        guard !unit.isMarker else {
-            let text = unit.layout.frames(of: [0..<unit.layout.textLength]).joined()
-            return text.reduce(CGRect.null) { $0.union($1) }.offsetBy(dx: 0, dy: unit.top)
+    private func accessibilityFrame(of fragment: PlacedFragment) -> CGRect {
+        guard !fragment.isMarker else {
+            let text = fragment.layout.frames(of: [0..<fragment.layout.textLength]).joined()
+            return text.reduce(CGRect.null) { $0.union($1) }.offsetBy(dx: 0, dy: fragment.top)
         }
-        let extent = unit.verticalExtent
+        let extent = fragment.verticalExtent
         return CGRect(
             x: 0,
             y: extent.lowerBound,
@@ -3526,12 +3541,14 @@ package final class MarkdownSurfaceView: UIView {
         )
     }
 
-    /// Returns the card that a unit lies on, or the cards of the wide formulas in it.
-    func cards(of unit: PlacedUnit) -> [CardID] {
-        if let card = unit.card {
+    /// Returns the card that a fragment lies on, or the cards of the wide formulas in it.
+    func cards(of fragment: PlacedFragment) -> [CardID] {
+        if let card = fragment.card {
             return [card]
         }
-        return unit.layout.formulaCards.map { CardID(block: unit.id.block, formulaPiece: $0.id) }
+        return fragment.layout.formulaCards.map {
+            CardID(block: fragment.id.block, formulaPiece: $0.id)
+        }
     }
 
     /// Scrolls the content of a card sideways as ``CardView/scrollByPage(_:)`` does.
@@ -3542,13 +3559,16 @@ package final class MarkdownSurfaceView: UIView {
         cardViews[card]?.scrollByPage(direction) ?? false
     }
 
-    /// Returns rectangles of a unit in the view's coordinates, each with the card that it lies on.
-    func areas(of rects: [CGRect], in unit: PlacedUnit) -> [CardContentElement.Area] {
+    /// Returns rectangles of a fragment in the view's coordinates, each with the card that it lies
+    /// on.
+    func areas(of rects: [CGRect], in fragment: PlacedFragment) -> [CardContentAccessibilityElement
+        .Area]
+    {
         rects.map { rect in
-            let formulaCard = unit.layout.formulaCard(at: rect.midY)
-            return CardContentElement.Area(
-                rect: rect.offsetBy(dx: 0, dy: unit.top),
-                card: reply?.card(of: unit, formulaCard: formulaCard)
+            let formulaCard = fragment.layout.formulaCard(at: rect.midY)
+            return CardContentAccessibilityElement.Area(
+                rect: rect.offsetBy(dx: 0, dy: fragment.top),
+                card: layout?.card(of: fragment, formulaCard: formulaCard)
             )
         }
     }
@@ -3558,7 +3578,7 @@ package final class MarkdownSurfaceView: UIView {
     /// - Parameter areas: The areas, as they lie while no card is scrolled.
     /// - Returns: Where they show in the visible part of the view, without the areas that a card
     ///   hides beside itself.
-    func visibleFrames(of areas: [CardContentElement.Area]) -> [CGRect] {
+    func visibleFrames(of areas: [CardContentAccessibilityElement.Area]) -> [CGRect] {
         let visibleRect = visibleRect()
         return areas.compactMap(cardFrame).map { $0.intersection(visibleRect) }
             .filter { !$0.isEmpty }
@@ -3566,11 +3586,11 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns the part of an area that its card shows, or `nil` if the card hides the area beside
     /// itself.
-    private func cardFrame(of area: CardContentElement.Area) -> CGRect? {
-        guard let card = area.card, let reply else {
+    private func cardFrame(of area: CardContentAccessibilityElement.Area) -> CGRect? {
+        guard let card = area.card, let layout else {
             return area.rect
         }
-        let visible = reply.visibleRect(area.rect, on: card, scrolledBy: cardOffsets)
+        let visible = layout.visibleRect(area.rect, on: card, scrolledBy: cardOffsets)
         return visible.width > 0 ? visible : nil
     }
 
@@ -3580,11 +3600,11 @@ package final class MarkdownSurfaceView: UIView {
     /// - Returns: The part of the area that its card shows. An area that the card hides beside
     ///   itself comes back whole, so that every element of a table has a place that VoiceOver can
     ///   move to.
-    func shownFrame(of area: CardContentElement.Area) -> CGRect {
+    func shownFrame(of area: CardContentAccessibilityElement.Area) -> CGRect {
         if let visible = cardFrame(of: area) {
             return visible
         }
-        let offset = area.card.flatMap { reply?.offset(of: $0.id, in: cardOffsets) } ?? 0
+        let offset = area.card.flatMap { layout?.offset(of: $0.id, in: cardOffsets) } ?? 0
         return area.rect.offsetBy(dx: -offset, dy: 0)
     }
 
@@ -3598,7 +3618,7 @@ package final class MarkdownSurfaceView: UIView {
     ///   - rect: The rectangle in the view's coordinates while the card is not scrolled.
     func scroll(_ card: CardInterior, toShow rect: CGRect) {
         let current = cardOffsets[card.id] ?? 0
-        guard let offset = reply?.offset(toShow: rect, on: card, scrolledBy: current),
+        guard let offset = layout?.offset(toShow: rect, on: card, scrolledBy: current),
             abs(offset - current) > 0.5
         else {
             return
@@ -3614,12 +3634,12 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// It is the view itself near the visible area, and an element that reads the block's code
     /// elsewhere, so that VoiceOver can move to the block before the view exists.
-    private func customElement(for block: PlacedCustomBlock, of reply: ReplyLayout) -> Any {
+    private func customElement(for block: PlacedCustomBlock, of layout: DocumentLayout) -> Any {
         if let host = customHosts[block.id] {
             return host.view
         }
         let element = UIAccessibilityElement(accessibilityContainer: self)
-        element.accessibilityLabel = reply.code(ofBlock: block.id)
+        element.accessibilityLabel = layout.code(ofBlock: block.id)
         element.accessibilityTraits = .staticText
         element.accessibilityFrameInContainerSpace = block.frame
         return element
@@ -3663,10 +3683,10 @@ package final class MarkdownSurfaceView: UIView {
 
     private func makeCodeHeader(
         of card: CardID
-    ) -> (language: CardContentElement, button: CopyCodeElement) {
-        let language = CardContentElement(accessibilityContainer: self)
+    ) -> (language: CardContentAccessibilityElement, button: CopyCodeAccessibilityElement) {
+        let language = CardContentAccessibilityElement(accessibilityContainer: self)
         language.accessibilityTraits = .staticText
-        let button = CopyCodeElement(accessibilityContainer: self)
+        let button = CopyCodeAccessibilityElement(accessibilityContainer: self)
         button.accessibilityTraits = .button
         button.showsCopied = { [weak self] in
             self?.showsCopied(card.block) ?? false
@@ -3681,7 +3701,7 @@ package final class MarkdownSurfaceView: UIView {
 /// A VoiceOver element for the copy button of a code block.
 ///
 /// Activating the element copies the block's code.
-private final class CopyCodeElement: CardContentElement {
+private final class CopyCodeAccessibilityElement: CardContentAccessibilityElement {
     var showsCopied: () -> Bool = { false }
     var copy: (() -> Void)?
 
@@ -3703,7 +3723,7 @@ private final class CopyCodeElement: CardContentElement {
 /// A VoiceOver element for a part of the document, which can lie on cards that scroll sideways.
 ///
 /// A swipe left or right with three fingers scrolls the element's card.
-package class CardContentElement: UIAccessibilityElement {
+package class CardContentAccessibilityElement: UIAccessibilityElement {
     /// A rectangle that the part covers.
     struct Area {
         /// The rectangle in the container's coordinates while no card is scrolled.
@@ -3727,7 +3747,7 @@ package class CardContentElement: UIAccessibilityElement {
 
     /// The text that the ``accessibilityCustomActions`` work on, or `nil` for an element without
     /// text of its own, such as a link inside a paragraph.
-    var textRange: ReplyTextRange? {
+    var textRange: DocumentTextRange? {
         nil
     }
 
@@ -3834,7 +3854,7 @@ package class CardContentElement: UIAccessibilityElement {
     }
 }
 
-/// A layer that draws one run of lines or one wide formula of a laid-out unit.
+/// A layer that draws one run of lines or one wide formula of a laid-out fragment.
 ///
 /// The layer draws on the main thread. On an iPhone 17 Pro with iOS 27.0.1 (2026-12-15), drawing
 /// asynchronously made the main thread wait for Core Animation's drawing thread at the end of each
@@ -3850,12 +3870,12 @@ final class TileLayer: CALayer {
     }
 
     /// The layout that the tile draws, or `nil` for a tile that shows nothing.
-    private(set) var layout: (any UnitLayout)?
+    private(set) var layout: (any LayoutFragment)?
     private var content = Content.lines(0..<0)
     private var origin: CGPoint = .zero
     private var traits = UITraitCollection()
 
-    /// Whether the tile waits in a ``SpareTimeQueue`` to draw.
+    /// Whether the tile waits in an ``IdleQueue`` to draw.
     ///
     /// A waiting tile has no contents yet.
     var waitsToDraw = false
@@ -3865,7 +3885,7 @@ final class TileLayer: CALayer {
     /// A dynamic color can give another color later although the traits stay the same.
     private var drawnColors: [UIColor] = []
 
-    /// The parts of the unit that fade in, in the unit's coordinates.
+    /// The parts of the fragment that fade in, in the fragment's coordinates.
     private var fadingAreas: [FadeArea] = []
 
     override init() {
@@ -3886,13 +3906,13 @@ final class TileLayer: CALayer {
     /// Sets what the tile draws.
     ///
     /// - Parameters:
-    ///   - layout: The unit's layout.
+    ///   - layout: The fragment's layout.
     ///   - content: The part of the layout to draw.
-    ///   - origin: The point of the unit's coordinates at the tile's top-left corner.
+    ///   - origin: The point of the fragment's coordinates at the tile's top-left corner.
     ///   - traits: The traits that colors resolve with.
     ///   - scale: The display scale.
     func configure(
-        layout: any UnitLayout,
+        layout: any LayoutFragment,
         content: Content,
         origin: CGPoint,
         traits: UITraitCollection,
@@ -3905,7 +3925,7 @@ final class TileLayer: CALayer {
         contentsScale = scale
     }
 
-    /// Takes a later layout of the tile's unit if the tile's lines draw the same in it.
+    /// Takes a later layout of the tile's fragment if the tile's lines draw the same in it.
     ///
     /// Text that streams in lays out its whole paragraph again, but most of the lines stay as they
     /// are. Their tiles keep their pictures, because drawing them again takes most of the time that
@@ -3915,12 +3935,13 @@ final class TileLayer: CALayer {
     ///   - layout: The later layout.
     ///   - content: The part of the later layout that the tile would draw.
     ///   - size: The size that the tile would have.
-    ///   - origin: The point of the unit's coordinates that would lie at the tile's top-left corner.
+    ///   - origin: The point of the fragment's coordinates that would lie at the tile's top-left
+    ///     corner.
     ///   - traits: The traits that dynamic colors resolve with now.
     /// - Returns: Whether the tile took the layout. Otherwise it stays as it was, and its picture
     ///   does not show the later layout.
     func takeLayout(
-        _ layout: any UnitLayout,
+        _ layout: any LayoutFragment,
         content: Content,
         size: CGSize,
         origin: CGPoint,
@@ -3940,23 +3961,24 @@ final class TileLayer: CALayer {
     }
 
     private func resolvedColors(
-        of layout: any UnitLayout,
+        of layout: any LayoutFragment,
         with traits: UITraitCollection
     ) -> [UIColor] {
         layout.comparedColors.map { $0.resolvedColor(with: traits) }
     }
 
-    /// Moves the tile, and draws it again if the point of the unit at its top-left corner changed.
+    /// Moves the tile, and draws it again if the point of the fragment at its top-left corner
+    /// changed.
     ///
     /// That point moves when the display scale changes, because the tile's edges stay on device
     /// pixels. A tile that waits to draw keeps waiting.
     ///
     /// - Parameters:
     ///   - frame: The frame in the coordinates of the tile's superlayer.
-    ///   - origin: The point of the unit's coordinates at the tile's top-left corner.
+    ///   - origin: The point of the fragment's coordinates at the tile's top-left corner.
     func setFrame(_ frame: CGRect, origin: CGPoint) {
-        let changesUnit = self.origin != origin
-        let changesMask = changesUnit || self.frame.size != frame.size
+        let changesFragment = self.origin != origin
+        let changesMask = changesFragment || self.frame.size != frame.size
         if self.frame != frame {
             self.frame = frame
         }
@@ -3964,7 +3986,7 @@ final class TileLayer: CALayer {
         if changesMask, !fadingAreas.isEmpty {
             fadeIn(fadingAreas)
         }
-        guard changesUnit else {
+        guard changesFragment else {
             return
         }
         if !waitsToDraw {
@@ -3972,9 +3994,9 @@ final class TileLayer: CALayer {
         }
     }
 
-    /// Fades some areas of the unit in, while the rest of the tile shows.
+    /// Fades some areas of the fragment in, while the rest of the tile shows.
     ///
-    /// - Parameter areas: The areas in the unit's coordinates, or none to show all of the tile.
+    /// - Parameter areas: The areas in the fragment's coordinates, or none to show all of the tile.
     func fadeIn(_ areas: [FadeArea]) {
         guard !areas.isEmpty else {
             removeFade()
@@ -4017,7 +4039,7 @@ final class TileLayer: CALayer {
         }
     }
 
-    /// Draws the tile in the next commit, also if it waits in a ``SpareTimeQueue``.
+    /// Draws the tile in the next commit, also if it waits in an ``IdleQueue``.
     func drawInNextCommit() {
         waitsToDraw = false
         setNeedsDisplay()
@@ -4053,7 +4075,7 @@ final class TileLayer: CALayer {
     }
 }
 
-extension TileLayer: SpareTimeWork {
+extension TileLayer: IdleWork {
     var isWaiting: Bool {
         waitsToDraw
     }
@@ -4148,7 +4170,7 @@ final class BackgroundLayer: CALayer {
 /// The section Keeping the reader's place in `docs/TextEngine.md` gives the rule that the views
 /// follow with it.
 @MainActor
-private final class ReaderPlace {
+private final class ScrollAnchor {
     /// The content offset of the reader's place, from which the next scroll of a Markdown view
     /// starts.
     ///
@@ -4212,7 +4234,7 @@ private final class ReaderPlace {
     }
 
     /// The place before a move of the offset, with the distance of the move.
-    private struct PlaceBeforeMove {
+    private struct AnchorBeforeMove {
         var distance: CGFloat
         let offset: CGFloat
         let followsEnd: Bool
@@ -4224,7 +4246,7 @@ private final class ReaderPlace {
 
     /// The place before the latest move of a collection view's offset, or `nil` if the reader made
     /// the move or the content has changed its size since.
-    private var placeBeforeMove: PlaceBeforeMove?
+    private var anchorBeforeMove: AnchorBeforeMove?
 
     /// Whether a collection view has scrolled for the new heights of its rows and has not changed
     /// the size of its content since.
@@ -4322,7 +4344,7 @@ private final class ReaderPlace {
     }
 
     /// Whether a table view lays out its rows right after the views scrolled it to its new end.
-    private var isLayingOutAfterScroll = false
+    private var isPerformingLayoutAfterScroll = false
 
     /// Whether a Markdown view scrolls the scroll view.
     private var isScrolling = false
@@ -4385,18 +4407,18 @@ private final class ReaderPlace {
     /// The Markdown views that share the place.
     private let views = NSHashTable<MarkdownSurfaceView>.weakObjects()
 
-    private static let places = NSMapTable<UIScrollView, ReaderPlace>.weakToWeakObjects()
+    private static let anchors = NSMapTable<UIScrollView, ScrollAnchor>.weakToWeakObjects()
 
     /// Returns the place that the Markdown views in `scrollView` share.
     ///
     /// The views hold the place, so it lasts while one of them shows in the scroll view.
-    static func shared(by scrollView: UIScrollView) -> ReaderPlace {
-        if let place = places.object(forKey: scrollView) {
-            return place
+    static func shared(by scrollView: UIScrollView) -> ScrollAnchor {
+        if let anchor = anchors.object(forKey: scrollView) {
+            return anchor
         }
-        let place = ReaderPlace()
-        places.setObject(place, forKey: scrollView)
-        return place
+        let anchor = ScrollAnchor()
+        anchors.setObject(anchor, forKey: scrollView)
+        return anchor
     }
 
     /// Adds a Markdown view in `scrollView`, which then moves its anchor when the reader takes
@@ -4430,8 +4452,8 @@ private final class ReaderPlace {
 
     /// Removes a Markdown view that leaves the scroll view or stops scrolling it.
     ///
-    /// Once the last view stops, a table view that waits for ``layOutRows(of:)`` keeps its offset. A
-    /// view that only leaves with its cell does not change that.
+    /// Once the last view stops, a table view that waits for ``layoutRows(of:)`` keeps its offset.
+    /// A view that only leaves with its cell does not change that.
     func remove(_ view: MarkdownSurfaceView) {
         views.remove(view)
         stopMovingWithText(of: view)
@@ -4487,7 +4509,7 @@ private final class ReaderPlace {
             return
         }
         for view in views.allObjects {
-            view.returnToReaderPlace()
+            view.returnToScrollAnchor()
         }
     }
 
@@ -4528,16 +4550,16 @@ private final class ReaderPlace {
             takesNextChange = false
         }
         let distances = views.allObjects.compactMap { view in
-            view.distanceBelowReaderPlace.map { (view: view, distance: $0) }
+            view.distanceBelowScrollAnchor.map { (view: view, distance: $0) }
         }
         let keepsText = followsEnd || !(scrollView is UITableView)
         let nearest = keepsText ? distances.min { $0.distance < $1.distance } : nil
         viewAtEarlierWidth = nearest?.view
         if let nearest {
-            offset = nearest.view.offsetOfReaderPlace(in: scrollView)
+            offset = nearest.view.offsetOfScrollAnchor(in: scrollView)
             viewWithText = followsEnd ? nil : nearest.view
             rowCount = Self.rowCount(of: scrollView)
-            nearest.view.returnToReaderPlace()
+            nearest.view.returnToScrollAnchor()
         } else if followsEnd {
             offset = scrollView.contentOffset.y
             returnToEnd()
@@ -4608,12 +4630,12 @@ private final class ReaderPlace {
 
     /// Notes where the Markdown views of a cell are before one of them grows, unless the cell has
     /// still to take a growth.
-    func notePlacesBeforeGrowth(in cell: UIView) {
+    func noteAnchorsBeforeGrowth(in cell: UIView) {
         guard !hasGrowth(in: cell) else {
             return
         }
         for view in views.allObjects where view.enclosingCell === cell {
-            view.notePlaceBeforeGrowth(in: cell)
+            view.noteAnchorBeforeGrowth(in: cell)
         }
     }
 
@@ -4660,12 +4682,12 @@ private final class ReaderPlace {
         guard viewWithText === view, !view.isInCellWithoutRow else {
             return
         }
-        let newOffset = view.offsetOfReaderPlace(in: scrollView)
+        let newOffset = view.offsetOfScrollAnchor(in: scrollView)
         guard abs(newOffset - offset) > 0.5 else {
             return
         }
         offset = newOffset
-        view.returnToReaderPlace()
+        view.returnToScrollAnchor()
     }
 
     /// Takes the place from the scroll view after the reader or the app scrolled it.
@@ -4674,11 +4696,11 @@ private final class ReaderPlace {
     /// width or because a row takes a new height does not count, and neither does a scroll by a
     /// Markdown view.
     ///
-    /// A move that puts the first visible row of a table view out of place can be the app's, but UIKit
-    /// also makes one for a row above that gets shorter, before it moves the rows (iOS 26.5 and 27.2
-    /// simulators, 2026-12-25). So the place notes the offset, and ``layOutRows(of:)`` decides. An
-    /// app that puts the offset back to where it was before the views scrolled puts the row back too,
-    /// so the offset tells it here.
+    /// A move that puts the first visible row of a table view out of place can be the app's, but
+    /// UIKit also makes one for a row above that gets shorter, before it moves the rows (iOS 26.5
+    /// and 27.2 simulators, 2026-12-25). So the place notes the offset, and ``layoutRows(of:)``
+    /// decides. An app that puts the offset back to where it was before the views scrolled puts the
+    /// row back too, so the offset tells it here.
     func offsetDidMove(in scrollView: UIScrollView) {
         defer {
             observedOffset = scrollView.contentOffset.y
@@ -4693,10 +4715,10 @@ private final class ReaderPlace {
             pendingLayout = nil
         }
         noteAnimation(of: scrollView)
-        let place = placeBeforeMove(in: scrollView)
+        let earlier = anchorBeforeMove(in: scrollView)
         guard !(followsEnd || takesNextChange) || !isPastEnd(of: scrollView) else {
             offset = scrollView.contentOffset.y
-            placeBeforeMove = scrollView.isScrollAnimating ? nil : place
+            anchorBeforeMove = scrollView.isScrollAnimating ? nil : earlier
             return
         }
         take(from: scrollView)
@@ -4704,7 +4726,7 @@ private final class ReaderPlace {
         if !followsEnd, let table = scrollView as? UITableView, !isFirstRowInPlace(in: table) {
             pendingLayout?.offsetWithRowOutOfPlace = offset
         }
-        placeBeforeMove = place
+        anchorBeforeMove = earlier
         if followsEnd, isAboveEndAfterTouch, scrollView.isDecelerating {
             isAboveEndAfterTouch = false
             lastEnd = offset
@@ -4794,7 +4816,7 @@ private final class ReaderPlace {
             return
         }
         offset =
-            view.offsetOfReaderPlace(in: list) + view.moveWithCellHeight + row.minY
+            view.offsetOfScrollAnchor(in: list) + view.moveWithCellHeight + row.minY
             - cell.frame.minY
         isScrolling = true
         defer { isScrolling = false }
@@ -4811,16 +4833,16 @@ private final class ReaderPlace {
     ///
     /// Several moves without a change of the content size in between count as one. A scroll by the app
     /// that took the reader to the end does not count with the moves after it.
-    private func placeBeforeMove(in scrollView: UIScrollView) -> PlaceBeforeMove? {
+    private func anchorBeforeMove(in scrollView: UIScrollView) -> AnchorBeforeMove? {
         guard scrollView is UICollectionView, !scrollView.isTracking, !scrollView.isDecelerating,
             let observedOffset
         else {
             return nil
         }
         let distance = scrollView.contentOffset.y - observedOffset
-        if var place = placeBeforeMove, !followsEnd || place.followsEnd {
-            place.distance += distance
-            return place
+        if var earlier = anchorBeforeMove, !followsEnd || earlier.followsEnd {
+            earlier.distance += distance
+            return earlier
         }
         stopMovingWithTextOfOtherView()
         let isAtEnd = followsEnd || wasAtEnd == true
@@ -4828,13 +4850,13 @@ private final class ReaderPlace {
         guard followsEnd || takesNextChange || view != nil else {
             return nil
         }
-        return PlaceBeforeMove(
+        return AnchorBeforeMove(
             distance: distance,
             offset: offset,
             followsEnd: followsEnd,
             takesNextChange: takesNextChange,
             viewWithText: view,
-            anchor: view?.reply?.anchor ?? 0,
+            anchor: view?.layout?.anchor ?? 0,
             rowCount: viewWithText == nil ? Self.rowCount(of: scrollView) : rowCount
         )
     }
@@ -4940,22 +4962,22 @@ private final class ReaderPlace {
             lastEnd = end
             movedToEndInBounce = true
         }
-        if let place = placeBeforeMove, let list = scrollView as? UICollectionView {
-            placeBeforeMove = nil
+        if let earlier = anchorBeforeMove, let list = scrollView as? UICollectionView {
+            anchorBeforeMove = nil
             let top =
-                list.contentOffset.y - recognizedGrowth - place.distance
+                list.contentOffset.y - recognizedGrowth - earlier.distance
                 + list.adjustedContentInset.top
             let growth = list.contentSize.height - heightBeforeResize - recognizedGrowth
             let isAtEnd = list.contentOffset.y >= Self.end(of: list, growth: 0) - 1
-            if (place.followsEnd || place.takesNextChange) && isAtEnd
-                || abs(place.distance - growth + Self.growthOfRows(below: top, in: list)) < 1
+            if (earlier.followsEnd || earlier.takesNextChange) && isAtEnd
+                || abs(earlier.distance - growth + Self.growthOfRows(below: top, in: list)) < 1
             {
-                offset = place.offset + place.distance
-                followsEnd = place.followsEnd
-                takesNextChange = place.takesNextChange
-                viewWithText = place.viewWithText
-                viewWithText?.reply?.anchor = place.anchor
-                rowCount = place.rowCount
+                offset = earlier.offset + earlier.distance
+                followsEnd = earlier.followsEnd
+                takesNextChange = earlier.takesNextChange
+                viewWithText = earlier.viewWithText
+                viewWithText?.layout?.anchor = earlier.anchor
+                rowCount = earlier.rowCount
             }
         }
         recognizedGrowth = 0
@@ -5023,7 +5045,7 @@ private final class ReaderPlace {
         }
         pendingLayout = PendingLayout(firstCells: [FirstCell(of: table)])
         Task { [weak table] in
-            let isUnmoved = table.map { layOutRows(of: $0) } ?? false
+            let isUnmoved = table.map { layoutRows(of: $0) } ?? false
             pendingLayout = nil
             guard let table, isUnmoved else {
                 return
@@ -5032,9 +5054,9 @@ private final class ReaderPlace {
             observedOffset = table.contentOffset.y
             let hasSelection = views.allObjects.contains { $0.hasSelection(in: table) }
             scroll(table, by: 0, hasSelection: hasSelection)
-            isLayingOutAfterScroll = true
+            isPerformingLayoutAfterScroll = true
             table.layoutIfNeeded()
-            isLayingOutAfterScroll = false
+            isPerformingLayoutAfterScroll = false
         }
     }
 
@@ -5047,7 +5069,7 @@ private final class ReaderPlace {
     ///
     /// The table view also lays out its rows if a document has started over meanwhile, because the
     /// next change of a document then takes the place from the offset that this pass leaves.
-    private func layOutRows(of table: UITableView) -> Bool {
+    private func layoutRows(of table: UITableView) -> Bool {
         guard hasFollowedHeight, !table.isDecelerating else {
             return false
         }
@@ -5126,7 +5148,7 @@ private final class ReaderPlace {
             startMovingWithText(of: view, in: scrollView)
         }
         for view in resized {
-            view.returnToReaderPlace()
+            view.returnToScrollAnchor()
         }
         return true
     }
@@ -5185,7 +5207,7 @@ private final class ReaderPlace {
     private func undidMove(_ scrollView: UIScrollView, isReported: Bool) -> Bool {
         let canMoveBack =
             scrollView is UITableView
-            ? !isReported || isLayingOutAfterScroll
+            ? !isReported || isPerformingLayoutAfterScroll
             : isReported && scrollView is UICollectionView
         guard canMoveBack, followsEnd, !isTouched(scrollView), !scrollView.isDecelerating,
             scrollView.contentOffset.y == offsetBeforeMove,
@@ -5218,7 +5240,7 @@ private final class ReaderPlace {
     ///     reader no place in it. The scroll after this change starts from the current offset and
     ///     does not follow the end, and the next change takes the place from the scroll view.
     ///   - hasSelection: Whether the reader has selected text, which ends following the end.
-    ///   - isUpdate: Whether the document got more text or ended, as ``ReplyLayout/updateCount``
+    ///   - isUpdate: Whether the document got more text or ended, as ``DocumentLayout/updateCount``
     ///     counts it.
     func changeDidArrive(
         in scrollView: UIScrollView,
@@ -5404,7 +5426,7 @@ private final class ReaderPlace {
         }
         takesNextChange = false
         viewWithText = nil
-        placeBeforeMove = nil
+        anchorBeforeMove = nil
         offsetBeforeMove = nil
         width = scrollView.bounds.width
     }
@@ -5504,15 +5526,15 @@ package final class TouchDownRecognizer: UIGestureRecognizer {
     }
 }
 
-extension MarkdownSurfaceView: SpareTimeWork {
+extension MarkdownSurfaceView: IdleWork {
     var isWaiting: Bool {
-        (hasWaitingBlocks || hasWaitingImages) && window != nil && reply != nil
+        (hasWaitingBlocks || hasWaitingImages) && window != nil && layout != nil
     }
 
     /// Whether the nearest waiting block is on screen and no view on screen has taken a step in
     /// this turn.
     var isUrgent: Bool {
-        guard isWaiting, !spareTimeQueue.hasStepOnScreenInTurn else {
+        guard isWaiting, !idleQueue.hasStepOnScreenInTurn else {
             return false
         }
         return nearestWaitingBlock()?.isOnScreen == true
@@ -5533,13 +5555,13 @@ extension MarkdownSurfaceView: SpareTimeWork {
         guard !hasEnvironmentToShow else {
             return
         }
-        guard let reply, let (block, isOnScreen) = nearestWaitingBlock() else {
+        guard let layout, let (block, isOnScreen) = nearestWaitingBlock() else {
             hasWaitingBlocks = false
             hasWaitingImages = makeNextImageHost()
             return
         }
         if isOnScreen, !showsView(of: block) {
-            spareTimeQueue.recordStepOnScreen()
+            idleQueue.recordStepOnScreen()
         }
         guard let host = customHosts[block.id], host.serial == block.serial else {
             _ = self.host(for: block)
@@ -5549,16 +5571,16 @@ extension MarkdownSurfaceView: SpareTimeWork {
             return
         }
         guard let height = block.heightAhead else {
-            reply.setHeightAhead(host.height(at: block.frame.width), ofCustomBlock: block.id)
+            layout.setHeightAhead(host.height(at: block.frame.width), ofCustomBlock: block.id)
             return
         }
         let scale = max(1, traitCollection.displayScale)
         let size = CGSize(width: block.frame.width, height: Self.round(height, scale: scale))
-        if !block.isShown, host.laidOutSize != size {
+        if !block.isShown, host.layoutSize != size {
             host.layoutIfNeeded(at: size)
             return
         }
-        reply.setHeights([block.id: height])
+        layout.setHeights([block.id: height])
     }
 }
 

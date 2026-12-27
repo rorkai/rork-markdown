@@ -8,7 +8,7 @@ use std::path::Path;
 use rork_markdown_layout::display_list::{LineGroup, LineGroupContents};
 use rork_markdown_layout::math::TextFonts;
 
-use crate::layout::formulas::{BoxCache, BoxKey, Shown};
+use crate::layout::formulas::{BoxCache, BoxKey, FormulaContent};
 
 use super::*;
 
@@ -117,26 +117,26 @@ impl MathHost {
 
     /// Lays out `text` in one run of font 0 with `formulas` at an infinite width and returns its
     /// line groups, or the status of a layout that failed.
-    fn lay_out(
+    fn layout(
         &self,
         text: &str,
         formulas: Option<&RmdFormulas>,
     ) -> Result<Vec<LineGroupContents>, RmdStatus> {
-        self.lay_out_objects(text, (formulas, &[]), &STYLE)
+        self.layout_objects(text, (formulas, &[]), &STYLE)
     }
 
-    /// Lays out `text` as [`Self::lay_out`] does, with `style`.
-    fn lay_out_with_style(
+    /// Lays out `text` as [`Self::layout`] does, with `style`.
+    fn layout_with_style(
         &self,
         text: &str,
         formulas: Option<&RmdFormulas>,
         style: &RmdParagraphStyle,
     ) -> Result<Vec<LineGroupContents>, RmdStatus> {
-        self.lay_out_objects(text, (formulas, &[]), style)
+        self.layout_objects(text, (formulas, &[]), style)
     }
 
-    /// Lays out `text` as [`Self::lay_out`] does, with attachments and with `style`.
-    fn lay_out_objects(
+    /// Lays out `text` as [`Self::layout`] does, with attachments and with `style`.
+    fn layout_objects(
         &self,
         text: &str,
         objects: (Option<&RmdFormulas>, &[RmdAttachment]),
@@ -166,7 +166,7 @@ impl MathHost {
             .unwrap_or_else(|error| panic!("the core wrote a line group that reads as {error}")))
     }
 
-    /// Lays out `text` as [`Self::lay_out`] does and returns the identities of the formulas that
+    /// Lays out `text` as [`Self::layout`] does and returns the identities of the formulas that
     /// show their source.
     fn shown_as_source(&self, text: &str, formulas: &RmdFormulas) -> Vec<u32> {
         let runs = [run(
@@ -311,14 +311,20 @@ fn an_inline_formula_lays_out_as_pieces_and_asks_for_each_size_once() {
     let text = "a \u{2066}x^2+y\u{2069} b";
     let list = [inline(2..text.len() - 2, 40, true)];
     let formulas = host.formulas(&list, true);
-    let groups = host.lay_out(text, Some(&formulas)).unwrap_or_default();
+    let groups = host.layout(text, Some(&formulas)).unwrap_or_default();
     let contents = &groups[0];
-    let pieces: Vec<_> = contents
-        .pieces
+    let inline_boxes: Vec<_> = contents
+        .inline_boxes
         .iter()
-        .map(|piece| (piece.object_id, piece.text_start, piece.text_length))
+        .map(|inline_box| {
+            (
+                inline_box.object_id,
+                inline_box.text_start,
+                inline_box.text_length,
+            )
+        })
         .collect();
-    assert_eq!(pieces, [(40, 2, 5), (40, 7, 2)]);
+    assert_eq!(inline_boxes, [(40, 2, 5), (40, 7, 2)]);
     let fonts: Vec<_> = contents
         .runs
         .iter()
@@ -336,7 +342,7 @@ fn an_inline_formula_lays_out_as_pieces_and_asks_for_each_size_once() {
     );
     let script = f32::from(70_u8) / 100.0 * 11.0;
     assert_eq!(host.asked(), [(1, script)]);
-    assert_eq!(host.lay_out(text, Some(&formulas)), Ok(groups));
+    assert_eq!(host.layout(text, Some(&formulas)), Ok(groups));
     assert_eq!(host.asked().len(), 1);
 }
 
@@ -353,7 +359,7 @@ fn a_display_formula_after_other_text_shares_its_line_or_takes_the_next() {
         location: 20.0,
         alignment: RMD_TAB_ALIGNMENT_LEFT,
     }];
-    let lay_out = |content: &str, display: bool, width: f64| {
+    let layout = |content: &str, display: bool, width: f64| {
         let text = format!("1.\t\u{2066}{content}\u{2069}");
         let list = [RmdFormula {
             display,
@@ -368,31 +374,31 @@ fn a_display_formula_after_other_text_shares_its_line_or_takes_the_next() {
             ..STYLE
         };
         let groups = host
-            .lay_out_with_style(&text, Some(&formulas), &style)
+            .layout_with_style(&text, Some(&formulas), &style)
             .unwrap_or_default();
         let lines = groups.iter().map(|group| group.lines.len()).sum::<usize>();
-        let pieces: Vec<_> = groups
+        let inline_boxes: Vec<_> = groups
             .iter()
-            .flat_map(|group| group.pieces.iter().copied())
+            .flat_map(|group| group.inline_boxes.iter().copied())
             .collect();
-        (lines, pieces, host.shown_as_source(&text, &formulas))
+        (lines, inline_boxes, host.shown_as_source(&text, &formulas))
     };
-    let (lines, inline, _) = lay_out(sum, false, 1000.0);
+    let (lines, inline, _) = layout(sum, false, 1000.0);
     assert_eq!((lines, inline.len()), (1, 2));
-    let (lines, pieces, shown_as_source) = lay_out(sum, true, 1000.0);
-    assert_eq!((lines, pieces.len()), (1, 1));
+    let (lines, inline_boxes, shown_as_source) = layout(sum, true, 1000.0);
+    assert_eq!((lines, inline_boxes.len()), (1, 1));
     assert_eq!(shown_as_source, [0; 0]);
-    let display = &pieces[0];
+    let display = &inline_boxes[0];
     assert!(display.height > inline[0].height + 5.0, "{display:?}");
     let width = f64::from(display.right - display.left);
-    let (lines, pieces, _) = lay_out(sum, true, 20.0 + width);
-    assert_eq!((lines, pieces.len()), (1, 1));
-    assert!(!pieces[0].scrolls, "{pieces:?}");
-    let (lines, pieces, _) = lay_out(sum, true, 19.0 + width);
-    assert_eq!((lines, pieces.len()), (2, 1));
-    assert!(pieces[0].scrolls, "{pieces:?}");
-    let (_, pieces, shown_as_source) = lay_out(r"x = 1 \tag{2}", true, 1000.0);
-    assert_eq!((pieces.len(), shown_as_source), (0, vec![7]));
+    let (lines, inline_boxes, _) = layout(sum, true, 20.0 + width);
+    assert_eq!((lines, inline_boxes.len()), (1, 1));
+    assert!(!inline_boxes[0].scrolls, "{inline_boxes:?}");
+    let (lines, inline_boxes, _) = layout(sum, true, 19.0 + width);
+    assert_eq!((lines, inline_boxes.len()), (2, 1));
+    assert!(inline_boxes[0].scrolls, "{inline_boxes:?}");
+    let (_, inline_boxes, shown_as_source) = layout(r"x = 1 \tag{2}", true, 1000.0);
+    assert_eq!((inline_boxes.len(), shown_as_source), (0, vec![7]));
 }
 
 #[test]
@@ -421,23 +427,23 @@ fn attachments_lie_around_a_formula_and_never_inside_it() {
         let formulas = host.formulas(&list, true);
         let around = [attachment(0, 1), attachment(13, 2)];
         let groups = host
-            .lay_out_objects(text, (Some(&formulas), &around), &STYLE)
+            .layout_objects(text, (Some(&formulas), &around), &STYLE)
             .unwrap_or_default();
         let identities: Vec<_> = groups[0]
-            .pieces
+            .inline_boxes
             .iter()
-            .map(|piece| piece.object_id)
+            .map(|inline_box| inline_box.object_id)
             .collect();
         assert_eq!(identities, expected);
         assert_eq!(
-            host.lay_out_objects(text, (Some(&formulas), &[attachment(7, 1)]), &STYLE),
+            host.layout_objects(text, (Some(&formulas), &[attachment(7, 1)]), &STYLE),
             Err(RMD_INVALID_ARGUMENT)
         );
     }
     let list = [display("x", 40)];
     let formulas = host.formulas(&list, true);
     assert_eq!(
-        host.lay_out_objects("x", (Some(&formulas), &[attachment(1, 1)]), &STYLE),
+        host.layout_objects("x", (Some(&formulas), &[attachment(1, 1)]), &STYLE),
         Err(RMD_INVALID_ARGUMENT)
     );
 }
@@ -457,12 +463,12 @@ fn a_tag_typesets_except_on_a_row_of_a_matrix() {
     for tagged in ["x=1 \\tag{1}", "\\begin{gather} x=1 \\tag{1} \\end{gather}"] {
         let list = [display(tagged, 7)];
         let formulas = host.formulas(&list, true);
-        let typeset = host.lay_out_with_style(tagged, Some(&formulas), &wide);
+        let typeset = host.layout_with_style(tagged, Some(&formulas), &wide);
         let typeset = typeset.unwrap_or_default();
-        let [piece] = typeset[0].pieces.as_slice() else {
-            panic!("{} pieces", typeset[0].pieces.len());
+        let [inline_box] = typeset[0].inline_boxes.as_slice() else {
+            panic!("{} inline boxes", typeset[0].inline_boxes.len());
         };
-        assert_eq!(piece.right, 300.0);
+        assert_eq!(inline_box.right, 300.0);
         assert_eq!(host.shown_as_source(tagged, &formulas), []);
         assert!(typeset[0].runs.iter().all(|run| run.style == MATH_STYLE));
     }
@@ -472,8 +478,8 @@ fn a_tag_typesets_except_on_a_row_of_a_matrix() {
         width: 20.0,
         ..STYLE
     };
-    let source = host.lay_out_with_style(row_tagged, Some(&host.formulas(&list, true)), &narrow);
-    assert_eq!(source, host.lay_out_with_style(row_tagged, None, &narrow));
+    let source = host.layout_with_style(row_tagged, Some(&host.formulas(&list, true)), &narrow);
+    assert_eq!(source, host.layout_with_style(row_tagged, None, &narrow));
     assert_eq!(
         host.shown_as_source(row_tagged, &host.formulas(&list, true)),
         [7]
@@ -483,11 +489,11 @@ fn a_tag_typesets_except_on_a_row_of_a_matrix() {
         ..STYLE
     };
     assert_eq!(
-        host.lay_out_with_style(row_tagged, Some(&host.formulas(&list, true)), &negative),
+        host.layout_with_style(row_tagged, Some(&host.formulas(&list, true)), &negative),
         Err(RMD_INVALID_ARGUMENT)
     );
     let source = source.unwrap_or_default();
-    assert_eq!(source[0].pieces, []);
+    assert_eq!(source[0].inline_boxes, []);
     let glyphs: u32 = source[0].runs.iter().map(|run| run.glyph_count).sum();
     assert_eq!(glyphs, 39);
     assert!(source[0].runs.iter().all(|run| run.style == TEXT_STYLE));
@@ -503,14 +509,14 @@ fn a_formula_whose_size_the_host_does_not_give_shows_its_source() {
     let host = MathHost::new();
     let text = "\u{2066}x^2\u{2069} \u{2066}y\u{2069}";
     let list = [inline(0..9, 0, true), inline(10..text.len(), 20, true)];
-    let groups = host.lay_out(text, Some(&host.formulas(&list, false)));
+    let groups = host.layout(text, Some(&host.formulas(&list, false)));
     let groups = groups.unwrap_or_default();
-    let pieces: Vec<_> = groups[0]
-        .pieces
+    let inline_boxes: Vec<_> = groups[0]
+        .inline_boxes
         .iter()
-        .map(|piece| piece.object_id)
+        .map(|inline_box| inline_box.object_id)
         .collect();
-    assert_eq!(pieces, [20]);
+    assert_eq!(inline_boxes, [20]);
     assert_eq!(groups[0].runs[0].style, TEXT_STYLE);
     assert_eq!(host.asked(), []);
     assert_eq!(
@@ -551,8 +557,8 @@ fn a_streaming_formula_that_the_host_marks_keeps_showing_its_source() {
         [4]
     );
     assert_eq!(
-        host.lay_out(text, Some(&host.formulas(&marked, true))),
-        host.lay_out(text, None)
+        host.layout(text, Some(&host.formulas(&marked, true))),
+        host.layout(text, None)
     );
 }
 
@@ -568,7 +574,7 @@ fn formulas_that_do_not_match_their_text_or_fonts_are_rejected() {
     let first = inline(2..9, 2, true);
     let second = inline(9..16, 9, true);
     assert!(
-        host.lay_out(text, Some(&host.formulas(&[first, second], true)))
+        host.layout(text, Some(&host.formulas(&[first, second], true)))
             .is_ok()
     );
     for list in [
@@ -588,7 +594,7 @@ fn formulas_that_do_not_match_their_text_or_fonts_are_rejected() {
     ] {
         let formulas = host.formulas(&list, true);
         assert_eq!(
-            host.lay_out(text, Some(&formulas)),
+            host.layout(text, Some(&formulas)),
             Err(RMD_INVALID_ARGUMENT)
         );
     }
@@ -596,28 +602,28 @@ fn formulas_that_do_not_match_their_text_or_fonts_are_rejected() {
     let mut formulas = host.formulas(&only_first, true);
     formulas.math_font = 0;
     assert_eq!(
-        host.lay_out(text, Some(&formulas)),
+        host.layout(text, Some(&formulas)),
         Err(RMD_INVALID_ARGUMENT)
     );
     formulas.math_font = 2;
     assert_eq!(
-        host.lay_out(text, Some(&formulas)),
+        host.layout(text, Some(&formulas)),
         Err(RMD_INVALID_ARGUMENT)
     );
     let mut formulas = host.formulas(&only_first, true);
     formulas.formulas = ptr::null();
     assert_eq!(
-        host.lay_out(text, Some(&formulas)),
+        host.layout(text, Some(&formulas)),
         Err(RMD_INVALID_ARGUMENT)
     );
     formulas.formula_count = 0;
-    assert!(host.lay_out(text, Some(&formulas)).is_ok());
+    assert!(host.layout(text, Some(&formulas)).is_ok());
     let empty = [RmdFormula {
         closed: false,
         ..display("", 0)
     }];
     assert_eq!(
-        host.lay_out("", Some(&host.formulas(&empty, true))),
+        host.layout("", Some(&host.formulas(&empty, true))),
         Ok(Vec::new())
     );
 }
@@ -637,24 +643,24 @@ fn key(content: &str) -> BoxKey {
 #[test]
 fn the_box_cache_drops_the_box_used_least_recently_once_it_is_full() {
     let mut measured = BoxCache::new(usize::MAX);
-    measured.insert(key("a"), Shown::Source);
+    measured.insert(key("a"), FormulaContent::Source);
     let (_, one) = measured.usage();
     let mut cache = BoxCache::new(3 * one);
     for content in ["a", "b", "c"] {
-        cache.insert(key(content), Shown::Source);
+        cache.insert(key(content), FormulaContent::Source);
     }
     assert_eq!(cache.usage(), (3, 3 * one));
     assert!(cache.get(&key("a")).is_some());
-    cache.insert(key("d"), Shown::Source);
+    cache.insert(key("d"), FormulaContent::Source);
     let kept: Vec<_> = ["a", "b", "c", "d"]
         .into_iter()
         .filter(|content| cache.get(&key(content)).is_some())
         .collect();
     assert_eq!(kept, ["a", "c", "d"]);
-    cache.insert(key("c"), Shown::Source);
+    cache.insert(key("c"), FormulaContent::Source);
     assert_eq!(cache.usage(), (3, 3 * one));
     let larger = "x".repeat(3 * one);
-    cache.insert(key(&larger), Shown::Source);
+    cache.insert(key(&larger), FormulaContent::Source);
     assert_eq!(cache.usage(), (3, 3 * one));
     assert!(cache.get(&key(&larger)).is_none());
 }

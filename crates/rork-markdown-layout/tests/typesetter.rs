@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use rork_markdown_layout::analysis::BreakIterator;
 use rork_markdown_layout::display_list::{
-    LineGroup, LineGroupContents, MAX_GLYPHS, Piece, WritingDirection,
+    InlineBox, LineGroup, LineGroupContents, MAX_GLYPHS, WritingDirection,
 };
 use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{self, Font, TableData};
@@ -928,14 +928,14 @@ fn right_to_left(width: f64) -> ParagraphStyle<'static> {
 
 /// Lays out `text` and checks that every line group reads back from its bytes, apart from the
 /// pen positions that the bytes leave out, and has a pen position for each glyph or none.
-fn laid_out(
+fn layout(
     text: &str,
     runs: &[StyleRun],
     fonts: &[FontInstance],
     style: &ParagraphStyle,
 ) -> Result<Vec<LineGroupContents>, Error> {
     let mut groups = Vec::new();
-    Typesetter::new().lay_out(text, runs, &[], fonts, style, &mut groups)?;
+    Typesetter::new().layout(text, runs, &[], fonts, style, &mut groups)?;
     for group in &groups {
         let read = group
             .to_bytes()
@@ -981,7 +981,7 @@ fn line_glyphs(groups: &[LineGroupContents]) -> Vec<Vec<u16>> {
 fn lines_end_after_the_last_word_that_fits_and_their_spaces_hang()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "ab cd ef gh";
-    let groups = laid_out(text, &one_run(text), &[latin_and_hebrew()?], &width(25.0))?;
+    let groups = layout(text, &one_run(text), &[latin_and_hebrew()?], &width(25.0))?;
     assert_eq!(line_ranges(&groups), [(0, 6), (6, 5)]);
     let first = groups[0].lines[0];
     assert_eq!((first.left, first.right), (0.0, 25.0));
@@ -997,8 +997,7 @@ fn content_fits_up_to_a_thousandth_of_a_point_past_the_width()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [latin_and_hebrew()?];
     let ranges = |text: &str, width: f64| {
-        laid_out(text, &one_run(text), &fonts, &self::width(width))
-            .map(|groups| line_ranges(&groups))
+        layout(text, &one_run(text), &fonts, &self::width(width)).map(|groups| line_ranges(&groups))
     };
     assert_eq!(ranges("ab cd", 24.9995)?, [(0, 5)]);
     assert_eq!(ranges("ab cd", 24.998)?, [(0, 3), (3, 2)]);
@@ -1013,9 +1012,9 @@ fn a_word_wider_than_the_line_breaks_between_grapheme_clusters()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "a\u{301}a\u{301}a\u{301}";
     let fonts = [latin_and_hebrew()?];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(12.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(12.0))?;
     assert_eq!(line_ranges(&groups), [(0, 4), (4, 2)]);
-    let groups = laid_out(text, &one_run(text), &fonts, &width(3.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(3.0))?;
     assert_eq!(line_ranges(&groups), [(0, 2), (2, 2), (4, 2)]);
     Ok(())
 }
@@ -1064,7 +1063,7 @@ fn marked_line_ranges(
     typesetter.set_break_iterator(Some(Arc::new(MarkedBreaks(marked))));
     let mut groups = Vec::new();
     let (runs, fonts, style) = (one_run(&text), [font.clone()], self::width(width));
-    typesetter.lay_out(&text, &runs, &[], &fonts, &style, &mut groups)?;
+    typesetter.layout(&text, &runs, &[], &fonts, &style, &mut groups)?;
     Ok(line_ranges(&groups))
 }
 
@@ -1109,7 +1108,7 @@ fn a_line_that_breaks_inside_a_word_keeps_composed_character_sequences_whole()
 fn a_line_breaks_between_a_space_and_a_mark_after_it() -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("ab ", 500), ("\u{301}\u{200D}", 0)]).instance()?];
     let ranges = |text: &str| {
-        laid_out(text, &one_run(text), &fonts, &width(27.0)).map(|groups| line_ranges(&groups))
+        layout(text, &one_run(text), &fonts, &width(27.0)).map(|groups| line_ranges(&groups))
     };
     assert_eq!(ranges("ab ab \u{301}ab")?, [(0, 6), (6, 3)]);
     assert_eq!(ranges("ab ab \u{200D}ab")?, [(0, 6), (6, 3)]);
@@ -1120,7 +1119,7 @@ fn a_line_breaks_between_a_space_and_a_mark_after_it() -> Result<(), Box<dyn std
 fn the_spaces_after_a_word_broken_between_clusters_hang_on_its_last_line()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "ab cd";
-    let groups = laid_out(text, &one_run(text), &[latin_and_hebrew()?], &width(3.0))?;
+    let groups = layout(text, &one_run(text), &[latin_and_hebrew()?], &width(3.0))?;
     assert_eq!(line_ranges(&groups), [(0, 1), (1, 2), (3, 1), (4, 1)]);
     Ok(())
 }
@@ -1132,9 +1131,9 @@ fn a_break_inside_a_ligature_shapes_each_line_on_its_own() -> Result<(), Box<dyn
     let fonts = [TestFont::new(&[("中", 1000), ("文", 1000), ("", 1500)])
         .table(*b"GSUB", ligature(1, 2, 3))
         .instance()?];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(20.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(20.0))?;
     assert_eq!(line_glyphs(&groups), [vec![3]]);
-    let groups = laid_out(text, &one_run(text), &fonts, &width(12.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(12.0))?;
     assert_eq!(line_glyphs(&groups), [vec![1], vec![2]]);
     assert_eq!(line_ranges(&groups), [(0, 1), (1, 1)]);
     Ok(())
@@ -1147,7 +1146,7 @@ fn a_line_that_no_longer_fits_once_shaped_again_ends_at_the_opportunity_before()
     let fonts = [TestFont::new(&[("字", 1000), ("中", 1000), ("文", 1000)])
         .table(*b"GPOS", kerning(2, 3, -500))
         .instance()?];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(15.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(15.0))?;
     assert_eq!(line_ranges(&groups), [(0, 1), (1, 2)]);
     let kerned = groups[0].runs[1];
     assert_eq!(kerned.advance, 15.0);
@@ -1159,7 +1158,7 @@ fn a_line_that_no_longer_fits_once_shaped_again_ends_at_the_opportunity_before()
 fn right_to_left_text_inside_a_line_is_drawn_in_visual_order()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "ab אב 12 גד";
-    let groups = laid_out(
+    let groups = layout(
         text,
         &one_run(text),
         &[latin_and_hebrew()?],
@@ -1197,7 +1196,7 @@ fn whitespace_at_the_end_of_a_line_takes_the_paragraph_level()
         direction: Some(WritingDirection::LeftToRight),
         ..width(12.0)
     };
-    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    let groups = layout(text, &one_run(text), &fonts, &style)?;
     let first = &groups[0];
     let runs: Vec<_> = first.runs[..2]
         .iter()
@@ -1206,7 +1205,7 @@ fn whitespace_at_the_end_of_a_line_takes_the_paragraph_level()
     assert_eq!(runs, [(1, 0.0, 10.0), (0, 10.0, 5.0)]);
     assert_eq!((first.lines[0].left, first.lines[0].right), (0.0, 10.0));
 
-    let groups = laid_out(text, &one_run(text), &fonts, &width(12.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(12.0))?;
     let group = &groups[0];
     assert_eq!(group.lines[0].direction, WritingDirection::RightToLeft);
     let runs: Vec<_> = group.runs[..2]
@@ -1255,7 +1254,7 @@ fn a_line_box_takes_the_largest_rounded_metrics_of_its_fonts()
         ..ParagraphStyle::default()
     };
     let boxes = |style: &ParagraphStyle| {
-        laid_out(text, &runs, &fonts, style).map(|groups| {
+        layout(text, &runs, &fonts, style).map(|groups| {
             groups[0]
                 .lines
                 .iter()
@@ -1324,7 +1323,7 @@ fn a_line_box_takes_the_metrics_that_the_host_gives_its_fonts_as_they_are()
         line_spacing: 4.0,
         ..ParagraphStyle::default()
     };
-    let boxes: Vec<_> = laid_out(text, &runs, &fonts, &style)?[0]
+    let boxes: Vec<_> = layout(text, &runs, &fonts, &style)?[0]
         .lines
         .iter()
         .map(|line| (line.top, line.height, line.baseline))
@@ -1364,8 +1363,8 @@ fn a_font_whose_metrics_are_not_finite_fails_the_layout() -> Result<(), Box<dyn 
             metrics: Some(invalid),
             ..latin_and_hebrew()?
         }];
-        let laid_out = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default());
-        assert_eq!(laid_out.err(), Some(Error::InvalidMetrics));
+        let result = layout(text, &one_run(text), &fonts, &ParagraphStyle::default());
+        assert_eq!(result.err(), Some(Error::InvalidMetrics));
     }
     Ok(())
 }
@@ -1381,7 +1380,7 @@ fn a_line_without_host_metrics_keeps_its_minimum_height_at_sizes_past_whole_f32_
         minimum_line_height: 16_777_218.0,
         ..ParagraphStyle::default()
     };
-    let groups = laid_out("a", &one_run("a"), &fonts, &style)?;
+    let groups = layout("a", &one_run("a"), &fonts, &style)?;
     assert_eq!(groups[0].lines[0].height, 16_777_218.0);
     Ok(())
 }
@@ -1396,7 +1395,7 @@ fn ink_covers_what_the_glyphs_cover_wherever_shaping_moves_them()
         .table(*b"GPOS", raising(3, 200))
         .instance()?];
     let ink = |text: &str| {
-        laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default()).map(|groups| {
+        layout(text, &one_run(text), &fonts, &ParagraphStyle::default()).map(|groups| {
             let line = groups[0].lines[0];
             (
                 line.ink_top,
@@ -1416,7 +1415,7 @@ fn color_and_outline_glyphs_take_runs_of_their_own() -> Result<(), Box<dyn std::
     let fonts = [TestFont::new(&[("a", 500), ("😀", 1000)])
         .table(*b"COLR", color_layers(2))
         .instance()?];
-    let groups = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
+    let groups = layout(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
     let runs: Vec<_> = groups[0]
         .runs
         .iter()
@@ -1430,12 +1429,12 @@ fn color_and_outline_glyphs_take_runs_of_their_own() -> Result<(), Box<dyn std::
 fn line_groups_hold_at_most_32_lines_and_4096_glyphs() -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [latin_and_hebrew()?];
     let text = "a\n".repeat(40);
-    let groups = laid_out(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
+    let groups = layout(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
     let counts: Vec<_> = groups.iter().map(|group| group.lines.len()).collect();
     assert_eq!(counts, [32, 9]);
 
     let text = "a".repeat(5000);
-    let groups = laid_out(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
+    let groups = layout(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
     assert_eq!(line_ranges(&groups), [(0, 4096), (4096, 904)]);
     let flags: Vec<_> = groups
         .iter()
@@ -1455,7 +1454,7 @@ fn glyph_runs_hold_at_most_65535_utf16_code_units() -> Result<(), Box<dyn std::e
     let fonts = [TestFont::new(&[("a", 500)]).instance()?];
     let cluster = format!("a{}", "\u{34F}".repeat(20));
     let text = cluster.repeat(4000);
-    let groups = laid_out(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
+    let groups = layout(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
     let runs: Vec<_> = groups[0]
         .runs
         .iter()
@@ -1464,7 +1463,7 @@ fn glyph_runs_hold_at_most_65535_utf16_code_units() -> Result<(), Box<dyn std::e
     assert_eq!(runs, [(0, 65_520, 3120), (65_520, 18_480, 880)]);
 
     let text = format!("a\u{34F}{}", "\u{E0100}".repeat(40_000));
-    let groups = laid_out(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
+    let groups = layout(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
     let run = groups[0].runs[0];
     assert_eq!(
         (run.text_start, run.text_length, run.glyph_count),
@@ -1501,11 +1500,11 @@ fn assert_linear_with_breaks(
         width,
         ..ParagraphStyle::default()
     };
-    let lay_out = |typesetter: &mut Typesetter, text: &str| -> Result<Duration, Error> {
+    let layout = |typesetter: &mut Typesetter, text: &str| -> Result<Duration, Error> {
         let runs = one_run(text);
         let mut groups = Vec::new();
         let start = thread_time();
-        typesetter.lay_out(text, &runs, &[], fonts, &style, &mut groups)?;
+        typesetter.layout(text, &runs, &[], fonts, &style, &mut groups)?;
         Ok(thread_time().saturating_sub(start))
     };
     let (small_text, large_text) = (text(count), text(10 * count));
@@ -1514,8 +1513,8 @@ fn assert_linear_with_breaks(
     large_typesetter.set_break_iterator(break_iterator);
     let (mut small, mut large) = (Duration::MAX, Duration::MAX);
     for _ in 0..3 {
-        small = small.min(lay_out(&mut small_typesetter, &small_text)?);
-        large = large.min(lay_out(&mut large_typesetter, &large_text)?);
+        small = small.min(layout(&mut small_typesetter, &small_text)?);
+        large = large.min(layout(&mut large_typesetter, &large_text)?);
     }
     assert!(
         large < small * 30,
@@ -1738,10 +1737,10 @@ fn a_line_that_starts_inside_a_ligature_fits_by_its_own_glyphs()
             .table(*b"GSUB", ligature(2, 3, 5))
             .instance()?,
     ];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(10.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(10.0))?;
     assert_eq!(line_ranges(&groups), [(0, 2), (2, 2)]);
     let text = "xfiqx";
-    let groups = laid_out(text, &one_run(text), &fonts, &width(10.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(10.0))?;
     assert_eq!(line_ranges(&groups), [(0, 2), (2, 2), (4, 1)]);
     Ok(())
 }
@@ -1750,7 +1749,7 @@ fn a_line_that_starts_inside_a_ligature_fits_by_its_own_glyphs()
 fn a_joiner_at_the_end_of_a_line_keeps_its_cluster_in_the_width()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "ab c\u{200D}";
-    let groups = laid_out(text, &one_run(text), &[latin_and_hebrew()?], &width(17.0))?;
+    let groups = layout(text, &one_run(text), &[latin_and_hebrew()?], &width(17.0))?;
     assert_eq!(line_ranges(&groups), [(0, 3), (3, 2)]);
     Ok(())
 }
@@ -1773,7 +1772,7 @@ fn a_style_run_that_ends_inside_a_grapheme_cluster_ends_with_the_cluster()
                 run
             })
             .collect();
-        laid_out("a\u{301}b", &runs, &fonts, &ParagraphStyle::default()).map(|groups| {
+        layout("a\u{301}b", &runs, &fonts, &ParagraphStyle::default()).map(|groups| {
             groups[0]
                 .runs
                 .iter()
@@ -1794,10 +1793,10 @@ fn no_break_spaces_hang_but_tabs_and_narrow_no_break_spaces_inside_a_word_count(
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("abc", 500), ("\u{A0}\u{202F}\t", 500)]).instance()?];
     let ranges = |text: &str| {
-        laid_out(text, &one_run(text), &fonts, &width(12.0)).map(|groups| line_ranges(&groups))
+        layout(text, &one_run(text), &fonts, &width(12.0)).map(|groups| line_ranges(&groups))
     };
     let text = "ab\u{A0}\u{A0}c";
-    let groups = laid_out(text, &one_run(text), &fonts, &width(12.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(12.0))?;
     assert_eq!(line_ranges(&groups), [(0, 4), (4, 1)]);
     let first = groups[0].lines[0];
     assert_eq!((first.left, first.right), (0.0, 10.0));
@@ -1812,10 +1811,10 @@ fn figure_and_narrow_no_break_spaces_hang_where_a_line_ends_at_a_break()
     let fonts = [TestFont::new(&[("abc", 500), (" \u{2007}\u{202F}", 500)]).instance()?];
     for space in ['\u{2007}', '\u{202F}'] {
         let ranges = |text: &str| {
-            laid_out(text, &one_run(text), &fonts, &width(12.0)).map(|groups| line_ranges(&groups))
+            layout(text, &one_run(text), &fonts, &width(12.0)).map(|groups| line_ranges(&groups))
         };
         let text = format!("ab{space}");
-        let groups = laid_out(&text, &one_run(&text), &fonts, &width(12.0))?;
+        let groups = layout(&text, &one_run(&text), &fonts, &width(12.0))?;
         assert_eq!(line_ranges(&groups), [(0, 3)]);
         let first = groups[0].lines[0];
         assert_eq!((first.left, first.right), (0.0, 10.0));
@@ -1851,8 +1850,7 @@ fn a_line_that_no_break_opportunity_fits_ends_after_a_no_break_space()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("abc\u{2010}", 500), ("\u{A0}\u{2007}", 250)]).instance()?];
     let ranges = |text: &str, line_width: f64| {
-        laid_out(text, &one_run(text), &fonts, &width(line_width))
-            .map(|groups| line_ranges(&groups))
+        layout(text, &one_run(text), &fonts, &width(line_width)).map(|groups| line_ranges(&groups))
     };
     assert_eq!(ranges("aa\u{A0}bbbbbbbb", 30.0)?, [(0, 3), (3, 6), (9, 2)]);
     assert_eq!(
@@ -1878,7 +1876,7 @@ fn a_word_after_a_soft_hyphen_breaks_where_the_whole_texts_glyphs_fit()
                 .table(*b"GSUB", backtracking(1, 1, 2))
                 .instance()?,
         ];
-        let groups = laid_out(&text, &one_run(&text), &fonts, &width(line_width))?;
+        let groups = layout(&text, &one_run(&text), &fonts, &width(line_width))?;
         assert_eq!(line_ranges(&groups)[0], line);
     }
     Ok(())
@@ -1907,7 +1905,7 @@ fn a_soft_hyphen_keeps_its_break_when_its_own_glyphs_fit_without_the_hyphen()
                 .table(*b"GSUB", backtracking(1, 1, 2))
                 .instance()?,
         ];
-        let groups = laid_out(&text, &one_run(&text), &fonts, &width(line_width))?;
+        let groups = layout(&text, &one_run(&text), &fonts, &width(line_width))?;
         assert_eq!(line_ranges(&groups)[0], line);
     }
     Ok(())
@@ -1934,7 +1932,7 @@ fn a_soft_hyphen_whose_line_fits_by_its_own_glyphs_ends_it_once_checks_run_short
                 .table(*b"GSUB", backtracking(1, 1, 2))
                 .instance()?,
         ];
-        let groups = laid_out(&text, &one_run(&text), &fonts, &width(line_width))?;
+        let groups = layout(&text, &one_run(&text), &fonts, &width(line_width))?;
         let line_lengths: Vec<u32> = line_ranges(&groups)
             .iter()
             .map(|&(_, length)| length)
@@ -1965,7 +1963,7 @@ fn the_lines_of_a_long_word_with_a_soft_hyphen_break_where_the_whole_texts_glyph
                 .table(*b"GSUB", backtracking(1, 1, 2))
                 .instance()?,
         ];
-        let groups = laid_out(&text, &one_run(&text), &fonts, &width(line_width))?;
+        let groups = layout(&text, &one_run(&text), &fonts, &width(line_width))?;
         let line_lengths: Vec<u32> = line_ranges(&groups)
             .iter()
             .map(|&(_, length)| length)
@@ -1989,7 +1987,7 @@ fn a_line_ends_after_the_last_of_many_no_break_spaces_in_a_row()
             .table(*b"GSUB", backtracking(1, 1, 2))
             .instance()?,
     ];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(176.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(176.0))?;
     let line_lengths: Vec<u32> = line_ranges(&groups)
         .iter()
         .map(|&(_, length)| length)
@@ -2003,7 +2001,7 @@ fn a_no_break_space_that_ends_the_text_after_a_soft_hyphen_hangs_on_its_line()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "aa\u{AD}\u{A0}";
     let fonts = [TestFont::new(&[("a", 500), ("\u{A0}", 200), ("\u{2010}", 500)]).instance()?];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(12.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(12.0))?;
     assert_eq!(line_ranges(&groups), [(0, 4)]);
     Ok(())
 }
@@ -2013,7 +2011,7 @@ fn a_break_before_a_tab_right_after_a_no_break_space_ends_the_line_past_a_soft_h
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "aa\u{AD}\u{A0}\tb";
     let fonts = [TestFont::new(&[("ab", 500), ("\u{A0}", 200), ("\u{2010}", 500)]).instance()?];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(12.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(12.0))?;
     assert_eq!(line_ranges(&groups)[0], (0, 4));
     Ok(())
 }
@@ -2024,7 +2022,7 @@ fn a_line_that_fits_to_its_mandatory_end_holds_the_no_break_spaces_before_it()
     let text = format!("a{} \u{A0}", "\u{2007}\u{2060}\u{A0}".repeat(17));
     let fonts =
         [TestFont::new(&[("a\u{2007}", 500), ("\u{A0} ", 200), ("\u{2060}", 0)]).instance()?];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(6.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(6.0))?;
     assert_eq!(line_ranges(&groups), [(0, 54)]);
     Ok(())
 }
@@ -2034,7 +2032,7 @@ fn no_break_spaces_whose_lines_hold_the_same_content_count_as_one_check()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = format!("a\u{AD}{}b", "\u{2007}\u{A0}".repeat(95));
     let fonts = [TestFont::new(&[("ab\u{2007}\u{2010}", 500), ("\u{A0}", 200)]).instance()?];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(6.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(6.0))?;
     assert_eq!(line_ranges(&groups)[0], (0, 2));
     Ok(())
 }
@@ -2057,7 +2055,7 @@ fn a_soft_hyphen_line_that_kerning_narrows_is_checked_after_a_shorter_line_that_
     .table(*b"GSUB", backtracking(1, 1, 2))
     .table(*b"GPOS", kernings(2, &[(3, -1800), (4, 1000)]))
     .instance()?];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(100.5))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(100.5))?;
     assert_eq!(line_ranges(&groups)[0], (0, 25));
     Ok(())
 }
@@ -2076,7 +2074,7 @@ fn a_no_break_space_too_wide_with_its_own_glyphs_leaves_the_check_of_a_later_bre
     .table(*b"GSUB", backtracking(1, 1, 2))
     .table(*b"GPOS", kernings(2, &[(3, -1800), (4, 1000)]))
     .instance()?];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(100.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(100.0))?;
     assert_eq!(line_ranges(&groups)[0], (0, 24));
     Ok(())
 }
@@ -2088,7 +2086,7 @@ fn no_break_spaces_too_wide_in_a_row_leave_the_check_of_the_mandatory_end()
     let fonts = [TestFont::new(&[("a", 500), ("b\u{A0}", 10), ("c", 10)])
         .table(*b"GPOS", kerning(2, 3, -350))
         .instance()?];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(4.9))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(4.9))?;
     assert_eq!(line_ranges(&groups), [(0, 34)]);
     Ok(())
 }
@@ -2108,7 +2106,7 @@ fn no_break_spaces_that_fit_by_estimate_leave_the_check_of_a_soft_hyphen()
             .instance()?,
     ];
     for line_width in [337.0, 338.0] {
-        let groups = laid_out(&text, &one_run(&text), &fonts, &width(line_width))?;
+        let groups = layout(&text, &one_run(&text), &fonts, &width(line_width))?;
         assert_eq!(line_ranges(&groups)[0], (0, 57));
     }
     Ok(())
@@ -2123,7 +2121,7 @@ fn a_soft_hyphen_line_that_only_its_own_glyphs_fit_leaves_the_checks_of_later_en
             .table(*b"GSUB", backtracking(1, 1, 2))
             .instance()?,
     ];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(91.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(91.0))?;
     assert_eq!(line_ranges(&groups), [(0, 21), (21, 3)]);
     Ok(())
 }
@@ -2135,7 +2133,7 @@ fn a_no_break_space_end_keeps_the_shaping_that_the_text_after_it_gives()
     let fonts = [TestFont::new(&[("ab", 500), ("\u{A0} ", 250), ("x", 900)])
         .table(*b"GSUB", contextual(1, 2, 3))
         .instance()?];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(13.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(13.0))?;
     assert_eq!(line_ranges(&groups), [(0, 2), (2, 3), (5, 1)]);
     Ok(())
 }
@@ -2149,7 +2147,7 @@ fn the_tab_after_a_no_break_space_that_ends_a_line_is_checked_once()
             .table(*b"GSUB", backtracking(1, 1, 2))
             .instance()?,
     ];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(56.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(56.0))?;
     assert_eq!(line_ranges(&groups)[1], (1119, 943));
     Ok(())
 }
@@ -2159,7 +2157,7 @@ fn a_line_ends_after_a_no_break_space_before_a_tab_that_fits()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("a", 500), ("i\u{A0}", 200), (".", 300)]).instance()?];
     for text in ["a\u{A0}i\u{A0}\t.a", "a\u{A0}i\u{A0}\u{200E}\t.a"] {
-        let groups = laid_out(text, &one_run(text), &fonts, &width(28.0))?;
+        let groups = layout(text, &one_run(text), &fonts, &width(28.0))?;
         assert_eq!(line_ranges(&groups)[0], (0, 4));
     }
     Ok(())
@@ -2175,7 +2173,7 @@ fn a_no_break_space_whose_line_holds_less_than_the_next_break_is_checked()
         ("\u{2060}", 0),
     ])
     .instance()?];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(13.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(13.0))?;
     assert_eq!(line_ranges(&groups)[0], (0, 4));
     Ok(())
 }
@@ -2194,7 +2192,7 @@ fn a_soft_hyphen_line_that_kerning_turns_backward_is_checked_with_its_hyphen()
     .table(*b"GSUB", backtracking(1, 1, 2))
     .table(*b"GPOS", kerning(4, 5, -1700))
     .instance()?];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(2.1))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(2.1))?;
     let line_lengths: Vec<u32> = line_ranges(&groups)
         .iter()
         .map(|&(_, length)| length)
@@ -2211,7 +2209,7 @@ fn a_soft_hyphen_line_that_kerning_turns_backward_is_checked_with_its_hyphen()
     .table(*b"GSUB", backtracking(1, 1, 2))
     .table(*b"GPOS", kerning(4, 5, -1700))
     .instance()?];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(2.1))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(2.1))?;
     assert_eq!(line_ranges(&groups)[0], (0, 23));
     Ok(())
 }
@@ -2225,7 +2223,7 @@ fn a_soft_hyphen_after_the_word_that_breaks_leaves_its_spaces_hanging()
             .table(*b"GPOS", kerning(2, 3, -700))
             .instance()?,
     ];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(4.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(4.0))?;
     assert_eq!(line_ranges(&groups)[0], (0, 2));
     Ok(())
 }
@@ -2233,7 +2231,7 @@ fn a_soft_hyphen_after_the_word_that_breaks_leaves_its_spaces_hanging()
 #[test]
 fn characters_that_end_a_line_have_no_glyphs() -> Result<(), Box<dyn std::error::Error>> {
     let text = "a\u{B}b\u{C}c\u{85}d\r\ne";
-    let groups = laid_out(
+    let groups = layout(
         text,
         &one_run(text),
         &[latin_and_hebrew()?],
@@ -2255,7 +2253,7 @@ fn glyph_positions_on_a_long_line_add_up_without_drifting() -> Result<(), Box<dy
         ..latin_and_hebrew()?
     }];
     let text = "a".repeat(20_000);
-    let groups = laid_out(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
+    let groups = layout(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
     let advance = f64::from(groups[0].glyphs[1].x - groups[0].glyphs[0].x);
     let last = groups.last().ok_or("the line has line groups")?;
     let run = last.runs.last().ok_or("the line has runs")?;
@@ -2269,7 +2267,7 @@ fn glyph_positions_on_a_long_line_add_up_without_drifting() -> Result<(), Box<dy
 fn a_line_continues_into_the_next_line_group_between_grapheme_clusters()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = format!("{}\u{200C}b", "a".repeat(4096));
-    let groups = laid_out(
+    let groups = layout(
         &text,
         &one_run(&text),
         &[latin_and_hebrew()?],
@@ -2284,7 +2282,7 @@ fn the_entries_of_a_continued_line_cover_text_without_glyphs()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = format!("{}\u{200B}", "a".repeat(4097));
     let fonts = [TestFont::new(&[("a", 500)]).instance()?];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
+    let groups = layout(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
     assert_eq!(line_ranges(&groups), [(0, 4096), (4096, 2)]);
     Ok(())
 }
@@ -2296,7 +2294,7 @@ fn a_font_without_horizontal_line_metrics_takes_them_from_its_glyph_box()
     let fonts = [TestFont::new(&[("ab", 500)])
         .table(*b"hhea", Vec::new())
         .instance()?];
-    let groups = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
+    let groups = layout(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
     let boxes: Vec<_> = groups[0]
         .lines
         .iter()
@@ -2313,8 +2311,8 @@ fn a_point_size_too_large_for_finite_ink_cannot_be_laid_out()
         point_size: 3e38,
         ..TestFont::new(&[("a", 500)]).ink(1, -500, 1500).instance()?
     }];
-    let laid_out = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default());
-    assert_eq!(laid_out, Err(Error::InvalidPointSize));
+    let result = layout("a", &one_run("a"), &fonts, &ParagraphStyle::default());
+    assert_eq!(result, Err(Error::InvalidPointSize));
     Ok(())
 }
 
@@ -2336,7 +2334,7 @@ fn marks_that_the_font_does_not_attach_stack_on_their_base_by_their_combining_cl
         .outline(5, (-300, -100), (500, 700))
     };
     let stacked = |fonts: &[FontInstance], text: &str| {
-        laid_out(text, &one_run(text), fonts, &ParagraphStyle::default()).map(|groups| {
+        layout(text, &one_run(text), fonts, &ParagraphStyle::default()).map(|groups| {
             let line = groups[0].lines[0];
             let glyphs: Vec<_> = groups[0].glyphs.iter().map(|glyph| glyph.x).collect();
             (
@@ -2421,7 +2419,7 @@ fn a_mark_with_an_advance_of_its_own_stacks_on_a_korean_letter()
         (positioned(), "\u{336}가", vec![0.0, 4.0]),
     ] {
         let fonts = [font.instance()?];
-        let groups = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
+        let groups = layout(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
         let drawn: Vec<_> = groups[0].glyphs.iter().map(|glyph| glyph.x).collect();
         assert_eq!(drawn, places, "{text:?}");
     }
@@ -2437,7 +2435,7 @@ fn a_mark_that_the_font_does_not_attach_centers_over_a_digit_in_hebrew_text()
         .table(*b"GPOS", raising(2, 0))
         .instance()?];
     let digit = |text: &str| {
-        laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default()).map(|groups| {
+        layout(text, &one_run(text), &fonts, &ParagraphStyle::default()).map(|groups| {
             groups[0]
                 .glyphs
                 .iter()
@@ -2546,7 +2544,7 @@ fn a_mark_that_starts_a_line_after_a_space_moves_once_the_line_ends()
         .instance()?];
     let text = "a \u{301}aa";
     let style = width(12.0);
-    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    let groups = layout(text, &one_run(text), &fonts, &style)?;
     assert_eq!(line_ranges(&groups), [(0, 2), (2, 3)]);
     let lines = placements_in(text, &one_run(text), &fonts, &style)?;
     assert_eq!(
@@ -2578,15 +2576,15 @@ fn a_mark_that_starts_a_line_after_a_space_counts_where_the_line_holds_a_tab_or_
     let widths = |text: &str, width: f64| line_widths(text, &fonts, &self::width(width));
     assert_eq!(widths("a \u{301}a\u{AD}a", 9.5)?, [5.0, 8.0, 5.0]);
     let text = "aaaaa \u{301}bbbbbb\tb";
-    let groups = laid_out(text, &one_run(text), &fonts, &width(40.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(40.0))?;
     assert_eq!(line_ranges(&groups), [(0, 6), (6, 7), (13, 2)]);
-    let groups = laid_out(text, &one_run(text), &fonts, &width(28.5))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(28.5))?;
     assert_eq!(line_ranges(&groups)[1], (6, 6));
     let text = "aaaaa \u{301}bbbbbb\u{200E}\tb";
-    let groups = laid_out(text, &one_run(text), &fonts, &width(28.5))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(28.5))?;
     assert_eq!(line_ranges(&groups)[1], (6, 6));
     let text = format!("{} \u{200C}ab\t{}a", "W".repeat(47), "a ".repeat(83));
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(760.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(760.0))?;
     assert_eq!(line_ranges(&groups), [(0, 48), (48, 171)]);
     Ok(())
 }
@@ -2624,7 +2622,7 @@ fn marks_that_start_a_line_after_a_space_stay_in_place_when_the_font_attaches_on
         [(8.0, vec![(1, 3.0), (2, 3.0), (3, 3.0)])]
     );
     let text = "aaaaa \u{300}\u{301}bbbbbb\tb";
-    let groups = laid_out(text, &one_run(text), &attached, &width(40.0))?;
+    let groups = layout(text, &one_run(text), &attached, &width(40.0))?;
     assert_eq!(line_ranges(&groups), [(0, 6), (6, 10)]);
     let gpos = layout_table(
         &[(*b"mark", 0), (*b"mkmk", 1)],
@@ -3194,7 +3192,7 @@ fn a_right_to_left_leading_mark_moves_whatever_the_styles_after_it()
             style: 1,
         },
     ];
-    let groups = laid_out("\u{591}\u{5D0}", &runs, &fonts, &ParagraphStyle::default())?;
+    let groups = layout("\u{591}\u{5D0}", &runs, &fonts, &ParagraphStyle::default())?;
     let widths: Vec<f32> = groups
         .iter()
         .flat_map(|group| group.lines.iter().map(|line| line.right - line.left))
@@ -3223,7 +3221,7 @@ fn line_widths(
     fonts: &[FontInstance],
     style: &ParagraphStyle,
 ) -> Result<Vec<f32>, Error> {
-    let groups = laid_out(text, &one_run(text), fonts, style)?;
+    let groups = layout(text, &one_run(text), fonts, style)?;
     Ok(groups
         .iter()
         .flat_map(|group| group.lines.iter().map(|line| line.right - line.left))
@@ -3351,7 +3349,7 @@ fn a_right_to_left_mark_before_another_style_moves_by_what_follows_it_on_its_own
             style: 1,
         },
     ];
-    let groups = laid_out(text, &runs, &fonts, &right_to_left(7.0))?;
+    let groups = layout(text, &runs, &fonts, &right_to_left(7.0))?;
     let widths: Vec<f32> = groups
         .iter()
         .flat_map(|group| group.lines.iter().map(|line| line.right - line.left))
@@ -3400,7 +3398,7 @@ fn a_right_to_left_line_that_starts_inside_a_cluster_counts_the_mark_that_its_hy
             style: 0,
         },
     ];
-    let groups = laid_out(
+    let groups = layout(
         "\u{5D0}\u{200B}\u{591}\u{AD}\u{2007}\u{2007}\u{5D0}",
         &runs,
         &[small, large],
@@ -3431,7 +3429,7 @@ fn a_right_to_left_soft_hyphen_before_another_style_counts_the_mark_it_moves()
             style: 1,
         },
     ];
-    let groups = laid_out(text, &runs, &fonts, &right_to_left(4.0))?;
+    let groups = layout(text, &runs, &fonts, &right_to_left(4.0))?;
     let widths: Vec<f32> = groups
         .iter()
         .flat_map(|group| group.lines.iter().map(|line| line.right - line.left))
@@ -3461,7 +3459,7 @@ fn a_right_to_left_line_ends_after_a_soft_hyphen_that_it_cannot_draw_before_anot
             style: 1,
         },
     ];
-    let groups = laid_out(text, &runs, &fonts, &right_to_left(6.0))?;
+    let groups = layout(text, &runs, &fonts, &right_to_left(6.0))?;
     let widths: Vec<f32> = groups
         .iter()
         .flat_map(|group| group.lines.iter().map(|line| line.right - line.left))
@@ -3496,7 +3494,7 @@ fn a_right_to_left_mark_that_reads_past_a_later_mark_in_another_font_counts_the_
             style: 0,
         },
     ];
-    let groups = laid_out(text, &runs, &fonts, &right_to_left(9.0))?;
+    let groups = layout(text, &runs, &fonts, &right_to_left(9.0))?;
     let widths: Vec<f32> = groups
         .iter()
         .flat_map(|group| group.lines.iter().map(|line| line.right - line.left))
@@ -3523,7 +3521,7 @@ fn a_right_to_left_soft_hyphen_far_past_the_width_leaves_the_checks_for_later_li
             style: 1,
         },
     ];
-    let groups = laid_out(&text, &runs, &fonts, &right_to_left(10.0))?;
+    let groups = layout(&text, &runs, &fonts, &right_to_left(10.0))?;
     assert_eq!(line_ranges(&groups).len(), 67);
     Ok(())
 }
@@ -4130,7 +4128,7 @@ fn a_leading_cluster_whose_later_marks_stack_with_advances_keeps_the_order_of_sh
     let opentype = [font().instance()?];
     let morx = [font().table(*b"morx", empty_morx()).instance()?];
     let order = |text: &str, fonts: &[FontInstance]| -> Result<_, Box<dyn std::error::Error>> {
-        let groups = laid_out(text, &one_run(text), fonts, &ParagraphStyle::default())?;
+        let groups = layout(text, &one_run(text), fonts, &ParagraphStyle::default())?;
         Ok(line_glyphs(&groups))
     };
     assert_eq!(order("\u{323}\u{327}a", &opentype)?, [vec![2, 1, 6]]);
@@ -4586,7 +4584,7 @@ fn a_spacing_mark_that_starts_a_line_moves_and_keeps_its_advance()
         placements("\u{1715}\u{1703}", &without_morx)?,
         [(13.0, vec![(1, 5.0), (2, 8.0)])]
     );
-    let groups = laid_out(
+    let groups = layout(
         "\u{1715}\u{1703}",
         &one_run("\u{1715}\u{1703}"),
         &without_morx,
@@ -4832,7 +4830,7 @@ fn placements_in(
     fonts: &[FontInstance],
     style: &ParagraphStyle,
 ) -> Result<Vec<Placement>, Error> {
-    let groups = laid_out(text, runs, fonts, style)?;
+    let groups = layout(text, runs, fonts, style)?;
     Ok(groups
         .iter()
         .flat_map(|group| {
@@ -4858,7 +4856,7 @@ fn line_lefts(
     fonts: &[FontInstance],
     style: &ParagraphStyle,
 ) -> Result<Vec<(u32, u32, f32)>, Error> {
-    let groups = laid_out(text, &one_run(text), fonts, style)?;
+    let groups = layout(text, &one_run(text), fonts, style)?;
     Ok(groups
         .iter()
         .flat_map(|group| &group.lines)
@@ -5091,7 +5089,7 @@ fn a_tab_that_ends_a_line_reaches_its_stop_past_a_tail_indent()
         (30.0, vec![10.0, 15.0, 35.0, 40.0, 50.0])
     );
     let text = format!("ab\t{}", " ".repeat(4094));
-    let groups = laid_out(&text, &one_run(&text), &fonts, &style)?;
+    let groups = layout(&text, &one_run(&text), &fonts, &style)?;
     let edges: Vec<_> = groups
         .iter()
         .flat_map(|group| &group.lines)
@@ -5147,7 +5145,7 @@ fn a_tab_after_a_negative_advance_keeps_the_content_edges_and_the_width()
                 tab_stops: &stops,
                 ..width(paragraph_width)
             };
-            let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+            let groups = layout(text, &one_run(text), &fonts, &style)?;
             let line = groups[0].lines[0];
             let run = groups[0].runs[line.first_run as usize];
             let a = run.x + groups[0].glyphs[run.first_glyph as usize].x;
@@ -5207,7 +5205,7 @@ fn a_tab_after_whitespace_clipped_at_the_width_still_reaches_its_stop()
         ..width(19.0)
     };
     let text = "a\t\u{200F}  \u{200F}\t";
-    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    let groups = layout(text, &one_run(text), &fonts, &style)?;
     let line = groups[0].lines[0];
     let runs = &groups[0].runs[line.first_run as usize..][..line.run_count as usize];
     let end = runs
@@ -5312,7 +5310,7 @@ fn a_tab_on_a_line_that_negative_advances_shift_ends_at_its_stop()
             ..width(paragraph_width)
         };
         let text = "a\t \t";
-        let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+        let groups = layout(text, &one_run(text), &fonts, &style)?;
         let line = groups[0].lines[0];
         let runs = &groups[0].runs[line.first_run as usize..][..line.run_count as usize];
         let ends: Vec<f32> = runs.iter().map(|run| run.x + run.advance).collect();
@@ -5343,7 +5341,7 @@ fn a_stop_past_the_box_moves_no_tab_further_on_a_line_that_holds_a_formula()
             ..width(50.0)
         };
         let mut groups = Vec::new();
-        Typesetter::new().lay_out(text, &one_run(text), &formulas, &fonts, &style, &mut groups)?;
+        Typesetter::new().layout(text, &one_run(text), &formulas, &fonts, &style, &mut groups)?;
         let line = groups[0].lines[0];
         let runs = &groups[0].runs[line.first_run as usize..][..line.run_count as usize];
         let space = runs
@@ -5468,7 +5466,7 @@ fn right_to_left_text_that_fills_its_room_up_to_rounding_starts_at_a_left_aligne
         ..right_to_left(760.0)
     };
     assert_eq!(
-        line_ranges(&laid_out(&text, &one_run(&text), &fonts, &style)?),
+        line_ranges(&layout(&text, &one_run(&text), &fonts, &style)?),
         [(0, 1), (1, 132)]
     );
     let after = format!("{}\tbear", "bear".repeat(33));
@@ -5482,7 +5480,7 @@ fn right_to_left_text_that_fills_its_room_up_to_rounding_starts_at_a_left_aligne
         ..right_to_left(690.0)
     };
     assert_eq!(
-        line_ranges(&laid_out(&after, &one_run(&after), &fonts, &style)?),
+        line_ranges(&layout(&after, &one_run(&after), &fonts, &style)?),
         [(0, 133), (133, 4)]
     );
     Ok(())
@@ -5516,7 +5514,7 @@ fn a_tab_takes_a_stop_of_the_interval_that_lies_past_the_pen_by_more_than_roundi
         ..width(400.0)
     };
     assert_eq!(
-        line_ranges(&laid_out(text, &run, &fonts, &tolerated)?),
+        line_ranges(&layout(text, &run, &fonts, &tolerated)?),
         [(0, 1), (1, 2)]
     );
     let last_stop = ParagraphStyle {
@@ -5549,7 +5547,7 @@ fn a_tab_takes_a_stop_of_the_interval_that_lies_past_the_pen_by_more_than_roundi
         ..width(670.0)
     };
     assert_eq!(
-        line_ranges(&laid_out(&long, &one_run(&long), &rounded, &narrow)?),
+        line_ranges(&layout(&long, &one_run(&long), &rounded, &narrow)?),
         [(0, 132), (132, 2)]
     );
     let mut large = rounded.clone();
@@ -5571,7 +5569,7 @@ fn a_tab_takes_a_stop_of_the_interval_that_lies_past_the_pen_by_more_than_roundi
         ..width(332.0)
     };
     assert_eq!(
-        line_ranges(&laid_out(
+        line_ranges(&layout(
             after_a_stop,
             &one_run(after_a_stop),
             &fonts,
@@ -5587,7 +5585,7 @@ fn the_rest_of_a_paragraph_fits_on_one_line_with_its_tab_stops_measured_from_the
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [latin_and_hebrew()?];
     let ranges = |text: &str, style: &ParagraphStyle| {
-        laid_out(text, &one_run(text), &fonts, style).map(|groups| line_ranges(&groups))
+        layout(text, &one_run(text), &fonts, style).map(|groups| line_ranges(&groups))
     };
     let stops = natural_stops(&[10.0, 60.0]);
     let indented = ParagraphStyle {
@@ -5674,7 +5672,7 @@ fn tabs_and_fit_checks_measure_text_by_advances_that_are_not_rounded_to_f32()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [thousandths(17.0)?];
     let ranges = |text: &str, style: &ParagraphStyle| {
-        laid_out(text, &one_run(text), &fonts, style).map(|groups| line_ranges(&groups))
+        layout(text, &one_run(text), &fonts, style).map(|groups| line_ranges(&groups))
     };
     let stops = natural_stops(&[20.0, 40.0]);
     let indented = |width: f64| ParagraphStyle {
@@ -5702,7 +5700,7 @@ fn a_line_that_fits_draws_its_tabs_at_the_stops_that_its_fit_check_found()
         tab_stops: &stops,
         ..width(73.0)
     };
-    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    let groups = layout(text, &one_run(text), &fonts, &style)?;
     assert_eq!(line_ranges(&groups), [(0, 5), (5, 2)]);
     Ok(())
 }
@@ -5719,7 +5717,7 @@ fn a_tab_stop_is_compared_with_the_pen_after_the_start_of_the_line_is_taken_from
         tab_stops: &stops,
         ..width(57.0)
     };
-    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    let groups = layout(text, &one_run(text), &fonts, &style)?;
     assert_eq!(line_ranges(&groups), [(0, 3), (3, 2)]);
     Ok(())
 }
@@ -5742,7 +5740,7 @@ fn a_tab_takes_an_interval_stop_or_fills_a_left_stop_just_past_the_text_before_i
         default_tab_interval: 0.0,
         ..self::right_to_left(370.0)
     };
-    let groups = laid_out(&text, &one_run(&text), &fonts, &right_to_left)?;
+    let groups = layout(&text, &one_run(&text), &fonts, &right_to_left)?;
     assert_eq!(line_ranges(&groups), [(0, 35)]);
     let text = format!("{xs}\ty");
     let interval = ParagraphStyle {
@@ -5760,7 +5758,7 @@ fn a_tab_takes_an_interval_stop_or_fills_a_left_stop_just_past_the_text_before_i
         default_tab_interval: 25.000_01,
         ..width(332.0)
     };
-    let groups = laid_out(text, &one_run(text), &fonts, &close)?;
+    let groups = layout(text, &one_run(text), &fonts, &close)?;
     assert_eq!(line_ranges(&groups), [(0, 8)]);
     Ok(())
 }
@@ -5770,7 +5768,7 @@ fn a_stop_less_than_a_thousandth_of_a_point_past_the_pen_takes_no_tab()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [thousandths(17.0)?];
     let ranges = |text: &str, style: &ParagraphStyle| {
-        laid_out(text, &one_run(text), &fonts, style).map(|groups| line_ranges(&groups))
+        layout(text, &one_run(text), &fonts, style).map(|groups| line_ranges(&groups))
     };
     let stops = natural_stops(&[45.0, 75.0]);
     let style = ParagraphStyle {
@@ -5792,7 +5790,7 @@ fn an_interval_stop_that_the_text_reaches_within_rounding_takes_no_tab()
             default_tab_interval: interval,
             ..self::width(width)
         };
-        laid_out(text, &one_run(text), &fonts, &style)
+        layout(text, &one_run(text), &fonts, &style)
             .map(|groups| line_ranges(&groups))
             .map_err(Box::<dyn std::error::Error>::from)
     };
@@ -5814,7 +5812,7 @@ fn an_interval_that_f32_cannot_hold_takes_no_stop_that_the_text_reaches()
         ..width(40.0)
     };
     let text = "    \tx";
-    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    let groups = layout(text, &one_run(text), &fonts, &style)?;
     assert_eq!(line_ranges(&groups), [(0, 5), (5, 1)]);
     Ok(())
 }
@@ -5829,7 +5827,7 @@ fn an_interval_too_small_to_count_its_stops_places_a_tab_just_past_the_text()
         ..ParagraphStyle::default()
     };
     let text = "a\tb";
-    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    let groups = layout(text, &one_run(text), &fonts, &style)?;
     assert_eq!(line_ranges(&groups), [(0, 3)]);
     let stop = natural_stops(&[7.7705]);
     let past_the_text = ParagraphStyle {
@@ -5890,7 +5888,7 @@ fn a_right_to_left_box_is_as_wide_as_its_right_edge_less_its_left_edge()
         ..width(90.0)
     };
     let text = "xx";
-    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    let groups = layout(text, &one_run(text), &fonts, &style)?;
     assert_eq!(line_ranges(&groups), [(0, 2)]);
     let no_room = ParagraphStyle {
         first_line_head_indent: 10.2,
@@ -5899,7 +5897,7 @@ fn a_right_to_left_box_is_as_wide_as_its_right_edge_less_its_left_edge()
         width: 100.0,
         ..style
     };
-    let groups = laid_out(text, &one_run(text), &fonts, &no_room)?;
+    let groups = layout(text, &one_run(text), &fonts, &no_room)?;
     assert_eq!(line_ranges(&groups), [(0, 2)]);
     Ok(())
 }
@@ -5910,8 +5908,8 @@ fn a_width_past_the_range_of_f32_lays_out_as_an_infinite_width()
     let fonts = [latin_and_hebrew()?];
     let text = "\u{5D0}\u{5D1}";
     assert_eq!(
-        laid_out(text, &one_run(text), &fonts, &width(f64::MAX))?,
-        laid_out(text, &one_run(text), &fonts, &width(f64::INFINITY))?
+        layout(text, &one_run(text), &fonts, &width(f64::MAX))?,
+        layout(text, &one_run(text), &fonts, &width(f64::INFINITY))?
     );
     Ok(())
 }
@@ -5921,10 +5919,10 @@ fn a_right_to_left_tab_fills_a_left_stop_only_when_the_text_after_it_ends_short_
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [thousandths(14.0)?];
     let text = "after\tdate";
-    let groups = laid_out(text, &one_run(text), &fonts, &right_to_left(70.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &right_to_left(70.0))?;
     assert_eq!(line_ranges(&groups), [(0, 6), (6, 4)]);
     let text = "dot\tx";
-    let groups = laid_out(text, &one_run(text), &fonts, &right_to_left(29.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &right_to_left(29.0))?;
     assert_eq!(line_ranges(&groups), [(0, 4), (4, 1)]);
     Ok(())
 }
@@ -5934,7 +5932,7 @@ fn the_text_after_a_tab_starts_at_the_stop_whatever_the_text_before_the_tab()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [thousandths(17.0)?];
     let text = "12\thrw\ta";
-    let groups = laid_out(text, &one_run(text), &fonts, &width(73.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(73.0))?;
     assert_eq!(line_ranges(&groups), [(0, 6), (6, 2)]);
     Ok(())
 }
@@ -5951,7 +5949,7 @@ fn the_whole_paragraph_check_sums_a_line_alike_whether_or_not_a_tab_hangs_after_
         ..width(66.0)
     };
     for text in ["a\tbear", "a\tbear\t"] {
-        let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+        let groups = layout(text, &one_run(text), &fonts, &style)?;
         assert_eq!(line_ranges(&groups), [(0, u32::try_from(text.len())?)]);
     }
     Ok(())
@@ -5967,7 +5965,7 @@ fn a_cluster_of_several_glyphs_measures_as_the_tabs_after_it_add_its_glyphs_up()
             .instance()?
     }];
     let text = "ab\tc";
-    let groups = laid_out(text, &one_run(text), &fonts, &width(45.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(45.0))?;
     assert_eq!(line_ranges(&groups), [(0, 2), (2, 2)]);
     Ok(())
 }
@@ -5988,7 +5986,7 @@ fn runs_side_by_side_on_a_long_line_meet_without_a_gap() -> Result<(), Box<dyn s
             style: 1,
         },
     ];
-    let groups = laid_out(&text, &runs, &fonts, &ParagraphStyle::default())?;
+    let groups = layout(&text, &runs, &fonts, &ParagraphStyle::default())?;
     let [first, second] = groups[0].runs.as_slice() else {
         return Err("the line has two runs".into());
     };
@@ -6002,7 +6000,7 @@ fn tabs_at_the_end_of_a_paragraph_hang_only_when_it_fits_with_stops_from_the_lef
     let fonts = [latin_and_hebrew()?];
     let text = "a\tb\t";
     let ranges = |style: &ParagraphStyle| {
-        laid_out(text, &one_run(text), &fonts, style).map(|groups| line_ranges(&groups))
+        layout(text, &one_run(text), &fonts, style).map(|groups| line_ranges(&groups))
     };
     let indented = ParagraphStyle {
         first_line_head_indent: 10.0,
@@ -6025,7 +6023,7 @@ fn tabs_at_the_end_of_a_paragraph_hang_only_when_it_fits_with_stops_from_the_lef
         ..width(70.0)
     };
     assert_eq!(
-        line_ranges(&laid_out(
+        line_ranges(&layout(
             two_tabs,
             &one_run(two_tabs),
             &fonts,
@@ -6131,7 +6129,7 @@ fn a_line_places_at_most_256_tabs() -> Result<(), Box<dyn std::error::Error>> {
     };
     let text = "\t".repeat(300);
     assert_eq!(
-        line_ranges(&laid_out(&text, &one_run(&text), &fonts, &style)?),
+        line_ranges(&layout(&text, &one_run(&text), &fonts, &style)?),
         [(0, 256), (256, 44)]
     );
     Ok(())
@@ -6142,7 +6140,7 @@ fn a_tab_moves_to_the_next_default_tab_stop_and_ends_a_line_past_the_last()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [latin_and_hebrew()?];
     let lines = |text: &str, style: &ParagraphStyle| {
-        laid_out(text, &one_run(text), &fonts, style).map(|groups| {
+        layout(text, &one_run(text), &fonts, style).map(|groups| {
             groups
                 .iter()
                 .flat_map(|group| &group.lines)
@@ -6173,7 +6171,7 @@ fn a_tab_moves_to_the_next_default_tab_stop_and_ends_a_line_past_the_last()
     );
     let hyphenated = [TestFont::new(&[("ab", 500), ("\u{2010}", 500)]).instance()?];
     let text = format!("{}\u{AD}\tb", "a".repeat(68));
-    let groups = laid_out(&text, &one_run(&text), &hyphenated, &width(400.0))?;
+    let groups = layout(&text, &one_run(&text), &hyphenated, &width(400.0))?;
     let widths: Vec<_> = groups
         .iter()
         .flat_map(|group| &group.lines)
@@ -6181,7 +6179,7 @@ fn a_tab_moves_to_the_next_default_tab_stop_and_ends_a_line_past_the_last()
         .collect();
     assert_eq!(widths, [(0, 69, 340.0), (69, 2, 33.0)]);
     let text = format!("{stops}a\u{AD}\tb");
-    let groups = laid_out(&text, &one_run(&text), &hyphenated, &width(343.0))?;
+    let groups = layout(&text, &one_run(&text), &hyphenated, &width(343.0))?;
     assert_eq!(line_ranges(&groups), [(0, 14), (14, 2)]);
     Ok(())
 }
@@ -6195,7 +6193,7 @@ fn right_to_left_text_after_a_tab_ends_at_the_tab_stop_when_it_fits()
         ..width(100.0)
     };
     let line = |text: &str| {
-        laid_out(text, &one_run(text), &fonts, &style).map(|groups| {
+        layout(text, &one_run(text), &fonts, &style).map(|groups| {
             let group = &groups[0];
             let line = group.lines[0];
             let glyphs: Vec<_> = group.runs[line.first_run as usize..][..line.run_count as usize]
@@ -6223,7 +6221,7 @@ fn right_to_left_text_after_a_tab_ends_at_the_tab_stop_when_it_fits()
         ..width(25.0)
     };
     let text = "\u{5D0}\t\u{5D1} ";
-    let groups = laid_out(text, &one_run(text), &fonts, &narrow)?;
+    let groups = layout(text, &one_run(text), &fonts, &narrow)?;
     assert_eq!(line_ranges(&groups), [(0, 4)]);
     let spare = [FontInstance {
         point_size: 9.3333,
@@ -6234,18 +6232,18 @@ fn right_to_left_text_after_a_tab_ends_at_the_tab_stop_when_it_fits()
         direction: Some(WritingDirection::RightToLeft),
         ..width(35.0)
     };
-    let groups = laid_out(text, &one_run(text), &spare, &narrow)?;
+    let groups = layout(text, &one_run(text), &spare, &narrow)?;
     assert_eq!(line_ranges(&groups), [(0, 4)]);
     let rounded = [TestFont::new(&[("a", 565), ("w", 835)]).instance()?];
     let wide = ParagraphStyle {
         direction: Some(WritingDirection::RightToLeft),
         ..width(40.0)
     };
-    let groups = laid_out("a\taww", &one_run("a\taww"), &rounded, &wide)?;
+    let groups = layout("a\taww", &one_run("a\taww"), &rounded, &wide)?;
     assert_eq!(line_ranges(&groups), [(0, 2), (2, 3)]);
     let wide = [TestFont::new(&[("\u{5D0}\u{5D1}", 1_400)]).instance()?];
     let text = "\u{5D0}\t\u{5D1}";
-    let groups = laid_out(text, &one_run(text), &wide, &style)?;
+    let groups = layout(text, &one_run(text), &wide, &style)?;
     assert_eq!(
         (groups[0].lines[0].left, groups[0].lines[0].right),
         (58.0, 100.0)
@@ -6260,7 +6258,7 @@ fn right_to_left_text_after_a_tab_ends_at_the_tab_stop_when_it_fits()
         ..width(30.0)
     };
     let text = "\u{5D1}\tW A A";
-    let groups = laid_out(text, &one_run(text), &kerned, &narrow)?;
+    let groups = layout(text, &one_run(text), &kerned, &narrow)?;
     assert_eq!(line_ranges(&groups), [(0, 4), (4, 3)]);
     assert_eq!(groups[0].lines[0].left, 5.0);
     Ok(())
@@ -6271,7 +6269,7 @@ fn a_line_breaks_before_a_tab_only_when_its_stop_does_not_fit_and_after_it_as_ua
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [latin_and_hebrew()?];
     let ranges = |text: &str, style: &ParagraphStyle| {
-        laid_out(text, &one_run(text), &fonts, style).map(|groups| line_ranges(&groups))
+        layout(text, &one_run(text), &fonts, style).map(|groups| line_ranges(&groups))
     };
     assert_eq!(ranges("a\tb\tc", &width(40.0))?, [(0, 3), (3, 2)]);
     let stops = "\t".repeat(12);
@@ -6297,8 +6295,7 @@ fn a_line_breaks_before_a_tab_only_when_its_stop_does_not_fit_and_after_it_as_ua
     assert_eq!(ranges(&marked, &right_to_left)?, [(0, 3), (3, 6)]);
     let fonts = [TestFont::new(&[("abcdefgh.)50\u{2060}", 600)]).instance()?];
     let ranges = |text: &str, width: f64| {
-        laid_out(text, &one_run(text), &fonts, &self::width(width))
-            .map(|groups| line_ranges(&groups))
+        layout(text, &one_run(text), &fonts, &self::width(width)).map(|groups| line_ranges(&groups))
     };
     assert_eq!(ranges("abc\t.50", 35.0)?, [(0, 5), (5, 2)]);
     assert_eq!(ranges("abc\t))", 35.0)?, [(0, 5), (5, 1)]);
@@ -6306,22 +6303,22 @@ fn a_line_breaks_before_a_tab_only_when_its_stop_does_not_fit_and_after_it_as_ua
     assert_eq!(ranges("a\t.bcdefgh", 39.5)?, [(0, 3), (3, 6), (9, 1)]);
     let fonts = [TestFont::new(&[("ab", 600), ("\u{E34}", 0)]).instance()?];
     let text = "a\t\u{E34}b";
-    let groups = laid_out(text, &one_run(text), &fonts, &width(30.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(30.0))?;
     assert_eq!(line_ranges(&groups), [(0, 3), (3, 1)]);
     let fonts = [TestFont::new(&[("\u{1780}", 500), (" ", 250), ("\u{17B6}", 300)]).instance()?];
     let text = format!("{}\t\u{17B6}", "\u{1780} ".repeat(22));
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(170.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(170.0))?;
     assert_eq!(line_ranges(&groups), [(0, 44), (44, 2)]);
     for (text, ranges) in [
         ("\u{1780} \u{1780}\t\u{17B6}", [(0, 3), (3, 2)]),
         ("\u{1780}\t\u{17B6}", [(0, 1), (1, 2)]),
     ] {
-        let groups = laid_out(text, &one_run(text), &fonts, &width(30.0))?;
+        let groups = layout(text, &one_run(text), &fonts, &width(30.0))?;
         assert_eq!(line_ranges(&groups), ranges);
     }
     let fonts = [TestFont::new(&[("ab", 600), ("\u{301}", 0)]).instance()?];
     for text in ["a\t\u{200D}\u{301}b", "a\t\u{200C}\u{301}b"] {
-        let groups = laid_out(text, &one_run(text), &fonts, &width(8.0))?;
+        let groups = layout(text, &one_run(text), &fonts, &width(8.0))?;
         assert_eq!(line_ranges(&groups), [(0, 1), (1, 3), (4, 1)]);
     }
     let fonts = [TestFont::new(&[("\u{5D0}b", 600), ("\u{301}", 0)]).instance()?];
@@ -6332,13 +6329,12 @@ fn a_line_breaks_before_a_tab_only_when_its_stop_does_not_fit_and_after_it_as_ua
         ),
         ("\u{5D0}\u{5D0}\u{5D0}\t\u{200D}bbb", [(0, 6), (6, 2)]),
     ] {
-        let groups = laid_out(text, &one_run(text), &fonts, &width(29.0))?;
+        let groups = layout(text, &one_run(text), &fonts, &width(29.0))?;
         assert_eq!(line_ranges(&groups), ranges);
     }
     let fonts = [TestFont::new(&[("ab \u{2010}\u{30FC}", 600)]).instance()?];
     let ranges = |text: &str| {
-        laid_out(text, &one_run(text), &fonts, &self::width(30.0))
-            .map(|groups| line_ranges(&groups))
+        layout(text, &one_run(text), &fonts, &self::width(30.0)).map(|groups| line_ranges(&groups))
     };
     assert_eq!(ranges("a a\t\u{2010}bbb")?, [(0, 2), (2, 2), (4, 4)]);
     assert_eq!(ranges("a a\t\u{30FC}bbb")?, [(0, 2), (2, 2), (4, 4)]);
@@ -6348,12 +6344,11 @@ fn a_line_breaks_before_a_tab_only_when_its_stop_does_not_fit_and_after_it_as_ua
         direction: Some(WritingDirection::RightToLeft),
         ..width(28.0)
     };
-    let groups = laid_out(quoted, &one_run(quoted), &fonts, &narrow)?;
+    let groups = layout(quoted, &one_run(quoted), &fonts, &narrow)?;
     assert_eq!(line_ranges(&groups), [(0, 3), (3, 3)]);
     let fonts = [TestFont::new(&[("abc \u{201C}\u{201D}\u{AB}\u{BB}", 600)]).instance()?];
     let ranges = |text: &str| {
-        laid_out(text, &one_run(text), &fonts, &self::width(39.0))
-            .map(|groups| line_ranges(&groups))
+        layout(text, &one_run(text), &fonts, &self::width(39.0)).map(|groups| line_ranges(&groups))
     };
     assert_eq!(ranges("a a\t\u{201C}abc\u{201D}")?, [(0, 4), (4, 5)]);
     assert_eq!(ranges("a a\t\u{AB}abc\u{BB}")?, [(0, 2), (2, 3), (5, 4)]);
@@ -6365,7 +6360,7 @@ fn tabs_at_the_end_of_a_line_hang_only_between_line_ends() -> Result<(), Box<dyn
 {
     let fonts = [latin_and_hebrew()?];
     let lines = |text: &str| {
-        laid_out(text, &one_run(text), &fonts, &width(12.0)).map(|groups| {
+        layout(text, &one_run(text), &fonts, &width(12.0)).map(|groups| {
             groups
                 .iter()
                 .flat_map(|group| &group.lines)
@@ -6391,7 +6386,7 @@ fn tabs_at_the_end_of_a_line_hang_only_between_line_ends() -> Result<(), Box<dyn
         ..width(40.0)
     };
     let text = "\u{5D0}\t\t";
-    let groups = laid_out(text, &one_run(text), &fonts, &right_to_left)?;
+    let groups = layout(text, &one_run(text), &fonts, &right_to_left)?;
     let glyphs: Vec<_> = groups[0]
         .runs
         .iter()
@@ -6404,7 +6399,7 @@ fn tabs_at_the_end_of_a_line_hang_only_between_line_ends() -> Result<(), Box<dyn
     assert_eq!(glyphs, [0.0, 12.0, 35.0]);
     let fonts = [TestFont::new(&[("a", 500), ("\u{2007}\u{202F}", 500)]).instance()?];
     let ranges = |text: &str| {
-        laid_out(text, &one_run(text), &fonts, &width(8.0)).map(|groups| line_ranges(&groups))
+        layout(text, &one_run(text), &fonts, &width(8.0)).map(|groups| line_ranges(&groups))
     };
     assert_eq!(ranges("a\t\u{2007}")?, [(0, 3)]);
     assert_eq!(ranges("a\u{202F}\t")?, [(0, 3)]);
@@ -6412,7 +6407,7 @@ fn tabs_at_the_end_of_a_line_hang_only_between_line_ends() -> Result<(), Box<dyn
     assert_eq!(ranges("a\t\u{FE0E}")?, [(0, 3)]);
     let fonts = [TestFont::new(&[("a", 600), (" ", 278), ("-\u{2010}", 600)]).instance()?];
     let text = format!("\ta{}\t", "\u{2061}\u{AD}".repeat(17));
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(36.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(36.0))?;
     assert_eq!(line_ranges(&groups), [(0, 37)]);
     Ok(())
 }
@@ -6426,7 +6421,7 @@ fn a_right_to_left_line_places_its_last_tab_with_the_text_that_follows_it()
         ..self::width(width)
     };
     let ranges = |text: &str, width: f64| {
-        laid_out(text, &one_run(text), &fonts, &right_to_left(width))
+        layout(text, &one_run(text), &fonts, &right_to_left(width))
             .map(|groups| line_ranges(&groups))
     };
     assert_eq!(ranges("\u{5D0}\t\u{5D1}", 25.0)?, [(0, 2), (2, 1)]);
@@ -6448,12 +6443,12 @@ fn a_right_to_left_line_places_its_last_tab_with_the_text_that_follows_it()
     assert_eq!(ranges(spaces, 30.0)?, [(0, 2), (2, 5)]);
     assert_eq!(ranges(spaces, 14.0)?, [(0, 1), (1, 1), (2, 5)]);
     let text = "\u{5D0}\t\u{5D1} \u{5D2} \u{5D2}";
-    let groups = laid_out(text, &one_run(text), &fonts, &right_to_left(20.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &right_to_left(20.0))?;
     assert_eq!(line_ranges(&groups), [(0, 4), (4, 3)]);
     assert_eq!(groups[0].lines[0].left, -3.0);
     let fonts = [TestFont::new(&[("\u{5D0} ", 600)]).instance()?];
     let text = "\t\u{5D0}\u{5D0}\u{5D0}  \t";
-    let groups = laid_out(text, &one_run(text), &fonts, &right_to_left(25.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &right_to_left(25.0))?;
     assert_eq!(line_ranges(&groups), [(0, 6), (6, 1)]);
     Ok(())
 }
@@ -6513,7 +6508,7 @@ fn a_tab_keeps_the_kerning_before_it_but_never_joins_the_glyphs_before_it()
     let fonts = [TestFont::new(&[("a", 1_200), (" ", 500), ("b", 500)])
         .table(*b"GPOS", kernings(1, &[(1, -100), (2, -100)]))
         .instance()?];
-    let groups = laid_out("aaaa\tb", &one_run("aaaa\tb"), &fonts, &width(32.5))?;
+    let groups = layout("aaaa\tb", &one_run("aaaa\tb"), &fonts, &width(32.5))?;
     assert_eq!(line_ranges(&groups), [(0, 2), (2, 3), (5, 1)]);
     let fonts = [TestFont::new(&[("a", 500), (" ", 500), ("", 900)])
         .table(*b"GSUB", ligature(1, 2, 3))
@@ -6660,7 +6655,7 @@ fn a_line_group_keeps_pen_positions_when_its_first_run_moves_a_glyph()
     let fonts = [TestFont::new(&[("a", 500), ("b", 500)])
         .table(*b"GPOS", shifting(1, -200))
         .instance()?];
-    let groups = laid_out("ab", &one_run("ab"), &fonts, &width(100.0))?;
+    let groups = layout("ab", &one_run("ab"), &fonts, &width(100.0))?;
     let placed: Vec<_> = groups
         .iter()
         .map(|group| {
@@ -6681,7 +6676,7 @@ fn a_line_that_fits_by_its_own_glyphs_measures_its_tabs_with_them()
             .instance()?,
     ];
     let text = format!("z{}\tb", "f".repeat(69));
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(172.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(172.0))?;
     let lines: Vec<_> = groups
         .iter()
         .flat_map(|group| &group.lines)
@@ -6693,7 +6688,7 @@ fn a_line_that_fits_by_its_own_glyphs_measures_its_tabs_with_them()
         ..width(18.0)
     };
     let text = "zzff\tbb";
-    let groups = laid_out(text, &one_run(text), &fonts, &right_to_left)?;
+    let groups = layout(text, &one_run(text), &fonts, &right_to_left)?;
     assert_eq!(line_ranges(&groups), [(0, 3), (3, 2), (5, 2)]);
     let fonts = [TestFont::new(&[
         ("z", 500),
@@ -6706,8 +6701,7 @@ fn a_line_that_fits_by_its_own_glyphs_measures_its_tabs_with_them()
     .table(*b"GSUB", ligature(2, 2, 4))
     .instance()?];
     let ranges = |text: &str, width: f64| {
-        laid_out(text, &one_run(text), &fonts, &self::width(width))
-            .map(|groups| line_ranges(&groups))
+        layout(text, &one_run(text), &fonts, &self::width(width)).map(|groups| line_ranges(&groups))
     };
     assert_eq!(
         ranges(&format!("z{} bbb\t)", "f".repeat(69)), 172.0)?,
@@ -6727,7 +6721,7 @@ fn a_line_that_fits_by_its_own_glyphs_measures_its_tabs_with_them()
     .table(*b"GSUB", ligature(2, 2, 4))
     .instance()?];
     let text = format!("z{}\u{AD}\tb", "f".repeat(110));
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(334.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(334.0))?;
     let widths: Vec<_> = groups
         .iter()
         .flat_map(|group| &group.lines)
@@ -6739,8 +6733,7 @@ fn a_line_that_fits_by_its_own_glyphs_measures_its_tabs_with_them()
         .instance()?];
     let text = format!("z{}", "To".repeat(1_250));
     let count = |text: &str| {
-        laid_out(text, &one_run(text), &fonts, &width(240.0))
-            .map(|groups| line_ranges(&groups).len())
+        layout(text, &one_run(text), &fonts, &width(240.0)).map(|groups| line_ranges(&groups).len())
     };
     assert_eq!((count(&text)?, count(&format!("{text}\t"))?), (97, 97));
     Ok(())
@@ -6753,7 +6746,7 @@ fn an_unbounded_line_ends_only_where_it_must_whatever_its_tabs()
         .table(*b"GPOS", kerning(1, 1, -50))
         .instance()?];
     let text = format!("\t{}", "中".repeat(1_200));
-    let groups = laid_out(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
+    let groups = layout(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
     assert_eq!(line_ranges(&groups), [(0, 1_201)]);
     Ok(())
 }
@@ -6762,7 +6755,7 @@ fn an_unbounded_line_ends_only_where_it_must_whatever_its_tabs()
 fn the_last_glyph_before_a_line_feed_counts_toward_the_width()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "a b\nc";
-    let groups = laid_out(text, &one_run(text), &[latin_and_hebrew()?], &width(10.0))?;
+    let groups = layout(text, &one_run(text), &[latin_and_hebrew()?], &width(10.0))?;
     assert_eq!(line_ranges(&groups), [(0, 2), (2, 2), (4, 1)]);
     Ok(())
 }
@@ -6773,7 +6766,7 @@ fn a_line_feed_takes_no_part_in_shaping() -> Result<(), Box<dyn std::error::Erro
     let fonts = [TestFont::new(&[("a", 500), (" ", 500), ("", 900)])
         .table(*b"GSUB", ligature(1, 2, 3))
         .instance()?];
-    let groups = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
+    let groups = layout(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
     assert_eq!(line_glyphs(&groups), [[1], [1]]);
     Ok(())
 }
@@ -6781,7 +6774,7 @@ fn a_line_feed_takes_no_part_in_shaping() -> Result<(), Box<dyn std::error::Erro
 #[test]
 fn rule_l1_never_splits_a_grapheme_cluster() -> Result<(), Box<dyn std::error::Error>> {
     let text = "a\u{200C}";
-    let groups = laid_out(
+    let groups = layout(
         text,
         &one_run(text),
         &[latin_and_hebrew()?],
@@ -6801,7 +6794,7 @@ fn hanging_whitespace_lies_at_the_visual_end_of_its_line() -> Result<(), Box<dyn
 {
     let text = "aאב\u{A0}גד";
     let fonts = [TestFont::new(&[("aאבגד", 500), ("\u{A0}", 500)]).instance()?];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(15.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(15.0))?;
     let group = &groups[0];
     let first = group.lines[0];
     let runs: Vec<_> = group.runs[..usize::try_from(first.run_count)?]
@@ -6820,7 +6813,7 @@ fn a_grapheme_cluster_of_color_and_outline_glyphs_stays_in_one_line_group()
     let fonts = [TestFont::new(&[("a", 500), ("\u{301}", 0)])
         .table(*b"COLR", color_layers(2))
         .instance()?];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
+    let groups = layout(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
     assert_eq!(line_ranges(&groups), [(0, 4095), (4095, 2)]);
     Ok(())
 }
@@ -6829,7 +6822,7 @@ fn a_grapheme_cluster_of_color_and_outline_glyphs_stays_in_one_line_group()
 fn a_line_continues_where_the_text_on_each_side_does_not_interleave()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = format!("{}אבגדa", "a".repeat(4095));
-    let groups = laid_out(
+    let groups = layout(
         &text,
         &one_run(&text),
         &[latin_and_hebrew()?],
@@ -6843,7 +6836,7 @@ fn a_line_continues_where_the_text_on_each_side_does_not_interleave()
 fn a_grapheme_cluster_longer_than_a_glyph_run_continues_across_line_groups()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = format!("a{}\u{301}", "\u{200C}".repeat(65_536));
-    let groups = laid_out(
+    let groups = layout(
         &text,
         &one_run(&text),
         &[latin_and_hebrew()?],
@@ -6898,7 +6891,7 @@ fn line_boxes_with(
             .line(1500, -500, 0)
             .instance()?,
     ];
-    let groups = laid_out(text, runs, &fonts, style)?;
+    let groups = layout(text, runs, &fonts, style)?;
     Ok(groups
         .iter()
         .flat_map(|group| &group.lines)
@@ -6923,7 +6916,7 @@ fn text_that_ends_with_a_line_end_ends_with_an_empty_line() -> Result<(), Box<dy
     );
     let fonts = [latin_and_hebrew()?];
     let empty_line = |text: &str, style: &ParagraphStyle| {
-        laid_out(text, &one_run(text), &fonts, style).map(|groups| {
+        layout(text, &one_run(text), &fonts, style).map(|groups| {
             let lines: Vec<_> = groups.iter().flat_map(|group| &group.lines).collect();
             lines
                 .last()
@@ -6946,16 +6939,16 @@ fn text_that_ends_with_a_line_end_ends_with_an_empty_line() -> Result<(), Box<dy
         );
     }
     let ranges = |text: &str| {
-        laid_out(text, &one_run(text), &fonts, &width(30.0)).map(|groups| line_ranges(&groups))
+        layout(text, &one_run(text), &fonts, &width(30.0)).map(|groups| line_ranges(&groups))
     };
     assert_eq!(ranges("a\u{2028}\u{2028}")?, [(0, 2), (2, 1), (3, 0)]);
     assert_eq!(ranges("a\u{2028}b")?, [(0, 2), (2, 1)]);
-    assert_eq!(laid_out("", &[], &fonts, &width(30.0))?, []);
+    assert_eq!(layout("", &[], &fonts, &width(30.0))?, []);
     Ok(())
 }
 
 #[test]
-fn the_empty_line_after_an_empty_last_paragraph_has_the_height_and_place_textkit_gives_it()
+fn the_empty_line_after_a_last_paragraph_without_text_is_14_points_high()
 -> Result<(), Box<dyn std::error::Error>> {
     let style = ParagraphStyle {
         line_spacing: 4.0,
@@ -7022,7 +7015,7 @@ fn the_empty_line_after_an_empty_last_paragraph_has_the_height_and_place_textkit
         ("\u{5D0}\u{2029}\n", 0.0),
         ("a\n", 30.0),
     ] {
-        let groups = laid_out(text, &one_run(text), &fonts, &right_to_left)?;
+        let groups = layout(text, &one_run(text), &fonts, &right_to_left)?;
         let last = groups.iter().flat_map(|group| &group.lines).last();
         assert_eq!(
             last.map(|line| (line.left, line.right, line.direction)),
@@ -7034,7 +7027,7 @@ fn the_empty_line_after_an_empty_last_paragraph_has_the_height_and_place_textkit
 }
 
 #[test]
-fn the_empty_line_takes_the_font_before_the_line_end_only_where_textkit_does()
+fn the_empty_line_takes_the_font_before_the_line_end_only_after_some_characters()
 -> Result<(), Box<dyn std::error::Error>> {
     let boxes = |text: &str, split: u32| split_line_boxes(text, split, &width(30.0));
     let font_before = [(0.0, 10.0, 8.0), (10.0, 10.0, 18.0)];
@@ -7234,7 +7227,7 @@ fn line_tops_add_up_without_drifting_in_a_long_paragraph() -> Result<(), Box<dyn
         line_spacing: 1.2,
         ..ParagraphStyle::default()
     };
-    let groups = laid_out(&text, &one_run(&text), &[latin_and_hebrew()?], &style)?;
+    let groups = layout(&text, &one_run(&text), &[latin_and_hebrew()?], &style)?;
     let last = groups
         .last()
         .and_then(|group| group.lines.last())
@@ -7255,8 +7248,8 @@ fn hanging_whitespace_too_wide_for_finite_positions_cannot_be_laid_out()
         direction: Some(WritingDirection::RightToLeft),
         ..width(3e38)
     };
-    let laid_out = laid_out("   ", &one_run("   "), &fonts, &style);
-    assert_eq!(laid_out, Err(Error::InvalidPointSize));
+    let result = layout("   ", &one_run("   "), &fonts, &style);
+    assert_eq!(result, Err(Error::InvalidPointSize));
     Ok(())
 }
 
@@ -7265,7 +7258,7 @@ fn a_cluster_whose_hanging_characters_have_no_glyphs_counts_toward_the_width()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "ab\u{200B}";
     let fonts = [TestFont::new(&[("ab", 500)]).instance()?];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(5.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(5.0))?;
     assert_eq!(line_ranges(&groups), [(0, 1), (1, 2)]);
     Ok(())
 }
@@ -7277,7 +7270,7 @@ fn a_cut_keeps_a_substitution_that_the_text_after_it_makes()
     let fonts = [TestFont::new(&[("a", 500), ("b", 500), ("", 1500)])
         .table(*b"GSUB", contextual(1, 2, 3))
         .instance()?];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(12.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(12.0))?;
     assert_eq!(line_ranges(&groups), [(0, 1), (1, 2)]);
     Ok(())
 }
@@ -7286,7 +7279,7 @@ fn a_cut_keeps_a_substitution_that_the_text_after_it_makes()
 fn a_mark_after_a_separator_stays_in_its_own_grapheme_cluster()
 -> Result<(), Box<dyn std::error::Error>> {
     for text in ["a\t\u{301}b", "a\u{1C}\u{301}b"] {
-        let groups = laid_out(
+        let groups = layout(
             text,
             &one_run(text),
             &[latin_and_hebrew()?],
@@ -7306,7 +7299,7 @@ fn a_mark_after_a_separator_stays_in_its_own_grapheme_cluster()
 fn each_entry_of_a_continued_line_holds_a_stretch_of_text_of_its_own()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = format!("a{}b", "א".repeat(4097));
-    let groups = laid_out(
+    let groups = layout(
         &text,
         &one_run(&text),
         &[latin_and_hebrew()?],
@@ -7320,7 +7313,7 @@ fn each_entry_of_a_continued_line_holds_a_stretch_of_text_of_its_own()
 fn a_clipped_glyph_run_ends_between_grapheme_clusters() -> Result<(), Box<dyn std::error::Error>> {
     let text = format!("a{}\u{200C}\u{200C}b", "\u{2060}".repeat(65_533));
     let fonts = [TestFont::new(&[("ab", 500)]).instance()?];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
+    let groups = layout(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
     let run = groups[0].runs[0];
     assert_eq!((run.text_start, run.text_length), (0, 65_534));
     Ok(())
@@ -7334,7 +7327,7 @@ fn a_line_fits_a_width_that_its_advances_add_up_to_in_points()
         point_size: 16.0,
         ..TestFont::new(&[("ab", 550), (" ", 200)]).instance()?
     }];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(56.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(56.0))?;
     assert_eq!(line_ranges(&groups), [(0, 7)]);
     assert_eq!(groups[0].lines[0].right, 56.0);
     Ok(())
@@ -7349,16 +7342,16 @@ fn the_kerning_of_a_word_against_hanging_whitespace_counts_toward_its_line()
             .table(*b"GPOS", kerning(2, 4, 200))
             .instance()?,
     ];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(10.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(10.0))?;
     assert_eq!(line_ranges(&groups), [(0, 1), (1, 2), (3, 1)]);
     let spaced = [
         TestFont::new(&[("a", 500), ("b", 500), ("c", 500), (" ", 500)])
             .table(*b"GPOS", kerning(2, 4, 200))
             .instance()?,
     ];
-    let groups = laid_out("ab c", &one_run("ab c"), &spaced, &width(10.0))?;
+    let groups = layout("ab c", &one_run("ab c"), &spaced, &width(10.0))?;
     assert_eq!(line_ranges(&groups), [(0, 1), (1, 2), (3, 1)]);
-    let groups = laid_out("b c", &one_run("b c"), &spaced, &width(5.0))?;
+    let groups = layout("b c", &one_run("b c"), &spaced, &width(5.0))?;
     assert_eq!(line_ranges(&groups), [(0, 2), (2, 1)]);
     Ok(())
 }
@@ -7373,7 +7366,7 @@ fn a_cut_keeps_the_kerning_that_the_text_after_it_gives_a_ligature()
             .table(*b"GPOS", kerning(5, 4, 500))
             .instance()?,
     ];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(9.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(9.0))?;
     assert_eq!(line_ranges(&groups), [(0, 1), (1, 2), (3, 1)]);
     Ok(())
 }
@@ -7387,17 +7380,17 @@ fn a_line_that_breaks_at_a_soft_hyphen_draws_a_hyphen() -> Result<(), Box<dyn st
         ("\u{2010}", 300),
     ])
     .instance()?;
-    let groups = laid_out(text, &one_run(text), &[hyphen], &width(22.0))?;
+    let groups = layout(text, &one_run(text), &[hyphen], &width(22.0))?;
     assert_eq!(line_ranges(&groups), [(0, 2), (2, 3), (5, 4)]);
     assert_eq!(line_glyphs(&groups)[1], [1, 1, 3]);
     assert_eq!(groups[0].lines[1].right, 13.0);
 
-    let groups = laid_out(text, &one_run(text), &[latin_and_hebrew()?], &width(100.0))?;
+    let groups = layout(text, &one_run(text), &[latin_and_hebrew()?], &width(100.0))?;
     assert_eq!(groups[0].lines[0].right, 40.0);
 
     let text = "ab\u{AD}cd";
     let fonts = [TestFont::new(&[("abcd", 500), ("-", 300)]).instance()?];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(14.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(14.0))?;
     assert_eq!(line_ranges(&groups), [(0, 3), (3, 2)]);
     assert_eq!(line_glyphs(&groups)[0], [1, 1, 2]);
     Ok(())
@@ -7414,7 +7407,7 @@ fn a_glyph_run_clips_a_long_cluster_once_however_often_its_colors_change()
         let runs = one_run(&text);
         let mut groups = Vec::new();
         let start = thread_time();
-        Typesetter::new().lay_out(
+        Typesetter::new().layout(
             &text,
             &runs,
             &[],
@@ -7438,7 +7431,7 @@ fn the_entry_of_a_continued_line_covers_a_cluster_longer_than_its_run()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = format!("{}{}b", "a".repeat(4096), "\u{34F}".repeat(65_535));
     let fonts = [TestFont::new(&[("a", 500), ("b", 500)]).instance()?];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
+    let groups = layout(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
     assert_eq!(line_ranges(&groups), [(0, 69_631), (69_631, 1)]);
     Ok(())
 }
@@ -7447,7 +7440,7 @@ fn the_entry_of_a_continued_line_covers_a_cluster_longer_than_its_run()
 fn only_a_split_cluster_shares_its_text_between_the_entries_of_a_line()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = format!("a{}אב", "\u{301}".repeat(8190));
-    let groups = laid_out(
+    let groups = layout(
         &text,
         &one_run(&text),
         &[latin_and_hebrew()?],
@@ -7465,7 +7458,7 @@ fn glyphs_shaped_again_at_a_line_end_join_the_rest_only_where_both_allow_it()
         .table(*b"GSUB", ligature(1, 2, 3))
         .table(*b"GPOS", kerning(1, 1, 200))
         .instance()?];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(10.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(10.0))?;
     assert_eq!(line_ranges(&groups), [(0, 1), (1, 2)]);
     Ok(())
 }
@@ -7475,10 +7468,10 @@ fn a_soft_hyphen_whose_hyphen_does_not_fit_stays_invisible()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("abcde", 500), ("i", 200), ("\u{2010}", 500)]).instance()?];
     let text = "ab\u{AD}i";
-    let groups = laid_out(text, &one_run(text), &fonts, &width(13.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(13.0))?;
     assert_eq!(line_ranges(&groups), [(0, 4)]);
     let text = "ab\u{AD}cde";
-    let groups = laid_out(text, &one_run(text), &fonts, &width(13.5))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(13.5))?;
     assert_eq!(line_ranges(&groups), [(0, 3), (3, 2), (5, 1)]);
     assert_eq!(line_glyphs(&groups)[0], [1, 1]);
     Ok(())
@@ -7493,7 +7486,7 @@ fn a_hyphen_stays_in_the_bidi_run_of_the_word_before_it() -> Result<(), Box<dyn 
         direction: Some(WritingDirection::RightToLeft),
         ..width(20.0)
     };
-    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    let groups = layout(text, &one_run(text), &fonts, &style)?;
     let first = groups[0].lines[0];
     let runs: Vec<_> = groups[0].runs[..first.run_count as usize]
         .iter()
@@ -7513,7 +7506,7 @@ fn a_hyphen_keeps_every_glyph_that_its_font_shapes_it_to() -> Result<(), Box<dyn
             .table(*b"GSUB", multiple(2, 2, 3))
             .instance()?,
     ];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(14.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(14.0))?;
     assert_eq!(line_ranges(&groups), [(0, 3), (3, 2)]);
     assert_eq!(line_glyphs(&groups)[0], [1, 1, 2, 3]);
     Ok(())
@@ -7523,7 +7516,7 @@ fn a_hyphen_keeps_every_glyph_that_its_font_shapes_it_to() -> Result<(), Box<dyn
 fn glyph_runs_never_split_a_grapheme_cluster_that_shaping_split()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "\u{FFF9}\u{200D}\u{200C}";
-    let groups = laid_out(
+    let groups = layout(
         text,
         &one_run(text),
         &[latin_and_hebrew()?],
@@ -7546,14 +7539,14 @@ fn lines_stacked_past_the_largest_finite_position_cannot_be_laid_out()
         minimum_line_height: f64::from(f32::MAX) / 10.0,
         ..ParagraphStyle::default()
     };
-    let stacked = laid_out(&text, &one_run(&text), &[latin_and_hebrew()?], &style);
+    let stacked = layout(&text, &one_run(&text), &[latin_and_hebrew()?], &style);
     assert_eq!(stacked, Err(Error::InvalidPointSize));
     let style = ParagraphStyle {
         minimum_line_height: 2e38,
         line_spacing: 2e38,
         ..ParagraphStyle::default()
     };
-    let groups = laid_out("a", &one_run("a"), &[latin_and_hebrew()?], &style)?;
+    let groups = layout("a", &one_run("a"), &[latin_and_hebrew()?], &style)?;
     assert_eq!(line_ranges(&groups), [(0, 1)]);
     Ok(())
 }
@@ -7569,8 +7562,8 @@ fn a_glyph_run_too_wide_for_a_finite_advance_cannot_be_laid_out()
             .table(*b"COLR", color_layers(2))
             .instance()?
     }];
-    let laid_out = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default());
-    assert_eq!(laid_out, Err(Error::InvalidPointSize));
+    let result = layout(text, &one_run(text), &fonts, &ParagraphStyle::default());
+    assert_eq!(result, Err(Error::InvalidPointSize));
     Ok(())
 }
 
@@ -7581,11 +7574,11 @@ fn a_word_breaks_between_clusters_past_a_soft_hyphen_whose_hyphen_does_not_fit()
         TestFont::new(&[("abcde", 500), ("i", 200), ("\u{2010}", 500), (" ", 500)]).instance()?,
     ];
     let text = "ab\u{AD}icde";
-    let groups = laid_out(text, &one_run(text), &fonts, &width(13.5))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(13.5))?;
     assert_eq!(line_ranges(&groups), [(0, 4), (4, 2), (6, 1)]);
     assert_eq!(line_glyphs(&groups)[0], [1, 1, 4, 2]);
     let text = format!("{}a", "\u{2061}\u{AD}".repeat(8));
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(1.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(1.0))?;
     assert_eq!(line_ranges(&groups), [(0, 16), (16, 1)]);
     Ok(())
 }
@@ -7608,7 +7601,7 @@ fn a_line_that_starts_at_an_unsafe_break_opportunity_keeps_the_kerning_where_it_
             vec![5.0, 68.5, 72.0, 50.0],
         ),
     ] {
-        let groups = laid_out(&text, &one_run(&text), &fonts, &width(72.0))?;
+        let groups = layout(&text, &one_run(&text), &fonts, &width(72.0))?;
         assert_eq!(line_ranges(&groups), ranges);
         assert_eq!(line_widths(&text, &fonts, &width(72.0))?, widths);
     }
@@ -7621,7 +7614,7 @@ fn the_lines_that_break_a_kerned_word_keep_its_kerning() -> Result<(), Box<dyn s
     let fonts = [TestFont::new(&[("a", 500)])
         .table(*b"GPOS", kerning(1, 1, -50))
         .instance()?];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(72.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(72.0))?;
     assert_eq!(
         line_ranges(&groups),
         [(0, 16), (16, 16), (32, 16), (48, 15), (63, 1)]
@@ -7636,7 +7629,7 @@ fn a_ligature_that_a_line_forms_at_its_start_counts_once() -> Result<(), Box<dyn
     let fonts = [TestFont::new(&[("f", 500), ("z", 900), ("", 900)])
         .table(*b"GSUB", ligature(1, 1, 3))
         .instance()?];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(14.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(14.0))?;
     assert_eq!(line_ranges(&groups), [(0, 2), (2, 3)]);
     Ok(())
 }
@@ -7651,7 +7644,7 @@ fn a_safe_cut_too_wide_does_not_rule_out_a_later_end_that_kerning_narrows()
             .table(*b"GPOS", kerning(1, 2, -300))
             .instance()?,
     ];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(9.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(9.0))?;
     assert_eq!(line_ranges(&groups), [(0, 3), (3, 1)]);
     Ok(())
 }
@@ -7668,7 +7661,7 @@ fn a_glyph_too_far_from_the_start_of_its_run_for_a_finite_position_cannot_be_lai
             .instance()?
     }];
     let mut groups = Vec::new();
-    let laid_out = Typesetter::new().lay_out(
+    let result = Typesetter::new().layout(
         text,
         &one_run(text),
         &[],
@@ -7676,7 +7669,7 @@ fn a_glyph_too_far_from_the_start_of_its_run_for_a_finite_position_cannot_be_lai
         &ParagraphStyle::default(),
         &mut groups,
     );
-    assert_eq!(laid_out, Err(Error::InvalidPointSize));
+    assert_eq!(result, Err(Error::InvalidPointSize));
     Ok(())
 }
 
@@ -7687,7 +7680,7 @@ fn a_line_measured_across_glyphs_that_cannot_join_fits_by_its_own_glyphs()
     let fonts = [TestFont::new(&[("a", 500), ("", 600)])
         .table(*b"GSUB", backtracking(1, 1, 2))
         .instance()?];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(298.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(298.0))?;
     assert_eq!(line_ranges(&groups)[0], (0, 49));
     for line in groups.iter().flat_map(|group| &group.lines) {
         assert!(line.right - line.left <= 298.0, "{line:?}");
@@ -7704,13 +7697,13 @@ fn a_line_that_cannot_end_inside_a_shaped_cluster_ends_between_grapheme_clusters
             .table(*b"GSUB", ligature(1, 2, 4))
             .instance()?,
     ];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(3.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(3.0))?;
     assert_eq!(line_ranges(&groups), [(0, 16), (16, 4)]);
     let text = "中".repeat(20);
     let fonts = [TestFont::new(&[("中", 500), ("", 500)])
         .table(*b"GSUB", ligature_of_copies(1, 20, 2))
         .instance()?];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(4.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(4.0))?;
     let mut ranges: Vec<_> = (0..16).map(|start| (start, 1)).collect();
     ranges.push((16, 4));
     assert_eq!(line_ranges(&groups), ranges);
@@ -7721,7 +7714,7 @@ fn a_line_that_cannot_end_inside_a_shaped_cluster_ends_between_grapheme_clusters
 fn spaces_before_a_soft_hyphen_that_stays_invisible_do_not_end_the_search()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = format!("word{}\u{AD}\u{A0}", " ".repeat(16));
-    let groups = laid_out(&text, &one_run(&text), &[latin_and_hebrew()?], &width(20.0))?;
+    let groups = layout(&text, &one_run(&text), &[latin_and_hebrew()?], &width(20.0))?;
     assert_eq!(line_ranges(&groups), [(0, 22)]);
     Ok(())
 }
@@ -7740,8 +7733,8 @@ fn a_glyph_too_far_from_the_line_origin_for_a_finite_position_cannot_be_laid_out
         ..width(3e38)
     };
     let mut groups = Vec::new();
-    let laid_out = Typesetter::new().lay_out("a", &one_run("a"), &[], &fonts, &style, &mut groups);
-    assert_eq!(laid_out, Err(Error::InvalidPointSize));
+    let result = Typesetter::new().layout("a", &one_run("a"), &[], &fonts, &style, &mut groups);
+    assert_eq!(result, Err(Error::InvalidPointSize));
     Ok(())
 }
 
@@ -7769,9 +7762,9 @@ fn a_huge_glyph_leaves_the_widths_of_the_glyphs_after_it_exact()
             },
         ]
     };
-    let groups = laid_out("a\nbbb", &runs(2), &fonts, &width(5.0))?;
+    let groups = layout("a\nbbb", &runs(2), &fonts, &width(5.0))?;
     assert_eq!(line_ranges(&groups), [(0, 2), (2, 1), (3, 1), (4, 1)]);
-    let groups = laid_out("abbb", &runs(1), &fonts, &width(5.0))?;
+    let groups = layout("abbb", &runs(1), &fonts, &width(5.0))?;
     assert_eq!(line_ranges(&groups), [(0, 1), (1, 1), (2, 1), (3, 1)]);
     Ok(())
 }
@@ -7783,7 +7776,7 @@ fn a_soft_hyphen_after_a_line_measured_across_glyphs_that_cannot_join_hangs_on_i
     let fonts = [TestFont::new(&[("a", 100), ("\u{2010}", 500)])
         .table(*b"GPOS", kerning(1, 1, -10))
         .instance()?];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(30.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(30.0))?;
     assert_eq!(line_ranges(&groups), [(0, 34), (34, 33), (67, 7)]);
     Ok(())
 }
@@ -7795,7 +7788,7 @@ fn a_line_that_its_start_window_measures_too_wide_fits_by_its_own_glyphs()
     let fonts = [TestFont::new(&[("z", 500), ("f", 500), ("", 900)])
         .table(*b"GSUB", ligature(2, 2, 3))
         .instance()?];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(154.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(154.0))?;
     assert_eq!(line_ranges(&groups), [(0, 34), (34, 34)]);
     Ok(())
 }
@@ -7806,7 +7799,7 @@ fn a_line_after_a_cut_fits_by_the_whole_texts_glyphs() -> Result<(), Box<dyn std
         .table(*b"GSUB", backtracking(1, 2, 3))
         .instance()?];
     let text = format!("z{}", "a".repeat(48));
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(40.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(40.0))?;
     assert_eq!(
         line_ranges(&groups),
         [(0, 9), (9, 10), (19, 10), (29, 10), (39, 10)]
@@ -7821,7 +7814,7 @@ fn an_estimate_with_glyphs_that_cannot_join_does_not_rule_out_a_line_that_fits()
         .table(*b"GSUB", backtracking(1, 2, 3))
         .instance()?];
     let text = format!("文{}", "中".repeat(44));
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(40.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(40.0))?;
     assert_eq!(line_ranges(&groups), [(0, 9), (9, 36)]);
     Ok(())
 }
@@ -7830,7 +7823,7 @@ fn an_estimate_with_glyphs_that_cannot_join_does_not_rule_out_a_line_that_fits()
 fn directional_marks_at_the_end_of_a_line_hang() -> Result<(), Box<dyn std::error::Error>> {
     for mark in ["\u{200E}", "\u{200F}", "\u{61C}"] {
         let text = format!("a {mark}");
-        let groups = laid_out(&text, &one_run(&text), &[latin_and_hebrew()?], &width(5.0))?;
+        let groups = layout(&text, &one_run(&text), &[latin_and_hebrew()?], &width(5.0))?;
         assert_eq!(line_ranges(&groups), [(0, 3)]);
     }
     Ok(())
@@ -7848,7 +7841,7 @@ fn a_font_matrix_scales_line_metrics_by_the_size_of_d_and_transforms_ink()
         },
         ..TestFont::new(&[("a", 500)]).ink(1, -100, 500).instance()?
     }];
-    let groups = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
+    let groups = layout("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
     let line = groups[0].lines[0];
     assert_eq!(
         (line.height, line.baseline, line.ink_top, line.ink_bottom),
@@ -7878,7 +7871,7 @@ fn a_font_matrix_scales_line_metrics_as_core_text_computes_them()
                 .line(ascender, 0, 0)
                 .instance()?
         }];
-        let groups = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
+        let groups = layout("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
         let line = groups[0].lines[0];
         assert_eq!((line.baseline, line.height), (ascent, ascent));
     }
@@ -7891,7 +7884,7 @@ fn line_metrics_round_what_core_text_computes_for_them() -> Result<(), Box<dyn s
         point_size: 18.0,
         ..TestFont::new(&[("a", 500)]).line(750, -250, 0).instance()?
     }];
-    let groups = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
+    let groups = layout("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
     let line = groups[0].lines[0];
     assert_eq!((line.baseline, line.height), (13.0, 18.0));
     Ok(())
@@ -7902,10 +7895,10 @@ fn a_soft_hyphen_alone_on_a_line_draws_a_hyphen_when_it_fits()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "\u{AD}aaa";
     let fonts = [TestFont::new(&[("a", 500), ("\u{2010}", 500)]).instance()?];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(6.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(6.0))?;
     assert_eq!(line_ranges(&groups), [(0, 1), (1, 1), (2, 1), (3, 1)]);
     assert_eq!(line_glyphs(&groups)[0], [2]);
-    let groups = laid_out(text, &one_run(text), &fonts, &width(4.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(4.0))?;
     assert_eq!(line_ranges(&groups), [(0, 1), (1, 1), (2, 1), (3, 1)]);
     assert_eq!(line_glyphs(&groups)[0], [0_u16; 0]);
     Ok(())
@@ -7919,7 +7912,7 @@ fn a_glyph_drawn_from_an_svg_document_covers_the_bounding_box_of_its_font()
         .ink(2, 0, 500)
         .table(*b"SVG ", svg(1, document))
         .instance()?];
-    let groups = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
+    let groups = layout("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
     let line = groups[0].lines[0];
     assert_eq!((line.ink_top, line.ink_bottom), (0.0, 10.0));
     Ok(())
@@ -7933,7 +7926,7 @@ fn a_line_grows_so_that_its_ink_stays_below_the_ink_of_the_lines_before_it()
         .ink(2, 0, 1600)
         .instance()?];
     let text = "a\nb";
-    let groups = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
+    let groups = layout(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
     let lines: Vec<_> = groups
         .iter()
         .flat_map(|group| &group.lines)
@@ -7957,7 +7950,7 @@ fn a_line_grows_so_that_its_ink_stays_below_the_ink_of_the_lines_before_it()
         .ink(2, -220, 1400)
         .instance()?];
     let text = "a\nb\nb\nb";
-    let groups = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
+    let groups = layout(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
     let baselines: Vec<_> = groups
         .iter()
         .flat_map(|group| &group.lines)
@@ -8000,12 +7993,12 @@ fn a_box_drawing_character_joins_the_lines_around_it() -> Result<(), Box<dyn std
         ("\u{5d0}b\n\u{5d0}\u{2502}\u{301}", 24.0),
     ];
     for (text, baseline) in cases {
-        let groups = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
+        let groups = layout(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
         let lines: Vec<_> = groups.iter().flat_map(|group| &group.lines).collect();
         assert_eq!(lines[1].baseline, baseline, "{text:?}");
     }
     let text = "\u{2502}c\n\u{2502}";
-    let groups = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
+    let groups = layout(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
     let ink: Vec<_> = groups[0]
         .lines
         .iter()
@@ -8037,7 +8030,7 @@ fn a_glyph_that_shows_more_than_box_drawing_characters_moves_lines()
     ] {
         let fonts = [font.line(800, -200, 0).instance()?];
         let text = format!("{line}\n{line}");
-        let groups = laid_out(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
+        let groups = layout(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
         let lines: Vec<_> = groups.iter().flat_map(|group| &group.lines).collect();
         assert_eq!(lines[1].baseline, 22.0);
     }
@@ -8053,7 +8046,7 @@ fn rounding_grows_no_line_by_a_point_more_where_its_ink_meets_the_ink_before_it(
         ..ParagraphStyle::default()
     };
     let text = "a\na\na\na";
-    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    let groups = layout(text, &one_run(text), &fonts, &style)?;
     let baselines: Vec<_> = groups
         .iter()
         .flat_map(|group| &group.lines)
@@ -8070,14 +8063,9 @@ fn text_after_a_line_feed_leaves_the_lines_before_it_in_place()
         .table(*b"GPOS", kerning(1, 1, -50))
         .instance()?];
     let text = format!("{}\n", "a".repeat(100));
-    let before = line_ranges(&laid_out(&text, &one_run(&text), &fonts, &width(380.0))?);
+    let before = line_ranges(&layout(&text, &one_run(&text), &fonts, &width(380.0))?);
     let longer = format!("{text}\n");
-    let after = line_ranges(&laid_out(
-        &longer,
-        &one_run(&longer),
-        &fonts,
-        &width(380.0),
-    )?);
+    let after = line_ranges(&layout(&longer, &one_run(&longer), &fonts, &width(380.0))?);
     let kept = before.len() - 1;
     assert_eq!(after[..kept], before[..kept]);
     Ok(())
@@ -8091,7 +8079,7 @@ fn a_glyph_drawn_from_a_bitmap_covers_the_ascent_and_descent_of_its_font()
         .ink(1, 0, 800)
         .table(*b"sbix", sbix(1, 2, PNG))
         .instance()?];
-    let groups = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
+    let groups = layout("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
     let line = groups[0].lines[0];
     assert_eq!(
         (line.baseline, line.ink_top, line.ink_bottom),
@@ -8113,7 +8101,7 @@ fn an_instance_that_enlarges_small_emoji_draws_images_larger_and_every_glyph_low
         ..emoji
     }];
     let line = |text: &str| -> Result<_, Box<dyn std::error::Error>> {
-        let line = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default())?[0].lines[0];
+        let line = layout(text, &one_run(text), &fonts, &ParagraphStyle::default())?[0].lines[0];
         Ok((line.baseline, line.ink_top, line.ink_bottom, line.right))
     };
     assert_eq!(line("a")?, (8.0, -2.0, 10.5, 12.0));
@@ -8136,7 +8124,7 @@ fn a_glyph_drawn_from_a_bitmap_keeps_its_ink_under_a_font_matrix()
                 .table(*b"sbix", sbix(1, 2, PNG))
                 .instance()?
         }];
-        let groups = laid_out("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
+        let groups = layout("a", &one_run("a"), &fonts, &ParagraphStyle::default())?;
         let line = groups[0].lines[0];
         assert_eq!(
             (line.baseline, line.ink_top, line.ink_bottom),
@@ -8156,8 +8144,8 @@ fn a_glyph_whose_image_core_text_cannot_draw_takes_the_ink_of_its_outline()
             .ink(1, -600, 1100)
     };
     let header_only = &PNG[..33];
-    let laid_out_in = |font: TestFont| -> Result<_, Box<dyn std::error::Error>> {
-        let groups = laid_out(
+    let layout_in = |font: TestFont| -> Result<_, Box<dyn std::error::Error>> {
+        let groups = layout(
             "a",
             &one_run("a"),
             &[font.instance()?],
@@ -8167,8 +8155,8 @@ fn a_glyph_whose_image_core_text_cannot_draw_takes_the_ink_of_its_outline()
         Ok((line.baseline, line.ink_top, line.ink_bottom))
     };
     assert_eq!(
-        laid_out_in(font().table(*b"sbix", sbix(1, 2, header_only)))?,
-        laid_out_in(font())?
+        layout_in(font().table(*b"sbix", sbix(1, 2, header_only)))?,
+        layout_in(font())?
     );
     Ok(())
 }
@@ -8184,7 +8172,7 @@ fn a_mark_whose_image_core_text_cannot_draw_sits_where_its_outline_puts_it()
     let text = "b\na\u{301}";
     let header_only = &PNG[..33];
     let lines = |font: TestFont| -> Result<Vec<_>, Box<dyn std::error::Error>> {
-        let groups = laid_out(
+        let groups = layout(
             text,
             &one_run(text),
             &[font.instance()?],
@@ -8226,7 +8214,7 @@ fn words_that_fit_stay_whole_however_many_lines_come_before_them()
         .instance()?];
     let word = format!("{} ", "a".repeat(40));
     let text = word.repeat(30);
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(190.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(190.0))?;
     let expected: Vec<_> = (0..30).map(|line| (line * 41, 41)).collect();
     assert_eq!(line_ranges(&groups), expected);
     Ok(())
@@ -8239,7 +8227,7 @@ fn a_line_broken_right_after_a_soft_hyphen_inside_a_word_draws_the_hyphen_that_f
     let fonts = [
         TestFont::new(&[("\u{5D0}\u{5D1}\u{5D2}\u{5D3}", 500), ("\u{2010}", 300)]).instance()?,
     ];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(13.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(13.0))?;
     assert_eq!(line_ranges(&groups), [(0, 3), (3, 2)]);
     let line = groups[0].lines[0];
     assert_eq!(line.right - line.left, 13.0);
@@ -8250,7 +8238,7 @@ fn a_line_broken_right_after_a_soft_hyphen_inside_a_word_draws_the_hyphen_that_f
 fn a_control_character_that_draws_a_glyph_counts_toward_the_content()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("a", 500), ("\u{1B}", 500)]).instance()?];
-    let groups = laid_out("a\u{1B}", &one_run("a\u{1B}"), &fonts, &width(100.0))?;
+    let groups = layout("a\u{1B}", &one_run("a\u{1B}"), &fonts, &width(100.0))?;
     let line = groups[0].lines[0];
     assert_eq!((line.left, line.right), (0.0, 10.0));
     Ok(())
@@ -8263,7 +8251,7 @@ fn lines_whose_ink_only_touches_keep_the_same_height() -> Result<(), Box<dyn std
         ..TestFont::new(&[("a", 500)]).ink(1, -200, 800).instance()?
     }];
     let text = "a\na\na";
-    let groups = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
+    let groups = layout(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
     let heights: Vec<_> = groups
         .iter()
         .flat_map(|group| &group.lines)
@@ -8282,7 +8270,7 @@ fn a_glyph_with_a_negative_advance_can_make_a_later_line_end_fit()
             .instance()?,
     ];
     let text = format!("aa{} bc", "x".repeat(15));
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(9.8))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(9.8))?;
     assert_eq!(line_ranges(&groups), [(0, 20)]);
     Ok(())
 }
@@ -8291,7 +8279,7 @@ fn a_glyph_with_a_negative_advance_can_make_a_later_line_end_fit()
 fn a_noncharacter_that_draws_a_glyph_counts_toward_the_content()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("a", 500), ("\u{FFFF}", 500)]).instance()?];
-    let groups = laid_out("a\u{FFFF}", &one_run("a\u{FFFF}"), &fonts, &width(100.0))?;
+    let groups = layout("a\u{FFFF}", &one_run("a\u{FFFF}"), &fonts, &width(100.0))?;
     let line = groups[0].lines[0];
     assert_eq!((line.left, line.right), (0.0, 10.0));
     Ok(())
@@ -8304,7 +8292,7 @@ fn a_line_shaped_again_as_a_whole_measures_exactly_however_long_the_text()
         .table(*b"GPOS", kerning(1, 1, -50))
         .instance()?];
     let text = "a".repeat(2_000);
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(90.5))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(90.5))?;
     let ranges = line_ranges(&groups);
     assert!(ranges.iter().all(|&(_, length)| length == 20), "{ranges:?}");
     Ok(())
@@ -8327,7 +8315,7 @@ fn a_glyph_that_only_shaping_a_line_again_makes_negative_can_make_it_fit()
     .instance()?];
     let text = format!("aa{} b-c c\n", "x".repeat(15));
     for text in [text.clone(), format!("{text}b-")] {
-        let groups = laid_out(&text, &one_run(&text), &fonts, &width(9.8))?;
+        let groups = layout(&text, &one_run(&text), &fonts, &width(9.8))?;
         assert_eq!(line_ranges(&groups)[0], (0, 20));
     }
     Ok(())
@@ -8354,7 +8342,7 @@ fn content_edges_stay_the_same_where_style_runs_split_glyphs_with_negative_advan
         },
     ];
     for runs in [one_run("a bc"), split.to_vec()] {
-        let groups = laid_out("a bc", &runs, &fonts, &width(5.0))?;
+        let groups = layout("a bc", &runs, &fonts, &width(5.0))?;
         let line = groups[0].lines[0];
         assert_eq!((line.left, line.right), (0.0, 3.0));
     }
@@ -8367,7 +8355,7 @@ fn a_line_breaks_when_negative_advances_make_its_content_span_wider_than_the_wid
     let fonts = [TestFont::new(&[("a", 100), ("b", 100)])
         .table(*b"GPOS", kerning(1, 2, -500))
         .instance()?];
-    let groups = laid_out("ab", &one_run("ab"), &fonts, &width(2.0))?;
+    let groups = layout("ab", &one_run("ab"), &fonts, &width(2.0))?;
     assert_eq!(line_ranges(&groups), [(0, 1), (1, 1)]);
     Ok(())
 }
@@ -8391,7 +8379,7 @@ fn adjacent_style_runs_with_the_same_font_and_style_shape_as_one()
         },
     ];
     for runs in [one_run("AV"), split.to_vec()] {
-        let groups = laid_out("AV", &runs, &fonts, &width(8.0))?;
+        let groups = layout("AV", &runs, &fonts, &width(8.0))?;
         assert_eq!(line_ranges(&groups), [(0, 2)]);
     }
     Ok(())
@@ -8404,7 +8392,7 @@ fn each_part_of_a_continued_line_spans_its_own_content_when_advances_are_negativ
         .table(*b"GPOS", kerning(1, 2, -500))
         .instance()?];
     let text = "ab".repeat(2_049);
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(7_000.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(7_000.0))?;
     let edges: Vec<_> = groups
         .iter()
         .flat_map(|group| &group.lines)
@@ -8415,7 +8403,7 @@ fn each_part_of_a_continued_line_spans_its_own_content_when_advances_are_negativ
         .table(*b"GPOS", kerning(2, 3, -500))
         .instance()?];
     let text = format!("{}bc", "a".repeat(4_096));
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(5_000.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(5_000.0))?;
     let edges: Vec<_> = groups
         .iter()
         .flat_map(|group| &group.lines)
@@ -8430,7 +8418,7 @@ fn whitespace_after_a_word_wider_than_the_line_hangs_on_its_line()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("a", 1000), (" \u{A0}", 300), ("b", 500)]).instance()?];
     let text = "a \u{A0}\nb";
-    let groups = laid_out(text, &one_run(text), &fonts, &width(8.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(8.0))?;
     assert_eq!(line_ranges(&groups), [(0, 4), (4, 1)]);
     Ok(())
 }
@@ -8443,7 +8431,7 @@ fn words_that_fit_stay_whole_after_a_word_much_longer_than_a_line()
         .instance()?];
     let word = format!("{} ", "a".repeat(40));
     let text = format!("{} {}", "a".repeat(3_300), word.repeat(5));
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(190.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(190.0))?;
     let ranges = line_ranges(&groups);
     let expected: Vec<_> = (0..5).map(|line| (3_301 + line * 41, 41)).collect();
     assert_eq!(ranges[ranges.len() - 5..], expected);
@@ -8455,7 +8443,7 @@ fn whitespace_after_a_soft_hyphen_that_draws_nothing_hangs_on_its_line()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("a", 1000), ("\u{A0}", 300)]).instance()?];
     let text = "a\u{AD}\u{A0}";
-    let groups = laid_out(text, &one_run(text), &fonts, &width(8.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(8.0))?;
     assert_eq!(line_ranges(&groups), [(0, 3)]);
     Ok(())
 }
@@ -8527,7 +8515,7 @@ impl Provider {
             })
             .collect();
         let mut groups = Vec::new();
-        Typesetter::new().lay_out_with_fallback(
+        Typesetter::new().layout_with_fallback(
             text,
             &runs,
             &[],
@@ -8620,7 +8608,7 @@ fn a_line_box_takes_the_metrics_of_the_fallback_fonts_on_its_line()
         style: 0,
     }];
     let mut groups = Vec::new();
-    Typesetter::new().lay_out_with_fallback(
+    Typesetter::new().layout_with_fallback(
         "ab\n漢",
         &runs,
         &[],
@@ -8768,7 +8756,7 @@ fn placed_glyphs(
         style: 0,
     }];
     let mut groups = Vec::new();
-    Typesetter::new().lay_out_with_fallback(
+    Typesetter::new().layout_with_fallback(
         text,
         &runs,
         &[],
@@ -8916,7 +8904,7 @@ fn a_cluster_that_no_font_can_show_keeps_the_missing_glyph_of_its_run_font()
         style: 0,
     }];
     let mut groups = Vec::new();
-    Typesetter::new().lay_out_with_fallback(
+    Typesetter::new().layout_with_fallback(
         "a字",
         &runs,
         &[],
@@ -9099,9 +9087,9 @@ fn assert_linear_with_fallback(
     text: fn(usize) -> String,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let style = ParagraphStyle::default();
-    let lay_out = |provider: &mut Provider,
-                   cache: &FallbackCache,
-                   text: &str|
+    let layout = |provider: &mut Provider,
+                  cache: &FallbackCache,
+                  text: &str|
      -> Result<Duration, Box<dyn std::error::Error>> {
         let length = u32::try_from(text.len())?;
         let start = thread_time();
@@ -9114,8 +9102,8 @@ fn assert_linear_with_fallback(
     let mut large_provider = Provider::new(fonts()?, picks, &[]);
     let (mut small, mut large) = (Duration::MAX, Duration::MAX);
     for _ in 0..3 {
-        small = small.min(lay_out(&mut small_provider, &small_cache, &small_text)?);
-        large = large.min(lay_out(&mut large_provider, &large_cache, &large_text)?);
+        small = small.min(layout(&mut small_provider, &small_cache, &small_text)?);
+        large = large.min(layout(&mut large_provider, &large_cache, &large_text)?);
     }
     assert!(
         large < small * 30,
@@ -9196,7 +9184,7 @@ fn a_run_font_whose_point_size_cannot_be_laid_out_fails_the_layout_whatever_font
         font: 0,
         style: 0,
     }];
-    let laid_out = Typesetter::new().lay_out_with_fallback(
+    let result = Typesetter::new().layout_with_fallback(
         "漢",
         &runs,
         &[],
@@ -9205,7 +9193,7 @@ fn a_run_font_whose_point_size_cannot_be_laid_out_fails_the_layout_whatever_font
         &ParagraphStyle::default(),
         &mut Vec::new(),
     );
-    assert_eq!(laid_out, Err(Error::InvalidPointSize));
+    assert_eq!(result, Err(Error::InvalidPointSize));
     Ok(())
 }
 
@@ -9495,7 +9483,8 @@ fn a_cluster_that_shapes_to_glyphs_of_the_wrong_presentation_takes_the_font_for_
     Ok(())
 }
 
-/// Returns a formula of one piece that holds `count` glyphs 5 points apart and a rule under them.
+/// Returns a formula of one inline box that holds `count` glyphs 5 points apart and a rule under
+/// them.
 fn formula_of_glyphs(count: u16) -> FormulaLayout {
     let width = f32::from(count) * 5.0;
     FormulaLayout {
@@ -9556,7 +9545,7 @@ fn a_formula_piece_longer_than_a_line_group_repeats_in_each_group()
     let text = "a\u{2066}x\u{2069}";
     let formulas = [inline_formula(1..8, &layout, &glyph_fonts)].map(InlineObject::Formula);
     let mut groups = Vec::new();
-    Typesetter::new().lay_out(
+    Typesetter::new().layout(
         text,
         &one_run(text),
         &formulas,
@@ -9564,18 +9553,25 @@ fn a_formula_piece_longer_than_a_line_group_repeats_in_each_group()
         &ParagraphStyle::default(),
         &mut groups,
     )?;
-    let pieces: Vec<&Piece> = groups.iter().flat_map(|group| &group.pieces).collect();
-    let boxes: Vec<(u32, u32, u32, f32, f32, u32)> = pieces
+    let inline_boxes: Vec<&InlineBox> = groups
         .iter()
-        .map(|piece| {
-            let ranges = (piece.object_id, piece.text_start, piece.text_length);
+        .flat_map(|group| &group.inline_boxes)
+        .collect();
+    let boxes: Vec<(u32, u32, u32, f32, f32, u32)> = inline_boxes
+        .iter()
+        .map(|inline_box| {
+            let ranges = (
+                inline_box.object_id,
+                inline_box.text_start,
+                inline_box.text_length,
+            );
             (
                 ranges.0,
                 ranges.1,
                 ranges.2,
-                piece.left,
-                piece.right,
-                piece.rectangle_count,
+                inline_box.left,
+                inline_box.right,
+                inline_box.rectangle_count,
             )
         })
         .collect();
@@ -9584,8 +9580,9 @@ fn a_formula_piece_longer_than_a_line_group_repeats_in_each_group()
     let piece_glyphs: usize = groups
         .iter()
         .flat_map(|group| {
-            group.pieces.iter().flat_map(|piece| {
-                let runs = piece.first_run as usize..(piece.first_run + piece.run_count) as usize;
+            group.inline_boxes.iter().flat_map(|inline_box| {
+                let runs = inline_box.first_run as usize
+                    ..(inline_box.first_run + inline_box.run_count) as usize;
                 group.runs[runs].iter().map(|run| run.glyph_count as usize)
             })
         })
@@ -9615,7 +9612,7 @@ fn a_formula_draws_its_glyphs_in_one_order_whichever_font_was_added_first()
         }];
         let formulas = [inline_formula(0..7, &layout, &glyph_fonts)].map(InlineObject::Formula);
         let mut groups = Vec::new();
-        Typesetter::new().lay_out(
+        Typesetter::new().layout(
             text,
             &runs,
             &formulas,
@@ -9722,7 +9719,7 @@ fn formulas_that_do_not_fit_the_text_or_their_layouts_are_rejected()
     for (formulas, expected) in cases {
         let objects: Vec<_> = formulas.into_iter().map(InlineObject::Formula).collect();
         let mut groups = Vec::new();
-        let laid_out = Typesetter::new().lay_out(
+        let result = Typesetter::new().layout(
             text,
             &runs,
             &objects,
@@ -9730,7 +9727,7 @@ fn formulas_that_do_not_fit_the_text_or_their_layouts_are_rejected()
             &ParagraphStyle::default(),
             &mut groups,
         );
-        assert_eq!(laid_out, expected);
+        assert_eq!(result, expected);
     }
     Ok(())
 }
@@ -9758,7 +9755,7 @@ fn an_attachment_lies_beside_a_formula_and_a_mark_after_it_stays_text()
         InlineObject::Attachment(inline_attachment(8, 9)),
     ];
     let mut groups = Vec::new();
-    Typesetter::new().lay_out(
+    Typesetter::new().layout(
         text,
         &one_run(text),
         &objects,
@@ -9766,17 +9763,17 @@ fn an_attachment_lies_beside_a_formula_and_a_mark_after_it_stays_text()
         &ParagraphStyle::default(),
         &mut groups,
     )?;
-    let pieces: Vec<_> = groups[0]
-        .pieces
+    let inline_boxes: Vec<_> = groups[0]
+        .inline_boxes
         .iter()
-        .map(|piece| {
+        .map(|inline_box| {
             (
-                piece.object_id,
-                piece.text_start..piece.text_start + piece.text_length,
+                inline_box.object_id,
+                inline_box.text_start..inline_box.text_start + inline_box.text_length,
             )
         })
         .collect();
-    assert_eq!(pieces, [(7, 1..4), (9, 4..5)]);
+    assert_eq!(inline_boxes, [(7, 1..4), (9, 4..5)]);
     let last = groups[0].runs.last().ok_or("no runs")?;
     assert_eq!((last.x, last.text_start, last.text_length), (30.0, 5, 2));
     Ok(())
@@ -9788,7 +9785,7 @@ fn an_attachment_wider_than_its_line_takes_a_line_of_its_own()
     let fonts = [TestFont::new(&[("a", 500), ("\u{93E}", 500)]).instance()?];
     let text = "a\u{FFFC}\u{93E}a";
     let mut groups = Vec::new();
-    Typesetter::new().lay_out(
+    Typesetter::new().layout(
         text,
         &one_run(text),
         &[InlineObject::Attachment(inline_attachment(1, 0))],
@@ -9802,7 +9799,7 @@ fn an_attachment_wider_than_its_line_takes_a_line_of_its_own()
         .map(|line| (line.text_start, line.left, line.right))
         .collect();
     assert_eq!(lines, [(0, 0.0, 5.0), (1, 0.0, 20.0), (2, 0.0, 10.0)]);
-    assert!(!groups[0].pieces[0].scrolls);
+    assert!(!groups[0].inline_boxes[0].scrolls);
     Ok(())
 }
 
@@ -9820,7 +9817,7 @@ fn an_attachment_keeps_its_own_level_and_leaves_a_mark_after_it_its_own_font()
         style: font,
     });
     let mut groups = Vec::new();
-    Typesetter::new().lay_out(
+    Typesetter::new().layout(
         text,
         &runs,
         &[InlineObject::Attachment(inline_attachment(4, 0))],
@@ -9828,7 +9825,7 @@ fn an_attachment_keeps_its_own_level_and_leaves_a_mark_after_it_its_own_font()
         &width(100.0),
         &mut groups,
     )?;
-    assert_eq!(groups[0].pieces[0].bidi_level, 1);
+    assert_eq!(groups[0].inline_boxes[0].bidi_level, 1);
     let mark = groups[0].runs.iter().find(|run| run.text_start == 3);
     assert_eq!(mark.map(|run| (run.font, run.style)), Some((1, 1)));
     assert!(groups[0].glyphs.iter().all(|glyph| glyph.id != 0));
@@ -9842,7 +9839,7 @@ fn an_attachment_after_a_run_that_fills_a_line_group_lies_in_the_next_one()
     let text = format!("{}\u{FFFC}a", "a".repeat(MAX_GLYPHS + 1));
     let attachment = inline_attachment(u32::try_from(MAX_GLYPHS + 1)?, 0);
     let mut groups = Vec::new();
-    Typesetter::new().lay_out(
+    Typesetter::new().layout(
         &text,
         &one_run(&text),
         &[InlineObject::Attachment(attachment)],
@@ -9851,7 +9848,10 @@ fn an_attachment_after_a_run_that_fills_a_line_group_lies_in_the_next_one()
         &mut groups,
     )?;
     assert_eq!(line_ranges(&groups), [(0, 4096), (4096, 3)]);
-    assert_eq!((groups[0].pieces.len(), groups[1].pieces.len()), (0, 1));
+    assert_eq!(
+        (groups[0].inline_boxes.len(), groups[1].inline_boxes.len()),
+        (0, 1)
+    );
     Ok(())
 }
 
@@ -9902,7 +9902,7 @@ fn an_attachment_that_no_box_can_show_is_an_error() -> Result<(), Box<dyn std::e
             .into_iter()
             .map(InlineObject::Attachment)
             .collect();
-        let laid_out = Typesetter::new().lay_out(
+        let result = Typesetter::new().layout(
             text,
             &one_run(text),
             &objects,
@@ -9910,13 +9910,13 @@ fn an_attachment_that_no_box_can_show_is_an_error() -> Result<(), Box<dyn std::e
             &ParagraphStyle::default(),
             &mut Vec::new(),
         );
-        assert_eq!(laid_out, expected);
+        assert_eq!(result, expected);
     }
     Ok(())
 }
 
-/// Returns the layout of `x+y`, whose pieces `x+` and `y` are 10 and 5 points wide with 2 points
-/// between them.
+/// Returns the layout of `x+y`, whose inline boxes `x+` and `y` are 10 and 5 points wide with 2
+/// points between them.
 fn sum_of_two_pieces() -> FormulaLayout {
     let glyph = |x: f32| MathGlyph {
         id: 1,
@@ -9958,7 +9958,7 @@ fn a_formula_inside_the_deepest_isolates_keeps_its_pieces_left_to_right()
         [inline_formula(start..start + 9, &layout, &glyph_fonts)].map(InlineObject::Formula);
     for width in [f64::INFINITY, 10.0] {
         let mut groups = Vec::new();
-        Typesetter::new().lay_out(
+        Typesetter::new().layout(
             &text,
             &one_run(&text),
             &formulas,
@@ -9969,15 +9969,19 @@ fn a_formula_inside_the_deepest_isolates_keeps_its_pieces_left_to_right()
             },
             &mut groups,
         )?;
-        let pieces: Vec<&Piece> = groups.iter().flat_map(|group| &group.pieces).collect();
-        assert_eq!(pieces.len(), 2);
+        let inline_boxes: Vec<&InlineBox> = groups
+            .iter()
+            .flat_map(|group| &group.inline_boxes)
+            .collect();
+        assert_eq!(inline_boxes.len(), 2);
         if width.is_infinite() {
-            assert!(pieces[0].right <= pieces[1].left);
+            assert!(inline_boxes[0].right <= inline_boxes[1].left);
         }
         for group in &groups {
             LineGroup::new(&group.to_bytes()?)?;
-            for piece in &group.pieces {
-                let runs = piece.first_run as usize..(piece.first_run + piece.run_count) as usize;
+            for inline_box in &group.inline_boxes {
+                let runs = inline_box.first_run as usize
+                    ..(inline_box.first_run + inline_box.run_count) as usize;
                 assert!(group.runs[runs].iter().all(|run| run.bidi_level == 126));
             }
         }
@@ -9994,7 +9998,7 @@ fn a_line_can_end_between_a_han_character_and_a_formula() -> Result<(), Box<dyn 
     let text = "计算\u{2066}x\u{2069} 计算 计算";
     let formulas = [inline_formula(6..13, &layout, &glyph_fonts)].map(InlineObject::Formula);
     let mut groups = Vec::new();
-    Typesetter::new().lay_out(
+    Typesetter::new().layout(
         text,
         &one_run(text),
         &formulas,
@@ -10043,7 +10047,7 @@ fn an_open_formula_ends_the_text_and_its_source_can_end_with_u2069()
     ];
     for (formula, expected) in cases {
         let mut groups = Vec::new();
-        let laid_out = Typesetter::new().lay_out(
+        let result = Typesetter::new().layout(
             text,
             &one_run(text),
             &[InlineObject::Formula(formula)],
@@ -10051,7 +10055,7 @@ fn an_open_formula_ends_the_text_and_its_source_can_end_with_u2069()
             &ParagraphStyle::default(),
             &mut groups,
         );
-        assert_eq!(laid_out, expected);
+        assert_eq!(result, expected);
     }
     Ok(())
 }
@@ -10094,9 +10098,9 @@ fn a_display_formula_is_centered_once_it_closes_and_starts_at_the_start_edge_whi
         (true, rtl, 10.0, (0.0, 20.0, true), (0.0, 10.0)),
         (true, None, f64::INFINITY, (0.0, 20.0, false), (0.0, 20.0)),
     ];
-    for (closed, direction, width, piece_box, line_edges) in cases {
+    for (closed, direction, width, inline_box_extent, line_edges) in cases {
         let mut groups = Vec::new();
-        Typesetter::new().lay_out_display(
+        Typesetter::new().layout_display(
             text,
             &one_run(text),
             &display_formula(whole(text), closed, &layout, &glyph_fonts),
@@ -10114,14 +10118,20 @@ fn a_display_formula_is_centered_once_it_closes_and_starts_at_the_start_edge_whi
         let [line] = group.lines.as_slice() else {
             panic!("{} lines", group.lines.len());
         };
-        let [piece] = group.pieces.as_slice() else {
-            panic!("{} pieces", group.pieces.len());
+        let [inline_box] = group.inline_boxes.as_slice() else {
+            panic!("{} inline boxes", group.inline_boxes.len());
         };
         assert_eq!((line.text_start, line.text_length), (0, 4));
         assert_eq!((line.left, line.right), line_edges);
-        assert_eq!((piece.text_start, piece.text_length), (0, 4));
-        assert_eq!((piece.object_text_start, piece.object_text_length), (0, 4));
-        assert_eq!((piece.left, piece.right, piece.scrolls), piece_box);
+        assert_eq!((inline_box.text_start, inline_box.text_length), (0, 4));
+        assert_eq!(
+            (inline_box.object_text_start, inline_box.object_text_length),
+            (0, 4)
+        );
+        assert_eq!(
+            (inline_box.left, inline_box.right, inline_box.scrolls),
+            inline_box_extent
+        );
         assert_eq!(group.rectangles.len(), 1);
     }
     Ok(())
@@ -10137,7 +10147,7 @@ fn a_formula_that_reaches_the_end_of_its_paragraph_leaves_out_the_separator()
     for separator in ["\n", "\r", "\r\n", "\u{2029}"] {
         let mut groups = Vec::new();
         let text = format!("x\n+y{separator}");
-        Typesetter::new().lay_out_display(
+        Typesetter::new().layout_display(
             &text,
             &one_run(&text),
             &display_formula(0..4, true, &layout, &glyph_fonts),
@@ -10148,7 +10158,7 @@ fn a_formula_that_reaches_the_end_of_its_paragraph_leaves_out_the_separator()
         let line = &groups[0].lines[0];
         assert_eq!(line.text_length as usize, text.encode_utf16().count());
         assert_eq!((line.left, line.right), (40.0, 60.0));
-        assert_eq!(groups[0].pieces[0].text_length, 4);
+        assert_eq!(groups[0].inline_boxes[0].text_length, 4);
 
         for content in ["x", "x\n"] {
             let formula = format!("a\u{2066}{content}");
@@ -10158,7 +10168,7 @@ fn a_formula_that_reaches_the_end_of_its_paragraph_leaves_out_the_separator()
             };
             let text = format!("{formula}{separator}");
             let runs = one_run(&text);
-            Typesetter::new().lay_out(
+            Typesetter::new().layout(
                 &text,
                 &runs,
                 &[InlineObject::Formula(open)],
@@ -10170,9 +10180,9 @@ fn a_formula_that_reaches_the_end_of_its_paragraph_leaves_out_the_separator()
                 groups.iter().map(|group| group.lines.len()).sum::<usize>(),
                 2
             );
-            let piece = &groups[0].pieces[0];
-            assert_eq!(piece.text_length as usize, 1 + content.len());
-            assert_eq!(piece.object_text_length, piece.text_length);
+            let inline_box = &groups[0].inline_boxes[0];
+            assert_eq!(inline_box.text_length as usize, 1 + content.len());
+            assert_eq!(inline_box.object_text_length, inline_box.text_length);
         }
     }
     Ok(())
@@ -10243,11 +10253,11 @@ fn a_display_formulas_tag_sits_at_the_right_edge_and_moves_below_when_the_line_h
         (false, rtl, 30.0, (10.0, 30.0, false), (30.0, 0.0)),
     ];
     let empty = empty.map(|case| (&empty_tag, case));
-    for (layout, (closed, direction, width, piece_box, (tag_x, tag_y))) in
+    for (layout, (closed, direction, width, inline_box_extent, (tag_x, tag_y))) in
         cases.into_iter().chain(empty)
     {
         let mut groups = Vec::new();
-        Typesetter::new().lay_out_display(
+        Typesetter::new().layout_display(
             text,
             &one_run(text),
             &display_formula(whole(text), closed, layout, &glyph_fonts),
@@ -10262,8 +10272,8 @@ fn a_display_formulas_tag_sits_at_the_right_edge_and_moves_below_when_the_line_h
         let [group] = groups.as_slice() else {
             panic!("{} line groups", groups.len());
         };
-        let [piece] = group.pieces.as_slice() else {
-            panic!("{} pieces", group.pieces.len());
+        let [inline_box] = group.inline_boxes.as_slice() else {
+            panic!("{} inline boxes", group.inline_boxes.len());
         };
         let [run] = group.runs.as_slice() else {
             panic!("{} runs", group.runs.len());
@@ -10272,10 +10282,13 @@ fn a_display_formulas_tag_sits_at_the_right_edge_and_moves_below_when_the_line_h
             panic!("no glyphs");
         };
         let offset = group.vertical_offsets.last().copied().unwrap_or_default();
-        assert_eq!((piece.left, piece.right, piece.scrolls), piece_box);
-        assert_eq!(run.x + group.glyphs[0].x, piece_box.0);
+        assert_eq!(
+            (inline_box.left, inline_box.right, inline_box.scrolls),
+            inline_box_extent
+        );
+        assert_eq!(run.x + group.glyphs[0].x, inline_box_extent.0);
         assert_eq!((run.x + tag.x, offset), (tag_x, tag_y));
-        assert_eq!((piece.height, piece.depth), (7.0, 2.0 + tag_y));
+        assert_eq!((inline_box.height, inline_box.depth), (7.0, 2.0 + tag_y));
     }
     Ok(())
 }
@@ -10377,7 +10390,7 @@ fn the_tags_of_rows_sit_beside_them_or_move_below_and_push_the_next_rows_down()
     for (centers, case) in align.chain(gather.into_iter().map(|case| (true, case))) {
         let (widths, closed, direction, width, (lefts, tag, moved)) = case;
         let mut groups = Vec::new();
-        Typesetter::new().lay_out_display(
+        Typesetter::new().layout_display(
             text,
             &one_run(text),
             &display_formula(whole(text), closed, &tagged_rows(centers, widths), &[0; 6]),
@@ -10410,12 +10423,13 @@ fn the_tags_of_rows_sit_beside_them_or_move_below_and_push_the_next_rows_down()
             (tag, last_tag),
         ];
         assert_eq!(placed, expected, "{case:?} {centers}");
-        let ([rule], [piece]) = (group.rectangles.as_slice(), group.pieces.as_slice()) else {
-            panic!("{} pieces", group.pieces.len());
+        let ([rule], [inline_box]) = (group.rectangles.as_slice(), group.inline_boxes.as_slice())
+        else {
+            panic!("{} inline boxes", group.inline_boxes.len());
         };
         let rule = (rule.x, rule.y - group.lines[0].baseline);
         assert_eq!(rule, (lefts[2], 11.0 + shift));
-        assert_eq!(piece.depth, last_tag + 2.0);
+        assert_eq!(inline_box.depth, last_tag + 2.0);
     }
     Ok(())
 }
@@ -10503,8 +10517,8 @@ fn display_formulas_without_text_have_no_lines_and_others_must_match_their_text(
     ];
     for (text, runs, layout, glyph_fonts, expected) in cases {
         let mut groups = Vec::new();
-        let laid_out = Typesetter::new()
-            .lay_out_display(
+        let result = Typesetter::new()
+            .layout_display(
                 text,
                 &runs,
                 &display_formula(whole(text), true, layout, glyph_fonts),
@@ -10513,7 +10527,7 @@ fn display_formulas_without_text_have_no_lines_and_others_must_match_their_text(
                 &mut groups,
             )
             .map(|()| groups.iter().map(|group| group.lines.len()).sum::<usize>());
-        assert_eq!(laid_out, expected);
+        assert_eq!(result, expected);
     }
     Ok(())
 }
@@ -10523,7 +10537,7 @@ fn runs_of_text_that_hangs_past_the_end_of_a_line_say_so() -> Result<(), Box<dyn
 {
     let fonts = [TestFont::new(&[("abc", 500), (" \u{2007}", 500)]).instance()?];
     let runs = |text: &str| {
-        laid_out(text, &one_run(text), &fonts, &width(12.0)).map(|groups| {
+        layout(text, &one_run(text), &fonts, &width(12.0)).map(|groups| {
             groups[0]
                 .runs
                 .iter()
@@ -10547,7 +10561,7 @@ fn a_line_that_starts_inside_a_ligature_takes_no_glyph_of_the_text_after_it()
         .table(*b"GSUB", ligature(1, 1, 2))
         .table(*b"GPOS", kerning(2, 2, -50))
         .instance()?];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(5.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(5.0))?;
     assert_eq!(line_glyphs(&groups), [vec![1], vec![1], vec![1], vec![1]]);
     Ok(())
 }
@@ -10562,7 +10576,7 @@ fn a_line_that_starts_inside_a_ligature_breaks_a_word_without_the_kerning_after_
             .table(*b"GPOS", kerning(4, 4, -50))
             .instance()?,
     ];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(23.0))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(23.0))?;
     assert_eq!(line_ranges(&groups), [(0, 4), (4, 4), (8, 5), (13, 4)]);
     assert_eq!(
         line_widths(&text, &fonts, &width(23.0))?,
@@ -10580,7 +10594,7 @@ fn a_line_that_starts_at_a_joiner_after_a_space_breaks_a_word_without_the_kernin
             .table(*b"GPOS", kerning(4, 4, -50))
             .instance()?,
     ];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(22.6))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(22.6))?;
     assert_eq!(line_ranges(&groups), [(0, 2), (2, 5), (7, 5), (12, 3)]);
     assert_eq!(
         line_widths(&text, &fonts, &width(22.6))?,
@@ -10596,7 +10610,7 @@ fn a_line_that_starts_with_a_mark_draws_the_kerning_where_it_breaks_a_word()
     let fonts = [TestFont::new(&[("\u{301}", 0), ("a", 500)])
         .table(*b"GPOS", kerning(2, 2, -50))
         .instance()?];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(22.6))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(22.6))?;
     assert_eq!(line_ranges(&groups), [(0, 6), (6, 5), (11, 2)]);
     assert_eq!(line_widths(&text, &fonts, &width(22.6))?, [22.5, 22.5, 9.5]);
     Ok(())
@@ -10609,7 +10623,7 @@ fn a_line_longer_than_its_start_window_keeps_the_kerning_inside_and_after_it()
     let fonts = [TestFont::new(&[("a ", 500), ("b", 500)])
         .table(*b"GPOS", kerning(1, 1, -50))
         .instance()?];
-    let groups = laid_out(&text, &one_run(&text), &fonts, &width(76.6))?;
+    let groups = layout(&text, &one_run(&text), &fonts, &width(76.6))?;
     assert_eq!(line_ranges(&groups), [(0, 2), (2, 17), (19, 17), (36, 6)]);
     assert_eq!(
         line_widths(&text, &fonts, &width(76.6))?,
@@ -10625,7 +10639,7 @@ fn a_line_that_starts_where_it_breaks_a_word_draws_the_kerning_that_measured_it(
     let fonts = [TestFont::new(&[("a ", 500), ("b", 400)])
         .table(*b"GPOS", kerning_on_second(1, 1, -100))
         .instance()?];
-    let groups = laid_out(text, &one_run(text), &fonts, &width(16.0))?;
+    let groups = layout(text, &one_run(text), &fonts, &width(16.0))?;
     assert_eq!(line_ranges(&groups), [(0, 3), (3, 5), (8, 1)]);
     assert_eq!(line_widths(text, &fonts, &width(16.0))?, [14.0, 16.0, 5.0]);
     Ok(())
@@ -10638,7 +10652,7 @@ fn a_line_that_ends_after_a_zero_width_space_or_an_undrawn_soft_hyphen_keeps_the
         .table(*b"GPOS", kerning(1, 1, -50))
         .instance()?];
     for text in ["aaaa\u{200B}aaaa", "aaaa\u{AD}aaaa"] {
-        let groups = laid_out(text, &one_run(text), &fonts, &width(18.2))?;
+        let groups = layout(text, &one_run(text), &fonts, &width(18.2))?;
         assert_eq!(line_ranges(&groups), [(0, 5), (5, 3), (8, 1)], "{text:?}");
         assert_eq!(
             line_widths(text, &fonts, &width(18.2))?,
@@ -10716,7 +10730,7 @@ fn a_mark_that_shaping_splits_off_a_letter_keeps_its_kerning_beside_other_marks(
     .instance()?];
     for text in ["a\u{E9}b", "a\u{E9}bb\u{301}"] {
         let mut groups = Vec::new();
-        Typesetter::new().lay_out(
+        Typesetter::new().layout(
             text,
             &one_run(text),
             &[],

@@ -163,8 +163,8 @@ final class Message {
                 text: String(decoding: markdown.source[..<markdown.length], as: UTF16.self),
                 mathDelimiters: markdown.mathDelimiters
             )
-            document.reply.layout.codeBlockRenderers = renderers
-            document.reply.layout.setImageRenderer(imageRenderer)
+            document.storage.layout.codeBlockRenderers = renderers
+            document.storage.layout.setImageRenderer(imageRenderer)
             if markdown.isComplete {
                 document.finish()
             }
@@ -172,14 +172,14 @@ final class Message {
             return document
         }
         let document = MarkdownDocument(theme: theme, width: width)
-        let reply = document.reply.layout
-        reply.codeHighlighter = highlighter.map(CodeHighlighter.init)
-        reply.codeBlockRenderers = renderers
-        reply.setImageRenderer(imageRenderer)
+        let layout = document.storage.layout
+        layout.codeHighlighter = highlighter.map(CodeHighlighter.init)
+        layout.codeBlockRenderers = renderers
+        layout.setImageRenderer(imageRenderer)
         if let stream {
-            reply.apply(stream.wholeReply(), startsOver: false, isComplete: isComplete)
+            layout.apply(stream.wholeDocument(), startsOver: false, isComplete: isComplete)
         } else {
-            reply.apply(self.document.change, startsOver: false, isComplete: true)
+            layout.apply(self.document.change, startsOver: false, isComplete: true)
         }
         markdownDocument = document
         return document
@@ -201,7 +201,7 @@ final class Message {
             endedCodeLines += ended
             codeLineEnds.append((lines: endedCodeLines, time: ContinuousClock.now))
         }
-        markdownDocument?.reply.layout.apply(change, startsOver: false, isComplete: isComplete)
+        markdownDocument?.storage.layout.apply(change, startsOver: false, isComplete: isComplete)
     }
 
     /// Adds the next part of the Markdown text to the message's document, and ends the document
@@ -228,11 +228,11 @@ final class Message {
     func replace(with document: TestDocument) {
         let change = document.change(since: self.document)
         self.document = document
-        markdownDocument?.reply.layout.apply(change, startsOver: false, isComplete: true)
+        markdownDocument?.storage.layout.apply(change, startsOver: false, isComplete: true)
     }
 
     /// Waits until the message's layout and its highlighter calls have finished.
-    func laidOut() async {
-        await markdownDocument?.reply.layout.laidOut()
+    func waitForLayout() async {
+        await markdownDocument?.storage.layout.waitForLayout()
     }
 }

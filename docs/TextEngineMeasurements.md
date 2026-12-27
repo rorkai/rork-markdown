@@ -32,7 +32,7 @@ The line test compares the text range and the top of every line. It lays each sa
 
 ### Accepted line differences
 
-`KnownDifference` in the tests lists the known causes of a difference. The test finds one cause for each unit and fails if it finds none. It goes by the first line whose range differs. If all ranges match, it goes by the baselines of the lines and the height of the unit. A second difference in the same unit can therefore stay unseen. Some of these differences are accepted, because the core follows a rule of its own there, or because following TextKit would mean guessing at behavior that Apple does not document. The others are open problems, and the list names their issues. A pull request that accepts a difference adds its cause to the list, and a maintainer accepts it in review.
+`KnownDifference` in the tests lists the known causes of a difference. The test finds one cause for each text element and fails if it finds none. It goes by the first line whose range differs. If all ranges match, it goes by the baselines of the lines and the height of the element. A second difference in the same element can therefore stay unseen. Some of these differences are accepted, because the core follows a rule of its own there, or because following TextKit would mean guessing at behavior that Apple does not document. The others are open problems, and the list names their issues. A pull request that accepts a difference adds its cause to the list, and a maintainer accepts it in review.
 
 ### Pixels
 
@@ -185,7 +185,7 @@ No phone slower than the iPhone 17 Pro was measured. On such a phone, a paragrap
 
 Each layout estimates the bytes that it keeps in `retainedBytes`, and the memory of a document is the sum over its layouts. The runs laid the documents out 370 points wide at the standard text size on the iOS 27.2 simulator (2026-12-25). A megabyte in this section is 1,048,576 bytes.
 
-The 318 KB document of the budget is the one that `scroll-long` shows, 318,000 UTF-16 code units from `BenchmarkDocuments.longReply()`, and not `mixed`. The core keeps 16.1 MB for it, of which 3.7 MB are the rows of its tables, and so misses the budget of 9.9 MB. Malloc counted 16.3 MB.
+The 318 KB document of the budget is the one that `scroll-long` shows, 318,000 UTF-16 code units from `BenchmarkDocuments.longDocument()`, and not `mixed`. The core keeps 16.1 MB for it, of which 3.7 MB are the rows of its tables, and so misses the budget of 9.9 MB. Malloc counted 16.3 MB.
 
 The document of tables is the 349 KB of release notes that `open-tables-swiftui` opens. The core keeps 57.2 MB for it and 11.4 MB for `table-1000`. Malloc counted 60.8 and 12.2 MB, so the estimate for tables is 6 to 7% low.
 

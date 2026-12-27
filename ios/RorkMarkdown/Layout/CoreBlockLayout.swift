@@ -32,7 +32,7 @@ package import UIKit
 ///
 /// You can build a layout on any thread, but only one thread may use it at a time. Layouts that
 /// share a font state can be built at the same time.
-package final class CoreBlockLayout: UnitLayout {
+package final class CoreBlockLayout: LayoutFragment {
     /// The width in points of the area that the block fills.
     ///
     /// Lines wrap at this width when ``wrapsLines`` is true.
@@ -50,7 +50,7 @@ package final class CoreBlockLayout: UnitLayout {
     package private(set) var height: CGFloat = 0
 
     /// The lines from top to bottom.
-    package var lines: LaidOutLines { LaidOutLines(unit.lines) }
+    package var lines: LineFragments { LineFragments(fragment.lines) }
 
     /// The heights of the highest and the lowest ink of the lines' glyphs, the rectangles that the
     /// lines paint and the rules, or of the lines' boxes when no line has ink, or `nil`
@@ -70,12 +70,12 @@ package final class CoreBlockLayout: UnitLayout {
     /// Without any ink, the boxes of the lines count instead.
     private var glyphInkThatStaysClear: ClosedRange<CGFloat>?
 
-    /// The space in points that belongs above the layout when it is one unit of a block and
-    /// follows another unit, such as the gap before an item of a loose list.
+    /// The space in points that belongs above the layout when it is one fragment of a block and
+    /// follows another fragment, such as the gap before an item of a loose list.
     package private(set) var leadingSpacing: CGFloat = 0
 
-    /// The distance in points from the top of the layout to where the next unit of the same block
-    /// starts, before that unit's ``leadingSpacing``.
+    /// The distance in points from the top of the layout to where the next fragment of the same
+    /// block starts, before that fragment's ``leadingSpacing``.
     package private(set) var advance: CGFloat = 0
 
     /// The text as the reader sees it, which VoiceOver reads.
@@ -126,7 +126,7 @@ package final class CoreBlockLayout: UnitLayout {
     /// The images that have boxes of their own, in the order of the text.
     ///
     /// The layout draws nothing in the boxes.
-    package private(set) var images: [LaidOutImage] = []
+    package private(set) var images: [ImageAttachment] = []
 
     /// About how many bytes of memory the layout keeps.
     ///
@@ -137,7 +137,7 @@ package final class CoreBlockLayout: UnitLayout {
     /// other paragraphs, it lay between 2% below and 7% above (2026-12-26).
     package private(set) var retainedBytes = 0
 
-    package private(set) var formulas: [LaidOutFormula] = []
+    package private(set) var formulas: [FormulaAttachment] = []
 
     /// The parts of formulas that scroll sideways on cards of their own, from the top.
     ///
@@ -162,7 +162,7 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// The width of the widest ink among the glyphs that ``glyphRuns(lines:)`` draws for all lines,
     /// or 0 without glyphs.
-    package var widestGlyphInk: CGFloat { unit.contents.glyph_width }
+    package var widestGlyphInk: CGFloat { fragment.contents.glyph_width }
 
     /// The rectangle that ``draw(lines:in:for:)`` may paint, in the block's coordinates.
     ///
@@ -201,7 +201,7 @@ package final class CoreBlockLayout: UnitLayout {
     private var blockDrawing = BlockDrawing()
 
     private var paragraphs: [BlockDrawing.Paragraph] { blockDrawing.paragraphs }
-    private var unit: CoreUnitLayout { blockDrawing.unit }
+    private var fragment: CoreLayoutFragment { blockDrawing.fragment }
     private var shapes: BlockShapes { blockDrawing.shapes }
 
     /// How much of a block's look a layout gives up to show text that the core refuses otherwise.
@@ -218,10 +218,10 @@ package final class CoreBlockLayout: UnitLayout {
         case plainText
     }
 
-    /// Lays out a unit that is not a table row.
+    /// Lays out an element that is not a table row.
     ///
     /// - Parameters:
-    ///   - records: The records of the unit.
+    ///   - records: The records of the element.
     ///   - style: The fonts, colors and spacing of the block. The layout does not keep the style,
     ///     because the hundreds of layouts of a long document would each hold a copy.
     ///   - width: The width in points that the text wraps at. A width of 0 or less sets no limit.
@@ -239,7 +239,7 @@ package final class CoreBlockLayout: UnitLayout {
     ///   - simplification: What the block gives up of its look.
     /// - Throws: ``CoreFontState/Failure`` if the core refuses a font or a paragraph.
     package convenience init(
-        records: UnitRecords,
+        records: ElementRecords,
         style: CoreLayoutStyle,
         width: CGFloat,
         fonts: CoreFontState,
@@ -254,7 +254,7 @@ package final class CoreBlockLayout: UnitLayout {
         let kind = records.first?.kind
         let wrappingWidth =
             kind == .code ? Self.maximumUnwrappedWidth : width > 0 ? width : .infinity
-        let text = try fonts.unitText(
+        let text = try fonts.attributedText(
             of: records,
             style: style,
             width: width,
@@ -269,7 +269,7 @@ package final class CoreBlockLayout: UnitLayout {
         let scrollsFormulas = kind != .code && kind != .math
         try self.init(
             text: text,
-            unit: fonts.unitLayout(of: text, scrollsFormulas: scrollsFormulas),
+            fragment: fonts.layoutFragment(of: text, scrollsFormulas: scrollsFormulas),
             records: records,
             style: style,
             width: width,
@@ -278,12 +278,12 @@ package final class CoreBlockLayout: UnitLayout {
         )
     }
 
-    /// Reads a unit that the core laid out.
+    /// Reads a fragment that the core laid out.
     ///
     /// - Parameters:
-    ///   - text: The text of the unit.
-    ///   - unit: The core's layout of the text.
-    ///   - records: The records of the unit.
+    ///   - text: The text of the fragment.
+    ///   - fragment: The core's layout of the text.
+    ///   - records: The records of the element.
     ///   - style: The style that the core built the text in.
     ///   - width: The width in points of the area that the block fills, or the distance from the
     ///     left edge of the document to the right edge of the table for a row.
@@ -292,9 +292,9 @@ package final class CoreBlockLayout: UnitLayout {
     ///   - columns: Where the text of each cell of a table row can lie across the row, in points.
     /// - Throws: ``CoreFontState/Failure`` if the core does not give a paragraph.
     init(
-        text: CoreUnitText,
-        unit: CoreUnitLayout,
-        records: UnitRecords,
+        text: CoreAttributedText,
+        fragment: CoreLayoutFragment,
+        records: ElementRecords,
         style: CoreLayoutStyle,
         width: CGFloat,
         fonts: CoreFontState,
@@ -313,7 +313,7 @@ package final class CoreBlockLayout: UnitLayout {
             default: 0
             }
         self.text = text.string
-        textLength = text.contents.unit.text_length
+        textLength = text.contents.input.text_length
         thematicBreakParagraphs = text.thematicBreakParagraphs
         tasks = text.taskBoxes
         headings = text.headings
@@ -321,11 +321,11 @@ package final class CoreBlockLayout: UnitLayout {
         quotedText = text.quotedText
         leadingSpacing =
             text.contents.leading_spacing + (text.styledParagraphs.first?.style.line_spacing ?? 0)
-        blockDrawing.unit = unit
-        blockDrawing.paragraphs = try unit.paragraphs()
-        stacks = Self.stacks(of: text, in: unit)
+        blockDrawing.fragment = fragment
+        blockDrawing.paragraphs = try fragment.paragraphs()
+        stacks = Self.stacks(of: text, in: fragment)
         placeFormulas(text.formulas)
-        prepareDrawing(of: text, links: text.links(in: records.unit), style: style, fonts: fonts)
+        prepareDrawing(of: text, links: text.links(in: records.element), style: style, fonts: fonts)
         for index in stacks.indices {
             var stack = stacks[index]
             stack.columns = columns[safe: index] ?? 0...max(0, contentWidth)
@@ -371,19 +371,19 @@ package final class CoreBlockLayout: UnitLayout {
         stacks.first ?? LineStack(lines: 0..<0, text: 0..<0, heights: 0..<0)
     }
 
-    /// Returns the lines of each cell of a table row, or all lines of any other unit.
+    /// Returns the lines of each cell of a table row, or all lines of any other fragment.
     private static func stacks(
-        of text: CoreUnitText,
-        in unit: CoreUnitLayout
+        of text: CoreAttributedText,
+        in fragment: CoreLayoutFragment
     ) -> [LineStack] {
-        let lines = unit.lines
+        let lines = fragment.lines
         let cells = text.cellRanges
         guard !cells.isEmpty else {
             return [
                 LineStack(
                     lines: lines.indices,
-                    text: 0..<text.contents.unit.text_length,
-                    heights: 0..<max(0, unit.contents.height)
+                    text: 0..<text.contents.input.text_length,
+                    heights: 0..<max(0, fragment.contents.height)
                 )
             ]
         }
@@ -420,11 +420,11 @@ package final class CoreBlockLayout: UnitLayout {
     ///
     /// - Parameter formulas: The formulas in the order of the text, each with the offset of its
     ///   opening delimiter in the source text.
-    private func placeFormulas(_ formulas: [(identity: UInt32, formula: LaidOutFormula)]) {
+    private func placeFormulas(_ formulas: [(identity: UInt32, formula: FormulaAttachment)]) {
         guard !formulas.isEmpty else {
             return
         }
-        let shownAsSource = Set(unit.sourceFormulas)
+        let shownAsSource = Set(fragment.sourceFormulas)
         self.formulas = formulas.map { identity, formula in
             var formula = formula
             formula.showsSource = shownAsSource.contains(identity)
@@ -439,7 +439,7 @@ package final class CoreBlockLayout: UnitLayout {
     /// The line groups of a line split over several hold its parts in visual order, so the part
     /// that starts the text can come after the others.
     package func start(ofLine index: Int) -> Int {
-        unit.lines[index].start
+        fragment.lines[index].start
     }
 
     /// Returns the UTF-16 range of ``text`` on the lines whose ``heights(ofLine:)`` overlap a band
@@ -510,7 +510,7 @@ package final class CoreBlockLayout: UnitLayout {
     /// Returns the heights where a point finds a line, as ``offset(closestTo:)`` describes, which
     /// are empty when the ink of other lines covers the line.
     private func heldHeights(ofLine line: Int) -> Range<CGFloat> {
-        let held = unit.lines[line].held
+        let held = fragment.lines[line].held
         return held.start..<held.end
     }
 
@@ -528,8 +528,8 @@ package final class CoreBlockLayout: UnitLayout {
     ///   - style: The style of the block.
     ///   - fonts: The font state that laid out the paragraphs.
     private func prepareDrawing(
-        of text: CoreUnitText,
-        links: [CoreUnitText.Link],
+        of text: CoreAttributedText,
+        links: [CoreAttributedText.Link],
         style: CoreLayoutStyle,
         fonts: CoreFontState
     ) {
@@ -552,8 +552,8 @@ package final class CoreBlockLayout: UnitLayout {
                 }
             }
         }
-        height = unit.contents.height
-        advance = unit.contents.advance
+        height = fragment.contents.height
+        advance = fragment.contents.advance
         if !text.attachments.isEmpty {
             images = placeImages(text.attachments)
         }
@@ -583,7 +583,7 @@ package final class CoreBlockLayout: UnitLayout {
         } else {
             let limit = Self.maximumUnwrappedWidth - trailingPadding
             let widestLine =
-                unit.lines.map { max($0.bounds.maxX, min($0.reach, limit)) }.max() ?? 0
+                fragment.lines.map { max($0.bounds.maxX, min($0.reach, limit)) }.max() ?? 0
             if widestLine + trailingPadding > width {
                 contentWidth = (widestLine + trailingPadding).rounded(.up)
             }
@@ -593,15 +593,15 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// Finds the heights of what the lines draw.
     private func measureInk() {
-        let ink = unit.lines.compactMap(\.ink.range)
+        let ink = fragment.lines.compactMap(\.ink.range)
         if let top = ink.map(\.lowerBound).min(), let bottom = ink.map(\.upperBound).max() {
             verticalInkExtent = top...bottom
-            glyphInkThatStaysClear = unit.contents.clear_ink.range
+            glyphInkThatStaysClear = fragment.contents.clear_ink.range
         } else if let first = lines.first, let bottom = lines.map(\.bounds.maxY).max() {
             verticalInkExtent = first.bounds.minY...max(first.bounds.minY, bottom)
             glyphInkThatStaysClear = verticalInkExtent
         }
-        let painted = unit.lines.compactMap(\.painted.range)
+        let painted = fragment.lines.compactMap(\.painted.range)
         if let extent = verticalInkExtent,
             let top = (painted.map(\.lowerBound) + shapes.rules.map(\.frame.minY)).min(),
             let bottom = (painted.map(\.upperBound) + shapes.rules.map(\.frame.maxY)).max()
@@ -624,14 +624,14 @@ package final class CoreBlockLayout: UnitLayout {
     ///
     /// The quote rules draw before the thematic breaks, so call it after
     /// ``placeQuoteRules(beside:style:)``.
-    private func placeShapes(of text: CoreUnitText, style: CoreLayoutStyle) {
-        guard !unit.shapes.isEmpty else {
+    private func placeShapes(of text: CoreAttributedText, style: CoreLayoutStyle) {
+        guard !fragment.shapes.isEmpty else {
             return
         }
         let shapes = text.shapes
-        for extent in unit.shapes {
+        for extent in fragment.shapes {
             let index = Int(extent.line)
-            let line = unit.lines[index]
+            let line = fragment.lines[index]
             switch shapes[Int(extent.source)] {
             case let .listMarker(marker):
                 let list = style.style.lists[
@@ -673,28 +673,29 @@ package final class CoreBlockLayout: UnitLayout {
         }
     }
 
-    /// Returns the images in the order of the text, at the places that the core gave the pieces of
-    /// their boxes.
-    private func placeImages(_ spans: [AttachmentSpan]) -> [LaidOutImage] {
+    /// Returns the images in the order of the text, at the places that the core gave their inline
+    /// boxes.
+    private func placeImages(_ spans: [AttachmentSpan]) -> [ImageAttachment] {
         var remaining = spans[...]
-        var images: [LaidOutImage] = []
+        var images: [ImageAttachment] = []
         for index in lines.indices {
             let start = paragraphStart(ofLine: index)
-            let placed = pieces(onLine: index).filter(\.isAttachment)
-            for piece in placed.sorted(by: { $0.textRange.lowerBound < $1.textRange.lowerBound }) {
-                let offset = start + piece.textRange.lowerBound
+            let placed = inlineBoxes(onLine: index).filter(\.isAttachment)
+            for inlineBox in placed.sorted(by: { $0.textRange.lowerBound < $1.textRange.lowerBound }
+            ) {
+                let offset = start + inlineBox.textRange.lowerBound
                 remaining = remaining.drop { $0.location < offset }
                 guard let span = remaining.first, span.location == offset else {
                     continue
                 }
                 let frame = CGRect(
-                    x: CGFloat(piece.left),
-                    y: lines[index].baseline - CGFloat(piece.height),
-                    width: CGFloat(piece.right - piece.left),
-                    height: CGFloat(piece.height + piece.depth)
+                    x: CGFloat(inlineBox.left),
+                    y: lines[index].baseline - CGFloat(inlineBox.height),
+                    width: CGFloat(inlineBox.right - inlineBox.left),
+                    height: CGFloat(inlineBox.height + inlineBox.depth)
                 )
                 images.append(
-                    LaidOutImage(
+                    ImageAttachment(
                         offset: offset,
                         identity: span.identity,
                         image: span.image,
@@ -709,7 +710,7 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// Returns about how many bytes of memory the layout keeps.
     private func estimateRetainedBytes() -> Int {
-        var bytes = 1_000 + 2 * textLength + unit.contents.byte_count
+        var bytes = 1_000 + 2 * textLength + fragment.contents.byte_count
         bytes += stacks.reduce(0) { $0 + $1.byteCount }
         let paragraphBytes = rootKind == .table ? 350 : 1_000
         for paragraph in paragraphs {
@@ -717,14 +718,14 @@ package final class CoreBlockLayout: UnitLayout {
             bytes += paragraphBytes + groupBytes * 3 / 2
         }
         bytes += blockDrawing.preparedDecorations.values.reduce(0) {
-            $0 + MemoryLayout<RmdUnitRectangle>.stride * $1.count
+            $0 + MemoryLayout<RmdFragmentRectangle>.stride * $1.count
         }
         bytes += shapes.listMarkers.reduce(0) {
             $0 + MemoryLayout<ListMarker>.stride
                 + MemoryLayout<TextRectangle>.stride * $1.rectangles.count
         }
         bytes += MemoryLayout<TaskBox>.stride * taskBoxes.count
-        bytes += MemoryLayout<LaidOutFormula>.stride * formulas.count
+        bytes += MemoryLayout<FormulaAttachment>.stride * formulas.count
         bytes += MemoryLayout<FormulaCard>.stride * formulaCards.count
         bytes += images.reduce(0) { $0 + $1.retainedBytes }
         return links.reduce(bytes) { $0 + 540 + $1.destination.utf8.count }
@@ -735,7 +736,7 @@ package final class CoreBlockLayout: UnitLayout {
         guard offset >= 0, !lines.isEmpty else {
             return nil
         }
-        let next = unit.lines.partitioningIndex { $0.start > offset }
+        let next = fragment.lines.partitioningIndex { $0.start > offset }
         return next > 0 ? next - 1 : nil
     }
 
@@ -766,7 +767,7 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// Returns the indices of the lines of a paragraph.
     private func lineIndices(ofParagraph paragraph: Int) -> Range<Int> {
-        let lines = unit.lines
+        let lines = fragment.lines
         return lines.partitioningIndex {
             $0.paragraph >= paragraph
         }..<lines.partitioningIndex { $0.paragraph > paragraph }
@@ -774,14 +775,14 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// Returns a line, or its first part, as the display list of its paragraph holds it.
     private func coreLine(at index: Int) -> LineGroup.Line {
-        let line = unit.lines[index]
+        let line = fragment.lines[index]
         let paragraph = paragraphs[Int(line.paragraph)]
         return paragraph.displayList.lineGroups[Int(line.line_group)].line(at: Int(line.line))
     }
 
     /// Returns the UTF-16 offset in ``text`` where the paragraph of a line starts.
     private func paragraphStart(ofLine index: Int) -> Int {
-        paragraphs[Int(unit.lines[index].paragraph)].start
+        paragraphs[Int(fragment.lines[index].paragraph)].start
     }
 
     /// Returns the run of lines from the first to the last whose ``heights(ofLine:)`` overlap a
@@ -813,7 +814,7 @@ package final class CoreBlockLayout: UnitLayout {
             return clusters
         }
         clusterReadCount += 1
-        let line = unit.lines[index]
+        let line = fragment.lines[index]
         var clusters =
             (try? paragraphs[Int(line.paragraph)].displayList.graphemeEdges(
                 ofLine: Int(line.line),
@@ -867,12 +868,12 @@ package final class CoreBlockLayout: UnitLayout {
     }
 
     /// Places the rule beside each quote, from the top of its first line to the bottom of its
-    /// last, or of the unit when the quote goes on below it.
+    /// last, or of the fragment when the quote goes on below it.
     ///
     /// A quote whose lines change direction gets a rule for each stretch of lines in one
     /// direction, on the side where those lines start.
     private func placeQuoteRules(
-        beside quotes: CoreUnitText.Values<RmdQuote>,
+        beside quotes: CoreAttributedText.Values<RmdQuote>,
         style: LayoutStyle
     ) {
         for quote in quotes {
@@ -881,10 +882,10 @@ package final class CoreBlockLayout: UnitLayout {
             }
             var start = indices.lowerBound
             for end in indices {
-                let isRightToLeft = unit.lines[start].is_right_to_left
+                let isRightToLeft = fragment.lines[start].is_right_to_left
                 guard
                     end == indices.upperBound
-                        || unit.lines[end + 1].is_right_to_left != isRightToLeft
+                        || fragment.lines[end + 1].is_right_to_left != isRightToLeft
                 else {
                     continue
                 }
@@ -911,8 +912,8 @@ package final class CoreBlockLayout: UnitLayout {
     ///
     /// The core gives no place to a link on a line that the ink of other lines covers, because a
     /// point there finds the line whose ink lies there.
-    private func findLinks(_ links: [CoreUnitText.Link]) -> [LinkArea] {
-        var extents = unit.links[...]
+    private func findLinks(_ links: [CoreAttributedText.Link]) -> [LinkArea] {
+        var extents = fragment.links[...]
         return links.enumerated().map { index, link in
             let placed = extents.prefix { $0.source == index }
             extents = extents.dropFirst(placed.count)
@@ -956,12 +957,12 @@ package final class CoreBlockLayout: UnitLayout {
     }
 
     /// Returns the attachments and the parts of formulas on a line.
-    private func pieces(onLine index: Int) -> [LineGroup.Piece] {
-        let line = unit.lines[index]
+    private func inlineBoxes(onLine index: Int) -> [LineGroup.InlineBox] {
+        let line = fragment.lines[index]
         let displayList = paragraphs[Int(line.paragraph)].displayList
         return line.parts.flatMap { part in
             let group = displayList.lineGroups[part.group]
-            return group.line(at: part.line).pieceIndices.map { group.piece(at: $0) }
+            return group.line(at: part.line).inlineBoxIndices.map { group.inlineBox(at: $0) }
         }
     }
 
@@ -971,20 +972,20 @@ package final class CoreBlockLayout: UnitLayout {
     /// The frame starts at a whole point left of the line, so that it holds the ink of glyphs that
     /// reach past the edge of the line, such as an italic f.
     private func wideFormula(onLine index: Int) -> FormulaCard? {
-        guard let piece = pieces(onLine: index).first(where: \.scrolls) else {
+        guard let inlineBox = inlineBoxes(onLine: index).first(where: \.scrolls) else {
             return nil
         }
         let box = lines[index].bounds
         let drawn =
-            unit.lines[index].drawn.range.map(Self.drawingExtent) ?? box.minX...box.maxX
+            fragment.lines[index].drawn.range.map(Self.drawingExtent) ?? box.minX...box.maxX
         let left = min(box.minX, drawn.lowerBound)
         let right = max(left, box.maxX)
         let heights = index..<index + 1
         let top = top(ofLines: heights)
         return FormulaCard(
             id: FormulaPieceID(
-                formula: piece.objectID,
-                offset: piece.textRange.lowerBound - piece.objectTextRange.lowerBound
+                formula: inlineBox.objectID,
+                offset: inlineBox.textRange.lowerBound - inlineBox.objectTextRange.lowerBound
             ),
             line: index,
             frame: CGRect(
@@ -1007,7 +1008,7 @@ package final class CoreBlockLayout: UnitLayout {
 
     private func measureHorizontalInk() -> ClosedRange<CGFloat>? {
         let frames = shapes.rules.map(\.frame) + shapes.listMarkers.map(\.frame)
-        let drawn = unit.contents.drawn
+        let drawn = fragment.contents.drawn
         let left = frames.reduce(drawn.start) { min($0, $1.minX) }
         let right = frames.reduce(drawn.end) { max($0, $1.maxX) }
         return left <= right ? Self.drawingExtent(of: left...right) : nil
@@ -1052,7 +1053,7 @@ package final class CoreBlockLayout: UnitLayout {
     /// because antialiasing moves the drawn pixels past the ink.
     package func top(ofLines range: Range<Int>) -> CGFloat {
         var top = boxTop(ofLines: range)
-        for line in unit.lines[range.clamped(to: unit.lines.indices)] {
+        for line in fragment.lines[range.clamped(to: fragment.lines.indices)] {
             if let ink = line.ink.range {
                 top = min(top, (ink.lowerBound - 2).rounded(.down))
             }
@@ -1079,7 +1080,7 @@ package final class CoreBlockLayout: UnitLayout {
                 bottom = max(bottom, shapes.rules[rule].frame.maxY.rounded(.up))
             }
         }
-        for line in unit.lines[range.clamped(to: unit.lines.indices)] {
+        for line in fragment.lines[range.clamped(to: fragment.lines.indices)] {
             if let ink = line.ink.range {
                 bottom = max(bottom, (ink.upperBound + 2).rounded(.up))
             }
@@ -1128,8 +1129,8 @@ package final class CoreBlockLayout: UnitLayout {
             return extent.lowerBound < right && extent.upperBound > left
         }
         return range.contains { line in
-            unit.lines[line].drawn.range.map(reaches) ?? false
-                || unit.backgrounds.onLine(line).contains { reaches($0.x...$0.x + $0.width) }
+            fragment.lines[line].drawn.range.map(reaches) ?? false
+                || fragment.backgrounds.onLine(line).contains { reaches($0.x...$0.x + $0.width) }
         }
     }
 
@@ -1271,7 +1272,7 @@ package final class CoreBlockLayout: UnitLayout {
 
     package func draws(
         lines range: Range<Int>,
-        like other: any UnitLayout,
+        like other: any LayoutFragment,
         scale: CGFloat
     ) -> Bool {
         guard let other = other as? CoreBlockLayout,
@@ -1326,13 +1327,14 @@ package final class CoreBlockLayout: UnitLayout {
         }
     }
 
-    /// Returns the heights that a context draws, and ``ReplyLayout/lineReach`` more on either side.
+    /// Returns the heights that a context draws, and ``DocumentLayout/lineReach`` more on either
+    /// side.
     private static func heightsDrawn(in context: CGContext) -> Range<CGFloat> {
         let area = context.boundingBoxOfClipPath
         guard !area.isNull else {
             return 0..<0
         }
-        return area.minY - ReplyLayout.lineReach..<area.maxY + ReplyLayout.lineReach
+        return area.minY - DocumentLayout.lineReach..<area.maxY + DocumentLayout.lineReach
     }
 
     /// Returns the x coordinates that hold the origins of the glyphs that a context draws some of.
@@ -1347,7 +1349,7 @@ package final class CoreBlockLayout: UnitLayout {
         guard area.minX > 0 || area.maxX < contentWidth else {
             return BlockDrawing.allOrigins
         }
-        let reach = unit.contents.glyph_reach
+        let reach = fragment.contents.glyph_reach
         return area.minX - (reach.end + 2)..<area.maxX - (reach.start - 2)
     }
 
@@ -1498,16 +1500,16 @@ package final class CoreBlockLayout: UnitLayout {
     /// source of another formula moves to the formula's nearer end, which the offsets tell for a
     /// formula that wraps.
     private func coreOffset(closestTo x: CGFloat, onLine index: Int) -> Int? {
-        let paragraphIndex = unit.lines[index].paragraph
+        let paragraphIndex = fragment.lines[index].paragraph
         let paragraph = paragraphs[Int(paragraphIndex)]
         let line = coreLine(at: index)
         let coreTop = CGFloat(line.top)
         var coreBottom = coreTop + CGFloat(line.height)
-        if index + 1 < lines.count, unit.lines[index + 1].paragraph == paragraphIndex {
+        if index + 1 < lines.count, fragment.lines[index + 1].paragraph == paragraphIndex {
             coreBottom = min(coreBottom, CGFloat(coreLine(at: index + 1).top))
         }
         let coreY = (coreTop + max(coreTop, coreBottom)) / 2
-        let point = CGPoint(x: x - unit.lines[index].x_offset, y: coreY)
+        let point = CGPoint(x: x - fragment.lines[index].x_offset, y: coreY)
         guard let position = try? paragraph.displayList.closestPosition(to: point) else {
             return nil
         }
@@ -1558,7 +1560,7 @@ package final class CoreBlockLayout: UnitLayout {
         }
         let heights = heights(ofLine: index)
         return CGRect(
-            x: caret.minX + unit.lines[index].x_offset,
+            x: caret.minX + fragment.lines[index].x_offset,
             y: heights.lowerBound,
             width: 2,
             height: heights.upperBound - heights.lowerBound
@@ -1579,7 +1581,7 @@ package final class CoreBlockLayout: UnitLayout {
     package func selectionRects(
         in range: Range<Int>,
         onLinesIn heights: Range<CGFloat>
-    ) -> [UnitSelectionRect] {
+    ) -> [FragmentSelectionRect] {
         selectionRects(in: range, onLinesIn: heights, of: onlyStack)
     }
 
@@ -1596,7 +1598,7 @@ package final class CoreBlockLayout: UnitLayout {
         in range: Range<Int>,
         onLinesIn heights: Range<CGFloat>?,
         of stack: LineStack
-    ) -> [UnitSelectionRect] {
+    ) -> [FragmentSelectionRect] {
         let kept = heights.map { lineIndices(in: $0, of: stack) } ?? stack.lines
         return selectionRects(in: range, onLines: kept, of: stack)
     }
@@ -1618,7 +1620,7 @@ package final class CoreBlockLayout: UnitLayout {
     /// - Parameter range: UTF-16 offsets of ``text``.
     /// - Returns: One rectangle for each part of a line that the range covers, in the block's
     ///   coordinates, with whether its paragraph runs right to left.
-    package func selectionRects(in range: Range<Int>) -> [UnitSelectionRect] {
+    package func selectionRects(in range: Range<Int>) -> [FragmentSelectionRect] {
         selectionRects(in: range, onLinesIn: nil, of: onlyStack)
     }
 
@@ -1648,18 +1650,18 @@ package final class CoreBlockLayout: UnitLayout {
         in range: Range<Int>,
         onLines kept: Range<Int>,
         of stack: LineStack
-    ) -> [UnitSelectionRect] {
+    ) -> [FragmentSelectionRect] {
         let range = range.clamped(to: stack.text)
         guard !range.isEmpty, !kept.isEmpty else {
             return []
         }
-        var rects: [UnitSelectionRect] = []
+        var rects: [FragmentSelectionRect] = []
         let first = max(
-            Int(unit.lines[kept.lowerBound].paragraph),
+            Int(fragment.lines[kept.lowerBound].paragraph),
             paragraphs.partitioningIndex { $0.start > range.lowerBound } - 1
         )
         let last = min(
-            Int(unit.lines[kept.upperBound - 1].paragraph),
+            Int(fragment.lines[kept.upperBound - 1].paragraph),
             paragraphs.partitioningIndex { $0.start >= range.upperBound } - 1
         )
         for index in first..<max(first, last + 1) {
@@ -1710,18 +1712,18 @@ package final class CoreBlockLayout: UnitLayout {
                     continue
                 }
                 let heights = heights(ofLine: line)
-                let shift = unit.lines[line].x_offset
+                let shift = fragment.lines[line].x_offset
                 let left = part.rect.minX + shift
                 let right = min(part.rect.maxX + shift, stack.columns.upperBound)
                 rects.append(
-                    UnitSelectionRect(
+                    FragmentSelectionRect(
                         rect: CGRect(
                             x: left,
                             y: heights.lowerBound,
                             width: max(0, right - left),
                             height: heights.upperBound - heights.lowerBound
                         ),
-                        isRightToLeft: unit.lines[line].is_right_to_left
+                        isRightToLeft: fragment.lines[line].is_right_to_left
                     )
                 )
             }
@@ -1737,13 +1739,13 @@ package final class CoreBlockLayout: UnitLayout {
     private func selectionRects(
         in range: Range<Int>,
         on card: FormulaCard
-    ) -> [UnitSelectionRect] {
+    ) -> [FragmentSelectionRect] {
         let formulas = formulas(in: range).map(\.range)
         let lower = min(range.lowerBound, formulas.first?.lowerBound ?? range.lowerBound)
         let upper = max(range.upperBound, formulas.last?.upperBound ?? range.upperBound)
         let range = lower..<upper
         let line = start(ofLine: card.line)..<start(ofLineOrEnd: card.line + 1)
-        let isRightToLeft = unit.lines[card.line].is_right_to_left
+        let isRightToLeft = fragment.lines[card.line].is_right_to_left
         let startsAbove = range.lowerBound < line.lowerBound
         let endsBelow = range.upperBound >= line.upperBound && card.line + 1 < lines.count
         let extents = horizontalExtents(
@@ -1772,7 +1774,7 @@ package final class CoreBlockLayout: UnitLayout {
             )
         }
         var rects = [
-            UnitSelectionRect(
+            FragmentSelectionRect(
                 rect: rect(from: left, to: right),
                 isRightToLeft: isRightToLeft,
                 formulaCard: card
@@ -1782,7 +1784,7 @@ package final class CoreBlockLayout: UnitLayout {
             isRightToLeft
             ? rect(from: card.frame.maxX, to: contentWidth) : rect(from: 0, to: card.frame.minX)
         if startsAbove, indent.width > 0 {
-            rects.insert(UnitSelectionRect(rect: indent, isRightToLeft: isRightToLeft), at: 0)
+            rects.insert(FragmentSelectionRect(rect: indent, isRightToLeft: isRightToLeft), at: 0)
         }
         return rects
     }
@@ -1806,7 +1808,7 @@ package final class CoreBlockLayout: UnitLayout {
         of stack: LineStack,
         in parts: inout [CoreDisplayList.SelectionRect]
     ) {
-        let line = unit.lines[index]
+        let line = fragment.lines[index]
         let edges =
             (stack.columns.lowerBound - line.x_offset)...(stack.columns.upperBound - line.x_offset)
         let count = parts.prefix {
@@ -1901,6 +1903,6 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// Returns whether the paragraph of a line runs right to left.
     func isRightToLeft(onLine line: Int) -> Bool {
-        unit.lines[line].is_right_to_left
+        fragment.lines[line].is_right_to_left
     }
 }

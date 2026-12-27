@@ -1,9 +1,9 @@
-//! The exports that build the text of a block in the look of a style.
+//! The exports that build the text of a block with the attributes of a style.
 //!
-//! A host copies its style into an `RmdLayoutStyle` once. `rmd_unit_text_create` then builds the
-//! text of a unit, and `rmd_unit_text_contents` gives it in the form that `rmd_unit_layout_create`
-//! takes. `rmd_layout_unit_card_insets` finds where a card inside lists and quotes lies beside that
-//! text.
+//! A host copies its style into an `RmdLayoutStyle` once. `rmd_attributed_text_create` then builds
+//! the text of an element, and `rmd_attributed_text_contents` gives it in the form that
+//! `rmd_layout_fragment_create` takes. `rmd_text_element_card_insets` finds where a card inside
+//! lists and quotes lies beside that text.
 
 use std::ffi::c_void;
 use std::mem::{self, MaybeUninit};
@@ -16,20 +16,21 @@ use rork_markdown_layout::block_text::{
     Heading, Host, ImageRequest, Link, ListItemStart, MAX_DEPTH, MeasuredLine, Quote, QuotedText,
     TextMarker, TextMarkerKind, ThematicBreak, card_insets,
 };
+use rork_markdown_layout::fragment::TextRun;
 use rork_markdown_layout::style::{
     CodeSpanStyle, FontTraits, LayoutStyle, LineHeight, LinkStyle, ListStyle, Padding, QuoteStyle,
     StyleFont, TextStyle,
 };
 use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun, TabAlignment, TabStop};
-use rork_markdown_layout::unit::TextRun;
 
-use super::unit::pointer;
+use super::fragment::pointer;
 use super::{
     ParagraphText, RMD_NO_INDEX, RMD_TAB_ALIGNMENT_LEFT, RMD_TAB_ALIGNMENT_NATURAL, RmdCellText,
-    RmdFontState, RmdFormulaFonts, RmdParagraphStyle, RmdStyledParagraphs, RmdTabStop,
-    RmdTextAttachment, RmdTextFormula, RmdTextRun, RmdTextShape, RmdUnit, outputs, values, write,
+    RmdFontState, RmdFormulaFonts, RmdLayoutInput, RmdParagraphStyle, RmdStyledParagraphs,
+    RmdTabStop, RmdTextAttachment, RmdTextFormula, RmdTextRun, RmdTextShape, outputs, values,
+    write,
 };
-use crate::reply::RmdLayoutUnit;
+use crate::content::RmdTextElement;
 use crate::{
     Function, RMD_INVALID_ARGUMENT, RMD_LAYOUT_FAILED, RMD_OK, RMD_PANIC, RMD_UNSUPPORTED,
     RmdStatus, clear, guarded, panic_if_selected,
@@ -90,7 +91,7 @@ pub struct RmdTextStyle {
     pub color: u32,
 }
 
-/// The look of quotes.
+/// The style of quotes.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct RmdQuoteStyle {
@@ -102,7 +103,7 @@ pub struct RmdQuoteStyle {
     pub paragraph_spacing: f64,
 }
 
-/// The look of the lists of one kind at one level.
+/// The style of the lists of one kind at one level.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct RmdListStyle {
@@ -157,11 +158,11 @@ pub struct RmdLayoutStyleValues {
     pub table: RmdTextStyle,
     /// The text in the header rows of tables.
     pub table_header: RmdTextStyle,
-    /// The look of quotes.
+    /// The style of quotes.
     pub quote: RmdQuoteStyle,
-    /// The looks of lists without numbers at levels 1 to 10, the last of which deeper ones have.
+    /// The styles of lists without numbers at levels 1 to 10, the last of which deeper ones have.
     pub bulleted_lists: [RmdListStyle; 10],
-    /// The looks of ordered lists at levels 1 to 10, the last of which deeper ones have.
+    /// The styles of ordered lists at levels 1 to 10, the last of which deeper ones have.
     pub ordered_lists: [RmdListStyle; 10],
     /// The space around headings of levels 1 to 6.
     pub heading_padding: [RmdPadding; 6],
@@ -215,12 +216,12 @@ pub struct RmdLayoutStyle {
     style: LayoutStyle,
 }
 
-/// The text of a unit in the look of a style.
+/// The text of an element with the attributes of a style.
 ///
-/// Create one with `rmd_unit_text_create` and free it with `rmd_unit_text_free`. It never changes,
-/// so several threads can read it at once. The host never reads the fields.
+/// Create one with `rmd_attributed_text_create` and free it with `rmd_attributed_text_free`. It
+/// never changes, so several threads can read it at once. The host never reads the fields.
 #[derive(Debug)]
-pub struct RmdUnitText {
+pub struct RmdAttributedText {
     text: Box<[u16]>,
     runs: Box<[RmdTextRun]>,
     links: Box<[RmdTextLink]>,
@@ -261,7 +262,7 @@ pub struct RmdTextRange {
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct RmdCodeColor {
-    /// The index of the line in the unit.
+    /// The index of the line in the element.
     pub line: u32,
     /// The offset in UTF-16 code units from the start of the line where the part starts.
     pub start: u32,
@@ -299,7 +300,7 @@ pub type RmdFormulaFontsCallback = Option<
 
 /// Gives the size of the box that takes the place of an image.
 ///
-/// `image` is the index of the image's record in the unit. The lines of its paragraph are
+/// `image` is the index of the image's record in the element. The lines of its paragraph are
 /// `maximum_width` points wide, and a line of letters around it is `line_height` points high.
 /// `out_width` and `out_height` point to numbers of the core that are 0. The callback writes there
 /// the size in points and returns true, or returns false to show the alternative text of the image.
@@ -341,10 +342,10 @@ pub struct RmdGlyphBounds {
     pub height: f64,
 }
 
-/// What the text of a unit depends on besides its records and the style.
+/// What the text of an element depends on besides its records and the style.
 #[derive(Debug)]
 #[repr(C)]
-pub struct RmdUnitTextOptions {
+pub struct RmdAttributedTextOptions {
     /// The width of the block in points.
     pub width: f64,
     /// The width in points that lines break to fit, or infinity for none.
@@ -372,15 +373,15 @@ pub struct RmdUnitTextOptions {
     pub image_size: RmdImageSizeCallback,
     /// Gives the bounds of bullets.
     pub bullet_bounds: RmdBulletBoundsCallback,
-    /// The index of the record of a cell in a unit that is a table row, whose text the call builds in
-    /// place of that of the unit, or `RMD_NO_INDEX`. A cell shows the alternative texts of its
-    /// images.
+    /// The index of the record of a cell in an element that is a table row, whose text the call
+    /// builds in place of that of the element, or `RMD_NO_INDEX`. A cell shows the alternative
+    /// texts of its images.
     pub cell: u32,
     /// Whether the paragraphs take the default style in place of that of the block and
-    /// `is_plain_text` of the unit is true, for text that the core refuses in the style. Images then
-    /// show their alternative texts.
+    /// `is_plain_text` of the input is true, for text that the core refuses in the style. Images
+    /// then show their alternative texts.
     pub is_plain_text: bool,
-    /// Whether the text tells what each record of the unit shows, in `record_ranges`.
+    /// Whether the text tells what each record of the element shows, in `record_ranges`.
     pub locates_records: bool,
 }
 
@@ -438,7 +439,8 @@ pub struct RmdQuote {
     pub start: u32,
     /// The offset where the text ends.
     pub end: u32,
-    /// Whether the quote goes on below the text, so that its rule reaches the bottom of the unit.
+    /// Whether the quote goes on below the text, so that its rule reaches the bottom of the
+    /// element.
     pub is_open: bool,
 }
 
@@ -476,7 +478,7 @@ pub struct RmdThematicBreak {
     pub offset: u32,
 }
 
-/// A link in the text of a unit whose address is not empty.
+/// A link in the text of an element whose address is not empty.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct RmdTextLink {
@@ -484,7 +486,7 @@ pub struct RmdTextLink {
     pub start: u32,
     /// The offset where the text ends.
     pub end: u32,
-    /// The index of the address among the strings of the unit.
+    /// The index of the address among the strings of the element.
     pub destination: u32,
 }
 
@@ -506,7 +508,7 @@ pub struct RmdFormulaDelimiters {
     pub is_isolated: bool,
 }
 
-/// A heading in the text of a unit.
+/// A heading in the text of an element.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct RmdTextHeading {
@@ -518,26 +520,26 @@ pub struct RmdTextHeading {
     pub level: u32,
 }
 
-/// What the text of a unit holds. The pointers stay valid until `rmd_unit_text_free`.
+/// What the text of an element holds. The pointers stay valid until `rmd_attributed_text_free`.
 #[derive(Debug)]
 #[repr(C)]
-pub struct RmdUnitTextContents {
-    /// The text as `rmd_unit_layout_create` takes it, or `rmd_table_row_create` and
-    /// `rmd_unit_layout_create_row` when it has `cells`. Its shapes are those of `list_markers` and
-    /// `thematic_breaks` in the order of the text, where a marker comes before a thematic break on
-    /// the same character. The host sets its callbacks, their `context` and `scrolls_formulas`,
+pub struct RmdAttributedTextContents {
+    /// The text as `rmd_layout_fragment_create` takes it, or `rmd_table_row_create` and
+    /// `rmd_layout_fragment_create_row` when it has `cells`. Its shapes are those of `list_markers`
+    /// and `thematic_breaks` in the order of the text, where a marker comes before a thematic break
+    /// on the same character. The host sets its callbacks, their `context` and `scrolls_formulas`,
     /// which are null and false here.
-    pub unit: RmdUnit,
+    pub input: RmdLayoutInput,
     /// The space in points that belongs above the first paragraph.
     ///
-    /// The unit starts at the top of that paragraph. One that starts inside a loose list leaves this
-    /// space to the host, which stacks the units.
+    /// The element starts at the top of that paragraph. One that starts inside a loose list leaves
+    /// this space to the host, which stacks the elements.
     pub leading_spacing: f64,
     /// The links in the order of the text, which the runs name by their indices.
     pub links: *const RmdTextLink,
     /// The number of `links`.
     pub link_count: usize,
-    /// The source around each formula of `unit`, in the same order.
+    /// The source around each formula of `input`, in the same order.
     pub delimiters: *const RmdFormulaDelimiters,
     /// The number of `delimiters`.
     pub delimiter_count: usize,
@@ -557,7 +559,7 @@ pub struct RmdUnitTextContents {
     pub quotes: *const RmdQuote,
     /// The number of `quotes`.
     pub quote_count: usize,
-    /// The text of each quote, also of those beside a card, whose rules the unit does not draw.
+    /// The text of each quote, also of those beside a card, whose rules the element does not draw.
     pub quoted_text: *const RmdQuotedText,
     /// The number of `quoted_text`.
     pub quoted_text_count: usize,
@@ -565,8 +567,8 @@ pub struct RmdUnitTextContents {
     pub list_item_starts: *const RmdListItemStart,
     /// The number of `list_item_starts`.
     pub list_item_start_count: usize,
-    /// What each record of the unit shows, or nothing unless the options ask for it. The text of a
-    /// cell tells only what the record of the cell and those below it show.
+    /// What each record of the element shows, or nothing unless the options ask for it. The text of
+    /// a cell tells only what the record of the cell and those below it show.
     ///
     /// The range of a list starts with its first marker, and that of a block inside an item starts
     /// after the item's marker. It is empty for a record that shows nothing, and it can start or end
@@ -635,20 +637,20 @@ pub unsafe extern "C" fn rmd_layout_style_free(
     })
 }
 
-/// Builds the text of a unit or of a table cell in the look of a style.
+/// Builds the text of an element or of a table cell with the attributes of a style.
 ///
 /// The text of a table row has a tab between two cells, and its `cells` tell where each of them
 /// lies. It does not depend on the widths in `options`. The text of a single cell has one of
 /// `cells`.
 ///
-/// On `RMD_OK`, `*out_text` holds the text, which `rmd_unit_text_free` frees. The call otherwise
-/// leaves it null. It returns `RMD_UNSUPPORTED` for a table without a row, and `RMD_LAYOUT_FAILED`
-/// when `font` does not find a font that the text needs or the core cannot lay out the marker of a
-/// list item. The source of a formula takes the font of the text around it when `font` does not find
-/// that of code. The call returns `RMD_INVALID_ARGUMENT` when an argument, `font` or `bullet_bounds`
-/// is null, when an array is null with a nonzero count, and when `cell` is neither `RMD_NO_INDEX`
-/// nor a cell of a unit that is a table row. A panic leaves `*out_text` null, and there is nothing
-/// to free.
+/// On `RMD_OK`, `*out_text` holds the text, which `rmd_attributed_text_free` frees. The call
+/// otherwise leaves it null. It returns `RMD_UNSUPPORTED` for a table without a row, and
+/// `RMD_LAYOUT_FAILED` when `font` does not find a font that the text needs or the core cannot lay
+/// out the marker of a list item. The source of a formula takes the font of the text around it when
+/// `font` does not find that of code. The call returns `RMD_INVALID_ARGUMENT` when an argument,
+/// `font` or `bullet_bounds` is null, when an array is null with a nonzero count, and when `cell`
+/// is neither `RMD_NO_INDEX` nor a cell of an element that is a table row. A panic leaves
+/// `*out_text` null, and there is nothing to free.
 ///
 /// The text of a list starts after the widest marker that can stand before it. The state keeps the
 /// widths of markers and the bounds of bullets for each of its fonts, behind a lock that the core
@@ -657,24 +659,24 @@ pub unsafe extern "C" fn rmd_layout_style_free(
 ///
 /// # Safety
 ///
-/// `state`, `style` and `unit` are null or objects of this library that are not being freed.
+/// `state`, `style` and `element` are null or objects of this library that are not being freed.
 /// `options` is null or points to readable options whose arrays are null or point to as many
 /// readable values as their counts tell. Its callbacks keep the promises of their types with its
-/// `context`. The options and the arrays stay unchanged until the call returns, also while callbacks
-/// run. `out_text` is null or points to aligned storage for a pointer, which may be uninitialized and
-/// which nothing else reads or writes until the call returns.
+/// `context`. The options and the arrays stay unchanged until the call returns, also while
+/// callbacks run. `out_text` is null or points to aligned storage for a pointer, which may be
+/// uninitialized and which nothing else reads or writes until the call returns.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_unit_text_create(
+pub unsafe extern "C" fn rmd_attributed_text_create(
     state: Option<&RmdFontState>,
     style: Option<&RmdLayoutStyle>,
-    unit: Option<&RmdLayoutUnit>,
-    options: Option<&RmdUnitTextOptions>,
-    out_text: Option<&mut MaybeUninit<*mut RmdUnitText>>,
+    element: Option<&RmdTextElement>,
+    options: Option<&RmdAttributedTextOptions>,
+    out_text: Option<&mut MaybeUninit<*mut RmdAttributedText>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
         let out_text = clear(out_text, ptr::null_mut());
-        let (Some(state), Some(style), Some(unit), Some(options), Some(out_text)) =
-            (state, style, unit, options, out_text)
+        let (Some(state), Some(style), Some(element), Some(options), Some(out_text)) =
+            (state, style, element, options, out_text)
         else {
             return RMD_INVALID_ARGUMENT;
         };
@@ -690,9 +692,9 @@ pub unsafe extern "C" fn rmd_unit_text_create(
         else {
             return RMD_INVALID_ARGUMENT;
         };
-        let unit = unit.unit();
+        let element = element.element();
         let cell = (options.cell != RMD_NO_INDEX).then_some(options.cell as usize);
-        if !BlockText::is_built(unit, cell) {
+        if !BlockText::is_built(element, cell) {
             return if cell.is_some() {
                 RMD_INVALID_ARGUMENT
             } else {
@@ -701,7 +703,7 @@ pub unsafe extern "C" fn rmd_unit_text_create(
         }
         let colors: Vec<CodeColor> = colors.iter().map(CodeColor::from).collect();
         let text = BlockText::new(
-            unit,
+            element,
             &style.style,
             &BlockTextOptions {
                 cell,
@@ -717,17 +719,17 @@ pub unsafe extern "C" fn rmd_unit_text_create(
             },
             &mut callbacks,
         );
-        panic_if_selected(Function::UnitTextCreate);
+        panic_if_selected(Function::AttributedTextCreate);
         let Some(text) = text else {
             return RMD_LAYOUT_FAILED;
         };
-        let text = RmdUnitText::new(text, callbacks.formula_fonts, &style.style, options);
+        let text = RmdAttributedText::new(text, callbacks.formula_fonts, &style.style, options);
         *out_text = Box::into_raw(Box::new(text));
         RMD_OK
     })
 }
 
-/// Returns what the text of a unit holds.
+/// Returns what the text of an element holds.
 ///
 /// On `RMD_OK`, `*out_contents` holds pointers into the text, which stay valid until the host frees
 /// it. A null argument returns `RMD_INVALID_ARGUMENT`. Several threads may call it for one text at
@@ -735,25 +737,26 @@ pub unsafe extern "C" fn rmd_unit_text_create(
 ///
 /// # Safety
 ///
-/// `text` is null or a text from `rmd_unit_text_create` that has not been freed. `out_contents` is
-/// null or points to aligned storage for the contents, which may be uninitialized.
+/// `text` is null or a text from `rmd_attributed_text_create` that has not been freed.
+/// `out_contents` is null or points to aligned storage for the contents, which may be
+/// uninitialized.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_unit_text_contents(
-    text: Option<&RmdUnitText>,
-    out_contents: Option<&mut MaybeUninit<RmdUnitTextContents>>,
+pub unsafe extern "C" fn rmd_attributed_text_contents(
+    text: Option<&RmdAttributedText>,
+    out_contents: Option<&mut MaybeUninit<RmdAttributedTextContents>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let out_contents = clear(out_contents, RmdUnitTextContents::empty());
+        let out_contents = clear(out_contents, RmdAttributedTextContents::empty());
         let (Some(text), Some(out_contents)) = (text, out_contents) else {
             return RMD_INVALID_ARGUMENT;
         };
-        panic_if_selected(Function::UnitTextContents);
+        panic_if_selected(Function::AttributedTextContents);
         *out_contents = text.contents();
         RMD_OK
     })
 }
 
-/// Frees the text of a unit and sets the caller's pointer to null.
+/// Frees the text of an element and sets the caller's pointer to null.
 ///
 /// What the text lent is no longer valid. A null `text` returns `RMD_INVALID_ARGUMENT`, and a
 /// pointer to a null pointer does nothing and returns `RMD_OK`. If freeing it panics, the call
@@ -761,10 +764,12 @@ pub unsafe extern "C" fn rmd_unit_text_contents(
 ///
 /// # Safety
 ///
-/// `text` is null or points to a null pointer or to a text from `rmd_unit_text_create` that the
-/// caller owns and that nothing still reads.
+/// `text` is null or points to a null pointer or to a text from `rmd_attributed_text_create` that
+/// the caller owns and that nothing still reads.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_unit_text_free(text: Option<&mut *mut RmdUnitText>) -> RmdStatus {
+pub unsafe extern "C" fn rmd_attributed_text_free(
+    text: Option<&mut *mut RmdAttributedText>,
+) -> RmdStatus {
     guarded(RMD_PANIC, || {
         let Some(slot) = text else {
             return RMD_INVALID_ARGUMENT;
@@ -775,7 +780,7 @@ pub unsafe extern "C" fn rmd_unit_text_free(text: Option<&mut *mut RmdUnitText>)
             // that nothing else frees it and that nothing still reads what it lent. The caller's
             // pointer is already null.
             let text = unsafe { Box::from_raw(raw) };
-            panic_if_selected(Function::UnitTextFree);
+            panic_if_selected(Function::AttributedTextFree);
             drop(text);
         }
         RMD_OK
@@ -785,35 +790,36 @@ pub unsafe extern "C" fn rmd_unit_text_free(text: Option<&mut *mut RmdUnitText>)
 /// Finds where a card inside lists and quotes lies, and the rules of the quotes around it.
 ///
 /// Each value is the distance in points from the edge of the document where the lines of the text
-/// start to the text in one of the unit's `card_containers`, in their order. The card starts at the
-/// last of them. The rule of a quote lies at the one before its own, or at 0 when it comes first.
+/// start to the text in one of the element's `card_containers`, in their order. The card starts at
+/// the last of them. The rule of a quote lies at the one before its own, or at 0 when it comes
+/// first.
 ///
 /// `options` are those of the text around the card, of which the call reads `width`, `context`,
 /// `font` and `bullet_bounds`. The call writes up to `capacity` values to `out_insets` and sets
 /// `*out_count` to the number of containers, which can exceed `capacity`. `out_insets` may be null
 /// when `capacity` is 0.
 ///
-/// As `rmd_unit_text_create`, the call may use the state's fallback provider and the sources of its
-/// fonts to find the width of a marker. It returns `RMD_LAYOUT_FAILED` when `font` finds no font or
-/// the core cannot lay out the marker of a list item. It returns `RMD_INVALID_ARGUMENT` when `unit`, `state`, `style`,
-/// `options`, `out_count`, `font` or `bullet_bounds` is null, and when `out_insets` is null with a
-/// nonzero capacity. A panic leaves `*out_count` at 0.
+/// As `rmd_attributed_text_create`, the call may use the state's fallback provider and the sources
+/// of its fonts to find the width of a marker. It returns `RMD_LAYOUT_FAILED` when `font` finds no
+/// font or the core cannot lay out the marker of a list item. It returns `RMD_INVALID_ARGUMENT`
+/// when `element`, `state`, `style`, `options`, `out_count`, `font` or `bullet_bounds` is null, and
+/// when `out_insets` is null with a nonzero capacity. A panic leaves `*out_count` at 0.
 ///
 /// # Safety
 ///
-/// `unit`, `state` and `style` are null or objects of this library that are not being freed.
+/// `element`, `state` and `style` are null or objects of this library that are not being freed.
 /// `options` is null or points to readable options whose callbacks keep the promises of their types
 /// with its `context`. The options stay unchanged until the call returns, also while callbacks run.
-/// `out_insets` points to `capacity` writable values unless `capacity` is 0, and
-/// they may be uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which
-/// may be uninitialized. The outputs do not overlap, and nothing else reads or writes them during
-/// the call.
+/// `out_insets` points to `capacity` writable values unless `capacity` is 0, and they may be
+/// uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which may be
+/// uninitialized. The outputs do not overlap, and nothing else reads or writes them during the
+/// call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_layout_unit_card_insets(
-    unit: Option<&RmdLayoutUnit>,
+pub unsafe extern "C" fn rmd_text_element_card_insets(
+    element: Option<&RmdTextElement>,
     state: Option<&RmdFontState>,
     style: Option<&RmdLayoutStyle>,
-    options: Option<&RmdUnitTextOptions>,
+    options: Option<&RmdAttributedTextOptions>,
     out_insets: *mut f64,
     capacity: usize,
     out_count: Option<&mut MaybeUninit<usize>>,
@@ -825,23 +831,29 @@ pub unsafe extern "C" fn rmd_layout_unit_card_insets(
         // pointer.
         let out_insets = unsafe { outputs(out_insets, capacity) };
         let (
-            Some(unit),
+            Some(element),
             Some(state),
             Some(style),
             Some(options),
             Some(out_insets),
             Some(out_count),
-        ) = (unit, state, style, options, out_insets, out_count)
+        ) = (element, state, style, options, out_insets, out_count)
         else {
             return RMD_INVALID_ARGUMENT;
         };
         let Some(mut callbacks) = Callbacks::new(state, options) else {
             return RMD_INVALID_ARGUMENT;
         };
-        panic_if_selected(Function::LayoutUnitCardInsets);
+        panic_if_selected(Function::TextElementCardInsets);
         let widths = state.marker_widths();
-        let unit = unit.unit();
-        let insets = card_insets(unit, &style.style, options.width, &widths, &mut callbacks);
+        let element = element.element();
+        let insets = card_insets(
+            element,
+            &style.style,
+            options.width,
+            &widths,
+            &mut callbacks,
+        );
         let Some(insets) = insets else {
             return RMD_LAYOUT_FAILED;
         };
@@ -853,7 +865,7 @@ pub unsafe extern "C" fn rmd_layout_unit_card_insets(
 /// The callbacks of a call that builds a text.
 struct Callbacks<'a> {
     state: &'a RmdFontState,
-    options: &'a RmdUnitTextOptions,
+    options: &'a RmdAttributedTextOptions,
     font: unsafe extern "C" fn(*mut c_void, u32, RmdFontTraits, *mut u16) -> bool,
     bullet_bounds: unsafe extern "C" fn(*mut c_void, u32, *mut RmdGlyphBounds),
     /// The fonts of formulas that the host has given.
@@ -862,7 +874,7 @@ struct Callbacks<'a> {
 
 impl<'a> Callbacks<'a> {
     /// Returns the callbacks of some options, or `None` without one that every text needs.
-    fn new(state: &'a RmdFontState, options: &'a RmdUnitTextOptions) -> Option<Self> {
+    fn new(state: &'a RmdFontState, options: &'a RmdAttributedTextOptions) -> Option<Self> {
         Some(Self {
             state,
             options,
@@ -887,7 +899,7 @@ impl Host for Callbacks<'_> {
         let traits = traits.map(|(_, value)| value).sum();
         let context = self.options.context;
         let mut index = 0;
-        // SAFETY: The caller of `rmd_unit_text_create` guarantees that the callback keeps the
+        // SAFETY: The caller of `rmd_attributed_text_create` guarantees that the callback keeps the
         // promises of `RmdStyleFontCallback` with its context during the call. `index` is valid
         // until the callback returns, and no lock of the state is held.
         let is_found = unsafe { (self.font)(context, font, traits, &raw mut index) };
@@ -1261,12 +1273,12 @@ impl From<&DelimiterTexts> for RmdFormulaDelimiters {
     }
 }
 
-impl RmdUnitText {
+impl RmdAttributedText {
     fn new(
         text: BlockText,
         formula_fonts: Vec<RmdFormulaFonts>,
         style: &LayoutStyle,
-        options: &RmdUnitTextOptions,
+        options: &RmdAttributedTextOptions,
     ) -> Self {
         let tab_stops: Box<[Box<[RmdTabStop]>]> = text
             .paragraphs()
@@ -1344,9 +1356,9 @@ impl RmdUnitText {
         }
     }
 
-    fn contents(&self) -> RmdUnitTextContents {
-        RmdUnitTextContents {
-            unit: RmdUnit {
+    fn contents(&self) -> RmdAttributedTextContents {
+        RmdAttributedTextContents {
+            input: RmdLayoutInput {
                 text: pointer(&self.text),
                 text_length: self.text.len(),
                 runs: pointer(&self.runs),
@@ -1366,7 +1378,7 @@ impl RmdUnitText {
                 cells: pointer(&self.cells),
                 cell_count: self.cells.len(),
                 is_plain_text: self.is_plain_text,
-                ..RmdUnit::empty()
+                ..RmdLayoutInput::empty()
             },
             links: pointer(&self.links),
             link_count: self.links.len(),
@@ -1391,10 +1403,10 @@ impl RmdUnitText {
     }
 }
 
-impl RmdUnitTextContents {
+impl RmdAttributedTextContents {
     const fn empty() -> Self {
         Self {
-            unit: RmdUnit::empty(),
+            input: RmdLayoutInput::empty(),
             links: ptr::null(),
             link_count: 0,
             delimiters: ptr::null(),

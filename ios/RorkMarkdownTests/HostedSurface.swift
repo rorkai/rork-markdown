@@ -7,7 +7,7 @@ import UIKit
 struct HostedSurface {
     let window: UIWindow
     let scrollView: UIScrollView
-    let document: ReplyDocument
+    let document: DocumentStorage
     let surface: MarkdownSurfaceView
 
     /// Shows a document in a surface.
@@ -40,31 +40,31 @@ struct HostedSurface {
         window.isHidden = false
         document =
             if let jobs {
-                ReplyDocument(
+                DocumentStorage(
                     width: LayoutSample.width,
                     style: style,
                     mathDelimiters: mathDelimiters,
                     schedule: jobs.schedule
                 )
             } else {
-                ReplyDocument(
+                DocumentStorage(
                     width: LayoutSample.width,
                     style: style,
                     mathDelimiters: mathDelimiters
                 )
             }
         document.update(text: text, isComplete: isComplete)
-        await document.layout.laidOut()
+        await document.layout.waitForLayout()
         surface = MarkdownSurfaceView(frame: scrollView.bounds)
-        surface.reply = document.layout
+        surface.layout = document.layout
         scrollView.addSubview(surface)
         surface.layoutIfNeeded()
         fitContent()
-        layOut()
+        layoutSurface()
     }
 
     /// Lays the surface out and commits the frame that shows it.
-    func layOut() {
+    func layoutSurface() {
         surface.layoutIfNeeded()
         CATransaction.flush()
     }
@@ -78,10 +78,10 @@ struct HostedSurface {
     /// Replaces the text of the document, waits until it is laid out and shows it.
     func update(text: String, isComplete: Bool) async {
         document.update(text: text, isComplete: isComplete)
-        await document.layout.laidOut()
-        layOut()
+        await document.layout.waitForLayout()
+        layoutSurface()
         fitContent()
-        layOut()
+        layoutSurface()
     }
 
     /// The tiles that draw the text outside the cards.

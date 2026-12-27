@@ -7,9 +7,9 @@ use rork_markdown_core::TextCounts;
 use super::block::{Block, ChangedElements};
 use super::elements::{CodeExcerpt, Elements};
 use super::{DocumentLayout, DocumentLayoutChange, Host, InkOverflow, TextElement};
-use crate::reply::{
-    ChangedPart, PART_BLOCK_BITS, PLAIN_TEXT_PART, PartChange,
-    ReplyChange as DocumentContentChange, ReplyLayout as DocumentContent,
+use crate::content::{
+    ChangedPart, DocumentContent, DocumentContentChange, PART_BLOCK_BITS, PLAIN_TEXT_PART,
+    PartChange,
 };
 
 /// A changed part with its elements from the first one that changed to the last one that did.
@@ -24,13 +24,13 @@ impl<'a> PartUpdate<'a> {
         let parts = change.parts.iter();
         parts
             .filter_map(|&part| {
-                let (_, units) = content.part(part.index)?;
-                let elements = units.units();
+                let (_, elements) = content.part(part.index)?;
+                let elements = elements.elements();
                 let first = match part.change {
-                    PartChange::Units { from, .. } => from,
+                    PartChange::Elements { from, .. } => from,
                     PartChange::New | PartChange::Replaced => 0,
                 };
-                let end = elements.len().checked_sub(part.same_unit_count)?;
+                let end = elements.len().checked_sub(part.same_element_count)?;
                 let elements = elements.get(first..end)?;
                 Some(Self { part, elements })
             })
@@ -136,7 +136,7 @@ impl<T> DocumentLayout<T> {
         let mut first = None;
         for update in updates {
             let index = update.part.index;
-            if matches!(update.part.change, PartChange::Units { .. }) {
+            if matches!(update.part.change, PartChange::Elements { .. }) {
                 continue;
             }
             let Some(block) = self.blocks.get(index) else {
@@ -230,7 +230,7 @@ impl<T> DocumentLayout<T> {
                     }
                 }
                 PartChange::Replaced => above = None,
-                PartChange::Units { .. } => above = Some((part.id, part.index)),
+                PartChange::Elements { .. } => above = Some((part.id, part.index)),
             }
         }
         self.blocks.extend(below);
@@ -276,7 +276,9 @@ impl<T> DocumentLayout<T> {
                     shorter_parts.push(index);
                     self.update_part(update, 0, 0, host);
                 }
-                PartChange::Units { from, record } => self.update_part(update, from, record, host),
+                PartChange::Elements { from, record } => {
+                    self.update_part(update, from, record, host);
+                }
             }
             if edited_code.is_some_and(|code| !code.matches(&self.blocks[index].elements)) {
                 self.blocks[index].is_closed = false;
@@ -305,7 +307,7 @@ impl<T> DocumentLayout<T> {
         host: &mut dyn Host,
     ) {
         let index = update.part.index;
-        let same_count = update.part.same_unit_count;
+        let same_count = update.part.same_element_count;
         let block = &mut self.blocks[index];
         let highlighted = Self::highlighted_code(block, record);
         let closed_code = (record <= block.elements.root_record())

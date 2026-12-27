@@ -6,7 +6,7 @@ use rork_markdown_core::{Record, RecordKind};
 
 use crate::analysis::grapheme_cluster_ends;
 use crate::block_text::{MAX_DEPTH, delimiters, is_break, size, visible_lines};
-use crate::reply::{SHOWS_WAITING_TEXT, WAITS};
+use crate::content::{SHOWS_WAITING_TEXT, WAITS};
 
 use super::joined::JoinedRecords;
 use super::with_line_feeds;
@@ -375,7 +375,7 @@ impl HtmlWriter<'_> {
             return;
         }
         let formula = &self.joined.records()[index..records.end];
-        let (opening, closing) = delimiters(self.joined.unit(index), formula, &content);
+        let (opening, closing) = delimiters(self.joined.element(index), formula, &content);
         text.extend(opening);
         if is_display {
             for (position, line) in visible_lines(&content).enumerate() {
@@ -397,9 +397,9 @@ impl HtmlWriter<'_> {
     }
 
     /// Returns whether a display formula is a long block that shows its source line by line in
-    /// several units.
+    /// several elements.
     fn is_split(&self, index: usize) -> bool {
-        index == 0 && self.joined.unit(index).children.is_some()
+        index == 0 && self.joined.element(index).children.is_some()
     }
 
     /// Returns whether the selection holds the box of an image and ends with it.
@@ -439,14 +439,15 @@ impl HtmlWriter<'_> {
 
     fn is_break(&self, index: usize) -> bool {
         let record = self.record(index);
-        record.kind == RecordKind::InlineHtml && is_break(self.joined.unit(index), record)
+        record.kind == RecordKind::InlineHtml && is_break(self.joined.element(index), record)
     }
 }
 
 /// Moves the characters that finish a grapheme cluster to the text that the cluster starts in.
 ///
-/// A link can end between a letter and its accent, and the document then shows both in the look of
-/// the letter. No character before U+0300 goes on with a cluster, so most text needs no search.
+/// A link can end between a letter and its accent, and the document then shows both with the
+/// attributes of the letter. No character before U+0300 goes on with a cluster, so most text needs
+/// no search.
 fn join_clusters(texts: &mut [(usize, String)]) {
     let can_go_on = |text: &str| text.starts_with(|first| first >= '\u{300}');
     if !texts.iter().skip(1).any(|(_, text)| can_go_on(text)) {

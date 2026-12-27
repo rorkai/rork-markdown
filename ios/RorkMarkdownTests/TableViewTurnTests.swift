@@ -10,7 +10,7 @@ import UIKit
     arguments: [2, 3, 4, 5, 40]
 )
 func readerAtTheEndOfATableViewStaysThereAfterTwoTurns(paragraphs: Int) async throws {
-    let table = try await TableOfReplies(paragraphs: paragraphs)
+    let table = try await TableOfDocuments(paragraphs: paragraphs)
     for _ in 0..<2 {
         await table.turn()
         #expect(abs(table.view.contentOffset.y - table.end) < 1)
@@ -24,37 +24,37 @@ func readerAtTheEndOfATableViewStaysThereAfterTwoTurns(paragraphs: Int) async th
     [8, 40]
 )
 func lastRowOfATableViewStaysOnScreenDuringATurn(startsWide: Bool, paragraphs: Int) async throws {
-    let table = try await TableOfReplies(paragraphs: paragraphs, isWide: startsWide)
+    let table = try await TableOfDocuments(paragraphs: paragraphs, isWide: startsWide)
     await table.turn()
     let distance = try #require(table.distanceAtStartOfTurn)
     #expect(abs(distance) <= 44)
 }
 
 @MainActor
-@Test("A new cell for a long reply does not grow from nothing while the phone turns")
+@Test("A new cell for a long document does not grow from nothing while the phone turns")
 func newCellOfATableViewDoesNotGrowDuringATurn() async throws {
-    let table = try await TableOfReplies(paragraphs: 40)
+    let table = try await TableOfDocuments(paragraphs: 40)
     await table.turn()
-    #expect(table.keysOfLastReplyAtStartOfTurn?.contains("anchorPoint") == false)
+    #expect(table.keysOfLastDocumentAtStartOfTurn?.contains("anchorPoint") == false)
 }
 
 @MainActor
-@Test("A long reply in a table view answers a new width with about its height there")
-func replyInATableViewEstimatesItsHeightAtANewWidth() async throws {
-    let table = try await TableOfReplies(paragraphs: 40)
+@Test("A long document in a table view answers a new width with about its height there")
+func documentInATableViewEstimatesItsHeightAtANewWidth() async throws {
+    let table = try await TableOfDocuments(paragraphs: 40)
     await table.turn()
     let rowHeight = try #require(table.heightOfLastRowAtStartOfTurn)
-    let replyHeight = try #require(table.lastReply?.intrinsicContentSize.height)
-    #expect(abs(rowHeight - replyHeight) < replyHeight / 4)
+    let documentHeight = try #require(table.lastDocument?.intrinsicContentSize.height)
+    #expect(abs(rowHeight - documentHeight) < documentHeight / 4)
 }
 
 @MainActor
-@Test("A cell that shows another reply while the phone turns keeps the reader at the end")
-func cellWithAnotherReplyKeepsTheReaderAtTheEndOfATableView() async throws {
-    let table = try await TableOfReplies(paragraphs: 40)
+@Test("A cell that shows another document while the phone turns keeps the reader at the end")
+func cellWithAnotherDocumentKeepsTheReaderAtTheEndOfATableView() async throws {
+    let table = try await TableOfDocuments(paragraphs: 40)
     await table.turn {
         table.lastCell?.contentConfiguration = UIHostingConfiguration {
-            Markdown(TableOfReplies.reply(3, of: 40))
+            Markdown(TableOfDocuments.text(3, of: 40))
         }
     }
     #expect(abs(table.view.contentOffset.y - table.end) < 1)
@@ -63,7 +63,7 @@ func cellWithAnotherReplyKeepsTheReaderAtTheEndOfATableView() async throws {
 @MainActor
 @Test("A turn of the phone leaves the animated offset of a reader above the end alone")
 func readerAboveTheEndOfATableViewKeepsUIKitsAnimation() async throws {
-    let table = try await TableOfReplies(paragraphs: 40)
+    let table = try await TableOfDocuments(paragraphs: 40)
     table.view.contentOffset.y = 1_000
     await table.turn()
     let keys = try #require(table.keysAtStartOfTurn)
@@ -73,7 +73,7 @@ func readerAboveTheEndOfATableViewKeepsUIKitsAnimation() async throws {
 @MainActor
 @Test("A turn of the phone leaves the animated offset alone if all rows fit after it")
 func tableViewWithoutAnythingToScrollKeepsUIKitsAnimation() async throws {
-    let table = try await TableOfReplies(rows: 5, paragraphs: 1, isWide: true)
+    let table = try await TableOfDocuments(rows: 5, paragraphs: 1, isWide: true)
     try #require(table.end > 0)
     await table.turn()
     let keys = try #require(table.keysAtStartOfTurn)
@@ -83,7 +83,7 @@ func tableViewWithoutAnythingToScrollKeepsUIKitsAnimation() async throws {
 @MainActor
 @Test("A turn of the phone leaves the animated offset alone if all rows fit before it")
 func tableViewWithoutAnythingToScrollBeforeKeepsUIKitsAnimation() async throws {
-    let table = try await TableOfReplies(rows: 8, paragraphs: 1)
+    let table = try await TableOfDocuments(rows: 8, paragraphs: 1)
     await table.removeLastRows(3)
     try #require(table.end < 0)
     await table.turn()
@@ -182,7 +182,7 @@ private final class OneRow: NSObject, UITableViewDataSource {
 @MainActor
 @Test("The last row of a table view starts a turn above the keyboard, which then gets lower")
 func lastRowOfATableViewStaysAboveAKeyboardDuringATurn() async throws {
-    let table = try await TableOfReplies(paragraphs: 8)
+    let table = try await TableOfDocuments(paragraphs: 8)
     table.view.contentInset.bottom = 336
     table.view.contentOffset.y = table.end
     await table.turn {
@@ -197,7 +197,7 @@ func lastRowOfATableViewStaysAboveAKeyboardDuringATurn() async throws {
 /// A table view whose rows size themselves, with a short question above each document, whose reader
 /// is at the end.
 @MainActor
-private final class TableOfReplies: NSObject, UITableViewDataSource {
+private final class TableOfDocuments: NSObject, UITableViewDataSource {
     let view: UITableView
     private var rows: Int
     private let paragraphs: Int
@@ -244,7 +244,7 @@ private final class TableOfReplies: NSObject, UITableViewDataSource {
 
     /// The keys of the animations that the container of the last document ran when the latest turn
     /// began, or `nil` if the document was not on screen.
-    private(set) var keysOfLastReplyAtStartOfTurn: [String]?
+    private(set) var keysOfLastDocumentAtStartOfTurn: [String]?
 
     /// The height of the last row when the latest turn began, or `nil` if it was not on screen.
     private(set) var heightOfLastRowAtStartOfTurn: CGFloat?
@@ -276,12 +276,14 @@ private final class TableOfReplies: NSObject, UITableViewDataSource {
         keysAtStartOfTurn = view.layer.animationKeys()
         heightOfLastRowAtStartOfTurn = lastCell?.bounds.height
         distanceAtStartOfTurn = distanceOfLastRowAtStartOfAnimations
-        keysOfLastReplyAtStartOfTurn = lastReply?.superview.map { $0.layer.animationKeys() ?? [] }
+        keysOfLastDocumentAtStartOfTurn = lastDocument?.superview.map {
+            $0.layer.animationKeys() ?? []
+        }
         await settle()
     }
 
     /// The view of the last document, or `nil` if it is not on screen.
-    var lastReply: MarkdownSurfaceView? {
+    var lastDocument: MarkdownSurfaceView? {
         lastCell.flatMap { surfaces(in: $0).first }
     }
 
@@ -310,7 +312,7 @@ private final class TableOfReplies: NSObject, UITableViewDataSource {
         for _ in 0..<4 {
             window.layoutIfNeeded()
             for surface in view.visibleCells.flatMap({ surfaces(in: $0) }) {
-                await surface.reply?.laidOut()
+                await surface.layout?.waitForLayout()
             }
             await Task {}.value
         }
@@ -318,9 +320,9 @@ private final class TableOfReplies: NSObject, UITableViewDataSource {
     }
 
     /// Returns the text of a document with a number of paragraphs, which all name the row.
-    static func reply(_ row: Int, of paragraphs: Int) -> String {
+    static func text(_ row: Int, of paragraphs: Int) -> String {
         let sentences = String(repeating: "The gauge was clean at the visit. ", count: 12)
-        return (0..<paragraphs).map { "Paragraph \($0) of reply \(row). " + sentences }
+        return (0..<paragraphs).map { "Paragraph \($0) of document \(row). " + sentences }
             .joined(separator: "\n\n")
     }
 
@@ -336,7 +338,7 @@ private final class TableOfReplies: NSObject, UITableViewDataSource {
         let row = indexPath.row
         let text =
             row.isMultiple(of: 2)
-            ? "Question \(row) about the gauge at the lake?" : Self.reply(row, of: paragraphs)
+            ? "Question \(row) about the gauge at the lake?" : Self.text(row, of: paragraphs)
         cell.contentConfiguration = UIHostingConfiguration {
             Markdown(text)
         }

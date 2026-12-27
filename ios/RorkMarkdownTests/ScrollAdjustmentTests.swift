@@ -4,21 +4,21 @@ import Testing
 import UIKit
 
 @MainActor
-@Test("With scroll adjustment disabled, no change of a reply moves the content offset")
+@Test("With scroll adjustment disabled, no change of a document moves the content offset")
 func disabledScrollAdjustmentKeepsTheOffset() async throws {
     let chat = try await HostedChat(isAdjustmentDisabled: true)
-    chat.scroll(to: chat.top(ofReply: 1) + 300)
+    chat.scroll(to: chat.top(ofDocument: 1) + 300)
     let offset = chat.scrollView.contentOffset.y
-    try await chat.change { $0.replies[0] += "\n\nOne more paragraph" }
+    try await chat.change { $0.texts[0] += "\n\nOne more paragraph" }
     let afterChangeAbove = chat.scrollView.contentOffset.y
     try await chat.change { $0.spacing += 10 }
-    let afterChangeInReply = chat.scrollView.contentOffset.y
+    let afterChangeInDocument = chat.scrollView.contentOffset.y
     chat.scroll(to: chat.end)
     let end = chat.end
-    try await chat.change { $0.replies[1] += "\n\nOne more paragraph" }
+    try await chat.change { $0.texts[1] += "\n\nOne more paragraph" }
 
     #expect(afterChangeAbove == offset)
-    #expect(afterChangeInReply == offset)
+    #expect(afterChangeInDocument == offset)
     #expect(chat.scrollView.contentOffset.y == end)
 }
 
@@ -28,29 +28,29 @@ func scrollAdjustmentEnabledAgainStartsFromTheReader() async throws {
     let chat = try await HostedChat(isAdjustmentDisabled: true)
     chat.scroll(to: chat.end)
     let offset = chat.scrollView.contentOffset.y
-    try await chat.change { $0.replies[1] += "\n\nOne more paragraph" }
+    try await chat.change { $0.texts[1] += "\n\nOne more paragraph" }
     try await chat.change {
         $0.isAdjustmentDisabled = false
-        $0.replies[1] += "\n\nOne more paragraph"
+        $0.texts[1] += "\n\nOne more paragraph"
     }
     let afterChangeBelow = chat.scrollView.contentOffset.y
     chat.scroll(to: chat.end)
-    try await chat.change { $0.replies[1] += "\n\nOne more paragraph" }
+    try await chat.change { $0.texts[1] += "\n\nOne more paragraph" }
     let distanceToEnd = chat.end - chat.scrollView.contentOffset.y
-    chat.scroll(to: chat.top(ofReply: 1) + 300)
-    let offsetInReply = chat.scrollView.contentOffset.y
+    chat.scroll(to: chat.top(ofDocument: 1) + 300)
+    let offsetInDocument = chat.scrollView.contentOffset.y
     try await chat.change { $0.spacing += 10 }
 
     #expect(afterChangeBelow == offset)
     #expect(abs(distanceToEnd) < 0.5)
-    #expect(chat.scrollView.contentOffset.y > offsetInReply + 10)
+    #expect(chat.scrollView.contentOffset.y > offsetInDocument + 10)
 }
 
 /// Two documents in a `ScrollView` whose text, spacing and scroll adjustment a test changes.
 @MainActor
 private final class HostedChat {
     struct Content {
-        var replies: [String]
+        var texts: [String]
         var spacing: CGFloat = 10
         var isAdjustmentDisabled: Bool
     }
@@ -63,7 +63,7 @@ private final class HostedChat {
     init(isAdjustmentDisabled: Bool) async throws {
         let paragraphs = (0..<40).map { "Paragraph \($0)" }.joined(separator: "\n\n")
         content = Content(
-            replies: [paragraphs, paragraphs],
+            texts: [paragraphs, paragraphs],
             isAdjustmentDisabled: isAdjustmentDisabled
         )
         controller = UIHostingController(rootView: Self.view(content))
@@ -74,7 +74,7 @@ private final class HostedChat {
         let scrollViews: [UIScrollView] = Self.descendants(of: controller.view)
         scrollView = try #require(scrollViews.first)
         scrollView.contentInsetAdjustmentBehavior = .never
-        try await settle { self.surfaces.count == 2 && self.showsWholeReplies }
+        try await settle { self.surfaces.count == 2 && self.showsWholeDocuments }
     }
 
     /// The largest content offset at which the scroll view rests.
@@ -82,7 +82,7 @@ private final class HostedChat {
         scrollView.contentSize.height - scrollView.bounds.height
     }
 
-    func top(ofReply index: Int) -> CGFloat {
+    func top(ofDocument index: Int) -> CGFloat {
         surfaces.map { $0.convert(CGPoint.zero, to: scrollView).y }.sorted()[index]
     }
 
@@ -97,12 +97,12 @@ private final class HostedChat {
         update(&content)
         controller.rootView = Self.view(content)
         try await settle {
-            self.scrollView.contentSize.height != height && self.showsWholeReplies
+            self.scrollView.contentSize.height != height && self.showsWholeDocuments
         }
     }
 
     /// Whether the content is exactly as tall as the documents.
-    private var showsWholeReplies: Bool {
+    private var showsWholeDocuments: Bool {
         let heights = surfaces.map(\.intrinsicContentSize.height)
         return abs(scrollView.contentSize.height - heights.reduce(0, +)) < 1
     }
@@ -116,7 +116,7 @@ private final class HostedChat {
         for _ in 0..<1_000 {
             window.layoutIfNeeded()
             for surface in surfaces {
-                await surface.reply?.laidOut()
+                await surface.layout?.waitForLayout()
             }
             window.layoutIfNeeded()
             if condition() {
@@ -131,8 +131,8 @@ private final class HostedChat {
         AnyView(
             ScrollView {
                 VStack(spacing: 0) {
-                    ForEach(content.replies.indices, id: \.self) { index in
-                        Markdown(content.replies[index], isComplete: false)
+                    ForEach(content.texts.indices, id: \.self) { index in
+                        Markdown(content.texts[index], isComplete: false)
                     }
                 }
             }

@@ -4,16 +4,16 @@ import CRorkMarkdown
 /// `transcript` program of `crates/rork-markdown-benchmark` writes for the same document.
 ///
 /// The document streams with math on in the appends that the Rust program's `appends` function
-/// returns, and a layout follows the parser after each of them. After the finish, the document is
-/// reset to generation 2 with its whole text and finished again. A call that fails writes its
-/// status, which no Rust transcript holds, and ends the document.
+/// returns, and the document's content follows the parser after each of them. After the finish, the
+/// document is reset to generation 2 with its whole text and finished again. A call that fails
+/// writes its status, which no Rust transcript holds, and ends the document.
 enum StreamTranscript {
     static func stream(name: String, text: [UInt8]) -> String {
         let host = Host()
         host.transcript += "document \(name)\n"
         do {
             try host.create()
-            for (index, piece) in ReplyAppends.split(text).enumerated() {
+            for (index, piece) in DocumentAppends.split(text).enumerated() {
                 try host.parse { parser, buffer in
                     piece.withUnsafeBufferPointer { bytes in
                         rmd_parser_append(parser, bytes.baseAddress, bytes.count, &buffer)
@@ -23,10 +23,10 @@ enum StreamTranscript {
                 try host.update()
             }
             try host.finish()
-            host.writeUnits()
+            host.writeElements()
             try host.reset(text)
             try host.finish()
-            host.writeUnits()
+            host.writeElements()
         } catch {
             host.transcript += "failed \(error.call) \(error.status)\n"
         }
@@ -40,21 +40,21 @@ private struct Failure: Error {
     let status: RmdStatus
 }
 
-/// The parser and the layout of one document, as a host app holds them.
+/// The parser and the content of one document, as a host app holds them.
 private final class Host {
     var transcript = ""
 
-    /// The id and the described units of each part, from top to bottom.
+    /// The id and the described elements of each part, from top to bottom.
     ///
-    /// Only the units that a change names are read again, as a host app does, so a change that
-    /// names too few of them leaves a stale unit here.
-    private var parts: [(id: UInt64, units: [String])] = []
+    /// Only the elements that a change names are read again, as a host app does, so a change that
+    /// names too few of them leaves a stale element here.
+    private var parts: [(id: UInt64, elements: [String])] = []
 
     private var parser: OpaquePointer?
-    private var layout: OpaquePointer?
+    private var content: OpaquePointer?
 
     deinit {
-        _ = rmd_reply_layout_free(&layout)
+        _ = rmd_document_content_free(&content)
         _ = rmd_parser_free(&parser)
     }
 
@@ -62,7 +62,7 @@ private final class Host {
         let isSupported = rmd_abi_version() == RMD_ABI_VERSION
         try check("rmd_abi_version", isSupported ? RMD_OK : RMD_UNSUPPORTED)
         try check("rmd_parser_create", rmd_parser_create(RMD_PARSER_MATH_ALL, &parser))
-        try check("rmd_reply_layout_create", rmd_reply_layout_create(&layout))
+        try check("rmd_document_content_create", rmd_document_content_create(&content))
     }
 
     /// Calls an export that changes the parser, and frees the patch that it can return.
@@ -93,8 +93,11 @@ private final class Host {
 
     /// Follows the parser and writes what changed.
     func update() throws(Failure) {
-        var change = RmdReplyChange()
-        try check("rmd_reply_layout_update", rmd_reply_layout_update(layout, parser, &change))
+        var change = RmdDocumentContentChange()
+        try check(
+            "rmd_document_content_update",
+            rmd_document_content_update(content, parser, &change)
+        )
         let removed = Array(UnsafeBufferPointer(start: change.removed, count: change.removed_count))
         parts.removeAll { removed.contains($0.id) }
         for part in UnsafeBufferPointer(start: change.parts, count: change.part_count) {
@@ -102,28 +105,28 @@ private final class Host {
                 switch part.change {
                 case RMD_PART_NEW: "new"
                 case RMD_PART_REPLACED: "replaced"
-                case RMD_PART_UNITS_CHANGED: "units"
+                case RMD_PART_ELEMENTS_CHANGED: "units"
                 default: "unknown"
                 }
             if part.change == RMD_PART_NEW {
                 parts.insert((part.id, []), at: part.index)
             }
-            let first = Int(part.first_unit)
-            let same = Int(part.same_unit_count)
-            let earlierEnd = parts[part.index].units.count - same
-            guard parts[part.index].id == part.id, first < part.unit_count - same,
+            let first = Int(part.first_element)
+            let same = Int(part.same_element_count)
+            let earlierEnd = parts[part.index].elements.count - same
+            guard parts[part.index].id == part.id, first < part.element_count - same,
                 first <= earlierEnd
             else {
                 throw Failure(call: "part \(part.id)", status: RMD_INVALID_ARGUMENT)
             }
             var changed: [String] = []
-            for index in first..<(part.unit_count - same) {
-                changed.append(try describeUnit(index, ofPart: part.index))
+            for index in first..<(part.element_count - same) {
+                changed.append(try describeElement(index, ofPart: part.index))
             }
-            parts[part.index].units.replaceSubrange(first..<earlierEnd, with: changed)
+            parts[part.index].elements.replaceSubrange(first..<earlierEnd, with: changed)
             transcript +=
                 "part \(part.id) at \(part.index) \(change) \(first)"
-                + " record \(part.first_record) of \(part.unit_count)"
+                + " record \(part.first_record) of \(part.element_count)"
                 + " same \(same)"
                 + " \(fnv1a(changed.joined().utf8))\n"
         }
@@ -135,19 +138,22 @@ private final class Host {
         }
     }
 
-    /// Writes the units that the changes so far leave.
-    func writeUnits() {
+    /// Writes the elements that the changes so far leave.
+    func writeElements() {
         for part in parts {
-            transcript += part.units.joined()
+            transcript += part.elements.joined()
         }
     }
 
-    private func describeUnit(_ index: Int, ofPart part: Int) throws(Failure) -> String {
-        var unit: OpaquePointer?
-        try check("rmd_reply_layout_unit", rmd_reply_layout_unit(layout, part, index, &unit))
-        defer { _ = rmd_layout_unit_free(&unit) }
-        var contents = RmdLayoutUnitContents()
-        try check("rmd_layout_unit_contents", rmd_layout_unit_contents(unit, &contents))
+    private func describeElement(_ index: Int, ofPart part: Int) throws(Failure) -> String {
+        var element: OpaquePointer?
+        try check(
+            "rmd_document_content_element",
+            rmd_document_content_element(content, part, index, &element)
+        )
+        defer { _ = rmd_text_element_free(&element) }
+        var contents = RmdTextElementContents()
+        try check("rmd_text_element_contents", rmd_text_element_contents(element, &contents))
         return describe(contents)
     }
 
@@ -158,50 +164,54 @@ private final class Host {
     }
 }
 
-/// Returns everything that a unit holds, with its text and its strings as digests.
-private func describe(_ unit: RmdLayoutUnitContents) -> String {
+/// Returns everything that an element holds, with its text and its strings as digests.
+private func describe(_ element: RmdTextElementContents) -> String {
     let content =
-        switch unit.content {
+        switch element.content {
         case RMD_PART_TEXT: "text"
         case RMD_PART_MARKER: "marker"
         case RMD_PART_CARD: "card"
         default: "unknown"
         }
     let direction =
-        switch unit.direction {
+        switch element.direction {
         case RMD_WRITING_DIRECTION_LEFT_TO_RIGHT: "left-to-right"
         case RMD_WRITING_DIRECTION_RIGHT_TO_LEFT: "right-to-left"
         case RMD_WRITING_DIRECTION_NATURAL: "natural"
         default: "unknown"
         }
-    let text = UnsafeBufferPointer(start: unit.text, count: unit.text_length)
-    let hasChildren = unit.first_child != RMD_NO_INDEX || unit.end_child != RMD_NO_INDEX
+    let text = UnsafeBufferPointer(start: element.text, count: element.text_length)
+    let hasChildren = element.first_child != RMD_NO_INDEX || element.end_child != RMD_NO_INDEX
     var lines = [
-        "unit \(unit.block) \(content) \(direction) first=\(unit.first_record)"
-            + " digits=\(unit.marker_digits)"
-            + " counts=\(unit.half_ems),\(unit.paragraph_count),\(unit.line_break_count)"
-            + " images=\(unit.has_images)"
-            + " strings=\(unit.string_count),\(unit.strings_length)"
-            + (hasChildren ? " children=\(unit.first_child)..\(unit.end_child)" : ""),
-        "  source \(unit.text_start)+\(unit.text_length) \(fnv1a(text))",
+        "unit \(element.block) \(content) \(direction) first=\(element.first_record)"
+            + " digits=\(element.marker_digits)"
+            + " counts=\(element.half_ems),\(element.paragraph_count),\(element.line_break_count)"
+            + " images=\(element.has_images)"
+            + " strings=\(element.string_count),\(element.strings_length)"
+            + (hasChildren ? " children=\(element.first_child)..\(element.end_child)" : ""),
+        "  source \(element.text_start)+\(element.text_length) \(fnv1a(text))",
     ]
-    for container in UnsafeBufferPointer(start: unit.containers, count: unit.container_count) {
+    for container in UnsafeBufferPointer(start: element.containers, count: element.container_count)
+    {
         let digits = container.marker_digits
         lines.append("  container \(container.record) \(container.position) \(digits)")
     }
-    for cut in UnsafeBufferPointer(start: unit.cuts, count: unit.cut_count) {
+    for cut in UnsafeBufferPointer(start: element.cuts, count: element.cut_count) {
         lines.append("  cut \(cut.record) \(cut.first_position) \(cut.marker_digits)")
     }
-    for quote in UnsafeBufferPointer(start: unit.open_quotes, count: unit.open_quote_count) {
+    for quote in UnsafeBufferPointer(start: element.open_quotes, count: element.open_quote_count) {
         lines.append("  open-quote \(quote)")
     }
-    let around = UnsafeBufferPointer(start: unit.card_containers, count: unit.card_container_count)
+    let around = UnsafeBufferPointer(
+        start: element.card_containers,
+        count: element.card_container_count
+    )
     lines += around.map { describe($0, as: "around") }
-    let records = UnsafeBufferPointer(start: unit.records, count: unit.record_count)
+    let records = UnsafeBufferPointer(start: element.records, count: element.record_count)
     lines += records.map { describe($0, as: "record") }
-    let strings = UnsafeBufferPointer(start: unit.strings, count: unit.strings_length)
+    let strings = UnsafeBufferPointer(start: element.strings, count: element.strings_length)
     var start = 0
-    for end in UnsafeBufferPointer(start: unit.string_ends, count: unit.string_count) {
+    for end in UnsafeBufferPointer(start: element.string_ends, count: element.string_count) {
         let string = strings[start..<Int(end)]
         lines.append("  string \(string.count) \(fnv1a(string))")
         start = Int(end)

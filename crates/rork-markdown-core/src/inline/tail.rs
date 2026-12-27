@@ -49,7 +49,7 @@ pub struct Label {
 
 /// What a tail needs to arrive before it can end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wait {
+pub enum MissingDelimiter {
     /// The `)` that ends the tail.
     Parenthesis,
     /// The byte that ends the title, and then a `)`.
@@ -95,14 +95,14 @@ impl Tail {
     }
 
     /// Returns what the tail needs to arrive before it can end.
-    pub fn wait(&self) -> Wait {
+    pub fn wait(&self) -> MissingDelimiter {
         match self {
             Self::Inline(Inline {
                 state: State::Title { close, .. },
                 ..
-            }) => Wait::Title(*close),
-            Self::Inline(_) => Wait::Parenthesis,
-            Self::Label(_) => Wait::Bracket,
+            }) => MissingDelimiter::Title(*close),
+            Self::Inline(_) => MissingDelimiter::Parenthesis,
+            Self::Label(_) => MissingDelimiter::Bracket,
         }
     }
 }

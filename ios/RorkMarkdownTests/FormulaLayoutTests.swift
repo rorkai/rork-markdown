@@ -7,9 +7,9 @@ import UIKit
 @MainActor
 private func mathDocument(
     style: LayoutStyle = TextSize.standard.style,
-    pause: @escaping ReplyLayout.HighlightPause = { _ in await suspendForever() }
-) -> ReplyDocument {
-    ReplyDocument(
+    pause: @escaping DocumentLayout.HighlightPause = { _ in await suspendForever() }
+) -> DocumentStorage {
+    DocumentStorage(
         width: LayoutSample.width,
         style: style,
         mathDelimiters: .all,
@@ -18,9 +18,9 @@ private func mathDocument(
 }
 
 @MainActor
-private func units(of document: ReplyDocument) -> [PlacedUnit] {
-    let reply = document.layout
-    return reply.units(in: CGRect(x: 0, y: -1, width: reply.width, height: reply.height + 2))
+private func fragments(of document: DocumentStorage) -> [PlacedFragment] {
+    let layout = document.layout
+    return layout.fragments(in: CGRect(x: 0, y: -1, width: layout.width, height: layout.height + 2))
 }
 
 /// Never returns, as a pause that no test ends.
@@ -42,17 +42,17 @@ func isTypeset(_ layout: CoreBlockLayout) -> Bool {
 func streamingFormulaMovesOnce() async throws {
     let start = "The roots are \\(r\\) and \\(s\\).\n\n$$\n"
     let formula = "x = \\frac{-b + \\sqrt{b^2 - 4ac}}{2a}\n"
-    let reply = start + formula + "$$\n\nMore text."
+    let text = start + formula + "$$\n\nMore text."
     let document = mathDocument()
     var above: Set<String> = []
     var edges: [CGFloat] = []
-    for length in start.count...reply.count {
-        document.update(text: String(reply.prefix(length)), isComplete: length == reply.count)
-        await document.layout.laidOut()
-        let units = units(of: document)
-        let text = try #require(units.first)
+    for length in start.count...text.count {
+        document.update(text: String(text.prefix(length)), isComplete: length == text.count)
+        await document.layout.waitForLayout()
+        let fragments = fragments(of: document)
+        let text = try #require(fragments.first)
         above.insert("\(text.top) \(text.layout.height)")
-        if units.count > 1, let edge = units[1].layout.horizontalInkExtent?.lowerBound,
+        if fragments.count > 1, let edge = fragments[1].layout.horizontalInkExtent?.lowerBound,
             edges.last != edge
         {
             edges.append(edge)
@@ -61,7 +61,7 @@ func streamingFormulaMovesOnce() async throws {
     #expect(above.count == 1)
     #expect(edges.count == 2)
     #expect(edges[0] < 5)
-    let layout = try #require(units(of: document)[1].layout as? CoreBlockLayout)
+    let layout = try #require(fragments(of: document)[1].layout as? CoreBlockLayout)
     let ink = try #require(layout.horizontalInkExtent)
     #expect(abs(ink.lowerBound + ink.upperBound - LayoutSample.width) < 2)
 }
@@ -72,15 +72,15 @@ func deepFormulaShowsItsSource() async throws {
     let document = mathDocument()
     let deep = "$$" + String(repeating: "{", count: 200) + "x"
     document.update(text: deep, isComplete: false)
-    await document.layout.laidOut()
-    let open = try #require(units(of: document).first?.layout as? CoreBlockLayout)
+    await document.layout.waitForLayout()
+    let open = try #require(fragments(of: document).first?.layout as? CoreBlockLayout)
     let codeFont = TextSize.standard.style.code.font
     #expect(open.glyphRuns(lines: open.lines.indices).allSatisfy { $0.font == codeFont })
     #expect(open.openFormulasShownAsSource == [0])
 
     document.update(text: "$$x$$", isComplete: true)
-    await document.layout.laidOut()
-    let closed = try #require(units(of: document).first?.layout as? CoreBlockLayout)
+    await document.layout.waitForLayout()
+    let closed = try #require(fragments(of: document).first?.layout as? CoreBlockLayout)
     #expect(isTypeset(closed))
 }
 
@@ -90,7 +90,7 @@ func formulaKeepsTheSourceItShowed() throws {
     let fonts = try CoreFontState()
     let mathGlyphs = try [[], [0], [0, 10]].map { (sourceFormulas: Set<UInt32>) in
         let layout = try CoreBlockLayout(
-            unit: document.units[0],
+            element: document.elements[0],
             style: TextSize.standard.style,
             width: LayoutSample.width,
             fonts: fonts,
@@ -114,8 +114,8 @@ func tallFormulaDrawsInPieces(before text: String, size: TextSize) async throws 
     let alignment = "\\begin{aligned}" + rows.joined(separator: " \\\\ ") + "\\end{aligned}"
     let document = mathDocument(style: size.style)
     document.update(text: text + "\\(\\sqrt{\(alignment)}\\)", isComplete: true)
-    await document.layout.laidOut()
-    let layout = try #require(units(of: document).first?.layout as? CoreBlockLayout)
+    await document.layout.waitForLayout()
+    let layout = try #require(fragments(of: document).first?.layout as? CoreBlockLayout)
     try #require(isTypeset(layout))
     try #require(layout.formulaCards.isEmpty)
     try #require(layout.height > 1_000)
@@ -146,8 +146,8 @@ func radicalBarMeetsItsSign(scale: CGFloat) async throws {
         style.body.font = .systemFont(ofSize: size)
         let document = mathDocument(style: style)
         document.update(text: "\\(\\sqrt{x}\\)", isComplete: true)
-        await document.layout.laidOut()
-        let layout = try #require(units(of: document).first?.layout as? CoreBlockLayout)
+        await document.layout.waitForLayout()
+        let layout = try #require(fragments(of: document).first?.layout as? CoreBlockLayout)
         let bar = try #require(
             layout.rectangles(lines: layout.lines.indices, scale: scale).first { $0.kind == .rule }
         )
@@ -184,9 +184,9 @@ func spaceBelowIsThatOfTheBlock() async throws {
     style.mathBlockPadding = .zero
     let document = mathDocument(style: style)
     document.update(text: "# A\n\nB\n\n$$x$$\n\nC\n\n## D\n\nE", isComplete: true)
-    await document.layout.laidOut()
-    let units = units(of: document)
-    let gaps = zip(units, units.dropFirst()).map { $1.top - $0.top - $0.layout.height }
+    await document.layout.waitForLayout()
+    let fragments = fragments(of: document)
+    let gaps = zip(fragments, fragments.dropFirst()).map { $1.top - $0.top - $0.layout.height }
     #expect(gaps == [21, 10, 32, 10, 10])
 }
 
@@ -197,9 +197,9 @@ func formulaColorIsThatOfItsTextOrTheStyle() async throws {
     func colors(style: LayoutStyle) async -> [UIColor] {
         let document = mathDocument(style: style)
         document.update(text: text, isComplete: true)
-        await document.layout.laidOut()
-        return units(of: document).flatMap { unit -> [UIColor] in
-            guard let layout = unit.layout as? CoreBlockLayout else {
+        await document.layout.waitForLayout()
+        return fragments(of: document).flatMap { fragment -> [UIColor] in
+            guard let layout = fragment.layout as? CoreBlockLayout else {
                 return []
             }
             return layout.glyphRuns(lines: layout.lines.indices).map(\.color)
@@ -231,8 +231,8 @@ func waitingTextShowsAfterThePause() async throws {
         }
     }
     func text() async -> [String] {
-        await document.layout.laidOut()
-        return units(of: document).map(\.layout.text)
+        await document.layout.waitForLayout()
+        return fragments(of: document).map(\.layout.text)
     }
     document.append("The sum $a + b")
     #expect(await text() == ["The sum "])
@@ -251,7 +251,7 @@ func waitingTextShowsAfterThePause() async throws {
 
     document.append("$")
     #expect(await text() == ["The sum \u{2066}a + b + c + d\u{2069}"])
-    let layout = try #require(units(of: document).first?.layout as? CoreBlockLayout)
+    let layout = try #require(fragments(of: document).first?.layout as? CoreBlockLayout)
     #expect(isTypeset(layout))
 }
 
@@ -261,8 +261,8 @@ func sourceOfOneFormulaLeavesTheOthersTypeset() async throws {
     let deep = String(repeating: "{", count: 200) + "x" + String(repeating: "}", count: 200)
     let document = mathDocument()
     document.update(text: "> $x$\n>\n> $$\(deep)$$\n>\n> $z$", isComplete: true)
-    await document.layout.laidOut()
-    let quote = try #require(units(of: document).first?.layout as? CoreBlockLayout)
+    await document.layout.waitForLayout()
+    let quote = try #require(fragments(of: document).first?.layout as? CoreBlockLayout)
     let codeFont = TextSize.standard.style.code.font
     let showsSource = quote.lines.indices.map { line in
         quote.glyphRuns(lines: line..<line + 1).contains { $0.font == codeFont }
@@ -292,8 +292,8 @@ func sourceOfADisplayFormulaWraps(after start: String) async throws {
 func openInlineFormulaBeforeDisplayFormulaIsTypeset() async throws {
     let document = mathDocument()
     document.update(text: "> $x$ in \\(y\n> $$z", isComplete: false)
-    await document.layout.laidOut()
-    let quote = try #require(units(of: document).first?.layout as? CoreBlockLayout)
+    await document.layout.waitForLayout()
+    let quote = try #require(fragments(of: document).first?.layout as? CoreBlockLayout)
     #expect(isTypeset(quote))
 }
 
@@ -308,13 +308,13 @@ func codeFontGivesFormulasNoHeight() async throws {
         style.codeSpan.font = style.code.font
         let document = mathDocument(style: style)
         document.update(text: text, isComplete: true)
-        await document.layout.laidOut()
-        heights.append(units(of: document).map(\.layout.height))
+        await document.layout.waitForLayout()
+        heights.append(fragments(of: document).map(\.layout.height))
     }
     #expect(heights[0] == heights[1])
 }
 
-/// Returns the layout of the first unit of a document.
+/// Returns the layout of the first fragment of a document.
 @MainActor
 private func firstLayout(
     of text: String,
@@ -322,8 +322,8 @@ private func firstLayout(
 ) async throws -> CoreBlockLayout {
     let document = mathDocument()
     document.update(text: text, isComplete: isComplete)
-    await document.layout.laidOut()
-    return try #require(units(of: document).first?.layout as? CoreBlockLayout)
+    await document.layout.waitForLayout()
+    return try #require(fragments(of: document).first?.layout as? CoreBlockLayout)
 }
 
 @MainActor
@@ -385,8 +385,8 @@ func displayFormulaLeavesTheMarkerOfItsItemAlone() async throws {
     let document = mathDocument(style: style)
     let terms = (0..<20).map { "x_{\($0)}" }.joined(separator: " + ")
     document.update(text: "1. Text\n2. $$x$$\n3. $$\(terms)$$", isComplete: true)
-    await document.layout.laidOut()
-    let items = units(of: document).map(\.layout)
+    await document.layout.waitForLayout()
+    let items = fragments(of: document).map(\.layout)
     try #require(items.count == 3)
     let starts = items[..<2].map { item in
         item.caretRect(at: (item.text as NSString).range(of: "\t").location + 1).minX
@@ -409,8 +409,8 @@ func formulaBelowANestedTable(start: String) async throws {
         + ["| Day |", "| --- |", "| One |", "", "$$\(formula)$$"].joined(separator: "\n" + indent)
     let document = mathDocument()
     document.update(text: text, isComplete: true)
-    await document.layout.laidOut()
-    let below = try #require(units(of: document).last)
+    await document.layout.waitForLayout()
+    let below = try #require(fragments(of: document).last)
     #expect(below.card == nil && below.layout.text == formula)
     #expect(below.layout.formulas.map(\.showsSource) == [false])
 }

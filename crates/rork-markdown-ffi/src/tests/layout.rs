@@ -12,8 +12,8 @@ use super::*;
 
 mod block_text;
 mod formulas;
+mod fragment;
 pub(super) mod row;
-mod unit;
 
 /// A paragraph style without a width, so that lines end only where the text ends a line, and
 /// without indents or tab stops.
@@ -274,7 +274,7 @@ impl Fonts {
         add(self.state(), Some(source), variations)
     }
 
-    fn lay_out(&self, text: &str, runs: &[RmdStyleRun]) -> (RmdStatus, *mut RmdDisplayList) {
+    fn layout(&self, text: &str, runs: &[RmdStyleRun]) -> (RmdStatus, *mut RmdDisplayList) {
         create(self.state(), text.as_bytes(), runs, Some(&STYLE))
     }
 }
@@ -571,9 +571,9 @@ fn a_paragraph_becomes_a_display_list_that_outlives_its_fonts() {
     };
     assert_eq!(fonts.add(&sources[0].source(), &[weight]), (RMD_OK, 0));
     assert_eq!(fonts.add(&sources[1].source(), &[]), (RMD_OK, 1));
-    let (status, display_list) = fonts.lay_out("abc def", &[run(0..4, 0, 7), run(4..7, 1, 9)]);
+    let (status, display_list) = fonts.layout("abc def", &[run(0..4, 0, 7), run(4..7, 1, 9)]);
     assert_eq!(status, RMD_OK);
-    let (status, empty) = fonts.lay_out("", &[]);
+    let (status, empty) = fonts.layout("", &[]);
     assert_eq!(status, RMD_OK);
     drop(fonts);
     assert_eq!(
@@ -604,7 +604,7 @@ fn a_font_state_lays_out_on_several_threads_at_once() {
         let threads: Vec<_> = (0..3)
             .map(|_| {
                 scope.spawn(|| {
-                    let (status, display_list) = fonts.lay_out("abc def", &[run(0..7, 0, 0)]);
+                    let (status, display_list) = fonts.layout("abc def", &[run(0..7, 0, 0)]);
                     assert_eq!(status, RMD_OK);
                     take_line_groups(display_list)
                 })
@@ -634,7 +634,7 @@ fn the_pool_keeps_four_typesetters_from_paragraphs_of_at_most_1_kib() {
     let long = "abcd ".repeat(205);
     for (text, pooled) in [(&long[..], 0), (&long[..1024], 1)] {
         let len = u32::try_from(text.len()).unwrap();
-        let (status, display_list) = fonts.lay_out(text, &[run(0..len, 0, 0)]);
+        let (status, display_list) = fonts.layout(text, &[run(0..len, 0, 0)]);
         assert_eq!(status, RMD_OK);
         take_line_groups(display_list);
         assert_eq!(state.pooled(), pooled);
@@ -1027,7 +1027,7 @@ fn the_other_layout_exports_reject_a_null_argument_and_empty_their_outputs() {
     let source = TestSource::new(tables());
     let fonts = Fonts::new();
     assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
-    let (status, mut display_list) = fonts.lay_out("abc", &[run(0..3, 0, 0)]);
+    let (status, mut display_list) = fonts.layout("abc", &[run(0..3, 0, 0)]);
     assert_eq!(status, RMD_OK);
     let mut count = MaybeUninit::new(usize::MAX);
     let mut bytes = MaybeUninit::new(ptr::dangling());
@@ -1345,7 +1345,7 @@ fn a_display_list_finds_its_carets_and_the_rectangles_of_its_text() {
     // SAFETY: The display list came from `rmd_display_list_create`, and nothing reads its bytes.
     let status = unsafe { rmd_display_list_free(Some(&mut display_list)) };
     assert_eq!(status, RMD_OK);
-    let (status, empty) = fonts.lay_out("", &[]);
+    let (status, empty) = fonts.layout("", &[]);
     assert_eq!(status, RMD_OK);
     assert_eq!(
         closest(empty, 1.0, 1.0),
@@ -1498,7 +1498,7 @@ fn a_fallback_provider_is_released_once_when_it_is_replaced_cleared_or_freed() {
         set_provider(fonts.state(), Some(&providers[0].provider())),
         RMD_OK
     );
-    let (status, display_list) = fonts.lay_out("abc", &[run(0..3, 0, 0)]);
+    let (status, display_list) = fonts.layout("abc", &[run(0..3, 0, 0)]);
     assert_eq!(status, RMD_OK);
     take_line_groups(display_list);
     assert_eq!(released(), [0, 0, 0]);
@@ -1671,7 +1671,7 @@ fn a_break_iterator_is_released_once_when_it_is_replaced_cleared_or_freed() {
     let fonts = Fonts::new();
     assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
     set(&fonts, 0);
-    let (status, display_list) = fonts.lay_out("กข", &[run(0..6, 0, 0)]);
+    let (status, display_list) = fonts.layout("กข", &[run(0..6, 0, 0)]);
     assert_eq!(status, RMD_OK);
     take_line_groups(display_list);
     assert_eq!(released(), [0, 0, 0]);
@@ -1690,7 +1690,7 @@ fn a_break_iterator_is_released_once_when_it_is_replaced_cleared_or_freed() {
         RMD_OK
     );
     assert_eq!(released(), [1, 1, 1]);
-    let (status, display_list) = fonts.lay_out("กข", &[run(0..6, 0, 0)]);
+    let (status, display_list) = fonts.layout("กข", &[run(0..6, 0, 0)]);
     assert_eq!(status, RMD_OK);
     take_line_groups(display_list);
     set(&fonts, 0);
@@ -1727,13 +1727,13 @@ fn a_fallback_provider_can_add_the_font_it_picks_while_the_layout_that_asks_wait
         set_provider(fonts.state(), Some(&provider.provider())),
         RMD_OK
     );
-    let lay_out = || {
-        let (status, display_list) = fonts.lay_out("aΩa", &[run(0..4, 0, 0)]);
+    let layout = || {
+        let (status, display_list) = fonts.layout("aΩa", &[run(0..4, 0, 0)]);
         assert_eq!(status, RMD_OK);
         run_fonts(display_list)
     };
-    let laid_out: Vec<Vec<u32>> = thread::scope(|scope| {
-        let threads: Vec<_> = (0..2).map(|_| scope.spawn(lay_out)).collect();
+    let found: Vec<Vec<u32>> = thread::scope(|scope| {
+        let threads: Vec<_> = (0..2).map(|_| scope.spawn(layout)).collect();
         threads
             .into_iter()
             .map(|thread| thread.join().unwrap())
@@ -1741,11 +1741,11 @@ fn a_fallback_provider_can_add_the_font_it_picks_while_the_layout_that_asks_wait
     });
     let calls = provider.calls();
     assert!((1..=2).contains(&calls));
-    assert!(laid_out.windows(2).all(|pair| pair[0] == pair[1]));
-    let picked = laid_out[0][1];
-    assert_eq!(laid_out[0], [0, picked, 0]);
+    assert!(found.windows(2).all(|pair| pair[0] == pair[1]));
+    let picked = found[0][1];
+    assert_eq!(found[0], [0, picked, 0]);
     assert!((1..=2).contains(&picked));
-    assert_eq!(lay_out(), [0, picked, 0]);
+    assert_eq!(layout(), [0, picked, 0]);
     assert_eq!(provider.calls(), calls);
     drop(fonts);
     assert_eq!(provider.contexts_released(), 1);
@@ -1765,7 +1765,7 @@ fn a_cluster_that_the_picked_font_cannot_show_takes_a_font_that_the_cascade_list
         set_provider(fonts.state(), Some(&provider.provider())),
         RMD_OK
     );
-    let (status, display_list) = fonts.lay_out("aΩ", &[run(0..3, 0, 0)]);
+    let (status, display_list) = fonts.layout("aΩ", &[run(0..3, 0, 0)]);
     assert_eq!(status, RMD_OK);
     assert_eq!(run_fonts(display_list), [0, 2]);
     assert_eq!(provider.calls(), 2);
@@ -1808,7 +1808,7 @@ fn a_character_that_a_font_maps_outside_its_character_set_takes_a_fallback_font(
         set_provider(fonts.state(), Some(&provider.provider())),
         RMD_OK
     );
-    let (status, display_list) = fonts.lay_out("az", &[run(0..2, 0, 0)]);
+    let (status, display_list) = fonts.layout("az", &[run(0..2, 0, 0)]);
     assert_eq!(status, RMD_OK);
     assert_eq!(run_fonts(display_list), [0, 1]);
     assert_eq!(provider.calls(), 1);
@@ -1902,9 +1902,9 @@ fn an_injected_panic_in_a_layout_export_empties_its_outputs_and_frees_what_it_in
     assert_eq!(outcome, (RMD_PANIC, Vec::new(), 0));
 
     let runs = [run(0..3, 0, 0)];
-    let outcome = inject(Function::DisplayListCreate, || fonts.lay_out("abc", &runs));
+    let outcome = inject(Function::DisplayListCreate, || fonts.layout("abc", &runs));
     assert_eq!(outcome, (RMD_PANIC, ptr::null_mut()));
-    let (status, mut display_list) = fonts.lay_out("abc", &runs);
+    let (status, mut display_list) = fonts.layout("abc", &runs);
     assert_eq!(status, RMD_OK);
 
     let mut count = MaybeUninit::new(usize::MAX);

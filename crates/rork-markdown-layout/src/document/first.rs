@@ -10,7 +10,7 @@ use super::{
     BlockLayoutResult, CardInsets, DocumentLayout, DocumentLayoutChange, DocumentStyle, Fragment,
     FrameHost, Host, MeasuredTable, TextElement,
 };
-use crate::table::TableRoom;
+use crate::table::AvailableTableWidth;
 
 /// How much of a document has been laid out and shown.
 #[derive(Debug, Default)]
@@ -35,7 +35,7 @@ enum FirstFrame {
     /// The layout from the top left blocks with estimated heights.
     LacksBlocks,
     /// A view laid out its visible area.
-    IsLaidOut,
+    HasLayout,
 }
 
 impl FirstLayout {
@@ -48,7 +48,7 @@ impl FirstLayout {
     /// Records that a view lays out its visible area, and returns whether it does so for the first
     /// time.
     pub(super) fn start_frame(&mut self) -> bool {
-        std::mem::replace(&mut self.frame, FirstFrame::IsLaidOut) != FirstFrame::IsLaidOut
+        std::mem::replace(&mut self.frame, FirstFrame::HasLayout) != FirstFrame::HasLayout
     }
 }
 
@@ -105,7 +105,7 @@ struct RecentBlock<T> {
     appearance: u64,
     source_formulas: Arc<Vec<u32>>,
     card_insets: CardInsets,
-    table_room: Option<TableRoom>,
+    available_table_width: Option<AvailableTableWidth>,
     fragments: Vec<Fragment<T>>,
     table: Option<MeasuredTable>,
 }
@@ -126,7 +126,7 @@ impl<T: Clone> RecentLayouts<T> {
                 && (Arc::ptr_eq(&block.style, &request.style) || block.style == request.style)
                 && block.source_formulas == request.source_formulas
                 && block.card_insets == request.card_insets
-                && block.table_room == request.table_room()
+                && block.available_table_width == request.available_table_width()
                 && block.fragments.len() == elements.len()
                 && block
                     .fragments
@@ -155,7 +155,7 @@ impl<T: Clone> RecentLayouts<T> {
             appearance,
             source_formulas: Arc::clone(&request.source_formulas),
             card_insets: request.card_insets.clone(),
-            table_room: request.table_room(),
+            available_table_width: request.available_table_width(),
             fragments: result.fragments.clone(),
             table: result.table.clone(),
         });
@@ -179,7 +179,7 @@ impl<T> DocumentLayout<T> {
             && match self.first_layout.frame {
                 FirstFrame::Waits => !self.first_layout.has_fragments,
                 FirstFrame::LacksBlocks => true,
-                FirstFrame::IsLaidOut => false,
+                FirstFrame::HasLayout => false,
             }
     }
 

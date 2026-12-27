@@ -20,14 +20,14 @@ final class CustomBlockHost {
     var receivedRevision: UInt64?
 
     /// The size that ``layoutIfNeeded(at:)`` last laid the view out at, or `nil` if it has not.
-    private(set) var laidOutSize: CGSize?
+    private(set) var layoutSize: CGSize?
 
     let controller: RendererHostingController?
     private let root: AnyView?
     private let renderer: CodeBlockRenderer?
 
     /// The end of the block's code that the UIKit view received.
-    private var received = CodePlace.start
+    private var received = CodeLocation.start
 
     /// Whether that code ends with a line break that the view gets only once more code follows.
     private var holdsLineBreak = false
@@ -109,14 +109,14 @@ final class CustomBlockHost {
     /// view is hidden keeps it out of the turn that moves the blocks below. Doing it in the layout
     /// pass that shows the view lets the pass time it.
     func layoutIfNeeded(at size: CGSize) {
-        guard laidOutSize != size else {
+        guard layoutSize != size else {
             return
         }
         UIView.performWithoutAnimation {
             view.bounds.size = size
             view.layoutIfNeeded()
         }
-        laidOutSize = size
+        layoutSize = size
     }
 
     /// Gives a UIKit view the code of its block that arrived since its last call.
@@ -127,14 +127,14 @@ final class CustomBlockHost {
     ///
     /// - Parameters:
     ///   - id: The id of the block.
-    ///   - reply: The document that holds the block.
+    ///   - layout: The document that holds the block.
     /// - Returns: `false` if the code that the view received changed, or if the new code
     ///   continues its last character, so that the view needs replacing.
-    func appendCode(ofBlock id: UInt64, in reply: ReplyLayout) -> Bool {
+    func appendCode(ofBlock id: UInt64, in layout: DocumentLayout) -> Bool {
         guard let renderer else {
             return true
         }
-        guard let code = reply.code(ofBlock: id, after: received) else {
+        guard let code = layout.code(ofBlock: id, after: received) else {
             return false
         }
         var scalars = String.UnicodeScalarView()

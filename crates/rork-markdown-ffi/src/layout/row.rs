@@ -2,20 +2,20 @@
 //!
 //! The columns of a table are as wide as the text of their cells asks for, so a host lays out a row
 //! in two steps. `rmd_table_row_create` lays out the cells on lines that do not wrap, and
-//! `rmd_table_measures_create` takes the widths of their text. `rmd_unit_layout_create_row` then
-//! puts the cells in the columns, and lays out again only those whose lines wrap.
+//! `rmd_table_measures_create` takes the widths of their text. `rmd_layout_fragment_create_row`
+//! then puts the cells in the columns, and lays out again only those whose lines wrap.
 
 use std::mem::{self, MaybeUninit};
 use std::ptr;
 use std::sync::Arc;
 
 use rork_markdown_layout::display_list::WritingDirection;
+use rork_markdown_layout::fragment::{RowCell, RowMetrics, TextWidths, layout_row};
 use rork_markdown_layout::table::{CellWidths, RowWidths, row_direction};
-use rork_markdown_layout::unit::{RowCell, RowMetrics, TextWidths, lay_out_row};
 
-use super::unit::{TextLayout, line_groups, paragraphs};
-use super::unit_text::{ParagraphLayout, RmdUnit, UnitText};
-use super::{RmdFontState, RmdUnitLayout, values};
+use super::attributed_text::{AttributedText, ParagraphLayout, RmdLayoutInput};
+use super::fragment::{TextLayout, line_groups, paragraphs};
+use super::{RmdFontState, RmdLayoutFragment, values};
 use crate::{Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RmdStatus};
 use crate::{clear, guarded, panic_if_selected};
 
@@ -94,12 +94,12 @@ impl RmdTableRow {
 
 /// Lays out the cells of a table row on lines that do not wrap.
 ///
-/// `unit` is a unit with `cells`, or an empty one. Each cell lays out alone, as
-/// `rmd_unit_layout_create` does it, and the widths and the tail indents above 0 in the styles of
-/// the unit do not count.
+/// `input` is an input with `cells`, or an empty one. Each cell lays out alone, as
+/// `rmd_layout_fragment_create` does it, and the widths and the tail indents above 0 in the styles
+/// of the input do not count.
 ///
 /// The caller owns the row and releases it with `rmd_table_row_free`. It keeps no pointer to the
-/// unit or the state. The call fails as `rmd_unit_layout_create` does. It also returns
+/// input or the state. The call fails as `rmd_layout_fragment_create` does. It also returns
 /// `RMD_INVALID_ARGUMENT` for text without `cells`, and when the cells have an unknown alignment,
 /// a font that the state does not hold, or offsets that are not in the order of the text. A formula
 /// that lies in no cell gives the same status, and so does an attachment or a shape. A panic leaves
@@ -107,25 +107,25 @@ impl RmdTableRow {
 ///
 /// # Safety
 ///
-/// `state` and `unit` keep the promises that `rmd_unit_layout_create` asks for. `out_row` is null
-/// or points to aligned storage for a pointer, which may be uninitialized and which nothing else
-/// reads or writes until the call returns.
+/// `state` and `input` keep the promises that `rmd_layout_fragment_create` asks for. `out_row` is
+/// null or points to aligned storage for a pointer, which may be uninitialized and which nothing
+/// else reads or writes until the call returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_table_row_create(
     state: Option<&RmdFontState>,
-    unit: Option<&RmdUnit>,
+    input: Option<&RmdLayoutInput>,
     out_row: Option<&mut MaybeUninit<*mut RmdTableRow>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
         let out_row = clear(out_row, ptr::null_mut());
-        let (Some(state), Some(unit), Some(out_row)) = (state, unit, out_row) else {
+        let (Some(state), Some(input), Some(out_row)) = (state, input, out_row) else {
             return RMD_INVALID_ARGUMENT;
         };
         // SAFETY: The caller guarantees what `read` asks for until the call returns.
         let row = unsafe {
-            unit.read(|unit| {
+            input.read(|attributed_text| {
                 panic_if_selected(Function::TableRowCreate);
-                state.measure_row(unit)
+                state.measure_row(attributed_text)
             })
         };
         match row {
@@ -142,8 +142,8 @@ pub unsafe extern "C" fn rmd_table_row_create(
 ///
 /// A null `row` returns `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing and
 /// returns `RMD_OK`. If freeing it panics, the call returns `RMD_PANIC` and the pointer is null
-/// anyway. The call may run on any thread. The layouts that `rmd_unit_layout_create_row` made from
-/// the row stay valid.
+/// anyway. The call may run on any thread. The layouts that `rmd_layout_fragment_create_row` made
+/// from the row stay valid.
 ///
 /// # Safety
 ///
@@ -169,51 +169,51 @@ pub unsafe extern "C" fn rmd_table_row_free(row: Option<&mut *mut RmdTableRow>) 
 
 /// Lays out a table row in the columns of its table.
 ///
-/// The layout holds the lines of all cells in the order of the text, so the lines of the second
+/// The fragment holds the lines of all cells in the order of the text, so the lines of the second
 /// cell follow those of the first one although they lie beside them. A cell without text has a line
 /// too, whose display list holds a character that is not in the text of the row. The first lines of
 /// the cells share a baseline, and each line lies where the alignment of its cell puts the text
 /// without the white space at its end. White space can reach past the column, and the backgrounds
 /// and the links end at its edges.
 ///
-/// The height holds the ink of every cell, clear of the lines around the row. The layout does not
+/// The height holds the ink of every cell, clear of the lines around the row. The fragment does not
 /// hold those lines or the background of a header row, which the host draws.
 ///
-/// `row` is null or holds the same unit, laid out by the same state. A cell that fits its column
+/// `row` is null or holds the same input, laid out by the same state. A cell that fits its column
 /// then keeps its lines, also when the state got another fallback provider since. Otherwise the
 /// core lays out each cell in its column.
 ///
 /// With a `least_wrapping_width` above 0, the columns can be too narrow for the row. When text
 /// would wrap in a column narrower than that, or a part of a formula that no line can break is
-/// wider than its column, the call returns `RMD_OK` and leaves `*out_layout` null. It stops at the
-/// first such cell and reports no error of the cells after it.
+/// wider than its column, the call returns `RMD_OK` and leaves `*out_fragment` null. It stops at
+/// the first such cell and reports no error of the cells after it.
 ///
-/// The caller owns the layout and releases it with `rmd_unit_layout_free`. The call fails as
+/// The caller owns the fragment and releases it with `rmd_layout_fragment_free`. The call fails as
 /// `rmd_table_row_create` does. It also returns `RMD_INVALID_ARGUMENT` when `placement` is null,
 /// has fewer cells than the row or a value that is not finite or, for a width, negative, and when
 /// `row` has another number of cells. Only the `text_width` of a cell can be infinite. A panic
-/// leaves `*out_layout` null, and there is nothing to free.
+/// leaves `*out_fragment` null, and there is nothing to free.
 ///
 /// # Safety
 ///
-/// `state` and `unit` keep the promises that `rmd_unit_layout_create` asks for. `row` is null or a
-/// row from `rmd_table_row_create` that is not being freed. `placement` is null or points to a
+/// `state` and `input` keep the promises that `rmd_layout_fragment_create` asks for. `row` is null
+/// or a row from `rmd_table_row_create` that is not being freed. `placement` is null or points to a
 /// readable value whose `cells` point to `cell_count` readable values unless that is 0, and they
-/// stay unchanged until the call returns. `out_layout` is null or points to aligned storage for a
+/// stay unchanged until the call returns. `out_fragment` is null or points to aligned storage for a
 /// pointer, which may be uninitialized and which nothing else reads or writes until the call
 /// returns.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_unit_layout_create_row(
+pub unsafe extern "C" fn rmd_layout_fragment_create_row(
     state: Option<&RmdFontState>,
-    unit: Option<&RmdUnit>,
+    input: Option<&RmdLayoutInput>,
     row: Option<&RmdTableRow>,
     placement: Option<&RmdRowPlacement>,
-    out_layout: Option<&mut MaybeUninit<*mut RmdUnitLayout>>,
+    out_fragment: Option<&mut MaybeUninit<*mut RmdLayoutFragment>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let out_layout = clear(out_layout, ptr::null_mut());
-        let (Some(state), Some(unit), Some(placement), Some(out_layout)) =
-            (state, unit, placement, out_layout)
+        let out_fragment = clear(out_fragment, ptr::null_mut());
+        let (Some(state), Some(input), Some(placement), Some(out_fragment)) =
+            (state, input, placement, out_fragment)
         else {
             return RMD_INVALID_ARGUMENT;
         };
@@ -224,15 +224,16 @@ pub unsafe extern "C" fn rmd_unit_layout_create_row(
             return RMD_INVALID_ARGUMENT;
         };
         // SAFETY: The caller guarantees what `read` asks for until the call returns.
-        let layout = unsafe {
-            unit.read(|unit| {
-                panic_if_selected(Function::UnitLayoutCreateRow);
-                state.lay_out_row(unit, row, placement, cells)
+        let fragment = unsafe {
+            input.read(|attributed_text| {
+                panic_if_selected(Function::LayoutFragmentCreateRow);
+                state.layout_row(attributed_text, row, placement, cells)
             })
         };
-        match layout {
-            Ok(layout) => {
-                *out_layout = layout.map_or(ptr::null_mut(), |row| Box::into_raw(Box::new(row)));
+        match fragment {
+            Ok(fragment) => {
+                *out_fragment =
+                    fragment.map_or(ptr::null_mut(), |row| Box::into_raw(Box::new(row)));
                 RMD_OK
             }
             Err(status) => status,
@@ -255,11 +256,11 @@ impl RmdRowPlacement {
 
 impl RmdFontState {
     /// Lays out the cells of a row on lines that do not wrap.
-    fn measure_row(&self, unit: &UnitText<'_>) -> Result<RmdTableRow, RmdStatus> {
-        let texts = self.cell_texts(unit)?;
+    fn measure_row(&self, attributed_text: &AttributedText<'_>) -> Result<RmdTableRow, RmdStatus> {
+        let texts = self.cell_texts(attributed_text)?;
         let cells = texts
             .iter()
-            .map(|cell| Ok(Arc::new(self.lay_out_text(cell)?)));
+            .map(|cell| Ok(Arc::new(self.layout_text(cell)?)));
         Ok(RmdTableRow {
             cells: cells.collect::<Result<_, RmdStatus>>()?,
             direction: row_direction(texts.iter().map(|cell| cell.text)),
@@ -268,14 +269,14 @@ impl RmdFontState {
 
     /// Lays out a row in the columns that `places` give, or returns `None` when they are too narrow
     /// for it.
-    fn lay_out_row(
+    fn layout_row(
         &self,
-        unit: &UnitText<'_>,
+        attributed_text: &AttributedText<'_>,
         measured: Option<&RmdTableRow>,
         placement: &RmdRowPlacement,
         places: &[RmdCellPlacement],
-    ) -> Result<Option<RmdUnitLayout>, RmdStatus> {
-        let texts = self.cell_texts(unit)?;
+    ) -> Result<Option<RmdLayoutFragment>, RmdStatus> {
+        let texts = self.cell_texts(attributed_text)?;
         if places.len() < texts.len() || measured.is_some_and(|row| row.cells.len() != texts.len())
         {
             return Err(RMD_INVALID_ARGUMENT);
@@ -284,21 +285,21 @@ impl RmdFontState {
         for (column, (text, place)) in texts.into_iter().zip(places).enumerate() {
             let known = measured.map(|row| Arc::clone(&row.cells[column]));
             let least = placement.least_wrapping_width;
-            let Some(cell) = self.lay_out_cell(text, known, place, least)? else {
+            let Some(cell) = self.layout_cell(text, known, place, least)? else {
                 return Ok(None);
             };
             cells.push(cell);
         }
-        Ok(Some(row_layout(unit, &cells, placement, places)))
+        Ok(Some(row_layout(attributed_text, &cells, placement, places)))
     }
 
     /// Lays out a cell in its column, or returns `None` when the column is too narrow for it.
     ///
     /// `known` is the cell on lines that do not wrap. Without it, the cell lays out so only when it
     /// may fit its column or can need a wider one.
-    fn lay_out_cell(
+    fn layout_cell(
         &self,
-        mut text: UnitText<'_>,
+        mut text: AttributedText<'_>,
         known: Option<Arc<TextLayout>>,
         place: &RmdCellPlacement,
         least_wrapping_width: f64,
@@ -308,7 +309,7 @@ impl RmdFontState {
         let can_need_room = is_estimate && !(can_wrap && text.formulas.is_empty());
         let unwrapped = match known {
             None if can_need_room || place.text_width <= place.width => {
-                Some(Arc::new(self.lay_out_text(&text)?))
+                Some(Arc::new(self.layout_text(&text)?))
             }
             known => known,
         };
@@ -326,17 +327,17 @@ impl RmdFontState {
         } else {
             f64::INFINITY
         });
-        Ok(Some(Arc::new(self.lay_out_text(&text)?)))
+        Ok(Some(Arc::new(self.layout_text(&text)?)))
     }
 }
 
 /// Joins the cells of a row that are laid out in their columns.
 fn row_layout(
-    unit: &UnitText<'_>,
+    attributed_text: &AttributedText<'_>,
     cells: &[Arc<TextLayout>],
     placement: &RmdRowPlacement,
     places: &[RmdCellPlacement],
-) -> RmdUnitLayout {
+) -> RmdLayoutFragment {
     let groups: Vec<_> = cells
         .iter()
         .map(|cell| line_groups(&cell.paragraphs))
@@ -349,9 +350,9 @@ fn row_layout(
     let row_cells: Vec<_> = cells
         .iter()
         .zip(&own_paragraphs)
-        .zip(unit.cells.iter().zip(places))
+        .zip(attributed_text.cells.iter().zip(places))
         .map(|((cell, paragraphs), (text, place))| RowCell {
-            layout: &cell.layout,
+            fragment: &cell.fragment,
             paragraphs,
             range: text.range.clone(),
             alignment: text.alignment,
@@ -365,12 +366,12 @@ fn row_layout(
         border_width: placement.border_width,
         is_right_to_left: placement.is_right_to_left,
     };
-    let layout = lay_out_row(&row_cells, &metrics);
+    let fragment = layout_row(&row_cells, &metrics);
     let mut row = TextLayout {
-        layout,
+        fragment,
         ..TextLayout::default()
     };
-    for (cell, text) in cells.iter().zip(&unit.cells) {
+    for (cell, text) in cells.iter().zip(&attributed_text.cells) {
         let in_row = |offset: u32| (text.range.start + offset).min(text.range.end);
         row.paragraphs
             .extend(cell.paragraphs.iter().map(|paragraph| ParagraphLayout {
@@ -380,7 +381,7 @@ fn row_layout(
         row.formulas_shown_as_source
             .extend_from_slice(&cell.formulas_shown_as_source);
     }
-    RmdUnitLayout::new(row)
+    RmdLayoutFragment::new(row)
 }
 
 /// Returns a width in whole points as the C ABI holds it, which is exact up to 16,777,216 points.

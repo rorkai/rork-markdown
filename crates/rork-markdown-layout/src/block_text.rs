@@ -1,7 +1,7 @@
-//! The text that a unit shows, with the look that a style gives it.
+//! The text that an element shows, with the attributes that a style gives it.
 //!
-//! [`BlockText::new`] reads the records of a unit and gives the text that
-//! [`unit_text`](crate::unit_text) cuts into paragraphs.
+//! [`BlockText::new`] reads the records of an element and gives the text that
+//! [`attributed_text`](crate::attributed_text) cuts into paragraphs.
 //!
 //! Offsets count UTF-16 code units from the start of the text.
 
@@ -16,16 +16,16 @@ use std::ops::Range;
 use rork_markdown_core::{Record, RecordKind};
 
 use crate::analysis::grapheme_cluster_ends;
+use crate::attributed_text::{StyledParagraphs, right_to_left};
+use crate::content::{FirstLetter, PartContent, TextElement};
 use crate::display_list::WritingDirection;
-use crate::reply::{FirstLetter, LayoutUnit, PartContent};
+use crate::fragment::TextRun;
 use crate::style::{FontTraits, LayoutStyle, Padding, StyleFont, TextStyle};
 use crate::typesetter::{DEFAULT_TAB_STOPS, ParagraphStyle, TabAlignment, TabStop};
-use crate::unit::TextRun;
-use crate::unit_text::{StyledParagraphs, right_to_left};
 
 pub use cells::CellText;
 use containers::{FirstLine, Marker, OuterMarker};
-use inline::{Inline, ParagraphLooks};
+use inline::{Inline, ParagraphAttributes};
 
 pub(crate) use formula::{IS_OPEN, delimiters, visible_lines};
 pub(crate) use inline::{breaks_line, children, descendants, is_break, size, waits_for_address};
@@ -52,13 +52,13 @@ const LINE_SEPARATOR: u16 = 0x2028;
 /// records stays shallow at any nesting depth. A card inside quotes and lists counts them too.
 pub const MAX_DEPTH: u16 = 32;
 
-/// The index of the row in a unit that is a table row, after the record of its table.
+/// The index of the row in an element that is a table row, after the record of its table.
 const ROW: usize = 1;
 
 const LINE_FEED: u16 = 0x0A;
 const CARRIAGE_RETURN: u16 = 0x0D;
 
-/// What the text of a unit asks the host while it is built.
+/// What the text of an element asks the host while it is built.
 pub trait Host {
     /// Finds a face of a font of the style in the font state, by the host's number of the font.
     ///
@@ -84,7 +84,7 @@ pub trait Host {
 /// An image whose size the text asks for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImageRequest {
-    /// The index of the image's record in the unit.
+    /// The index of the image's record in the element.
     pub record: usize,
     /// The width of the lines of the image's paragraph.
     pub maximum_width: f64,
@@ -92,10 +92,11 @@ pub struct ImageRequest {
     pub line_height: f64,
 }
 
-/// What a unit's text depends on besides its records and the style.
+/// What an element's text depends on besides its records and the style.
 #[derive(Clone, Copy, Debug)]
 pub struct BlockTextOptions<'a> {
-    /// The index of the record of a table cell, whose text is built in place of that of the unit.
+    /// The index of the record of a table cell, whose text is built in place of that of the
+    /// element.
     pub cell: Option<usize>,
     /// The width of the block in points.
     pub width: f64,
@@ -122,7 +123,7 @@ pub struct BlockTextOptions<'a> {
 /// The color of a part of a line of code.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CodeColor {
-    /// The index of the line in the unit.
+    /// The index of the line in the element.
     pub line: u32,
     /// The offsets of the part from the start of the line, which can end past it.
     pub range: Range<u32>,
@@ -148,7 +149,7 @@ pub struct ThematicBreak {
 pub struct Link {
     /// The offsets of the link's text.
     pub range: Range<u32>,
-    /// The index of the address among the [strings](LayoutUnit::string) of the unit.
+    /// The index of the address among the [strings](TextElement::string) of the element.
     pub destination: u32,
 }
 
@@ -243,7 +244,8 @@ pub struct Quote {
     pub range: Range<u32>,
     /// The distance from the block's leading edge to the rule.
     pub inset: f64,
-    /// Whether the quote goes on below the text, so that its rule reaches the bottom of the unit.
+    /// Whether the quote goes on below the text, so that its rule reaches the bottom of the
+    /// element.
     pub is_open: bool,
 }
 
@@ -281,7 +283,7 @@ pub struct Attachment {
     pub depth: f32,
 }
 
-/// The text of a unit, with its fonts, its colors and the styles of its paragraphs.
+/// The text of an element, with its fonts, its colors and the styles of its paragraphs.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BlockText {
     /// The text in UTF-16.
@@ -302,12 +304,12 @@ pub struct BlockText {
     pub markers: Vec<TextMarker>,
     /// The quotes whose rules the host draws, where a quote comes after those inside it.
     pub quotes: Vec<Quote>,
-    /// The text of each quote, also of those beside a card, whose rules the unit does not draw.
+    /// The text of each quote, also of those beside a card, whose rules the element does not draw.
     pub quoted_text: Vec<QuotedText>,
     /// The places where the text of another list item starts, in the order of the text.
     pub list_item_starts: Vec<ListItemStart>,
-    /// What each record of the unit shows, or nothing unless the options ask for it. The text of a
-    /// cell tells only what the record of the cell and those below it show.
+    /// What each record of the element shows, or nothing unless the options ask for it. The text of
+    /// a cell tells only what the record of the cell and those below it show.
     ///
     /// The range of a list starts with its first marker, and that of a block inside an item starts
     /// after the item's marker. A range can start or end inside a grapheme cluster. It is empty for
@@ -315,8 +317,8 @@ pub struct BlockText {
     pub record_ranges: Vec<Range<u32>>,
     /// The space that belongs above the first paragraph.
     ///
-    /// A unit starts at the top of its first paragraph, so one that starts inside a loose list
-    /// leaves this space to whoever stacks the units.
+    /// An element starts at the top of its first paragraph, so one that starts inside a loose list
+    /// leaves this space to whoever stacks the elements.
     pub leading_spacing: f64,
     /// The space around the text, which the indents of the paragraphs hold.
     pub padding: Padding,
@@ -349,7 +351,7 @@ struct Context {
     /// The direction of the paragraphs, or `None` for that of their first letter.
     direction: Option<WritingDirection>,
     tab_stops: ContextTabStops,
-    /// The space above the first paragraph, unless it is the first of the unit.
+    /// The space above the first paragraph, unless it is the first of the element.
     spacing_before: f64,
     is_quoted: bool,
     /// The distance to the text of the innermost quote, or 0 outside of quotes.
@@ -378,9 +380,9 @@ enum ContextTabStops {
     Code,
 }
 
-/// Builds the text of a unit.
+/// Builds the text of an element.
 struct Builder<'a> {
-    unit: &'a LayoutUnit,
+    element: &'a TextElement,
     style: &'a LayoutStyle,
     options: &'a BlockTextOptions<'a>,
     host: &'a mut dyn Host,
@@ -400,18 +402,18 @@ struct Builder<'a> {
 }
 
 impl BlockText {
-    /// Returns whether [`BlockText::new`] builds the text of a unit, or of a cell in a unit that is a
-    /// table row.
+    /// Returns whether [`BlockText::new`] builds the text of an element, or of a cell in an element
+    /// that is a table row.
     #[must_use]
-    pub fn is_built(unit: &LayoutUnit, cell: Option<usize>) -> bool {
+    pub fn is_built(element: &TextElement, cell: Option<usize>) -> bool {
         match cell {
             Some(cell) => {
-                let kind_of = |index: usize| unit.records.get(index).map(|record| record.kind);
+                let kind_of = |index: usize| element.records.get(index).map(|record| record.kind);
                 kind_of(ROW) == Some(RecordKind::Row) && kind_of(cell) == Some(RecordKind::Cell)
             }
-            None => unit.records.first().is_some_and(|root| match root.kind {
+            None => element.records.first().is_some_and(|root| match root.kind {
                 RecordKind::Table => {
-                    let row = unit.records.get(ROW);
+                    let row = element.records.get(ROW);
                     row.is_some_and(|row| row.kind == RecordKind::Row)
                 }
                 kind => kind != RecordKind::Row,
@@ -419,31 +421,31 @@ impl BlockText {
         }
     }
 
-    /// Builds the text of a unit or of a cell in it.
+    /// Builds the text of an element or of a cell in it.
     ///
-    /// Returns `None` when the host finds no font for some text, and for a unit whose text the host
-    /// builds, as [`BlockText::is_built`] tells.
+    /// Returns `None` when the host finds no font for some text, and for an element whose text the
+    /// host builds, as [`BlockText::is_built`] tells.
     #[must_use]
     pub fn new(
-        unit: &LayoutUnit,
+        element: &TextElement,
         style: &LayoutStyle,
         options: &BlockTextOptions<'_>,
         host: &mut dyn Host,
     ) -> Option<Self> {
-        if !Self::is_built(unit, options.cell) {
+        if !Self::is_built(element, options.cell) {
             return None;
         }
-        let mut builder = Builder::new(unit, style, options, host);
+        let mut builder = Builder::new(element, style, options, host);
         if options.locates_records {
             let located = match options.cell {
-                Some(cell) => cell..descendants(&unit.records, cell).end,
-                None => 0..unit.records.len(),
+                Some(cell) => cell..descendants(&element.records, cell).end,
+                None => 0..element.records.len(),
             };
             builder.block.record_ranges = vec![0..0; located.len()];
         }
         match options.cell {
             Some(cell) => builder.add_cell(cell)?,
-            None if unit.records.first()?.kind == RecordKind::Table => builder.add_row()?,
+            None if element.records.first()?.kind == RecordKind::Table => builder.add_row()?,
             None => builder.add_root()?,
         }
         Some(builder.finish())
@@ -467,13 +469,13 @@ impl BlockText {
 
 impl<'a> Builder<'a> {
     fn new(
-        unit: &'a LayoutUnit,
+        element: &'a TextElement,
         style: &'a LayoutStyle,
         options: &'a BlockTextOptions<'a>,
         host: &'a mut dyn Host,
     ) -> Self {
         Self {
-            unit,
+            element,
             style,
             options,
             host,
@@ -486,10 +488,10 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Adds the block at the root of the unit.
+    /// Adds the block at the root of the element.
     fn add_root(&mut self) -> Option<()> {
         let style = self.style;
-        let root = self.unit.records.first()?;
+        let root = self.element.records.first()?;
         let padding = match root.kind {
             RecordKind::Heading => style.heading_padding[heading_index(root)],
             RecordKind::Code => style.code_padding,
@@ -544,10 +546,13 @@ impl<'a> Builder<'a> {
     }
 
     fn add_content(&mut self, index: usize, context: &Context, start: u32) -> Option<()> {
-        let (unit, style) = (self.unit, self.style);
-        let record = &unit.records[index];
+        let (element, style) = (self.element, self.style);
+        let record = &element.records[index];
         if record.depth >= MAX_DEPTH {
-            let text = segment_text(unit, &unit.records[descendants(&unit.records, index)]);
+            let text = segment_text(
+                element,
+                &element.records[descendants(&element.records, index)],
+            );
             return self.add_plain_paragraph(&text, context);
         }
         match record.kind {
@@ -567,7 +572,7 @@ impl<'a> Builder<'a> {
             }
             RecordKind::Quote => self.add_quote(index, context),
             RecordKind::List => self.add_list(index, context),
-            RecordKind::Math if index > 0 || unit.children.is_none() => {
+            RecordKind::Math if index > 0 || element.children.is_none() => {
                 self.add_display_formula(index, context)
             }
             RecordKind::Code | RecordKind::Math => {
@@ -581,22 +586,22 @@ impl<'a> Builder<'a> {
             }
             RecordKind::Html => self.add_lines(index, context.clone()),
             RecordKind::ThematicBreak => self.add_thematic_break(index, context),
-            _ => self.add_plain_paragraph(source(unit, record.start..record.end), context),
+            _ => self.add_plain_paragraph(source(element, record.start..record.end), context),
         }
     }
 
     /// Adds the text of a paragraph or a heading.
     fn add_text_block(&mut self, index: usize, context: &Context) -> Option<()> {
-        self.add_paragraph(context, |builder, looks, text| {
-            builder.add_inlines(index, Inline::default(), text, looks)
+        self.add_paragraph(context, |builder, attributes, text| {
+            builder.add_inlines(index, Inline::default(), text, attributes)
         })
     }
 
     /// Adds a paragraph of text without any structure.
     fn add_plain_paragraph(&mut self, characters: &[u16], context: &Context) -> Option<()> {
-        self.add_paragraph(context, |builder, looks, text| {
-            let look = builder.look(Inline::default(), text)?;
-            builder.add_text(characters, look, Inline::default(), looks);
+        self.add_paragraph(context, |builder, attributes, text| {
+            let run = builder.run(Inline::default(), text)?;
+            builder.add_text(characters, run, Inline::default(), attributes);
             Some(())
         })
     }
@@ -620,14 +625,15 @@ impl<'a> Builder<'a> {
         Some(())
     }
 
-    /// Adds a paragraph with what `add` adds to the text and to the looks of its parts, after the
-    /// markers that wait for it.
+    /// Adds a paragraph with what `add` adds to the text and to the attributes of its parts, after
+    /// the markers that wait for it.
     ///
-    /// A paragraph without text or markers holds a zero-width space in the look of the context.
+    /// A paragraph without text or markers holds a zero-width space with the attributes of the
+    /// context.
     fn add_paragraph(
         &mut self,
         context: &Context,
-        add: impl FnOnce(&mut Self, &mut ParagraphLooks, &TextStyle) -> Option<()>,
+        add: impl FnOnce(&mut Self, &mut ParagraphAttributes, &TextStyle) -> Option<()>,
     ) -> Option<()> {
         self.block.end_paragraph();
         self.add_paragraph_text(context, true, add)
@@ -640,33 +646,37 @@ impl<'a> Builder<'a> {
         &mut self,
         context: &Context,
         fills_empty_text: bool,
-        add: impl FnOnce(&mut Self, &mut ParagraphLooks, &TextStyle) -> Option<()>,
+        add: impl FnOnce(&mut Self, &mut ParagraphAttributes, &TextStyle) -> Option<()>,
     ) -> Option<()> {
         let paragraph = self.block.text.len();
         let first_line = self.add_markers(context)?;
         let start = self.block.text.len();
         let edges = context.indent + context.trailing_indent;
         self.line_width = (self.options.width - edges).max(1.0);
-        let mut looks = ParagraphLooks::default();
-        add(self, &mut looks, &context.text)?;
+        let mut attributes = ParagraphAttributes::default();
+        add(self, &mut attributes, &context.text)?;
         if self.block.text.len() == paragraph && fills_empty_text {
-            let look = self.look(Inline::default(), &context.text)?;
+            let run = self.run(Inline::default(), &context.text)?;
             self.block.text.push(ZERO_WIDTH_SPACE);
-            looks = ParagraphLooks::default();
-            looks.add(self.block.len(), look, None);
+            attributes = ParagraphAttributes::default();
+            attributes.add(self.block.len(), run, None);
         }
-        looks.finish(self.unit, &mut self.block, start);
+        attributes.finish(self.element, &mut self.block, start);
         self.end_paragraphs(context, paragraph, first_line)
     }
 
     /// Adds each line of a block's segments as a paragraph of its own.
     ///
-    /// A block that splits into runs of lines then lays out the same unit by unit as it does whole.
+    /// A block that splits into runs of lines then lays out the same element by element as it does
+    /// whole.
     fn add_lines(&mut self, index: usize, mut context: Context) -> Option<()> {
-        let unit = self.unit;
-        let look = self.look(Inline::default(), &context.text)?;
-        let text = segment_text(unit, &unit.records[descendants(&unit.records, index)]);
-        let mut colors = if index == 0 && unit.records[0].kind == RecordKind::Code {
+        let element = self.element;
+        let run = self.run(Inline::default(), &context.text)?;
+        let text = segment_text(
+            element,
+            &element.records[descendants(&element.records, index)],
+        );
+        let mut colors = if index == 0 && element.records[0].kind == RecordKind::Code {
             self.options.code_colors
         } else {
             &[]
@@ -681,7 +691,7 @@ impl<'a> Builder<'a> {
                 colors.split_at(colors.partition_point(|color| color.line <= number));
             colors = later;
             if !line.is_empty() || number > 0 || !has_marker {
-                self.block.add_line(line, &look, own);
+                self.block.add_line(line, &run, own);
             }
             let is_first = number == 0 && (has_marker || context.spacing_before > 0.0);
             if !is_first && lines.peek().is_some() {
@@ -791,8 +801,8 @@ impl<'a> Builder<'a> {
     /// Gives the markers beside a card and the thematic breaks the direction of the text around
     /// them.
     fn direct_paragraphs(&mut self) {
-        let is_right_to_left = self.unit.direction == Some(WritingDirection::RightToLeft);
-        if is_right_to_left && self.unit.content == PartContent::Marker {
+        let is_right_to_left = self.element.direction == Some(WritingDirection::RightToLeft);
+        if is_right_to_left && self.element.content == PartContent::Marker {
             let paragraphs = &self.block.paragraphs;
             let ends: Vec<_> = paragraphs.iter().map(|style| (style.end, true)).collect();
             self.block.mirror(&ends);
@@ -965,11 +975,11 @@ impl BlockText {
     ///
     /// A part of a color that starts or ends inside a grapheme cluster gives or takes the whole
     /// cluster, which gets the color of its first character.
-    fn add_line(&mut self, line: &[u16], look: &TextRun, colors: &[CodeColor]) {
+    fn add_line(&mut self, line: &[u16], run: &TextRun, colors: &[CodeColor]) {
         if line.is_empty() {
             self.text.push(ZERO_WIDTH_SPACE);
             let end = self.len();
-            add_run(&mut self.runs, end, look);
+            add_run(&mut self.runs, end, run);
             return;
         }
         let start = self.len();
@@ -983,19 +993,19 @@ impl BlockText {
             }
             let part = TextRun {
                 color: color.color,
-                ..*look
+                ..*run
             };
             let end = start + boundaries.at_or_after(range.start);
-            add_run(&mut self.runs, end, look);
+            add_run(&mut self.runs, end, run);
             let end = start + boundaries.at_or_after(range.end);
             add_run(&mut self.runs, end, &part);
         }
-        add_run(&mut self.runs, start + length, look);
+        add_run(&mut self.runs, start + length, run);
     }
 }
 
-/// Goes on with a look up to an offset, unless the text there has a run already.
-fn add_run(runs: &mut Vec<TextRun>, end: u32, look: &TextRun) {
+/// Gives the text up to an offset the attributes of `run`, unless the text there has a run already.
+fn add_run(runs: &mut Vec<TextRun>, end: u32, run: &TextRun) {
     let start = runs.last().map_or(0, |last| last.end);
     if end <= start {
         return;
@@ -1003,13 +1013,13 @@ fn add_run(runs: &mut Vec<TextRun>, end: u32, look: &TextRun) {
     match runs.last_mut() {
         Some(last)
             if (TextRun {
-                end: look.end,
+                end: run.end,
                 ..*last
-            }) == *look =>
+            }) == *run =>
         {
             last.end = end;
         }
-        _ => runs.push(TextRun { end, ..*look }),
+        _ => runs.push(TextRun { end, ..*run }),
     }
 }
 
@@ -1053,14 +1063,19 @@ fn cluster_ends(text: &[u16]) -> Vec<u32> {
         .collect()
 }
 
-/// Returns the text that the segments among some records of a unit show, one after the other.
-pub(crate) fn segment_text(unit: &LayoutUnit, records: &[Record]) -> Vec<u16> {
+/// Returns the text that the segments among some records of an element show, one after the other.
+pub(crate) fn segment_text(element: &TextElement, records: &[Record]) -> Vec<u16> {
     let mut text = Vec::new();
     for record in records {
         match record.kind {
-            RecordKind::Text => text.extend_from_slice(source(unit, record.start..record.end)),
+            RecordKind::Text => text.extend_from_slice(source(element, record.start..record.end)),
             RecordKind::Replaced => {
-                text.extend(unit.string(record.values[0]).unwrap_or("").encode_utf16());
+                text.extend(
+                    element
+                        .string(record.values[0])
+                        .unwrap_or("")
+                        .encode_utf16(),
+                );
             }
             _ => {}
         }
@@ -1068,11 +1083,12 @@ pub(crate) fn segment_text(unit: &LayoutUnit, records: &[Record]) -> Vec<u16> {
     text
 }
 
-/// Returns the part of the source text in a range that the unit holds.
-pub(crate) fn source(unit: &LayoutUnit, range: Range<u32>) -> &[u16] {
+/// Returns the part of the source text in a range that the element holds.
+pub(crate) fn source(element: &TextElement, range: Range<u32>) -> &[u16] {
     let index =
-        |offset: u32| (offset.saturating_sub(unit.text_start) as usize).min(unit.text.len());
-    unit.text
+        |offset: u32| (offset.saturating_sub(element.text_start) as usize).min(element.text.len());
+    element
+        .text
         .get(index(range.start)..index(range.end))
         .unwrap_or(&[])
 }

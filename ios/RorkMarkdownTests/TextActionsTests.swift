@@ -6,7 +6,7 @@ import UIKit
 @MainActor
 private func elements(of surface: MarkdownSurfaceView) -> [UIAccessibilityElement] {
     (surface.accessibilityElements ?? []).flatMap { element -> [UIAccessibilityElement] in
-        guard let table = element as? TableElement else {
+        guard let table = element as? TableAccessibilityElement else {
             return [element as? UIAccessibilityElement].compactMap(\.self)
         }
         return (0..<table.accessibilityElementCount())
@@ -96,7 +96,7 @@ func actionsGetTheLatestText() async throws {
     let element = try #require(elements(of: hosted.surface).first)
     #expect(element.accessibilityCustomActions?.count == 1)
     hosted.document.update(text: "One **two** three", isComplete: true)
-    await hosted.document.layout.laidOut()
+    await hosted.document.layout.waitForLayout()
     #expect(element.accessibilityCustomActions?.count == 1)
     #expect(
         texts == [
@@ -104,7 +104,7 @@ func actionsGetTheLatestText() async throws {
             MarkdownSelection(text: "One two three", markdown: "One **two** three"),
         ]
     )
-    hosted.surface.reply = nil
+    hosted.surface.layout = nil
     #expect(element.accessibilityCustomActions == nil)
 }
 

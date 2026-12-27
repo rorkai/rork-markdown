@@ -422,27 +422,27 @@ func linesDrawingIntoABandMatchAWalkOverEveryLine() throws {
         let heights = layout.lines.indices.map {
             (top: layout.top(ofLines: $0..<$0 + 1), bottom: layout.bottom(ofLines: $0..<$0 + 1))
         }
-        for unitTop: CGFloat in [0, 0.1, 333.3, 1_687.6] {
+        for fragmentTop: CGFloat in [0, 0.1, 333.3, 1_687.6] {
             var edges = Array(
-                stride(from: unitTop - 240, through: unitTop + layout.height + 16, by: 16)
+                stride(from: fragmentTop - 240, through: fragmentTop + layout.height + 16, by: 16)
             )
             for line in heights {
-                edges += [unitTop + line.top, unitTop + line.bottom]
+                edges += [fragmentTop + line.top, fragmentTop + line.bottom]
             }
             for edge in edges {
                 for band in [edge - 224..<edge, edge..<edge + 224, edge..<edge + 16] {
                     let drawing = heights.indices.filter {
-                        unitTop + heights[$0].bottom > band.lowerBound
-                            && unitTop + heights[$0].top < band.upperBound
+                        fragmentTop + heights[$0].bottom > band.lowerBound
+                            && fragmentTop + heights[$0].top < band.upperBound
                     }
-                    let found = layout.lineIndices(drawingIn: band, placedAt: unitTop)
+                    let found = layout.lineIndices(drawingIn: band, placedAt: fragmentTop)
                     if let first = drawing.first, let last = drawing.last {
                         #expect(
                             found == RangeSet(first..<last + 1),
-                            "\(name) at \(unitTop) in \(band)"
+                            "\(name) at \(fragmentTop) in \(band)"
                         )
                     } else {
-                        #expect(found.isEmpty, "\(name) at \(unitTop) in \(band)")
+                        #expect(found.isEmpty, "\(name) at \(fragmentTop) in \(band)")
                     }
                     bands += 1
                 }
@@ -466,19 +466,19 @@ func lineHeightsMatchAWalkWhenInkCrossesLines(lineCount: Int) {
         return top + reach.lowerBound..<top + reach.upperBound
     }
     let heights = LineHeights(lineCount: lineCount) { lines[$0] }
-    for unitTop: CGFloat in [0, 1_687.6] {
+    for fragmentTop: CGFloat in [0, 1_687.6] {
         for start in stride(from: -80, through: CGFloat(lineCount) * 10 + 280, by: 4) {
             for height: CGFloat in [1, 8, 40] {
-                let band = unitTop + start..<unitTop + start + height
+                let band = fragmentTop + start..<fragmentTop + start + height
                 let inside = lines.indices.filter {
-                    unitTop + lines[$0].upperBound > band.lowerBound
-                        && unitTop + lines[$0].lowerBound < band.upperBound
+                    fragmentTop + lines[$0].upperBound > band.lowerBound
+                        && fragmentTop + lines[$0].lowerBound < band.upperBound
                 }
-                let found = heights.lines(in: band, placedAt: unitTop) { lines[$0] }
+                let found = heights.lines(in: band, placedAt: fragmentTop) { lines[$0] }
                 if let first = inside.first, let last = inside.last {
-                    #expect(found == first..<last + 1, "\(unitTop) \(band)")
+                    #expect(found == first..<last + 1, "\(fragmentTop) \(band)")
                 } else {
-                    #expect(found.isEmpty, "\(unitTop) \(band)")
+                    #expect(found.isEmpty, "\(fragmentTop) \(band)")
                 }
             }
         }

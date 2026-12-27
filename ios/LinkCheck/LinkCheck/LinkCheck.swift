@@ -21,8 +21,8 @@ enum LinkCheck {
     ///   empty array when every step worked.
     static func failures() -> [String] {
         var failures = roundTrip(42)
-        failures += streamReply()
-        failures += layOutParagraph()
+        failures += streamDocument()
+        failures += layoutParagraph()
         failures += roundTrip(7)
         return failures
     }
@@ -32,7 +32,7 @@ enum LinkCheck {
         return returned == value ? [] : ["the second library returned \(returned) for \(value)"]
     }
 
-    private static func streamReply() -> [String] {
+    private static func streamDocument() -> [String] {
         guard rmd_abi_version() == RMD_ABI_VERSION else {
             return ["the core reports ABI version \(rmd_abi_version()), not \(RMD_ABI_VERSION)"]
         }
@@ -56,7 +56,7 @@ enum LinkCheck {
 
     /// Lays out a paragraph with the system font, whose tables the core reads through
     /// `CTFontCopyTable`, and checks the header of the display list's one line group.
-    private static func layOutParagraph() -> [String] {
+    private static func layoutParagraph() -> [String] {
         var state: OpaquePointer?
         guard rmd_font_state_create(&state) == RMD_OK else {
             return ["rmd_font_state_create did not return a font state"]
@@ -102,7 +102,7 @@ enum LinkCheck {
             language_len: 0
         )
         var displayList: OpaquePointer?
-        let laidOut = rmd_display_list_create(
+        let status = rmd_display_list_create(
             state,
             text,
             text.count,
@@ -114,8 +114,8 @@ enum LinkCheck {
             &style,
             &displayList
         )
-        guard laidOut == RMD_OK else {
-            return ["rmd_display_list_create returned status \(laidOut)"]
+        guard status == RMD_OK else {
+            return ["rmd_display_list_create returned status \(status)"]
         }
         defer { _ = rmd_display_list_free(&displayList) }
         var count = 0

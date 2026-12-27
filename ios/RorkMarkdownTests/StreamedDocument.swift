@@ -4,9 +4,9 @@ import RorkMarkdown
 /// stream.
 final class StreamedDocument {
     private let markdown: [UInt16]
-    private let endsReply: Bool
+    private let endsDocument: Bool
     private let parser: CoreParser
-    private var layout: CoreReplyLayout
+    private var content: CoreDocumentContent
 
     /// The number of UTF-16 code units that the parser has read.
     private(set) var length = 0
@@ -16,20 +16,20 @@ final class StreamedDocument {
     /// - Parameters:
     ///   - markdown: The whole source.
     ///   - mathDelimiters: The TeX delimiters that the parser reads as math.
-    ///   - endsReply: Whether the document ends after the source.
-    ///   - earlier: The stream of another source whose layout this one updates, or `nil` for a new
-    ///     layout.
+    ///   - endsDocument: Whether the document ends after the source.
+    ///   - earlier: The stream of another source whose content this one updates, or `nil` for new
+    ///     content.
     init(
         _ markdown: String,
         mathDelimiters: MarkdownMathDelimiters = [],
-        endsReply: Bool = true,
+        endsDocument: Bool = true,
         after earlier: StreamedDocument? = nil
     ) {
         self.markdown = Array(markdown.utf16)
-        self.endsReply = endsReply
+        self.endsDocument = endsDocument
         do {
             parser = try CoreParser(mathDelimiters: mathDelimiters)
-            layout = try earlier?.layout ?? CoreReplyLayout()
+            content = try earlier?.content ?? CoreDocumentContent()
         } catch {
             preconditionFailure("The core gives no parser: \(error)")
         }
@@ -50,7 +50,7 @@ final class StreamedDocument {
     /// - Parameter offset: The offset in UTF-16 code units, which moves forward out of a surrogate
     ///   pair.
     /// - Returns: What changed in the parts of the document since the last step.
-    func reveal(upTo offset: Int) -> ReplyChange {
+    func reveal(upTo offset: Int) -> DocumentContentChange {
         var end = min(max(offset, length), markdown.count)
         while end < markdown.count, UTF16.isTrailSurrogate(markdown[end]) {
             end += 1
@@ -59,7 +59,7 @@ final class StreamedDocument {
         length = end
         do {
             try parser.append(added[...])
-            if isComplete, endsReply {
+            if isComplete, endsDocument {
                 try parser.finish()
             }
         } catch {
@@ -69,25 +69,25 @@ final class StreamedDocument {
     }
 
     /// Returns every part of the text that the parser has read, as new ones.
-    func wholeReply() -> ReplyChange {
+    func wholeDocument() -> DocumentContentChange {
         do {
-            layout = try CoreReplyLayout()
+            content = try CoreDocumentContent()
         } catch {
             preconditionFailure("The core gives no layout: \(error)")
         }
         return readParts()
     }
 
-    private func readParts() -> ReplyChange {
+    private func readParts() -> DocumentContentChange {
         do {
-            let change = try layout.update(to: parser)
+            let change = try content.update(to: parser)
             precondition(
                 change.parts.allSatisfy { !PartID.isPlainText($0.id) },
                 "The parser gave up on part of the source."
             )
             return change
         } catch {
-            preconditionFailure("The core cannot split the reply: \(error)")
+            preconditionFailure("The core cannot split the document: \(error)")
         }
     }
 }

@@ -5,11 +5,11 @@ use std::sync::Arc;
 
 use rork_markdown_core::{MathDelimiters, Parser};
 use rork_markdown_layout::analysis::{Analysis, Analyzer};
+use rork_markdown_layout::content::DocumentContent;
 use rork_markdown_layout::display_list::WritingDirection;
-use rork_markdown_layout::reply::ReplyLayout;
 use rork_markdown_layout::table::{
-    CellMetrics, CellWidths, Error, MeasureCells, MeasuredWords, RowWidths, TableColumns,
-    TableMeasures, TableMetrics, TableOptions, TableRoom, column_widths, row_direction,
+    AvailableTableWidth, CellMetrics, CellWidths, Error, MeasureCells, MeasuredWords, RowWidths,
+    TableColumns, TableMeasures, TableMetrics, TableOptions, column_widths, row_direction,
     word_ranges,
 };
 
@@ -87,7 +87,7 @@ fn wide_columns_share_what_narrow_ones_leave() {
 }
 
 #[test]
-fn a_table_with_too_many_columns_is_wider_than_the_reply() {
+fn a_table_with_too_many_columns_is_wider_than_the_document() {
     let cells = cells(
         4,
         &[(300.0, 40.0), (320.0, 290.0), (250.0, 40.0), (20.0, 20.0)],
@@ -131,7 +131,7 @@ fn two_columns_fit_side_by_side_in_larger_text() {
 }
 
 #[test]
-fn a_word_that_fits_half_the_reply_does_not_widen_its_column() {
+fn a_word_that_fits_half_the_document_does_not_widen_its_column() {
     for (point_size, words) in [(23.0, [153.0, 40.0]), (17.0, [153.0, 153.0])] {
         let metrics = TableMetrics {
             width: 360.0,
@@ -184,7 +184,7 @@ fn text_that_fills_whole_steps_makes_no_width_negative() {
 }
 
 #[test]
-fn a_long_word_makes_a_column_no_wider_than_the_reply() {
+fn a_long_word_makes_a_column_no_wider_than_the_document() {
     let long_word = [(30.0, 30.0), (30.0, 30.0), (30.0, 30.0), (2_000.0, 2_000.0)];
     assert_eq!(
         column_widths(&cells(2, &long_word), 2, &PHONE),
@@ -227,7 +227,7 @@ fn a_piece_of_a_formula_widens_its_column_even_after_a_cell_that_wraps() {
 }
 
 #[test]
-fn a_piece_of_a_formula_wider_than_the_reply_makes_the_table_scroll() {
+fn a_piece_of_a_formula_wider_than_the_document_makes_the_table_scroll() {
     let header = [(30.0, 30.0), (60.0, 60.0)];
     let mut cells = cells(2, &[header, [(500.0, 40.0), (20.0, 20.0)]].concat());
     cells.push(CellWidths {
@@ -471,7 +471,7 @@ fn columns(
         left_padding: padding,
         right_padding: padding,
     };
-    let room = TableRoom {
+    let room = AvailableTableWidth {
         left: 0.0,
         right: width,
         direction: None,
@@ -578,17 +578,17 @@ fn a_table_measures_the_rows_that_changed_and_those_that_an_estimate_passed_over
     let markdown = format!("|a|b|\n|-|-|\n{}", "|c|d|\n".repeat(200));
     let mut parser = Parser::with_math(MathDelimiters::ALL);
     let _ = parser.push(markdown.as_bytes());
-    let mut layout = ReplyLayout::new();
-    layout.update(&mut parser);
-    let units = layout
+    let mut content = DocumentContent::new();
+    content.update(&mut parser);
+    let elements = content
         .part(0)
-        .map_or_default(|(_, units)| units.units().to_vec());
-    let units: Vec<_> = units.iter().map(Arc::as_ref).collect();
+        .map_or_default(|(_, elements)| elements.elements().to_vec());
+    let elements: Vec<_> = elements.iter().map(Arc::as_ref).collect();
     let measure = |rows: usize, earlier: Option<&Arc<TableMeasures>>, unchanged, is_frame: bool| {
         let options = TableOptions {
             earlier,
             unchanged_rows: unchanged,
-            room: TableRoom {
+            room: AvailableTableWidth {
                 left: 0.0,
                 right: 370.0,
                 direction: None,
@@ -602,7 +602,7 @@ fn a_table_measures_the_rows_that_changed_and_those_that_an_estimate_passed_over
             shown_rows: is_frame.then_some(&[100][..]),
         };
         let mut measured = Rows::default();
-        let table = TableMeasures::new(&units[..rows], &options, &mut measured);
+        let table = TableMeasures::new(&elements[..rows], &options, &mut measured);
         (table, measured.0)
     };
 

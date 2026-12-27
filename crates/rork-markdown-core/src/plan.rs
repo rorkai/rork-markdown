@@ -3,8 +3,9 @@
 //!
 //! The plan pairs the records that stay in place and gives every other change a run under the
 //! deepest record whose children it touches, which keeps each run as small and as late as the
-//! format allows. Updates then carry the new looks of records that stay, and the ancestor entries
-//! of the runs carry their new sizes and ends. Runs merge only when the format requires it.
+//! format allows. Updates then carry the new kinds, flags and values of records that stay, and the
+//! ancestor entries of the runs carry their new sizes and ends. Runs merge only when the format
+//! requires it.
 
 use std::cmp::Ordering;
 use std::ops::Range;

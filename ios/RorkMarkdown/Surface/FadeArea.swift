@@ -8,31 +8,31 @@ struct FadeArea: Equatable {
     /// The time at which the part starts to fade in.
     var start: CFTimeInterval
 
-    /// Returns the areas of a unit that fade in.
+    /// Returns the areas of a fragment that fade in.
     ///
     /// The area of a word is as tall as its line. If a line is new, the areas at its ends reach to
     /// the sides, and all of them reach up to the line above. The rule of a quote, a thematic break
     /// or the box of a task then fades in with the text beside it. The first line is as old as the
-    /// unit, and the first line of a paragraph as the break before it, because an empty paragraph
-    /// shows these already.
+    /// fragment, and the first line of a paragraph as the break before it, because an empty
+    /// paragraph shows these already.
     ///
     /// - Parameters:
     ///   - ranges: The parts of the text that fade in, in order, with their starts.
-    ///   - unitStart: The time at which everything else in the unit starts to fade in, or `nil` when
-    ///     it shows already.
-    ///   - layout: The unit's layout.
+    ///   - elementStart: The time at which everything else in the fragment starts to fade in, or
+    ///     `nil` when it shows already.
+    ///   - layout: The fragment's layout.
     ///   - lines: The indices of the lines to look at, which a table row does not need.
     ///   - text: The text of the layout.
-    /// - Returns: The areas in the coordinates of the unit.
+    /// - Returns: The areas in the coordinates of the fragment.
     @MainActor
     static func areas(
         of ranges: [(range: Range<Int>, start: CFTimeInterval)],
-        unitStart: CFTimeInterval?,
-        in layout: any UnitLayout,
+        elementStart: CFTimeInterval?,
+        in layout: any LayoutFragment,
         lines: RangeSet<Int>,
-        text: SourcedText
+        text: SourceMappedText
     ) -> [FadeArea] {
-        let ranges = ranges.filter { $0.start != unitStart }
+        let ranges = ranges.filter { $0.start != elementStart }
         var areas: [FadeArea] = []
         if layout is TableRowLayout {
             for (piece, frames) in zip(ranges, layout.frames(of: ranges.map(\.range))) {
@@ -61,9 +61,9 @@ struct FadeArea: Equatable {
                 )
             }
         }
-        if let unitStart {
+        if let elementStart {
             areas += frames(of: everywhere, around: areas.map(\.frame)).map {
-                FadeArea(frame: $0, start: unitStart)
+                FadeArea(frame: $0, start: elementStart)
             }
         }
         return areas
@@ -76,7 +76,7 @@ struct FadeArea: Equatable {
         onLine line: Int,
         from text: Range<Int>,
         isNew: Bool,
-        of layout: any UnitLayout,
+        of layout: any LayoutFragment,
         to areas: inout [FadeArea]
     ) {
         var heights = layout.heights(ofLine: line)
@@ -167,7 +167,7 @@ struct FadeArea: Equatable {
         return rest
     }
 
-    /// A box around everything that a unit can draw, in the coordinates of the unit.
+    /// A box around everything that a fragment can draw, in the coordinates of the fragment.
     private static let everywhere = CGRect(
         x: -1_000_000,
         y: -1_000_000,

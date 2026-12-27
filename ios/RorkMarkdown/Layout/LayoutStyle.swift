@@ -236,7 +236,7 @@ struct BlockValues<Value: Sendable>: Sendable {
     var other: Value
 
     /// Returns the value of a block.
-    func value(of block: LayoutUnits) -> Value {
+    func value(of block: TextElements) -> Value {
         value(kind: block.rootKind, headingLevel: block.headingLevel)
     }
 

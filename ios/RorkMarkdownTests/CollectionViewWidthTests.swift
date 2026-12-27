@@ -5,9 +5,9 @@ import UIKit
 @testable import RorkMarkdown
 
 @MainActor
-@Test("A reader just above a reply still sees it after a collection view gets another width")
-func readerAboveAReplyKeepsItAtANewWidth() async throws {
-    let list = try await ListOfReplies()
+@Test("A reader just above a document still sees it after a collection view gets another width")
+func readerAboveADocumentKeepsItAtANewWidth() async throws {
+    let list = try await ListOfDocuments()
     try await list.scroll(toRow: 1, distanceFromTop: -4)
     list.turn()
 
@@ -18,10 +18,10 @@ func readerAboveAReplyKeepsItAtANewWidth() async throws {
 @MainActor
 @Test(
     "A reader at the end of a collection view stays there when it gets another width",
-    arguments: [ReplyLength.long, .short]
+    arguments: [DocumentLength.long, .short]
 )
-private func readerAtTheEndOfACollectionViewStaysAtANewWidth(length: ReplyLength) async throws {
-    let list = try await ListOfReplies(length)
+private func readerAtTheEndOfACollectionViewStaysAtANewWidth(length: DocumentLength) async throws {
+    let list = try await ListOfDocuments(length)
     try await list.scroll(toRow: 5, distanceFromTop: 0)
     list.view.contentOffset.y = list.end
     list.turn()
@@ -29,28 +29,28 @@ private func readerAtTheEndOfACollectionViewStaysAtANewWidth(length: ReplyLength
 }
 
 @MainActor
-@Test("A long reply gives its row the new height only after a collection view has turned")
+@Test("A long document gives its row the new height only after a collection view has turned")
 func rowTakesItsNewHeightAfterATurn() async throws {
-    let list = try await ListOfReplies()
-    let reply = try await list.showReply(inRow: 1)
-    let height = reply.height
+    let list = try await ListOfDocuments()
+    let layout = try await list.showDocument(inRow: 1)
+    let height = layout.height
     var rowHeight: CGFloat?
     await list.turnWithAnimation {
         rowHeight = list.cell(ofRow: 1)?.bounds.height
     }
-    try #require(!reply.keepsHeightsOffScreen)
-    await reply.laidOut()
+    try #require(!layout.keepsHeightsOffScreen)
+    await layout.waitForLayout()
 
-    #expect(try #require(rowHeight) - reply.height > (height - reply.height) / 3)
+    #expect(try #require(rowHeight) - layout.height > (height - layout.height) / 3)
     #expect(list.cell(ofRow: 1)?.takesANewHeightAtOnce == true)
-    #expect(!reply.isHeightEstimated)
+    #expect(!layout.isHeightEstimated)
 }
 
 @MainActor
-@Test("The end of a long reply starts a turn within a line of its place for a reader there")
-func endOfAReplyStaysInPlaceWhenATurnStarts() async throws {
-    let list = try await ListOfReplies()
-    _ = try await list.showReply(inRow: 5)
+@Test("The end of a long document starts a turn within a line of its place for a reader there")
+func endOfADocumentStaysInPlaceWhenATurnStarts() async throws {
+    let list = try await ListOfDocuments()
+    _ = try await list.showDocument(inRow: 5)
     list.view.contentOffset.y = list.end
     let distance = try #require(list.distanceOfLastLineFromBottom)
     list.startTurn()
@@ -60,10 +60,10 @@ func endOfAReplyStaysInPlaceWhenATurnStarts() async throws {
 }
 
 @MainActor
-@Test("A reader who holds the end of a long reply starts a turn at their place")
+@Test("A reader who holds the end of a long document starts a turn at their place")
 func readerWhoHoldsTheEndStaysInPlaceWhenATurnStarts() async throws {
-    let list = try await ListOfReplies()
-    _ = try await list.showReply(inRow: 5)
+    let list = try await ListOfDocuments()
+    _ = try await list.showDocument(inRow: 5)
     list.view.contentOffset.y = list.end
     list.view.scroll = .finger
     let distance = try #require(list.distanceOfFirstLineFromTop)
@@ -75,12 +75,12 @@ func readerWhoHoldsTheEndStaysInPlaceWhenATurnStarts() async throws {
 @MainActor
 @Test("A line that moves down in a turn starts at its place")
 func lineThatMovesDownInATurnStartsAtItsPlace() async throws {
-    let list = try await ListOfReplies(.endsInCode, isWide: true)
-    let reply = try await list.showReply(inRow: 5)
+    let list = try await ListOfDocuments(.endsInCode, isWide: true)
+    let layout = try await list.showDocument(inRow: 5)
     list.view.contentOffset.y = list.end - 20
     let distance = try #require(list.distanceOfFirstLineFromTop)
     list.startTurn()
-    let finalDistance = try #require(list.top(ofRow: 5)) + reply.anchor - list.view.contentOffset.y
+    let finalDistance = try #require(list.top(ofRow: 5)) + layout.anchor - list.view.contentOffset.y
     try #require(finalDistance > 40)
     #expect(abs(try #require(list.distanceOfFirstLineFromTop) - distance) < 1)
 }
@@ -88,9 +88,9 @@ func lineThatMovesDownInATurnStartsAtItsPlace() async throws {
 /// The first line starts a little below its place, because the cell has more room for the text while
 /// it still has its earlier height.
 @MainActor
-@Test("The first line of a reply that fits on the screen starts a turn near its place")
-func replyThatFitsStaysAtTheTopWhenATurnStarts() async throws {
-    let list = try await ListOfReplies(.short, rows: 1)
+@Test("The first line of a document that fits on the screen starts a turn near its place")
+func documentThatFitsStaysAtTheTopWhenATurnStarts() async throws {
+    let list = try await ListOfDocuments(.short, rows: 1)
     try await list.waitForExactHeights()
     let height = try #require(list.cell(ofRow: 0)).bounds.height
     try #require(height < list.view.bounds.height)
@@ -104,8 +104,8 @@ func replyThatFitsStaysAtTheTopWhenATurnStarts() async throws {
 /// The views scroll to the new end, so another line is at the top when the turn ends.
 @MainActor
 @Test("The first line of a list that no longer fits on the screen starts a turn near its place")
-func replyThatNoLongerFitsStartsATurnNearItsPlace() async throws {
-    let list = try await ListOfReplies(.fitsAtTheSmallerWidth, rows: 1)
+func documentThatNoLongerFitsStartsATurnNearItsPlace() async throws {
+    let list = try await ListOfDocuments(.fitsAtTheSmallerWidth, rows: 1)
     try await list.waitForExactHeights()
     try #require(list.end < 0)
     let distance = try #require(list.distanceOfTextFromTop)
@@ -118,12 +118,12 @@ func replyThatNoLongerFitsStartsATurnNearItsPlace() async throws {
 /// The list animates the scroll, so the line that is at the top afterwards starts above the screen.
 @MainActor
 @Test("A list that the app scrolls in a turn starts where it was", arguments: [false, true])
-func listThatTheAppScrollsStartsATurnWhereItWas(laysOutFirst: Bool) async throws {
-    let list = try await ListOfReplies()
-    _ = try await list.showReply(inRow: 5)
+func listThatTheAppScrollsStartsATurnWhereItWas(performsLayoutFirst: Bool) async throws {
+    let list = try await ListOfDocuments()
+    _ = try await list.showDocument(inRow: 5)
     list.view.contentOffset.y = list.end - 400
     list.startTurn {
-        if laysOutFirst {
+        if performsLayoutFirst {
             list.view.layoutIfNeeded()
         }
         list.view.contentOffset.y -= 300
@@ -140,95 +140,95 @@ private enum EarlyEnd: CaseIterable {
     case viewLeavesTheWindow
 
     /// The cell shows another document.
-    case cellGetsAnotherReply
+    case cellGetsAnotherDocument
 
     /// The reader puts a finger on the collection view and lifts it again.
     case fingerLands
 }
 
 @MainActor
-@Test("A long reply takes its new height if a turn ends early", arguments: EarlyEnd.allCases)
-private func replyTakesItsNewHeightIfATurnEndsEarly(end: EarlyEnd) async throws {
-    let list = try await ListOfReplies()
-    let reply = try await list.showReply(inRow: 1)
+@Test("A long document takes its new height if a turn ends early", arguments: EarlyEnd.allCases)
+private func documentTakesItsNewHeightIfATurnEndsEarly(end: EarlyEnd) async throws {
+    let list = try await ListOfDocuments()
+    let layout = try await list.showDocument(inRow: 1)
     list.startTurn()
-    try #require(reply.keepsHeightsOffScreen)
+    try #require(layout.keepsHeightsOffScreen)
     switch end {
     case .animationIsRemoved:
         list.view.layer.removeAllAnimations()
     case .viewLeavesTheWindow:
         list.view.removeFromSuperview()
-    case .cellGetsAnotherReply:
-        try #require(try list.showOtherReply(inRow: 1) === reply)
+    case .cellGetsAnotherDocument:
+        try #require(try list.showOtherDocument(inRow: 1) === layout)
     case .fingerLands:
         list.view.scroll = .finger
     }
     await mainRunLoopSleeps(times: 2)
-    try #require(!reply.keepsHeightsOffScreen || end == .cellGetsAnotherReply)
+    try #require(!layout.keepsHeightsOffScreen || end == .cellGetsAnotherDocument)
     list.view.scroll = nil
-    await reply.laidOut()
-    #expect(reply.width > 320)
-    #expect(!reply.isHeightEstimated)
+    await layout.waitForLayout()
+    #expect(layout.width > 320)
+    #expect(!layout.isHeightEstimated)
 }
 
 @MainActor
 @Test(
-    "A long reply takes its new height at once if the reader scrolls when a turn begins",
+    "A long document takes its new height at once if the reader scrolls when a turn begins",
     arguments: Scroll.allCases
 )
-private func replyTakesItsNewHeightAtOnceInAScroll(scroll: Scroll) async throws {
-    let list = try await ListOfReplies()
-    let reply = try await list.showReply(inRow: 1)
+private func documentTakesItsNewHeightAtOnceInAScroll(scroll: Scroll) async throws {
+    let list = try await ListOfDocuments()
+    let layout = try await list.showDocument(inRow: 1)
     list.view.scroll = scroll
     list.startTurn()
-    #expect(!reply.keepsHeightsOffScreen)
+    #expect(!layout.keepsHeightsOffScreen)
 }
 
 @MainActor
-@Test("A long reply has its earlier height again after a second turn during the first")
-func replyHasItsEarlierHeightAfterASecondTurn() async throws {
-    let list = try await ListOfReplies()
-    let reply = try await list.showReply(inRow: 1)
-    let height = reply.height
+@Test("A long document has its earlier height again after a second turn during the first")
+func documentHasItsEarlierHeightAfterASecondTurn() async throws {
+    let list = try await ListOfDocuments()
+    let layout = try await list.showDocument(inRow: 1)
+    let height = layout.height
     list.startTurn()
     list.startTurn()
-    #expect(abs(reply.height - height) < height / 10)
+    #expect(abs(layout.height - height) < height / 10)
     list.view.layer.removeAllAnimations()
     await mainRunLoopSleeps(times: 2)
-    try #require(!reply.keepsHeightsOffScreen)
-    await reply.laidOut()
-    #expect(abs(reply.height - height) < 1)
+    try #require(!layout.keepsHeightsOffScreen)
+    await layout.waitForLayout()
+    #expect(abs(layout.height - height) < 1)
 }
 
 @MainActor
-@Test("A long reply takes its new height at once if the list does not animate to a larger width")
-func replyTakesItsNewHeightAtOnce() async throws {
-    let list = try await ListOfReplies()
-    let reply = try await list.showReply(inRow: 1)
+@Test("A long document takes its new height at once if the list does not animate to a larger width")
+func documentTakesItsNewHeightAtOnce() async throws {
+    let list = try await ListOfDocuments()
+    let layout = try await list.showDocument(inRow: 1)
     list.turn()
-    #expect(!reply.keepsHeightsOffScreen)
+    #expect(!layout.keepsHeightsOffScreen)
     list.startTurn()
-    #expect(!reply.keepsHeightsOffScreen)
+    #expect(!layout.keepsHeightsOffScreen)
 }
 
 @MainActor
-@Test("A long reply takes its new height at once if the app sets the content offset")
-func replyTakesItsNewHeightAtOnceForAnAppThatScrolls() async throws {
-    let list = try await ListOfReplies(adjustsScroll: false)
-    let reply = try await list.showReply(inRow: 1)
+@Test("A long document takes its new height at once if the app sets the content offset")
+func documentTakesItsNewHeightAtOnceForAnAppThatScrolls() async throws {
+    let list = try await ListOfDocuments(adjustsScroll: false)
+    let layout = try await list.showDocument(inRow: 1)
     list.startTurn()
-    #expect(!reply.keepsHeightsOffScreen)
+    #expect(!layout.keepsHeightsOffScreen)
 }
 
 /// The paragraph has six lines at the new width, so a sixth of its height is one line.
 @MainActor
 @Test(
-    "A reader inside a long reply keeps their line when a collection view turns",
+    "A reader inside a long document keeps their line when a collection view turns",
     arguments: [false, true]
 )
-func readerInsideAReplyKeepsTheirLineInATurn(scrollsMeanwhile: Bool) async throws {
-    let list = try await ListOfReplies()
-    let height = try await list.showReply(inRow: 1).height
+func readerInsideADocumentKeepsTheirLineInATurn(scrollsMeanwhile: Bool) async throws {
+    let list = try await ListOfDocuments()
+    let height = try await list.showDocument(inRow: 1).height
     try await list.scroll(toRow: 1, distanceFromTop: height - 500)
     var place = try #require(list.placeInText(ofRow: 1))
     await list.turnWithAnimation {
@@ -247,7 +247,7 @@ func readerInsideAReplyKeepsTheirLineInATurn(scrollsMeanwhile: Bool) async throw
 ///
 /// ``long`` and ``short`` are taller than the list. A turn to the larger width makes them shorter by
 /// more than the list's height, so the reader at the end is past the new end until a view scrolls.
-private enum ReplyLength {
+private enum DocumentLength {
     /// So much that a document first shows with an estimated height.
     case long
 
@@ -302,7 +302,7 @@ private final class MessageCell: UICollectionViewListCell {
 /// A test turns it only once, because `docs/Testing.md` says that its cells follow only the first
 /// two changes of their height in the test runner.
 @MainActor
-private final class ListOfReplies {
+private final class ListOfDocuments {
     /// The margin above and below the document of each row.
     private static let margin: CGFloat = 60
 
@@ -312,7 +312,7 @@ private final class ListOfReplies {
     private let source: UICollectionViewDiffableDataSource<Int, Int>
 
     init(
-        _ length: ReplyLength = .long,
+        _ length: DocumentLength = .long,
         rows: Int = 6,
         isWide: Bool = false,
         adjustsScroll: Bool = true
@@ -347,7 +347,7 @@ private final class ListOfReplies {
 
     private static func content(
         ofRow row: Int,
-        _ length: ReplyLength,
+        _ length: DocumentLength,
         adjustsScroll: Bool
     ) -> some UIContentConfiguration {
         UIHostingConfiguration {
@@ -359,7 +359,7 @@ private final class ListOfReplies {
         .margins(.vertical, margin)
     }
 
-    private static func text(ofRow row: Int, _ length: ReplyLength) -> String {
+    private static func text(ofRow row: Int, _ length: DocumentLength) -> String {
         let sentence = "The gauge was clean at the visit. "
         let code = { "\n\n```\n" + String(repeating: "print(level)\n", count: $0) + "```" }
         guard length != .fitsAtTheSmallerWidth else {
@@ -372,7 +372,7 @@ private final class ListOfReplies {
             return String(repeating: sentence, count: 8)
         }
         let sentences = String(repeating: sentence, count: 12)
-        let text = (0..<8).map { "Paragraph \($0) of reply \(row). " + sentences }
+        let text = (0..<8).map { "Paragraph \($0) of document \(row). " + sentences }
             .joined(separator: "\n\n")
         return length == .endsInCode ? text + code(20) : text
     }
@@ -396,16 +396,16 @@ private final class ListOfReplies {
     }
 
     /// Scrolls to the top of a row's document and returns its layout.
-    func showReply(inRow row: Int) async throws -> ReplyLayout {
+    func showDocument(inRow row: Int) async throws -> DocumentLayout {
         try await scroll(toRow: row, distanceFromTop: 0)
-        return try #require(surface(ofRow: row)?.reply)
+        return try #require(surface(ofRow: row)?.layout)
     }
 
     /// Gives the cell of a row the long document two rows below, as a cell that the collection view
     /// uses again gets the document of another row.
     ///
     /// - Returns: The layout of the document that the cell shows then.
-    func showOtherReply(inRow row: Int) throws -> ReplyLayout {
+    func showOtherDocument(inRow row: Int) throws -> DocumentLayout {
         let shownCell = try #require(cell(ofRow: row))
         shownCell.contentConfiguration = Self.content(
             ofRow: row + 2,
@@ -413,7 +413,7 @@ private final class ListOfReplies {
             adjustsScroll: adjustsScroll
         )
         window.layoutIfNeeded()
-        return try #require(surface(ofRow: row)?.reply)
+        return try #require(surface(ofRow: row)?.layout)
     }
 
     /// Returns the content offset of the top of a row's document, or `nil` if the row has no cell.
@@ -424,14 +424,14 @@ private final class ListOfReplies {
     /// The distance from the end of the last document down to the lower edge of the collection
     /// view, where the animations of both begin, or `nil` if the document is not on screen.
     var distanceOfLastLineFromBottom: CGFloat? {
-        startOfAnimations.map { $0.visible.upperBound - $0.top - $0.reply.height }
+        startOfAnimations.map { $0.visible.upperBound - $0.top - $0.layout.height }
     }
 
     /// The distance from the upper edge of the collection view down to the line of the last
     /// document that the reader saw there, where the animations of both begin, or `nil` if the
     /// document is not on screen.
     var distanceOfFirstLineFromTop: CGFloat? {
-        startOfAnimations.map { $0.top + $0.reply.anchor - $0.visible.lowerBound }
+        startOfAnimations.map { $0.top + $0.layout.anchor - $0.visible.lowerBound }
     }
 
     /// The distance from the upper edge of the collection view down to the top of the last
@@ -443,10 +443,10 @@ private final class ListOfReplies {
     /// The last document with the content offsets of its top and of the visible area where their
     /// animations begin, or `nil` if the document is not on screen.
     private var startOfAnimations:
-        (reply: ReplyLayout, top: CGFloat, visible: ClosedRange<CGFloat>)?
+        (layout: DocumentLayout, top: CGFloat, visible: ClosedRange<CGFloat>)?
     {
         let lastRow = view.numberOfItems(inSection: 0) - 1
-        guard let surface = surface(ofRow: lastRow), let reply = surface.reply else {
+        guard let surface = surface(ofRow: lastRow), let layout = surface.layout else {
             return nil
         }
         let layers = sequence(first: surface.layer) { $0.superlayer }.prefix { $0 !== view.layer }
@@ -462,17 +462,17 @@ private final class ListOfReplies {
         let height =
             view.bounds.height
             + view.layer.startOfAnimations(of: "bounds.size", \.cgSizeValue.height)
-        return (reply, top, offset...(offset + height))
+        return (layout, top, offset...(offset + height))
     }
 
     /// Returns the first paragraph of a row's document on screen and the part of its height that is
     /// above the screen, or `nil` if the document is not there.
-    func placeInText(ofRow row: Int) -> (paragraph: ReplyUnitID, part: CGFloat)? {
-        guard let reply = surface(ofRow: row)?.reply, let top = top(ofRow: row) else {
+    func placeInText(ofRow row: Int) -> (paragraph: LayoutFragmentID, part: CGFloat)? {
+        guard let layout = surface(ofRow: row)?.layout, let top = top(ofRow: row) else {
             return nil
         }
         let place = view.contentOffset.y - top
-        return reply.units(in: CGRect(x: 0, y: place, width: 1, height: 100)).first.map {
+        return layout.fragments(in: CGRect(x: 0, y: place, width: 1, height: 100)).first.map {
             ($0.id, (place - $0.top) / $0.layout.height)
         }
     }
@@ -521,7 +521,7 @@ private final class ListOfReplies {
     func settle() async {
         window.layoutIfNeeded()
         for surface in shownSurfaces {
-            await surface.reply?.laidOut()
+            await surface.layout?.waitForLayout()
         }
         window.layoutIfNeeded()
     }
@@ -548,7 +548,9 @@ private final class ListOfReplies {
 
     private var rowsHaveExactHeights: Bool {
         view.visibleCells.allSatisfy { cell in
-            let height = surfaces(in: cell).reduce(2 * Self.margin) { $0 + ($1.reply?.height ?? 0) }
+            let height = surfaces(in: cell).reduce(2 * Self.margin) {
+                $0 + ($1.layout?.height ?? 0)
+            }
             return abs(cell.bounds.height - height) < 1
         }
     }
