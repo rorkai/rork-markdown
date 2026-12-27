@@ -1,4 +1,7 @@
-package com.rork.markdown
+package com.rork.markdown.core
+
+import com.rork.markdown.text.FontState
+import com.rork.markdown.text.SystemFont
 
 /**
  * The functions of the Rust core.

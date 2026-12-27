@@ -1,0 +1,24 @@
+# The Android library
+
+This folder holds the Gradle project of the Android library, which cannot show text yet. The Rust core that parses Markdown and lays out its text is in `crates/`, and the build compiles it for each processor.
+
+| Place | What lies there |
+| --- | --- |
+| `rork-markdown/` | The library, which Gradle builds into an AAR |
+| `scripts/` | The shell scripts that build the core and install packages of the Android SDK |
+| `gradle/` | The Gradle wrapper and the versions of all tools and dependencies |
+
+Inside the library, the package `com.rork.markdown` holds only what an app uses. The packages below it are internal.
+
+- `core` calls the Rust core, which calls it back while it lays out text.
+- `text` finds the fonts and the line breaks of the system, and reads the text settings of the reader.
+- `patches` reads the changes that the parser sends while a text grows.
+
+Run these commands from the root of the repository.
+
+| Command | What it does |
+| --- | --- |
+| `make check-android` | Builds and lints the library, runs its unit tests and checks the AAR |
+| `make test-android` | Runs the tests on emulators, which it installs first |
+
+[CONTRIBUTING.md](../CONTRIBUTING.md) names the tools that you need. [Engineering.md](../docs/Engineering.md#kotlin-and-android) has the rules for the code, [Testing.md](../docs/Testing.md) those for tests, and [Packaging.md](../docs/Packaging.md) describes how the core gets into the AAR.

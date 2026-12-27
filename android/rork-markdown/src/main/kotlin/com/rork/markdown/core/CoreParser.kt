@@ -1,5 +1,6 @@
-package com.rork.markdown
+package com.rork.markdown.core
 
+import com.rork.markdown.patches.PatchFormat
 import java.lang.ref.Reference
 
 /**

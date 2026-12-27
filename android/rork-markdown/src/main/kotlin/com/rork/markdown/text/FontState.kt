@@ -1,6 +1,8 @@
-package com.rork.markdown
+package com.rork.markdown.text
 
 import android.os.LocaleList
+import com.rork.markdown.core.CoreLibrary
+import com.rork.markdown.core.CoreObject
 import java.io.ByteArrayOutputStream
 import java.lang.ref.Reference
 import java.nio.ByteBuffer

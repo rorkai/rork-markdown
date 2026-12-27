@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-root=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$root"
 sdk=$(sed -n 's/^sdk\.dir=//p' local.properties 2> /dev/null || true)
 sdk=${sdk:-${ANDROID_HOME-}}

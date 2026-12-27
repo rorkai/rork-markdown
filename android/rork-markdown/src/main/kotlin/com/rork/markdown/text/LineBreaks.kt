@@ -1,4 +1,4 @@
-package com.rork.markdown
+package com.rork.markdown.text
 
 import android.icu.text.BreakIterator
 import android.icu.util.ULocale

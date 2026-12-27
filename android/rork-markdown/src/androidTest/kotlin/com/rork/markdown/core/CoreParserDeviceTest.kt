@@ -1,4 +1,4 @@
-package com.rork.markdown
+package com.rork.markdown.core
 
 import kotlin.test.Test
 import kotlin.test.assertNotNull

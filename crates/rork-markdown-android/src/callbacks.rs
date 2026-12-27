@@ -38,7 +38,7 @@ impl Callbacks {
     ///
     /// `machine` is the virtual machine that `environment` belongs to.
     pub unsafe fn register(machine: *mut VirtualMachine, environment: &Environment) -> Option<()> {
-        let class = c"com/rork/markdown/CoreCallbacks";
+        let class = c"com/rork/markdown/core/CoreCallbacks";
         let callbacks = Self {
             machine,
             pick_font: environment.static_method(class, c"pickFont", c"([BIZ[B[B)[B")?,

@@ -1,4 +1,4 @@
-package com.rork.markdown
+package com.rork.markdown.core
 
 import java.lang.ref.Reference
 import kotlin.test.Test

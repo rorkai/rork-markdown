@@ -1,5 +1,6 @@
-package com.rork.markdown
+package com.rork.markdown.core
 
+import com.rork.markdown.Fixtures
 import com.rork.markdown.patches.PatchConsumer
 import com.rork.markdown.patches.PatchOutcome
 import com.rork.markdown.patches.PatchTranscript

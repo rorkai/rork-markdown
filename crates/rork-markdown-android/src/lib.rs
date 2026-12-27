@@ -1,9 +1,9 @@
 //! The library that the Android package loads to call the core from Kotlin.
 //!
 //! Its only export is `JNI_OnLoad`, which registers the functions of its modules with the Kotlin
-//! object `com.rork.markdown.CoreLibrary` while the virtual machine loads the library. A name or a
-//! signature that the two sides spell differently therefore fails when the library loads, and not
-//! at the first call.
+//! object `com.rork.markdown.core.CoreLibrary` while the virtual machine loads the library. A name
+//! or a signature that the two sides spell differently therefore fails when the library loads, and
+//! not at the first call.
 //!
 //! Rust passes each object to Kotlin as a `long` that holds its address. Kotlin frees it once, and
 //! never calls the core with an address that it has freed.
@@ -37,7 +37,7 @@ use std::ptr;
 use jni::{Environment, JNI_ERR, JNI_VERSION_1_6, RawEnvironment, VirtualMachine};
 
 /// The Kotlin object that declares the functions of the library.
-const CORE_LIBRARY: &CStr = c"com/rork/markdown/CoreLibrary";
+const CORE_LIBRARY: &CStr = c"com/rork/markdown/core/CoreLibrary";
 
 /// Registers the functions of the library, and returns the version of JNI that it needs.
 ///

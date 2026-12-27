@@ -1,4 +1,4 @@
-package com.rork.markdown
+package com.rork.markdown.text
 
 import android.graphics.Paint
 import android.graphics.Typeface
