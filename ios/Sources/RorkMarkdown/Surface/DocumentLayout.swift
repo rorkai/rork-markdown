@@ -6016,7 +6016,7 @@ package final class DocumentLayout {
     }
 
     /// Returns whether an anchor in or above a fragment waits for the fragment's layout at the
-    /// document's width.
+    /// document's width and in its style.
     private func awaitsFragment(of location: AnchorLocation) -> Bool {
         guard case let .beforeNewLayout(_, key, version, element, _) = location,
             let index = positions[key], entries[index].version == version,
@@ -6025,7 +6025,7 @@ package final class DocumentLayout {
             return false
         }
         let entry = entries[index]
-        return entry.fragmentsWidth != width
+        return entry.fragmentsWidth != width || styleReference(of: entry) !== styleReference
             || !entry.fragments.indices.contains(element - entry.firstFragmentIndex)
     }
 

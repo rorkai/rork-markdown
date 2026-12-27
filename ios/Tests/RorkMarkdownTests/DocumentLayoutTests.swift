@@ -721,6 +721,43 @@ func readerInTheLastLineIsBackAfterASecondNewWidth() async throws {
     #expect(abs(moved) < 1, "The anchor moved by \(moved)")
 }
 
+/// The paragraph is too long to lay out within a frame, so it keeps its earlier layout until a job
+/// has the new one.
+@MainActor
+@Test("A new text size that comes with two new widths keeps the reader's line in place")
+func newTextSizeWithTwoNewWidthsKeepsTheLine() async throws {
+    let sentence = "A sentence that takes other lines in another size. "
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let long = String(repeating: sentence, count: 60)
+    let layout = makePendingLayout(TestDocument.paragraph(long), jobs: jobs)
+    await layout.waitForLayout()
+    layout.didDraw()
+    let small = layout.allFragments()[0].layout
+    let line = small.lines.count / 2
+    let start = small.start(ofLine: line)
+    let anchor = small.lines[line].bounds.minY
+    ensureLayoutAsAView(layout, in: anchor..<(anchor + 400))
+    jobs.isHolding = true
+    layout.estimatesNewWidths = true
+
+    layout.setStyle(TextSize.largest.style)
+    layout.setWidth(150)
+    layout.setWidth(LayoutSample.width)
+    jobs.isHolding = false
+    while jobs.isHoldingAJob {
+        jobs.startNext()
+    }
+    await layout.waitForLayout()
+    let large = layout.allFragments()[0]
+    try #require(large.layout.height > small.height * 1.5)
+    let newLine = try #require(
+        large.layout.lines.indices.last { large.layout.start(ofLine: $0) <= start }
+    )
+    let moved = large.top + large.layout.lines[newLine].bounds.minY - layout.anchor
+    #expect(abs(moved) < 1, "The line moved by \(moved)")
+}
+
 /// A finger can move a list by less than a point between two frames of a turn.
 @MainActor
 @Test("Many small scrolls between new widths choose another line as one long scroll does")
