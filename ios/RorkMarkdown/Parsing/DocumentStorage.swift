@@ -165,7 +165,7 @@ package final class DocumentStorage {
     private var waitingStart: UInt32?
 
     /// The text from a single `$` on that may still turn out to be a formula.
-    private struct Wait: Equatable {
+    private struct PendingFormula: Equatable {
         let generation: UInt64
 
         /// The offset of the `$` in the source text.
@@ -176,7 +176,7 @@ package final class DocumentStorage {
     private static let longestWait = Duration.milliseconds(400)
 
     /// The wait that a pause limits, or `nil` when no pause runs.
-    private var limitedWait: Wait?
+    private var limitedWait: PendingFormula?
 
     private let pause: DocumentLayout.HighlightPause
 
@@ -738,7 +738,7 @@ package final class DocumentStorage {
         guard let waitingStart else {
             return
         }
-        let wait = Wait(generation: generation, start: waitingStart)
+        let wait = PendingFormula(generation: generation, start: waitingStart)
         guard limitedWait != wait else {
             return
         }
@@ -753,7 +753,7 @@ package final class DocumentStorage {
     ///
     /// While an edit is parsed off the main actor, the text cannot show. The wait then starts again
     /// after the parse.
-    private func end(_ wait: Wait) {
+    private func end(_ wait: PendingFormula) {
         if limitedWait == wait {
             limitedWait = nil
         }

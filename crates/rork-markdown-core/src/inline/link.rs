@@ -14,7 +14,7 @@ use super::delimiters::{Bracket, Match};
 use super::{Act, at, record};
 use super::{Inlines, Outcome, Pending, nesting};
 use crate::document::RecordKind;
-use crate::model::{DEPTH_LIMIT, Kept, Model, Wrap};
+use crate::model::{DEPTH_LIMIT, Model, SavedRecords, Wrap};
 use crate::source::Source;
 
 /// The most characters after a `[` that hide while its `]` may still arrive.
@@ -43,7 +43,7 @@ pub(super) enum Preview {
     /// The source shows instead, because the link would copy too much or nest too deep.
     Refused,
     /// The link shows in place of these records.
-    Shown(Kept),
+    Shown(SavedRecords),
 }
 
 impl Preview {
@@ -140,7 +140,7 @@ impl Inlines {
         model: &mut Model,
         source: &Source,
         matches: &mut Vec<Match>,
-    ) -> Option<Kept> {
+    ) -> Option<SavedRecords> {
         let limit = nesting(self.outside(model));
         let bracket = self.delimiters.bracket()?;
         let kept = model.keep_from(at(source, bracket.start), COPY_LIMIT, STRING_LIMIT)?;

@@ -54,7 +54,7 @@ final class LinkMenu: NSObject, UIContextMenuInteractionDelegate {
         configuration: UIContextMenuConfiguration,
         highlightPreviewForItemWithIdentifier identifier: any NSCopying
     ) -> UITargetedPreview? {
-        (identifier as? ShownLink).flatMap(makePreview)
+        (identifier as? VisibleLink).flatMap(makePreview)
     }
 
     func contextMenuInteraction(
@@ -62,7 +62,7 @@ final class LinkMenu: NSObject, UIContextMenuInteractionDelegate {
         configuration: UIContextMenuConfiguration,
         dismissalPreviewForItemWithIdentifier identifier: any NSCopying
     ) -> UITargetedPreview? {
-        guard let link = identifier as? ShownLink, let line = link.frames.first,
+        guard let link = identifier as? VisibleLink, let line = link.frames.first,
             let current = surface?.shownLink(at: CGPoint(x: line.midX, y: line.midY)),
             current.destination == link.destination, current.frames == link.frames
         else {
@@ -76,7 +76,7 @@ final class LinkMenu: NSObject, UIContextMenuInteractionDelegate {
         willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
         animator: any UIContextMenuInteractionCommitAnimating
     ) {
-        guard let link = configuration.identifier as? ShownLink else {
+        guard let link = configuration.identifier as? VisibleLink else {
             return
         }
         animator.addCompletion { [weak surface] in
@@ -124,7 +124,7 @@ final class LinkMenu: NSObject, UIContextMenuInteractionDelegate {
     ///
     /// The share sheet of a menu without the page loads nothing either. Given a plain `URL`, it
     /// would load the page for its title and its icon before the reader picks where to send it.
-    private func makeMenu(for link: ShownLink, showsPage: Bool) -> UIMenu {
+    private func makeMenu(for link: VisibleLink, showsPage: Bool) -> UIMenu {
         let url = link.url
         let title = Self.title(for: url)
         let isWebPage = Self.isWebPage(url)
@@ -163,7 +163,7 @@ final class LinkMenu: NSObject, UIContextMenuInteractionDelegate {
         )
     }
 
-    private func share(_ item: Any, from link: ShownLink) {
+    private func share(_ item: Any, from link: VisibleLink) {
         guard let surface else {
             return
         }
@@ -177,7 +177,7 @@ final class LinkMenu: NSObject, UIContextMenuInteractionDelegate {
     /// text while the menu is open.
     ///
     /// Each line is a copy of its own, so that the words beside the link stay behind.
-    private func makePreview(of link: ShownLink) -> UITargetedPreview? {
+    private func makePreview(of link: VisibleLink) -> UITargetedPreview? {
         guard let surface, surface.window != nil else {
             return nil
         }
@@ -209,7 +209,7 @@ final class LinkMenu: NSObject, UIContextMenuInteractionDelegate {
 }
 
 /// A link that can have a menu, where the reader sees it.
-final class ShownLink: NSObject, NSCopying {
+final class VisibleLink: NSObject, NSCopying {
     /// The destination, as the document spells it.
     let destination: String
 

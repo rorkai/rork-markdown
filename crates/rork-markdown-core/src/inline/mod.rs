@@ -46,11 +46,11 @@ use crate::reference::{References, normalize};
 use crate::source::Source;
 use bare::{Email, Mail, Read, Url, character_before, joins, mailbox_byte, mailbox_character};
 use delimiters::{Delimiters, Match};
-use early::Early;
-use formula::{Formula, Shown};
+use early::UnclosedStyles;
+use formula::{Formula, FormulaPreview};
 pub use link::TEXT_LIMIT;
 use link::{Opening, Preview};
-use tag::{Found, Tag};
+use tag::{Tag, TagKind};
 use tail::Tail;
 
 /// The class of each byte for a run of text, which ends before a byte that starts an inline
@@ -123,7 +123,7 @@ pub struct Inlines {
     /// text after a formula's record when a formula holds it.
     tail: Option<Run>,
     /// What the model shows of a formula or a code span that holds the cursor.
-    shown: Option<Shown>,
+    shown: Option<FormulaPreview>,
     /// The link that shows while its address arrives.
     preview: Preview,
     /// The construct at the cursor that waits for more bytes.
@@ -133,7 +133,7 @@ pub struct Inlines {
     delimiters: Delimiters,
     /// The runs whose styles are open before a run closes them, the innermost last. Two runs
     /// never open styles of one kind, so there are at most three.
-    early: Vec<Early>,
+    early: Vec<UnclosedStyles>,
     /// The text inside the latest bracket, which a link may look up as a label.
     label: Label,
     /// The end of the latest search for the `]` of a bracket. A bracket before it starts no search
@@ -285,7 +285,7 @@ enum Act {
         end: At,
     },
     Tag {
-        found: Found,
+        found: TagKind,
         end: At,
     },
     Run {
@@ -457,7 +457,7 @@ impl Inlines {
     pub fn memory(&self) -> usize {
         self.lines.capacity() * size_of::<Span>()
             + self.delimiters.memory()
-            + self.early.capacity() * size_of::<Early>()
+            + self.early.capacity() * size_of::<UnclosedStyles>()
             + self.label.text.capacity()
             + self.preview.memory()
             + self.matches.capacity() * size_of::<Match>()
@@ -1144,7 +1144,7 @@ impl Inlines {
                 self.advance(source, end);
             }
             Act::Tag { found, end } => {
-                if found == Found::Html {
+                if found == TagKind::Html {
                     self.html(model, source, end);
                 } else {
                     self.joined = end.offset;
@@ -1720,25 +1720,27 @@ struct Piece {
 
 impl Terminators {
     /// Returns whether what a tag waits for occurs at or after `offset`.
-    fn allows_tag(&self, wait: tag::Wait, offset: usize) -> bool {
+    fn allows_tag(&self, wait: tag::MissingDelimiter, offset: usize) -> bool {
         let last = match wait {
-            tag::Wait::Bracket => self.angle,
-            tag::Wait::Quote(b'"') => self.double,
-            tag::Wait::Quote(_) => self.single,
-            tag::Wait::Comment => self.comment,
-            tag::Wait::Cdata => self.cdata,
-            tag::Wait::Instruction => self.instruction,
+            tag::MissingDelimiter::Bracket => self.angle,
+            tag::MissingDelimiter::Quote(b'"') => self.double,
+            tag::MissingDelimiter::Quote(_) => self.single,
+            tag::MissingDelimiter::Comment => self.comment,
+            tag::MissingDelimiter::Cdata => self.cdata,
+            tag::MissingDelimiter::Instruction => self.instruction,
         };
         last.is_some_and(|last| last >= offset)
     }
 
     /// Returns whether what the text after a `]` waits for occurs at or after `offset`.
-    fn allows_tail(&self, wait: tail::Wait, offset: usize) -> bool {
+    fn allows_tail(&self, wait: tail::MissingDelimiter, offset: usize) -> bool {
         let last = match wait {
-            tail::Wait::Parenthesis | tail::Wait::Title(b')') => self.parenthesis,
-            tail::Wait::Title(b'"') => self.double,
-            tail::Wait::Title(_) => self.single,
-            tail::Wait::Bracket => return true,
+            tail::MissingDelimiter::Parenthesis | tail::MissingDelimiter::Title(b')') => {
+                self.parenthesis
+            }
+            tail::MissingDelimiter::Title(b'"') => self.double,
+            tail::MissingDelimiter::Title(_) => self.single,
+            tail::MissingDelimiter::Bracket => return true,
         };
         last.is_some_and(|last| last >= offset)
     }
@@ -1778,7 +1780,7 @@ fn autolink(
     model: &mut Model,
     source: &Source,
     range: std::ops::Range<usize>,
-    found: Found,
+    found: TagKind,
     pipes: bool,
 ) {
     let text = source.text();
@@ -1796,7 +1798,7 @@ fn autolink(
         at(source, range.end),
     );
     link.flags = 1;
-    link.values[0] = if found == Found::Email {
+    link.values[0] = if found == TagKind::Email {
         model.intern(&format!("mailto:{address}"))
     } else {
         model.intern(&escape::decode(address))
@@ -1804,7 +1806,7 @@ fn autolink(
     let depth = model.depth();
     model.open(link);
     let mut run = Run::new(content.start);
-    if found == Found::Uri {
+    if found == TagKind::Uri {
         show_decoded(model, source, &mut run, content.end, pipes);
     } else {
         show_text(model, source, &mut run, content.end, pipes);

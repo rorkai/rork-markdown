@@ -217,12 +217,12 @@ pub struct Wrap {
 
 /// The last records of the innermost open record, which [`Model::restore`] puts back.
 #[derive(Clone, Debug)]
-pub struct Kept {
+pub struct SavedRecords {
     index: usize,
     records: Vec<Record>,
 }
 
-impl Kept {
+impl SavedRecords {
     /// Returns the bytes that the records reserve on the heap.
     pub fn memory(&self) -> usize {
         memory::reserved(&self.records)
@@ -627,7 +627,7 @@ impl Model {
 
     /// Copies the records that a wrap from `from` on may change, or returns `None` when there are
     /// more than `most` of them or their strings hold more than `most_bytes` bytes.
-    pub fn keep_from(&self, from: u32, most: usize, most_bytes: usize) -> Option<Kept> {
+    pub fn keep_from(&self, from: u32, most: usize, most_bytes: usize) -> Option<SavedRecords> {
         let first = self.path.last()? + 1;
         let records = &self.document.blocks.last()?.records;
         let mut index = first + records[first..].partition_point(|record| record.start < from);
@@ -650,7 +650,7 @@ impl Model {
             .filter_map(|&id| self.document.strings.get(id))
             .map(str::len)
             .sum();
-        (bytes <= most_bytes).then(|| Kept {
+        (bytes <= most_bytes).then(|| SavedRecords {
             index,
             records: kept.to_vec(),
         })
@@ -658,7 +658,7 @@ impl Model {
 
     /// Puts back the records that the model kept, as long as the same records are open as when the
     /// model kept them.
-    pub fn restore(&mut self, kept: Kept) {
+    pub fn restore(&mut self, kept: SavedRecords) {
         let Some(block) = self.document.blocks.last_mut() else {
             return;
         };

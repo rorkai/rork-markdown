@@ -77,7 +77,7 @@ pub use row::{
     rmd_table_row_create, rmd_table_row_free,
 };
 
-use formulas::{BoxKey, Formulas, MathState, Shown, Typeset};
+use formulas::{BoxKey, FormulaContent, Formulas, MathState, Typeset};
 
 use crate::{
     Function, RMD_INVALID_ARGUMENT, RMD_LAYOUT_FAILED, RMD_OK, RMD_PANIC, RmdStatus, clear,
@@ -2221,8 +2221,8 @@ impl RmdFontState {
             });
             if let Some(cached) = cached {
                 typeset.push(match cached {
-                    Shown::Typeset(typeset) => Some(typeset),
-                    Shown::Source => None,
+                    FormulaContent::Typeset(typeset) => Some(typeset),
+                    FormulaContent::Source => None,
                 });
                 continue;
             }
@@ -2271,7 +2271,9 @@ impl RmdFontState {
                 None => None,
             };
             if let Some(key) = key {
-                let shown = boxed.clone().map_or(Shown::Source, Shown::Typeset);
+                let shown = boxed
+                    .clone()
+                    .map_or(FormulaContent::Source, FormulaContent::Typeset);
                 self.math
                     .boxes
                     .lock()

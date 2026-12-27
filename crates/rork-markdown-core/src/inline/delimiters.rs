@@ -97,7 +97,7 @@ pub struct Bracket {
 
 /// A bracket in the list that waits for its `]`.
 #[derive(Clone, Copy, Debug)]
-struct Waiting {
+struct OpenBracket {
     index: usize,
     /// The height of the tallest record shown between this bracket and the next one that
     /// waits, or the last live entry for the innermost bracket.
@@ -141,7 +141,7 @@ pub struct Delimiters {
     base: usize,
     last: usize,
     /// The brackets that wait, the innermost last.
-    brackets: Vec<Waiting>,
+    brackets: Vec<OpenBracket>,
     /// The runs before this index matched or failed to match as closing runs.
     settled: usize,
     /// For each kind of closing run, the index below which no run can open for it.
@@ -203,7 +203,7 @@ impl Delimiters {
     /// Returns the bytes that the list reserves on the heap.
     pub fn memory(&self) -> usize {
         self.entries.capacity() * size_of::<Entry>()
-            + self.brackets.capacity() * size_of::<Waiting>()
+            + self.brackets.capacity() * size_of::<OpenBracket>()
     }
 
     /// Notes a record of the given height that shows after the last entry.
@@ -265,7 +265,7 @@ impl Delimiters {
             live: true,
             inner: 0,
         });
-        self.brackets.push(Waiting { index, after: 0 });
+        self.brackets.push(OpenBracket { index, after: 0 });
         index
     }
 
@@ -299,7 +299,7 @@ impl Delimiters {
 
     /// Returns the innermost bracket that waits, if any does.
     pub fn bracket(&self) -> Option<Bracket> {
-        let &Waiting { index, .. } = self.brackets.last()?;
+        let &OpenBracket { index, .. } = self.brackets.last()?;
         let entry = self.get(index);
         let Mark::Bracket { image } = entry.mark else {
             return None;
@@ -407,7 +407,7 @@ impl Delimiters {
     /// The runs inside the brackets match among themselves first, and every entry from the
     /// bracket on leaves the list. A link keeps the brackets before it from starting links.
     pub fn link(&mut self, limit: u8, matches: &mut Vec<Match>) -> Option<u8> {
-        let &Waiting {
+        let &OpenBracket {
             index: bracket,
             after,
         } = self.brackets.last()?;

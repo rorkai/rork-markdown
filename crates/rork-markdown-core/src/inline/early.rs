@@ -11,7 +11,7 @@
 //! over, and then wraps its content as it does for runs that show as text.
 
 use super::delimiters::Match;
-use super::formula::Shown;
+use super::formula::FormulaPreview;
 use super::{At, Inlines, show_code_break, show_text};
 use crate::characters;
 use crate::document::RecordKind;
@@ -24,7 +24,7 @@ const INNER_LEVELS: usize = 2;
 
 /// The styles that a run of delimiters opened before the run that closes them arrived.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Early {
+pub(super) struct UnclosedStyles {
     /// The index of the run in the list of delimiters.
     run: usize,
     /// The depth of the outermost record that the run opened.
@@ -81,7 +81,7 @@ impl Inlines {
             model.open(record(kind, at(source, from), at(source, self.cursor)));
             from += delimiters_of(kind);
         }
-        self.early.push(Early { run, depth, joined });
+        self.early.push(UnclosedStyles { run, depth, joined });
         self.run = Run::new(self.cursor);
     }
 
@@ -121,7 +121,7 @@ impl Inlines {
         wraps: &mut Vec<Wrap>,
     ) -> bool {
         let start = at(source, found.start);
-        while let Some(&Early { depth, .. }) = self.early.last() {
+        while let Some(&UnclosedStyles { depth, .. }) = self.early.last() {
             let innermost = model.depth() - 1;
             let (Some(first), Some(last)) = (
                 model.open_record(depth).copied(),
@@ -211,7 +211,7 @@ impl Inlines {
             return;
         }
         let (index, mut run, mut position) =
-            if let Some(Shown::Open { record, run, end }) = self.shown {
+            if let Some(FormulaPreview::Open { record, run, end }) = self.shown {
                 (record, run, end)
             } else {
                 let depth = model.depth();
@@ -250,7 +250,7 @@ impl Inlines {
             position.offset = end;
         }
         model.close(depth);
-        self.shown = Some(Shown::Open {
+        self.shown = Some(FormulaPreview::Open {
             record: index,
             run,
             end: position,

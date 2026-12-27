@@ -8,7 +8,7 @@ use std::path::Path;
 use rork_markdown_layout::display_list::{LineGroup, LineGroupContents};
 use rork_markdown_layout::math::TextFonts;
 
-use crate::layout::formulas::{BoxCache, BoxKey, Shown};
+use crate::layout::formulas::{BoxCache, BoxKey, FormulaContent};
 
 use super::*;
 
@@ -643,24 +643,24 @@ fn key(content: &str) -> BoxKey {
 #[test]
 fn the_box_cache_drops_the_box_used_least_recently_once_it_is_full() {
     let mut measured = BoxCache::new(usize::MAX);
-    measured.insert(key("a"), Shown::Source);
+    measured.insert(key("a"), FormulaContent::Source);
     let (_, one) = measured.usage();
     let mut cache = BoxCache::new(3 * one);
     for content in ["a", "b", "c"] {
-        cache.insert(key(content), Shown::Source);
+        cache.insert(key(content), FormulaContent::Source);
     }
     assert_eq!(cache.usage(), (3, 3 * one));
     assert!(cache.get(&key("a")).is_some());
-    cache.insert(key("d"), Shown::Source);
+    cache.insert(key("d"), FormulaContent::Source);
     let kept: Vec<_> = ["a", "b", "c", "d"]
         .into_iter()
         .filter(|content| cache.get(&key(content)).is_some())
         .collect();
     assert_eq!(kept, ["a", "c", "d"]);
-    cache.insert(key("c"), Shown::Source);
+    cache.insert(key("c"), FormulaContent::Source);
     assert_eq!(cache.usage(), (3, 3 * one));
     let larger = "x".repeat(3 * one);
-    cache.insert(key(&larger), Shown::Source);
+    cache.insert(key(&larger), FormulaContent::Source);
     assert_eq!(cache.usage(), (3, 3 * one));
     assert!(cache.get(&key(&larger)).is_none());
 }

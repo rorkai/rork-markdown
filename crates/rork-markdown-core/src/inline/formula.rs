@@ -17,7 +17,7 @@
 use super::{Act, At, Inlines, Outcome, Pending};
 use crate::characters;
 use crate::document::RecordKind;
-use crate::math::{Hold, Opener, SOURCE_LIMIT, WAIT_LIMIT};
+use crate::math::{Opener, PendingCommand, SOURCE_LIMIT, WAIT_LIMIT};
 use crate::model::{Model, Run, at, record};
 use crate::source::Source;
 
@@ -38,12 +38,12 @@ pub(super) struct Formula {
     /// The closing `$` of a single `$` formula, while the bytes after it have not decided yet
     /// whether it closes.
     closer: Option<usize>,
-    hold: Hold,
+    hold: PendingCommand,
 }
 
 /// What the model shows of a formula that waits at the cursor.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Shown {
+pub(super) enum FormulaPreview {
     /// The record of a single `$` that waits, at this index, with the run of its text.
     Waiting { record: usize, run: Run },
     /// The record of a formula whose closing `$` at this offset waits for the bytes after it.
@@ -197,9 +197,9 @@ impl Inlines {
         let waits =
             source.utf16_offset(self.received) - source.utf16_offset(self.cursor + 1) < WAIT_LIMIT;
         let same = match (self.shown, formula.opener, formula.closer) {
-            (Some(Shown::Closed(shown)), _, Some(closer)) => shown == closer,
-            (Some(Shown::Waiting { .. }), Opener::Dollar, None) => waits,
-            (Some(Shown::Open { .. }), Opener::Parenthesis, _) => true,
+            (Some(FormulaPreview::Closed(shown)), _, Some(closer)) => shown == closer,
+            (Some(FormulaPreview::Waiting { .. }), Opener::Dollar, None) => waits,
+            (Some(FormulaPreview::Open { .. }), Opener::Parenthesis, _) => true,
             (None, Opener::Dollar, None) => self.tail.is_some() && !waits,
             _ => false,
         };
@@ -212,7 +212,7 @@ impl Inlines {
                     let end = At::on_cursor_line(closer + 1);
                     self.show_formula(model, source, Opener::Dollar, end);
                     self.tail = Some(Run::new(closer + 1));
-                    Some(Shown::Closed(closer))
+                    Some(FormulaPreview::Closed(closer))
                 }
                 (Opener::Dollar, None) if waits => Some(self.open_waiting(model, source)),
                 (Opener::Dollar, None) => None,
@@ -220,13 +220,13 @@ impl Inlines {
             };
         }
         match &mut self.shown {
-            Some(Shown::Waiting { record, run }) => {
+            Some(FormulaPreview::Waiting { record, run }) => {
                 let depth = model.depth();
                 model.reopen(*record);
                 model.show(source, run, self.read);
                 model.close(depth);
             }
-            Some(Shown::Open { record, run, end }) => {
+            Some(FormulaPreview::Open { record, run, end }) => {
                 let spaced =
                     formula.at.line == self.lines.len() && self.received > formula.at.offset;
                 let target = formula.content_end(source, self.cursor, spaced);
@@ -254,7 +254,7 @@ impl Inlines {
                 model.raise(at(source, formula.at.offset));
                 model.close(depth);
             }
-            Some(Shown::Closed(_)) => {
+            Some(FormulaPreview::Closed(_)) => {
                 if let Some(tail) = &mut self.tail {
                     model.show(source, tail, self.read);
                 }
@@ -264,7 +264,7 @@ impl Inlines {
     }
 
     /// Opens the record of a single `$` that waits at the cursor.
-    fn open_waiting(&self, model: &mut Model, source: &Source) -> Shown {
+    fn open_waiting(&self, model: &mut Model, source: &Source) -> FormulaPreview {
         let start = at(source, self.cursor);
         let mut waiting = record(RecordKind::InlineMath, start, start);
         waiting.flags = 2;
@@ -272,7 +272,7 @@ impl Inlines {
         let depth = model.depth();
         let index = model.open(waiting);
         model.close(depth);
-        Shown::Waiting {
+        FormulaPreview::Waiting {
             record: index,
             run: Run::new(self.cursor),
         }
@@ -280,7 +280,7 @@ impl Inlines {
 
     /// Opens the record of a formula that `\(` at the cursor opens, with the segment that shows
     /// its opening delimiter.
-    fn open_formula(&self, model: &mut Model, source: &Source) -> Shown {
+    fn open_formula(&self, model: &mut Model, source: &Source) -> FormulaPreview {
         let start = self.cursor + 2;
         let mut open = record(
             RecordKind::InlineMath,
@@ -293,7 +293,7 @@ impl Inlines {
         let index = model.open(open);
         push_replaced(model, source, self.cursor, start, ISOLATE);
         model.close(depth);
-        Shown::Open {
+        FormulaPreview::Open {
             record: index,
             run: Run::new(start),
             end: At::on_cursor_line(start),
@@ -335,7 +335,7 @@ impl Formula {
             at,
             escaped: false,
             closer: None,
-            hold: Hold::new(),
+            hold: PendingCommand::new(),
         }
     }
 

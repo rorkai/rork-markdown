@@ -1329,11 +1329,11 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns the link that the reader sees at a point, with the rectangles that its text covers
     /// in the visible part of the view, or `nil` if there is no link that can have a menu.
-    func shownLink(at point: CGPoint) -> ShownLink? {
+    func shownLink(at point: CGPoint) -> VisibleLink? {
         guard let placed = link(at: point) else {
             return nil
         }
-        return ShownLink(
+        return VisibleLink(
             destination: placed.destination,
             frames: visibleFrames(of: areas(of: placed.link.frames, in: placed.fragment))
         )

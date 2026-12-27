@@ -27,7 +27,7 @@ use crate::document::{Document, Record, RecordKind};
 use crate::html::{self, Start as HtmlStart};
 use crate::inline::{Inlines, Span, TEXT_LIMIT};
 use crate::leaf::{self, Begin, CODE_INDENT, Context, Pending, Verdict};
-use crate::math::{Closer, Hold, MathDelimiters, Opener, SOURCE_LIMIT};
+use crate::math::{Closer, MathDelimiters, Opener, PendingCommand, SOURCE_LIMIT};
 use crate::memory;
 use crate::model::{
     Checkpoint, Cursor, DEPTH_LIMIT, Model, Run, at, count, next_stop, record, text,
@@ -168,7 +168,7 @@ struct Line {
     /// Where that content starts.
     content: Cursor,
     /// The containers that the line starts, in order.
-    started: Vec<Started>,
+    started: Vec<ContainerStart>,
     stage: Stage,
     /// A thematic break or setext underline that the line can still be, which began at a marker
     /// that also starts a list item.
@@ -230,7 +230,7 @@ struct ItemMarker {
 
 /// A container that a line starts.
 #[derive(Clone, Copy, Debug)]
-enum Started {
+enum ContainerStart {
     /// A quote whose `>` sits at this offset.
     Quote(usize),
     /// A list item whose content starts `indent` columns after the content of its parent.
@@ -329,7 +329,7 @@ enum Open {
     Heading(Option<Inlines>),
     Indented {
         /// The blank lines after the last code line.
-        blanks: Vec<Held>,
+        blanks: Vec<PendingBlankLine>,
     },
     Fenced {
         marker: u8,
@@ -362,7 +362,7 @@ struct Display {
 struct Content {
     /// The first byte of the formula's opening delimiter.
     start: usize,
-    hold: Hold,
+    hold: PendingCommand,
     /// The bytes of the line before this offset went through `hold`.
     read: usize,
 }
@@ -436,7 +436,7 @@ struct Cell {
 
 /// A blank line after indented code, which shows once a code line follows it.
 #[derive(Clone, Copy, Debug)]
-struct Held {
+struct PendingBlankLine {
     /// Where the line's indentation starts after the markers of its containers.
     from: Cursor,
     /// The column up to which the code strips the indentation.
@@ -461,7 +461,7 @@ struct Paragraph {
     inlines: Option<Inlines>,
     /// What brings the model back to before it showed the paragraph, while the model shows a long
     /// label of what could still be a definition.
-    early: Option<Early>,
+    early: Option<ParagraphCheckpoint>,
     /// The first byte of each line before `last` that the model shows, because a table that
     /// takes `last` as its header row reads them again without it.
     starts: Vec<usize>,
@@ -482,7 +482,7 @@ struct Paragraph {
 
 /// How the model was before it showed a paragraph that could still be a definition.
 #[derive(Clone, Debug)]
-struct Early {
+struct ParagraphCheckpoint {
     model: Checkpoint,
     /// The number of open records, from the outermost, that grow to hold the paragraph's text
     /// while it hides.
@@ -515,7 +515,7 @@ enum Task {
 
 /// How much of a paragraph has arrived.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Arrived {
+enum ParagraphProgress {
     /// More of the latest line may arrive.
     Part,
     /// The latest line has ended, and a later line may still join the paragraph.
@@ -1045,7 +1045,7 @@ impl Blocks {
         }
         match byte {
             b'>' => {
-                self.line.started.push(Started::Quote(at));
+                self.line.started.push(ContainerStart::Quote(at));
                 self.line.stage = Stage::QuoteSpace { started: true };
             }
             b'-' | b'+' | b'*' => {
@@ -1167,7 +1167,7 @@ impl Blocks {
 
     /// Notes a list item that the line starts, whose content starts at column `content`.
     fn start_item(&mut self, marker: ItemMarker, content: usize, cursor: Cursor) {
-        self.line.started.push(Started::Item {
+        self.line.started.push(ContainerStart::Item {
             marker,
             indent: content - self.line.base,
         });
@@ -1381,7 +1381,7 @@ impl Blocks {
             closer: Closer::new(opener),
             content: Content {
                 start: first,
-                hold: Hold::new(),
+                hold: PendingCommand::new(),
                 read: start,
             },
             suspended,
@@ -1468,7 +1468,7 @@ impl Blocks {
             && matches!(
                 (self.line.started.first(), self.stack.get(matched)),
                 (
-                    Some(Started::Item { marker, .. }),
+                    Some(ContainerStart::Item { marker, .. }),
                     Some(Container { frame: Frame::List(list), .. })
                 ) if marker.marker == *list
             );
@@ -1477,7 +1477,7 @@ impl Blocks {
             .iter()
             .enumerate()
             .map(|(index, started)| match started {
-                Started::Item { .. } if !(index == 0 && reuse) => 2,
+                ContainerStart::Item { .. } if !(index == 0 && reuse) => 2,
                 _ => 1,
             })
             .sum();
@@ -1522,7 +1522,7 @@ impl Blocks {
         }
         for index in 0..kept {
             match self.line.started[index] {
-                Started::Quote(offset) => {
+                ContainerStart::Quote(offset) => {
                     self.model.open(record(
                         RecordKind::Quote,
                         at(source, offset),
@@ -1530,7 +1530,7 @@ impl Blocks {
                     ));
                     self.stack.push(Container::new(Frame::Quote));
                 }
-                Started::Item { marker, indent } => {
+                ContainerStart::Item { marker, indent } => {
                     let start = at(source, marker.offset);
                     let end = at(source, marker.end);
                     if !(index == 0 && reuse) {
@@ -1771,7 +1771,7 @@ impl Blocks {
                     paragraph.last.ending_end = ending.end;
                     if !paragraph.shown() && paragraph.definitions.is_done() {
                         let counted = paragraph.counts();
-                        paragraph.reveal(model, source, references, Arrived::Line);
+                        paragraph.reveal(model, source, references, ParagraphProgress::Line);
                         revealed = !counted && paragraph.counts();
                     }
                     if let Some(inlines) = &mut paragraph.inlines {
@@ -2039,7 +2039,7 @@ impl Blocks {
     ///
     /// Returns false when the line is done.
     fn container_line(&mut self, source: &Source, end: usize) -> bool {
-        if let [Started::Item { marker, .. }] = self.line.started[..]
+        if let [ContainerStart::Item { marker, .. }] = self.line.started[..]
             && self.reaches_paragraph()
         {
             self.line.first = marker.offset;
@@ -2119,7 +2119,7 @@ impl Blocks {
             self.close_containers(keep);
             keep.checked_sub(1)
         } else if let Open::Indented { blanks } = &mut self.open {
-            blanks.push(Held {
+            blanks.push(PendingBlankLine {
                 from: self.line.content,
                 target: self.line.base + CODE_INDENT,
                 end: ending.end,
@@ -2211,7 +2211,7 @@ impl Blocks {
             indent: self.line.first_column,
             math: math.then_some(Content {
                 start: first,
-                hold: Hold::new(),
+                hold: PendingCommand::new(),
                 read: end,
             }),
         };
@@ -2443,7 +2443,7 @@ impl Display {
 impl Content {
     /// Starts a line of the content at `start`.
     fn line(&mut self, start: usize) {
-        self.hold = Hold::new();
+        self.hold = PendingCommand::new();
         self.read = start;
     }
 
@@ -2620,15 +2620,15 @@ impl Paragraph {
             if self.definitions.is_done() {
                 self.early = None;
                 if !self.shown() {
-                    self.reveal(model, source, references, Arrived::Part);
+                    self.reveal(model, source, references, ParagraphProgress::Part);
                 }
             } else if self.definitions.ends_in_label_past(TEXT_LIMIT) {
                 if !self.shown() {
-                    self.early = Some(Early {
+                    self.early = Some(ParagraphCheckpoint {
                         model: model.checkpoint(),
                         reach,
                     });
-                    self.reveal(model, source, references, Arrived::Part);
+                    self.reveal(model, source, references, ParagraphProgress::Part);
                 }
             } else if let Some(early) = self.early.take() {
                 self.hide(source);
@@ -2655,7 +2655,7 @@ impl Paragraph {
         model: &mut Model,
         source: &Source,
         references: &mut References,
-        arrived: Arrived,
+        arrived: ParagraphProgress,
     ) {
         let skip = self.definitions.defined().saturating_sub(self.dropped);
         if skip > self.hidden.len() {
@@ -2690,7 +2690,7 @@ impl Paragraph {
                 Decision::Task(_) | Decision::Text => {}
             }
         }
-        if self.table && !later && arrived != Arrived::All && bytes[line.first] == b'|' {
+        if self.table && !later && arrived != ParagraphProgress::All && bytes[line.first] == b'|' {
             return;
         }
         let start = match self.task {
@@ -2755,7 +2755,7 @@ impl Paragraph {
         self.definitions.finish();
         self.early = None;
         if !self.shown() {
-            self.reveal(model, source, references, Arrived::All);
+            self.reveal(model, source, references, ParagraphProgress::All);
         }
     }
 
@@ -2810,7 +2810,7 @@ impl Paragraph {
             self.last = previous;
             self.split = true;
             self.definitions.finish();
-            self.reveal(model, source, references, Arrived::All);
+            self.reveal(model, source, references, ParagraphProgress::All);
         } else {
             if let Task::Marker { item, .. } = self.task {
                 model.change(item, clear_task);
@@ -2848,9 +2848,9 @@ fn clear_task(item: &mut Record) {
 
 /// Reads what the first line of a paragraph after its definitions says about a task list marker,
 /// where `later` says that a later line joins the paragraph.
-fn decide(bytes: &[u8], line: Span, later: bool, arrived: Arrived) -> Decision {
+fn decide(bytes: &[u8], line: Span, later: bool, arrived: ParagraphProgress) -> Decision {
     let text = &bytes[line.first..line.end];
-    let ended = later || arrived != Arrived::Part;
+    let ended = later || arrived != ParagraphProgress::Part;
     for (index, &byte) in text.iter().take(MARKER + 1).enumerate() {
         let fits = match index {
             0 => byte == b'[',
@@ -2866,7 +2866,7 @@ fn decide(bytes: &[u8], line: Span, later: bool, arrived: Arrived) -> Decision {
     match text.get(MARKER) {
         Some(b'\\') if text.len() > MARKER + 1 => Decision::Text,
         Some(b'\\') if later => Decision::Task(checked),
-        Some(b'\\') if arrived == Arrived::All => Decision::Text,
+        Some(b'\\') if arrived == ParagraphProgress::All => Decision::Text,
         Some(b'\\') => Decision::Wait,
         Some(_) => Decision::Task(checked),
         None if text.len() == MARKER && ended => Decision::Task(checked),

@@ -2,7 +2,7 @@
 //!
 //! An inline formula opens with `$` or `\(` and a display formula with `$$`, `\[` or a math
 //! fence. While a formula streams, the core holds back the end of its source that cannot show
-//! yet, which [`Hold`] tracks.
+//! yet, which [`PendingCommand`] tracks.
 
 use std::fmt;
 use std::ops::BitOr;
@@ -139,7 +139,7 @@ pub enum Opener {
 /// the last of them or the end of the line arrives. `\fcolorbox` names two colors, and every
 /// other such command names one thing. Each byte of the source passes once, in order.
 #[derive(Clone, Copy, Debug)]
-pub struct Hold {
+pub struct PendingCommand {
     state: State,
     /// The letters of the latest control word, as far as a naming command's name reaches.
     name: [u8; NAME_LIMIT],
@@ -162,7 +162,7 @@ enum State {
     Argument(usize),
 }
 
-impl Hold {
+impl PendingCommand {
     pub const fn new() -> Self {
         Self {
             state: State::Plain,
@@ -311,10 +311,10 @@ impl Closer {
 
 #[cfg(test)]
 mod tests {
-    use super::{Closer, Hold, Opener};
+    use super::{Closer, Opener, PendingCommand};
 
     fn held(source: &str) -> Option<usize> {
-        let mut hold = Hold::new();
+        let mut hold = PendingCommand::new();
         for (at, byte) in source.bytes().enumerate() {
             hold.step(byte, at);
         }

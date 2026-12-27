@@ -12,7 +12,7 @@ pub struct Tag {
 
 /// What a tag needs to arrive before it can end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wait {
+pub enum MissingDelimiter {
     /// A `>`.
     Bracket,
     /// The quote that ends an attribute value, and then a `>`.
@@ -27,7 +27,7 @@ pub enum Wait {
 
 /// What a tag turned out to be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Found {
+pub enum TagKind {
     Uri,
     Email,
     Html,
@@ -95,16 +95,16 @@ impl Tag {
     }
 
     /// Hands the tag one more byte and returns what it found if the byte completes it.
-    pub fn step(&mut self, byte: u8) -> Option<Found> {
+    pub fn step(&mut self, byte: u8) -> Option<TagKind> {
         let uri = self.uri.step(byte);
         let email = self.email.step(byte);
         let html = self.html.step(byte);
         if uri == Step::Done {
-            Some(Found::Uri)
+            Some(TagKind::Uri)
         } else if email == Step::Done {
-            Some(Found::Email)
+            Some(TagKind::Email)
         } else if html == Step::Done {
-            Some(Found::Html)
+            Some(TagKind::Html)
         } else {
             None
         }
@@ -117,16 +117,16 @@ impl Tag {
     }
 
     /// Returns what the tag needs to arrive before it can end.
-    pub fn wait(self) -> Wait {
+    pub fn wait(self) -> MissingDelimiter {
         if !matches!(self.uri, Uri::Failed) || !matches!(self.email, Email::Failed) {
-            return Wait::Bracket;
+            return MissingDelimiter::Bracket;
         }
         match self.html {
-            Html::Quoted(quote) => Wait::Quote(quote),
-            Html::Comment { .. } => Wait::Comment,
-            Html::Cdata(_) => Wait::Cdata,
-            Html::Instruction(_) => Wait::Instruction,
-            _ => Wait::Bracket,
+            Html::Quoted(quote) => MissingDelimiter::Quote(quote),
+            Html::Comment { .. } => MissingDelimiter::Comment,
+            Html::Cdata(_) => MissingDelimiter::Cdata,
+            Html::Instruction(_) => MissingDelimiter::Instruction,
+            _ => MissingDelimiter::Bracket,
         }
     }
 }
