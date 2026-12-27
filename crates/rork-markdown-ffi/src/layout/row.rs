@@ -180,7 +180,8 @@ pub unsafe extern "C" fn rmd_table_row_free(row: Option<&mut *mut RmdTableRow>) 
 /// hold those lines or the background of a header row, which the host draws.
 ///
 /// `row` is null or holds the same unit, laid out by the same state. A cell that fits its column
-/// then keeps its lines. Otherwise the core lays out each cell in its column.
+/// then keeps its lines, also when the state got another fallback provider since. Otherwise the
+/// core lays out each cell in its column.
 ///
 /// With a `least_wrapping_width` above 0, the columns can be too narrow for the row. When text
 /// would wrap in a column narrower than that, or a part of a formula that no line can break is
