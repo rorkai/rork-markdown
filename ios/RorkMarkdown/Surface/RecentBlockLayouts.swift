@@ -69,9 +69,23 @@ package final class RecentBlockLayouts {
     final class Blocks {
         fileprivate let conditions: Conditions
 
-        /// The blocks by the identifiers that they have in their replies, because a view that shows
-        /// the same text gives its blocks the same ones.
-        private var blocks: [UInt64: [Block]] = [:]
+        /// The place of a block in its text, which is the same in every view of the text.
+        private struct Place: Hashable {
+            /// The identifier of the block.
+            let block: UInt64
+
+            /// The number of the first record, because the code blocks and tables inside a list or
+            /// a quote have the identifier of that list or quote.
+            let firstRecord: Int
+
+            init(_ unit: LayoutUnit) {
+                block = unit.block
+                firstRecord = unit.firstRecord
+            }
+        }
+
+        /// The blocks by their places.
+        private var blocks: [Place: [Block]] = [:]
 
         fileprivate init(_ conditions: Conditions) {
             self.conditions = conditions
@@ -96,8 +110,8 @@ package final class RecentBlockLayouts {
 
         /// Adds a block that a reply laid out under these conditions.
         func keep(_ block: Block) {
-            if let id = block.units.first?.shown.block {
-                blocks[id, default: []].append(block)
+            if let first = block.units.first?.shown {
+                blocks[Place(first), default: []].append(block)
             }
         }
 
@@ -116,7 +130,7 @@ package final class RecentBlockLayouts {
             cardInsets: CardInsets,
             tableRoom: TableRoom?
         ) -> Block? {
-            units.first.flatMap { blocks[$0.block] }?.first { block in
+            units.first.flatMap { blocks[Place($0)] }?.first { block in
                 block.units.count == units.count && block.cardInsets == cardInsets
                     && block.tableRoom == tableRoom
                     && zip(block.units, units).allSatisfy { $0.shown == $1 }
