@@ -12,7 +12,7 @@ use super::*;
 mod block_text;
 mod formulas;
 mod fragment;
-pub(super) mod row;
+mod job;
 
 /// A paragraph style without a width, so that lines end only where the text ends a line, and
 /// without indents or tab stops.

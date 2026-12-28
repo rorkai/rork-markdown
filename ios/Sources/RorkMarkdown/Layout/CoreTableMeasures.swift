@@ -13,7 +13,7 @@ final class CoreTableMeasures: Sendable {
     /// The core's measures, which are valid as long as this object.
     nonisolated(unsafe) let pointer: OpaquePointer
 
-    /// Takes ownership of measures from `rmd_table_measures_create`.
+    /// Takes ownership of measures that a job gave.
     ///
     /// - Throws: ``CoreFontState/Failure/status(_:)`` if the core does not give what they hold.
     init(taking measures: OpaquePointer) throws(CoreFontState.Failure) {
@@ -29,25 +29,5 @@ final class CoreTableMeasures: Sendable {
     deinit {
         var pointer: OpaquePointer? = pointer
         _ = rmd_table_measures_free(&pointer)
-    }
-
-    /// The columns in the order of the source.
-    var columns: CoreValues<CoreTableMeasures, RmdColumn> {
-        CoreValues(owner: self, base: contents.columns, count: contents.column_count)
-    }
-
-    /// Returns the widths of the text in the cells of a row, or nothing for a row without widths.
-    func cells(ofRow row: Int) -> [RmdCellWidths] {
-        [RmdCellWidths](unsafeUninitializedCapacity: contents.column_count) { widths, count in
-            var written = 0
-            let status = rmd_table_measures_row(
-                pointer,
-                row,
-                widths.baseAddress,
-                widths.count,
-                &written
-            )
-            count = status == RMD_OK ? min(written, widths.count) : 0
-        }
     }
 }

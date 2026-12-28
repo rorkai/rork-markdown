@@ -102,28 +102,33 @@ pub use layout::{
     RMD_LINE_HEIGHT_EXACT, RMD_LINE_HEIGHT_LEADING, RMD_LINE_HEIGHT_MULTIPLE,
     RMD_LINE_HEIGHT_NATURAL, RMD_LIST_MARKER_CIRCLE, RMD_LIST_MARKER_COMPLETED_TASK,
     RMD_LIST_MARKER_DISC, RMD_LIST_MARKER_SQUARE, RMD_LIST_MARKER_TASK, RMD_MAXIMUM_TEXT_DEPTH,
-    RMD_NO_INDEX, RMD_PATH_ELEMENT_ADD_CURVE_TO_POINT, RMD_PATH_ELEMENT_ADD_LINE_TO_POINT,
+    RMD_MEASURED_ROWS_EVERY, RMD_MEASURED_ROWS_FILLING, RMD_MEASURED_ROWS_SHORT, RMD_NO_INDEX,
+    RMD_PATH_ELEMENT_ADD_CURVE_TO_POINT, RMD_PATH_ELEMENT_ADD_LINE_TO_POINT,
     RMD_PATH_ELEMENT_ADD_QUAD_CURVE_TO_POINT, RMD_PATH_ELEMENT_CLOSE_SUBPATH,
     RMD_PATH_ELEMENT_MOVE_TO_POINT, RMD_RECTANGLE_BACKGROUND, RMD_RECTANGLE_RULE,
-    RMD_RECTANGLE_STRIKETHROUGH, RMD_RECTANGLE_UNDERLINE, RMD_TAB_ALIGNMENT_LEFT,
+    RMD_RECTANGLE_STRIKETHROUGH, RMD_RECTANGLE_UNDERLINE, RMD_SIMPLIFICATION_NONE,
+    RMD_SIMPLIFICATION_PLAIN_TEXT, RMD_SIMPLIFICATION_SYSTEM_FONTS, RMD_TAB_ALIGNMENT_LEFT,
     RMD_TAB_ALIGNMENT_NATURAL, RMD_WRITING_DIRECTION_LEFT_TO_RIGHT, RMD_WRITING_DIRECTION_NATURAL,
     RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdAttachment, RmdAttributedText,
     RmdAttributedTextContents, RmdAttributedTextOptions, RmdBreakIterator, RmdBulletBoundsCallback,
-    RmdCascadeFontCallback, RmdCellAlignment, RmdCellPlacement, RmdCellText, RmdCodeColor,
-    RmdCodePointRange, RmdCopyOutlineCallback, RmdCopyTableCallback, RmdDisplayList,
-    RmdFallbackFontCallback, RmdFallbackProvider, RmdFeature, RmdFontMatrix, RmdFontMetrics,
-    RmdFontSource, RmdFontState, RmdFontTable, RmdFontTraits, RmdFormula, RmdFormulaDelimiters,
-    RmdFormulaFonts, RmdFormulaFontsCallback, RmdFormulas, RmdFragmentLine, RmdFragmentParagraph,
-    RmdFragmentRectangle, RmdGlyphBounds, RmdGraphemeEdges, RmdImageSizeCallback,
-    RmdLayoutFragment, RmdLayoutFragmentContents, RmdLayoutInput, RmdLayoutStyle,
-    RmdLayoutStyleValues, RmdLineBreaksCallback, RmdLineHeightRule, RmdListItemStart,
-    RmdListMarker, RmdListMarkerKind, RmdListStyle, RmdOutline, RmdPadding, RmdParagraphStyle,
+    RmdCascadeFontCallback, RmdCellAlignment, RmdCellText, RmdCodeColor, RmdCodePointRange,
+    RmdCopyOutlineCallback, RmdCopyTableCallback, RmdDisplayList, RmdFallbackFontCallback,
+    RmdFallbackProvider, RmdFeature, RmdFontMatrix, RmdFontMetrics, RmdFontSource, RmdFontState,
+    RmdFontTable, RmdFontTraits, RmdFormula, RmdFormulaDelimiters, RmdFormulaFonts,
+    RmdFormulaFontsCallback, RmdFormulas, RmdFragmentLine, RmdFragmentMetrics,
+    RmdFragmentParagraph, RmdFragmentRectangle, RmdGlyphBounds, RmdGraphemeEdges,
+    RmdImageSizeCallback, RmdLaidOutBlock, RmdLaidOutElement, RmdLayoutCallbacks,
+    RmdLayoutFragment, RmdLayoutFragmentContents, RmdLayoutJob, RmdLayoutJobBlock,
+    RmdLayoutJobTable, RmdLayoutStyle, RmdLayoutStyleValues, RmdLineBreaksCallback,
+    RmdLineHeightRule, RmdListItemStart, RmdListMarker, RmdListMarkerKind, RmdListStyle,
+    RmdMakeFragmentCallback, RmdMeasuredRows, RmdOutline, RmdPadding, RmdParagraphStyle,
     RmdPathElement, RmdPathElementKind, RmdPoint, RmdQuote, RmdQuoteStyle, RmdQuotedText, RmdRect,
-    RmdRectangleKind, RmdReleaseCallback, RmdRowPlacement, RmdSelectionRect, RmdSizedFontCallback,
-    RmdSpan, RmdSplitsLigatureCallback, RmdStyleFontCallback, RmdStyleRun, RmdStyledParagraphs,
-    RmdTabAlignment, RmdTabStop, RmdTableRow, RmdTextAttachment, RmdTextExtent, RmdTextFonts,
-    RmdTextFormula, RmdTextHeading, RmdTextLink, RmdTextPosition, RmdTextRange, RmdTextRun,
-    RmdTextShape, RmdTextStyle, RmdThematicBreak, RmdVariation, RmdWritingDirection,
+    RmdRectangleKind, RmdReleaseCallback, RmdSelectionRect, RmdShouldContinueCallback,
+    RmdSimplification, RmdSizedFontCallback, RmdSpan, RmdSplitsLigatureCallback,
+    RmdStyleFontCallback, RmdStyleRun, RmdStyledParagraphs, RmdTabAlignment, RmdTabStop,
+    RmdTextAttachment, RmdTextExtent, RmdTextFonts, RmdTextFormula, RmdTextHeading, RmdTextLink,
+    RmdTextPosition, RmdTextRange, RmdTextRun, RmdTextShape, RmdTextSources,
+    RmdTextSourcesCallback, RmdTextStyle, RmdThematicBreak, RmdVariation, RmdWritingDirection,
     rmd_attributed_text_contents, rmd_attributed_text_create, rmd_attributed_text_free,
     rmd_display_list_caret_rect, rmd_display_list_closest_position, rmd_display_list_create,
     rmd_display_list_formulas_shown_as_source, rmd_display_list_free,
@@ -131,10 +136,10 @@ pub use layout::{
     rmd_display_list_line_group_count, rmd_display_list_line_rects,
     rmd_display_list_selection_rects, rmd_font_state_add_font, rmd_font_state_create,
     rmd_font_state_free, rmd_font_state_set_break_iterator, rmd_font_state_set_fallback_provider,
-    rmd_grapheme_cluster_ends, rmd_layout_fragment_contents, rmd_layout_fragment_create,
-    rmd_layout_fragment_create_row, rmd_layout_fragment_decorations, rmd_layout_fragment_free,
-    rmd_layout_fragment_paragraph, rmd_layout_style_create, rmd_layout_style_free,
-    rmd_table_row_create, rmd_table_row_free, rmd_text_element_card_insets,
+    rmd_grapheme_cluster_ends, rmd_layout_fragment_contents, rmd_layout_fragment_decorations,
+    rmd_layout_fragment_free, rmd_layout_fragment_paragraph, rmd_layout_job_add_block,
+    rmd_layout_job_block, rmd_layout_job_create, rmd_layout_job_free, rmd_layout_job_run,
+    rmd_layout_style_create, rmd_layout_style_free, rmd_text_element_card_insets,
 };
 
 pub use excerpt::{
@@ -158,9 +163,8 @@ pub use content::{
 };
 
 pub use table::{
-    RmdCellWidths, RmdColumn, RmdMeasureCellsCallback, RmdShouldContinueCallback, RmdTableContents,
-    RmdTableMeasures, RmdTableOptions, rmd_table_measures_contents, rmd_table_measures_create,
-    rmd_table_measures_free, rmd_table_measures_row,
+    RmdColumn, RmdTableContents, RmdTableMeasures, rmd_table_measures_contents,
+    rmd_table_measures_free,
 };
 
 #[cfg(feature = "panic-injection")]
@@ -206,7 +210,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 37_u32;
+pub const RMD_ABI_VERSION: u32 = 38_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -313,8 +317,6 @@ enum Function {
     AttributedTextCreate,
     AttributedTextContents,
     AttributedTextFree,
-    LayoutFragmentCreate,
-    LayoutFragmentCreateRow,
     LayoutFragmentContents,
     LayoutFragmentParagraph,
     LayoutFragmentDecorations,
@@ -337,11 +339,12 @@ enum Function {
     FormulaAccessibilityFree,
     TextCounts,
     EstimatedHeight,
-    TableRowCreate,
-    TableRowFree,
-    TableMeasuresCreate,
+    LayoutJobCreate,
+    LayoutJobAddBlock,
+    LayoutJobRun,
+    LayoutJobBlock,
+    LayoutJobFree,
     TableMeasuresContents,
-    TableMeasuresRow,
     TableMeasuresFree,
 }
 
@@ -1009,8 +1012,6 @@ impl Function {
             Self::AttributedTextCreate => "rmd_attributed_text_create",
             Self::AttributedTextContents => "rmd_attributed_text_contents",
             Self::AttributedTextFree => "rmd_attributed_text_free",
-            Self::LayoutFragmentCreate => "rmd_layout_fragment_create",
-            Self::LayoutFragmentCreateRow => "rmd_layout_fragment_create_row",
             Self::LayoutFragmentContents => "rmd_layout_fragment_contents",
             Self::LayoutFragmentParagraph => "rmd_layout_fragment_paragraph",
             Self::LayoutFragmentDecorations => "rmd_layout_fragment_decorations",
@@ -1033,11 +1034,12 @@ impl Function {
             Self::FormulaAccessibilityFree => "rmd_formula_accessibility_free",
             Self::TextCounts => "rmd_text_counts",
             Self::EstimatedHeight => "rmd_estimated_height",
-            Self::TableRowCreate => "rmd_table_row_create",
-            Self::TableRowFree => "rmd_table_row_free",
-            Self::TableMeasuresCreate => "rmd_table_measures_create",
+            Self::LayoutJobCreate => "rmd_layout_job_create",
+            Self::LayoutJobAddBlock => "rmd_layout_job_add_block",
+            Self::LayoutJobRun => "rmd_layout_job_run",
+            Self::LayoutJobBlock => "rmd_layout_job_block",
+            Self::LayoutJobFree => "rmd_layout_job_free",
             Self::TableMeasuresContents => "rmd_table_measures_contents",
-            Self::TableMeasuresRow => "rmd_table_measures_row",
             Self::TableMeasuresFree => "rmd_table_measures_free",
         }
     }

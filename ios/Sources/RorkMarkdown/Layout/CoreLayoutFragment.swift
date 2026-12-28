@@ -32,7 +32,7 @@ final class CoreLayoutFragment: Sendable {
         pointer = nil
     }
 
-    /// Takes ownership of a fragment from `rmd_layout_fragment_create`.
+    /// Takes ownership of a fragment that a job gave.
     ///
     /// - Throws: ``CoreFontState/Failure/status(_:)`` if the core does not give what it holds.
     init(taking fragment: OpaquePointer) throws(CoreFontState.Failure) {

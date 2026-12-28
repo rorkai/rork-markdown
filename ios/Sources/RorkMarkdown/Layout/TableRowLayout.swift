@@ -66,17 +66,17 @@ package final class TableRowLayout: LayoutFragment {
     ///   - columns: The table's columns, at least one for each cell.
     ///   - style: The look of the table.
     ///   - isHeader: Whether the row is the header row.
-    ///   - minimumHeight: The least height of the row in points.
+    ///   - height: The height of the row in points.
     init(
         block: CoreBlockLayout,
         columns: TableColumns,
         style: TableStyle,
         isHeader: Bool,
-        minimumHeight: CGFloat
+        height: CGFloat
     ) {
         self.block = block
         self.columns = columns
-        height = max(minimumHeight, block.height)
+        self.height = height
         links = block.links.filter { link in
             let next = block.stacks.partitioningIndex { $0.text.lowerBound > link.range.lowerBound }
             let cell = block.stacks[safe: next - 1]?.text ?? 0..<0

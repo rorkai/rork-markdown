@@ -44,6 +44,19 @@ private func rows(of layout: DocumentLayout) -> [(row: TableRowLayout, top: CGFl
 }
 
 @MainActor
+@Test("Text beside a table shows in a document without a finite width, which no table fits")
+func textBesideATableNeedsNoFiniteWidth() async throws {
+    let document = DocumentStorage(
+        width: .infinity,
+        style: TextSize.standard.style,
+        mathDelimiters: .all
+    )
+    document.update(text: gauges, isComplete: true)
+    await document.layout.waitForLayout()
+    #expect(document.layout.allFragments().last?.layout.lines.count == 1)
+}
+
+@MainActor
 private func makeLayout(
     _ text: String,
     isComplete: Bool = true

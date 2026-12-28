@@ -18,7 +18,7 @@ func baselineDistanceFollowsLineHeight(size: TextSize, rule: LineHeightRule) thr
     var style = size.style
     style.body.lineHeight = rule
     let document = TestDocument.paragraph(LayoutSamples.latin + " " + LayoutSamples.latin)
-    let layout = try CoreBlockLayout(
+    let layout = try CoreBlockLayout.layout(
         element: document.elements[0],
         style: style,
         width: LayoutSample.width,
@@ -59,7 +59,7 @@ func baselineDistanceFollowsLineHeight(size: TextSize, rule: LineHeightRule) thr
 func tabbedCodeLineScrollsToItsInk(line: String) throws {
     let style = TextSize.standard.style
     let document = TestDocument([.code(info: "", lines: [line])])
-    let layout = try CoreBlockLayout(
+    let layout = try CoreBlockLayout.layout(
         element: document.elements[0],
         style: style,
         width: LayoutSample.width,
@@ -126,7 +126,7 @@ func backgroundLayoutMatchesMainLayout() async throws {
 @Test("A layout draws in the colors of the traits it is given, without a new layout")
 func drawingResolvesColorsWithTraits() throws {
     let document = TestDocument.paragraph(LayoutSamples.latin)
-    let layout = try CoreBlockLayout(
+    let layout = try CoreBlockLayout.layout(
         element: document.elements[0],
         style: TextSize.standard.style,
         width: LayoutSample.width,
@@ -153,7 +153,7 @@ func deeplyNestedBlockLaysOut(markdown: String) throws {
     try #require(depth > 60, "The block is \(depth) levels deep.")
     var style = TextSize.standard.style
     style.quoteRuleColor = .clear
-    let layout = try CoreBlockLayout(
+    let layout = try CoreBlockLayout.layout(
         element: document.elements[0],
         style: style,
         width: LayoutSample.width,
@@ -247,7 +247,7 @@ private func stack(
     var baselines: [CGFloat] = []
     var previous: CoreBlockLayout?
     for element in elements {
-        let layout = try CoreBlockLayout(
+        let layout = try CoreBlockLayout.layout(
             element: element,
             style: style,
             width: widthWithoutTightLines,
@@ -306,13 +306,13 @@ func rightToLeftParagraphsMirrorIndents() throws {
     try #require(leftToRight.elements.count == rightToLeft.elements.count)
     for (index, elements) in zip(leftToRight.elements, rightToLeft.elements).enumerated() {
         let shift: CGFloat = index == 0 ? 12 : 0
-        let left = try CoreBlockLayout(
+        let left = try CoreBlockLayout.layout(
             element: elements.0,
             style: style,
             width: LayoutSample.width,
             fonts: fonts
         )
-        let right = try CoreBlockLayout(
+        let right = try CoreBlockLayout.layout(
             element: elements.1,
             style: style,
             width: LayoutSample.width,
@@ -389,7 +389,7 @@ private func leadingEdges(of layout: CoreBlockLayout, isRightToLeft: Bool) -> [C
 )
 func extentsMatchSelections(text: String) throws {
     let document = TestDocument.paragraph(text)
-    let layout = try CoreBlockLayout(
+    let layout = try CoreBlockLayout.layout(
         element: document.elements[0],
         style: TextSize.standard.style,
         width: 150,
@@ -429,13 +429,13 @@ func mixedDirectionQuoteRuleFollowsEachParagraph() throws {
     var textStyle = TextSize.standard.style
     textStyle.quoteRuleColor = .clear
     for (index, element) in document.elements.enumerated() {
-        let rules = try CoreBlockLayout(
+        let rules = try CoreBlockLayout.layout(
             element: element,
             style: ruleStyle,
             width: LayoutSample.width,
             fonts: fonts
         )
-        let text = try CoreBlockLayout(
+        let text = try CoreBlockLayout.layout(
             element: element,
             style: textStyle,
             width: LayoutSample.width,

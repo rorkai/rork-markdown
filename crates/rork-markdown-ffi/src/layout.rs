@@ -16,7 +16,7 @@ mod attributed_text;
 mod block_text;
 pub(crate) mod formulas;
 pub(crate) mod fragment;
-mod row;
+mod job;
 
 use std::ffi::c_void;
 use std::mem::{self, MaybeUninit};
@@ -39,7 +39,7 @@ use rork_markdown_layout::typesetter::{
 
 pub use attributed_text::{
     RMD_CELL_ALIGNMENT_CENTER, RMD_CELL_ALIGNMENT_LEFT, RMD_CELL_ALIGNMENT_RIGHT,
-    RMD_CELL_ALIGNMENT_START, RmdCellAlignment, RmdCellText, RmdFormulaFonts, RmdLayoutInput,
+    RMD_CELL_ALIGNMENT_START, RmdCellAlignment, RmdCellText, RmdFormulaFonts,
     RmdSplitsLigatureCallback, RmdStyledParagraphs, RmdTextAttachment, RmdTextFormula,
     RmdTextShape,
 };
@@ -63,12 +63,17 @@ pub use fragment::{
     RMD_NO_INDEX, RMD_RECTANGLE_BACKGROUND, RMD_RECTANGLE_RULE, RMD_RECTANGLE_STRIKETHROUGH,
     RMD_RECTANGLE_UNDERLINE, RmdFragmentLine, RmdFragmentParagraph, RmdFragmentRectangle,
     RmdLayoutFragment, RmdLayoutFragmentContents, RmdRectangleKind, RmdSpan, RmdTextExtent,
-    RmdTextRun, rmd_layout_fragment_contents, rmd_layout_fragment_create,
-    rmd_layout_fragment_decorations, rmd_layout_fragment_free, rmd_layout_fragment_paragraph,
+    RmdTextRun, rmd_layout_fragment_contents, rmd_layout_fragment_decorations,
+    rmd_layout_fragment_free, rmd_layout_fragment_paragraph,
 };
-pub use row::{
-    RmdCellPlacement, RmdRowPlacement, RmdTableRow, rmd_layout_fragment_create_row,
-    rmd_table_row_create, rmd_table_row_free,
+pub use job::{
+    RMD_MEASURED_ROWS_EVERY, RMD_MEASURED_ROWS_FILLING, RMD_MEASURED_ROWS_SHORT,
+    RMD_SIMPLIFICATION_NONE, RMD_SIMPLIFICATION_PLAIN_TEXT, RMD_SIMPLIFICATION_SYSTEM_FONTS,
+    RmdFragmentMetrics, RmdLaidOutBlock, RmdLaidOutElement, RmdLayoutCallbacks, RmdLayoutJob,
+    RmdLayoutJobBlock, RmdLayoutJobTable, RmdMakeFragmentCallback, RmdMeasuredRows,
+    RmdShouldContinueCallback, RmdSimplification, RmdTextSources, RmdTextSourcesCallback,
+    rmd_layout_job_add_block, rmd_layout_job_block, rmd_layout_job_create, rmd_layout_job_free,
+    rmd_layout_job_run,
 };
 
 use crate::{
@@ -406,14 +411,13 @@ pub type RmdCascadeFontCallback = Option<
 /// Picks fonts for text that the fonts of a paragraph's runs cannot show, which is usually a
 /// wrapper around Core Text's font fallback.
 ///
-/// The core calls `fallback_font` and `cascade_font` during `rmd_display_list_create`,
-/// `rmd_layout_fragment_create`, `rmd_table_row_create` and `rmd_layout_fragment_create_row`, and
-/// for the width of a list's marker during `rmd_attributed_text_create` and
-/// `rmd_text_element_card_insets`, on the thread that runs that call. Layouts on several threads
-/// can call them at the same time, so each one must be safe to call while either runs on another
-/// thread. A callback may call `rmd_font_state_add_font` on the same state, such as to add the font
-/// it picked and give that font's index, and the core holds no lock of the state while a callback
-/// runs. Either callback may be null when the provider has nothing to give that way.
+/// The core calls `fallback_font` and `cascade_font` during `rmd_display_list_create` and
+/// `rmd_layout_job_run`, and for the width of a list's marker during `rmd_attributed_text_create`
+/// and `rmd_text_element_card_insets`, on the thread that runs that call. Layouts on several
+/// threads can call them at the same time, so each one must be safe to call while either runs on
+/// another thread. A callback may call `rmd_font_state_add_font` on the same state, such as to add
+/// the font it picked and give that font's index, and the core holds no lock of the state while a
+/// callback runs. Either callback may be null when the provider has nothing to give that way.
 ///
 /// The core calls `release_context` exactly once, after the last call of either callback has
 /// returned. It runs on whichever thread ends the last use of the provider, which is the thread
@@ -488,12 +492,12 @@ pub type RmdLineBreaksCallback = Option<
 /// Finds line breaks that take a dictionary, which the core does not carry, usually with the
 /// platform's own break iterator, such as `CFStringTokenizer` on iOS.
 ///
-/// The core calls `line_breaks` during `rmd_display_list_create`, `rmd_layout_fragment_create`,
-/// `rmd_table_row_create` and `rmd_layout_fragment_create_row`, on the thread that runs that call,
-/// each time it lays out a paragraph that has a character of such a script. Layouts on several
-/// threads can call it at the same time, so it must be safe to call while it runs on another
-/// thread. It calls no function of the core on the state. It may be null, and the core then breaks
-/// such text only where UAX #14 lets it without a dictionary, such as after a space.
+/// The core calls `line_breaks` during `rmd_display_list_create` and `rmd_layout_job_run`, on the
+/// thread that runs that call, each time it lays out a paragraph that has a character of such a
+/// script. Layouts on several threads can call it at the same time, so it must be safe to call
+/// while it runs on another thread. It calls no function of the core on the state. It may be null,
+/// and the core then breaks such text only where UAX #14 lets it without a dictionary, such as
+/// after a space.
 ///
 /// The core calls `release_context` exactly once, after the last call of `line_breaks` has
 /// returned. It runs on whichever thread ends the last use of the iterator, which is the thread
@@ -603,11 +607,10 @@ pub struct RmdParagraphStyle {
     /// return and line feed pair is not, holds the space before it at its bottom instead, and the
     /// empty line after such a last paragraph ignores it and can overlap the line before it.
     pub line_spacing: f64,
-    /// The space in points above the first line, which `rmd_layout_fragment_create` adds between
-    /// two paragraphs. `rmd_display_list_create` does not add it, because it lays out one text
-    /// alone.
+    /// The space in points above the first line, which `rmd_layout_job_run` adds between two
+    /// paragraphs. `rmd_display_list_create` does not add it, because it lays out one text alone.
     pub paragraph_spacing_before: f64,
-    /// The space in points below the last line, which `rmd_layout_fragment_create` adds between two
+    /// The space in points below the last line, which `rmd_layout_job_run` adds between two
     /// paragraphs. `rmd_display_list_create` does not add it either.
     pub paragraph_spacing: f64,
     /// The paragraph's language as a BCP 47 tag in UTF-8, such as `en` or `zh-Hans`, without a

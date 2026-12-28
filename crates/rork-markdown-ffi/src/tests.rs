@@ -10,7 +10,6 @@ mod accessibility;
 mod content;
 mod excerpt;
 mod layout;
-mod table;
 
 /// Keeps the tests from running at the same time.
 ///

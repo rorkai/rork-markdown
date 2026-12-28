@@ -23,7 +23,7 @@ final class CoreAttributedText: Sendable {
 
     private nonisolated(unsafe) let pointer: OpaquePointer
 
-    /// Takes ownership of a text from `rmd_attributed_text_create`.
+    /// Takes ownership of a text from `rmd_attributed_text_create` or from a job.
     ///
     /// - Throws: ``CoreFontState/Failure/status(_:)`` if the core does not give what it holds.
     ///
@@ -45,8 +45,8 @@ final class CoreAttributedText: Sendable {
         attachments =
             renderer.map { renderer in
                 let boxes = UnsafeBufferPointer(
-                    start: contents.input.attachments,
-                    count: contents.input.attachment_count
+                    start: contents.attachments,
+                    count: contents.attachment_count
                 )
                 return zip(boxes, images).map { box, image in
                     AttachmentSpan(
@@ -72,8 +72,8 @@ final class CoreAttributedText: Sendable {
     var string: String {
         withExtendedLifetime(self) {
             let characters = UnsafeBufferPointer(
-                start: contents.input.text,
-                count: contents.input.text_length
+                start: contents.text,
+                count: contents.text_length
             )
             return String(decoding: characters, as: UTF16.self)
         }
@@ -81,21 +81,21 @@ final class CoreAttributedText: Sendable {
 
     /// The runs in the order of the text.
     var runs: Values<RmdTextRun> {
-        Values(owner: self, base: contents.input.runs, count: contents.input.run_count)
+        Values(owner: self, base: contents.runs, count: contents.run_count)
     }
 
     /// The styles of the paragraphs in the order of the text.
     var styledParagraphs: Values<RmdStyledParagraphs> {
         Values(
             owner: self,
-            base: contents.input.styled_paragraphs,
-            count: contents.input.styled_paragraph_count
+            base: contents.styled_paragraphs,
+            count: contents.styled_paragraph_count
         )
     }
 
     /// The cells of a table row in the order of the text, or nothing for any other text.
     var cells: Values<RmdCellText> {
-        Values(owner: self, base: contents.input.cells, count: contents.input.cell_count)
+        Values(owner: self, base: contents.cells, count: contents.cell_count)
     }
 
     /// The UTF-16 offsets of each cell of a table row in the order of the text.
@@ -129,8 +129,8 @@ final class CoreAttributedText: Sendable {
         )
         let formulas = Values(
             owner: self,
-            base: contents.input.formulas,
-            count: contents.input.formula_count
+            base: contents.formulas,
+            count: contents.formula_count
         )
         return zip(formulas, delimiters).map { formula, delimiters in
             let attachment = FormulaAttachment(
@@ -219,8 +219,8 @@ final class CoreAttributedText: Sendable {
     var thematicBreakParagraphs: Set<Int> {
         let characters = Values(
             owner: self,
-            base: contents.input.text,
-            count: contents.input.text_length
+            base: contents.text,
+            count: contents.text_length
         )
         return Set(
             thematicBreaks.lazy.map { Int($0.offset) }.filter { characters[$0] == 0x200B }
@@ -252,8 +252,8 @@ final class CoreAttributedText: Sendable {
         var thematicBreaks = Array(thematicBreaks)[...]
         return Values(
             owner: self,
-            base: contents.input.shapes,
-            count: contents.input.shape_count
+            base: contents.shapes,
+            count: contents.shape_count
         ).compactMap { shape in
             if markers.first?.start == shape.start {
                 return markers.popFirst().map(Shape.listMarker)
@@ -263,12 +263,25 @@ final class CoreAttributedText: Sendable {
     }
 }
 
-/// What the core asks while it builds a text, behind the context of `rmd_attributed_text_create`.
-private struct TextRequests {
-    let state: CoreFontState
-    let style: CoreLayoutStyle
-    let records: ElementRecords
-    let imageRenderer: ImageRenderer?
+/// Answers what the core asks while it builds a text.
+///
+/// The core gets the object as the context of its callbacks. A job builds one text after another
+/// with the same object.
+class TextRequests {
+    /// The font state of the latest text.
+    private(set) var state: CoreFontState?
+
+    /// The style of the latest text, which is simplified already.
+    private(set) var style: CoreLayoutStyle?
+
+    private var records: ElementRecords?
+
+    /// The renderer that gives the box of each image its size, or `nil` to show the alternative
+    /// text of every image.
+    private(set) var imageRenderer: ImageRenderer?
+
+    /// Whether the text gives up part of its style, so that its formulas show their source.
+    private(set) var isSimplified = false
 
     /// The images of the paragraph or the heading that the core last asked about, with the
     /// positions of its records.
@@ -277,24 +290,43 @@ private struct TextRequests {
     /// The images that got a size, in the order of the text.
     private(set) var images: [MarkdownImage] = []
 
-    init(
+    /// Sets what the next text takes.
+    ///
+    /// - Parameters:
+    ///   - records: The records of the element or of a table cell, or `nil` for a question that
+    ///     no image can come up in.
+    ///   - state: The font state that lays out the text.
+    ///   - style: The style of the text, which is simplified already.
+    ///   - simplification: What the text gives up of its style.
+    ///   - imageRenderer: The renderer of images in a text that keeps its style.
+    func start(
+        _ records: ElementRecords?,
         state: CoreFontState,
         style: CoreLayoutStyle,
-        records: ElementRecords,
+        simplification: CoreBlockLayout.Simplification,
         imageRenderer: ImageRenderer?
     ) {
         self.state = state
         self.style = style
         self.records = records
-        self.imageRenderer = imageRenderer
+        isSimplified = simplification != .none
+        self.imageRenderer = isSimplified ? nil : imageRenderer
+        paragraph = nil
+        images = []
+    }
+
+    /// Returns the object that a callback has as its context.
+    static func at(_ context: UnsafeMutableRawPointer) -> TextRequests {
+        Unmanaged<TextRequests>.fromOpaque(context).takeUnretainedValue()
     }
 
     /// Finds a face of a font of the style in the font state.
     static let font: RmdStyleFontCallback = { context, font, traits, out in
-        guard let requests = context?.assumingMemoryBound(to: Self.self), let out else {
+        guard let requests = context.map(TextRequests.at), let state = requests.state,
+            let style = requests.style, let out
+        else {
             return false
         }
-        let style = requests.pointee.style
         let faces = style.style.faces
         var face = faces.face(
             of: style.fonts[Int(font)],
@@ -304,7 +336,7 @@ private struct TextRequests {
         if traits & RMD_FONT_TRAIT_MONOSPACED_DIGITS != 0 {
             face = faces.withMonospacedDigits(face)
         }
-        guard let index = try? requests.pointee.state.instance(of: face) else {
+        guard let index = try? state.instance(of: face) else {
             return false
         }
         out.pointee = index
@@ -313,12 +345,8 @@ private struct TextRequests {
 
     /// Finds the fonts of formulas beside text in a font of the style.
     static let formulaFonts: RmdFormulaFontsCallback = { context, font, out in
-        guard let requests = context?.assumingMemoryBound(to: Self.self), let out else {
-            return false
-        }
-        let state = requests.pointee.state
-        let style = requests.pointee.style
-        guard
+        guard let requests = context.map(TextRequests.at), let state = requests.state,
+            let style = requests.style, let out, !requests.isSimplified,
             let faces = style.style.formulaFonts.faces(
                 beside: style.fonts[Int(font)],
                 of: style.style.faces
@@ -333,10 +361,10 @@ private struct TextRequests {
 
     /// Finds where a font of the style draws its bullet.
     static let bulletBounds: RmdBulletBoundsCallback = { context, font, out in
-        guard let requests = context?.assumingMemoryBound(to: Self.self), let out else {
+        guard let style = context.map(TextRequests.at)?.style, let out else {
             return
         }
-        let disc = Bullet.discBounds(in: requests.pointee.style.fonts[Int(font)])
+        let disc = Bullet.discBounds(in: style.fonts[Int(font)])
         out.pointee = RmdGlyphBounds(
             x: disc.minX,
             y: disc.minY,
@@ -353,11 +381,11 @@ private struct TextRequests {
         lineHeight,
         width,
         height in
-        guard let requests = context?.assumingMemoryBound(to: Self.self), let width, let height
+        guard let requests = context.map(TextRequests.at), let width, let height
         else {
             return false
         }
-        let size = requests.pointee.size(
+        let size = requests.size(
             ofImageAt: Int(record),
             maximumWidth: maximumWidth,
             lineHeight: lineHeight
@@ -370,20 +398,21 @@ private struct TextRequests {
         return true
     }
 
-    private mutating func size(
+    private func size(
         ofImageAt record: Int,
         maximumWidth: CGFloat,
         lineHeight: CGFloat
     ) -> CGSize? {
+        guard let imageRenderer, let style, let image = paragraphImages(around: record)[record]
+        else {
+            return nil
+        }
         let context = MarkdownImageContext(
             maximumWidth: maximumWidth,
             lineHeight: lineHeight,
             dynamicTypeSize: style.style.dynamicTypeSize
         )
-        guard
-            let image = paragraphImages(around: record)[record],
-            let size = imageRenderer?.size(of: image, in: context)
-        else {
+        guard let size = imageRenderer.size(of: image, in: context) else {
             return nil
         }
         images.append(image)
@@ -393,9 +422,12 @@ private struct TextRequests {
     /// Returns the images of the paragraph, the heading or the table cell that holds a record.
     ///
     /// The core asks for the images in the order of the text, so each paragraph is read once.
-    private mutating func paragraphImages(around record: Int) -> ParagraphImages {
+    private func paragraphImages(around record: Int) -> ParagraphImages {
         if let paragraph, paragraph.records.contains(record) {
             return paragraph.images
+        }
+        guard let records else {
+            preconditionFailure("The core asks for an image before a text starts.")
         }
         let start =
             records[..<record].lastIndex { $0.kind == .paragraph || $0.kind == .heading } ?? 0
@@ -434,15 +466,9 @@ extension CoreFontState {
     ///   - style: The style.
     ///   - width: The width in points of the block.
     ///   - wrappingWidth: The width in points that lines break to fit, or infinity for none.
-    ///   - inset: The space in points between the left edge of the document and the block's
-    ///     padding.
-    ///   - codeColors: The colors of the lines of a code block.
-    ///   - firstCodeLine: The index in the whole code block of the element's first line.
-    ///   - sourceFormulas: The formulas that show their source without the core reading them, by
-    ///     the offsets of their opening delimiters in the source text.
     ///   - imageRenderer: The renderer that gives the box of each image its size, or `nil` to show
     ///     the alternative text of every image.
-    ///   - simplification: What the text gives up of its look so that the core takes it.
+    ///   - simplification: What the text gives up of its style so that the core takes it.
     ///   - locatesRecords: Whether the text tells what each record shows, which only copying and the
     ///     fade of new text need.
     /// - Returns: The text.
@@ -452,52 +478,34 @@ extension CoreFontState {
         style: CoreLayoutStyle,
         width: CGFloat,
         wrappingWidth: CGFloat,
-        inset: CGFloat = 0,
-        codeColors: CodeColors = CodeColors(),
-        firstCodeLine: Int = 0,
-        sourceFormulas: Set<UInt32> = [],
         imageRenderer: ImageRenderer? = nil,
         simplification: CoreBlockLayout.Simplification = .none,
         locatesRecords: Bool = false
     ) throws(Failure) -> CoreAttributedText {
-        var colors = style.colors
-        let runs = Self.runs(of: codeColors, from: firstCodeLine, adding: &colors)
-        let isSimplified = simplification != .none
-        let renderer = isSimplified ? nil : imageRenderer
-        let shownAsSource =
-            sourceFormulas.isEmpty
-            ? [] : records.lazy.map(\.start).filter(sourceFormulas.contains)
-        var requests = TextRequests(
+        let requests = TextRequests()
+        requests.start(
+            records,
             state: self,
             style: style,
-            records: records,
-            imageRenderer: renderer
+            simplification: simplification,
+            imageRenderer: imageRenderer
         )
         var text: OpaquePointer?
-        let status = withUnsafeMutablePointer(to: &requests) { requests in
-            runs.withUnsafeBufferPointer { runs in
-                shownAsSource.withUnsafeBufferPointer { shownAsSource in
-                    var options = RmdAttributedTextOptions(
-                        width: width,
-                        wrapping_width: wrappingWidth,
-                        inset: inset,
-                        code_colors: runs.baseAddress,
-                        code_color_count: runs.count,
-                        source_formulas: shownAsSource.baseAddress,
-                        source_formula_count: shownAsSource.count,
-                        context: UnsafeMutableRawPointer(requests),
-                        font: TextRequests.font,
-                        formula_fonts: isSimplified ? nil : TextRequests.formulaFonts,
-                        image_size: renderer == nil ? nil : TextRequests.imageSize,
-                        bullet_bounds: TextRequests.bulletBounds,
-                        cell: records.cell.map(UInt32.init) ?? RMD_NO_INDEX,
-                        is_plain_text: simplification == .plainText,
-                        locates_records: locatesRecords
-                    )
-                    return records.element.withPointer { element in
-                        rmd_attributed_text_create(state, style.pointer, element, &options, &text)
-                    }
-                }
+        let status = withExtendedLifetime(requests) {
+            var options = RmdAttributedTextOptions(
+                width: width,
+                wrapping_width: wrappingWidth,
+                context: Unmanaged.passUnretained(requests).toOpaque(),
+                font: TextRequests.font,
+                formula_fonts: TextRequests.formulaFonts,
+                image_size: requests.imageRenderer == nil ? nil : TextRequests.imageSize,
+                bullet_bounds: TextRequests.bulletBounds,
+                cell: records.cell.map(UInt32.init) ?? RMD_NO_INDEX,
+                is_plain_text: simplification == .plainText,
+                locates_records: locatesRecords
+            )
+            return records.element.withPointer { element in
+                rmd_attributed_text_create(state, style.pointer, element, &options, &text)
             }
         }
         guard status == RMD_OK, let text else {
@@ -505,9 +513,9 @@ extension CoreFontState {
         }
         return try CoreAttributedText(
             taking: text,
-            colors: colors,
+            colors: style.colors,
             images: requests.images,
-            renderer: renderer
+            renderer: requests.imageRenderer
         )
     }
 
@@ -526,19 +534,15 @@ extension CoreFontState {
         style: CoreLayoutStyle,
         width: CGFloat
     ) throws(Failure) -> [CGFloat] {
-        var requests = TextRequests(
-            state: self,
-            style: style,
-            records: element.records,
-            imageRenderer: nil
-        )
+        let requests = TextRequests()
+        requests.start(nil, state: self, style: style, simplification: .none, imageRenderer: nil)
         var status = RMD_OK
         let capacity = element.cardContainers.count
         let insets = [Double](unsafeUninitializedCapacity: capacity) { insets, count in
-            withUnsafeMutablePointer(to: &requests) { requests in
+            withExtendedLifetime(requests) {
                 var options = RmdAttributedTextOptions()
                 options.width = width
-                options.context = UnsafeMutableRawPointer(requests)
+                options.context = Unmanaged.passUnretained(requests).toOpaque()
                 options.font = TextRequests.font
                 options.bullet_bounds = TextRequests.bulletBounds
                 status = element.withPointer { element in
@@ -558,37 +562,5 @@ extension CoreFontState {
             throw .status(status)
         }
         return insets.map { CGFloat($0) }
-    }
-
-    /// Returns the colors of the lines of an element for the core, and adds the colors that the
-    /// style lacks to `colors`.
-    private static func runs(
-        of codeColors: CodeColors,
-        from firstLine: Int,
-        adding colors: inout [UIColor]
-    ) -> [RmdCodeColor] {
-        let lines = codeColors.lines.dropFirst(firstLine).prefix(TextElements.linesPerElement)
-        guard lines.contains(where: { !$0.isEmpty }) else {
-            return []
-        }
-        var numbers = NumberedValues(colors)
-        var known: [Color: UInt32] = [:]
-        var runs: [RmdCodeColor] = []
-        for (line, parts) in lines.enumerated() {
-            for part in parts {
-                let number = known[part.color] ?? numbers.number(of: UIColor(part.color))
-                known[part.color] = number
-                runs.append(
-                    RmdCodeColor(
-                        line: UInt32(line),
-                        start: UInt32(part.range.lowerBound),
-                        end: UInt32(part.range.upperBound),
-                        color: number
-                    )
-                )
-            }
-        }
-        colors = numbers.values
-        return runs
     }
 }

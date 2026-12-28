@@ -1,6 +1,7 @@
 //! The rows of a table before and in its columns.
 
 use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use super::{
@@ -28,7 +29,7 @@ pub(super) struct MeasuredRows {
     block: Option<(u64, u64)>,
     /// The rows on lines that do not wrap, by their indexes in the table.
     unwrapped: HashMap<usize, (BlockText, MeasuredRow)>,
-    /// The rows that were found to have room in some columns.
+    /// The rows that were found to have room in some columns, unless they are in a simpler style.
     placed: HashMap<usize, (TableColumns, LaidOutElement)>,
 }
 
@@ -109,8 +110,10 @@ impl<H: ElementHost> ElementLayouts<'_, H> {
         let least = LEAST_ESTIMATED_EMS * request.block.table_text().point_size;
         match self.place_row(request, table, least) {
             Placement::Placed(row) => {
-                let row = (table.columns().clone(), *row);
-                self.rows.placed.insert(request.index, row);
+                if row.simplification == Simplification::None {
+                    let row = (table.columns().clone(), *row);
+                    self.rows.placed.insert(request.index, row);
+                }
                 true
             }
             Placement::TooNarrow => false,
@@ -150,7 +153,8 @@ impl<H: ElementHost> ElementLayouts<'_, H> {
         least_wrapping_width: f64,
     ) -> Placement {
         let cells = self.host.cell_places(request, table);
-        let cells = cells.unwrap_or_else(|| places(table, request.index));
+        let count = children(&request.element.records, ROW).count();
+        let cells = cells.unwrap_or_else(|| places(table, request.index, count));
         let metrics = self.host.row_metrics(request, table);
         let placement = |text: &BlockText| RowPlacement {
             cells: &cells[..text.cells.len().min(cells.len())],
@@ -167,16 +171,18 @@ impl<H: ElementHost> ElementLayouts<'_, H> {
                 }))
             })
         };
-        if let Some((text, measured)) = self.rows.unwrapped.remove(&request.index)
-            && let Some(sources) = self.host.sources(request, Simplification::None)
-        {
-            let height = sources.style.thematic_break_height;
-            let layout = with_element_text(&text, height, false, |input| {
-                let placement = placement(&text);
-                let (fonts, host) = (sources.fonts, sources.layout);
-                fonts.layout_row(input, Some(&measured), &placement, host)
-            });
-            if let Ok(layout) = layout {
+        if let Some((text, measured)) = self.rows.unwrapped.remove(&request.index) {
+            let layout = catch_unwind(AssertUnwindSafe(|| {
+                let sources = self.host.sources(request, Simplification::None)?;
+                let height = sources.style.thematic_break_height;
+                with_element_text(&text, height, false, |input| {
+                    let placement = placement(&text);
+                    let (fonts, host) = (sources.fonts, sources.layout);
+                    let layout = fonts.layout_row(input, Some(&measured), &placement, host);
+                    layout.ok()
+                })
+            }));
+            if let Ok(Some(layout)) = layout {
                 return placed(text, layout, Simplification::None);
             }
         }
@@ -196,11 +202,11 @@ impl<H: ElementHost> ElementLayouts<'_, H> {
     }
 }
 
-/// Returns the places of the cells of a row in the columns of its table, with the widths of their
-/// text where the table knows them.
-fn places(table: &TableMeasures, row: usize) -> Arc<[CellPlacement]> {
+/// Returns the places of the cells of a row in the first columns of its table, with the widths of
+/// their text where the table knows them.
+fn places(table: &TableMeasures, row: usize, count: usize) -> Arc<[CellPlacement]> {
     let widths = table.cells(row).unwrap_or_default();
-    let columns = table.columns().columns.iter().enumerate();
+    let columns = table.columns().columns.iter().take(count).enumerate();
     columns
         .map(|(index, column)| CellPlacement {
             left: column.left,

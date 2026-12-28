@@ -17,36 +17,24 @@ extension TestDocument {
     }
 }
 
-extension CoreBlockLayout {
-    /// Lays out an element that is not a table row in a style that nothing else shares.
-    convenience init(
-        records: ElementRecords,
-        style: LayoutStyle,
-        width: CGFloat,
-        fonts: CoreFontState,
-        inset: CGFloat = 0,
-        codeColors: CodeColors = CodeColors(),
-        firstCodeLine: Int = 0,
-        sourceFormulas: Set<UInt32> = [],
-        imageRenderer: ImageRenderer? = nil,
-        simplification: Simplification = .none
-    ) throws(CoreFontState.Failure) {
-        try self.init(
-            records: records,
-            style: CoreLayoutStyle(style),
-            width: width,
-            fonts: fonts,
-            inset: inset,
-            codeColors: codeColors,
-            firstCodeLine: firstCodeLine,
-            sourceFormulas: sourceFormulas,
-            imageRenderer: imageRenderer,
-            simplification: simplification
-        )
-    }
+/// The core refused a text.
+struct RefusedText: Error {}
 
-    /// Lays out an element.
-    convenience init(
+extension CoreBlockLayout {
+    /// Lays out an element that is not a table row, as a document does.
+    ///
+    /// - Parameters:
+    ///   - element: The element.
+    ///   - style: The style of the document.
+    ///   - width: The width of the document in points.
+    ///   - fonts: The font state of the text.
+    ///   - sourceFormulas: The formulas that show their source, by the offsets of their opening
+    ///     delimiters in the source text.
+    ///   - imageRenderer: The renderer that gives the boxes of images their sizes.
+    ///   - simplification: How much of its style the text gives up.
+    /// - Returns: The layout.
+    /// - Throws: ``RefusedText`` when the core refuses the text.
+    static func layout(
         element: TextElement,
         style: LayoutStyle,
         width: CGFloat,
@@ -54,15 +42,54 @@ extension CoreBlockLayout {
         sourceFormulas: Set<UInt32> = [],
         imageRenderer: ImageRenderer? = nil,
         simplification: Simplification = .none
-    ) throws {
-        try self.init(
-            records: element.records,
-            style: style,
+    ) throws -> CoreBlockLayout {
+        let work = DocumentLayout.Work(
+            [element],
+            sourceFormulas: sourceFormulas,
+            imageRenderer: imageRenderer
+        )
+        let job = CoreLayoutJob(
+            [(work, DocumentLayout.Placement())],
             width: width,
-            fonts: fonts,
+            style: CoreLayoutStyle(style),
+            fonts: { $0 == simplification ? fonts : nil },
+            while: { true }
+        )
+        guard let layout = job.run().first?.fragments.first?.layout as? CoreBlockLayout,
+            layout.simplification == simplification, !layout.lines.isEmpty
+        else {
+            throw RefusedText()
+        }
+        return layout
+    }
+}
+
+extension DocumentLayout.Work {
+    /// Creates the work of laying out every element of a block that no document holds.
+    init(
+        _ elements: ArraySlice<TextElement>,
+        codeColors: CodeColors = CodeColors(),
+        sourceFormulas: Set<UInt32> = [],
+        imageRenderer: ImageRenderer? = nil,
+        table: DocumentLayout.TableWork? = nil,
+        measuring tableMeasuring: DocumentLayout.TableMeasuring = .everyRow
+    ) {
+        self.init(
+            key: DocumentLayout.Key(id: 0),
+            version: 0,
+            revision: 0,
+            previousRevision: nil,
+            elementCount: elements.count,
+            firstElement: 0,
+            elements: elements,
+            codeColors: codeColors,
+            cardInsets: CardInsets(),
+            preparesDrawing: false,
             sourceFormulas: sourceFormulas,
             imageRenderer: imageRenderer,
-            simplification: simplification
+            table: table,
+            tableMeasuring: tableMeasuring,
+            keepsFragmentsAfter: false
         )
     }
 }

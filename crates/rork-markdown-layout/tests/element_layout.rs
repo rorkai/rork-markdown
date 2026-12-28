@@ -102,6 +102,8 @@ struct Fonts {
     is_refused: bool,
     /// The number of runs that asked for their font.
     requests: usize,
+    /// The number of formulas that asked for theirs.
+    formula_requests: usize,
 }
 
 impl block_text::Host for Fonts {
@@ -112,6 +114,7 @@ impl block_text::Host for Fonts {
     }
 
     fn formula_fonts(&mut self, _: u32) -> Option<FormulaFonts> {
+        self.formula_requests += 1;
         None
     }
 
@@ -168,6 +171,7 @@ impl Platform {
                 state,
                 is_refused: false,
                 requests: 0,
+                formula_requests: 0,
             },
             refused: 0,
             cells: None,
@@ -231,6 +235,7 @@ impl ElementHost for Platform {
     fn fragment(
         &mut self,
         _: &ElementRequest<'_>,
+        _: Option<&Arc<TableMeasures>>,
         laid_out: Option<LaidOutElement>,
         _: &FragmentMetrics,
     ) -> Shown {
@@ -384,6 +389,19 @@ fn an_open_formula_that_shows_its_source_is_named_by_its_start() -> Result {
         let fragment = fragment(&mut platform, markdown)?;
         assert_eq!(&*fragment.metrics.open_formulas, expected, "{markdown:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_formula_asks_for_its_fonts_only_while_the_text_keeps_its_style() -> Result {
+    let mut platform = Platform {
+        refused: 2,
+        ..Platform::new()?
+    };
+    let fragment = fragment(&mut platform, "$a$")?;
+    let laid_out = fragment.value.0.ok_or("the state refuses the text")?;
+    assert_eq!(laid_out.simplification, Simplification::PlainText);
+    assert_eq!(platform.fonts.formula_requests, 1);
     Ok(())
 }
 

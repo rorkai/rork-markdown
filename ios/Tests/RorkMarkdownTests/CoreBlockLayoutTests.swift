@@ -156,7 +156,7 @@ func lineDifferences(
     fonts: CoreFontState
 ) throws -> LineDifferences {
     let textKit = try TextKitLayout(element: element, style: style, width: width)
-    let core = try CoreBlockLayout(
+    let core = try CoreBlockLayout.layout(
         element: element,
         style: style,
         width: width,
@@ -396,7 +396,7 @@ func splitLineStartsAtItsText() throws {
     let document = TestDocument([
         .code(info: "", lines: [String(repeating: "\u{05E9}", count: 5_000)])
     ])
-    let layout = try CoreBlockLayout(
+    let layout = try CoreBlockLayout.layout(
         element: document.elements[0],
         style: TextSize.standard.style,
         width: LayoutSample.width,
@@ -410,7 +410,7 @@ func paragraphSeparatorStartsParagraph() throws {
     let fonts = try CoreFontState()
     func layout(of line: String) throws -> CoreBlockLayout {
         let document = TestDocument([.quote([.html(lines: ["<div>", line])])])
-        return try CoreBlockLayout(
+        return try CoreBlockLayout.layout(
             element: document.elements[0],
             style: TextSize.standard.style,
             width: LayoutSample.width,
@@ -432,7 +432,7 @@ func emptyParagraphKeepsItsDirection() throws {
     ])
     let style = TextSize.standard.style
     let textKit = try TextKitLayout(element: document.elements[0], style: style, width: 340)
-    let core = try CoreBlockLayout(
+    let core = try CoreBlockLayout.layout(
         element: document.elements[0],
         style: style,
         width: 340,
@@ -470,7 +470,7 @@ func inkStaysClearAcrossParagraphs(kind: LineBlock) throws {
     let fonts = try CoreFontState()
     func pitch(of lines: [String]) throws -> CGFloat {
         let document = kind.document(lines: lines)
-        let layout = try CoreBlockLayout(
+        let layout = try CoreBlockLayout.layout(
             element: document.elements[0],
             style: TextSize.standard.style,
             width: LayoutSample.width,
@@ -508,7 +508,7 @@ func emptyParagraphsTakeLines(lines: [String], kind: LineBlock) throws {
         style: style,
         width: LayoutSample.width
     )
-    let core = try CoreBlockLayout(
+    let core = try CoreBlockLayout.layout(
         element: document.elements[0],
         style: style,
         width: LayoutSample.width,
@@ -543,7 +543,7 @@ func lineAfterFinalSeparatorTakesParagraphSpacing() throws {
     ])
     let style = TextSize.standard.style
     let textKit = try TextKitLayout(element: document.elements[0], style: style, width: 340)
-    let core = try CoreBlockLayout(
+    let core = try CoreBlockLayout.layout(
         element: document.elements[0],
         style: style,
         width: 340,
@@ -575,7 +575,7 @@ func lineBoxesHoldBaselines(pointSize: CGFloat) throws {
     var style = TextSize.standard.style
     style.body.font = .systemFont(ofSize: pointSize)
     let document = TestDocument([.paragraph([.text("\u{2028}")])])
-    let layout = try CoreBlockLayout(
+    let layout = try CoreBlockLayout.layout(
         element: document.elements[0],
         style: style,
         width: LayoutSample.width,
@@ -661,7 +661,7 @@ func simplifiedLayoutKeepsTheText(simplification: CoreBlockLayout.Simplification
         .quote([.paragraph([.text("Grüße 👋"), .lineBreak, .text("שלום\u{0B}abc")])])
     ])
     let layouts = try [.none, simplification].map { simplification in
-        try CoreBlockLayout(
+        try CoreBlockLayout.layout(
             element: document.elements[0],
             style: TextSize.standard.style,
             width: LayoutSample.width,
@@ -680,7 +680,7 @@ func simplifiedLayoutKeepsTheText(simplification: CoreBlockLayout.Simplification
 )
 func plainTextKeepsCharactersWhole(width: CGFloat) throws {
     let document = TestDocument.paragraph("a👋b👩‍💻e\u{301}c\u{600}1")
-    let layout = try CoreBlockLayout(
+    let layout = try CoreBlockLayout.layout(
         element: document.elements[0],
         style: TextSize.standard.style,
         width: width,
@@ -702,7 +702,7 @@ func colorChangeKeepsLigature() throws {
     let fonts = try CoreFontState()
     func width(of inlines: [TestInline]) throws -> CGFloat {
         let document = TestDocument([.paragraph(inlines)])
-        let layout = try CoreBlockLayout(
+        let layout = try CoreBlockLayout.layout(
             element: document.elements[0],
             style: TextSize.standard.style,
             width: LayoutSample.width,
@@ -722,7 +722,7 @@ func zeroWidthSetsNoLimit() throws {
     let document = TestDocument.paragraph("A quick example here")
     let style = TextSize.standard.style
     let textKit = try TextKitLayout(element: document.elements[0], style: style, width: 0)
-    let core = try CoreBlockLayout(
+    let core = try CoreBlockLayout.layout(
         element: document.elements[0],
         style: style,
         width: 0,
@@ -744,7 +744,7 @@ func lineBreakBeforeParagraphTakesWholeLines(lineBreak: String, kind: LineBlock)
         style: style,
         width: LayoutSample.width
     )
-    let core = try CoreBlockLayout(
+    let core = try CoreBlockLayout.layout(
         element: document.elements[0],
         style: style,
         width: LayoutSample.width,
@@ -771,7 +771,7 @@ func manyExactLinesKeepTheirHeight(count: Int, lineHeight: CGFloat) throws {
         style: style,
         width: LayoutSample.width
     )
-    let core = try CoreBlockLayout(
+    let core = try CoreBlockLayout.layout(
         element: document.elements[0],
         style: style,
         width: LayoutSample.width,
@@ -794,7 +794,7 @@ func lineBoxesMeetTheNextLine(count: Int, lineHeight: CGFloat?) throws {
     }
     let lines = Array(repeating: [TestInline.text("a"), .lineBreak], count: count).joined()
     let document = TestDocument([.paragraph(Array(lines.dropLast()))])
-    let core = try CoreBlockLayout(
+    let core = try CoreBlockLayout.layout(
         element: document.elements[0],
         style: style,
         width: LayoutSample.width,
@@ -820,7 +820,7 @@ func strikethroughOnALineThatStartsInsideAClusterStaysClearOfTheGutter() throws 
             TestList(items: [(false, [.paragraph([.strikethrough([.text("abc \u{0301}d")])])])])
         )
     ])
-    let core = try CoreBlockLayout(
+    let core = try CoreBlockLayout.layout(
         element: document.elements[0],
         style: TextSize.standard.style,
         width: 52,
@@ -855,7 +855,7 @@ func underlineStaysClearOfMarksFromTheNextLine() throws {
             .text("A" + String(repeating: "\u{0301}", count: 5)),
         ])
     ])
-    let core = try CoreBlockLayout(
+    let core = try CoreBlockLayout.layout(
         element: document.elements[0],
         style: style,
         width: LayoutSample.width,
@@ -903,7 +903,7 @@ enum LineOfSpans: String, CaseIterable, Sendable {
 )
 func layoutReadsTheClustersOfALineForAHitTest(line: LineOfSpans) throws {
     let document = line.document(pairs: 200)
-    let core = try CoreBlockLayout(
+    let core = try CoreBlockLayout.layout(
         element: document.elements[0],
         style: TextSize.standard.style,
         width: 0,

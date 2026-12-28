@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 37u
+#define RMD_ABI_VERSION 38u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -87,8 +87,9 @@
 /**
  * The text of an element with the attributes of a style.
  *
- * Create one with `rmd_attributed_text_create` and free it with `rmd_attributed_text_free`. It
- * never changes, so several threads can read it at once. The host never reads the fields.
+ * It comes from `rmd_attributed_text_create` or from a job of blocks, and the host frees it with
+ * `rmd_attributed_text_free`. It never changes, so several threads can read it at once. The host
+ * never reads the fields.
  */
 typedef struct RmdAttributedText RmdAttributedText;
 
@@ -152,12 +153,19 @@ typedef struct RmdFormulaAccessibility RmdFormulaAccessibility;
 /**
  * The paragraphs and the lines of a fragment and what they draw.
  *
- * Create one with `rmd_layout_fragment_create`, or with `rmd_layout_fragment_create_row` for a
- * table row, and free it with `rmd_layout_fragment_free`. It never changes and stays valid after
- * the font state that it came from is freed. Every call that takes one, except the free call, may
- * run on any thread at the same time as others.
+ * A job gives one to its `make_fragment`, and the host frees it with `rmd_layout_fragment_free`.
+ * It never changes and stays valid after the font state that it came from is freed. Every call
+ * that takes one, except the free call, may run on any thread at the same time as others.
  */
 typedef struct RmdLayoutFragment RmdLayoutFragment;
+
+/**
+ * Blocks to lay out, and then what came of them.
+ *
+ * Create one with `rmd_layout_job_create` and free it with `rmd_layout_job_free`. One thread at a
+ * time can use it. The host never reads its fields.
+ */
+typedef struct RmdLayoutJob RmdLayoutJob;
 
 /**
  * The fonts, colors and distances that the text of a document takes.
@@ -179,20 +187,11 @@ typedef struct RmdParser RmdParser;
 /**
  * The widths of the text in a table's cells and the columns that fit them.
  *
- * Create one with `rmd_table_measures_create` and free it with `rmd_table_measures_free`. It never
+ * `rmd_layout_job_block` gives one, which the host frees with `rmd_table_measures_free`. It never
  * changes, and every call that takes one, except the free call, may run on any thread at the same
  * time as others.
  */
 typedef struct RmdTableMeasures RmdTableMeasures;
-
-/**
- * The cells of a table row on lines that do not wrap.
- *
- * Create one with `rmd_table_row_create` and free it with `rmd_table_row_free`. It never changes
- * and stays valid after the font state that it came from is freed. Every call that takes one,
- * except the free call, may run on any thread at the same time as others.
- */
-typedef struct RmdTableRow RmdTableRow;
 
 /**
  * One part of a block that lays out on its own, with its own copy of the records, the strings and
@@ -930,14 +929,13 @@ typedef bool (*RmdCascadeFontCallback)(void *context,
  * Picks fonts for text that the fonts of a paragraph's runs cannot show, which is usually a
  * wrapper around Core Text's font fallback.
  *
- * The core calls `fallback_font` and `cascade_font` during `rmd_display_list_create`,
- * `rmd_layout_fragment_create`, `rmd_table_row_create` and `rmd_layout_fragment_create_row`, and
- * for the width of a list's marker during `rmd_attributed_text_create` and
- * `rmd_text_element_card_insets`, on the thread that runs that call. Layouts on several threads
- * can call them at the same time, so each one must be safe to call while either runs on another
- * thread. A callback may call `rmd_font_state_add_font` on the same state, such as to add the font
- * it picked and give that font's index, and the core holds no lock of the state while a callback
- * runs. Either callback may be null when the provider has nothing to give that way.
+ * The core calls `fallback_font` and `cascade_font` during `rmd_display_list_create` and
+ * `rmd_layout_job_run`, and for the width of a list's marker during `rmd_attributed_text_create`
+ * and `rmd_text_element_card_insets`, on the thread that runs that call. Layouts on several
+ * threads can call them at the same time, so each one must be safe to call while either runs on
+ * another thread. A callback may call `rmd_font_state_add_font` on the same state, such as to add
+ * the font it picked and give that font's index, and the core holds no lock of the state while a
+ * callback runs. Either callback may be null when the provider has nothing to give that way.
  *
  * The core calls `release_context` exactly once, after the last call of either callback has
  * returned. It runs on whichever thread ends the last use of the provider, which is the thread
@@ -1018,12 +1016,12 @@ typedef void (*RmdLineBreaksCallback)(void *context,
  * Finds line breaks that take a dictionary, which the core does not carry, usually with the
  * platform's own break iterator, such as `CFStringTokenizer` on iOS.
  *
- * The core calls `line_breaks` during `rmd_display_list_create`, `rmd_layout_fragment_create`,
- * `rmd_table_row_create` and `rmd_layout_fragment_create_row`, on the thread that runs that call,
- * each time it lays out a paragraph that has a character of such a script. Layouts on several
- * threads can call it at the same time, so it must be safe to call while it runs on another
- * thread. It calls no function of the core on the state. It may be null, and the core then breaks
- * such text only where UAX #14 lets it without a dictionary, such as after a space.
+ * The core calls `line_breaks` during `rmd_display_list_create` and `rmd_layout_job_run`, on the
+ * thread that runs that call, each time it lays out a paragraph that has a character of such a
+ * script. Layouts on several threads can call it at the same time, so it must be safe to call
+ * while it runs on another thread. It calls no function of the core on the state. It may be null,
+ * and the core then breaks such text only where UAX #14 lets it without a dictionary, such as
+ * after a space.
  *
  * The core calls `release_context` exactly once, after the last call of `line_breaks` has
  * returned. It runs on whichever thread ends the last use of the iterator, which is the thread
@@ -1338,13 +1336,12 @@ typedef struct {
    */
   double line_spacing;
   /**
-   * The space in points above the first line, which `rmd_layout_fragment_create` adds between
-   * two paragraphs. `rmd_display_list_create` does not add it, because it lays out one text
-   * alone.
+   * The space in points above the first line, which `rmd_layout_job_run` adds between two
+   * paragraphs. `rmd_display_list_create` does not add it, because it lays out one text alone.
    */
   double paragraph_spacing_before;
   /**
-   * The space in points below the last line, which `rmd_layout_fragment_create` adds between two
+   * The space in points below the last line, which `rmd_layout_job_run` adds between two
    * paragraphs. `rmd_display_list_create` does not add it either.
    */
   double paragraph_spacing;
@@ -1537,6 +1534,10 @@ typedef struct {
    * The space in points between two blocks in a quote.
    */
   double paragraph_spacing;
+  /**
+   * The width in points of the rule beside a quote, or 0 without one.
+   */
+  double rule_width;
 } RmdQuoteStyle;
 
 /**
@@ -1647,6 +1648,11 @@ typedef struct {
    */
   RmdPadding code_padding;
   /**
+   * The width in points that lines of code break to fit in a job, where such a line can be wider
+   * than the document.
+   */
+  double code_line_width;
+  /**
    * The space around display formulas.
    */
   RmdPadding formula_padding;
@@ -1713,28 +1719,6 @@ typedef struct {
    */
   bool is_table_header_bold;
 } RmdLayoutStyleValues;
-
-/**
- * The color of a part of a line of code.
- */
-typedef struct {
-  /**
-   * The index of the line in the element.
-   */
-  uint32_t line;
-  /**
-   * The offset in UTF-16 code units from the start of the line where the part starts.
-   */
-  uint32_t start;
-  /**
-   * The offset where the part ends, which can lie past the end of the line.
-   */
-  uint32_t end;
-  /**
-   * The host's number of the color.
-   */
-  uint32_t color;
-} RmdCodeColor;
 
 /**
  * The faces of a font that some text takes, as a sum of the `RMD_FONT_TRAIT` constants.
@@ -1843,28 +1827,6 @@ typedef struct {
    */
   double wrapping_width;
   /**
-   * The space in points between the left edge of the document and the padding of the block.
-   */
-  double inset;
-  /**
-   * The colors of parts of a code block, in the order of its text and without an overlap. The
-   * caller owns them and leaves them unchanged until the call returns.
-   */
-  const RmdCodeColor *code_colors;
-  /**
-   * The number of `code_colors`.
-   */
-  size_t code_color_count;
-  /**
-   * The formulas that show their source without the core reading them, by their identities in
-   * ascending order. The caller owns them and leaves them unchanged until the call returns.
-   */
-  const uint32_t *source_formulas;
-  /**
-   * The number of `source_formulas`.
-   */
-  size_t source_formula_count;
-  /**
    * What the callbacks work with, such as an object of the host. The caller keeps it valid until
    * the call returns, and the core never retains or releases it.
    */
@@ -1892,9 +1854,8 @@ typedef struct {
    */
   uint32_t cell;
   /**
-   * Whether the paragraphs take the default style in place of that of the block and
-   * `is_plain_text` of the input is true, for text that the core refuses in the style. Images
-   * then show their alternative texts.
+   * Whether the paragraphs take the default style in place of that of the block, for text that
+   * the core refuses in the style. Images then show their alternative texts.
    */
   bool is_plain_text;
   /**
@@ -1942,7 +1903,7 @@ typedef struct {
 } RmdTextRun;
 
 /**
- * A stretch of an input's text whose paragraphs have one style.
+ * A stretch of a text whose paragraphs have one style.
  */
 typedef struct {
   /**
@@ -1957,9 +1918,9 @@ typedef struct {
 } RmdStyledParagraphs;
 
 /**
- * A formula in the text of an input, which lies there as `rmd_display_list_create` describes.
+ * A formula in the text of an element, which lies there as `rmd_display_list_create` describes.
  *
- * A line break inside a formula is U+2028, which the core reads as a line feed.
+ * A line break inside a formula is U+2028.
  */
 typedef struct {
   /**
@@ -1974,12 +1935,6 @@ typedef struct {
    * The formula's identity, as `RmdFormula` gives it.
    */
   uint32_t identity;
-  /**
-   * The index of the formula's fonts in `formula_fonts` of the input, or `RMD_NO_INDEX` to lay
-   * out its source as text that wraps. The formulas of a paragraph take the fonts of its first
-   * one.
-   */
-  uint32_t fonts;
   /**
    * The index of the font that the formula's source takes when it shows, in place of the font of
    * its runs. A display formula at the start of a paragraph gives it to the whole paragraph.
@@ -2001,7 +1956,7 @@ typedef struct {
 } RmdTextFormula;
 
 /**
- * A box in the text of an input where the host shows a picture, as `RmdAttachment` describes it.
+ * A box in the text of an element where the host shows a picture, as `RmdAttachment` describes it.
  */
 typedef struct {
   /**
@@ -2028,8 +1983,7 @@ typedef struct {
 } RmdTextAttachment;
 
 /**
- * A shape that the host draws over a stretch of text, such as the bullet of a list item, which the
- * lines around stay clear of.
+ * A shape that the host draws over a stretch of text, such as the bullet of a list item.
  */
 typedef struct {
   /**
@@ -2037,21 +1991,9 @@ typedef struct {
    */
   double ascent;
   /**
-   * The height of the shape in points.
-   */
-  double height;
-  /**
    * The offset in UTF-16 code units where the text starts.
    */
   uint32_t start;
-  /**
-   * The offset where the text ends, which exceeds `start`.
-   */
-  uint32_t end;
-  /**
-   * Whether the top of the shape moves to the nearest whole point of the fragment.
-   */
-  bool is_aligned;
 } RmdTextShape;
 
 /**
@@ -2091,134 +2033,6 @@ typedef struct {
    */
   bool measures_every_word;
 } RmdCellText;
-
-/**
- * Tells whether the host's own text engine starts a glyph at a change of attributes, as Core Text
- * does where it splits a ligature.
- *
- * The core calls it for a glyph whose characters differ in attributes. `font` is the index of the
- * font that draws the glyph. `text` holds `length` UTF-16 code units, which are the glyph's
- * characters and the letters around them, up to a space, the end of a line or 16 code units on
- * each side. The form of an Arabic ligature can depend on those letters. `offset` is where the
- * attributes change in `text`. When the callback returns true, the core shapes the letters on both
- * sides apart, and otherwise the glyph stays whole with the attributes of its first character. The
- * text is valid only during the call, and the core holds no lock of the state while the callback
- * runs.
- */
-typedef bool (*RmdSplitsLigatureCallback)(void *context,
-                                          uint16_t font,
-                                          const uint16_t *text,
-                                          size_t length,
-                                          size_t offset);
-
-/**
- * The text of a block with everything that decides its layout.
- *
- * The paragraphs share one text, in which each of them holds the separator that ends it, a line
- * feed or U+2029. Offsets count from the start of that text.
- */
-typedef struct {
-  /**
-   * The text in UTF-16.
-   */
-  const uint16_t *text;
-  /**
-   * The number of code units of `text`.
-   */
-  size_t text_length;
-  /**
-   * The runs, which cover the text in order.
-   */
-  const RmdTextRun *runs;
-  /**
-   * The number of `runs`.
-   */
-  size_t run_count;
-  /**
-   * The styles of the paragraphs, which cover the text in order. A paragraph takes the style of
-   * its first character.
-   */
-  const RmdStyledParagraphs *styled_paragraphs;
-  /**
-   * The number of `styled_paragraphs`.
-   */
-  size_t styled_paragraph_count;
-  /**
-   * The formulas in the order of the text, each inside one paragraph.
-   */
-  const RmdTextFormula *formulas;
-  /**
-   * The number of `formulas`.
-   */
-  size_t formula_count;
-  /**
-   * The fonts that `formulas` name.
-   */
-  const RmdFormulaFonts *formula_fonts;
-  /**
-   * The number of `formula_fonts`.
-   */
-  size_t formula_font_count;
-  /**
-   * The attachments in the order of the text.
-   */
-  const RmdTextAttachment *attachments;
-  /**
-   * The number of `attachments`.
-   */
-  size_t attachment_count;
-  /**
-   * The shapes in the order of the text, which can lie over one another.
-   */
-  const RmdTextShape *shapes;
-  /**
-   * The number of `shapes`.
-   */
-  size_t shape_count;
-  /**
-   * The cells of a table row in the order of the text, or null for any other text.
-   *
-   * A character between two cells, such as the tab that `rmd_attributed_text_create` puts there,
-   * lays out in neither. A row has no attachments and no shapes.
-   */
-  const RmdCellText *cells;
-  /**
-   * The number of `cells`.
-   */
-  size_t cell_count;
-  /**
-   * The space in points left of the text that the indents of the styles hold.
-   */
-  double left_padding;
-  /**
-   * The space in points right of the text that the tail indents of the styles hold.
-   */
-  double right_padding;
-  /**
-   * What `sized_font` and `splits_ligature` work with, such as an object of the host. The caller
-   * keeps it valid until the call returns, and the core never retains or releases it.
-   */
-  void *context;
-  /**
-   * Gives a font of the formulas at another point size, or is null when the host has none to
-   * give.
-   */
-  RmdSizedFontCallback sized_font;
-  /**
-   * Tells which ligatures the core divides, or is null to divide none.
-   */
-  RmdSplitsLigatureCallback splits_ligature;
-  /**
-   * Whether a part of a formula that is wider than its line scrolls on a card of its own, so
-   * that the ink of the fragment leaves that line out. In a table row none does.
-   */
-  bool scrolls_formulas;
-  /**
-   * Whether each character that starts outside ASCII lays out as a question mark and each
-   * formula as its source, which a host asks for when the core cannot lay out the text itself.
-   */
-  bool is_plain_text;
-} RmdLayoutInput;
 
 /**
  * A link in the text of an element whose address is not empty.
@@ -2423,13 +2237,75 @@ typedef struct {
  */
 typedef struct {
   /**
-   * The text as `rmd_layout_fragment_create` takes it, or `rmd_table_row_create` and
-   * `rmd_layout_fragment_create_row` when it has `cells`. Its shapes are those of `list_markers`
-   * and `thematic_breaks` in the order of the text, where a marker comes before a thematic break
-   * on the same character. The host sets its callbacks, their `context` and `scrolls_formulas`,
-   * which are null and false here.
+   * The text in UTF-16.
+   *
+   * The paragraphs share it, and each of them holds the separator that ends it, a line feed or
+   * U+2029. Offsets count from its start.
    */
-  RmdLayoutInput input;
+  const uint16_t *text;
+  /**
+   * The number of code units of `text`.
+   */
+  size_t text_length;
+  /**
+   * The runs, which cover the text in order.
+   */
+  const RmdTextRun *runs;
+  /**
+   * The number of `runs`.
+   */
+  size_t run_count;
+  /**
+   * The styles of the paragraphs, which cover the text in order. A paragraph has the style of
+   * its first character.
+   */
+  const RmdStyledParagraphs *styled_paragraphs;
+  /**
+   * The number of `styled_paragraphs`.
+   */
+  size_t styled_paragraph_count;
+  /**
+   * The formulas in the order of the text, each inside one paragraph.
+   */
+  const RmdTextFormula *formulas;
+  /**
+   * The number of `formulas`.
+   */
+  size_t formula_count;
+  /**
+   * The attachments in the order of the text.
+   */
+  const RmdTextAttachment *attachments;
+  /**
+   * The number of `attachments`.
+   */
+  size_t attachment_count;
+  /**
+   * The shapes of `list_markers` and `thematic_breaks` in the order of the text, where a marker
+   * comes before a thematic break on the same character.
+   */
+  const RmdTextShape *shapes;
+  /**
+   * The number of `shapes`.
+   */
+  size_t shape_count;
+  /**
+   * The cells of a table row in the order of the text, or null for any other text. A tab lies
+   * between two cells.
+   */
+  const RmdCellText *cells;
+  /**
+   * The number of `cells`.
+   */
+  size_t cell_count;
+  /**
+   * The space in points left of the text that the indents of the styles hold.
+   */
+  double left_padding;
+  /**
+   * The space in points right of the text that the tail indents of the styles hold.
+   */
+  double right_padding;
   /**
    * The space in points that belongs above the first paragraph.
    *
@@ -2446,7 +2322,7 @@ typedef struct {
    */
   size_t link_count;
   /**
-   * The source around each formula of `input`, in the same order.
+   * The source around each of `formulas`, in the same order.
    */
   const RmdFormulaDelimiters *delimiters;
   /**
@@ -2802,91 +2678,45 @@ typedef struct {
 } RmdFragmentParagraph;
 
 /**
- * Where a cell lies in its row, in points.
+ * Which changed rows of a table a layout measures before it fits the columns.
+ */
+typedef uint32_t RmdMeasuredRows;
+
+/**
+ * What laying out some rows of a table needs besides the rows.
  */
 typedef struct {
   /**
-   * The left edge of the column's text.
+   * The left edge of the part of the document that the table can take, in points.
    */
   double left;
   /**
-   * The width of the column's text, at which the lines of the cell wrap. In a column without
-   * width they do not wrap.
+   * The right edge of that part.
    */
-  double width;
+  double right;
   /**
-   * The width of the cell's text that `rmd_table_measures_row` gave, or infinity when the caller
-   * does not know it.
-   *
-   * A cell that fits its column by this width lays out without wrapping first. With an
-   * `RmdTableRow` the core takes the width from there, but this one still has to be valid.
+   * The direction of the text around the table, which decides the side that a table narrower
+   * than its room lies at. `RMD_WRITING_DIRECTION_NATURAL` leaves it to the table.
    */
-  double text_width;
-} RmdCellPlacement;
-
-/**
- * The columns that a table row lies in and the space around its cells, in points.
- */
-typedef struct {
+  RmdWritingDirection direction;
   /**
-   * The places of the cells in the order of the text, at least as many as the row has.
+   * The point size of the text, which is one em.
    */
-  const RmdCellPlacement *cells;
+  double point_size;
   /**
-   * The number of `cells`.
+   * The height in points of a row with one line of text.
    */
-  size_t cell_count;
+  double row_height;
   /**
-   * The space above the cell whose first line is the tallest.
+   * The space around the text of a cell.
    */
-  double top_padding;
+  RmdPadding cell_padding;
   /**
-   * The space below the lowest cell.
-   */
-  double bottom_padding;
-  /**
-   * The width of the lines between two rows, which the ink of the cells stays clear of.
+   * The width in points of the line above a row.
    */
   double border_width;
   /**
-   * The least width of a column in which text may wrap, or 0 for columns that fit the text of
-   * the row.
-   *
-   * A host that estimates the columns of a long table from some of its rows sets it, so that a
-   * wide character does not lie over the next column.
-   */
-  double least_wrapping_width;
-  /**
-   * Whether the table starts at the right.
-   */
-  bool is_right_to_left;
-} RmdRowPlacement;
-
-/**
- * Lays out a row of a table, or one of its cells, on lines that do not wrap.
- *
- * `row` is the index of the row in the table. `column` is the index of a cell in it, or
- * `RMD_NO_INDEX` for all of them. The callback returns a row from `rmd_table_row_create` with
- * these cells, or null when it has none. The host owns the row and keeps it until the next call of
- * the callback, or until the export that called it returns.
- *
- * The callback runs on the thread of that export, before it returns. No lock of the core is held.
- */
-typedef const RmdTableRow *(*RmdMeasureCellsCallback)(void *context, size_t row, uint32_t column);
-
-/**
- * Returns whether to measure the next row of a table.
- *
- * The callback runs as `RmdMeasureCellsCallback` does.
- */
-typedef bool (*RmdShouldContinueCallback)(void *context);
-
-/**
- * What the columns of a table depend on besides its rows.
- */
-typedef struct {
-  /**
-   * The measures of the table's latest layout in the same style, or null to measure every row.
+   * The measures from the latest layout of the table in the same style, or null without one.
    */
   const RmdTableMeasures *earlier;
   /**
@@ -2894,66 +2724,390 @@ typedef struct {
    */
   size_t unchanged_row_count;
   /**
-   * The left edge of the room that the table can take, in points from the left edge of the
-   * text around it.
-   */
-  double left;
-  /**
-   * The right edge of the room, which does not lie left of `left`.
-   */
-  double right;
-  /**
-   * The direction of the text around the table, which decides the side that a table narrower
-   * than its room lies at.
+   * The measures of the rows that stay above the first one to lay out, or null to start there in
+   * any columns.
    *
-   * `RMD_WRITING_DIRECTION_NATURAL` leaves the side to the direction of the table itself, as
-   * outside lists and quotes.
+   * When the table gets other columns and the block has time, the layout starts over from the
+   * first row.
    */
-  RmdWritingDirection direction;
+  const RmdTableMeasures *shown;
   /**
-   * The point size of the table's text, which is one em.
+   * The heights in points of the rows that the table shows, from `first_shown_row` on.
+   *
+   * A row keeps at least this height, so that the text below it does not move up. When the table
+   * starts to scroll, its columns widen and the rows can get lower.
    */
-  double point_size;
+  const double *shown_heights;
   /**
-   * The space in points between the left edge of a cell and its text.
+   * The number of `shown_heights`.
    */
-  double left_padding;
+  size_t shown_height_count;
   /**
-   * The space in points between the text of a cell and its right edge.
+   * The index of the first row that the table shows.
    */
-  double right_padding;
+  size_t first_shown_row;
   /**
-   * The indexes of the rows that show, the most important first.
+   * The rows that the layout measures.
    */
-  const size_t *shown_rows;
+  RmdMeasuredRows measured_rows;
   /**
-   * The number of `shown_rows`.
+   * The height in points that the measured rows fill with `RMD_MEASURED_ROWS_FILLING`.
    */
-  size_t shown_row_count;
+  double filled_height;
+} RmdLayoutJobTable;
+
+/**
+ * The sizes of an element that decide where it and its neighbors go, in points from the top of its
+ * box.
+ */
+typedef struct {
   /**
-   * The most UTF-16 code units of source in a row to measure, or 0 to measure every row however
-   * long that takes.
+   * The height of the box that holds every line.
    */
-  size_t longest_row;
+  double height;
   /**
-   * What the callbacks work with. The caller keeps it valid until the call returns, and the core
-   * never retains or releases it.
+   * The distance from the top of the box to where the next element of the block starts.
+   */
+  double advance;
+  /**
+   * The space above the element when another one of its block comes before it.
+   */
+  double leading_spacing;
+  /**
+   * The heights of the ink, where the start exceeds the end without ink.
+   */
+  RmdSpan ink;
+  /**
+   * The heights of the ink that other elements stay clear of, where the start exceeds the end
+   * without such ink.
+   *
+   * It leaves out what glyphs draw past their line to join the lines around it.
+   */
+  RmdSpan clear_ink;
+  /**
+   * The baseline of the first line, or not a number without lines.
+   */
+  double first_baseline;
+  /**
+   * Whether ink can reach past the lines that draw it, which is so for all text but that of a
+   * table row.
+   */
+  bool can_overflow;
+  /**
+   * Whether the content is wider than the document, so that a display formula scrolls on a card.
+   */
+  bool is_wide;
+} RmdFragmentMetrics;
+
+/**
+ * Some elements of a block to lay out.
+ */
+typedef struct {
+  /**
+   * The elements from `first_element` to `end_element`, or every row of a table.
+   */
+  const RmdTextElement *const *elements;
+  /**
+   * The number of `elements`.
+   */
+  size_t element_count;
+  /**
+   * The index in the block of the first element to lay out.
+   */
+  size_t first_element;
+  /**
+   * The index after the last element to lay out.
+   */
+  size_t end_element;
+  /**
+   * The space in points between the block and the edge of the document that the lines of the
+   * lists and the quotes around it start at.
+   */
+  double inset;
+  /**
+   * The formulas that show their source without the core reading them, by the offsets of their
+   * opening delimiters in the source, in ascending order.
+   */
+  const uint32_t *source_formulas;
+  /**
+   * The number of `source_formulas`.
+   */
+  size_t source_formula_count;
+  /**
+   * What the rows of a table need, or null for another block.
+   */
+  const RmdLayoutJobTable *table;
+  /**
+   * The element above the first one, or the one below the last one if the layout goes up, or
+   * null without one. The core reads only what decides the distance to it, which leaves out
+   * `first_baseline` and `is_wide`.
+   */
+  const RmdFragmentMetrics *neighbor;
+  /**
+   * The place in points that the heights of the elements count from.
+   */
+  double start;
+  /**
+   * The layout goes on while its elements end above this place, which is infinity for none.
+   */
+  double end;
+  /**
+   * The number of rows of the table that the frame laid out before.
+   */
+  size_t frame_row_count;
+  /**
+   * Whether the edge that `inset` counts from is the right one.
+   */
+  bool is_right_to_left;
+  /**
+   * Whether the layout goes from the last element up instead of from the first one down.
+   */
+  bool goes_up;
+  /**
+   * Whether every element has time, however long it is, and a table every row, as away from the
+   * main thread. A frame leaves long elements to a later job.
+   */
+  bool has_time;
+  /**
+   * Whether the core asks `should_continue` inside the block too, as its callback describes.
+   */
+  bool asks_host;
+} RmdLayoutJobBlock;
+
+/**
+ * How much of its style a text gives up, so that text that a font state refuses still shows.
+ */
+typedef uint32_t RmdSimplification;
+
+/**
+ * The color of a part of a line of code.
+ */
+typedef struct {
+  /**
+   * The index of the line in the element.
+   */
+  uint32_t line;
+  /**
+   * The offset in UTF-16 code units from the start of the line where the part starts.
+   */
+  uint32_t start;
+  /**
+   * The offset where the part ends, which can lie past the end of the line.
+   */
+  uint32_t end;
+  /**
+   * The host's number of the color.
+   */
+  uint32_t color;
+} RmdCodeColor;
+
+/**
+ * What the text of an element takes from the host.
+ */
+typedef struct {
+  /**
+   * The state that lays out the text.
+   */
+  const RmdFontState *fonts;
+  /**
+   * The style of the text.
+   */
+  const RmdLayoutStyle *style;
+  /**
+   * The colors of the lines of an element in a code block, in the order of its text, or null.
+   */
+  const RmdCodeColor *code_colors;
+  /**
+   * The number of `code_colors`.
+   */
+  size_t code_color_count;
+} RmdTextSources;
+
+/**
+ * Gives what the text of an element takes, before the core builds it.
+ *
+ * `block` is the index of the block in the job, and `element` that of the element in the block.
+ * The core asks with `RMD_SIMPLIFICATION_NONE` first and with a simpler style only while the state
+ * refuses the text. For all rows of a table, the host gives the same state without a
+ * simplification, because a row keeps the lines that it was measured on. `out_sources` points to
+ * sources without values. The callback fills them in and returns true, or returns false when it
+ * has no such style. What they point to stays valid until the next call of the callback or the end
+ * of the run. The other callbacks of the job are about this element until then.
+ */
+typedef bool (*RmdTextSourcesCallback)(void *context,
+                                       size_t block,
+                                       size_t element,
+                                       RmdSimplification simplification,
+                                       RmdTextSources *out_sources);
+
+/**
+ * Tells whether the host's own text engine starts a glyph at a change of attributes, as Core Text
+ * does where it splits a ligature.
+ *
+ * The core calls it for a glyph whose characters differ in attributes. `font` is the index of the
+ * font that draws the glyph. `text` holds `length` UTF-16 code units, which are the glyph's
+ * characters and the letters around them, up to a space, the end of a line or 16 code units on
+ * each side. The form of an Arabic ligature can depend on those letters. `offset` is where the
+ * attributes change in `text`. When the callback returns true, the core shapes the letters on both
+ * sides apart, and otherwise the glyph stays whole with the attributes of its first character. The
+ * text is valid only during the call, and the core holds no lock of the state while the callback
+ * runs.
+ */
+typedef bool (*RmdSplitsLigatureCallback)(void *context,
+                                          uint16_t font,
+                                          const uint16_t *text,
+                                          size_t length,
+                                          size_t offset);
+
+/**
+ * Returns whether to go on, which the core asks before each block, between the elements of a block
+ * and before each row of a table that it measures.
+ *
+ * A layout that estimates the columns of a table from some of its rows measures them all without
+ * asking. After the first false, the core asks no more in this run. The callback has to be quick.
+ */
+typedef bool (*RmdShouldContinueCallback)(void *context);
+
+/**
+ * An element that a job laid out.
+ */
+typedef struct {
+  /**
+   * The index of the block in the job.
+   */
+  size_t block;
+  /**
+   * The index of the element in the block.
+   */
+  size_t element;
+  /**
+   * The text, which the host owns and frees with `rmd_attributed_text_free`, or null when the
+   * font state refuses the text in every style. Such an element takes no room, apart from a
+   * table row that keeps the height that it shows.
+   */
+  RmdAttributedText *text;
+  /**
+   * The lines and what they draw, which the host owns and frees with `rmd_layout_fragment_free`,
+   * or null with `text`.
+   */
+  RmdLayoutFragment *fragment;
+  /**
+   * The columns that a table row lies in, which stay valid until the callback returns, or null
+   * for any other element.
+   */
+  const RmdTableMeasures *table;
+  /**
+   * The formulas that show their source although they have not closed, by the offsets of their
+   * opening delimiters in the source. They stay valid until the callback returns.
+   */
+  const uint32_t *open_formulas;
+  /**
+   * The number of `open_formulas`.
+   */
+  size_t open_formula_count;
+  /**
+   * The sizes of the element.
+   */
+  RmdFragmentMetrics metrics;
+  /**
+   * What the text gave up of its style. The latest sources with this simplification are those
+   * that the text is laid out in.
+   */
+  RmdSimplification simplification;
+} RmdLaidOutElement;
+
+/**
+ * Makes the object that a host keeps for an element, such as the one that draws it.
+ *
+ * `element` stays valid until the callback returns. The host takes over its text and its fragment
+ * and frees them itself. The job keeps the object that the callback returns until it passes it to
+ * the `release` of its callbacks. An object can be null.
+ */
+typedef void *(*RmdMakeFragmentCallback)(void *context, const RmdLaidOutElement *element);
+
+/**
+ * What a job asks its host.
+ *
+ * The core calls everything but `release` on the thread that runs the job, and holds no lock while
+ * a callback runs.
+ */
+typedef struct {
+  /**
+   * What the callbacks work with, such as an object of the host. The host keeps it valid until
+   * the run ends, and the core never retains or releases it.
    */
   void *context;
   /**
-   * Lays out the cells to measure.
+   * Gives the fonts and the style of an element.
    */
-  RmdMeasureCellsCallback measure_cells;
+  RmdTextSourcesCallback sources;
   /**
-   * Tells whether to go on before each row of a table that measures all of them, or is null to
-   * always go on.
+   * Finds the fonts of a style.
+   */
+  RmdStyleFontCallback font;
+  /**
+   * Finds the fonts of formulas, or is null to show the source of every formula.
+   */
+  RmdFormulaFontsCallback formula_fonts;
+  /**
+   * Gives the sizes of images, or is null to show the alternative text of every image. The
+   * images in tables always show theirs.
+   */
+  RmdImageSizeCallback image_size;
+  /**
+   * Finds where a font draws its bullet.
+   */
+  RmdBulletBoundsCallback bullet_bounds;
+  /**
+   * Gives a font of a formula at another point size, or is null when the host has none to give.
+   */
+  RmdSizedFontCallback sized_font;
+  /**
+   * Tells which ligatures the core divides, or is null to divide none.
+   */
+  RmdSplitsLigatureCallback splits_ligature;
+  /**
+   * Tells whether to go on, or is null to go on to the end.
    */
   RmdShouldContinueCallback should_continue;
   /**
-   * Whether the columns can be estimated from some of the rows.
+   * Makes the object for an element.
    */
-  bool can_estimate;
-} RmdTableOptions;
+  RmdMakeFragmentCallback make_fragment;
+  /**
+   * Releases an object of `make_fragment` without a context.
+   *
+   * The core calls it on the thread that frees the job. It also calls it on the thread of a run,
+   * for the objects of an earlier run and for those of a run that fails. Each of them can be any
+   * thread, so an object that holds a view of the app has to let go of it on the main thread
+   * itself.
+   */
+  RmdReleaseCallback release;
+} RmdLayoutCallbacks;
+
+/**
+ * What a job made of a block.
+ */
+typedef struct {
+  /**
+   * The index of the first element that has an object.
+   */
+  size_t first_element;
+  /**
+   * The objects of `make_fragment`, one for each element from the first one on. The job owns
+   * them.
+   */
+  void *const *fragments;
+  /**
+   * The number of `fragments`.
+   */
+  size_t fragment_count;
+  /**
+   * The measures of a table, which the host owns and frees with `rmd_table_measures_free`, or
+   * null for another block and for a table that waits for a later layout.
+   */
+  RmdTableMeasures *table;
+} RmdLaidOutBlock;
 
 /**
  * Where the text of a column lies, in points.
@@ -3012,33 +3166,6 @@ typedef struct {
    */
   bool scrolls;
 } RmdTableContents;
-
-/**
- * The column of a table cell and the widths of its text in points, measured on lines that do not
- * wrap.
- */
-typedef struct {
-  /**
-   * The index of the cell's column, from 0 for the first one of a row.
-   */
-  uint32_t column;
-  /**
-   * The width of the cell's widest line.
-   */
-  float text;
-  /**
-   * The width of the widest word in a cell of the header row. In any other cell, the width of
-   * the text from its start to the end of its first word, so that white space before the word
-   * counts too. The width is 0 for a cell without words. A cell measures the words that its
-   * `RmdCellText` asks for with `measures_every_word`.
-   */
-  float word;
-  /**
-   * The width of the widest piece of a formula in the cell, or 0 for a cell without formulas. A
-   * piece is a part that no line can break, such as a fraction.
-   */
-  float piece;
-} RmdCellWidths;
 
 /**
  * The call succeeded and its outputs are set.
@@ -3638,6 +3765,40 @@ typedef struct {
  * The rectangle is a rule of a formula, such as the line of a fraction.
  */
 #define RMD_RECTANGLE_RULE 4u
+
+/**
+ * The text keeps its style.
+ */
+#define RMD_SIMPLIFICATION_NONE 0u
+
+/**
+ * The text takes fonts of the system. Formulas show their source, and images their alternative
+ * text.
+ */
+#define RMD_SIMPLIFICATION_SYSTEM_FONTS 1u
+
+/**
+ * The text also loses the styles of its paragraphs, and each character that starts outside ASCII
+ * shows as a question mark.
+ */
+#define RMD_SIMPLIFICATION_PLAIN_TEXT 2u
+
+/**
+ * The layout measures every one.
+ */
+#define RMD_MEASURED_ROWS_EVERY 0u
+
+/**
+ * The layout measures every one if a frame has time for them, and otherwise some of those that
+ * fill a height.
+ */
+#define RMD_MEASURED_ROWS_FILLING 1u
+
+/**
+ * The layout measures every one if a frame has time for them, and otherwise leaves the table to a
+ * later layout.
+ */
+#define RMD_MEASURED_ROWS_SHORT 2u
 
 #ifdef __cplusplus
 extern "C" {
@@ -4802,9 +4963,11 @@ RmdStatus rmd_layout_style_free(RmdLayoutStyle **style);
  * `RMD_LAYOUT_FAILED` when `font` does not find a font that the text needs or the core cannot lay
  * out the marker of a list item. The source of a formula takes the font of the text around it when
  * `font` does not find that of code. The call returns `RMD_INVALID_ARGUMENT` when an argument,
- * `font` or `bullet_bounds` is null, when an array is null with a nonzero count, and when `cell`
- * is neither `RMD_NO_INDEX` nor a cell of an element that is a table row. A panic leaves
- * `*out_text` null, and there is nothing to free.
+ * `font` or `bullet_bounds` is null, and when `cell` is neither `RMD_NO_INDEX` nor a cell of an
+ * element that is a table row. A panic leaves `*out_text` null, and there is nothing to free.
+ *
+ * The text has no colors of highlighted code and leaves no space for a card inside lists and
+ * quotes. A job lays out text with both.
  *
  * The text of a list starts after the widest marker that can stand before it. The state keeps the
  * widths of markers and the bounds of bullets for each of its fonts, behind a lock that the core
@@ -4814,9 +4977,8 @@ RmdStatus rmd_layout_style_free(RmdLayoutStyle **style);
  * # Safety
  *
  * `state`, `style` and `element` are null or objects of this library that are not being freed.
- * `options` is null or points to readable options whose arrays are null or point to as many
- * readable values as their counts tell. Its callbacks keep the promises of their types with its
- * `context`. The options and the arrays stay unchanged until the call returns, also while
+ * `options` is null or points to readable options, whose callbacks keep the promises of their
+ * types with its `context`. The options stay unchanged until the call returns, also while
  * callbacks run. `out_text` is null or points to aligned storage for a pointer, which may be
  * uninitialized and which nothing else reads or writes until the call returns.
  */
@@ -4835,9 +4997,8 @@ RmdStatus rmd_attributed_text_create(const RmdFontState *state,
  *
  * # Safety
  *
- * `text` is null or a text from `rmd_attributed_text_create` that has not been freed.
- * `out_contents` is null or points to aligned storage for the contents, which may be
- * uninitialized.
+ * `text` is null or a text of this library that has not been freed. `out_contents` is null or
+ * points to aligned storage for the contents, which may be uninitialized.
  */
 RmdStatus rmd_attributed_text_contents(const RmdAttributedText *text,
                                        RmdAttributedTextContents *out_contents);
@@ -4851,8 +5012,8 @@ RmdStatus rmd_attributed_text_contents(const RmdAttributedText *text,
  *
  * # Safety
  *
- * `text` is null or points to a null pointer or to a text from `rmd_attributed_text_create` that
- * the caller owns and that nothing still reads.
+ * `text` is null or points to a null pointer or to a text of this library that the caller owns and
+ * that nothing still reads.
  */
 RmdStatus rmd_attributed_text_free(RmdAttributedText **text);
 
@@ -4892,58 +5053,6 @@ RmdStatus rmd_text_element_card_insets(const RmdTextElement *element,
                                        double *out_insets,
                                        size_t capacity,
                                        size_t *out_count);
-
-/**
- * Lays out the text of an input.
- *
- * The core lays out each paragraph as `rmd_display_list_create` does, with the fonts of the runs.
- * Paragraphs of one style whose direction is set and that have no space between them, such as the
- * lines of code, can share a display list. A paragraph whose first line turns out to run from
- * right to left while its direction is `RMD_WRITING_DIRECTION_NATURAL` has its indents and tab
- * stops mirrored to the other side, apart from `left_padding` and `right_padding`. A font can join
- * letters with different attributes in one glyph, and `splits_ligature` tells whether the core
- * shapes them apart. A link that holds the first character of a glyph and ends inside it covers
- * the rest of the glyph too, up to the next link. A vertical tab lays out as a space, and so does
- * each tab after the 256th of a paragraph.
- *
- * The core then stacks the paragraphs and places what their text draws besides its glyphs. A line
- * keeps its paragraph's line spacing below it, the spacing before a paragraph lies above its first
- * line, and the spacing after it below its last line. A line grows above its glyphs by whole
- * points where its ink would reach into the ink of an earlier paragraph, or where a background, a
- * strikethrough, an underline or a shape on it would reach into the ink of an earlier line, or its
- * ink into those of one. The lines below it move down by as much.
- *
- * The caller owns the fragment and releases it with `rmd_layout_fragment_free`. It keeps no
- * pointer to the input or the state, so those can go before it. The state keeps the bounds of the
- * glyphs that it measures here for the next fragment. The call can run the callbacks that
- * `rmd_display_list_create` runs.
- *
- * The call returns `RMD_INVALID_ARGUMENT` when `state`, `input` or `out_fragment` is null, when an
- * array is null with a nonzero count, and when the text is not valid UTF-16 or has more code units
- * than a `uint32_t` counts. It returns the same when the ends of the runs or of the styles
- * decrease or the last one is not the length of the text, when something names a font that the
- * state does not hold or fonts that `formula_fonts` lacks, and when a shape is empty or has a
- * value that is not finite. The formulas, the attachments and the shapes also have to come in
- * order inside the text, and each formula inside one paragraph. No run, formula or shape may end
- * or start inside a surrogate pair. The call otherwise fails as `rmd_display_list_create` does for
- * the text of a paragraph. An input with `cells` gives `RMD_UNSUPPORTED`, because
- * `rmd_layout_fragment_create_row` lays it out. A panic leaves `*out_fragment` null, and there is
- * nothing to free.
- *
- * # Safety
- *
- * `state` is null or a font state from `rmd_font_state_create` that is not being freed. `input` is
- * null or points to a readable input whose arrays point to as many readable values as their counts
- * tell, unless the count is 0. The style of each of `styled_paragraphs` keeps the promises that
- * `rmd_display_list_create` asks of its style. The callbacks of the input keep the promises of
- * `RmdSizedFontCallback` and `RmdSplitsLigatureCallback` with its `context`. The input and all
- * that it points to stay unchanged until the call returns, also while callbacks run.
- * `out_fragment` is null or points to aligned storage for a pointer, which may be uninitialized
- * and which nothing else reads or writes until the call returns.
- */
-RmdStatus rmd_layout_fragment_create(const RmdFontState *state,
-                                     const RmdLayoutInput *input,
-                                     RmdLayoutFragment **out_fragment);
 
 /**
  * Gives what a layout fragment holds.
@@ -5032,125 +5141,92 @@ RmdStatus rmd_layout_fragment_decorations(const RmdLayoutFragment *fragment,
 RmdStatus rmd_layout_fragment_free(RmdLayoutFragment **fragment);
 
 /**
- * Lays out the cells of a table row on lines that do not wrap.
+ * Creates a job without blocks for a document of a width in points.
  *
- * `input` is an input with `cells`, or an empty one. Each cell lays out alone, as
- * `rmd_layout_fragment_create` does it, and the widths and the tail indents above 0 in the styles
- * of the input do not count.
- *
- * The caller owns the row and releases it with `rmd_table_row_free`. It keeps no pointer to the
- * input or the state. The call fails as `rmd_layout_fragment_create` does. It also returns
- * `RMD_INVALID_ARGUMENT` for text without `cells`, and when the cells have an unknown alignment,
- * a font that the state does not hold, or offsets that are not in the order of the text. A formula
- * that lies in no cell gives the same status, and so does an attachment or a shape. A panic leaves
- * `*out_row` null, and there is nothing to free.
+ * On `RMD_OK`, `*out_job` holds a job that the caller owns and frees with `rmd_layout_job_free`. A
+ * width that is not a number and a null `out_job` return `RMD_INVALID_ARGUMENT`. A panic leaves
+ * `*out_job` null, and there is nothing to free.
  *
  * # Safety
  *
- * `state` and `input` keep the promises that `rmd_layout_fragment_create` asks for. `out_row` is
- * null or points to aligned storage for a pointer, which may be uninitialized and which nothing
- * else reads or writes until the call returns.
+ * `out_job` is null or points to aligned storage for a pointer, which may be uninitialized.
  */
-RmdStatus rmd_table_row_create(const RmdFontState *state,
-                               const RmdLayoutInput *input,
-                               RmdTableRow **out_row);
+RmdStatus rmd_layout_job_create(double width, RmdLayoutJob **out_job);
 
 /**
- * Frees a table row and sets the caller's pointer to null.
+ * Adds a block to a job, which lays out its blocks in the order that they arrive in.
  *
- * A null `row` returns `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing and
- * returns `RMD_OK`. If freeing it panics, the call returns `RMD_PANIC` and the pointer is null
- * anyway. The call may run on any thread. The layouts that `rmd_layout_fragment_create_row` made
- * from the row stay valid.
+ * The job keeps what it needs of the elements and the measures, so the host can free them after
+ * the call.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `job`, `block` or an element is null, and when an
+ * array is null with a nonzero count. It also does when `end_element` lies before `first_element`,
+ * when the elements are not those that `elements` describes, when a direction or a way to measure
+ * rows is unknown, and when a length is not finite. Only `end` and `filled_height` may be
+ * infinity. A panic leaves the job without the block.
  *
  * # Safety
  *
- * `row` is null or points to a null pointer or to a row from `rmd_table_row_create` that the
+ * `job` is null or a job from `rmd_layout_job_create` that no other call uses. `block` is null or
+ * points to a readable block. Each of its arrays points to as many readable values as its count
+ * tells, unless that is 0. Its elements and measures are null or objects of this library that
+ * nothing frees during the call, and `table` and `neighbor` are null or readable.
+ */
+RmdStatus rmd_layout_job_add_block(RmdLayoutJob *job, const RmdLayoutJobBlock *block);
+
+/**
+ * Lays out the blocks of a job, until `should_continue` stops it.
+ *
+ * The core asks `should_continue` before each block too. A job that stopped holds the blocks so
+ * far, of which the last one can lack elements. A second run starts from the first block and
+ * releases the objects of the first one.
+ *
+ * An element whose text the font state refuses, or whose layout panics, takes a simpler style. It
+ * gets no text when every style fails.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `job`, `callbacks`, `sources`, `font`,
+ * `bullet_bounds` or `make_fragment` is null. A panic outside the layout of an element returns
+ * `RMD_PANIC` and leaves the job without results.
+ *
+ * # Safety
+ *
+ * `job` is null or a job from `rmd_layout_job_create` that no other call uses, which the callbacks
+ * leave alone. `callbacks` is null or points to readable callbacks that keep the promises of their
+ * types with its `context` until the call returns. `release` takes each object that
+ * `make_fragment` returns, once and on any thread, also after the call.
+ */
+RmdStatus rmd_layout_job_run(RmdLayoutJob *job, const RmdLayoutCallbacks *callbacks);
+
+/**
+ * Gives what a job made of a block.
+ *
+ * `index` counts the blocks in the order that the host added them in. Each call on a table gives
+ * new measures to free. The objects stay valid until the job runs again or the host frees it, so a
+ * host that keeps one takes a reference of its own.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `job` or `out_block` is null, and for a block that
+ * the job has not run. A panic leaves `*out_block` without objects and measures.
+ *
+ * # Safety
+ *
+ * `job` is null or a job from `rmd_layout_job_create` that nothing changes or frees during the
+ * call. `out_block` is null or points to aligned storage for a block, which may be uninitialized.
+ */
+RmdStatus rmd_layout_job_block(const RmdLayoutJob *job, size_t index, RmdLaidOutBlock *out_block);
+
+/**
+ * Frees a job, releases its objects and sets the caller's pointer to null.
+ *
+ * A null `job` returns `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing and
+ * returns `RMD_OK`. If freeing it panics, the call returns `RMD_PANIC` and the pointer is null
+ * anyway. The call may run on any thread, and calls `release` there.
+ *
+ * # Safety
+ *
+ * `job` is null or points to a null pointer or to a job from `rmd_layout_job_create` that the
  * caller owns and that no other call uses.
  */
-RmdStatus rmd_table_row_free(RmdTableRow **row);
-
-/**
- * Lays out a table row in the columns of its table.
- *
- * The fragment holds the lines of all cells in the order of the text, so the lines of the second
- * cell follow those of the first one although they lie beside them. A cell without text has a line
- * too, whose display list holds a character that is not in the text of the row. The first lines of
- * the cells share a baseline, and each line lies where the alignment of its cell puts the text
- * without the white space at its end. White space can reach past the column, and the backgrounds
- * and the links end at its edges.
- *
- * The height holds the ink of every cell, clear of the lines around the row. The fragment does not
- * hold those lines or the background of a header row, which the host draws.
- *
- * `row` is null or holds the same input, laid out by the same state. A cell that fits its column
- * then keeps its lines, also when the state got another fallback provider since. Otherwise the
- * core lays out each cell in its column.
- *
- * With a `least_wrapping_width` above 0, the columns can be too narrow for the row. When text
- * would wrap in a column narrower than that, or a part of a formula that no line can break is
- * wider than its column, the call returns `RMD_OK` and leaves `*out_fragment` null. It stops at
- * the first such cell and reports no error of the cells after it.
- *
- * The caller owns the fragment and releases it with `rmd_layout_fragment_free`. The call fails as
- * `rmd_table_row_create` does. It also returns `RMD_INVALID_ARGUMENT` when `placement` is null,
- * has fewer cells than the row or a value that is not finite or, for a width, negative, and when
- * `row` has another number of cells. Only the `text_width` of a cell can be infinite. A panic
- * leaves `*out_fragment` null, and there is nothing to free.
- *
- * # Safety
- *
- * `state` and `input` keep the promises that `rmd_layout_fragment_create` asks for. `row` is null
- * or a row from `rmd_table_row_create` that is not being freed. `placement` is null or points to a
- * readable value whose `cells` point to `cell_count` readable values unless that is 0, and they
- * stay unchanged until the call returns. `out_fragment` is null or points to aligned storage for a
- * pointer, which may be uninitialized and which nothing else reads or writes until the call
- * returns.
- */
-RmdStatus rmd_layout_fragment_create_row(const RmdFontState *state,
-                                         const RmdLayoutInput *input,
-                                         const RmdTableRow *row,
-                                         const RmdRowPlacement *placement,
-                                         RmdLayoutFragment **out_fragment);
-
-/**
- * Measures the rows of a table that have no widths yet and fits the columns to all rows.
- *
- * `rows` holds every element of the table, each with one row, and the first one is the header row.
- * In a room of another width, the columns fit the text of the rows as if the table had never been
- * wider. The time grows with the text of the rows to measure and with the number of all cells.
- *
- * With a `longest_row`, a table with too much to measure gets an estimate of its columns instead.
- * That is a table with a longer row to measure, with more than twice as much source in all of
- * them, or with more than 256 cells to measure if each row had one for every column. An estimate
- * in `earlier` stays while the table has the same room and as many columns, so that new rows lie
- * in line with those that show already. Otherwise the estimate comes from the rows at the top, the
- * rows that show and the cells with the longest text in each column.
- *
- * On `RMD_OK`, `*out_measures` holds the measures, which the caller owns and frees with
- * `rmd_table_measures_free`, or null when the table waits for a later layout. It waits when
- * `should_continue` returns `false`, and when it needs an estimate while `can_estimate` is `false`
- * or its header row holds more source than `longest_row` or more than 128 cells. With a
- * `longest_row`, a table of more than 256 columns always waits. The call returns
- * `RMD_INVALID_ARGUMENT` when an argument, a row or `measure_cells` is null, when `shown_rows` is
- * null with a nonzero count, when a size or an edge is not finite, when `right` is smaller than
- * `left`, and for an unknown `direction`. `rows` may be null if `row_count` is 0. A panic leaves
- * `*out_measures` null, and there is nothing to free.
- *
- * # Safety
- *
- * `rows` points to `row_count` pointers unless `row_count` is 0. Each of them is null or an
- * element from `rmd_document_content_element` that is not being freed. `options` is null or points
- * to readable options whose `shown_rows` is null or points to `shown_row_count` readable values
- * and whose `earlier` is null or came from this function and is not being freed. Its callbacks
- * keep the promises of their types with its `context`. All of them stay unchanged until the call
- * returns. `out_measures` is null or points to aligned storage for a pointer, which may be
- * uninitialized and which nothing else reads or writes until the call returns.
- */
-RmdStatus rmd_table_measures_create(const RmdTextElement *const *rows,
-                                    size_t row_count,
-                                    const RmdTableOptions *options,
-                                    RmdTableMeasures **out_measures);
+RmdStatus rmd_layout_job_free(RmdLayoutJob **job);
 
 /**
  * Gives the columns of a table.
@@ -5159,36 +5235,12 @@ RmdStatus rmd_table_measures_create(const RmdTextElement *const *rows,
  *
  * # Safety
  *
- * `measures` is null or came from `rmd_table_measures_create` and is not being freed.
+ * `measures` is null or came from a job and is not being freed.
  * `out_contents` is null or points to aligned storage for the contents, which may be uninitialized
  * and which nothing else reads or writes until the call returns.
  */
 RmdStatus rmd_table_measures_contents(const RmdTableMeasures *measures,
                                       RmdTableContents *out_contents);
-
-/**
- * Gives the widths of the text in the cells of a row.
- *
- * A row whose text got narrower keeps its widest widths until its room gets another width. The
- * call writes up to `capacity` widths to `out_widths` and sets `*out_count` to the number of
- * cells, which can exceed `capacity`. It is 0 for a row that was measured only for an estimate, or
- * not at all. `out_widths` may be null when `capacity` is 0.
- *
- * The call returns `RMD_INVALID_ARGUMENT` when `measures` or `out_count` is null, and when
- * `out_widths` is null with a nonzero capacity. A panic leaves `*out_count` at 0.
- *
- * # Safety
- *
- * `measures` is null or came from `rmd_table_measures_create` and is not being freed. `out_widths`
- * points to `capacity` writable values unless `capacity` is 0, and they may be uninitialized.
- * `out_count` is null or points to aligned storage for a `size_t`, which may be uninitialized. The
- * outputs do not overlap, and nothing else reads or writes them during the call.
- */
-RmdStatus rmd_table_measures_row(const RmdTableMeasures *measures,
-                                 size_t row,
-                                 RmdCellWidths *out_widths,
-                                 size_t capacity,
-                                 size_t *out_count);
 
 /**
  * Frees the measures of a table and sets the caller's pointer to null.
@@ -5200,8 +5252,8 @@ RmdStatus rmd_table_measures_row(const RmdTableMeasures *measures,
  *
  * # Safety
  *
- * `measures` is null or points to a null pointer or to measures from `rmd_table_measures_create`
- * that the caller owns and that no other call uses.
+ * `measures` is null or points to a null pointer or to measures from a job that the caller owns
+ * and that no other call uses.
  */
 RmdStatus rmd_table_measures_free(RmdTableMeasures **measures);
 

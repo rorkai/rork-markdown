@@ -82,11 +82,11 @@ extension DocumentLayout {
         /// The measures from the table's latest layout, or `nil` without one in the same style.
         let measured: MeasuredTable?
 
-        /// The columns of the rows that stay above the work's first element, or `nil` when the work
-        /// always starts at its first element.
+        /// The measures of the rows that stay above the work's first element, or `nil` when the
+        /// work always starts at its first element.
         ///
         /// When the table gets other columns, the work starts over from the first row.
-        let shownColumns: TableColumns?
+        let shown: MeasuredTable?
 
         /// The heights of the rows that the table shows from ``firstShownRow`` on.
         ///
@@ -94,18 +94,6 @@ extension DocumentLayout {
         /// never moves up.
         let shownHeights: [CGFloat]
         let firstShownRow: Int
-
-        /// Returns the least height of a row in new columns.
-        ///
-        /// It is 0 when the table starts to scroll. Its columns then widen once and the cells need
-        /// fewer lines, so the earlier heights would leave blank space below them.
-        func minimumHeight(ofRow row: Int, in columns: TableColumns) -> CGFloat {
-            if let measured, columns.scrolls, !measured.columns.scrolls {
-                return 0
-            }
-            let position = row - firstShownRow
-            return shownHeights.indices.contains(position) ? shownHeights[position] : 0
-        }
     }
 
     /// An element with its fragment and the runs of lines that its tiles draw.
@@ -136,7 +124,7 @@ extension DocumentLayout {
             _ work: Work,
             firstElement: Int,
             fragments: [ElementLayoutResult],
-            table: TableLayout?
+            table: MeasuredTable?
         ) {
             key = work.key
             version = work.version
@@ -145,11 +133,11 @@ extension DocumentLayout {
             elementCount = work.elementCount
             self.firstElement = firstElement
             self.fragments = fragments
-            self.table = table?.measured
+            self.table = table
             cardInsets = work.cardInsets
             keepsFragmentsAfter = work.keepsFragmentsAfter
             let end = work.keepsFragmentsAfter ? work.endElement : work.elementCount
-            isComplete = firstElement + fragments.count == end && table?.fitsEveryRow ?? true
+            isComplete = firstElement + fragments.count == end && table?.isEstimate != true
         }
 
         /// Gives a block of the document the layout that another document made for the same work.
@@ -174,6 +162,31 @@ extension DocumentLayout {
         let isComplete: Bool
     }
 
+    /// Where the fragments of some work go, which decides where the layout of the work stops.
+    struct Placement {
+        /// Whether the layout goes from the last element up instead of from the first one down.
+        var goesUp = false
+
+        /// The fragment above the elements, or the one below them if the layout goes up.
+        var neighbor: (any LayoutFragment)?
+
+        /// The place in points that the heights of the fragments count from.
+        var start: CGFloat = 0
+
+        /// The layout goes on while its fragments end above this place in points.
+        var end: CGFloat = .infinity
+
+        /// How many rows of the table the frame laid out before.
+        var frameRowCount = 0
+
+        /// Whether a frame waits for the layout.
+        ///
+        /// It then stops before an element that is too long for the main actor, after the rows of a
+        /// table that a frame has time for, and before a row that estimated columns have no room
+        /// for. A job goes on from there.
+        var isInFrame = false
+    }
+
     /// Lays out each block from its first changed element, and stops after the current fragment
     /// once the task is canceled.
     @concurrent
@@ -182,14 +195,9 @@ extension DocumentLayout {
         width: CGFloat,
         style: CoreLayoutStyle
     ) async -> sending [BlockLayoutResult] {
-        var results: [BlockLayoutResult] = []
-        for block in work {
-            guard !Task.isCancelled else {
-                break
-            }
-            results.append(layout(block, width: width, style: style) { _ in !Task.isCancelled })
+        layout(items: work.map { ($0, Placement()) }, width: width, style: style) {
+            !Task.isCancelled
         }
-        return results
     }
 
     /// Lays out each block from its first fragment until its fragments reach a height in points.
@@ -199,182 +207,58 @@ extension DocumentLayout {
         width: CGFloat,
         style: CoreLayoutStyle
     ) async -> sending [BlockLayoutResult] {
-        work.map { item in
-            layout(item.work, width: width, style: style) { $0 < item.height }
-        }
+        layout(
+            items: work.map { ($0.work, Placement(end: $0.height)) },
+            width: width,
+            style: style
+        )
     }
 
-    /// Lays out the fragments of a block from the first changed one, while `shouldContinue` returns
-    /// `true` for the bottom of the fragments so far and the next fragment holds at most
-    /// `maximumElementLength` UTF-16 code units of source.
-    ///
-    /// If `fragmentAbove` is not `nil`, the fragments follow it, and the bottom counts from its
-    /// top, so the distance to the first fragment counts as ``distance(from:to:)`` places it.
+    /// Lays out one block while its fragments fit their place and `shouldContinue` returns `true`.
     ///
     /// A table measures its changed rows first. If a frame waits for a long table, the columns fit
-    /// some of the rows, and the result is not complete even when it holds every row. With a
-    /// `maximumElementLength`, the layout of a table also stops once the frame has laid out
-    /// ``TableLayout/largestFrameRowCount`` rows of it, and the next frame or job goes on from
-    /// there. The `frameRowCount` rows that the frame laid out before count too. The layout stops
-    /// before a row that the columns have no room for as well, which only a job can lay out.
-    ///
-    /// While a table measures its rows, it asks `shouldContinue` about a bottom of minus infinity,
-    /// so that a deadline or a canceled task stops it and the height that a view shows does not.
+    /// some of the rows, and the result is not complete even when it holds every row.
     nonisolated static func layout(
         _ work: Work,
+        at placement: Placement,
         width: CGFloat,
         style: CoreLayoutStyle,
-        maximumElementLength: Int = .max,
-        frameRowCount: Int = 0,
-        after fragmentAbove: (any LayoutFragment)? = nil,
-        while shouldContinue: (_ bottom: CGFloat) -> Bool = { _ in true }
-    ) -> BlockLayoutResult {
-        var fragments: [ElementLayoutResult] = []
-        guard work.elements.first.map({ $0.sourceLength <= maximumElementLength }) ?? true else {
-            return BlockLayoutResult(
-                work,
-                firstElement: work.firstElement,
-                fragments: [],
-                table: nil
-            )
-        }
-        var table = tableLayout(
-            of: work,
-            width: width,
-            style: style,
-            showingEnd: false
-        ) {
-            shouldContinue(-.infinity)
-        }
-        guard work.table == nil || table != nil else {
-            return BlockLayoutResult(
-                work,
-                firstElement: work.firstElement,
-                fragments: [],
-                table: nil
-            )
-        }
-        var first = work.firstElement
-        if let shown = work.table?.shownColumns, shown != table?.measured.columns {
-            first = 0
-        }
-        let largestCount =
-            maximumElementLength == .max
-            ? .max : table.map { $0.largestFrameRowCount - frameRowCount } ?? .max
-        var offset: CGFloat = 0
-        while first + fragments.count < work.endElement, fragments.count < largestCount,
-            fragments.last.map({ shouldContinue(offset + $0.layout.height) }) ?? true,
-            work.element(first + fragments.count).sourceLength <= maximumElementLength,
-            table?.hasRoom(forRow: first + fragments.count) ?? true
-        {
-            let fragment = layoutFragment(
-                first + fragments.count,
-                of: work,
-                table: table,
-                width: width,
-                style: style
-            )
-            if let previous = fragments.last?.layout ?? fragmentAbove {
-                offset += Self.distance(from: previous, to: fragment.layout)
-            }
-            fragments.append(fragment)
-        }
-        return BlockLayoutResult(work, firstElement: first, fragments: fragments, table: table)
-    }
-
-    /// Lays out the fragments of a block from the last one toward the first, while `shouldContinue`
-    /// returns `true` for the height of the fragments so far and the next fragment holds at most
-    /// `maximumElementLength` UTF-16 code units of source.
-    ///
-    /// The height reaches from the top of the fragments so far to the top of `fragmentBelow`, the
-    /// fragment below them. If `fragmentBelow` is `nil`, no fragment follows, and the height
-    /// reaches to the bottom of the work's last fragment. The layout of a table also stops once the
-    /// frame has laid out ``TableLayout/largestFrameRowCount`` rows of it, with the `frameRowCount`
-    /// rows that it laid out before, and at a row that the columns have no room for.
-    nonisolated static func layoutBackward(
-        _ work: Work,
-        width: CGFloat,
-        style: CoreLayoutStyle,
-        maximumElementLength: Int,
-        frameRowCount: Int,
-        fragmentBelow: (any LayoutFragment)?,
-        while shouldContinue: (_ height: CGFloat) -> Bool
-    ) -> BlockLayoutResult {
-        var fragments: [ElementLayoutResult] = []
-        var first = work.endElement
-        guard work.elements.last.map({ $0.sourceLength <= maximumElementLength }) ?? true else {
-            return BlockLayoutResult(work, firstElement: first, fragments: [], table: nil)
-        }
-        var table = tableLayout(
-            of: work,
-            width: width,
-            style: style,
-            showingEnd: true
-        )
-        guard work.table == nil || table != nil else {
-            return BlockLayoutResult(work, firstElement: first, fragments: [], table: nil)
-        }
-        let largestCount = table.map { $0.largestFrameRowCount - frameRowCount } ?? .max
-        var height: CGFloat = 0
-        var below = fragmentBelow
-        while first > work.firstElement, fragments.count < largestCount, shouldContinue(height),
-            work.element(first - 1).sourceLength <= maximumElementLength,
-            table?.hasRoom(forRow: first - 1) ?? true
-        {
-            first -= 1
-            let fragment = layoutFragment(first, of: work, table: table, width: width, style: style)
-            height +=
-                below.map { distance(from: fragment.layout, to: $0) } ?? fragment.layout.height
-            below = fragment.layout
-            fragments.append(fragment)
-        }
-        fragments.reverse()
-        return BlockLayoutResult(work, firstElement: first, fragments: fragments, table: table)
-    }
-
-    /// Finds the columns of a table, as the work's ``Work/tableMeasuring`` says.
-    ///
-    /// An estimate measures as many rows as one line of text in each of them would need to fill the
-    /// height, from the first row of the work on or up to its last one.
-    ///
-    /// The text of a table in a quote looks as ``LayoutStyle/quotingTables()`` describes.
-    ///
-    /// - Returns: `nil` for a block other than a table, for a long table that the work leaves to a
-    ///   later layout, for one whose header row alone is too long for a frame, and when
-    ///   `shouldContinue` returns `false` before a row.
-    private nonisolated static func tableLayout(
-        of work: Work,
-        width: CGFloat,
-        style: CoreLayoutStyle,
-        showingEnd: Bool,
         while shouldContinue: () -> Bool = { true }
-    ) -> TableLayout? {
-        guard let table = work.table else {
-            return nil
-        }
-        let style =
-            work.cardInsets.quoteRules.isEmpty
-            ? style : CoreLayoutStyle(style.style.quotingTables())
-        var shown: [Int]?
-        if case .rows(let height) = work.tableMeasuring {
-            let padding = style.style.table.cellPadding
-            let lineHeight = style.style.tableText.font.lineHeight
-            let rowHeight = lineHeight + padding.top + padding.bottom
-            let mostRows = min(height / max(1, rowHeight), CGFloat(largestSampledScreen))
-            let rows = work.firstElement..<work.endElement
-            let count = Int(max(0, mostRows).rounded(.up))
-            shown = showingEnd ? rows.suffix(count).reversed() : Array(rows.prefix(count))
-        }
-        return TableLayout(
-            elements: table.rows,
-            earlier: table.measured,
-            availableWidth: table.availableWidth,
+    ) -> BlockLayoutResult {
+        let results = layout(
+            items: [(work, placement)],
+            width: width,
             style: style,
-            sourceFormulas: work.sourceFormulas,
-            showing: shown,
-            maximumRowLength: work.tableMeasuring == .everyRow ? nil : largestSynchronousElement,
             while: shouldContinue
         )
+        return results.first
+            ?? BlockLayoutResult(
+                work,
+                firstElement: placement.goesUp ? work.endElement : work.firstElement,
+                fragments: [],
+                table: nil
+            )
+    }
+
+    /// Lets the core lay out some blocks.
+    ///
+    /// - Returns: The result of each block that the layout reached while `shouldContinue` returned
+    ///   `true`.
+    private nonisolated static func layout(
+        items: [CoreLayoutJob.Item],
+        width: CGFloat,
+        style: CoreLayoutStyle,
+        while shouldContinue: () -> Bool = { true }
+    ) -> [BlockLayoutResult] {
+        withoutActuallyEscaping(shouldContinue) { shouldContinue in
+            CoreLayoutJob(
+                items,
+                width: width,
+                style: style,
+                fonts: CoreFontState.forLayout(simplifiedBy:),
+                while: shouldContinue
+            ).run()
+        }
     }
 
     /// Returns the distance in points from the top of a fragment of a block to the top of the
@@ -433,72 +317,5 @@ extension DocumentLayout {
     nonisolated static func clearance(overlap: CGFloat) -> CGFloat {
         let tolerance = CoreBlockLayout.inkTolerance
         return overlap > tolerance ? (overlap - tolerance).rounded(.up) : 0
-    }
-
-    /// Lays out an element that is not a table row with the core.
-    ///
-    /// The text gives up its look while the core refuses it, as
-    /// ``CoreFontState/simplifyingOnFailure(_:)`` describes. Text that the core still refuses takes
-    /// no room.
-    @inline(never)
-    private nonisolated static func coreLayout(
-        of records: ElementRecords,
-        width: CGFloat,
-        style: CoreLayoutStyle,
-        inset: CGFloat = 0,
-        codeColors: CodeColors = CodeColors(),
-        firstCodeLine: Int = 0,
-        sourceFormulas: Set<UInt32> = [],
-        imageRenderer: ImageRenderer? = nil
-    ) -> CoreBlockLayout {
-        CoreFontState.simplifyingOnFailure { fonts, simplification in
-            try CoreBlockLayout(
-                records: records,
-                style: style,
-                width: width,
-                fonts: fonts,
-                inset: inset,
-                codeColors: codeColors,
-                firstCodeLine: firstCodeLine,
-                sourceFormulas: sourceFormulas,
-                imageRenderer: imageRenderer,
-                simplification: simplification
-            )
-        } ?? CoreBlockLayout(emptyWithWidth: width)
-    }
-
-    /// Lays out the fragment at an index in a block, in the columns of `table` if it is a table
-    /// row.
-    private nonisolated static func layoutFragment(
-        _ index: Int,
-        of work: Work,
-        table: TableLayout?,
-        width: CGFloat,
-        style: CoreLayoutStyle
-    ) -> ElementLayoutResult {
-        let element = work.element(index)
-        if let table {
-            let height =
-                work.table?.minimumHeight(ofRow: index, in: table.measured.columns) ?? 0
-            let row = table.row(index, minimumHeight: height)
-            if work.preparesDrawing {
-                row.prepareForDrawing()
-            }
-            return (element, row, [row.lines.indices])
-        }
-        let layout = coreLayout(
-            of: element.records,
-            width: width - work.cardInsets.right,
-            style: style,
-            inset: work.cardInsets.left,
-            codeColors: work.codeColors,
-            firstCodeLine: index * TextElements.linesPerElement,
-            sourceFormulas: work.sourceFormulas,
-            imageRenderer: work.imageRenderer
-        )
-        if work.preparesDrawing {
-            layout.prepareForDrawing()
-        }
-        return (element, layout, layout.lineRuns(upTo: maximumTileHeight))
     }
 }

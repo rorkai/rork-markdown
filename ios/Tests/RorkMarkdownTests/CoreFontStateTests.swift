@@ -645,7 +645,7 @@ func equalFontsOfTwoStatesShareAnIndex() throws {
 func layoutOutlivesItsFontState() throws {
     let document = TestDocument([.paragraph([.text("Bread 面包 🍞")])])
     func makeLayout(with fonts: CoreFontState) throws -> CoreBlockLayout {
-        try CoreBlockLayout(
+        try CoreBlockLayout.layout(
             element: document.elements[0],
             style: TextSize.standard.style,
             width: LayoutSample.width,

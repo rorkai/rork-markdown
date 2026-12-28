@@ -367,7 +367,7 @@ impl LayoutElements<Fragment> for Elements {
     fn row(
         &mut self,
         request: &ElementRequest<'_>,
-        table: &TableMeasures,
+        table: &Arc<TableMeasures>,
         minimum_height: f64,
     ) -> (FragmentMetrics, Fragment) {
         let insets = &request.block.card_insets;

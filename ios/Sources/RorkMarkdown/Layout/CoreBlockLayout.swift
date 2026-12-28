@@ -47,7 +47,7 @@ package final class CoreBlockLayout: LayoutFragment {
     /// The height in points, which holds every line.
     ///
     /// It is the lowest bottom of a line rounded up to a whole point.
-    package private(set) var height: CGFloat = 0
+    package let height: CGFloat
 
     /// The lines from top to bottom.
     package var lines: LineFragments { LineFragments(fragment.lines) }
@@ -58,25 +58,17 @@ package final class CoreBlockLayout: LayoutFragment {
     ///
     /// The core lets the ink reach past the boxes of the lines, so it can lie above the top of the
     /// layout and below its ``height``.
-    package private(set) var verticalInkExtent: ClosedRange<CGFloat>?
+    package let verticalInkExtent: ClosedRange<CGFloat>?
 
-    package var clearInkExtent: ClosedRange<CGFloat>? {
-        rootKind == .code || rootKind == .html ? glyphInkThatStaysClear : verticalInkExtent
-    }
-
-    /// The heights of the highest and the lowest ink of the lines' glyphs that the lines around
-    /// stay clear of, as ``LineGroup/Line/clearInkTop`` tells, or `nil` when no glyph has such ink.
-    ///
-    /// Without any ink, the boxes of the lines count instead.
-    private var glyphInkThatStaysClear: ClosedRange<CGFloat>?
+    package let clearInkExtent: ClosedRange<CGFloat>?
 
     /// The space in points that belongs above the layout when it is one fragment of a block and
     /// follows another fragment, such as the gap before an item of a loose list.
-    package private(set) var leadingSpacing: CGFloat = 0
+    package let leadingSpacing: CGFloat
 
     /// The distance in points from the top of the layout to where the next fragment of the same
     /// block starts, before that fragment's ``leadingSpacing``.
-    package private(set) var advance: CGFloat = 0
+    package let advance: CGFloat
 
     /// The text as the reader sees it, which VoiceOver reads.
     package let text: String
@@ -150,7 +142,7 @@ package final class CoreBlockLayout: LayoutFragment {
     ///
     /// The core cannot typeset them, or `sourceFormulas` named them. A formula that grows past
     /// what the core typesets is one of them.
-    package private(set) var openFormulasShownAsSource: [UInt32] = []
+    package let openFormulasShownAsSource: [UInt32]
 
     /// The horizontal extent of the ink that ``glyphRuns(lines:)`` and
     /// ``rectangles(lines:scale:)`` draw for all lines, in the block's coordinates, or `nil` if
@@ -204,9 +196,9 @@ package final class CoreBlockLayout: LayoutFragment {
     private var fragment: CoreLayoutFragment { blockDrawing.fragment }
     private var shapes: BlockShapes { blockDrawing.shapes }
 
-    /// How much of a block's look a layout gives up to show text that the core refuses otherwise.
+    /// How much of its style a text gives up so that text that the core refuses still shows.
     package enum Simplification: Sendable {
-        /// The block keeps its look.
+        /// The text keeps its style.
         case none
 
         /// System fonts replace the fonts of the text. Formulas show their source, and images
@@ -218,91 +210,44 @@ package final class CoreBlockLayout: LayoutFragment {
         case plainText
     }
 
-    /// Lays out an element that is not a table row.
-    ///
-    /// - Parameters:
-    ///   - records: The records of the element.
-    ///   - style: The fonts, colors and spacing of the block. The layout does not keep the style,
-    ///     because the hundreds of layouts of a long document would each hold a copy.
-    ///   - width: The width in points that the text wraps at. A width of 0 or less sets no limit.
-    ///   - fonts: The font state that the core lays out the paragraphs with. The layout keeps the
-    ///     fonts that it draws with, and not the state.
-    ///   - inset: The space in points between the left edge of the document and a code block's
-    ///     card.
-    ///   - codeColors: The colors of the lines of a code block. Only a code block at the root
-    ///     shows them.
-    ///   - firstCodeLine: The index in the whole code block of the first line to lay out.
-    ///   - sourceFormulas: The formulas that show their source without the core reading them, by
-    ///     the offsets of their opening delimiters in the source text.
-    ///   - imageRenderer: The renderer that gives the box of each image its size, or `nil` to show
-    ///     the alternative text of every image.
-    ///   - simplification: What the block gives up of its look.
-    /// - Throws: ``CoreFontState/Failure`` if the core refuses a font or a paragraph.
-    package convenience init(
-        records: ElementRecords,
-        style: CoreLayoutStyle,
-        width: CGFloat,
-        fonts: CoreFontState,
-        inset: CGFloat = 0,
-        codeColors: CodeColors = CodeColors(),
-        firstCodeLine: Int = 0,
-        sourceFormulas: Set<UInt32> = [],
-        imageRenderer: ImageRenderer? = nil,
-        simplification: Simplification = .none
-    ) throws(CoreFontState.Failure) {
-        let style = style.simplified(by: simplification)
-        let kind = records.first?.kind
-        let wrappingWidth =
-            kind == .code ? Self.maximumUnwrappedWidth : width > 0 ? width : .infinity
-        let text = try fonts.attributedText(
-            of: records,
-            style: style,
-            width: width,
-            wrappingWidth: wrappingWidth,
-            inset: inset,
-            codeColors: codeColors,
-            firstCodeLine: firstCodeLine,
-            sourceFormulas: sourceFormulas,
-            imageRenderer: imageRenderer,
-            simplification: simplification
-        )
-        let scrollsFormulas = kind != .code && kind != .math
-        try self.init(
-            text: text,
-            fragment: fonts.layoutFragment(of: text, scrollsFormulas: scrollsFormulas),
-            records: records,
-            style: style,
-            width: width,
-            fonts: fonts,
-            simplification: simplification
-        )
-    }
-
     /// Reads a fragment that the core laid out.
+    ///
+    /// The layout keeps neither the style nor the font state, because the hundreds of layouts of a
+    /// long document would each hold them.
     ///
     /// - Parameters:
     ///   - text: The text of the fragment.
     ///   - fragment: The core's layout of the text.
+    ///   - metrics: The sizes that the core found for the fragment.
+    ///   - openFormulas: The formulas that show their source and have not closed.
     ///   - records: The records of the element.
     ///   - style: The style that the core built the text in.
     ///   - width: The width in points of the area that the block fills, or the distance from the
     ///     left edge of the document to the right edge of the table for a row.
     ///   - fonts: The font state that laid out the text.
-    ///   - simplification: What the text gave up of its look.
-    ///   - columns: Where the text of each cell of a table row can lie across the row, in points.
+    ///   - simplification: What the text gave up of its style.
+    ///   - columns: The columns that the cells of a table row lie in, or `nil` for any other text.
     /// - Throws: ``CoreFontState/Failure`` if the core does not give a paragraph.
     init(
         text: CoreAttributedText,
         fragment: CoreLayoutFragment,
+        metrics: RmdFragmentMetrics,
+        openFormulas: [UInt32],
         records: ElementRecords,
         style: CoreLayoutStyle,
         width: CGFloat,
         fonts: CoreFontState,
         simplification: Simplification,
-        columns: [ClosedRange<CGFloat>] = []
+        columns: TableColumns? = nil
     ) throws(CoreFontState.Failure) {
         self.width = width
         self.simplification = simplification
+        height = metrics.height
+        advance = metrics.advance
+        leadingSpacing = metrics.leading_spacing
+        verticalInkExtent = metrics.ink.range
+        clearInkExtent = metrics.clear_ink.range
+        openFormulasShownAsSource = openFormulas
         let kind = records.first?.kind
         rootKind = kind
         wrapsLines = kind != .code
@@ -313,14 +258,12 @@ package final class CoreBlockLayout: LayoutFragment {
             default: 0
             }
         self.text = text.string
-        textLength = text.contents.input.text_length
+        textLength = text.contents.text_length
         thematicBreakParagraphs = text.thematicBreakParagraphs
         tasks = text.taskBoxes
         headings = text.headings
         listItemStarts = text.listItemStarts
         quotedText = text.quotedText
-        leadingSpacing =
-            text.contents.leading_spacing + (text.styledParagraphs.first?.style.line_spacing ?? 0)
         blockDrawing.fragment = fragment
         blockDrawing.paragraphs = try fragment.paragraphs()
         stacks = Self.stacks(of: text, in: fragment)
@@ -328,7 +271,7 @@ package final class CoreBlockLayout: LayoutFragment {
         prepareDrawing(of: text, links: text.links(in: records.element), style: style, fonts: fonts)
         for index in stacks.indices {
             var stack = stacks[index]
-            stack.columns = columns[safe: index] ?? 0...max(0, contentWidth)
+            stack.columns = columns?.textExtent(ofColumn: index) ?? 0...max(0, contentWidth)
             stack.readHeights(held: heights(ofLine:), drawn: drawingHeights(ofLine:))
             stacks[index] = stack
         }
@@ -341,6 +284,12 @@ package final class CoreBlockLayout: LayoutFragment {
     package init(emptyWithWidth width: CGFloat) {
         self.width = width
         simplification = .plainText
+        height = 0
+        advance = 0
+        leadingSpacing = 0
+        verticalInkExtent = nil
+        clearInkExtent = nil
+        openFormulasShownAsSource = []
         rootKind = nil
         wrapsLines = true
         trailingPadding = 0
@@ -354,7 +303,7 @@ package final class CoreBlockLayout: LayoutFragment {
         contentWidth = width
     }
 
-    /// What the block gave up of its look.
+    /// What the text gave up of its style.
     package let simplification: Simplification
 
     /// The kind of the block at the root of the document that the text comes from.
@@ -382,7 +331,7 @@ package final class CoreBlockLayout: LayoutFragment {
             return [
                 LineStack(
                     lines: lines.indices,
-                    text: 0..<text.contents.input.text_length,
+                    text: 0..<text.contents.text_length,
                     heights: 0..<max(0, fragment.contents.height)
                 )
             ]
@@ -430,8 +379,6 @@ package final class CoreBlockLayout: LayoutFragment {
             formula.showsSource = shownAsSource.contains(identity)
             return formula
         }
-        openFormulasShownAsSource = formulas.lazy.filter { !$0.formula.isClosed }.map(\.identity)
-            .filter(shownAsSource.contains)
     }
 
     /// Returns the UTF-16 offset in ``text`` of a line's first character.
@@ -552,8 +499,6 @@ package final class CoreBlockLayout: LayoutFragment {
                 }
             }
         }
-        height = fragment.contents.height
-        advance = fragment.contents.advance
         if !text.attachments.isEmpty {
             images = placeImages(text.attachments)
         }
@@ -566,7 +511,6 @@ package final class CoreBlockLayout: LayoutFragment {
             objects.insert(contentsOf: self.shapes.colors)
             blockDrawing.colors = objects.colors
         }
-        measureInk()
         horizontalInkExtent = measureHorizontalInk()
         contentWidth = width
         if wrapsLines {
@@ -589,25 +533,6 @@ package final class CoreBlockLayout: LayoutFragment {
             }
         }
         self.links = findLinks(links)
-    }
-
-    /// Finds the heights of what the lines draw.
-    private func measureInk() {
-        let ink = fragment.lines.compactMap(\.ink.range)
-        if let top = ink.map(\.lowerBound).min(), let bottom = ink.map(\.upperBound).max() {
-            verticalInkExtent = top...bottom
-            glyphInkThatStaysClear = fragment.contents.clear_ink.range
-        } else if let first = lines.first, let bottom = lines.map(\.bounds.maxY).max() {
-            verticalInkExtent = first.bounds.minY...max(first.bounds.minY, bottom)
-            glyphInkThatStaysClear = verticalInkExtent
-        }
-        let painted = fragment.lines.compactMap(\.painted.range)
-        if let extent = verticalInkExtent,
-            let top = (painted.map(\.lowerBound) + shapes.rules.map(\.frame.minY)).min(),
-            let bottom = (painted.map(\.upperBound) + shapes.rules.map(\.frame.maxY)).max()
-        {
-            verticalInkExtent = min(extent.lowerBound, top)...max(extent.upperBound, bottom)
-        }
     }
 
     /// Returns the heights from ``top(ofLines:)`` to ``bottom(ofLines:)`` of a line alone.

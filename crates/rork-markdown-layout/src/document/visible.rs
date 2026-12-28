@@ -165,8 +165,8 @@ impl<T: FragmentLines> DocumentLayout<T> {
     /// [continue](super::LayoutElements::should_continue). A view calls this before it first draws
     /// the document, so that its first frame shows text. The rest of the document keeps its
     /// estimated height until a job lays it out. If a scroll shows a block with an estimated height
-    /// before then, the view calls this again for the new area. Such a call reports a change only if
-    /// it laid out anything.
+    /// before then, the view calls this again for the new area. Such a call reports a change only
+    /// if it laid out anything.
     ///
     /// If the visible area follows the anchor, elements above the text at the anchor go in from the
     /// bottom up, so that text stays in place. The visible area then moves with it, and blocks above

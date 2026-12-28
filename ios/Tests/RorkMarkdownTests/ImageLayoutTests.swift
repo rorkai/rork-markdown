@@ -23,7 +23,7 @@ private func layoutFirstElement(
     style: LayoutStyle = TextSize.standard.style,
     isComplete: Bool = true
 ) throws -> CoreBlockLayout {
-    try CoreBlockLayout(
+    try CoreBlockLayout.layout(
         element: TestDocument(markdown: source, isComplete: isComplete).elements[0],
         style: style,
         width: LayoutSample.width,
@@ -88,6 +88,23 @@ func imageBoxesWrap() throws {
         #expect(line.bounds.minY <= image.frame.minY)
         #expect(image.frame.maxY <= line.bounds.maxY)
     }
+}
+
+@MainActor
+@Test(
+    "An image whose address has not ended shows its alternative text only without a renderer",
+    arguments: [false, true]
+)
+func openImageShowsItsAlternativeText(drawsImages: Bool) async throws {
+    let document = DocumentStorage(
+        width: LayoutSample.width,
+        style: TextSize.standard.style
+    )
+    document.layout.setImageRenderer(drawsImages ? ImageRenderer(BoxRenderer()) : nil)
+    document.update(text: "See ![cat](https://example.com/", isComplete: false)
+    await document.layout.waitForLayout()
+    let layout = try #require(document.layout.allFragments().first).layout
+    #expect(layout.text == (drawsImages ? "See " : "See cat"))
 }
 
 @MainActor

@@ -31,7 +31,7 @@ func matchedBlocks(
                 style: style,
                 width: LayoutSample.width
             )
-            let core = try CoreBlockLayout(
+            let core = try CoreBlockLayout.layout(
                 element: element,
                 style: style,
                 width: LayoutSample.width,
@@ -136,7 +136,7 @@ func coreLinesHoldTheirInk(size: TextSize) throws {
     var outside: [String] = []
     for sample in try LayoutSamples.all() + drawingSamples {
         for (blockIndex, element) in sample.document.elements.enumerated() {
-            let layout = try CoreBlockLayout(
+            let layout = try CoreBlockLayout.layout(
                 element: element,
                 style: size.style,
                 width: LayoutSample.width,
@@ -227,7 +227,7 @@ func coreLinesKeepTheirInkApart(size: TextSize) throws {
             var above: CoreBlockLayout?
             var inkBottom = -CGFloat.infinity
             for elementIndex in 0..<part.count {
-                let layout = try CoreBlockLayout(
+                let layout = try CoreBlockLayout.layout(
                     element: part[elementIndex],
                     style: style,
                     width: LayoutSample.width,
@@ -260,7 +260,7 @@ func coreLayout(
     style: LayoutStyle = TextSize.standard.style,
     fonts: CoreFontState
 ) throws -> CoreBlockLayout {
-    return try CoreBlockLayout(
+    return try CoreBlockLayout.layout(
         element: document.elements[0],
         style: style,
         width: LayoutSample.width,

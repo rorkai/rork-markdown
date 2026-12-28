@@ -760,7 +760,7 @@ impl LayoutElements<Drawing> for Platform {
     fn row(
         &mut self,
         row: &ElementRequest<'_>,
-        table: &TableMeasures,
+        table: &Arc<TableMeasures>,
         minimum_height: f64,
     ) -> (FragmentMetrics, Drawing) {
         let line_height = row.block.style.table.line_height;

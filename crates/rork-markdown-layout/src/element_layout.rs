@@ -9,22 +9,25 @@ mod metrics;
 mod row;
 
 use std::fmt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use rork_markdown_core::RecordKind;
 
 use crate::attributed_text::{StyledParagraphs, TextShape};
-use crate::block_text::{self, BlockText, BlockTextOptions, CodeColor, FormulaKind, ImageRequest};
+use crate::block_text::{
+    self, BlockText, BlockTextOptions, Bounds, CodeColor, FormulaKind, ImageRequest, MeasuredLine,
+};
 use crate::content::TextElement;
 use crate::document::{
     BlockRequest, CodeViewKind, DocumentStyle, ElementRequest, FragmentMetrics, Host,
     LayoutElements,
 };
 use crate::font_state::{
-    self, CellPlacement, ElementLayout, ElementText, Error, FontState, TextFormula,
+    self, CellPlacement, ElementLayout, ElementText, Error, FontState, FormulaFonts, TextFormula,
 };
 use crate::fragment::RowMetrics;
-use crate::style::LayoutStyle;
+use crate::style::{FontTraits, LayoutStyle, StyleFont};
 use crate::table::{CellWidths, RowWidths, TableMeasures};
 
 use row::MeasuredRows;
@@ -49,6 +52,10 @@ impl Simplification {
 }
 
 /// What the text of an element takes from the platform.
+///
+/// A platform without a font for formulas returns `None` from
+/// [`formula_fonts`](block_text::Host::formula_fonts) of `text`. Its formulas then show their
+/// source.
 pub struct TextSources<'a> {
     /// The state that lays out the text.
     pub fonts: &'a FontState,
@@ -72,6 +79,31 @@ impl fmt::Debug for TextSources<'_> {
             .field("style", &self.style)
             .field("shows_images", &self.shows_images)
             .finish_non_exhaustive()
+    }
+}
+
+/// The host of a text that gives up its style, whose formulas show their source.
+struct WithoutFormulaFonts<'a>(&'a mut dyn block_text::Host);
+
+impl block_text::Host for WithoutFormulaFonts<'_> {
+    fn font(&mut self, font: u32, traits: FontTraits) -> Option<StyleFont> {
+        self.0.font(font, traits)
+    }
+
+    fn formula_fonts(&mut self, _: u32) -> Option<FormulaFonts> {
+        None
+    }
+
+    fn image_size(&mut self, image: &ImageRequest) -> Option<(f64, f64)> {
+        self.0.image_size(image)
+    }
+
+    fn measure(&mut self, text: &str, font: u16) -> Option<MeasuredLine> {
+        self.0.measure(text, font)
+    }
+
+    fn bullet_bounds(&mut self, font: u32) -> Bounds {
+        self.0.bullet_bounds(font)
     }
 }
 
@@ -99,9 +131,9 @@ pub trait ElementHost {
     /// Returns what the text of an element takes in a simplification of its style, or `None` when
     /// the platform has no such style.
     ///
-    /// The text asks for a simpler style only while the state refuses it. Each call without a
-    /// simplification gives the same state, because the rows of a table keep the lines that they were
-    /// measured in.
+    /// The text asks for a simpler style only while the state refuses it. For one table, each call
+    /// without a simplification gives the same state, because the rows keep the lines that they
+    /// were measured on.
     fn sources(
         &mut self,
         element: &ElementRequest<'_>,
@@ -114,8 +146,8 @@ pub trait ElementHost {
     /// Returns other places for the cells of a table row than the columns of the table, or `None`
     /// to put them into the columns.
     ///
-    /// A platform whose tables do not scroll makes wide columns narrower this way. Such a row always
-    /// has room for its text.
+    /// A platform whose tables do not scroll makes wide columns narrower this way. Such a row
+    /// always has room for its text.
     fn cell_places(
         &mut self,
         row: &ElementRequest<'_>,
@@ -125,11 +157,16 @@ pub trait ElementHost {
         None
     }
 
-    /// Makes what the document keeps for an element, or for one that the state refuses in every
-    /// style, which takes no room.
+    /// Makes what the document keeps for an element.
+    ///
+    /// `table` holds the columns that a table row lies in, and is `None` for any other element.
+    /// `laid_out` is `None` for an element that the state refuses in every style, which takes no
+    /// room. Any other element is laid out in what the last call of [`sources`](Self::sources) with
+    /// its simplification gave.
     fn fragment(
         &mut self,
         element: &ElementRequest<'_>,
+        table: Option<&Arc<TableMeasures>>,
         laid_out: Option<LaidOutElement>,
         metrics: &FragmentMetrics,
     ) -> Self::Fragment;
@@ -182,16 +219,22 @@ impl<'a, H: ElementHost> ElementLayouts<'a, H> {
 
     /// Builds the text of an element or of a table cell and passes it to `lay_out`, first in its
     /// style and then in simpler ones while the state refuses it.
+    ///
+    /// A panic counts as a refusal, so that a fault in the layout of one element does not take the
+    /// others with it. An image in a table shows its alternative text.
     fn lay_out<T>(
         &mut self,
         request: &ElementRequest<'_>,
         area: impl Fn(&LayoutStyle) -> TextArea,
         lay_out: impl Fn(&TextSources<'_>, &BlockText, &ElementText<'_>) -> Result<T, Error>,
     ) -> Option<(BlockText, T, Simplification)> {
-        Simplification::ALL.into_iter().find_map(|simplification| {
+        let is_row =
+            request.element.records.first().map(|root| root.kind) == Some(RecordKind::Table);
+        let mut attempt = |simplification| {
             let sources = self.host.sources(request, simplification)?;
             let area = area(sources.style);
             let is_plain_text = simplification == Simplification::PlainText;
+            let keeps_style = simplification == Simplification::None;
             let marker_widths = sources.fonts.marker_widths();
             let options = BlockTextOptions {
                 cell: area.cell,
@@ -200,12 +243,18 @@ impl<'a, H: ElementHost> ElementLayouts<'a, H> {
                 inset: area.inset,
                 code_colors: sources.code_colors,
                 source_formulas: &request.block.source_formulas,
-                shows_images: sources.shows_images && simplification == Simplification::None,
+                shows_images: sources.shows_images && keeps_style && !is_row,
                 is_plain_text,
                 locates_records: false,
                 marker_widths: &marker_widths,
             };
-            let text = BlockText::new(request.element, sources.style, &options, sources.text)?;
+            let mut without_formulas = WithoutFormulaFonts(&mut *sources.text);
+            let host: &mut dyn block_text::Host = if keeps_style {
+                &mut *without_formulas.0
+            } else {
+                &mut without_formulas
+            };
+            let text = BlockText::new(request.element, sources.style, &options, host)?;
             let result = with_element_text(
                 &text,
                 sources.style.thematic_break_height,
@@ -213,7 +262,9 @@ impl<'a, H: ElementHost> ElementLayouts<'a, H> {
                 |input| lay_out(&sources, &text, input),
             );
             Some((text, result.ok()?, simplification))
-        })
+        };
+        let mut attempts = Simplification::ALL.into_iter();
+        attempts.find_map(|style| catch_unwind(AssertUnwindSafe(|| attempt(style))).ok()?)
     }
 }
 
@@ -293,7 +344,7 @@ impl<H: ElementHost> LayoutElements<H::Fragment> for ElementLayouts<'_, H> {
                 can_overflow: true,
                 ..FragmentMetrics::default()
             };
-            let fragment = self.host.fragment(request, None, &metrics);
+            let fragment = self.host.fragment(request, None, None, &metrics);
             return (metrics, fragment);
         };
         let laid_out = LaidOutElement {
@@ -302,19 +353,19 @@ impl<H: ElementHost> LayoutElements<H::Fragment> for ElementLayouts<'_, H> {
             simplification,
             cells: Arc::default(),
         };
-        let fragment = self.host.fragment(request, Some(laid_out), &metrics);
+        let fragment = self.host.fragment(request, None, Some(laid_out), &metrics);
         (metrics, fragment)
     }
 
     fn row(
         &mut self,
         request: &ElementRequest<'_>,
-        table: &TableMeasures,
+        table: &Arc<TableMeasures>,
         minimum_height: f64,
     ) -> (FragmentMetrics, H::Fragment) {
         let laid_out = self.row_in_columns(request, table);
         let metrics = metrics::of_row(laid_out.as_ref(), minimum_height);
-        let fragment = self.host.fragment(request, laid_out, &metrics);
+        let fragment = self.host.fragment(request, Some(table), laid_out, &metrics);
         (metrics, fragment)
     }
 
