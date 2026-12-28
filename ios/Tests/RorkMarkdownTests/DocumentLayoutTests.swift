@@ -403,6 +403,16 @@ func documentWaitsForHeightsAboveTheVisibleArea() async throws {
     jobs.startNext()
     await layout.waitForLayout()
     #expect(!layout.awaitsHeightsForWidth)
+
+    jobs.isHolding = true
+    var style = TextSize.standard.style
+    style.headingPadding[0].top += 40
+    layout.setStyle(style)
+    #expect(layout.awaitsHeightsForWidth)
+    jobs.isHolding = false
+    jobs.startNext()
+    await layout.waitForLayout()
+    #expect(!layout.awaitsHeightsForWidth)
     layout.waitForBlocks(of: "The gauge was clean at the visit.")
     #expect(layout.awaitsHeightsForWidth)
 }
