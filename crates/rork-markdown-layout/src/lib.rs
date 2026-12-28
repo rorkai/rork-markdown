@@ -18,7 +18,8 @@
 //! of some elements as Markdown or as HTML. The [`table`] module sets the widths of a table's
 //! columns from the measures of its cells. The [`mod@font_state`] module holds the fonts and the
 //! answers of the platform that every layout shares, and lays out a paragraph, the text of an
-//! element or a table row with them. The [`math`] module typesets the formulas that the math crate
+//! element or a table row with them. The [`mod@element_layout`] module puts these together for the
+//! elements of a document. The [`math`] module typesets the formulas that the math crate
 //! reads, by TeX's rules and the math font's `MATH` table.
 //!
 //! # Examples
@@ -45,6 +46,7 @@ pub mod block_text;
 pub mod content;
 pub mod display_list;
 pub mod document;
+pub mod element_layout;
 pub mod excerpt;
 pub mod fallback;
 pub mod font;

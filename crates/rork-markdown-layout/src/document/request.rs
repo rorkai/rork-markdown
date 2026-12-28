@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 
-use rork_markdown_core::RecordKind;
+use rork_markdown_core::{RecordKind, TextMetrics};
 
 use super::block::distance;
 use super::{
@@ -68,7 +68,7 @@ pub trait LayoutElements<T> {
     ///
     /// The first layout of a document stops when its time is up, and a job stops once the document
     /// drops its results.
-    fn goes_on(&mut self) -> bool {
+    fn should_continue(&mut self) -> bool {
         true
     }
 }
@@ -156,7 +156,7 @@ impl Limit {
 
     /// Returns whether the host lets the layout go on, or does not limit it.
     fn host_allows<T>(&self, host: &mut dyn LayoutElements<T>) -> bool {
-        !self.asks_host || host.goes_on()
+        !self.asks_host || host.should_continue()
     }
 }
 
@@ -227,6 +227,15 @@ impl BlockRequest<'_> {
     pub(super) fn has_measured_table(&self) -> bool {
         let table = self.table.as_ref();
         table.is_some_and(|table| table.measured.is_some())
+    }
+
+    /// Returns the sizes of the text in the rows of a table, which can be another one in a quote.
+    pub(crate) fn table_text(&self) -> &TextMetrics {
+        if self.card_insets.quote_rules.is_empty() {
+            &self.style.table
+        } else {
+            &self.style.quoted_table
+        }
     }
 
     /// Returns the elements to lay out.
@@ -434,11 +443,7 @@ impl BlockRequest<'_> {
         if self.joins_rows && table.measured.is_some() {
             return table.measured.clone();
         }
-        let text = if self.card_insets.quote_rules.is_empty() {
-            &self.style.table
-        } else {
-            &self.style.quoted_table
-        };
+        let text = self.table_text();
         let shown = match self.measuring {
             TableMeasuring::Rows { height } => {
                 let row_height = text.line_height + text.paragraph_spacing;

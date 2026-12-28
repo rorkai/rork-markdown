@@ -71,7 +71,7 @@ impl LayoutElements<Lines> for App {
         true
     }
 
-    fn goes_on(&mut self) -> bool {
+    fn should_continue(&mut self) -> bool {
         self.time = self.time.saturating_sub(1);
         self.time > 0
     }

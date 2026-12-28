@@ -16,10 +16,11 @@ use std::ops::Range;
 use rork_markdown_core::{Record, RecordKind};
 
 use crate::analysis::grapheme_cluster_ends;
-use crate::attributed_text::{StyledParagraphs, right_to_left};
+use crate::attributed_text::{StyledParagraphs, TextShape, right_to_left};
 use crate::content::{FirstLetter, PartContent, TextElement};
 use crate::display_list::WritingDirection;
-use crate::fragment::TextRun;
+use crate::font_state::FormulaFonts;
+use crate::fragment::{Shape, TextRun};
 use crate::style::{FontTraits, LayoutStyle, Padding, StyleFont, TextStyle};
 use crate::typesetter::{DEFAULT_TAB_STOPS, ParagraphStyle, TabAlignment, TabStop};
 
@@ -65,9 +66,11 @@ pub trait Host {
     /// Returns `None` when the state does not take the font.
     fn font(&mut self, font: u32, traits: FontTraits) -> Option<StyleFont>;
 
-    /// Returns the host's number of the fonts that formulas take beside text in a font, or `None`
-    /// to show their source.
-    fn formula_fonts(&mut self, font: u32) -> Option<u32>;
+    /// Returns the fonts that formulas take beside text in a font, by the host's number of that
+    /// font, or `None` to show their source.
+    ///
+    /// The text asks once for each font.
+    fn formula_fonts(&mut self, font: u32) -> Option<FormulaFonts>;
 
     /// Returns the width and the height of the box of an image, or `None` to show its alternative
     /// text.
@@ -169,7 +172,8 @@ pub struct Formula {
     pub range: Range<u32>,
     /// The offset of the formula's opening delimiter in the source text.
     pub identity: u32,
-    /// The host's number of the formula's fonts, or `None` to show its source.
+    /// The index of the formula's fonts in [`BlockText::formula_fonts`], or `None` to show its
+    /// source.
     pub fonts: Option<u32>,
     /// The index of the font that the formula's source takes when it shows.
     pub source_font: u16,
@@ -237,6 +241,48 @@ pub enum TextMarkerKind {
     },
 }
 
+/// What the host draws as a shape over a stretch of text.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DrawnShape<'a> {
+    /// A bullet or the box of a task.
+    Marker(&'a TextMarker),
+    /// The rule of a thematic break.
+    ThematicBreak(&'a ThematicBreak),
+}
+
+impl DrawnShape<'_> {
+    /// Returns the shape with the offsets of its text, for a style whose thematic breaks have a
+    /// height.
+    #[must_use]
+    pub fn text_shape(&self, thematic_break_height: f64) -> TextShape {
+        match self {
+            Self::Marker(marker) => TextShape {
+                range: marker.range.clone(),
+                shape: Shape {
+                    ascent: marker.ascent,
+                    height: marker.height,
+                    is_aligned: matches!(marker.kind, TextMarkerKind::TaskBox { .. }),
+                },
+            },
+            Self::ThematicBreak(thematic_break) => TextShape {
+                range: thematic_break.offset..thematic_break.offset + 1,
+                shape: Shape {
+                    ascent: thematic_break.ascent,
+                    height: thematic_break_height,
+                    is_aligned: true,
+                },
+            },
+        }
+    }
+
+    fn start(&self) -> u32 {
+        match self {
+            Self::Marker(marker) => marker.range.start,
+            Self::ThematicBreak(thematic_break) => thematic_break.offset,
+        }
+    }
+}
+
 /// A quote whose rule the host draws beside the text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Quote {
@@ -294,6 +340,8 @@ pub struct BlockText {
     pub links: Vec<Link>,
     /// The formulas in the order of the text.
     pub formulas: Vec<Formula>,
+    /// The fonts that the formulas name.
+    pub formula_fonts: Vec<FormulaFonts>,
     /// The attachments in the order of the text.
     pub attachments: Vec<Attachment>,
     /// The headings in the order of the text.
@@ -460,6 +508,19 @@ impl BlockText {
                 ..paragraphs.style
             },
         })
+    }
+
+    /// Returns the markers and the thematic breaks in the order of the text, where a marker comes
+    /// before a thematic break on the same character.
+    ///
+    /// The shapes of a layout count in this order.
+    #[must_use]
+    pub fn drawn_shapes(&self) -> Vec<DrawnShape<'_>> {
+        let markers = self.markers.iter().map(DrawnShape::Marker);
+        let rules = self.thematic_breaks.iter().map(DrawnShape::ThematicBreak);
+        let mut shapes: Vec<_> = markers.chain(rules).collect();
+        shapes.sort_by_key(DrawnShape::start);
+        shapes
     }
 
     fn len(&self) -> u32 {

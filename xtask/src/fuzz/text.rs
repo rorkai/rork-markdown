@@ -9,6 +9,7 @@ use rork_markdown_layout::block_text::{
     card_insets,
 };
 use rork_markdown_layout::content::TextElement;
+use rork_markdown_layout::font_state::FormulaFonts;
 use rork_markdown_layout::style::{
     CodeSpanStyle, FontTraits, LIST_LEVELS, LayoutStyle, LineHeight, LinkStyle, ListStyle, Padding,
     QuoteStyle, StyleFont, TextStyle,
@@ -44,6 +45,7 @@ const STYLE: LayoutStyle = LayoutStyle {
         text: TextStyle { color: 8, ..TEXT },
         indent: 16.0,
         paragraph_spacing: 8.0,
+        rule_width: 3.0,
     },
     bulleted_lists: [LIST; LIST_LEVELS],
     ordered_lists: [LIST; LIST_LEVELS],
@@ -68,6 +70,7 @@ const STYLE: LayoutStyle = LayoutStyle {
     formula_color: None,
     heading_padding: [PADDING; 6],
     code_padding: PADDING,
+    code_line_width: None,
     formula_padding: PADDING,
     thematic_break_padding: PADDING,
     code_tab_interval: 40.0,
@@ -91,8 +94,8 @@ impl Host for TestHost {
         Some(StyleFont::with_metrics(index, 16.0, 4.0, 0.0))
     }
 
-    fn formula_fonts(&mut self, _font: u32) -> Option<u32> {
-        Some(0)
+    fn formula_fonts(&mut self, _font: u32) -> Option<FormulaFonts> {
+        Some(FormulaFonts::default())
     }
 
     fn image_size(&mut self, image: &ImageRequest) -> Option<(f64, f64)> {

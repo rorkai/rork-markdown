@@ -372,12 +372,11 @@ impl<'a, G: LineGroups + ?Sized> InkMeasure<'a, G> {
         decorations: Option<(f64, f64)>,
     ) -> Vec<Rectangle> {
         let line_groups = self.input.paragraphs[line.paragraph].line_groups;
-        let has_own_card = self.input.scrolls_formulas
-            && parts(line_groups, line).any(|(group, part)| {
-                group
-                    .inline_boxes_of(&part)
-                    .any(|inline_box| inline_box.scrolls)
-            });
+        line.has_wide_formula = parts(line_groups, line).any(|(group, part)| {
+            group
+                .inline_boxes_of(&part)
+                .any(|inline_box| inline_box.scrolls)
+        });
         let mut ink = GlyphInk {
             drawn: decorations,
             ..GlyphInk::default()
@@ -402,7 +401,7 @@ impl<'a, G: LineGroups + ?Sized> InkMeasure<'a, G> {
             }
         }
         line.drawn = ink.drawn;
-        if !has_own_card {
+        if !(self.input.scrolls_formulas && line.has_wide_formula) {
             for background in backgrounds {
                 ink.draw(background.x, background.x + background.width);
             }

@@ -10,12 +10,13 @@ use std::mem::{self, MaybeUninit};
 use std::ops::Range;
 use std::ptr;
 
+use rork_markdown_layout::attributed_text::TextShape;
 use rork_markdown_layout::block_text::{
     Attachment, BlockText, BlockTextOptions, Bounds, Bullet, CodeColor, Formula, FormulaKind,
     Heading, Host, ImageRequest, Link, ListItemStart, MAX_DEPTH, MeasuredLine, Quote, QuotedText,
     TextMarker, TextMarkerKind, ThematicBreak, card_insets,
 };
-use rork_markdown_layout::font_state::FontState;
+use rork_markdown_layout::font_state::{FontState, FormulaFonts};
 use rork_markdown_layout::fragment::TextRun;
 use rork_markdown_layout::style::{
     CodeSpanStyle, FontTraits, LayoutStyle, LineHeight, LinkStyle, ListStyle, Padding, QuoteStyle,
@@ -722,7 +723,7 @@ pub unsafe extern "C" fn rmd_attributed_text_create(
         let Some(text) = text else {
             return RMD_LAYOUT_FAILED;
         };
-        let text = RmdAttributedText::new(text, callbacks.formula_fonts, &style.style, options);
+        let text = RmdAttributedText::new(text, &style.style, options);
         *out_text = Box::into_raw(Box::new(text));
         RMD_OK
     })
@@ -867,8 +868,6 @@ struct TextCallbacks<'a> {
     options: &'a RmdAttributedTextOptions,
     font: unsafe extern "C" fn(*mut c_void, u32, RmdFontTraits, *mut u16) -> bool,
     bullet_bounds: unsafe extern "C" fn(*mut c_void, u32, *mut RmdGlyphBounds),
-    /// The fonts of formulas that the host has given.
-    formula_fonts: Vec<RmdFormulaFonts>,
 }
 
 impl<'a> TextCallbacks<'a> {
@@ -879,7 +878,6 @@ impl<'a> TextCallbacks<'a> {
             options,
             font: options.font?,
             bullet_bounds: options.bullet_bounds?,
-            formula_fonts: Vec::new(),
         })
     }
 }
@@ -907,16 +905,12 @@ impl Host for TextCallbacks<'_> {
         Some(StyleFont::new(index, instance))
     }
 
-    fn formula_fonts(&mut self, font: u32) -> Option<u32> {
+    fn formula_fonts(&mut self, font: u32) -> Option<FormulaFonts> {
         let callback = self.options.formula_fonts?;
         let mut fonts = RmdFormulaFonts::default();
         // SAFETY: As in `font`, for `RmdFormulaFontsCallback` and `fonts`.
         let is_found = unsafe { callback(self.options.context, font, &raw mut fonts) };
-        let index = u32::try_from(self.formula_fonts.len()).ok()?;
-        is_found.then(|| {
-            self.formula_fonts.push(fonts);
-            index
-        })
+        is_found.then(|| FormulaFonts::from(&fonts))
     }
 
     fn image_size(&mut self, image: &ImageRequest) -> Option<(f64, f64)> {
@@ -970,6 +964,7 @@ impl RmdLayoutStyleValues {
                 text: self.quote.text.style()?,
                 indent: self.quote.indent,
                 paragraph_spacing: self.quote.paragraph_spacing,
+                rule_width: 0.0,
             },
             bulleted_lists: self.bulleted_lists.map(ListStyle::from),
             ordered_lists: self.ordered_lists.map(ListStyle::from),
@@ -995,6 +990,7 @@ impl RmdLayoutStyleValues {
             formula_color: number(self.formula_color),
             heading_padding: self.heading_padding.map(Padding::from),
             code_padding: self.code_padding.into(),
+            code_line_width: None,
             formula_padding: self.formula_padding.into(),
             thematic_break_padding: self.thematic_break_padding.into(),
             code_tab_interval: self.code_tab_interval,
@@ -1172,14 +1168,15 @@ impl From<&TextMarker> for RmdListMarker {
     }
 }
 
-impl From<&TextMarker> for RmdTextShape {
-    fn from(marker: &TextMarker) -> Self {
+impl From<&TextShape> for RmdTextShape {
+    fn from(text_shape: &TextShape) -> Self {
+        let TextShape { range, shape } = text_shape;
         Self {
-            ascent: marker.ascent,
-            height: marker.height,
-            start: marker.range.start,
-            end: marker.range.end,
-            is_aligned: matches!(marker.kind, TextMarkerKind::TaskBox { .. }),
+            ascent: shape.ascent,
+            height: shape.height,
+            start: range.start,
+            end: range.end,
+            is_aligned: shape.is_aligned,
         }
     }
 }
@@ -1254,12 +1251,7 @@ impl From<&DelimiterTexts> for RmdFormulaDelimiters {
 }
 
 impl RmdAttributedText {
-    fn new(
-        text: BlockText,
-        formula_fonts: Vec<RmdFormulaFonts>,
-        style: &LayoutStyle,
-        options: &RmdAttributedTextOptions,
-    ) -> Self {
+    fn new(text: BlockText, style: &LayoutStyle, options: &RmdAttributedTextOptions) -> Self {
         let tab_stops: Box<[Box<[RmdTabStop]>]> = text
             .paragraphs()
             .map(|paragraphs| {
@@ -1279,29 +1271,28 @@ impl RmdAttributedText {
                 end: paragraphs.end,
             })
             .collect();
+        let shapes = text
+            .drawn_shapes()
+            .iter()
+            .map(|shape| RmdTextShape::from(&shape.text_shape(style.thematic_break_height)))
+            .collect();
         let formulas = text.formulas.iter().map(RmdTextFormula::from).collect();
         let delimiter_texts: Box<[_]> = text
             .formulas
             .into_iter()
             .map(DelimiterTexts::from)
             .collect();
-        let rules = text.thematic_breaks.iter().map(|rule| RmdTextShape {
-            ascent: rule.ascent,
-            height: style.thematic_break_height,
-            start: rule.offset,
-            end: rule.offset + 1,
-            is_aligned: true,
-        });
-        let markers = text.markers.iter().map(RmdTextShape::from);
-        let mut shapes: Box<[_]> = markers.chain(rules).collect();
-        shapes.sort_by_key(|shape| shape.start);
         Self {
             styled_paragraphs,
             _tab_stops: tab_stops,
             runs: text.runs.iter().map(RmdTextRun::from).collect(),
             links: text.links.iter().map(RmdTextLink::from).collect(),
             formulas,
-            formula_fonts: formula_fonts.into_boxed_slice(),
+            formula_fonts: text
+                .formula_fonts
+                .iter()
+                .map(RmdFormulaFonts::from)
+                .collect(),
             delimiters: delimiter_texts
                 .iter()
                 .map(RmdFormulaDelimiters::from)

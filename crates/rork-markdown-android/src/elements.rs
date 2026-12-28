@@ -15,7 +15,7 @@ use rork_markdown_layout::document::{
     CardInsets, DocumentStyle, ElementRequest, FragmentMetrics, Host, LayoutElements,
 };
 use rork_markdown_layout::font_state::{
-    CellPlacement, ElementLayout, ElementText, Error, RowPlacement, TextFormula,
+    CellPlacement, ElementLayout, ElementText, Error, FormulaFonts, RowPlacement, TextFormula,
 };
 use rork_markdown_layout::fragment::{FragmentLines, LineStart, RowMetrics, TextRun};
 use rork_markdown_layout::style::{FontTraits, LayoutStyle, StyleFont};
@@ -303,7 +303,7 @@ impl block_text::Host for Elements {
         found
     }
 
-    fn formula_fonts(&mut self, _: u32) -> Option<u32> {
+    fn formula_fonts(&mut self, _: u32) -> Option<FormulaFonts> {
         None
     }
 
@@ -454,7 +454,7 @@ impl LayoutElements<Fragment> for Elements {
         true
     }
 
-    fn goes_on(&mut self) -> bool {
+    fn should_continue(&mut self) -> bool {
         match &self.stop {
             Stop::Never => true,
             Stop::At(end) => Instant::now() < *end,

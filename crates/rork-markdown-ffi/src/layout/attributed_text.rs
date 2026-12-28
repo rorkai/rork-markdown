@@ -364,6 +364,15 @@ impl From<&RmdFormulaFonts> for FormulaFonts {
     }
 }
 
+impl From<&FormulaFonts> for RmdFormulaFonts {
+    fn from(fonts: &FormulaFonts) -> Self {
+        Self {
+            math: fonts.math,
+            text: fonts.text.into(),
+        }
+    }
+}
+
 impl From<&RmdTextAttachment> for Attachment {
     fn from(attachment: &RmdTextAttachment) -> Self {
         Self {

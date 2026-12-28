@@ -51,6 +51,8 @@ pub struct LayoutStyle {
     pub heading_padding: [Padding; 6],
     /// The space around code blocks.
     pub code_padding: Padding,
+    /// The width that the lines of code blocks break to fit, or `None` for that of the block.
+    pub code_line_width: Option<f64>,
     /// The space around display formulas.
     pub formula_padding: Padding,
     /// The space around thematic breaks.
@@ -118,6 +120,8 @@ pub struct QuoteStyle {
     pub indent: f64,
     /// The space between two blocks in a quote.
     pub paragraph_spacing: f64,
+    /// The width of the rule beside a quote, or 0 without one.
+    pub rule_width: f64,
 }
 
 /// What a code span changes about the text around it.

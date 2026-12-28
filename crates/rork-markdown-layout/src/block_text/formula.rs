@@ -9,7 +9,8 @@ use crate::style::{LineHeight, TextStyle};
 
 use super::inline::{Inline, ParagraphAttributes, descendants};
 use super::{
-    Builder, CARRIAGE_RETURN, Context, Formula, FormulaKind, LINE_FEED, lines, segment_text, source,
+    Builder, CARRIAGE_RETURN, Context, Formula, FormulaKind, LINE_FEED, lines, segment_text,
+    source, to_u32,
 };
 
 /// The flag of a formula whose closing delimiter has not arrived.
@@ -153,13 +154,16 @@ impl Builder<'_> {
         Some(())
     }
 
-    /// Returns the host's number of the fonts of formulas beside a font, and asks the host only once
-    /// for each font.
+    /// Returns the index of the fonts of formulas beside a font, and asks the host only once for
+    /// each font.
     fn fonts_of_formulas(&mut self, font: u32) -> Option<u32> {
         if let Some(&(_, fonts)) = self.formula_fonts.iter().find(|known| known.0 == font) {
             return fonts;
         }
-        let fonts = self.host.formula_fonts(font);
+        let fonts = self.host.formula_fonts(font).map(|fonts| {
+            self.block.formula_fonts.push(fonts);
+            to_u32(self.block.formula_fonts.len() - 1)
+        });
         self.formula_fonts.push((font, fonts));
         fonts
     }

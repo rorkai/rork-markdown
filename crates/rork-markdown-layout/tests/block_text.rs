@@ -13,6 +13,7 @@ use rork_markdown_layout::block_text::{
 };
 use rork_markdown_layout::content::{DocumentContent, TextElement};
 use rork_markdown_layout::display_list::WritingDirection;
+use rork_markdown_layout::font_state::FormulaFonts;
 use rork_markdown_layout::fragment::TextRun;
 use rork_markdown_layout::style::{
     CodeSpanStyle, FontTraits, LIST_LEVELS, LayoutStyle, LineHeight, LinkStyle, ListStyle, Padding,
@@ -52,6 +53,7 @@ const STYLE: LayoutStyle = LayoutStyle {
         text: TextStyle { color: 11, ..BODY },
         indent: 16.0,
         paragraph_spacing: 8.0,
+        rule_width: 3.0,
     },
     bulleted_lists: [BULLETED; LIST_LEVELS],
     ordered_lists: [BULLETED; LIST_LEVELS],
@@ -94,6 +96,7 @@ const STYLE: LayoutStyle = LayoutStyle {
         bottom: 0.0,
         right: 5.0,
     }; 6],
+    code_line_width: None,
     code_padding: Padding {
         top: 5.0,
         left: 12.0,
@@ -167,8 +170,11 @@ impl Host for TestHost {
         (!self.lacks_fonts).then_some(StyleFont::with_metrics(index, 8.5, 1.5, 0.0))
     }
 
-    fn formula_fonts(&mut self, font: u32) -> Option<u32> {
-        Some(font + 50)
+    fn formula_fonts(&mut self, font: u32) -> Option<FormulaFonts> {
+        Some(FormulaFonts {
+            math: u16::try_from(font + 50).ok()?,
+            ..FormulaFonts::default()
+        })
     }
 
     fn image_size(&mut self, image: &ImageRequest) -> Option<(f64, f64)> {
@@ -767,8 +773,14 @@ fn a_formula_keeps_the_source_around_its_text() -> Result {
 fn a_formula_names_its_fonts_and_takes_the_color_of_formulas() -> Result {
     let (_, inline) = built("# **a $x$**\n", None)?;
     assert_eq!(runs(&inline), [(2, 113, 0), (5, 13, 5)]);
+    let fonts: Vec<_> = inline
+        .formula_fonts
+        .iter()
+        .map(|fonts| fonts.math)
+        .collect();
     let (inline, _) = formula(&inline)?;
-    assert_eq!((inline.fonts, inline.source_font), (Some(53), 11));
+    assert_eq!((inline.fonts, inline.source_font), (Some(0), 11));
+    assert_eq!(fonts, [53]);
     assert_eq!((inline.kind, inline.identity), (FormulaKind::Inline, 6));
     let options = BlockTextOptions {
         source_formulas: &[0],

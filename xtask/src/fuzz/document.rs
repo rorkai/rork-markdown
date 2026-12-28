@@ -803,7 +803,7 @@ impl LayoutElements<Drawing> for Platform {
         !row.element.text.len().is_multiple_of(7)
     }
 
-    fn goes_on(&mut self) -> bool {
+    fn should_continue(&mut self) -> bool {
         self.time = self.time.saturating_sub(1);
         self.time > 0
     }
