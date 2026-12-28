@@ -5988,7 +5988,7 @@ RmdStatus rmd_document_layout_wait_for_edit(const RmdDocumentLayout *layout);
  * The blocks wait for a job. `kept` tells which fragments stay until then. At a new width, a
  * document that no view drew keeps none. A block without fragments takes the space of the new
  * style at once. Fragments of an earlier style count as laid out again when the document gets the
- * same style back.
+ * same style back. The call does nothing at the width and in the style that the document has.
  *
  * The call returns the same statuses as `rmd_document_layout_apply`, and `RMD_INVALID_ARGUMENT`
  * also for a width that is not a number and for an unknown `kept`.
@@ -6200,7 +6200,8 @@ RmdStatus rmd_document_layout_take_job(const RmdDocumentLayout *layout,
  *
  * The host installs the results of the first screen at the start of a frame, and calls
  * `rmd_document_layout_did_show_first_screen` at the start of the next one. A job has no results
- * left after the call, and the host frees it.
+ * left after `RMD_OK`, and the host frees it. After `RMD_RECURSIVE_CALL`, the job still has them,
+ * and the host calls again once the other call has returned.
  *
  * The call returns the same statuses as `rmd_document_layout_apply`, and `RMD_INVALID_ARGUMENT`
  * also for a job from `rmd_layout_job_create`.
@@ -6249,10 +6250,10 @@ RmdStatus rmd_document_layout_take_dropped(const RmdDocumentLayout *layout,
  *
  * A host calls it until `*out_is_empty` is true, and can stop in between while other work needs
  * the processor. `*out_byte_count` is what `make_fragment` gave for the object of the fragment, or
- * 0. The call releases the object unless a store or another document still has it. A null argument
- * returns `RMD_INVALID_ARGUMENT`. A panic returns `RMD_PANIC` and can leave the object released.
- * Every other status than `RMD_OK` leaves the outputs at 0 and false. The call may run on any
- * thread, and calls `release` there.
+ * 0. The call releases the object only if nothing else has it, such as a store, another document
+ * or what that one dropped. A null argument returns `RMD_INVALID_ARGUMENT`. A panic returns
+ * `RMD_PANIC` and can leave the object released. Every other status than `RMD_OK` leaves the
+ * outputs at 0 and false. The call may run on any thread, and calls `release` there.
  *
  * # Safety
  *
