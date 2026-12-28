@@ -195,7 +195,7 @@ there instead, or follows the end in any other way, leave only that to your app.
 
 ```swift
 cell.contentConfiguration = UIHostingConfiguration {
-    Markdown(message.text, isComplete: !message.isWriting)
+    Markdown(message.text, isComplete: message.isComplete)
         .markdownScrollAdjustment(.scrollPosition)
 }
 ```

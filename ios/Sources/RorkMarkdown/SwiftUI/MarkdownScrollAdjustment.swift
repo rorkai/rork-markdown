@@ -65,7 +65,7 @@ extension View {
     ///
     /// ```swift
     /// cell.contentConfiguration = UIHostingConfiguration {
-    ///     Markdown(message.text, isComplete: !message.isWriting)
+    ///     Markdown(message.text, isComplete: message.isComplete)
     ///         .markdownScrollAdjustment(.scrollPosition)
     /// }
     /// ```

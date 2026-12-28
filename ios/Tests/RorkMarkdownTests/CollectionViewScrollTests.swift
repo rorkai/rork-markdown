@@ -1058,6 +1058,40 @@ func readerWhoLeftTheEndKeepsTheirTextIfTheAppFollowsTheEnd() async throws {
 }
 
 @MainActor
+@Test("A list keeps the text of a reader who left the end in small steps after a growth")
+func readerWhoLeavesTheEndInSmallStepsKeepsTheirText() async throws {
+    let list = try await ListWithRowsAroundADocument(leavesEndToHost: true)
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.grow([3: 300])
+    for _ in 0..<40 {
+        list.view.contentOffset.y -= 1
+    }
+    let distance = list.distanceFromTop(ofRow: 2)
+    await list.stream(titled(44))
+    #expect(abs(list.distanceFromTop(ofRow: 2) - distance) < 1)
+}
+
+@MainActor
+@Test("Only the app moves a list to its end if it undoes the list's move for buttons in a row")
+func appThatUndoesTheMoveForButtonsGlidesToTheEnd() async throws {
+    let list = try await ListWithRowsAroundADocument(leavesEndToHost: true)
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.grow([3: 100])
+    let offset = list.view.contentOffset.y
+    list.addContentToTheRow(height: 40, isAbove: false, isCentered: true)
+    await mainRunLoopSleeps(times: 2)
+    list.view.contentOffset.y = offset
+    var style = TextSize.standard.style
+    style.headingPadding[0].top += 40
+    await list.layoutDocument { $0.layout.setStyle(style) }
+    list.resizeDocumentView()
+    #expect(abs(list.view.contentOffset.y - offset) < 1)
+}
+
+/// The list also gives its end back if a document does not get its height soon after the turn.
+@MainActor
 @Test("A list stays at its end in a turn in which a document grows, and then leaves it to the app")
 func listStaysAtItsEndDuringATurnAndThenLeavesItToTheApp() async throws {
     let list = try await ListWithRowsAroundADocument(leavesEndToHost: true)
@@ -1071,8 +1105,9 @@ func listStaysAtItsEndDuringATurnAndThenLeavesItToTheApp() async throws {
     await mainRunLoopSleeps(times: 2)
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
 
+    list.waitForEditOfTheDocument()
     list.view.layer.removeAllAnimations()
-    for _ in 0..<3 {
+    for _ in 0..<35 {
         await withCheckedContinuation { continuation in
             NextFrame.main.schedule {
                 continuation.resume()
@@ -1432,6 +1467,11 @@ private final class ListWithRowsAroundADocument {
     func change(_ update: (DocumentStorage) -> Void, rowMovesFirst: Bool = false) async {
         await layoutDocument(update)
         resizeDocument(rowMovesFirst: rowMovesFirst)
+    }
+
+    /// Makes the document wait for an edit, so that its height counts as open until its text changes.
+    func waitForEditOfTheDocument() {
+        document.layout.waitForEdit()
     }
 
     /// Changes the document and waits for its layout, but leaves its view and its row as they are.

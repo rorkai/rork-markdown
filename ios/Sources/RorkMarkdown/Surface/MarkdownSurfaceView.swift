@@ -1261,11 +1261,14 @@ package final class MarkdownSurfaceView: UIView {
         setNeedsLayout()
     }
 
-    /// Whether the document or the view can still take another height without a change of the text.
+    /// Whether the document, the view or its row is about to take another height.
+    ///
+    /// A height that stays an estimate until the reader scrolls does not count, such as the one of a
+    /// code block far above that a view of the app shows.
     fileprivate var awaitsHeight: Bool {
         window != nil
-            && (layout?.isHeightEstimated == true || layout?.keepsHeightsOffScreen == true
-                || pendingShift != nil || bounds.height != intrinsicContentSize.height)
+            && (layout?.isIdle == false || layout?.keepsHeightsOffScreen == true
+                || pendingShift != nil || rowHeightCheck.isPending)
     }
 
     /// Whether the view sets the offset of the enclosing scroll view after a change of the
@@ -4269,6 +4272,12 @@ private final class ScrollAnchor {
     /// after UIKit has animated the turn. All of these steps belong to the turn.
     private var keepsEndAtNewWidth = false
 
+    /// The frames after UIKit's animation in which the views still wait for heights.
+    ///
+    /// A document that gets new text all the time is never done, and neither is one whose highlighter
+    /// takes long. The host has its end back after half a second then.
+    private static let mostFramesAfterTurn = 30
+
     /// The end of the content when the reader was last at it or past it.
     ///
     /// The content can grow later, before a view has scrolled for it. A growth under a finger does
@@ -4342,6 +4351,7 @@ private final class ScrollAnchor {
         let isTextBelowBar: Bool
         let anchor: CGFloat
         let rowCount: Int
+        let lastEnd: CGFloat
 
         /// Whether the latest move went past the end, and not by the growth of rows above the reader.
         var wentPastEnd: Bool
@@ -4613,7 +4623,7 @@ private final class ScrollAnchor {
     func remove(_ view: MarkdownSurfaceView) {
         views.remove(view)
         stopMovingWithText(of: view)
-        if !view.keepsVisibleContentInPlace, views.allObjects.isEmpty {
+        if !view.keepsVisibleContentInPlace || view.leavesEndToHost, views.allObjects.isEmpty {
             pendingLayout = nil
         }
     }
@@ -4638,7 +4648,9 @@ private final class ScrollAnchor {
     /// No view scrolls if the reader is still at the end. A scroll while text is selected would end
     /// following, although the document has not changed.
     private func readerLetGo(of scrollView: UIScrollView) {
-        let end = leavesEndToHost ? scrollView.contentOffset.y : Self.end(of: scrollView, growth: 0)
+        let end =
+            leavesEndToHost && !keepsEndAtNewWidth
+            ? scrollView.contentOffset.y : Self.end(of: scrollView, growth: 0)
         isAboveEndAfterTouch = scrollView.contentOffset.y < end - 1
         if isAboveEndAfterTouch {
             returnToEnd()
@@ -4746,25 +4758,30 @@ private final class ScrollAnchor {
         }
     }
 
-    /// Keeps a reader at the end there until the documents on screen have their exact heights for a new
-    /// width and UIKit has finished its animation.
+    /// Keeps a reader at the end there until the documents have their heights for a new width and UIKit
+    /// has finished its animation.
     private func keepEndAtNewWidth(of scrollView: UIScrollView) {
+        if !scrollView.isListOrTable {
+            returnToEnd()
+        }
         guard !keepsEndAtNewWidth else {
             return
         }
         keepsEndAtNewWidth = true
-        endTurnOnceHeightsAreExact(in: scrollView)
+        endTurn(of: scrollView, within: Self.mostFramesAfterTurn)
     }
 
-    private func endTurnOnceHeightsAreExact(in scrollView: UIScrollView) {
+    /// Gives the end back to the host once no document waits for a height, or after a number of frames
+    /// without UIKit's animation of the turn.
+    private func endTurn(of scrollView: UIScrollView, within frames: Int) {
         NextFrame.main.schedule { [weak self, weak scrollView] in
             guard let self else {
                 return
             }
-            if let scrollView,
-                scrollView.animatesWidth || views.allObjects.contains(where: \.awaitsHeight)
-            {
-                endTurnOnceHeightsAreExact(in: scrollView)
+            if let scrollView, scrollView.animatesWidth {
+                endTurn(of: scrollView, within: Self.mostFramesAfterTurn)
+            } else if let scrollView, frames > 1, views.allObjects.contains(where: \.awaitsHeight) {
+                endTurn(of: scrollView, within: frames - 1)
             } else {
                 keepsEndAtNewWidth = false
             }
@@ -5124,6 +5141,7 @@ private final class ScrollAnchor {
             isTextBelowBar: isTextBelowBar,
             anchor: view?.layout?.anchor ?? 0,
             rowCount: viewWithText == nil ? Self.rowCount(of: scrollView) : rowCount,
+            lastEnd: lastEnd,
             wentPastEnd: wentPastEnd
         )
     }
@@ -5258,6 +5276,7 @@ private final class ScrollAnchor {
                 isTextBelowBar = earlier.isTextBelowBar
                 viewWithText?.layout?.anchor = earlier.anchor
                 rowCount = earlier.rowCount
+                lastEnd = leavesEndToHost ? earlier.lastEnd : lastEnd
             } else if isScrollOfApp && isAtEnd {
                 if takesNextChange {
                     take(from: list)
@@ -5824,7 +5843,7 @@ private final class ScrollAnchor {
             followsEnd =
                 followsEnd && (isMovedByReader || leavesEndToHost) && offset >= lastEnd - 1
             if leavesEndToHost, followsEnd {
-                lastEnd = offset
+                lastEnd = max(lastEnd, offset)
             }
         }
         isScrollToEndUnfinished = false
