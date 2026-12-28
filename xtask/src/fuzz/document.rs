@@ -719,11 +719,16 @@ struct Platform {
 }
 
 impl Host for Platform {
-    fn card_insets(&mut self, element: &TextElement, _: &Arc<DocumentStyle>, _: f64) -> Vec<f64> {
+    fn card_insets(
+        &mut self,
+        element: &Arc<TextElement>,
+        _: &Arc<DocumentStyle>,
+        _: f64,
+    ) -> Vec<f64> {
         element.card_containers.iter().map(|_| 24.0).collect()
     }
 
-    fn image_size(&mut self, _: &TextElement, _: &ImageRequest, _: u32) -> Option<(f64, f64)> {
+    fn image_size(&mut self, _: &Arc<TextElement>, _: &ImageRequest, _: u32) -> Option<(f64, f64)> {
         None
     }
 }

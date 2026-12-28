@@ -86,13 +86,13 @@ impl Elements {
     }
 
     /// Returns the elements in a range that hold an image outside the cells of a table.
-    pub(super) fn with_images(&self, range: Range<usize>) -> impl Iterator<Item = &TextElement> {
+    pub(super) fn with_images(
+        &self,
+        range: Range<usize>,
+    ) -> impl Iterator<Item = &Arc<TextElement>> {
         let count = self.counts(range.clone()).with_images;
         let items = self.items.get(range).unwrap_or_default().iter();
-        items
-            .map(Arc::as_ref)
-            .filter(|item| item.has_images)
-            .take(count)
+        items.filter(|item| item.has_images).take(count)
     }
 
     /// Returns the index of the first element with an image outside the cells of a table.
@@ -116,11 +116,15 @@ impl Elements {
         heading.map_or(0, |heading| heading.values[0])
     }
 
+    pub(super) fn content(&self) -> PartContent {
+        let first = self.items.first();
+        first.map_or(PartContent::Text, |first| first.content)
+    }
+
     /// Returns whether the elements are only the markers of the list items that start with the card
     /// in the next part.
     pub(super) fn is_marker(&self) -> bool {
-        let first = self.items.first();
-        first.is_some_and(|first| first.content == PartContent::Marker)
+        self.content() == PartContent::Marker
     }
 
     /// Returns whether a card lies inside lists and quotes.

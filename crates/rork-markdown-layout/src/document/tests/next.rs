@@ -238,6 +238,25 @@ fn a_second_view_of_a_text_takes_the_layouts_of_the_first_one() {
 }
 
 #[test]
+fn a_document_shares_no_layout_in_an_earlier_style() {
+    let text = paragraphs(4);
+    let mut page = Page::drawn(&text);
+    page.finish_every_job();
+    page.change_style(KeptFragments::All, |style| style.body.line_height *= 2.0);
+    let job = page.layout.take_job(&mut page.app);
+    assert!(job.is_some() && !page.layout.has_waiting_blocks());
+    let mut recent = RecentLayouts::new();
+    page.layout.share_blocks(&mut recent, &mut page.app);
+
+    let mut other = Page::of(&text);
+    other.change_style(KeptFragments::All, |style| style.body.line_height *= 2.0);
+    other
+        .layout
+        .layout_from_top(Some(&mut recent), &mut other.app);
+    assert!(other.blocks().iter().all(|block| block.fragment_count == 0));
+}
+
+#[test]
 fn a_new_style_drops_the_fragments_that_the_host_does_not_keep() {
     let kept_blocks = |kept| {
         let mut page = Page::drawn(&paragraphs(4));

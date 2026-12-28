@@ -14,8 +14,11 @@
 
 mod attributed_text;
 mod block_text;
+mod document;
+mod document_style;
 pub(crate) mod formulas;
 pub(crate) mod fragment;
+mod host;
 mod job;
 
 use std::ffi::c_void;
@@ -57,6 +60,39 @@ pub use block_text::{
     rmd_attributed_text_contents, rmd_attributed_text_create, rmd_attributed_text_free,
     rmd_layout_style_create, rmd_layout_style_free, rmd_text_element_card_insets,
 };
+pub use document::{
+    RMD_CARD_CODE, RMD_CARD_FORMULA, RMD_CARD_NONE, RMD_CARD_TABLE, RMD_CODE_EVENT_CLOSED,
+    RMD_CODE_EVENT_CODE_CHANGED, RMD_CODE_EVENT_COLORS_DROPPED, RMD_CODE_EVENT_VIEW_ADDED,
+    RMD_CODE_EVENT_VIEW_REMOVED, RMD_KEPT_FRAGMENTS_ALL, RMD_KEPT_FRAGMENTS_NONE,
+    RMD_KEPT_FRAGMENTS_SELECTED_OR_LONG, RmdCardKind, RmdCardPlace, RmdCodeEvent, RmdCodeEventKind,
+    RmdDocumentLayout, RmdDocumentLayoutChange, RmdDocumentLayoutState, RmdDroppedLayouts,
+    RmdFragmentId, RmdKeptFragments, RmdPlacedBlock, RmdPlacedFragment, RmdQuoteRule,
+    RmdRecentLayouts, RmdViewHeight, RmdVisibleArea, RmdVisibleAreaOptions,
+    rmd_document_layout_apply, rmd_document_layout_block, rmd_document_layout_block_fragments,
+    rmd_document_layout_blocks, rmd_document_layout_card_place,
+    rmd_document_layout_code_colors_changed, rmd_document_layout_code_views_changed,
+    rmd_document_layout_create, rmd_document_layout_did_draw,
+    rmd_document_layout_did_show_first_screen, rmd_document_layout_element,
+    rmd_document_layout_fragment, rmd_document_layout_fragment_above,
+    rmd_document_layout_fragment_below, rmd_document_layout_fragments, rmd_document_layout_free,
+    rmd_document_layout_has_current_layout, rmd_document_layout_height_at_width,
+    rmd_document_layout_images_changed, rmd_document_layout_install,
+    rmd_document_layout_is_height_estimated, rmd_document_layout_keep_heights_off_screen,
+    rmd_document_layout_layout_from_top, rmd_document_layout_layout_visible,
+    rmd_document_layout_measure_views_again, rmd_document_layout_needs_layout,
+    rmd_document_layout_set_highlighted_lines, rmd_document_layout_set_view_heights,
+    rmd_document_layout_set_visible_area, rmd_document_layout_set_width_and_style,
+    rmd_document_layout_share_blocks, rmd_document_layout_state, rmd_document_layout_take_dropped,
+    rmd_document_layout_take_events, rmd_document_layout_take_job,
+    rmd_document_layout_update_heights_off_screen, rmd_document_layout_view_is_ready,
+    rmd_document_layout_wait_for_blocks, rmd_document_layout_wait_for_edit,
+    rmd_dropped_layouts_free, rmd_dropped_layouts_release_next, rmd_recent_layouts_add,
+    rmd_recent_layouts_create, rmd_recent_layouts_free,
+};
+pub use document_style::{
+    RmdBlockStyle, RmdDocumentStyle, RmdDocumentStyleValues, rmd_document_style_create,
+    rmd_document_style_free,
+};
 pub use formulas::{RmdFormula, RmdFormulas, RmdSizedFontCallback, RmdTextFonts};
 pub(crate) use fragment::pointer;
 pub use fragment::{
@@ -66,14 +102,18 @@ pub use fragment::{
     RmdTextRun, rmd_layout_fragment_contents, rmd_layout_fragment_decorations,
     rmd_layout_fragment_free, rmd_layout_fragment_paragraph,
 };
+pub use host::{
+    RMD_CODE_VIEW_LIVE, RMD_CODE_VIEW_NONE, RMD_CODE_VIEW_WHEN_CLOSED, RMD_SIMPLIFICATION_NONE,
+    RMD_SIMPLIFICATION_PLAIN_TEXT, RMD_SIMPLIFICATION_SYSTEM_FONTS, RmdAppearanceCallback,
+    RmdCodeViewCallback, RmdCodeViewKind, RmdDocumentCallbacks, RmdElementRequest,
+    RmdEstimatedImageSizeCallback, RmdFragmentMetrics, RmdLaidOutElement, RmdLayoutCallbacks,
+    RmdMakeFragmentCallback, RmdShouldContinueCallback, RmdSimplification, RmdTextSources,
+    RmdTextSourcesCallback,
+};
 pub use job::{
-    RMD_MEASURED_ROWS_EVERY, RMD_MEASURED_ROWS_FILLING, RMD_MEASURED_ROWS_SHORT,
-    RMD_SIMPLIFICATION_NONE, RMD_SIMPLIFICATION_PLAIN_TEXT, RMD_SIMPLIFICATION_SYSTEM_FONTS,
-    RmdFragmentMetrics, RmdLaidOutBlock, RmdLaidOutElement, RmdLayoutCallbacks, RmdLayoutJob,
-    RmdLayoutJobBlock, RmdLayoutJobTable, RmdMakeFragmentCallback, RmdMeasuredRows,
-    RmdShouldContinueCallback, RmdSimplification, RmdTextSources, RmdTextSourcesCallback,
-    rmd_layout_job_add_block, rmd_layout_job_block, rmd_layout_job_create, rmd_layout_job_free,
-    rmd_layout_job_run,
+    RMD_MEASURED_ROWS_EVERY, RMD_MEASURED_ROWS_FILLING, RMD_MEASURED_ROWS_SHORT, RmdLaidOutBlock,
+    RmdLayoutJob, RmdLayoutJobBlock, RmdLayoutJobTable, RmdMeasuredRows, rmd_layout_job_add_block,
+    rmd_layout_job_block, rmd_layout_job_create, rmd_layout_job_free, rmd_layout_job_run,
 };
 
 use crate::{
@@ -411,13 +451,14 @@ pub type RmdCascadeFontCallback = Option<
 /// Picks fonts for text that the fonts of a paragraph's runs cannot show, which is usually a
 /// wrapper around Core Text's font fallback.
 ///
-/// The core calls `fallback_font` and `cascade_font` during `rmd_display_list_create` and
-/// `rmd_layout_job_run`, and for the width of a list's marker during `rmd_attributed_text_create`
-/// and `rmd_text_element_card_insets`, on the thread that runs that call. Layouts on several
-/// threads can call them at the same time, so each one must be safe to call while either runs on
-/// another thread. A callback may call `rmd_font_state_add_font` on the same state, such as to add
-/// the font it picked and give that font's index, and the core holds no lock of the state while a
-/// callback runs. Either callback may be null when the provider has nothing to give that way.
+/// The core calls `fallback_font` and `cascade_font` during `rmd_display_list_create`,
+/// `rmd_layout_job_run` and the calls on a document that lay it out, and for the width of a list's
+/// marker during `rmd_attributed_text_create` and `rmd_text_element_card_insets`, on the thread
+/// that runs that call. Layouts on several threads can call them at the same time, so each one must
+/// be safe to call while either runs on another thread. A callback may call
+/// `rmd_font_state_add_font` on the same state, such as to add the font it picked and give that
+/// font's index, and the core holds no lock of the state while a callback runs. Either callback may
+/// be null when the provider has nothing to give that way.
 ///
 /// The core calls `release_context` exactly once, after the last call of either callback has
 /// returned. It runs on whichever thread ends the last use of the provider, which is the thread

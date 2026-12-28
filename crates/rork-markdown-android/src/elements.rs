@@ -326,7 +326,7 @@ impl block_text::Host for Elements {
 impl Host for Elements {
     fn card_insets(
         &mut self,
-        element: &TextElement,
+        element: &Arc<TextElement>,
         _: &Arc<DocumentStyle>,
         width: f64,
     ) -> Vec<f64> {
@@ -335,7 +335,7 @@ impl Host for Elements {
         block_text::card_insets(element, &style, width, &marker_widths, self).unwrap_or_default()
     }
 
-    fn image_size(&mut self, _: &TextElement, _: &ImageRequest, _: u32) -> Option<(f64, f64)> {
+    fn image_size(&mut self, _: &Arc<TextElement>, _: &ImageRequest, _: u32) -> Option<(f64, f64)> {
         None
     }
 }

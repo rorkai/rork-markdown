@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 use rork_markdown_core::{MathDelimiters, Parser, TextMetrics};
 use rork_markdown_layout::block_text::{self, Bounds, ImageRequest, MeasuredLine};
-use rork_markdown_layout::content::{DocumentContent, TextElement};
+use rork_markdown_layout::content::DocumentContent;
 use rork_markdown_layout::document::{
-    BlockValues, DocumentLayout, DocumentStyle, ElementRequest, Fragment, FragmentMetrics, Host,
+    BlockValues, DocumentLayout, DocumentStyle, ElementRequest, Fragment, FragmentMetrics,
     LayoutElements, LayoutJob,
 };
 use rork_markdown_layout::element_layout::{
@@ -243,16 +243,6 @@ impl ElementHost for Platform {
     }
 }
 
-impl Host for Platform {
-    fn card_insets(&mut self, _: &TextElement, _: &Arc<DocumentStyle>, _: f64) -> Vec<f64> {
-        Vec::new()
-    }
-
-    fn image_size(&mut self, _: &TextElement, _: &ImageRequest, _: u32) -> Option<(f64, f64)> {
-        None
-    }
-}
-
 /// Returns the job that lays out a whole document.
 fn job(platform: &mut Platform, markdown: &str) -> Result<LayoutJob> {
     let text = TextMetrics {
@@ -283,8 +273,14 @@ fn job(platform: &mut Platform, markdown: &str) -> Result<LayoutJob> {
     let mut content = DocumentContent::new();
     let change = content.update(&mut parser);
     let mut layout: DocumentLayout<Shown> = DocumentLayout::new(100.0, Arc::new(style));
-    layout.apply(&content, &change, false, true, platform);
-    let job = layout.take_job(platform);
+    layout.apply(
+        &content,
+        &change,
+        false,
+        true,
+        &mut ElementLayouts::new(platform),
+    );
+    let job = layout.take_job(&mut ElementLayouts::new(platform));
     Ok(job.ok_or_else(|| format!("{markdown:?} needs no job"))?)
 }
 

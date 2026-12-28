@@ -40,6 +40,17 @@ impl TestContent {
         change(|output| unsafe { rmd_document_content_show_waiting_text(content, output) })
     }
 
+    /// Returns an update from the latest change, which the caller frees.
+    pub(super) fn document_update(&mut self) -> *mut RmdDocumentUpdate {
+        let content = self.as_mut().map(|content| &*content);
+        let mut update = MaybeUninit::new(ptr::dangling_mut());
+        // SAFETY: The content is valid, and `update` is aligned storage for a pointer.
+        let status = unsafe { rmd_document_update_create(content, Some(&mut update)) };
+        assert_eq!(status, RMD_OK);
+        // SAFETY: `rmd_document_update_create` writes its output before anything else.
+        unsafe { update.assume_init() }
+    }
+
     pub(super) fn element(
         &mut self,
         part: usize,
