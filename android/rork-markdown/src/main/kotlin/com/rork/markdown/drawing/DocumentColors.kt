@@ -25,9 +25,13 @@ internal enum class ColorRole {
     CHECK_MARK,
     QUOTE_RULE,
 
-    /** Thematic breaks and the lines between the rows of a table. */
+    /** Thematic breaks. */
     RULE,
+
+    /** The background of code blocks and of the header rows of tables. */
     CARD,
+
+    /** The border of code blocks and tables, and the lines in a table. */
     CARD_BORDER,
 }
 

@@ -11,6 +11,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
 import android.util.AttributeSet
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -18,6 +19,7 @@ import android.widget.FrameLayout
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.core.checkMainThread
 import com.rork.markdown.drawing.DocumentColors
+import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.drawing.DocumentRenderer
 import com.rork.markdown.drawing.Heights
 import com.rork.markdown.frames.FirstLayoutTime
@@ -26,6 +28,7 @@ import com.rork.markdown.frames.ScrollAnchor
 import com.rork.markdown.frames.SkippedFrames
 import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
+import com.rork.markdown.touch.CardScroll
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -37,6 +40,9 @@ import kotlin.math.min
  * The view fills the width that its parent gives it and is as high as its text. It does not
  * scroll, so an app puts a long text into a scrolling view. It follows the text while pieces
  * arrive.
+ *
+ * A table that is wider than the view scrolls sideways under a finger. It keeps its place while it
+ * grows and when another view shows the document.
  *
  * The view lays out the text on the screen before it draws, and other threads lay out the rest. A
  * paragraph that is too long for one frame shows once they are done with it. Until then, the height
@@ -92,6 +98,7 @@ public class MarkdownView @JvmOverloads constructor(
     private var fonts: FontState? = null
 
     private val scrollAnchor = ScrollAnchor(this)
+    private val cardScroll = CardScroll(this)
     private val afterLayout = ViewTreeObserver.OnGlobalLayoutListener(::finishLayout)
     private val beforeDrawing = ViewTreeObserver.OnPreDrawListener(::prepareFrame)
 
@@ -158,6 +165,7 @@ public class MarkdownView @JvmOverloads constructor(
             if (value === field) return
             value?.core?.requireOpen()
             if (isAttachedToWindow) field?.earlierStart = null
+            cardScroll.stop()
             field?.leave(this)
             field = value
             value?.moveTo(this)
@@ -264,7 +272,8 @@ public class MarkdownView @JvmOverloads constructor(
      * end.
      */
     override fun onDraw(canvas: Canvas) {
-        val core = document?.core ?: return
+        val document = document ?: return
+        val core = document.core
         val width = contentWidth(width)
         if (width <= 0) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
@@ -277,12 +286,57 @@ public class MarkdownView @JvmOverloads constructor(
         val save = canvas.save()
         canvas.translate(paddingLeft.toFloat(), textTop.toFloat())
         if (picture != null) {
-            renderer.drawGlyphs(core, picture, canvas)
+            renderer.drawGlyphs(core, document.cardOffsets, picture, canvas)
         } else {
             renderer.follow(windowHeights(), core.height)
-            if (renderer.draw(core, width, canvas)) postInvalidateOnAnimation()
+            val isUnfinished = renderer.draw(core, document.cardOffsets, width, canvas)
+            if (isUnfinished) postInvalidateOnAnimation()
         }
         canvas.restoreToCount(save)
+    }
+
+    /**
+     * Passes a touch on to the card under it and to what the app wants from a tap on the view.
+     *
+     * A touch that moves on a card or stops one is no tap, so it ends for the app.
+     */
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val isOnCard = cardScroll.onTouchEvent(event)
+        if (cardScroll.canBeTap) return super.onTouchEvent(event) || isOnCard
+        val cancellation = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+        super.onTouchEvent(cancellation)
+        cancellation.recycle()
+        return true
+    }
+
+    /** Moves the table that a fling scrolls, because the view itself never scrolls. */
+    override fun computeScroll() {
+        cardScroll.continueFling()
+    }
+
+    /** The cards of the tables on the screen. */
+    internal val cards: List<DocumentPlaces.Card>
+        get() {
+            val drawsText = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            val core = document?.core?.takeIf { drawsText } ?: return emptyList()
+            val window = windowHeights()
+            return core.places(window.top, window.bottom).cards
+        }
+
+    /** Returns the card at a place in the view, or `null` when there is none. */
+    internal fun cardAt(x: Float, y: Float): DocumentPlaces.Card? {
+        val left = x + scrollX - paddingLeft
+        val top = y + scrollY - textTop
+        return cards.find { it.frame.contains(left, top) }
+    }
+
+    /** Returns how far the rows on a card moved to the left. */
+    internal fun offset(card: DocumentPlaces.Card): Int = document?.cardOffsets?.get(card) ?: 0
+
+    /** Moves the rows on a card in the next frame. */
+    internal fun scroll(card: DocumentPlaces.Card, offset: Int) {
+        document?.cardOffsets?.set(card, offset)
+        invalidate()
     }
 
     /** Reads the settings again if they changed while the view was in no window. */

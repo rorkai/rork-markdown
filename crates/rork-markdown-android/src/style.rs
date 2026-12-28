@@ -30,9 +30,11 @@ pub enum Color {
     TaskBox,
     CheckMark,
     QuoteRule,
-    /// Thematic breaks and the lines between the rows of a table.
+    /// Thematic breaks.
     Rule,
+    /// The background of code blocks and of the header rows of tables.
     Card,
+    /// The border of code blocks and tables, and the lines in a table.
     CardBorder,
     /// Characters that draw nothing, because a shape stands in their place.
     Hidden,
@@ -85,11 +87,14 @@ pub struct Sizes {
     pub task_line: f64,
     quote_indent: f64,
     pub quote_rule: f64,
-    /// The height of thematic breaks and of the lines between the rows of a table.
+    /// The height of thematic breaks.
     pub rule: f64,
     thematic_break_padding: f64,
     code_padding: Padding,
+    /// The radius of the corners of a code block.
     pub card_radius: f64,
+    pub table_radius: f64,
+    /// The width of the border of a code block or a table, and of the lines in a table.
     pub card_border: f64,
     pub cell_padding: Padding,
     /// The number of pixels in a density-independent pixel (dp).
@@ -139,6 +144,7 @@ impl Sizes {
             thematic_break_padding: length()?,
             code_padding: Padding::default(),
             card_radius: length()?,
+            table_radius: length()?,
             card_border: length()?,
             cell_padding: Padding::default(),
             density: 1.0,
