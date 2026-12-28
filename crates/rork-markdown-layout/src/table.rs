@@ -348,12 +348,12 @@ fn index(offset: u32) -> usize {
 /// Rounds a width in single precision up to a whole number of steps.
 ///
 /// Dividing by a step such as 22.4 can give slightly more than a whole number for a width that is
-/// one.
+/// one. The result is never less than the width, so that text of this width does not wrap.
 fn stepped(width: f64, step: f64) -> f64 {
     let steps = width / step;
     let below = steps.floor() * step;
     if f64::from(narrow(below)) >= width {
-        below
+        below.max(width)
     } else {
         steps.ceil() * step
     }

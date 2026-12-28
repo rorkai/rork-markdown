@@ -4,8 +4,9 @@
 //! buffer. [`LineGroup`] reads a buffer in place after it checks every rule of the format, and
 //! [`LineGroupContents`] holds the same data as values and writes it as a buffer.
 //!
-//! Positions are in points from the paragraph's top left corner, with y growing down. Text ranges
-//! count UTF-16 code units of the paragraph's rendered text from the start of the paragraph.
+//! Positions are distances from the paragraph's top left corner, with y growing down, in the unit
+//! that the host lays out in. Text ranges count UTF-16 code units of the paragraph's rendered text
+//! from the start of the paragraph.
 
 mod read;
 mod write;

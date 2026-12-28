@@ -83,6 +83,19 @@ fn text_of_whole_steps_takes_no_other_step_in_a_unit_that_single_precision_round
 }
 
 #[test]
+fn text_of_whole_steps_does_not_wrap_in_a_unit_that_rounds_the_steps_down() {
+    let metrics = TableMetrics {
+        width: 900.0,
+        point_size: 36.0,
+        cell_padding: 0.0,
+        point_length: 2.3,
+    };
+    let rows = [(460.0, 460.0), (500.0, 500.0), (700.0, 700.0), (0.0, 0.0)];
+    let widths = column_widths(&cells(2, &rows), 2, &metrics);
+    assert_eq!(widths, Ok(vec![700.0, 515.2]));
+}
+
+#[test]
 fn a_row_can_leave_out_cells() {
     let mut cells = cells(
         2,

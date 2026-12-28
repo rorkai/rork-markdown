@@ -433,14 +433,14 @@ pub struct ParagraphStyle<'a> {
     /// past the edge too.
     pub tail_indent: f64,
     /// The tab stops. A tab moves to the first of them in this order that lies past the text before
-    /// it by at least a thousandth of a point. They are not sorted. When `default_tab_interval` is
-    /// more than 0, the last of them only has to lie past the text by more than `f32::EPSILON`
-    /// points. A line places at most 256 tabs and breaks before the next, which iOS does not do.
+    /// it by at least a thousandth of a unit. They are not sorted. When `default_tab_interval` is
+    /// more than 0, the last of them only has to lie past the text by more than `f32::EPSILON`. A
+    /// line places at most 256 tabs and breaks before the next, which iOS does not do.
     pub tab_stops: &'a [TabStop],
     /// The distance between the tab stops that follow the last of `tab_stops`, which align as
     /// [`TabAlignment::Natural`] does, or 0 for no more stops. When it is more than 0, a tab takes
     /// these stops, and the last of `tab_stops` too, when they lie past the text before it by more
-    /// than `f32::EPSILON` points.
+    /// than `f32::EPSILON`.
     pub default_tab_interval: f64,
     /// The least height of a line box without the space below its largest descent. The empty line
     /// after a last paragraph that holds nothing but a line end of one character ignores it, as the
@@ -471,9 +471,9 @@ pub struct ParagraphStyle<'a> {
     /// The length of a point in the units of the widths and the font sizes, which is 1 when they
     /// count points and always above 0.
     ///
-    /// It scales two lengths that nothing else sets. One is the height of the empty line after a
-    /// last paragraph that holds nothing but a line end. The other is the least size of a font that
-    /// the empty line after any other last paragraph can take from the text before it.
+    /// It scales the lengths that nothing else sets. They are those of the empty line at the end of
+    /// a text and those that a formula gives in points, such as `\hspace{10bp}`. The other lengths
+    /// here, such as the places of the tab stops, count in the units of the width already.
     pub point_length: f64,
 }
 
@@ -481,7 +481,8 @@ impl Default for ParagraphStyle<'_> {
     /// Returns a style with an infinite width, no indents and the default tab stops of an
     /// `NSParagraphStyle` with no interval after them. It has no minimum line height, no line
     /// spacing and no language, and it leaves the direction natural, so each paragraph takes the
-    /// direction of its first strong character.
+    /// direction of its first strong character. A point is 1 long, and the tab stops lie where they
+    /// do at that length.
     fn default() -> Self {
         Self {
             width: f64::INFINITY,

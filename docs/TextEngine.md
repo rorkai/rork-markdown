@@ -88,7 +88,7 @@ The font provider gives the core font tables and fallback choices, as [Fonts](#f
 
 The break iterator gives the core the break opportunities of the scripts that need a dictionary, as [Line breaking and bidi](#line-breaking-and-bidi) describes. It takes its name from ICU's and Android's `BreakIterator`, which serves the same purpose.
 
-The width is the width in points that the text lays out in. The platform also gives the size of each attachment, which can change while the text, the theme and the width stay the same, as when an app's own view grows. The view in which a formula scrolls is the exception, because the core sizes it, as [Math](#math) describes.
+The width is the width that the text lays out in. It is in points on iOS and in pixels on Android, and so is every other length that goes in or comes out. The platform also gives the size of each attachment, which can change while the text, the theme and the width stay the same, as when an app's own view grows. The view in which a formula scrolls is the exception, because the core sizes it, as [Math](#math) describes.
 
 ### Display list
 
@@ -106,7 +106,7 @@ A display list is a sequence of line groups. A line group holds at most 32 lines
 | Strokes | diagonal stroke in a formula | Color role, end points, thickness | 24 |
 | Inline boxes | attachment in a line, or part of a formula on a line | Identity of the attachment or formula, its UTF-16 range and that of the box, its edges, runs, rectangles and strokes, flags, bidi level | 64 |
 
-Positions are 32-bit floats in points. A line's position is relative to the paragraph's origin and a glyph's to its run's origin. A run holds at most 65,535 UTF-16 code units, so a cluster's offset fits in 16 bits. Most runs have no vertical offsets and store none. The runs of a line are in visual order, apart from the runs inside an inline box, so drawing walks the arrays without reordering anything.
+Positions are 32-bit floats in the unit of the width. A line's position is relative to the paragraph's origin and a glyph's to its run's origin. A run holds at most 65,535 UTF-16 code units, so a cluster's offset fits in 16 bits. Most runs have no vertical offsets and store none. The runs of a line are in visual order, apart from the runs inside an inline box, so drawing walks the arrays without reordering anything.
 
 Rectangles cover decorations, such as underlines, the backgrounds of inline code and the rules of quotes and tables. Backgrounds draw before the glyphs, and underlines, strikethrough and rules draw after them. An underline breaks around the descenders that cross it, so the layout of a [fragment](#text-elements-and-layout-fragments) gives a rectangle for each piece of it.
 
