@@ -7,6 +7,8 @@ CHECK_SWIFT = $(BUILD_CHECK_SWIFT) --quiet --product check-swift && "$$($(BUILD_
 SWIFT_SOURCES := Package.swift ios
 SCHEME := rork-markdown
 DERIVED_DATA := .build/xcode
+DOCS_ARCHIVE := $(DERIVED_DATA)/Build/Products/Debug-iphonesimulator/RorkMarkdown.doccarchive
+DOCS_SITE := .build/docs-site
 WARNINGS_AS_ERRORS := SWIFT_TREAT_WARNINGS_AS_ERRORS=YES
 NEWEST_IPHONE = $(shell xcrun simctl list devices available iPhone | grep -Eo '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}' | tail -1)
 DESTINATION ?= platform=iOS Simulator,id=$(NEWEST_IPHONE)
@@ -130,7 +132,7 @@ BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 GEOMETRY ?= .build/document-geometry
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link install-ndk check-android test-android check xcframework benchmark-build benchmark benchmark-core document-geometry demo-build demo demo-android fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font math-references notices check-notices release-archive check-release
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs docs-site header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link install-ndk check-android test-android check xcframework benchmark-build benchmark benchmark-core document-geometry demo-build demo demo-android fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font math-references notices check-notices release-archive check-release
 
 setup:
 	mise install
@@ -195,6 +197,11 @@ benchmark-core:
 
 docs: xcframework
 	xcodebuild docbuild -quiet -scheme $(SCHEME) -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DERIVED_DATA) $(WARNINGS_AS_ERRORS) OTHER_DOCC_FLAGS=--warnings-as-errors
+
+docs-site: docs
+	rm -rf $(DOCS_SITE)
+	xcrun docc process-archive transform-for-static-hosting $(DOCS_ARCHIVE) --output-path $(DOCS_SITE) --hosting-base-path rork-markdown
+	cp ios/Documentation/index.html $(DOCS_SITE)/index.html
 
 xcframework:
 	ios/Sources/CRorkMarkdown/build-xcframework.sh
@@ -387,4 +394,4 @@ test-android:
 	mise exec -- android/scripts/install-sdk-packages.sh ndk emulator
 	$(GRADLE) emulatorsGroupDebugAndroidTest
 
-check: lint check-rust test-layout-release check-header-import check-panics check-android test-android test-check-swift test check-abi check-link docs
+check: lint check-rust test-layout-release check-header-import check-panics check-android test-android test-check-swift test check-abi check-link docs-site

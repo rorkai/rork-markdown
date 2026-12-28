@@ -19,6 +19,7 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make build` | Builds the package for the iOS simulator. |
 | `make test` | Builds the tests with `make test-build`, then runs them on the newest iPhone simulator, or on the one `DESTINATION` names, and writes a result bundle to the path `TEST_RESULTS` names. |
 | `make docs` | Builds the DocC documentation and fails on any warning. |
+| `make docs-site` | Runs `make docs`, then turns the documentation into the static site for GitHub Pages in `.build/docs-site`. |
 | `make xcframework` | Builds the core into `.build/xcframework/CRorkMarkdown.xcframework`, which the package links, with `LICENSE` and `NOTICE` next to its libraries, and fails if one of its libraries exports more than the C API. Run it before opening the package in Xcode. The targets that build the package run it first. |
 | `make demo` | Builds the demo app in Release and opens it on the newest iPhone simulator, or on `SIMULATOR`, with the conversation that `DEMO_SCENARIO` names. |
 | `make demo-android` | Builds the demo app for Android in Release, and installs it on the devices and emulators that adb finds. |
@@ -43,7 +44,7 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make check-abi` | Builds its programs with `make check-abi-build`, then streams the shared documents through the C ABI into a Swift program on a simulator and fails if the text elements that it reads differ from those of a Rust program, as [Testing.md](docs/Testing.md#the-c-abi) describes. |
 | `make check-link` | Builds an app that links the core next to a second Rust library and checks that each library keeps its own Rust runtime, which `make check-link-build` does alone, then runs the app on a simulator, as [Testing.md](docs/Testing.md#the-xcframework) describes. |
 | `make check-release` | Builds the zip of a release and an empty app that depends on it, then runs the app on a simulator, without publishing anything. `RELEASE_VERSION` names the version. [Packaging.md](docs/Packaging.md#releasing) describes how to release. |
-| `make check` | Runs `lint`, `check-rust`, `test-layout-release`, `check-header-import`, `check-panics`, `check-android`, `test-android`, `test-check-swift`, `test`, `check-abi`, `check-link` and `docs`. CI selects checks by path and also checks the pull request's title, description and commits. |
+| `make check` | Runs `lint`, `check-rust`, `test-layout-release`, `check-header-import`, `check-panics`, `check-android`, `test-android`, `test-check-swift`, `test`, `check-abi`, `check-link` and `docs-site`. CI selects checks by path and also checks the pull request's title, description and commits. |
 
 The Makefile runs Swift through `xcrun`. A standalone toolchain earlier on `PATH`, such as one installed by swiftly, fails to build against Xcode's SDK (2026-12-09).
 

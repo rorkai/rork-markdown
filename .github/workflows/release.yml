@@ -131,3 +131,14 @@ jobs:
         run: |
           gh auth setup-git
           scripts/publish-release.sh "$VERSION" "$ARCHIVE" "$CHECKSUM"
+
+  documentation:
+    name: Publish the documentation
+    needs: publish
+    permissions:
+      contents: read
+      id-token: write
+      pages: write
+    uses: ./.github/workflows/documentation.yml
+    with:
+      allow-failure: true
