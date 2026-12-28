@@ -8,7 +8,7 @@ use rork_markdown_core::{RecordKind, TextCounts};
 
 use super::{App, LINE_HEIGHT, Lines, Page, assert_near, height};
 use crate::document::{
-    CodeViewKind, DocumentLayoutChange, ElementRequest, FragmentMetrics, KeptFragments,
+    CodeViewKind, DocumentLayoutChange, ElementRequest, FragmentId, FragmentMetrics, KeptFragments,
     LayoutElements, LayoutJob, RecentLayouts, VisibleAreaOptions,
 };
 use crate::table::{CellWidths, RowWidths, TableMeasures};
@@ -474,6 +474,31 @@ fn a_scroll_up_ends_when_the_estimated_places_of_elements_overlap() {
         page.show_area(shown..shown + 100.0);
         assert!(page.has_layout_at(shown), "{shown} after {top}");
     }
+}
+
+#[test]
+fn elements_without_a_layout_have_neighbors_in_their_block() {
+    let mut page = Page::of(&format!("Above\n\n{}\nBelow\n", "- Item\n".repeat(200)));
+    page.show(page.layout.height() / 2.0);
+    let block = page.blocks()[1];
+    let shown: Vec<_> = page.layout.fragments_of(block.id).collect();
+    let (first, last) = (shown[0].id, shown[shown.len() - 1].id);
+    assert!(
+        first.element > 1 && last.element < 198,
+        "{first:?} {last:?}"
+    );
+
+    let element = |element| Some(FragmentId { element, ..first });
+    let above = |id| page.layout.fragment_above(id).map(|place| place.id);
+    let below = |id| page.layout.fragment_below(id).map(|place| place.id);
+    assert_eq!(above(element(199)), Some(last));
+    assert_eq!(above(element(last.element + 1)), Some(last));
+    assert_eq!(above(element(0)), None);
+    assert_eq!(above(Some(first)), None);
+    assert_eq!(below(element(0)), Some(first));
+    assert_eq!(below(element(first.element - 1)), Some(first));
+    assert_eq!(below(element(199)), None);
+    assert_eq!(below(Some(last)), None);
 }
 
 #[test]

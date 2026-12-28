@@ -722,9 +722,8 @@ impl<T> DocumentLayout<T> {
             let index = self.index_of_version(id.block, id.version)?;
             let block = &self.blocks[index];
             let next = id.element.saturating_add(1);
-            let next = next.checked_sub(block.first_fragment);
-            let next = next.and_then(|next| Some((next, block.fragments.get(next)?)));
-            if let Some((next, placed)) = next {
+            let next = next.saturating_sub(block.first_fragment);
+            if let Some(placed) = block.fragments.get(next) {
                 return Some(place(block, next, placed));
             }
             first = index + 1;
@@ -743,10 +742,10 @@ impl<T> DocumentLayout<T> {
         if let Some(id) = id {
             let index = self.index_of_version(id.block, id.version)?;
             let block = &self.blocks[index];
-            let previous = id.element.checked_sub(block.first_fragment + 1);
-            let previous = previous.and_then(|last| Some((last, block.fragments.get(last)?)));
-            if let Some((previous, placed)) = previous {
-                return Some(place(block, previous, placed));
+            let above = id.element.saturating_sub(block.first_fragment);
+            let above = above.min(block.fragments.len());
+            if let Some(previous) = above.checked_sub(1) {
+                return Some(place(block, previous, &block.fragments[previous]));
             }
             end = index;
         }
