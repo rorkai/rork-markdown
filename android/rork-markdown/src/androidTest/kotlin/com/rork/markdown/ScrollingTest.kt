@@ -637,7 +637,7 @@ internal class ScrollingTest {
                         9 -> scrollView.scrollTo(0, random.nextInt(view.height + 1))
                         10 -> if (step % 4 == 0) screen.setWidth(random.nextInt(300, VIEW_WIDTH))
                     }
-                    pieces.isNotEmpty() || step < 60
+                    pieces.isNotEmpty() || step < 200
                 }
                 screen.frame {
                     screen.setWidth(VIEW_WIDTH)
