@@ -78,9 +78,9 @@ impl<T: FragmentLines> DocumentLayout<T> {
     /// element is gone.
     ///
     /// Hosts round scroll positions, so a line also counts if it starts less than 1 above the
-    /// anchor. A new width moves the anchor by whole numbers, so the text can be up to half of 1
-    /// away from its place if the lengths of the host are fractions. These numbers are in the unit
-    /// that the host lays out in, which can be a point or a pixel.
+    /// anchor. The anchor follows this text by whole numbers, so the text can be up to half of 1 away
+    /// from its place if the lengths of the host are fractions. These numbers are in the unit that
+    /// the host lays out in, which can be a point or a pixel.
     pub fn set_width_and_style(
         &mut self,
         width: f64,
