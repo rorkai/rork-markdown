@@ -242,6 +242,45 @@ func liveLinesChangeOncePerFrame() async throws {
     #expect(code.lines.map(\.id) == [0, 1, 2])
 }
 
+/// The observer can assume the main actor, because the lines change only there and observation
+/// calls it during the change.
+@MainActor
+@Test("A live view shows its block as complete when an observer of its lines ends the document")
+func liveViewCompletesWhenItsObserverEndsTheDocument() async throws {
+    let frames = Frames()
+    let probe = RendererProbe()
+    let document = DocumentStorage(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        nextFrame: { frames.schedule($0) }
+    )
+    document.layout.codeBlockRenderers = [CodeBlockRenderer(LineRenderer(probe: probe))]
+    document.update(text: "```swift\nlet a = 1", isComplete: false)
+    await document.layout.waitForLayout()
+    let block = try #require(document.layout.customBlocks(in: wholeDocument(of: document)).first)
+    guard case .swiftUI(let view) = block.content else {
+        Issue.record("A live SwiftUI renderer gave content of another kind.")
+        return
+    }
+    let host = UIHostingController(rootView: view)
+    _ = host.sizeThatFits(in: CGSize(width: LayoutSample.width, height: 10_000))
+    let code = try #require(probe.streamingCode)
+    withObservationTracking {
+        _ = code.lines
+    } onChange: {
+        MainActor.assumeIsolated {
+            document.update(text: "```swift\nlet a = 1", isComplete: true)
+        }
+    }
+
+    frames.run()
+    await document.layout.waitForLayout()
+    frames.run()
+
+    #expect(code.lines.count == 1)
+    #expect(code.isComplete)
+}
+
 @MainActor
 @Test("A closed view that measured zero points is measured again at a new width")
 func zeroHeightClosedViewMeasuresAtNewWidth() async throws {

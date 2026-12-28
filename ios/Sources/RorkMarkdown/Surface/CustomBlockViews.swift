@@ -85,7 +85,8 @@ final class CustomBlockViews {
     /// Whether code or lines are being built for a view.
     var isBuilding: Bool { runningCustomBuilds > 0 }
 
-    /// Whether the next frame gives a view a change of its code.
+    /// Whether the code of a view changed since the last frame, so that the next one tells the
+    /// document, also when the block of the view is gone by then.
     var hasChanges: Bool { !changedLiveBlocks.isEmpty }
 
     /// Returns what draws a block, or `nil` while the code of a closed block is being joined.
@@ -314,7 +315,7 @@ final class CustomBlockViews {
         changedLiveBlocks = []
         var blocks: [DocumentLayout.BlockVersion] = []
         for serial in serials {
-            guard var blockView = views[serial] else {
+            guard let blockView = views[serial] else {
                 continue
             }
             if case .streaming(let code, let view, var lines) = blockView.content {
@@ -322,14 +323,13 @@ final class CustomBlockViews {
                     code.replaceLines(from: pending.first, with: pending.lines)
                     lines.pending = nil
                 }
+                let isClosed = views[serial]?.isClosed ?? false
                 code.setComplete(
-                    code.isComplete
-                        || blockView.isClosed && lines.firstStaleLine == nil && !lines.isBuilding
+                    code.isComplete || isClosed && lines.firstStaleLine == nil && !lines.isBuilding
                 )
-                blockView.content = .streaming(code, view, lines)
+                views[serial]?.content = .streaming(code, view, lines)
             }
-            blockView.revision += 1
-            views[serial] = blockView
+            views[serial]?.revision += 1
             blocks.append(blockView.block)
         }
         document.customBlockViewsDidChange(for: blocks)

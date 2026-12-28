@@ -2663,9 +2663,9 @@ package final class DocumentLayout {
         resets += 1
         lastResetRemovedTextAtAnchor = !entries.isEmpty && anchor >= 0 && anchor < height
         pixelOrigin = 0
-        customBlockViews.removeAllViews()
         let dropped = entries
         entries = []
+        customBlockViews.removeAllViews()
         Self.release(consume dropped)
         codeHighlighting.forgetAll()
         inkOverflow = InkOverflow()
