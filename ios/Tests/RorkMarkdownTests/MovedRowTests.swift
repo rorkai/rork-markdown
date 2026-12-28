@@ -49,6 +49,18 @@ func mainRunLoopSleeps(times: Int) async {
     }
 }
 
+/// Waits until the display has shown a number of frames, after the actions that already wait for one.
+@MainActor
+func showFrames(_ count: Int) async {
+    for _ in 0..<count {
+        await withCheckedContinuation { continuation in
+            NextFrame.main.schedule {
+                continuation.resume()
+            }
+        }
+    }
+}
+
 /// A long document in a cell far above the visible area of a scroll view.
 ///
 /// The window lies inside the safe area of the screen, because UIKit starts a layout pass of its
