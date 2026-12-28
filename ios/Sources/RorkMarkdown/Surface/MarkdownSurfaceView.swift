@@ -4292,7 +4292,7 @@ private final class ScrollAnchor {
     /// second, because the host can undo the move and glide there itself.
     private var lastEnd: CGFloat = 0
 
-    /// An offset at the end and the time at which a document changed there, if the host scrolls to the
+    /// An offset at the end and the time at which the content changed there, if the host scrolls to the
     /// end and the scroll view has not been above it at a change since.
     private var earlierEnd: (offset: CGFloat, time: CFTimeInterval)?
 
@@ -5241,6 +5241,9 @@ private final class ScrollAnchor {
     ///   - isPrior: Whether the size is about to change. Otherwise it has changed.
     func contentSizeChanges(in scrollView: UIScrollView, isPrior: Bool) {
         guard !isPrior else {
+            if leavesEndToHost, followsEnd {
+                noteEnd(of: scrollView)
+            }
             if let table = scrollView as? UITableView {
                 noteAnimation(of: table)
                 returnToEndAfterLayout(of: table)
@@ -5680,8 +5683,9 @@ private final class ScrollAnchor {
     /// Raises ``lastEnd`` to an offset at the end where the host has left the scroll view for a tenth of a
     /// second.
     private func noteEnd(of scrollView: UIScrollView) {
-        let current = scrollView.contentOffset.y
-        guard current >= Self.end(of: scrollView, growth: 0) - 1 else {
+        let end = Self.end(of: scrollView, growth: 0)
+        let current = min(scrollView.contentOffset.y, end)
+        guard current >= end - 1 else {
             earlierEnd = nil
             return
         }

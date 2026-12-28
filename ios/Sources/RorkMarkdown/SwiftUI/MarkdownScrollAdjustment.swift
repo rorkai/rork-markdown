@@ -41,7 +41,8 @@ public struct MarkdownScrollAdjustment: Equatable, Sendable {
     /// reader is at the end from the moment when the scroll view reaches the end of its content. That
     /// lasts until the reader scrolls up, or until your app scrolls to above the end that the scroll
     /// view had reached. The views leave the scroll view alone all that time, also while your app is
-    /// still moving it to an end that has grown.
+    /// still moving it to an end that has grown. While a finger is on the scroll view, and once the
+    /// reader has selected text, the views keep the text in place as they do for any other reader.
     ///
     /// The views do move it for that reader if the scroll view gets another width, for example because
     /// the phone turns. They keep the end in place until the documents on the screen have their

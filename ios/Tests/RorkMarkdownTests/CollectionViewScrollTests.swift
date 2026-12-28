@@ -1074,19 +1074,26 @@ func appGlidesOnAfterARowAboveGotShorter() async throws {
     #expect(abs(list.view.contentOffset.y - offset) < 1)
 }
 
+/// The reader stays below the last end, so only their finger tells that they leave the way to the new one.
 @MainActor
-@Test("A list keeps the text of a reader who left the end in small steps after a growth")
-func readerWhoLeavesTheEndInSmallStepsKeepsTheirText() async throws {
+@Test("A list keeps the text of a reader who scrolls up slowly while the app glides to the end")
+func readerWhoScrollsUpDuringAGlideKeepsTheirText() async throws {
     let list = try await ListWithRowsAroundADocument(leavesEndToHost: true)
     await list.stream(titled(40))
     list.scrollToEnd()
     list.grow([3: 300])
+    list.view.contentOffset.y += 100
+    list.view.touchDown()
     for _ in 0..<40 {
-        list.view.contentOffset.y -= 1
+        list.view.contentOffset.y -= 0.5
     }
-    let distance = list.distanceFromTop(ofRow: 2)
-    await list.stream(titled(44))
-    #expect(abs(list.distanceFromTop(ofRow: 2) - distance) < 1)
+    list.view.isTouched = false
+    let offset = list.view.contentOffset.y
+    var style = TextSize.standard.style
+    style.headingPadding[0].top += 40
+    await list.layoutDocument { $0.layout.setStyle(style) }
+    list.resizeDocumentView()
+    #expect(list.view.contentOffset.y > offset + 10)
 }
 
 @MainActor
@@ -1293,7 +1300,7 @@ private final class ListWithDocument {
 /// Row 3 can hold another document.
 @MainActor
 private final class ListWithRowsAroundADocument {
-    let view: UICollectionView
+    let view: TouchedCollectionView
     private let layout = RowLayout()
     private let surface = MarkdownSurfaceView()
     private let surfaceBelow = MarkdownSurfaceView()
@@ -1319,7 +1326,7 @@ private final class ListWithRowsAroundADocument {
 
     init(hasDocumentBelow: Bool = false, leavesEndToHost: Bool = false) async throws {
         window = try makeWindow()
-        view = UICollectionView(
+        view = TouchedCollectionView(
             frame: CGRect(x: 0, y: 0, width: 320, height: 480),
             collectionViewLayout: layout
         )
@@ -1668,6 +1675,21 @@ private final class ListWithRowsAroundADocument {
         surface.frame.origin.y = topOfDocument
         surface.setNeedsLayout()
         window.layoutIfNeeded()
+    }
+}
+
+/// A collection view that counts as touched while a test says so, because a test cannot make a touch.
+private final class TouchedCollectionView: UICollectionView {
+    var isTouched = false
+
+    override var isTracking: Bool { isTouched }
+
+    /// Starts a touch that lands in the collection view and stays there.
+    func touchDown() {
+        isTouched = true
+        for case let recognizer as TouchDownRecognizer in gestureRecognizers ?? [] {
+            recognizer.touchesBegan([], with: UIEvent())
+        }
     }
 }
 
