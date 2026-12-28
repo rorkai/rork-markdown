@@ -191,6 +191,28 @@ The benchmark app's `core-appends` scenario streams the same documents on a phon
 - Twenty formulas at each of three lengths that [Math.md](Math.md#what-model-replies-contain) measured, 152 code units inline and 314 and 1,520 code units in display. Each joins as many corpus formulas as fit within its length, inline ones by commas and display ones by `\\` as rows, and leaves out those with a `\tag`, which would tag a row.
 - An open display formula of 8,192 code units made of rows of corpus formulas. The parser's appends that end in its last 512 bytes are timed over five streams, and the formula is laid out 20 times while it is open.
 
+### The benchmark app for Android
+
+`make benchmark-android` measures the Android library on a phone. It builds the app in `android/benchmark` in Release, where R8 shrinks it as in an app from a store, and runs `android/scripts/benchmark.sh`. The script installs the app, starts it and prints one `BENCHMARK` line of JSON for each result. At the end it removes the app again, also when the run fails. `ANDROID_SERIAL` names the phone when adb finds more than one device. The phone needs Android 12 or later, because the view draws no text on earlier versions. It has to stay unlocked, and nobody may touch its screen during the run.
+
+The app measures these groups in this order.
+
+| Group | What it measures |
+| --- | --- |
+| `memory` | The memory of the app before it opens a text of 300,000 characters, with the text open, after flings through it and after closing it |
+| `layout` | The time to lay out the whole of one paragraph of 500 to 32,000 characters in Latin, Arabic or Chinese script, once with fonts that the library has to open first and once with fonts that it has used before |
+| `append` | The time that `append` takes for 10,000, 100,000 and 1,000,000 characters at once, in a document that no view shows and in one on the screen |
+| `first-frame` | The time from opening a window with a text of 1,000 or 100,000 characters until its first frame is ready |
+| `frames-60` | The frames at 60 Hz during flings through a text, while a text grows by 500 characters a second, and during jumps to far places in a text |
+| `frames-120` | The same frames at 120 Hz, on a phone that has this rate |
+| `turns` | The time from the start of a turned window until its first frame is ready, with the reader in the middle of a text of 100,000 characters |
+
+`first-frame`, `frames-60` and `frames-120` measure a `TextView` with the same text as well, for comparison. Android tells the app the times of each frame through `FrameMetrics`, and a frame counts as late when it took longer than the deadline that Android gave it. `rates` names every refresh rate that the display had during a run, because Android can change it at any time. The result of the jumps also gives the time from a jump until the last frame before the next one. The view shows the text of a far place only once a job has laid it out, and nothing else changes the window in between. The script measures the memory from outside the app with `dumpsys meminfo`, which also counts what the graphics take.
+
+`BENCHMARK_ARGUMENTS="--es groups layout,append --ei rounds 5"` picks the groups and how often `layout`, `append`, `first-frame` and `turns` repeat a measurement, which is 10 times by default. `--ei runs` and `--ei seconds` set how often the groups of frames run each scenario and how long a run takes, 3 times and 10 seconds by default. Before each group the app waits until the phone is cool, for up to two minutes. The last line of a group gives the thermal status before and after it, and whether the battery saver was on. Compare two runs only when these are the same.
+
+CI runs the whole benchmark on emulators with Android 14 and 16 when the app or its script changes, with `--ez anyRate true`. With this option the groups of frames also run on a display that has only another refresh rate, as that of an emulator. The run shows that the benchmark works from the start to the end. Its times say nothing about a phone.
+
 ### Geometry of documents
 
 `make document-geometry` writes where everything in a document lies, so that two versions of the layout can be compared. It runs the benchmark app on a simulator, on `SIMULATOR` or the newest iPhone, and writes one text file for each document and setting to the folder that `GEOMETRY` names. `cargo xtask compare-geometry <before> <after>` lists every row that differs, with the first words of its element, then counts them by kind and file. It fails if there are any.
