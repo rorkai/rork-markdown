@@ -5857,7 +5857,7 @@ package final class DocumentLayout {
     private func locateAnchor(visibleBottom: CGFloat? = nil) -> AnchorLocation? {
         if let anchorBeforeNewLayout,
             case let .beforeNewLayout(y, _, _, _, _) = anchorBeforeNewLayout,
-            y == anchor, awaitsFragment(of: anchorBeforeNewLayout)
+            abs(y - anchor) < 1, awaitsFragment(of: anchorBeforeNewLayout)
         {
             return anchorBeforeNewLayout
         }
@@ -6165,9 +6165,9 @@ package final class DocumentLayout {
         }
         anchor += shift
         anchorBeforeNewLayout = nil
-        if case let .beforeNewLayout(_, key, version, element, place) = location {
+        if case let .beforeNewLayout(y, key, version, element, place) = location {
             let moved = AnchorLocation.beforeNewLayout(
-                y: anchor,
+                y: y + shift,
                 key: key,
                 version: version,
                 element: element,
@@ -6175,7 +6175,7 @@ package final class DocumentLayout {
             )
             anchorBeforeNewLayout = awaitsFragment(of: moved) ? moved : nil
             let line = LineAtAnchor(
-                anchor: anchor,
+                anchor: y + shift,
                 key: key,
                 version: version,
                 element: element,

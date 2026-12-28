@@ -758,6 +758,40 @@ func newTextSizeWithTwoNewWidthsKeepsTheLine() async throws {
     #expect(abs(moved) < 1, "The line moved by \(moved)")
 }
 
+/// A scroll view rounds its offset to pixels, so the anchor can come back a little off its place.
+@MainActor
+@Test("A rounded offset keeps the reader's line while its paragraph waits for a job")
+func roundedOffsetKeepsTheLineOfAWaitingParagraph() async throws {
+    let sentence = "A sentence that takes other lines at another width. "
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let long = String(repeating: sentence, count: 60)
+    let layout = makePendingLayout(TestDocument.paragraph(long), jobs: jobs)
+    await layout.waitForLayout()
+    layout.didDraw()
+    let wide = layout.allFragments()[0].layout
+    let line = wide.lines.count / 2
+    let start = wide.start(ofLine: line)
+    let anchor = wide.lines[line].bounds.minY
+    ensureLayoutAsAView(layout, in: anchor..<(anchor + 400))
+    jobs.isHolding = true
+    layout.estimatesNewWidths = true
+
+    layout.setWidth(150)
+    layout.anchor += 1.0 / 3
+    jobs.isHolding = false
+    while jobs.isHoldingAJob {
+        jobs.startNext()
+    }
+    await layout.waitForLayout()
+    let narrow = layout.allFragments()[0]
+    let newLine = try #require(
+        narrow.layout.lines.indices.last { narrow.layout.start(ofLine: $0) <= start }
+    )
+    let moved = narrow.top + narrow.layout.lines[newLine].bounds.minY - layout.anchor
+    #expect(abs(moved) < 1, "The line moved by \(moved)")
+}
+
 /// A finger can move a list by less than a point between two frames of a turn.
 @MainActor
 @Test("Many small scrolls between new widths choose another line as one long scroll does")
