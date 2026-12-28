@@ -108,6 +108,17 @@ fn a_new_width_keeps_the_first_line_below_the_anchor() {
 }
 
 #[test]
+fn a_new_width_right_after_a_scroll_leaves_a_reader_at_the_start_of_a_list_there() {
+    let item = format!("- {}\n", LINES.repeat(2));
+    let mut page = Page::of(&item.repeat(200));
+    page.show(page.layout.height() / 2.0);
+    page.layout.did_draw();
+    page.layout.set_visible_area(10.0, SCREEN);
+    page.turn(NARROW);
+    assert_near(page.layout.anchor(), 10.0);
+}
+
+#[test]
 fn a_new_width_keeps_the_end_of_a_paragraph_below_its_last_line() {
     let mut page = Page::of_paragraphs(3);
     let height = page.blocks()[1].height;
