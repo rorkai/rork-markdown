@@ -2,10 +2,15 @@ package com.rork.markdown
 
 import android.content.Context
 import android.view.View
+import android.view.View.MeasureSpec.EXACTLY
+import android.view.View.MeasureSpec.makeMeasureSpec
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.ViewTreeObserver
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
 import com.rork.markdown.frames.SkippedFrames
@@ -16,6 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -62,23 +68,7 @@ internal class ScrollingTest {
     fun aListKeepsTheTextInItsPlaceToo() {
         val text = growingText()
         val view = viewOf(text)
-        val rows =
-            object : BaseAdapter() {
-                override fun getCount(): Int = 1
-
-                override fun getItem(position: Int): Any = view
-
-                override fun getItemId(position: Int): Long = 0
-
-                override fun getView(position: Int, row: View?, parent: ViewGroup): View = view
-            }
-        val list = { context: Context ->
-            ListView(context).apply {
-                adapter = rows
-                isSmoothScrollbarEnabled = false
-            }
-        }
-        TestScreen(list).use { screen ->
+        TestScreen { it.listOf(view) }.use { screen ->
             screen.frame { repeat(view.height / 1_800) { screen.scrollView.scrollListBy(900) } }
             val shown = screen.onScreen(view::shownText)
             val start = screen.onScreen { view.top }
@@ -300,6 +290,633 @@ internal class ScrollingTest {
         }
     }
 
+    /**
+     * The end of the other text is above the screen or under a bar. That text gets another height at
+     * the new width too, and new text in the same frame.
+     */
+    @Test
+    fun aNewWidthKeepsTheLineBelowAnotherText() {
+        TestScreen { it.scrollViewOf() }.use { screen ->
+            for (paragraphs in listOf(2, 90)) {
+                for (hasBar in listOf(false, true)) {
+                    for (joinsLater in listOf(false, true)) {
+                        val upper = viewOf(numberedText(paragraphs))
+                        val lower = viewOf(numberedText().substringAfter("\n\n"))
+                        screen.showBelow(upper, lower, hasBar, joinsLater)
+                        val word = screen.scrollToWord(lower, quarters = 0)
+                        val distance = screen.onScreen { lower.distanceToTop(word) }
+                        for (width in listOf(VIEW_WIDTH / 2, VIEW_WIDTH, VIEW_WIDTH / 3)) {
+                            val case = "$paragraphs, bar $hasBar, later $joinsLater, width $width"
+                            screen.afterDrawing = {
+                                assertEquals(distance, lower.distanceToTop(word), case)
+                                assertFalse(upper.showsEstimate() || lower.showsEstimate(), case)
+                            }
+                            screen.frame {
+                                upper.document!!.append("\n\n" + numberedText(3))
+                                screen.setWidth(width)
+                            }
+                            screen.runJobs()
+                        }
+                        screen.afterDrawing = {}
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * A view gets its whole height ten frames after a change, here just before or after the width.
+     */
+    @Test
+    fun aNewWidthKeepsTheLineWhenATextAboveGetsItsWholeHeight() {
+        TestScreen { it.scrollViewOf() }.use { screen ->
+            for (frame in 8..13) {
+                val upper = viewOf(numberedText(3))
+                val lower = viewOf(numberedText())
+                screen.showBelow(upper, lower, hasBar = false, joinsLater = true)
+                val word = screen.scrollToWord(lower, quarters = 0)
+                val distance = screen.onScreen { lower.distanceToTop(word) }
+                screen.afterDrawing = {
+                    assertEquals(distance, lower.distanceToTop(word), "Frame $frame")
+                }
+                screen.onScreen {
+                    upper.document!!.append("\n\n" + numberedText())
+                    while (workers.runJob()) Unit
+                }
+                screen.frames { step ->
+                    if (step == frame) screen.setWidth(VIEW_WIDTH / 2)
+                    step < frame
+                }
+                screen.runJobs()
+                screen.afterDrawing = {}
+            }
+        }
+    }
+
+    /**
+     * The line comes to the start of its text, so the end of the text above shows between it and the
+     * bar. In some of the texts, the scroll view first comes to its end before the line is there, or
+     * the text is too short for it.
+     */
+    @Test
+    fun aWiderWindowKeepsALineNearTheStartAndTheEndOfAText() {
+        TestScreen { it.scrollViewOf() }.use { screen ->
+            for (lines in 7..11) {
+                val upper = viewOf(numberedText(3))
+                val lower = viewOf(shortNumbers(lines))
+                screen.show(VIEW_WIDTH / 3) { it.scrollViewOf(upper, lower).underABar() }
+                val word = screen.scrollToWord(lower, quarters = 0)
+                val distance = screen.onScreen { lower.distanceToTop(word) }
+                screen.afterDrawing = {
+                    val isAtEnd = !screen.scrollView.canScrollVertically(1)
+                    val movedDown = lower.distanceToTop(word) - distance
+                    assertTrue(if (isAtEnd) movedDown >= 0 else movedDown == 0, "$lines: $movedDown")
+                }
+                screen.frame { screen.setWidth(VIEW_WIDTH) }
+                screen.runJobs()
+                screen.afterDrawing = {}
+            }
+        }
+    }
+
+    /**
+     * The estimated height of the text below is too low or too high. With all of its height, the
+     * line can come to its place in some of the texts and at least closer to it in the others.
+     */
+    @Test
+    fun aWiderWindowKeepsALineNearTheEndAboveAnotherText() {
+        TestScreen { it.scrollViewOf() }.use { screen ->
+            for (count in 2..18 step 2) {
+                val upper = viewOf(numberedText(44))
+                val lower = viewOf(wideWords(count))
+                screen.show(VIEW_WIDTH / 3) { it.scrollViewOf(upper, lower) }
+                val word = screen.scrollToWord(upper, quarters = 4)
+                val distance = screen.onScreen { upper.distanceToTop(word) }
+                val places = mutableSetOf<Int>()
+                screen.afterDrawing = {
+                    val movedDown = upper.distanceToTop(word) - distance
+                    val isAtEnd = !screen.scrollView.canScrollVertically(1)
+                    assertTrue(if (isAtEnd) movedDown >= 0 else movedDown == 0, "$count: $movedDown")
+                    places += movedDown
+                }
+                screen.frame { screen.setWidth(VIEW_WIDTH) }
+                screen.runJobs()
+                screen.afterDrawing = {}
+                assertEquals(1, places.size, "$count: $places")
+            }
+        }
+    }
+
+    /** Both scroll views first come to their ends before their lines are there. */
+    @Test
+    fun aWiderWindowKeepsTheLinesOfTwoScrollViewsBesideEachOther() {
+        TestScreen { LinearLayout(it) }.use { screen ->
+            for (count in 2..10 step 2) {
+                val views = List(2) { viewOf(numberedText(44) + "\n\n" + wideWords(count)) }
+                lateinit var parents: List<ScrollView>
+                screen.show(VIEW_WIDTH / 2) { context ->
+                    parents = views.map { context.scrollViewOf(it) }
+                    val halfWidth = LinearLayout.LayoutParams(0, MATCH_PARENT, 1f)
+                    LinearLayout(context).apply { for (view in parents) addView(view, halfWidth) }
+                }
+                val words = views.zip(parents) { view, parent ->
+                    screen.scrollToWord(view, quarters = 4, parent)
+                }
+                val distances = { views.zip(words) { view, word -> view.distanceToTop(word) } }
+                val before = screen.onScreen(distances)
+                screen.afterDrawing = {
+                    for ((pane, now) in distances().withIndex()) {
+                        val isAtEnd = !parents[pane].canScrollVertically(1)
+                        val movedDown = now - before[pane]
+                        val case = "$count, pane $pane: $movedDown"
+                        assertTrue(if (isAtEnd) movedDown >= 0 else movedDown == 0, case)
+                    }
+                }
+                screen.frame { screen.setWidth(VIEW_WIDTH) }
+                screen.runJobs()
+                screen.afterDrawing = {}
+            }
+        }
+    }
+
+    /**
+     * A finger can scroll while a pane beside the text opens, and the scroll view can move the
+     * other way. An app can also show another text for one frame and then come back to the same
+     * place.
+     */
+    @Test
+    fun aScrollBeforeANewWidthCounts() {
+        val views = List(2) { viewOf(numberedText()) }
+        TestScreen(*views.toTypedArray()).use { screen ->
+            val widths = listOf(VIEW_WIDTH / 2, VIEW_WIDTH, VIEW_WIDTH / 3)
+            for ((width, movedUp) in widths.zip(listOf(10, 0, 10))) {
+                val word = screen.scrollToWord(views[0])
+                val distance = screen.onScreen { views[0].distanceToTop(word) - movedUp }
+                val offset = screen.onScreen { screen.scrollView.scrollY + movedUp }
+                if (movedUp == 0) {
+                    screen.frame { screen.scrollView.scrollTo(0, views[1].top + 100) }
+                }
+                screen.frame {
+                    screen.scrollView.scrollTo(0, offset)
+                    screen.scrollView.translationY = movedUp.toFloat()
+                    screen.setWidth(width)
+                    screen.afterDrawing = {
+                        assertEquals(distance, views[0].distanceToTop(word), "Width $width")
+                    }
+                }
+                screen.runJobs()
+                screen.afterDrawing = {}
+            }
+        }
+    }
+
+    /**
+     * The narrow window makes the text above the line higher than estimated. The window gets wider
+     * again before the scroll view has moved for that, and the text above is not as high there. A
+     * finger scrolls in the same frame.
+     */
+    @Test
+    fun aWiderWindowKeepsTheLineWhileItsTextWaitsForItsWholeHeight() {
+        val upper = viewOf(numberedText())
+        val lower = viewOf(growingText(20) + "\n\n" + numberedText())
+        TestScreen(upper, lower, viewOf(longText())).use { screen ->
+            screen.runJobs()
+            val word = screen.scrollToWord(lower, quarters = 0)
+            var distance = screen.onScreen { lower.distanceToTop(word) }
+            screen.afterDrawing = { assertEquals(distance, lower.distanceToTop(word)) }
+            screen.frame { screen.setWidth(VIEW_WIDTH / 3) }
+            screen.onScreen { while (workers.runJob()) Unit }
+            screen.onScreen {
+                distance += 10
+                screen.scrollView.scrollBy(0, -10)
+                screen.setWidth(VIEW_WIDTH)
+            }
+            screen.runJobs()
+        }
+    }
+
+    /** The end of the text above comes into view with the line, as in a window that gets wider. */
+    @Test
+    fun aTurnKeepsALineNearTheStartOfAText() {
+        val documents = listOf(numberedText(3), shortNumbers(11)).map(::documentOf)
+        lateinit var views: List<MarkdownView>
+        val create = { context: Context ->
+            views = documents.map { text -> MarkdownView(context).apply { document = text } }
+            context.scrollViewOf(*views.toTypedArray()).underABar()
+        }
+        TestScreen(create).use { screen ->
+            screen.turn(VIEW_WIDTH / 3, create)
+            val word = screen.scrollToWord(views[1], quarters = 0)
+            val distance = screen.onScreen { views[1].distanceToTop(word) }
+            screen.afterDrawing = { assertEquals(distance, views[1].distanceToTop(word)) }
+            screen.turn(VIEW_WIDTH, create)
+            screen.runJobs()
+        }
+    }
+
+    /** Some layouts measure a view at one width to find the one that they give it. */
+    @Test
+    fun aMeasurementAtAnotherWidthTakesNoScrollBack() {
+        val view = viewOf(numberedText())
+        val create = { context: Context ->
+            val parent =
+                object : FrameLayout(context) {
+                    override fun onMeasure(width: Int, height: Int) {
+                        super.onMeasure(makeMeasureSpec(VIEW_WIDTH / 2, EXACTLY), height)
+                        super.onMeasure(width, height)
+                    }
+                }
+            parent.addView(view, MATCH_PARENT, WRAP_CONTENT)
+            context.scrollViewOf(parent)
+        }
+        TestScreen(create).use { screen ->
+            val word = screen.scrollToWord(view)
+            val distance = screen.onScreen { view.distanceToTop(word) }
+            screen.frame {
+                screen.scrollView.scrollBy(0, 30)
+                view.requestLayout()
+            }
+            screen.onScreen { assertEquals(distance - 30, view.distanceToTop(word)) }
+        }
+    }
+
+    /**
+     * With the line in the upper row, the lower one leaves the list for a moment and comes back
+     * while the list scrolls.
+     */
+    @Test
+    fun aNewWidthKeepsTheLineInAList() {
+        TestScreen { it.listOf() }.use { screen ->
+            for ((row, quarters) in listOf(0 to 3, 1 to 0)) {
+                val views = listOf(numbers(1), numberedText().substringAfter("\n\n")).map(::viewOf)
+                screen.show { it.listOf(*views.toTypedArray()).underABar() }
+                val word = screen.scrollToWord(views[row], quarters)
+                val distance = screen.onScreen { views[row].distanceToTop(word) }
+                for (width in listOf(VIEW_WIDTH / 2, VIEW_WIDTH)) {
+                    screen.afterDrawing = {
+                        val case = "Row $row, width $width"
+                        assertEquals(distance, views[row].distanceToTop(word), case)
+                    }
+                    screen.frame { screen.setWidth(width) }
+                    screen.runJobs()
+                }
+                screen.afterDrawing = {}
+            }
+        }
+    }
+
+    /** The padding below the upper text shows, but nothing of the text itself. */
+    @Test
+    fun aNewWidthKeepsATextBelowThePaddingOfAnotherOne() {
+        val views = listOf(numberedText(3), numberedText().substringAfter("\n\n")).map(::viewOf)
+        TestScreen { it.scrollViewOf(*views.toTypedArray()) }.use { screen ->
+            screen.frame { views[0].setPadding(0, 0, 0, 200) }
+            screen.runJobs()
+            screen.frame { screen.scrollView.scrollTo(0, views[1].top - 100) }
+            for (width in listOf(VIEW_WIDTH / 3, VIEW_WIDTH)) {
+                screen.afterDrawing = { assertEquals(100, views[1].textStart(), "Width $width") }
+                screen.frame { screen.setWidth(width) }
+                screen.runJobs()
+            }
+        }
+    }
+
+    /** An app can give the text more room without another width of the view. */
+    @Test
+    fun aNewPaddingKeepsTheLine() {
+        val view = viewOf(numberedText())
+        TestScreen(view).use { screen ->
+            screen.frame { view.setPadding(VIEW_WIDTH / 2, 300, 0, 0) }
+            val word = screen.scrollToWord(view)
+            val distance = screen.onScreen { view.distanceToTop(word) }
+            screen.afterDrawing = { assertEquals(distance, view.distanceToTop(word)) }
+            screen.frame { view.setPadding(0, 0, 0, 0) }
+            screen.runJobs()
+        }
+    }
+
+    /** The bar above the text can get another height with the width, as when the screen turns. */
+    @Test
+    fun aNewWidthWithAnotherBarKeepsTheLineBelowTheBar() {
+        TestScreen { it.scrollViewOf() }.use { screen ->
+            for (quarters in listOf(0, 3)) {
+                val view = viewOf(numbers(1) + "\n\n" + numberedText())
+                screen.show { it.scrollViewOf(view).underABar() }
+                val word = screen.scrollToWord(view, quarters)
+                val distance = screen.onScreen { view.distanceToTop(word) }
+                for ((width, bar) in listOf(VIEW_WIDTH / 2 to 50, VIEW_WIDTH to 250)) {
+                    screen.afterDrawing = {
+                        val case = "Quarter $quarters, bar $bar"
+                        assertEquals(distance + bar - 250, view.distanceToTop(word), case)
+                    }
+                    screen.frame {
+                        screen.scrollView.setPadding(0, bar, 0, 0)
+                        screen.setWidth(width)
+                    }
+                    screen.runJobs()
+                }
+                screen.afterDrawing = {}
+            }
+        }
+    }
+
+    /** A panel can move the scroll view in the window while the end of another view shows. */
+    @Test
+    fun aNewWidthKeepsTheTextOfAScrollViewThatMoves() {
+        val view = viewOf(numberedText())
+        val create = { context: Context ->
+            val header =
+                object : View(context) {
+                    override fun onMeasure(width: Int, height: Int) =
+                        setMeasuredDimension(MeasureSpec.getSize(width), 500)
+                }
+            context.scrollViewOf(header, view)
+        }
+        TestScreen(create).use { screen ->
+            screen.frame { screen.scrollView.scrollTo(0, 400) }
+            screen.afterDrawing = { assertEquals(400, screen.scrollView.scrollY) }
+            screen.frame {
+                screen.scrollView.translationY = 60f
+                screen.setWidth(VIEW_WIDTH / 2)
+            }
+            screen.runJobs()
+        }
+    }
+
+    /** The scroll view waits for another layout before it can show the line in its place. */
+    @Test
+    fun anAppThatScrollsBeforeTheNextLayoutWins() {
+        val views = listOf(numberedText(44), wideWords(4)).map(::viewOf)
+        TestScreen(*views.toTypedArray()).use { screen ->
+            screen.frame { screen.setWidth(VIEW_WIDTH / 3) }
+            screen.scrollToWord(views[0], quarters = 4)
+            screen.afterDrawing = { assertEquals(123, screen.scrollView.scrollY) }
+            screen.frame {
+                val frames = screen.scrollView.viewTreeObserver
+                frames.addOnPreDrawListener(
+                    object : ViewTreeObserver.OnPreDrawListener {
+                        override fun onPreDraw(): Boolean {
+                            screen.scrollView.viewTreeObserver.removeOnPreDrawListener(this)
+                            screen.scrollView.scrollTo(0, 123)
+                            return true
+                        }
+                    },
+                )
+                screen.setWidth(VIEW_WIDTH)
+            }
+            screen.idleFrame()
+        }
+    }
+
+    @Test
+    fun anAppThatScrollsAtANewWidthWins() {
+        TestScreen { it.scrollViewOf() }.use { screen ->
+            for (toEnd in listOf(false, true)) {
+                val view = viewOf(numberedText())
+                screen.show { it.scrollViewOf(view) }
+                val scrollView = screen.scrollView
+                screen.scrollToWord(view)
+                var place: Int? = null
+                screen.onScreen {
+                    view.addOnLayoutChangeListener {
+                        _, left, _, right, bottom, oldLeft, _, oldRight, _ ->
+                        if (right - left != oldRight - oldLeft) {
+                            scrollView.scrollTo(0, if (toEnd) bottom else 123)
+                            place = scrollView.scrollY
+                        }
+                    }
+                }
+                screen.afterDrawing = { assertEquals(place, scrollView.scrollY, "End $toEnd") }
+                screen.frame { screen.setWidth(VIEW_WIDTH / 2) }
+                screen.idleFrame()
+                screen.afterDrawing = {}
+            }
+        }
+    }
+
+    /** On the way to the end, the first row leaves the list. */
+    @Test
+    fun anAppThatScrollsAListAtANewWidthWins() {
+        TestScreen { it.listOf() }.use { screen ->
+            for (toEnd in listOf(false, true)) {
+                val views = listOf("A short text.", numberedText(9)).map(::viewOf)
+                screen.show { it.listOf(*views.toTypedArray()) }
+                screen.runJobs()
+                screen.frame { screen.scrollView.scrollListBy(30) }
+                val list = screen.scrollView
+                val firstRow = views[if (toEnd) 1 else 0]
+                var place: Int? = null
+                screen.onScreen {
+                    list.addOnLayoutChangeListener {
+                        _, left, _, right, _, oldLeft, _, oldRight, _ ->
+                        if (right - left != oldRight - oldLeft) {
+                            repeat(if (toEnd) 40 else 1) { list.scrollListBy(if (toEnd) 900 else 9) }
+                            assertEquals(toEnd, !list.canScrollList(1))
+                            place = firstRow.top
+                        }
+                    }
+                }
+                screen.afterDrawing = { assertEquals(place, firstRow.top, "End $toEnd") }
+                screen.frame { screen.setWidth(VIEW_WIDTH / 2) }
+                screen.idleFrame()
+                screen.afterDrawing = {}
+            }
+        }
+    }
+
+    /** The place of the reader in the inner scroll view says nothing about the outer one. */
+    @Test
+    fun aScrollViewThatNoLongerScrollsLeavesTheOneAroundItInItsPlace() {
+        val texts = listOf(numbers(1), numberedText()).map(::viewOf)
+        lateinit var inner: ScrollView
+        val create = { context: Context ->
+            inner = context.scrollViewOf(texts[0])
+            val frame = FrameLayout(context)
+            frame.addView(inner, MATCH_PARENT, 800)
+            context.scrollViewOf(frame, texts[1])
+        }
+        TestScreen(create).use { screen ->
+            screen.frame { screen.setWidth(VIEW_WIDTH / 2) }
+            screen.frame { inner.scrollTo(0, 300) }
+            screen.afterDrawing = { assertEquals(0, screen.scrollView.scrollY) }
+            screen.frame { screen.setWidth(VIEW_WIDTH) }
+            screen.runJobs()
+            screen.onScreen { assertEquals(0, inner.scrollY) }
+        }
+    }
+
+    /**
+     * Neither the view nor the text that it showed before keeps the place of the reader. An app can
+     * change the text before the layout or in it, before or after the view has its new width.
+     */
+    @Test
+    fun anotherTextAtANewWidthLeavesTheScrollViewInItsPlace() {
+        TestScreen { it.scrollViewOf() }.use { screen ->
+            for (case in listOf("before", "in the header", "in the view")) {
+                val view = viewOf(longText())
+                lateinit var header: View
+                screen.show { context ->
+                    header = View(context)
+                    context.scrollViewOf(header, view)
+                }
+                val text = screen.onScreen { view.document }
+                val nextText = documentOf(numberedText())
+                screen.frame { view.document = nextText }
+                screen.scrollToWord(view, quarters = 1)
+                val offset = screen.onScreen { screen.scrollView.scrollY }
+                screen.afterDrawing = { assertEquals(offset, screen.scrollView.scrollY, case) }
+                screen.frame {
+                    if (case == "before") {
+                        view.document = text
+                    } else {
+                        val listening = if (case == "in the view") view else header
+                        listening.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                            view.document = text
+                        }
+                    }
+                    screen.setWidth(VIEW_WIDTH / 2)
+                }
+                screen.idleFrame()
+                screen.afterDrawing = {}
+                assertNull(nextText.earlierStart, case)
+            }
+        }
+    }
+
+    /** The line cannot come to its place, because the header above it is lower in a wide window. */
+    @Test
+    fun aWiderWindowLaysOutNoTextFarBelowTheScreen() {
+        val views = List(2) { viewOf(numberedText()) }
+        val create = { context: Context ->
+            val header =
+                object : View(context) {
+                    override fun onMeasure(width: Int, height: Int) {
+                        val size = MeasureSpec.getSize(width)
+                        setMeasuredDimension(size, if (size < VIEW_WIDTH) 200 else 50)
+                    }
+                }
+            context.scrollViewOf(header, *views.toTypedArray())
+        }
+        TestScreen(create).use { screen ->
+            screen.frame { screen.setWidth(VIEW_WIDTH / 2) }
+            screen.runJobs()
+            screen.frame { screen.scrollView.scrollTo(0, 100) }
+            screen.frame { screen.setWidth(VIEW_WIDTH) }
+            screen.onScreen {
+                assertEquals(0, screen.scrollView.scrollY)
+                assertFalse(views[0].showsEstimate())
+                assertTrue(views[1].document!!.core.needsLayout(0, TestScreen.SCREEN_HEIGHT))
+            }
+        }
+    }
+
+    /**
+     * A scroll view in a fling goes to a place of its own in each frame and takes back any other
+     * move. This one does so by the same distance each time, on a fast and on a slow device.
+     */
+    @Test
+    fun aNewWidthInAFlingKeepsTheLine() {
+        val view = viewOf(numberedText())
+        var place: Int? = null
+        val create = { context: Context ->
+            object : ScrollView(context) {
+                override fun computeScroll() {
+                    place?.let { scrollTo(0, it) }
+                }
+            }
+                .apply { addView(view) }
+        }
+        TestScreen(create).use { screen ->
+            val word = screen.scrollToWord(view)
+            val start = screen.onScreen { screen.scrollView.scrollY }
+            var distance = screen.onScreen { view.distanceToTop(word) }
+            screen.afterDrawing = { assertEquals(distance, view.distanceToTop(word)) }
+            screen.frames { step ->
+                if (step < 6) {
+                    if (step == 2) screen.setWidth(VIEW_WIDTH / 3) else distance -= 10
+                    place = start + 10 * (step + 1)
+                }
+                step < 6
+            }
+            place = null
+            screen.runJobs()
+        }
+    }
+
+    @Test
+    fun severalTextsMoveTheScrollViewInOneFrame() {
+        val upper = List(2) { viewOf("A short text.") }
+        val lower = viewOf(numberedText())
+        TestScreen(lower).use { screen ->
+            val content = screen.scrollView.getChildAt(0) as ViewGroup
+            screen.frame { for (view in upper) content.addView(view, 0, lower.layoutParams) }
+            val word = screen.scrollToWord(lower)
+            val distance = screen.onScreen { lower.distanceToTop(word) }
+            val start = screen.onScreen { screen.scrollView.scrollY }
+            val offsets = mutableSetOf<Int>()
+            screen.afterDrawing = {
+                assertEquals(distance, lower.distanceToTop(word))
+                offsets += screen.scrollView.scrollY
+            }
+            val growth = screen.onScreen {
+                val height = wholeHeight("A short text.\n\n" + growingText())
+                for (view in upper) view.document!!.append("\n\n" + growingText())
+                2 * height - upper.sumOf { it.height }
+            }
+            screen.runJobs()
+            assertEquals(setOf(start + growth), offsets)
+        }
+    }
+
+    /** The text above the inner scroll view moves it in the window while its own texts grow. */
+    @Test
+    fun aTextAboveAScrollViewMovesNothingInsideIt() {
+        val texts = listOf("A short text.", "A short text.", numberedText()).map(::viewOf)
+        lateinit var inner: ScrollView
+        val create = { context: Context ->
+            inner = context.scrollViewOf(texts[1], texts[2])
+            val frame = FrameLayout(context)
+            frame.addView(inner, MATCH_PARENT, TestScreen.SCREEN_HEIGHT)
+            context.scrollViewOf(frame)
+        }
+        TestScreen(create).use { screen ->
+            val content = screen.scrollView.getChildAt(0) as ViewGroup
+            screen.frame { content.addView(texts[0], 0) }
+            screen.frame { screen.scrollView.scrollTo(0, texts[0].height) }
+            val word = screen.scrollToWord(texts[2], parent = inner)
+            val distances = {
+                val innerTop = IntArray(2).also(inner::getLocationInWindow).last()
+                innerTop to texts[2].distanceToTop(word)
+            }
+            val before = screen.onScreen(distances)
+            screen.afterDrawing = { assertEquals(before, distances()) }
+            screen.onScreen {
+                for (view in texts.take(2)) view.document!!.append("\n\n" + growingText())
+            }
+            screen.runJobs()
+        }
+    }
+
+    /**
+     * Shows two texts below each other.
+     *
+     * @param joinsLater Whether the upper view comes into the window after the lower one, and so
+     *   also hears later of each layout and each frame.
+     */
+    private fun TestScreen<ScrollView>.showBelow(
+        upper: MarkdownView,
+        lower: MarkdownView,
+        hasBar: Boolean,
+        joinsLater: Boolean,
+    ) {
+        show { context ->
+            val views = if (joinsLater) arrayOf(lower) else arrayOf(upper, lower)
+            context.scrollViewOf(*views).apply { if (hasBar) underABar() }
+        }
+        val content = scrollView.getChildAt(0) as ViewGroup
+        if (joinsLater) frame { content.addView(upper, 0, content.getChildAt(0).layoutParams) }
+    }
+
     /** The end of another text lies under the bar too, and does not decide. */
     @Test
     fun aTurnKeepsTheFirstLineBelowABar() {
@@ -445,6 +1062,42 @@ internal class ScrollingTest {
             screen.afterDrawing = { assertEquals(before, distances()) }
             screen.turn(VIEW_WIDTH / 2, create)
             screen.runJobs()
+        }
+    }
+
+    /** The padding below the upper text shows, but nothing of the text itself. */
+    @Test
+    fun aTurnKeepsATextBelowThePaddingOfAnotherOne() {
+        val texts = listOf(numberedText(3), numberedText().substringAfter("\n\n"))
+        val documents = texts.map(::documentOf)
+        lateinit var views: List<MarkdownView>
+        val create = { context: Context ->
+            views = documents.map { text -> MarkdownView(context).apply { document = text } }
+            views[0].setPadding(0, 0, 0, 200)
+            context.scrollViewOf(*views.toTypedArray())
+        }
+        TestScreen(create).use { screen ->
+            screen.frame { screen.scrollView.scrollTo(0, views[1].top - 100) }
+            for (width in listOf(VIEW_WIDTH / 3, VIEW_WIDTH)) {
+                screen.afterDrawing = { assertEquals(100, views[1].textStart(), "Width $width") }
+                screen.turn(width, create)
+                screen.runJobs()
+            }
+        }
+    }
+
+    /** A list brings its rows back itself, also those whose text was in a scroll view before. */
+    @Test
+    fun aTurnThatShowsTheTextInAListMovesNoRow() {
+        val document = documentOf(numberedText())
+        val viewIn = { context: Context ->
+            MarkdownView(context).also { it.document = document }
+        }
+        TestScreen<ViewGroup> { it.scrollViewOf(viewIn(it)) }.use { screen ->
+            screen.frame { screen.scrollView.scrollTo(0, 500) }
+            screen.turn(VIEW_WIDTH / 2) { it.listOf(viewIn(it)) }
+            screen.runJobs()
+            screen.onScreen { assertEquals(0, screen.scrollView.getChildAt(0).top) }
         }
     }
 
@@ -670,13 +1323,19 @@ internal class ScrollingTest {
         val first = viewOf("First")
         val second = viewOf("Second")
         TestScreen(first, second).use { screen ->
-            screen.onScreen {
-                assertTrue(SkippedFrames.skip(first))
-                assertFalse(SkippedFrames.skip(second))
-                assertFalse(SkippedFrames.skip(first))
+            screen.rest()
+            val answers = {
+                lateinit var answers: List<Boolean>
+                screen.frames {
+                    answers = listOf(first, second).map(SkippedFrames::skip)
+                    false
+                }
+                answers
             }
+            assertEquals(listOf(true, true), answers())
+            assertEquals(listOf(false, false), answers())
             screen.frame { first.invalidate() }
-            screen.onScreen { assertTrue(SkippedFrames.skip(second)) }
+            assertEquals(listOf(true, true), answers())
         }
     }
 
@@ -740,14 +1399,32 @@ internal class ScrollingTest {
         return document
     }
 
+    private fun Context.listOf(vararg views: View): ListView {
+        val rows =
+            object : BaseAdapter() {
+                override fun getCount(): Int = views.size
+
+                override fun getItem(position: Int): Any = views[position]
+
+                override fun getItemId(position: Int): Long = position.toLong()
+
+                override fun getView(position: Int, row: View?, parent: ViewGroup): View =
+                    views[position]
+            }
+        return ListView(this).apply {
+            adapter = rows
+            isSmoothScrollbarEnabled = false
+        }
+    }
+
     private fun wholeHeight(text: String, width: Int = VIEW_WIDTH): Int {
         val view = brightView()
         view.document = MarkdownDocument(text)
         return view.layoutAt(width).height
     }
 
-    /** Gives a scroll view the room for a bar at its top, under which the text also shows. */
-    private fun ScrollView.underABar(): ScrollView = apply {
+    /** Gives a scrolling view the room for a bar at its top, under which the text also shows. */
+    private fun <Container : ViewGroup> Container.underABar(): Container = apply {
         setPadding(0, 250, 0, 0)
         clipToPadding = false
     }
@@ -756,15 +1433,16 @@ internal class ScrollingTest {
      * Scrolls into a paragraph of [numberedText], and returns the first word of the first whole line
      * that the reader sees.
      *
-     * Two lines of the paragraph lie above that line, and the lower one shows in part. A test follows only its first word, because
-     * the other words can move to other lines at another width.
+     * Two lines of the paragraph lie above that line, and the lower one shows in part. A test
+     * follows only its first word, because the other words can move to other lines at another
+     * width.
      *
      * @param quarters How far down in the numbers the line lies, where 4 is their last line.
      */
-    private fun TestScreen<ScrollView>.scrollToWord(
+    private fun TestScreen<*>.scrollToWord(
         view: MarkdownView,
         quarters: Int = 3,
-        parent: ScrollView = scrollView,
+        parent: ViewGroup = scrollView,
     ): List<Int> {
         runJobs()
         val lines = onScreen { view.words().entries.groupBy({ it.value }, { it.key }) }
@@ -772,16 +1450,28 @@ internal class ScrollingTest {
         val lineHeight = baselines.zipWithNext { upper, lower -> lower - upper }.min()
         val paragraphs = baselines.windowed(3).filter { it[2] - it[0] == 2 * lineHeight }
         val baseline = paragraphs[(paragraphs.size - 1) * quarters / 4].last()
-        frame { parent.scrollTo(0, view.top + baseline - lineHeight * 5 / 4) }
+        val top = view.textTop + baseline - lineHeight * 5 / 4
+        frame {
+            if (parent is ListView) {
+                parent.scrollListBy(view.top + top - parent.paddingTop)
+            } else {
+                parent.scrollTo(0, view.top + top)
+            }
+        }
         return lines.getValue(baseline).first()
     }
 
-    /** Returns how far the baseline of a word lies below the top of the scroll view around it. */
-    private fun MarkdownView.distanceToTop(word: List<Int>): Int {
-        val scrollView = generateSequence(parent) { it.parent }.first { it is ScrollView } as View
+    /** Returns how far the baseline of a word lies below the top of the scrolling view around it. */
+    private fun MarkdownView.distanceToTop(word: List<Int>): Int =
+        textStart() + words().getValue(word)
+
+    /** Returns how far the text starts below the top of the scrolling view around it. */
+    private fun MarkdownView.textStart(): Int {
+        val parents = generateSequence(parent) { it.parent }
+        val scrollView = parents.first { it is ScrollView || it is ListView } as View
         val tops =
             listOf(this, scrollView).map { IntArray(2).also(it::getLocationInWindow).last() }
-        return tops[0] - tops[1] + textTop + words().getValue(word)
+        return tops[0] - tops[1] + textTop
     }
 
     /**
@@ -829,8 +1519,8 @@ internal class ScrollingTest {
         const val GLYPHS = 0
 
         /** Returns a text that gets longer than estimated, because its first letters are narrow. */
-        fun growingText(): String =
-            "ill lit till ".repeat(80) + "\n\n" + "${"WWW MMM ".repeat(80)}\n\n".repeat(80)
+        fun growingText(paragraphs: Int = 80): String =
+            "ill lit till ".repeat(80) + "\n\n" + "${"WWW MMM ".repeat(80)}\n\n".repeat(paragraphs)
 
         /** Returns numbers of five digits, between paragraphs whose estimated heights are wrong. */
         fun numberedText(paragraphs: Int = 45): String =
@@ -838,9 +1528,20 @@ internal class ScrollingTest {
                 when (number % 3) {
                     0 -> "ill lit till ".repeat(40)
                     1 -> "WWW MMM ".repeat(40)
-                    else -> (1..40).joinToString(" ") { "${10_000 + 100 * number + it}" }
+                    else -> numbers(number)
                 }
             }
+
+        /** Returns two lines of numbers and then some lines with one word each. */
+        fun shortNumbers(lines: Int): String =
+            "10201 10202 10203 10204 10205 10206\n\n" + wideWords(lines)
+
+        /** Returns words that are wider than estimated. */
+        fun wideWords(count: Int): String = "WWWWWWWWWWWW ".repeat(count)
+
+        /** Returns 40 numbers that no other paragraph has. */
+        fun numbers(paragraph: Int): String =
+            (1..40).joinToString(" ") { "${10_000 + 100 * paragraph + it}" }
 
         /**
          * Returns a text whose estimated heights are wrong, because its letters are narrow in some
