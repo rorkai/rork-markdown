@@ -74,13 +74,22 @@ struct PlaceInRowTests {
         #expect(abs(newPart - part) < 0.002)
     }
 
+    @Test("A message stays at its part if the app removes a row below it in a turn")
+    func messageAboveARemovedRowStays() async throws {
+        let list = try await ListOfMessages()
+        await list.scroll(toPart: 0.5)
+        await list.turn(isAnimated: false) { $0.removeRow(6) }
+        let part = try #require(list.partAtTop)
+        #expect(abs(part - 0.5) < 0.002)
+    }
+
     @Test("A list whose message goes away in a turn shows the rows around it")
     func messageThatGoesAwayInATurnLeavesTheRowsAroundIt() async throws {
         let list = try await ListOfMessages()
         await list.scroll(toPart: 0.5)
-        await list.turn(isAnimated: false) { $0.removeMessage() }
-        #expect(list.view.contentOffset.y >= 0 && list.view.contentOffset.y <= list.end)
-        #expect(!list.view.visibleCells.isEmpty)
+        await list.turn(isAnimated: false) { $0.removeRow(ListOfMessages.row) }
+        #expect(!list.visibleRows.isEmpty)
+        #expect(list.visibleRows.isSubset(of: [2, 4]))
         let offset = list.view.contentOffset.y
         await list.settle()
         #expect(list.view.contentOffset.y == offset)
@@ -97,6 +106,28 @@ struct PlaceInRowTests {
         #expect(abs(part - 0.2) < 0.002)
     }
 
+    @Test("A message stays on the screen after a turn if it gets another index path")
+    func messageThatMovesStaysOnTheScreen() async throws {
+        let list = try await ListOfMessages(paragraphs: 1)
+        await list.scroll(toPart: 0.2)
+        await list.turn(isAnimated: false)
+        await list.change { $0.moveLastRowToTheTop() }
+        #expect(list.visibleRows.contains(ListOfMessages.row))
+    }
+
+    @Test("An app can scroll a list in steps of less than a point after a turn")
+    func smallStepsOfTheAppAfterATurnCount() async throws {
+        let list = try await ListOfMessages(paragraphs: 1)
+        await list.scroll(toPart: 0.4)
+        await list.turn(isAnimated: false)
+        let offset = list.view.contentOffset.y
+        for _ in 0..<30 {
+            list.view.contentOffset.y += 2 / 3
+            list.layout()
+        }
+        #expect(abs(list.view.contentOffset.y - offset - 20) < 1)
+    }
+
     @Test("A message without Markdown starts a turn at the place that it has after it")
     func messageStartsATurnAtItsPlace() async throws {
         let list = try await ListOfMessages()
@@ -110,7 +141,7 @@ struct PlaceInRowTests {
 @MainActor
 private final class ListOfMessages {
     private static var count = 0
-    private static let row = 3
+    static let row = 3
     private static let rowCount = 7
 
     /// The margin at both sides of each row.
@@ -240,12 +271,30 @@ private final class ListOfMessages {
         await settle()
     }
 
-    /// Removes the message from the list.
-    func removeMessage() {
+    /// The rows on screen, by the numbers that they had at first.
+    var visibleRows: Set<Int> {
+        Set(view.indexPathsForVisibleItems.compactMap { source?.itemIdentifier(for: $0) })
+    }
+
+    func layout() {
+        window.layoutIfNeeded()
+    }
+
+    /// Moves the last document above all others, so that the number of rows stays the same.
+    func moveLastRowToTheTop() {
         guard var snapshot = source?.snapshot() else {
             return
         }
-        snapshot.deleteItems([Self.row])
+        snapshot.moveItem(Self.rowCount - 1, beforeItem: 0)
+        source?.apply(snapshot, animatingDifferences: false)
+    }
+
+    /// Removes a row from the list, by the number that it had at first.
+    func removeRow(_ row: Int) {
+        guard var snapshot = source?.snapshot() else {
+            return
+        }
+        snapshot.deleteItems([row])
         source?.apply(snapshot, animatingDifferences: false)
     }
 
