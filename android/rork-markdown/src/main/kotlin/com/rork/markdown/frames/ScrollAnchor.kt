@@ -72,7 +72,7 @@ internal class ScrollAnchor(private val view: View) {
      * The distance also never leaves empty room above the text. The start of the text stays at the
      * top of the screen until the scrolling view has moved past the room.
      *
-     * @param top The height from the start of the view's content down to what the screen shows.
+     * @param top The height from the start of the view's content down to its [readerTop].
      */
     fun follow(top: Int) {
         val place = top()
@@ -185,8 +185,9 @@ internal class ScrollAnchor(private val view: View) {
      * Returns how far the view starts below the top of its [scrollView], or `null` when the reader
      * does not need it to find the same line in the next window.
      *
-     * That is so for a text that does not show, and at the very top, where the reader stays anyway.
-     * The window of a replaced activity is hidden already, so only the views in it count.
+     * That is so for a text that does not show or shows only under a bar. It is also so at the very
+     * top, where the reader stays anyway. The window of a replaced activity is hidden already, so
+     * only the views in it count.
      */
     fun startInScrollView(): Int? {
         val parent = scrollView() ?: return null
@@ -195,7 +196,9 @@ internal class ScrollAnchor(private val view: View) {
                 .takeWhile { it !== parent }
                 .any { it.visibility != View.VISIBLE }
         if (isHidden || !canScroll(parent, -1) || !view.getLocalVisibleRect(visible)) return null
-        return top() - topOfContent(parent)
+        val visibleBottom = visible.bottom
+        val start = contentTop() - topOfContent(parent)
+        return start.takeIf { it + visibleBottom > 0 }
     }
 
     /**
@@ -208,9 +211,9 @@ internal class ScrollAnchor(private val view: View) {
      */
     fun scrollTo(height: Int): Boolean {
         val parent = scrollView() ?: return false
-        parent.scrollBy(0, top() + height - topOfContent(parent))
+        parent.scrollBy(0, contentTop() + height - topOfContent(parent))
         parent.invalidate()
-        return top() + height == topOfContent(parent)
+        return contentTop() + height == topOfContent(parent)
     }
 
     /** Forgets the distance, when the view shows another text or leaves its window. */
@@ -236,10 +239,10 @@ internal class ScrollAnchor(private val view: View) {
      * Looks whether the text rests, once in each frame.
      *
      * Only a distance keeps this going, and it draws nothing. The layout at the end asks for the
-     * frame that it needs. When the start of the view comes into view and text above the screen is
-     * missing there, the wait is over at once. The reader can then scroll on to the missing text. A
-     * jump from rest to the very start comes from the app, because a finger needs several frames,
-     * so the start of the text shows there instead.
+     * frame that it needs. When the reader comes to the start of the view and text above the screen
+     * is missing there, the wait is over at once. The reader can then scroll on to the missing
+     * text. A jump from rest to the very start comes from the app, because a finger needs several
+     * frames, so the start of the text shows there instead.
      *
      * The wait is also over at once without a scrolling view, where the text can only move. A list
      * does not know whether it can scroll while it lays out its rows, so this is the place to look.
@@ -248,14 +251,14 @@ internal class ScrollAnchor(private val view: View) {
      */
     private fun onFrame() {
         isWaiting = false
-        val isVisible = view.getLocalVisibleRect(visible)
-        if (isVisible) follow(visible.top - view.paddingTop)
+        val readerTop = if (view.getLocalVisibleRect(visible)) readerTop(visible.top) else null
+        if (readerTop != null) follow(readerTop - view.paddingTop)
         if (shift == 0) return
         val top = top()
         val wasResting = restingFrames > 1
         restingFrames = if (top == latestTop) restingFrames + 1 else 0
         latestTop = top
-        val lacksText = shift > 0 && isVisible && visible.top == 0
+        val lacksText = shift > 0 && readerTop == 0
         if (lacksText && wasResting && restingFrames == 0) {
             shift = 0
             view.invalidate()
@@ -275,12 +278,31 @@ internal class ScrollAnchor(private val view: View) {
         view.postOnAnimation(nextFrame)
     }
 
-    /** Returns the top of the part of a scrolling view that shows its content, in its window. */
-    private fun topOfContent(parent: ViewGroup): Int {
-        parent.getLocationInWindow(place)
-        val top = place[1] + if (parent.clipToPadding) parent.paddingTop else 0
-        return if (parent.getGlobalVisibleRect(visible)) max(top, visible.top) else top
+    /**
+     * Returns where the reader reads from in the view, when the screen shows it from [visibleTop].
+     *
+     * A scrolling view that does not clip to its padding also shows text above that. It lies under
+     * a bar then, such as the status bar, which is what the app keeps the padding free for.
+     */
+    fun readerTop(visibleTop: Int): Int {
+        val parent = scrollingParent() ?: return visibleTop
+        return max(visibleTop, topOfContent(parent) - contentTop())
     }
+
+    /**
+     * Returns where a scrolling view shows its content below its padding, in its window.
+     *
+     * A view around the scrolling view can hide its top, and even more than the padding.
+     */
+    private fun topOfContent(parent: ViewGroup): Int {
+        val isVisible = parent.getLocalVisibleRect(visible)
+        val hiddenHeight = if (isVisible) visible.top - parent.scrollY else 0
+        parent.getLocationInWindow(place)
+        return place[1] + max(parent.paddingTop, hiddenHeight)
+    }
+
+    /** Returns the top of what the view shows in its window, which an app can scroll itself. */
+    private fun contentTop(): Int = top() - view.scrollY
 
     /** Returns the top of the view in its window. */
     private fun top(): Int {

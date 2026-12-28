@@ -85,21 +85,22 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
     }
 
     /**
-     * Where the visible area starts in the text, in pixels.
+     * Where the reader reads from in the text, in pixels.
      *
      * It moves with the text there, as [takeShift] reports.
      */
-    var visibleTop = 0
+    var readerTop = 0
         private set
 
     /**
      * Notes what the screen shows, where the workers then start.
      *
-     * The text at the top is what the reader reads. [takeShift] tells how far it moves.
+     * @param readerTop Where the reader reads from, which is below [top] when a bar covers the text
+     *   there. [takeShift] tells how far this text moves.
      */
-    fun setVisibleArea(top: Int, height: Int) {
-        call { CoreLibrary.documentSetVisibleArea(it, top, height) }
-        visibleTop = top
+    fun setVisibleArea(top: Int, height: Int, readerTop: Int = top) {
+        call { CoreLibrary.documentSetVisibleArea(it, top, height, readerTop) }
+        this.readerTop = readerTop
     }
 
     /**
@@ -124,8 +125,8 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
     fun needsLayout(top: Int, bottom: Int): Boolean =
         call { CoreLibrary.documentNeedsLayout(it, top, bottom) }
 
-    /** Returns how far the text at the top of the visible area moved down since the last call. */
-    fun takeShift(): Int = call(CoreLibrary::documentTakeShift).also { visibleTop += it }
+    /** Returns how far the text at [readerTop] moved down since the last call. */
+    fun takeShift(): Int = call(CoreLibrary::documentTakeShift).also { readerTop += it }
 
     /** Returns where the fragments of the latest layout lie that draw something in some heights. */
     fun places(top: Int, bottom: Int): DocumentPlaces =

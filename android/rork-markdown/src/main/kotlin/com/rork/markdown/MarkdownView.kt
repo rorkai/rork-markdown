@@ -51,6 +51,10 @@ import kotlin.math.min
  * the reader can already scroll other content there leaves it in its place. A list brings its rows
  * back itself, at the distance in pixels that it had before.
  *
+ * Text can also show under a bar at the top, such as the status bar. The scrolling view then has
+ * padding there and `clipToPadding` is `false`. The reader reads from the lower edge of the padding,
+ * so the first line below it is the one that keeps its place.
+ *
  * In a window, the view draws only the text on the screen and near it. A picture of the whole text
  * needs a canvas without hardware acceleration, such as that of a bitmap.
  *
@@ -350,10 +354,10 @@ public class MarkdownView @JvmOverloads constructor(
         if (document.startBeforeTurn == null) return
         val core = document.core
         measureNewDocument(core)
-        core.setVisibleArea(core.visibleTop, rootView.height)
+        core.setVisibleArea(core.readerTop, rootView.height)
         FirstLayoutTime.use(core::layoutVisible)
         followHeight(core)
-        val height = if (start < 0) core.visibleTop + textTop else -start
+        val height = if (start < 0) core.readerTop + textTop else -start
         if (scrollAnchor.scrollTo(height)) document.startBeforeTurn = null
     }
 
@@ -383,8 +387,9 @@ public class MarkdownView @JvmOverloads constructor(
             followHeight(core)
             return true
         }
-        scrollAnchor.follow(visible.top - paddingTop)
-        core.setVisibleArea(visible.top - textTop, visible.height())
+        val readerTop = scrollAnchor.readerTop(visible.top)
+        scrollAnchor.follow(readerTop - paddingTop)
+        core.setVisibleArea(visible.top - textTop, visible.height(), readerTop - textTop)
         FirstLayoutTime.use(core::layoutVisible)
         followHeight(core)
         val nextHeight = core.height - scrollAnchor.shift + paddingTop + paddingBottom

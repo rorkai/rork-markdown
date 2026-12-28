@@ -167,27 +167,51 @@ internal class ScrollingTest {
     fun anAppThatScrollsToTheStartFromNearbyGetsThereToo() {
         val view = viewOf(growingText())
         TestScreen(view).use { screen ->
-            val scrollView = screen.scrollView
-            screen.frame { scrollView.scrollTo(0, view.height / 2) }
-            var restingFrames = 0
-            screen.frames { step ->
-                if (step == 0) while (workers.runJob()) Unit
-                if (scrollView.scrollY > 500) {
-                    scrollView.scrollTo(0, maxOf(500, scrollView.scrollY - 900))
-                } else {
-                    restingFrames++
-                }
-                restingFrames < 4
-            }
+            screen.scrollUpTo(500, view)
             screen.frame {
                 assertTrue(view.textTop < 0)
-                scrollView.scrollTo(0, 0)
+                screen.scrollView.scrollTo(0, 0)
             }
             screen.rest()
             screen.onScreen {
                 assertEquals(0, view.textTop)
-                assertEquals(0, scrollView.scrollY)
+                assertEquals(0, screen.scrollView.scrollY)
             }
+        }
+    }
+
+    /** The start of the view then shows under the bar, but the reader is not there yet. */
+    @Test
+    fun aShortScrollMovesTheTextBelowABarOnlyByItsDistance() {
+        val view = viewOf(growingText())
+        TestScreen { it.scrollViewOf(view).underABar() }.use { screen ->
+            screen.scrollUpTo(255, view)
+            val start = { view.top - screen.scrollView.scrollY + view.textTop }
+            val before = screen.onScreen { start() }
+            screen.frame {
+                assertTrue(view.textTop < 0)
+                screen.scrollView.scrollTo(0, 245)
+            }
+            screen.rest()
+            screen.onScreen { assertEquals(before + 10, start()) }
+        }
+    }
+
+    /**
+     * Lays out the text above the middle of a view while the middle shows, and then scrolls up to a
+     * height and rests there for a few frames.
+     */
+    private fun TestScreen<ScrollView>.scrollUpTo(height: Int, view: MarkdownView) {
+        frame { scrollView.scrollTo(0, view.height / 2) }
+        var restingFrames = 0
+        frames { step ->
+            if (step == 0) while (workers.runJob()) Unit
+            if (scrollView.scrollY > height) {
+                scrollView.scrollTo(0, maxOf(height, scrollView.scrollY - 900))
+            } else {
+                restingFrames++
+            }
+            restingFrames < 4
         }
     }
 
@@ -254,6 +278,48 @@ internal class ScrollingTest {
                 screen.onScreen {
                     assertEquals(wholeHeight(numberedText(), width), view.height)
                 }
+            }
+        }
+    }
+
+    /** Several lines show under the bar, and the lowest one of them only in part. */
+    @Test
+    fun aNewWidthKeepsTheFirstLineBelowABar() {
+        val view = viewOf(numberedText())
+        TestScreen { it.scrollViewOf(view).underABar() }.use { screen ->
+            val word = screen.scrollToWord(view)
+            val distance = screen.onScreen { view.distanceToTop(word) }
+            screen.afterDrawing = { assertFalse(view.showsEstimate()) }
+            for (width in listOf(VIEW_WIDTH / 2, VIEW_WIDTH, VIEW_WIDTH / 3)) {
+                screen.frame { screen.setWidth(width) }
+                screen.runJobs()
+                screen.onScreen {
+                    assertEquals(distance, view.distanceToTop(word), "Width $width")
+                }
+            }
+        }
+    }
+
+    /** The end of another text lies under the bar too, and does not decide. */
+    @Test
+    fun aTurnKeepsTheFirstLineBelowABar() {
+        val texts = listOf(numberedText(4), numberedText().substringAfter("\n\n"))
+        val documents = texts.map(::documentOf)
+        lateinit var views: List<MarkdownView>
+        val create = { context: Context ->
+            views = documents.map { text -> MarkdownView(context).apply { document = text } }
+            context.scrollViewOf(*views.toTypedArray()).underABar()
+        }
+        TestScreen(create).use { screen ->
+            val word = screen.scrollToWord(views[1], quarters = 0)
+            val distance = screen.onScreen { views[1].distanceToTop(word) }
+            for (width in listOf(VIEW_WIDTH / 2, VIEW_WIDTH)) {
+                screen.afterDrawing = {
+                    assertEquals(distance, views[1].distanceToTop(word), "Width $width")
+                    for (view in views) assertFalse(view.showsEstimate(), "Width $width")
+                }
+                screen.turn(width, create)
+                screen.runJobs()
             }
         }
     }
@@ -623,7 +689,9 @@ internal class ScrollingTest {
                 val random = Random(seed)
                 val pieces = ArrayDeque(text.chunked(300 + random.nextInt(600)))
                 val view = viewOf("")
-                screen.show { it.scrollViewOf(view) }
+                screen.show {
+                    it.scrollViewOf(view).apply { if (seed == 2) underABar() }
+                }
                 val scrollView = screen.scrollView
                 val document = screen.onScreen { view.document!! }
                 screen.afterDrawing = { assertFalse(view.showsEstimate(), "Seed $seed") }
@@ -678,11 +746,17 @@ internal class ScrollingTest {
         return view.layoutAt(width).height
     }
 
+    /** Gives a scroll view the room for a bar at its top, under which the text also shows. */
+    private fun ScrollView.underABar(): ScrollView = apply {
+        setPadding(0, 250, 0, 0)
+        clipToPadding = false
+    }
+
     /**
      * Scrolls into a paragraph of [numberedText], and returns the first word of the first whole line
-     * on the screen.
+     * that the reader sees.
      *
-     * Two lines of the paragraph lie above that line. A test follows only its first word, because
+     * Two lines of the paragraph lie above that line, and the lower one shows in part. A test follows only its first word, because
      * the other words can move to other lines at another width.
      *
      * @param quarters How far down in the numbers the line lies, where 4 is their last line.
@@ -698,13 +772,17 @@ internal class ScrollingTest {
         val lineHeight = baselines.zipWithNext { upper, lower -> lower - upper }.min()
         val paragraphs = baselines.windowed(3).filter { it[2] - it[0] == 2 * lineHeight }
         val baseline = paragraphs[(paragraphs.size - 1) * quarters / 4].last()
-        frame { parent.scrollTo(0, baseline - lineHeight) }
+        frame { parent.scrollTo(0, view.top + baseline - lineHeight * 5 / 4) }
         return lines.getValue(baseline).first()
     }
 
-    /** Returns how far the baseline of a word lies below the top of the screen. */
-    private fun MarkdownView.distanceToTop(word: List<Int>): Int =
-        words().getValue(word) - (visiblePart()!!.top - textTop)
+    /** Returns how far the baseline of a word lies below the top of the scroll view around it. */
+    private fun MarkdownView.distanceToTop(word: List<Int>): Int {
+        val scrollView = generateSequence(parent) { it.parent }.first { it is ScrollView } as View
+        val tops =
+            listOf(this, scrollView).map { IntArray(2).also(it::getLocationInWindow).last() }
+        return tops[0] - tops[1] + textTop + words().getValue(word)
+    }
 
     /**
      * Returns the baselines of the numbers in [numberedText], each by the glyphs of its digits.
