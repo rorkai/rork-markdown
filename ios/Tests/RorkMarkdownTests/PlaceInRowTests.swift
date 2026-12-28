@@ -321,21 +321,22 @@ private final class ListOfMessages {
         }
     }
 
-    /// Starts a turn with an animation and returns how far above or below its later place the message is
-    /// at first, or `nil` if it is not on screen.
+    /// Starts a turn with an animation and returns how far above or below its place after the turn the
+    /// message is at first, or `nil` if it is not on screen.
     func distanceAtTheStartOfATurn() async -> CGFloat? {
         UIView.animate(withDuration: 3_600) {
             self.takeNewSize { _ in }
         }
         CATransaction.flush()
         await mainRunLoopSleeps(times: 1)
-        defer { removeAnimations() }
-        guard let cell = view.cellForItem(at: IndexPath(item: Self.row, section: 0)) else {
+        let cell = view.cellForItem(at: IndexPath(item: Self.row, section: 0))
+        guard let message = cell?.layer.presentation(), let list = view.layer.presentation() else {
             return nil
         }
-        let start = cell.layer.presentation() ?? cell.layer
-        let list = view.layer.presentation() ?? view.layer
-        return (start.frame.minY - list.bounds.minY) - (cell.frame.minY - view.bounds.minY)
+        let start = message.frame.minY - list.bounds.minY
+        removeAnimations()
+        await settle()
+        return frameOfMessage.map { start - ($0.minY - view.bounds.minY) }
     }
 
     private func removeAnimations() {
