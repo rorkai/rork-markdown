@@ -101,7 +101,7 @@ internal object CoreLibrary {
 
     external fun documentSetWidth(document: Long, width: Int)
 
-    external fun documentSetVisibleArea(document: Long, top: Int, height: Int)
+    external fun documentSetVisibleArea(document: Long, top: Int, height: Int, anchor: Int)
 
     /** Lays out what the visible area shows, and at first more for a time in nanoseconds. */
     external fun documentLayoutVisible(document: Long, nanoseconds: Long)
@@ -114,7 +114,7 @@ internal object CoreLibrary {
 
     external fun documentHeight(document: Long): Int
 
-    /** Returns how far the text at the top of the visible area moved down since the last call. */
+    /** Returns how far the text at the anchor moved down since the last call. */
     external fun documentTakeShift(document: Long): Int
 
     /** Returns a number that changes when the places of the fragments do. */

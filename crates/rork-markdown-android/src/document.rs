@@ -39,7 +39,7 @@ pub fn functions() -> [NativeMethod; 20] {
         NativeMethod::new(c"documentSetWidth", c"(JI)V", set_width as *const _),
         NativeMethod::new(
             c"documentSetVisibleArea",
-            c"(JII)V",
+            c"(JIII)V",
             set_visible_area as *const _,
         ),
         NativeMethod::new(
@@ -94,9 +94,11 @@ struct Document {
 struct Shown {
     elements: Elements,
     layout: DocumentLayout<Fragment>,
-    /// The height of the area that the view shows, from the anchor of the layout down.
+    /// The height of the area that the view shows.
     visible_height: f64,
-    /// How far the text at the top of the visible area moved down since the view last asked.
+    /// How far the anchor of the layout lies below the top of that area, such as below a bar.
+    anchor_in_view: f64,
+    /// How far the text at the anchor moved down since the view last asked.
     shift: f64,
     /// Whether a view drew the text at any width.
     was_drawn: bool,
@@ -227,6 +229,7 @@ impl Document {
                 elements,
                 layout,
                 visible_height: 0.0,
+                anchor_in_view: 0.0,
                 shift: 0.0,
                 was_drawn: false,
             });
@@ -397,7 +400,7 @@ impl Shown {
     }
 
     fn visible_area(&self) -> Range<f64> {
-        let top = self.layout.anchor();
+        let top = self.layout.anchor() - self.anchor_in_view;
         top..top + self.visible_height
     }
 
@@ -733,16 +736,25 @@ unsafe extern "system" fn set_visible_area(
     document: i64,
     top: i32,
     height: i32,
+    anchor: i32,
 ) {
     // SAFETY: As in `append`.
     unsafe {
         call(environment, |_| {
             with_document(document, |document| {
                 if let Some(shown) = &mut document.shown {
-                    shown.visible_height = f64::from(height);
+                    let below_anchor = top + height - anchor;
+                    let height = f64::from(height);
+                    shown.visible_height = height;
+                    shown.anchor_in_view = f64::from(anchor - top);
+                    let below_anchor = if below_anchor > 0 {
+                        f64::from(below_anchor)
+                    } else {
+                        height
+                    };
                     shown
                         .layout
-                        .set_visible_area(f64::from(top), f64::from(height));
+                        .set_visible_area(f64::from(anchor), below_anchor);
                 }
                 Ok(())
             })
@@ -826,7 +838,7 @@ unsafe extern "system" fn height(
     }
 }
 
-/// Returns how far the text at the top of the visible area moved down since the last call.
+/// Returns how far the text at the anchor moved down since the last call.
 unsafe extern "system" fn take_shift(
     environment: *mut RawEnvironment,
     _library: Reference,
