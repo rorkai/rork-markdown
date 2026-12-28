@@ -4902,9 +4902,9 @@ private final class ScrollAnchor {
     /// Returns whether the list has moved the content offset with the row of ``placeInRow`` or because rows
     /// took new heights.
     ///
-    /// UIKit moves the offset by the growth of the rows above and of the row itself. A layout can move it
-    /// for a row below too, by as much as the content grows. UIKit can also undo a move to the end that it
-    /// made in the turn. Any other move is a scroll of the app.
+    /// UIKit moves the offset by the growth of the rows above, of the row itself, or of both. A layout can
+    /// move it for a row below too, by as much as the content grows. UIKit can also undo a move to the end
+    /// that it made in the turn. Any other move is a scroll of the app.
     private func movedWithPlaceInRow(_ scrollView: UIScrollView) -> Bool {
         guard let placeInRow, let list = scrollView as? UICollectionView, !isTouched(list),
             !list.isDecelerating, let row = frameOfRow(of: placeInRow, in: list)
@@ -4913,10 +4913,11 @@ private final class ScrollAnchor {
         }
         let distance = list.contentOffset.y - placeInRow.offset
         let shift = row.minY - placeInRow.top
-        let shiftOfEnd = row.maxY - placeInRow.top - placeInRow.height
-        let growth =
+        let growth = row.height - placeInRow.height
+        let growthOfContent =
             list.collectionViewLayout.collectionViewContentSize.height - placeInRow.contentHeight
-        return [shift, shiftOfEnd, growth].contains { abs($0) > 0.5 && abs(distance - $0) < 1 }
+        return [shift, growth, shift + growth, growthOfContent]
+            .contains { abs($0) > 0.5 && abs(distance - $0) < 1 }
             || movedBackFromEarlyEnd(by: list.contentOffset.y - (observedOffset ?? 0))
     }
 
@@ -5021,12 +5022,12 @@ private final class ScrollAnchor {
     /// took new heights.
     ///
     /// A layout can move the offset before it has the new heights, so the move first looks like a scroll of
-    /// the app. The heights are there once the content has its new size.
+    /// the app, even to the end. The heights are there once the content has its new size.
     private func returnToPlaceInRow(
         of scrollView: UIScrollView,
         before move: AnchorBeforeMove?
     ) -> Bool {
-        guard isInTurn, placeInRow == nil, let place = move?.placeInRow else {
+        guard isInTurn, placeInRow == nil, let move, let place = move.placeInRow else {
             return false
         }
         placeInRow = place
@@ -5034,6 +5035,8 @@ private final class ScrollAnchor {
             placeInRow = nil
             return false
         }
+        followsEnd = move.followsEnd
+        takesNextChange = move.takesNextChange
         return returnToPlaceInRow(of: scrollView)
     }
 
