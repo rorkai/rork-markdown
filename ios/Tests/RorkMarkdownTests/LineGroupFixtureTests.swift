@@ -9,6 +9,7 @@ func lineGroupFixturesMatchTheirTranscripts() throws {
         .deletingLastPathComponent()
         .deletingLastPathComponent()
         .deletingLastPathComponent()
+        .deletingLastPathComponent()
         .appending(path: "fixtures/display-lists", directoryHint: .isDirectory)
     let manager = FileManager.default
     let cases = try manager.contentsOfDirectory(atPath: directory.path(percentEncoded: false))

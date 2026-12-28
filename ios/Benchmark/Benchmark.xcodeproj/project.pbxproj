@@ -21,7 +21,7 @@
 		9350BE5B086C785F374826E7 /* RorkMarkdownBenchmark.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RorkMarkdownBenchmark.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		48997FBBA5F561D1FC0DD7ED /* TestDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestDocument.swift; sourceTree = "<group>"; };
 		10728C89973B5B0B5FF5E541 /* StreamedDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamedDocument.swift; sourceTree = "<group>"; };
-		BD1CA1C298504D6198642A96 /* DocumentAppends.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DocumentAppends.swift; path = ../StreamChecks/DocumentAppends.swift; sourceTree = SOURCE_ROOT; };
+		BD1CA1C298504D6198642A96 /* DocumentAppends.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DocumentAppends.swift; path = ../Checks/StreamChecks/DocumentAppends.swift; sourceTree = SOURCE_ROOT; };
 		E8051DCC54B11AB49EC86BDB /* documents */ = {isa = PBXFileReference; lastKnownFileType = folder; name = documents; path = ../../fixtures/documents; sourceTree = SOURCE_ROOT; };
 		6F42A8D31C7B4E9095D0B7A6 /* short-documents */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "short-documents"; path = ../../fixtures/short-documents; sourceTree = SOURCE_ROOT; };
 		1E85CC7ABF5CD0F0187ACC7D /* corpus.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = corpus.txt; path = "../../crates/rork-markdown-math/tests/corpus.txt"; sourceTree = SOURCE_ROOT; };
@@ -69,7 +69,7 @@
 				48997FBBA5F561D1FC0DD7ED /* TestDocument.swift */,
 			);
 			name = "Test support";
-			path = ../RorkMarkdownTests;
+			path = ../Tests/RorkMarkdownTests;
 			sourceTree = "<group>";
 		};
 		507D448FC6265CFC3247B584 /* Shared fixtures */ = {

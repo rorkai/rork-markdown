@@ -2,7 +2,7 @@
 set -eu
 unset GREP_OPTIONS GREP_COLOR GREP_COLORS
 
-root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
+root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
 build=.build/xcframework
 header=crates/rork-markdown-ffi/include/rork_markdown.h
 minimum=26.0
@@ -15,7 +15,7 @@ sysroot=$(rustc --print sysroot)
 objcopy="$sysroot/lib/rustlib/$(rustc --print host-tuple)/bin/llvm-objcopy"
 rm -rf "$build/CRorkMarkdown.xcframework" "$build/headers" "$build/slices"
 mkdir -p "$build/headers/CRorkMarkdown" "$build/slices/simulator" "$build/slices/catalyst"
-cp "$header" ios/CRorkMarkdown/module.modulemap "$build/headers/CRorkMarkdown/"
+cp "$header" ios/Sources/CRorkMarkdown/module.modulemap "$build/headers/CRorkMarkdown/"
 exports="$build/exports.txt"
 grep -E '^[A-Za-z].*[ *]rmd_[a-z0-9_]+\(' "$header" | sed -E 's/^.*[ *](rmd_[a-z0-9_]+)\(.*$/_\1/' | sort -u > "$exports"
 count=$(wc -l < "$exports" | tr -d ' ')
@@ -89,7 +89,7 @@ for target in $targets; do
     library="$slice/librork_markdown.a"
     mkdir -p "$slice"
     IPHONEOS_DEPLOYMENT_TARGET=$minimum rustc --edition 2024 --crate-type lib --emit obj -C opt-level=s \
-        --target "$target" -o "$slice/fstat.o" ios/CRorkMarkdown/fstat.rs
+        --target "$target" -o "$slice/fstat.o" ios/Sources/CRorkMarkdown/fstat.rs
     xcrun ld -r -S -arch "$arch" -platform_version "$platform" "$minimum" "$(xcrun --sdk "$sdk" --show-sdk-version)" \
         -exported_symbols_list "$exports" $(sed 's/^/-u /' "$exports") \
         "$slice/fstat.o" "$build/target/$target/release/librork_markdown_ffi.a" -o "$slice/rork_markdown.o"

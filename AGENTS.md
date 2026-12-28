@@ -4,7 +4,7 @@ rork-markdown renders streaming Markdown and is written from scratch on one Rust
 
 These choices are settled. A Rust core under `crates/` holds the parser, the streaming state, TeX math and the text layout, and exposes them through a C ABI and, for Kotlin, through the Java Native Interface. The core lays out all text, and the library uses no TextKit. The Swift package renders on top of the core, uses Swift 6 with complete strict concurrency checking, supports iOS 26 and later and builds with Swift Package Manager. The Android library builds with Gradle and the Android Gradle Plugin into an AAR, and its renderer can use the same core later.
 
-The repository contains no C or C++ of its own. The one exception is the C header that cbindgen generates for the core, and it holds only declarations. Rust crates take no build dependency on C either, such as `cc`, `cmake` or `bindgen`. The top-level folders are settled too. `crates/` holds only Rust, `ios/` holds the Swift package's sources, tests and demo apps, and `android/` holds the Gradle project. `xtask/` holds the repository checks that every platform shares, as a Rust crate that `cargo xtask` runs. Fixtures that tests in more than one language read live in `fixtures/`. `Package.swift` stays at the root, because Swift Package Manager installs a package by URL only from there. Beyond these choices the architecture is open, so treat the code inside these folders as a placeholder, not a design.
+The repository contains no C or C++ of its own. The one exception is the C header that cbindgen generates for the core, and it holds only declarations. Rust crates take no build dependency on C either, such as `cc`, `cmake` or `bindgen`. The top-level folders are settled too. `crates/` holds only Rust, `ios/` holds the Swift package's sources and tests, its apps and its checks, as [its README](ios/README.md) lists, and `android/` holds the Gradle project. `xtask/` holds the repository checks that every platform shares, as a Rust crate that `cargo xtask` runs. Fixtures that tests in more than one language read live in `fixtures/`. `Package.swift` stays at the root, because Swift Package Manager installs a package by URL only from there. Beyond these choices the architecture is open, so treat the code inside these folders as a placeholder, not a design.
 
 ## Nothing internal
 
@@ -19,7 +19,7 @@ Use invented names such as `example.com` and Acme, and name the company only as 
 
 ## Before you change anything
 
-Run `make setup` once after cloning. It installs the tools that `mise.toml` pins, points Git at the hooks in `.githooks` and builds the checks in `xtask` and `ios/CheckSwift`. `make check` runs the same lint, builds, tests and documentation build as CI, with the iOS tests on one simulator. CI also checks each pull request's title and description, and the message of each of its commits. [CONTRIBUTING.md](CONTRIBUTING.md) lists the other commands.
+Run `make setup` once after cloning. It installs the tools that `mise.toml` pins, points Git at the hooks in `.githooks` and builds the checks in `xtask` and `ios/Tools/CheckSwift`. `make check` runs the same lint, builds, tests and documentation build as CI, with the iOS tests on one simulator. CI also checks each pull request's title and description, and the message of each of its commits. [CONTRIBUTING.md](CONTRIBUTING.md) lists the other commands.
 
 Read the documents that cover your change before you edit.
 
@@ -46,7 +46,7 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 
 ## Review guidelines
 
-`codex review` reads this file when it reviews a branch, as the [pull-request](.agents/skills/pull-request/SKILL.md) skill describes. Judge a change against these rules. The checks in `xtask` and `ios/CheckSwift` and swift-format already check formatting, spelling in files, `//` and `/* */` comments in Swift and Rust, missing doc comments on public API and the punctuation rules of [docs/Writing.md](docs/Writing.md), so leave those to CI.
+`codex review` reads this file when it reviews a branch, as the [pull-request](.agents/skills/pull-request/SKILL.md) skill describes. Judge a change against these rules. The checks in `xtask` and `ios/Tools/CheckSwift` and swift-format already check formatting, spelling in files, `//` and `/* */` comments in Swift and Rust, missing doc comments on public API and the punctuation rules of [docs/Writing.md](docs/Writing.md), so leave those to CI.
 
 ### Prose
 

@@ -23,14 +23,14 @@ let package = Package(
         .target(
             name: "RorkMarkdown",
             dependencies: ["CRorkMarkdown"],
-            path: "ios/RorkMarkdown",
+            path: "ios/Sources/RorkMarkdown",
             resources: [.process("Localizable.xcstrings")],
             swiftSettings: swiftSettings
         ),
         .testTarget(
             name: "RorkMarkdownTests",
             dependencies: ["RorkMarkdown"],
-            path: "ios/RorkMarkdownTests",
+            path: "ios/Tests/RorkMarkdownTests",
             exclude: ["Fixtures"],
             swiftSettings: swiftSettings
         ),

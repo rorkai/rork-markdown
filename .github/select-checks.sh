@@ -12,9 +12,9 @@ if git rev-parse --verify --quiet "$BEFORE^{commit}"; then
   git diff --name-only --no-renames -z "$BEFORE" HEAD > "$RUNNER_TEMP/paths"
   while IFS= read -r -d '' file; do
     case "$file" in
-      docs/*|.typos.toml|.swift-format|README.md|CONTRIBUTING.md|SECURITY.md|AGENTS.md|CLAUDE.md) ;;
+      docs/*|.typos.toml|.swift-format|README.md|ios/README.md|CONTRIBUTING.md|SECURITY.md|AGENTS.md|CLAUDE.md) ;;
       android/*) android=true ;;
-      ios/*|Package.swift) ios=true; swift=true ;;
+      ios/*|.github/codeql/*|Package.swift) ios=true; swift=true ;;
       crates/*|LICENSE|NOTICE|Cargo.*|.cargo/*|rust-toolchain.toml) android=true; rust=true; ios=true ;;
       xtask/*|clippy.toml) rust=true ;;
       fixtures/patches/*) android=true; rust=true ;;

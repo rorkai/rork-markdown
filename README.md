@@ -128,12 +128,12 @@ Markdown(note.text)
 
 ## Documentation
 
-- [Overview](ios/RorkMarkdown/RorkMarkdown.docc/RorkMarkdown.md) says what the view shows, what it leaves out and how to change its look. Its Topics are the list of the public API.
-- [Showing a Conversation](ios/RorkMarkdown/RorkMarkdown.docc/ShowingAConversation.md) shows how a chat in SwiftUI opens at its latest message and stays at its end.
-- [Showing a Conversation in a Collection View](ios/RorkMarkdown/RorkMarkdown.docc/ShowingAConversationInACollectionView.md) does the same for a chat in UIKit, and for a table view.
-- [Showing Math](ios/RorkMarkdown/RorkMarkdown.docc/ShowingMath.md) lists the delimiters and the TeX commands that the view reads.
-- [Showing Images](ios/RorkMarkdown/RorkMarkdown.docc/ShowingImages.md) explains how your app loads the pictures and gives them their size.
-- [Drawing Code Blocks with Your Own Views](ios/RorkMarkdown/RorkMarkdown.docc/DrawingCodeBlocksWithYourOwnViews.md) explains how to show a chart or a diagram in place of a code block.
+- [Overview](ios/Sources/RorkMarkdown/RorkMarkdown.docc/RorkMarkdown.md) says what the view shows, what it leaves out and how to change its look. Its Topics are the list of the public API.
+- [Showing a Conversation](ios/Sources/RorkMarkdown/RorkMarkdown.docc/ShowingAConversation.md) shows how a chat in SwiftUI opens at its latest message and stays at its end.
+- [Showing a Conversation in a Collection View](ios/Sources/RorkMarkdown/RorkMarkdown.docc/ShowingAConversationInACollectionView.md) does the same for a chat in UIKit, and for a table view.
+- [Showing Math](ios/Sources/RorkMarkdown/RorkMarkdown.docc/ShowingMath.md) lists the delimiters and the TeX commands that the view reads.
+- [Showing Images](ios/Sources/RorkMarkdown/RorkMarkdown.docc/ShowingImages.md) explains how your app loads the pictures and gives them their size.
+- [Drawing Code Blocks with Your Own Views](ios/Sources/RorkMarkdown/RorkMarkdown.docc/DrawingCodeBlocksWithYourOwnViews.md) explains how to show a chart or a diagram in place of a code block.
 
 ## How it works
 

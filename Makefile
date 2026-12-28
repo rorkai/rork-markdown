@@ -1,6 +1,6 @@
 SWIFT := xcrun swift
 SWIFT_FORMAT := xcrun swift-format
-CHECK_SWIFT_PACKAGE ?= ios/CheckSwift
+CHECK_SWIFT_PACKAGE ?= ios/Tools/CheckSwift
 CHECK_SWIFT_BUILD ?= $(CHECK_SWIFT_PACKAGE)/.build
 BUILD_CHECK_SWIFT = env $(addprefix -u ,$(shell git rev-parse --local-env-vars)) $(SWIFT) build --package-path "$(CHECK_SWIFT_PACKAGE)" --scratch-path "$(CHECK_SWIFT_BUILD)"
 CHECK_SWIFT = $(BUILD_CHECK_SWIFT) --quiet --product check-swift && "$$($(BUILD_CHECK_SWIFT) --show-bin-path)/check-swift"
@@ -29,8 +29,8 @@ FFI_CRATE := rork-markdown-ffi
 HEADER := crates/$(FFI_CRATE)/include/rork_markdown.h
 CBINDGEN_ARGUMENTS = --config crates/$(FFI_CRATE)/cbindgen.toml --crate $(FFI_CRATE)
 PANIC_BUILD := .build/panics
-PANIC_CHECKS := ios/PanicChecks
-STREAM_CHECKS := ios/StreamChecks
+PANIC_CHECKS := ios/Checks/PanicChecks
+STREAM_CHECKS := ios/Checks/StreamChecks
 STREAM_BUILD := .build/stream
 SIMULATOR_RUST_TARGET := aarch64-apple-ios-sim
 SIMULATOR_SWIFTC = xcrun --sdk iphonesimulator swiftc -target arm64-apple-ios26.0-simulator -O -swift-version 6 -package-name rork_markdown -enable-upcoming-feature ExistentialAny -enable-upcoming-feature InternalImportsByDefault -enable-upcoming-feature MemberImportVisibility
@@ -40,7 +40,7 @@ XCFRAMEWORK := .build/xcframework/CRorkMarkdown.xcframework
 SIMULATOR_SLICE := $(XCFRAMEWORK)/ios-arm64_x86_64-simulator
 NEIGHBOR_CRATE := rork-markdown-neighbor
 LINK_CHECK_BUILD := .build/link-check
-LINK_CHECK_PROJECT := ios/LinkCheck/LinkCheck.xcodeproj
+LINK_CHECK_PROJECT := ios/Checks/LinkCheck/LinkCheck.xcodeproj
 LINK_CHECK_PRODUCTS := $(LINK_CHECK_BUILD)/xcode/Build/Products
 LINK_CHECK_APP := $(LINK_CHECK_PRODUCTS)/Release-iphonesimulator/RorkMarkdownLinkCheck.app
 LINK_CHECK_BINARIES = $(LINK_CHECK_PRODUCTS)/Release-iphoneos/RorkMarkdownLinkCheck.app/RorkMarkdownLinkCheck $(LINK_CHECK_APP)/RorkMarkdownLinkCheck $(LINK_CHECK_PRODUCTS)/Release-maccatalyst/RorkMarkdownLinkCheck.app/Contents/MacOS/RorkMarkdownLinkCheck
@@ -197,7 +197,7 @@ docs: xcframework
 	xcodebuild docbuild -quiet -scheme $(SCHEME) -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DERIVED_DATA) $(WARNINGS_AS_ERRORS) OTHER_DOCC_FLAGS=--warnings-as-errors
 
 xcframework:
-	ios/CRorkMarkdown/build-xcframework.sh
+	ios/Sources/CRorkMarkdown/build-xcframework.sh
 
 release-archive: xcframework
 	mkdir -p $(dir $(RELEASE_ARCHIVE))
@@ -325,7 +325,7 @@ miri:
 	$(CARGO) +$(MIRI_TOOLCHAIN) miri test --locked -p $(FFI_CRATE) --features panic-injection
 
 check-header-import:
-	xcrun swiftc -typecheck -warnings-as-errors -import-objc-header $(HEADER) ios/HeaderImport/HeaderImport.swift
+	xcrun swiftc -typecheck -warnings-as-errors -import-objc-header $(HEADER) ios/Checks/HeaderImport/HeaderImport.swift
 
 check-panics:
 	$(CARGO) build --release --locked -p $(FFI_CRATE) --features panic-injection --target-dir $(PANIC_BUILD)/target

@@ -117,10 +117,11 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 MathCAT 0.7.7
 https://github.com/NSoiffer/MathCAT/tree/v0.7.7
 
-ios/RorkMarkdown/Layout/FormulaNames.swift holds Russian names of characters
-and operator names adapted from the Russian rules in Rules/Languages/ru, and
-ios/RorkMarkdown/Layout/FormulaLabel.swift takes the words that read the parts
-of a formula in Russian from the same rules.
+ios/Sources/RorkMarkdown/Layout/FormulaNames.swift holds Russian names of
+characters and operator names adapted from the Russian rules in
+Rules/Languages/ru, and ios/Sources/RorkMarkdown/Layout/FormulaLabel.swift
+takes the words that read the parts of a formula in Russian from the same
+rules.
 
 MIT License
 
@@ -149,11 +150,12 @@ SOFTWARE.
 Speech Rule Engine 4.1.6
 https://github.com/Speech-Rule-Engine/speech-rule-engine/tree/v4.1.6
 
-ios/RorkMarkdown/Layout/FormulaNames.swift holds English names of characters
-and operator names as its MathSpeak rules for English speak them, and
-ios/RorkMarkdown/Layout/FormulaLabel.swift reads the parts of a formula in
-English with the words of those rules. Speech Rule Engine is available under
-the Apache License 2.0, which LICENSE holds. Its NOTICE reads as follows.
+ios/Sources/RorkMarkdown/Layout/FormulaNames.swift holds English names of
+characters and operator names as its MathSpeak rules for English speak them,
+and ios/Sources/RorkMarkdown/Layout/FormulaLabel.swift reads the parts of a
+formula in English with the words of those rules. Speech Rule Engine is
+available under the Apache License 2.0, which LICENSE holds. Its NOTICE reads
+as follows.
 
 Speech Rule Engine
 Copyright 2014-2018 Volker Sorge

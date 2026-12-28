@@ -13,7 +13,7 @@
 
 /* Begin PBXFileReference section */
 		01CEAE2139ED81D8CF5ED5DA /* RorkMarkdownLinkCheck.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RorkMarkdownLinkCheck.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		8B6D25A6C71971D060F907FD /* CNeighbor.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = CNeighbor.xcframework; path = ../../.build/link-check/CNeighbor.xcframework; sourceTree = SOURCE_ROOT; };
+		8B6D25A6C71971D060F907FD /* CNeighbor.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = CNeighbor.xcframework; path = ../../../.build/link-check/CNeighbor.xcframework; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -104,7 +104,7 @@
 			mainGroup = 07BCBF1677E34C7690F46412;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				E126558DB9249D7B3F192666 /* XCLocalSwiftPackageReference "../.." */,
+				E126558DB9249D7B3F192666 /* XCLocalSwiftPackageReference "../../.." */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 6304E89D498833D4E2521606 /* Products */;
@@ -241,9 +241,9 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		E126558DB9249D7B3F192666 /* XCLocalSwiftPackageReference "../.." */ = {
+		E126558DB9249D7B3F192666 /* XCLocalSwiftPackageReference "../../.." */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = ../..;
+			relativePath = ../../..;
 		};
 /* End XCLocalSwiftPackageReference section */
 
