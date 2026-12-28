@@ -5559,6 +5559,7 @@ private final class ScrollAnchor {
             offset = current
             followsEnd = false
             pendingLayout = nil
+            anchorBeforeMove = nil
             takesNextChange = true
         } else if takesNextChange, waitsForRow, Self.showsWholeContent(scrollView) {
             offset = current
