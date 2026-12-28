@@ -161,6 +161,90 @@ func readerAtTheEndFollowsADocumentThatBeginsOnScreen() async throws {
     }
 }
 
+/// The scroll first stops at the end of the content, because the rows are only estimated.
+///
+/// UIKit finishes it as they take their heights, and it can go to the new end first.
+@MainActor
+@Test(
+    "A document that the app scrolls to stays at the top as the rows take their exact heights",
+    arguments: [0, 40]
+)
+func documentThatTheAppScrollsToStaysAtTheTop(firstStep: CGFloat) async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    list.grow([3: firstStep], andMoveOffsetBy: firstStep)
+    let distance = list.distanceFromTop(ofRow: 2)
+    try #require(distance > 0)
+
+    list.grow([3: 1_000], andMoveOffsetBy: distance)
+    #expect(abs(list.distanceFromTop(ofRow: 2)) < 1)
+    await list.stream(titled(9))
+    #expect(abs(list.distanceFromTop(ofRow: 2)) < 1)
+}
+
+@MainActor
+@Test("A document that the app scrolls to stays at the top if the reader followed the end before")
+func documentThatTheAppScrollsToFromTheEndStaysAtTheTop() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    list.grow([3: 20])
+    list.view.contentOffset.y = list.end
+    let distance = list.distanceFromTop(ofRow: 2)
+    try #require(distance > 0)
+
+    list.grow([3: 1_000], andMoveOffsetBy: distance)
+    await list.stream(titled(9))
+    #expect(abs(list.distanceFromTop(ofRow: 2)) < 1)
+}
+
+@MainActor
+@Test("A reader follows the end after the app scrolls to the last row and the rows grow")
+func readerFollowsTheEndAfterTheAppScrollsToTheLastRow() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+
+    list.grow([3: 20], andMoveOffsetBy: 20)
+    try #require(abs(list.view.contentOffset.y - list.end) < 1)
+    try #require(list.distanceFromTop(ofRow: 2) > 0)
+    await list.stream(titled(9))
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
+@MainActor
+@Test("A reader follows the end after a row grows below them and the app scrolls to the new end")
+func readerFollowsTheEndThatTheAppScrollsToAfterARowGrew() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+
+    await list.layoutDocument { $0.update(text: titled(9), isComplete: false) }
+    list.grow([3: 20])
+    try #require(list.end - list.view.contentOffset.y > 19)
+    list.view.contentOffset.y -= 10
+    list.view.contentOffset.y = list.end
+    list.resizeDocument()
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
+@MainActor
+@Test(
+    "A reader follows the end as a row above them grows and a row or a footer comes below",
+    arguments: [false, true]
+)
+func readerFollowsTheEndAsARowAboveGrowsAndContentComesBelow(addsRow: Bool) async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+
+    if addsRow {
+        list.addRow(height: 52)
+        list.grow([1: 44])
+    } else {
+        list.grow([1: 44], addingBelow: 52)
+    }
+    try #require(list.distanceFromTop(ofRow: 2) > 0)
+    await list.stream(titled(9))
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
 @MainActor
 @Test("A reader who scrolls away from the end of a collection view stays there as rows grow")
 func readerWhoLeftTheEndStaysAsRowsGrow() async throws {
@@ -1142,18 +1226,44 @@ private final class ListWithRowsAroundADocument {
     /// UIKit first moves the offset by the growth of the rows that begin at or above the top of the
     /// visible area. It does not move it for a row above that comes on screen only while other rows
     /// take their heights.
-    func grow(_ growth: [Int: CGFloat], movingOffsetFor rows: Set<Int> = [0, 1, 2, 3]) {
-        let context = UICollectionViewLayoutInvalidationContext()
+    ///
+    /// - Parameters:
+    ///   - growth: The points by which each row grows.
+    ///   - rows: The rows for which UIKit moves the offset.
+    ///   - heightBelow: The height of new content below the rows.
+    func grow(
+        _ growth: [Int: CGFloat],
+        movingOffsetFor rows: Set<Int> = [0, 1, 2, 3],
+        addingBelow heightBelow: CGFloat = 0
+    ) {
         let top = view.contentOffset.y + view.contentInset.top
-        context.contentOffsetAdjustment.y =
+        let distance =
             growth
             .filter { rows.contains($0.key) && layout.top(ofRow: $0.key) <= top }
             .reduce(0) { $0 + $1.value }
+        layout.heightBelow += heightBelow
+        grow(growth, andMoveOffsetBy: distance)
+    }
+
+    /// Changes the heights of rows by the given points after the collection view has moved its offset
+    /// by a distance.
+    func grow(_ growth: [Int: CGFloat], andMoveOffsetBy distance: CGFloat) {
+        let context = UICollectionViewLayoutInvalidationContext()
+        context.contentOffsetAdjustment.y = distance
         for (row, points) in growth {
             layout.heights[row] += points
         }
         offsetToRestore = putsOffsetBack ? view.contentOffset.y : nil
         layout.invalidateLayout(with: context)
+        window.layoutIfNeeded()
+    }
+
+    /// Adds an empty row with a height below the others.
+    func addRow(height: CGFloat) {
+        var snapshot = source.snapshot()
+        snapshot.appendItems([layout.heights.count])
+        layout.heights.append(height)
+        source.apply(snapshot, animatingDifferences: false)
         window.layoutIfNeeded()
     }
 
@@ -1358,8 +1468,11 @@ private enum GrowthOrder: CaseIterable {
 private final class RowLayout: UICollectionViewLayout {
     var heights: [CGFloat] = []
 
+    /// The height of the content below the rows.
+    var heightBelow: CGFloat = 0
+
     override var collectionViewContentSize: CGSize {
-        CGSize(width: 320, height: top(ofRow: heights.count))
+        CGSize(width: 320, height: top(ofRow: heights.count) + heightBelow)
     }
 
     /// Returns the distance from the top of the content to a row, or to its end for the number of
