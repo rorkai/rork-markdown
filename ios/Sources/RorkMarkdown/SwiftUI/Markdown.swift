@@ -161,21 +161,32 @@ public struct Markdown: View {
         width: CGFloat,
         environment: EnvironmentValues
     ) async {
+        if let prepared = await preparedText(text, width: width, environment: environment) {
+            RecentBlockLayouts.shared.keep(prepared)
+        }
+    }
+
+    /// Lays a text out as ``prepareForDisplay(_:width:environment:)`` does, but does not keep it for a
+    /// view.
+    ///
+    /// - Returns: The document, or `nil` if the task was canceled.
+    static func preparedText(
+        _ text: String,
+        width: CGFloat,
+        environment: EnvironmentValues
+    ) async -> RecentBlockLayouts.PreparedText? {
         let style = SharedLayoutStyle.of(MarkdownTheme(MarkdownStyleInputs(environment)))
         let layout = DocumentLayout(width: width, style: style.style, pause: { _ in })
         layout.recentCodeColors = .shared
         layout.highlightsLongCode = false
         layout.codeHighlighter = environment.markdownCodeHighlighter
         layout.setImageRenderer(environment.imageRenderer)
-        let prepared = await DocumentStorage.prepare(
+        return await DocumentStorage.prepare(
             text,
             mathDelimiters: environment.markdownMathDelimiters,
             in: layout,
             style: style
         )
-        if let prepared {
-            RecentBlockLayouts.shared.keep(prepared)
-        }
     }
 
     /// Creates a view that shows a document that a host keeps.

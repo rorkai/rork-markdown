@@ -404,9 +404,11 @@ private struct Documents {
         self.adjustsScroll = adjustsScroll
     }
 
-    /// Lays the documents out, so that each row has its exact height as soon as it appears.
+    /// Lays the documents out, so that each row has its exact height if it appears right after this.
     ///
-    /// Without that, a long document can first show with an estimated height.
+    /// Without that, a long document can first show with an estimated height. A document that is laid
+    /// out ahead waits only five seconds for a view. If all tests run at the same time, laying out the
+    /// rows can take minutes. The documents therefore start to wait only once all of them are ready.
     ///
     /// - Parameters:
     ///   - rows: The number of rows.
@@ -416,13 +418,18 @@ private struct Documents {
         environment.font = font
         environment.dynamicTypeSize = .large
         environment.legibilityWeight = .regular
+        var prepared: [RecentBlockLayouts.PreparedText] = []
         for row in 0..<rows {
-            await Markdown.prepareForDisplay(
+            let document = await Markdown.preparedText(
                 text(ofRow: row),
                 width: listWidth - 2 * Self.sideMargin,
                 environment: environment
             )
+            if let document {
+                prepared.append(document)
+            }
         }
+        prepared.forEach(RecentBlockLayouts.shared.keep)
     }
 
     /// Returns what the cell of a row shows.
