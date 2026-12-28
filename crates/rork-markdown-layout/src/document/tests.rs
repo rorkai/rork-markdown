@@ -54,6 +54,8 @@ impl FragmentLines for Lines {
 
 struct App {
     view: Option<CodeViewKind>,
+    /// The size of every image, or `None` to show its alternative text.
+    image: Option<(f64, f64)>,
     line_height: f64,
     /// Returns the lines of every table row at a width.
     row_lines: Option<fn(f64) -> Lines>,
@@ -76,7 +78,7 @@ impl Host for App {
     }
 
     fn image_size(&mut self, _: &Arc<TextElement>, _: &ImageRequest, _: u32) -> Option<(f64, f64)> {
-        None
+        self.image
     }
 
     fn has_code_views(&self) -> bool {
@@ -134,6 +136,7 @@ impl Page {
             layout: DocumentLayout::new(300.0, Arc::new(style)),
             app: App {
                 view: None,
+                image: None,
                 line_height: LINE_HEIGHT,
                 row_lines: None,
                 has_lines: true,
@@ -318,6 +321,24 @@ fn the_blocks_of_an_awaited_text_have_its_estimated_height() {
     page.push(text);
     assert_eq!(page.blocks().len(), 4);
     assert_near(page.layout.height(), height);
+}
+
+#[test]
+fn an_image_adds_to_an_estimated_height_only_with_a_positive_and_finite_size() {
+    let height = |image| {
+        let mut page = Page::new();
+        page.app.image = image;
+        page.push("![Rain](rain.png)\n");
+        page.layout.height()
+    };
+    let without_size = height(None);
+    assert_near(
+        height(Some((40.0, LINE_HEIGHT + 30.0))),
+        without_size + 30.0,
+    );
+    for (width, height_of_box) in [(40.0, f64::INFINITY), (f64::NAN, 50.0), (0.0, 50.0)] {
+        assert_near(height(Some((width, height_of_box))), without_size);
+    }
 }
 
 #[test]

@@ -1795,10 +1795,11 @@ typedef bool (*RmdFormulaFontsCallback)(void *context, uint32_t font, RmdFormula
  * `maximum_width` points wide, and a line of letters around it is `line_height` points high.
  * `out_width` and `out_height` point to numbers of the core that are 0. The callback writes there
  * the size in points and returns true, or returns false to show the alternative text of the image.
- * The core asks at most once for each image, in the order of the text. It does not ask for one
- * whose address has not arrived, for one in the alternative text of another image, or for one that
- * is nested so deep that the core shows only the text there. It holds no lock while the callback
- * runs. The outputs are valid only during the call.
+ * A size that is not positive and finite counts as false. The core asks at most once for each
+ * image, in the order of the text. It does not ask for one whose address has not arrived, for one
+ * in the alternative text of another image, or for one that is nested so deep that the core shows
+ * only the text there. It holds no lock while the callback runs. The outputs are valid only during
+ * the call.
  */
 typedef bool (*RmdImageSizeCallback)(void *context,
                                      uint32_t image,
@@ -2716,8 +2717,9 @@ typedef struct {
  * image in it. The lines of the paragraph are `maximum_width` points wide, and a line of letters is
  * `line_height` points high. `text_size` is that of the style of the block. `out_width` and
  * `out_height` point to numbers that are 0. The callback writes there the size in points and
- * returns true, or returns false when the image shows its alternative text. The core asks only for
- * images that share their lines with no text.
+ * returns true, or returns false when the image shows its alternative text. A size that is not
+ * positive and finite counts as false. The core asks only for images that share their lines with no
+ * text.
  */
 typedef bool (*RmdEstimatedImageSizeCallback)(void *context,
                                               const RmdTextElement *element,

@@ -11,7 +11,7 @@ use crate::style::{FontTraits, TextStyle};
 
 use super::{
     Attachment, BlockText, Boundaries, Builder, CARRIAGE_RETURN, ImageRequest, LINE_FEED,
-    LINE_SEPARATOR, Link, MAX_DEPTH, add_run, segment_text, source, to_u32,
+    LINE_SEPARATOR, Link, MAX_DEPTH, add_run, box_size, segment_text, source, to_u32,
 };
 
 /// U+FFFC OBJECT REPLACEMENT CHARACTER, which holds the place of an attachment.
@@ -252,7 +252,7 @@ impl Builder<'_> {
             maximum_width: self.line_width,
             line_height,
         };
-        let Some((width, height)) = self.host.image_size(&request) else {
+        let Some((width, height)) = box_size(self.host.image_size(&request)) else {
             let inline = Inline {
                 place: Place::AlternativeText,
                 ..inline
