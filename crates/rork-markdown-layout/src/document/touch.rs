@@ -306,6 +306,13 @@ impl<T: Touchable> DocumentLayout<T> {
     /// a card of its own, so its frames are right only with the cards of all its lines.
     #[must_use]
     pub fn link_at(&self, x: f64, y: f64, cards: &[PlacedCard]) -> Option<TouchedLink<'_>> {
+        let owners = self.owners(y);
+        owners.iter().find_map(|owner| link_in(owner, x, y, cards))
+    }
+
+    /// Returns the fragments that a height belongs to, as [`link_at`](Self::link_at) describes, from
+    /// top to bottom.
+    fn owners(&self, y: f64) -> Vec<FragmentPlace<'_, T>> {
         let mut owners: Vec<FragmentPlace<'_, T>> = Vec::new();
         for place in self.fragments_drawing_in(y..y.next_up()) {
             if let Some(upper) = owners.last() {
@@ -322,7 +329,7 @@ impl<T: Touchable> DocumentLayout<T> {
             owners.clear();
             owners.push(place);
         }
-        owners.iter().find_map(|owner| link_in(owner, x, y, cards))
+        owners
     }
 
     /// Returns the box of a task that a touch at a point means, or `None` when it means none.
@@ -357,7 +364,7 @@ impl<T: Touchable> DocumentLayout<T> {
             cards.iter().any(|card| card.content == content)
         };
         let is_covered = cards.iter().any(|card| card.frame.contains(x, y))
-            || nearby.iter().any(|place| {
+            || self.owners(y).iter().any(|place| {
                 let targets = place.fragment.value.touch_targets();
                 !is_on_card(place) && targets.has_text(x, y - place.top)
             })

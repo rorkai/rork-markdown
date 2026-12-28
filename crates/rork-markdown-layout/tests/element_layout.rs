@@ -620,5 +620,14 @@ fn a_task_reacts_on_all_of_its_box_and_not_on_ink_above_a_line() -> Result {
     let at = |x, y| layout.task_box_at(x, y, &large, &[]).is_some();
     assert!(at(2.0, below - 4.1) && !at(2.0, below - 4.0));
     assert!(at(-1.0, below - 4.0));
+
+    let mut layout = document(&mut platform, "- [ ] a\n\naaa\n");
+    let mut elements = ElementLayouts::new(&mut platform);
+    let job = layout.take_job(&mut elements).ok_or("no job")?;
+    let generation = job.generation();
+    layout.install(job.run(&mut elements), generation, &mut elements);
+    let below = layout.fragments(0.0..100.0).last().ok_or("no text")?.top;
+    assert_eq!(below, 10.0);
+    assert!(layout.task_box_at(10.0, 10.5, &small, &[]).is_some());
     Ok(())
 }
