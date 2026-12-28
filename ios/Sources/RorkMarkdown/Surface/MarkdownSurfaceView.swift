@@ -1261,15 +1261,11 @@ package final class MarkdownSurfaceView: UIView {
         setNeedsLayout()
     }
 
-    /// Whether the document, the view or its row is about to take another height.
-    ///
-    /// A height that stays an estimate until the reader scrolls does not count, such as the one of a
-    /// code block far above that a view of the app shows.
+    /// Whether the document, the view or its row still has to take a height for the current width.
     fileprivate var awaitsHeight: Bool {
         window != nil
-            && (layout?.isIdle == false || layout?.keepsHeightsOffScreen == true
-                || pendingShift != nil || growthBeforeCell != 0 || isRowHeightCheckScheduled
-                || isWaiting)
+            && (layout?.awaitsHeightsForWidth == true || pendingShift != nil
+                || growthBeforeCell != 0 || isRowHeightCheckScheduled || isWaiting)
     }
 
     /// Whether the view sets the offset of the enclosing scroll view after a change of the
@@ -4275,8 +4271,8 @@ private final class ScrollAnchor {
 
     /// The frames after UIKit's animation in which the views still wait for heights.
     ///
-    /// A document that gets new text all the time is never done, and neither is one whose highlighter
-    /// takes long. The host has its end back after these frames then.
+    /// A very long document can take longer for all of its heights. The host has its end back after these
+    /// frames then.
     private static let mostFramesAfterTurn = 30
 
     /// The frames that are left until the host has its end back.
@@ -4762,6 +4758,7 @@ private final class ScrollAnchor {
             take(from: scrollView)
         }
         width = scrollView.bounds.width
+        anchorBeforeMove = nil
         observedOffset = scrollView.contentOffset.y
         isSettlingAtNewWidth = true
         Task { [weak self] in
@@ -4786,22 +4783,28 @@ private final class ScrollAnchor {
 
     /// Gives the end back to the host once no document waits for a height, or after
     /// ``mostFramesAfterTurn`` without UIKit's animation of the turn.
+    ///
+    /// The views compare the heights of their rows at the same frame, and the decision comes after that.
+    /// Otherwise it would wait for one more frame, and new text could move the scroll view in it.
     private func endTurn(of scrollView: UIScrollView) {
         NextFrame.main.schedule { [weak self, weak scrollView] in
-            guard let self else {
-                return
+            Task {
+                self?.endTurnOrWait(in: scrollView)
             }
-            framesLeftInTurn -= 1
-            if let scrollView, scrollView.animatesWidth {
-                framesLeftInTurn = Self.mostFramesAfterTurn
-                endTurn(of: scrollView)
-            } else if let scrollView, framesLeftInTurn > 0,
-                views.allObjects.contains(where: \.awaitsHeight)
-            {
-                endTurn(of: scrollView)
-            } else {
-                keepsEndAtNewWidth = false
-            }
+        }
+    }
+
+    private func endTurnOrWait(in scrollView: UIScrollView?) {
+        framesLeftInTurn -= 1
+        if let scrollView, scrollView.animatesWidth {
+            framesLeftInTurn = Self.mostFramesAfterTurn
+            endTurn(of: scrollView)
+        } else if let scrollView, framesLeftInTurn > 0,
+            views.allObjects.contains(where: \.awaitsHeight)
+        {
+            endTurn(of: scrollView)
+        } else {
+            keepsEndAtNewWidth = false
         }
     }
 
@@ -5214,7 +5217,8 @@ private final class ScrollAnchor {
     ///
     /// UIKit moves the offset first, by the growth of the rows that begin at or above the top of
     /// the visible area. It then changes the size of the content by the growth of every row. A
-    /// reader who followed the end before the move still does.
+    /// reader who followed the end before the move still does. A move from before a new width does not
+    /// tell anything about the rows at that width, so it does not count there.
     ///
     /// UIKit also moves the offset first when it finishes a scroll by the app to a row below others
     /// that it has only estimated (iOS 26.5 simulator, 2026-12-28). Until then, that scroll stops at the
@@ -5274,8 +5278,9 @@ private final class ScrollAnchor {
             lastEnd = end
             movedToEndInBounce = true
         }
-        if let earlier = anchorBeforeMove, let list = scrollView as? UICollectionView {
-            anchorBeforeMove = nil
+        let earlier = isAtOtherWidth(than: scrollView) ? nil : anchorBeforeMove
+        anchorBeforeMove = nil
+        if let earlier, let list = scrollView as? UICollectionView {
             let top =
                 list.contentOffset.y - recognizedGrowth - earlier.distance
                 + list.adjustedContentInset.top

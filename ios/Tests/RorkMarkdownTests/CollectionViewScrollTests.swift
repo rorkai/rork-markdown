@@ -1114,7 +1114,7 @@ func appThatUndoesTheMoveForButtonsGlidesToTheEnd() async throws {
     #expect(abs(list.view.contentOffset.y - offset) < 1)
 }
 
-/// The list also gives its end back if a document does not get its height soon after the turn.
+/// The document gets new text in every frame after the turn, which is not a height for the new width.
 @MainActor
 @Test("A list stays at its end in a turn in which a document grows, and then leaves it to the app")
 func listStaysAtItsEndDuringATurnAndThenLeavesItToTheApp() async throws {
@@ -1129,19 +1129,53 @@ func listStaysAtItsEndDuringATurnAndThenLeavesItToTheApp() async throws {
     await mainRunLoopSleeps(times: 2)
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
 
-    list.waitForEditOfTheDocument()
     list.view.layer.removeAllAnimations()
-    for _ in 0..<35 {
-        await withCheckedContinuation { continuation in
-            NextFrame.main.schedule {
-                continuation.resume()
-            }
-        }
+    for count in 10...12 {
+        await list.stream(titled(count))
+        list.waitForEditOfTheDocument()
+        await showFrames(1)
     }
     let offset = list.view.contentOffset.y
-    await list.stream(titled(10))
+    await list.stream(titled(13))
     try #require(list.distanceFromTop(ofRow: 2) > 0)
     #expect(list.view.contentOffset.y == offset)
+}
+
+/// A paragraph that is too long for the main actor keeps its earlier height until a job lays it out.
+@MainActor
+@Test("A list leaves its end to the app soon after a turn, even while a document lacks heights")
+func listLeavesItsEndToTheAppIfADocumentTakesLongAfterATurn() async throws {
+    let jobs = HeldJobs(isHolding: false)
+    let list = try await ListWithRowsAroundADocument(leavesEndToHost: true, jobs: jobs)
+    let count = DocumentLayout.largestSynchronousElement / 5
+    await list.stream(String(repeating: "Water ", count: count))
+    list.scrollToEnd()
+    jobs.isHolding = true
+    list.setWidth(200)
+    try #require(jobs.isHoldingAJob)
+    await showFrames(3)
+    list.grow([3: 20])
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+
+    await showFrames(35)
+    try #require(jobs.isHoldingAJob)
+    let offset = list.view.contentOffset.y
+    list.grow([3: 20])
+    #expect(list.view.contentOffset.y == offset)
+}
+
+/// The bottom inset gets smaller in a turn, and an app that moves the offset by that is past the end.
+///
+/// The list then also gets less tall, so the offset is above the end again.
+@MainActor
+@Test("A list stays at its end in a turn right after the app has scrolled past the end")
+func listStaysAtItsEndInATurnAfterAScrollPastTheEnd() async throws {
+    let list = try await ListWithRowsAroundADocument(leavesEndToHost: true)
+    list.scrollToEnd()
+    list.view.contentOffset.y = list.end + 30
+    list.setSize(CGSize(width: 480, height: 320))
+    list.grow([3: 20])
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
 }
 
 @MainActor
@@ -1305,7 +1339,7 @@ private final class ListWithRowsAroundADocument {
     private let surface = MarkdownSurfaceView()
     private let surfaceBelow = MarkdownSurfaceView()
     private let window: UIWindow
-    private let document = DocumentStorage(width: 320, style: TextSize.standard.style)
+    private let document: DocumentStorage
     private let documentBelow = DocumentStorage(width: 320, style: TextSize.standard.style)
     private let source: UICollectionViewDiffableDataSource<Int, Int>
 
@@ -1324,7 +1358,17 @@ private final class ListWithRowsAroundADocument {
     private var offsetToRestore: CGFloat?
     private var contentSizeObservation: NSKeyValueObservation?
 
-    init(hasDocumentBelow: Bool = false, leavesEndToHost: Bool = false) async throws {
+    init(
+        hasDocumentBelow: Bool = false,
+        leavesEndToHost: Bool = false,
+        jobs: HeldJobs? = nil
+    ) async throws {
+        let jobs = jobs ?? HeldJobs(isHolding: false)
+        document = DocumentStorage(
+            width: 320,
+            style: TextSize.standard.style,
+            schedule: jobs.schedule
+        )
         window = try makeWindow()
         view = TouchedCollectionView(
             frame: CGRect(x: 0, y: 0, width: 320, height: 480),
@@ -1431,8 +1475,14 @@ private final class ListWithRowsAroundADocument {
     /// Gives the collection view and the document another width and leaves the rows at their
     /// heights.
     func setWidth(_ width: CGFloat) {
-        view.frame.size.width = width
-        surface.frame.size.width = width
+        setSize(CGSize(width: width, height: view.frame.height))
+    }
+
+    /// Gives the collection view another size and the document its width, and leaves the rows at their
+    /// heights.
+    func setSize(_ size: CGSize) {
+        view.frame.size = size
+        surface.frame.size.width = size.width
         window.layoutIfNeeded()
     }
 
