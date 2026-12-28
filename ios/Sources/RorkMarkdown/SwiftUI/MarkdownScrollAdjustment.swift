@@ -38,13 +38,15 @@ public struct MarkdownScrollAdjustment: Equatable, Sendable {
     /// to follow the end.
     ///
     /// Use this if your app follows a growing text in its own way, for example with an animation. A
-    /// reader is at the end from the moment when the scroll view reaches the end of its content until
-    /// the reader or your app scrolls up. The views leave the scroll view alone all that time, also
-    /// while your app is still moving it to an end that has grown.
+    /// reader is at the end from the moment when the scroll view reaches the end of its content. That
+    /// lasts until the reader scrolls up, or until your app scrolls to above the end that the scroll
+    /// view had reached. The views leave the scroll view alone all that time, also while your app is
+    /// still moving it to an end that has grown.
     ///
     /// The views do move it for that reader if the scroll view gets another width, for example because
     /// the phone turns. They keep the end in place until the documents on the screen have their
-    /// heights for the new width. Pause your own scrolling during the turn.
+    /// heights for the new width, but for at most 30 frames after UIKit's animation. Pause your own
+    /// scrolling during the turn.
     ///
     /// In a `UITableView`, the views do nothing, because the table view keeps the place itself.
     public static let scrollPosition = MarkdownScrollAdjustment(moves: .scrollPosition)

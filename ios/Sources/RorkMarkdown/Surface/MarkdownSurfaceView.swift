@@ -1268,7 +1268,7 @@ package final class MarkdownSurfaceView: UIView {
     fileprivate var awaitsHeight: Bool {
         window != nil
             && (layout?.isIdle == false || layout?.keepsHeightsOffScreen == true
-                || pendingShift != nil || rowHeightCheck.isPending)
+                || pendingShift != nil || isRowHeightCheckScheduled || isUrgent)
     }
 
     /// Whether the view sets the offset of the enclosing scroll view after a change of the
@@ -4275,8 +4275,11 @@ private final class ScrollAnchor {
     /// The frames after UIKit's animation in which the views still wait for heights.
     ///
     /// A document that gets new text all the time is never done, and neither is one whose highlighter
-    /// takes long. The host has its end back after half a second then.
+    /// takes long. The host has its end back after these frames then.
     private static let mostFramesAfterTurn = 30
+
+    /// The frames that are left until the host has its end back.
+    private var framesLeftInTurn = 0
 
     /// The end of the content when the reader was last at it or past it.
     ///
@@ -4284,9 +4287,12 @@ private final class ScrollAnchor {
     /// not raise it, even if the scroll view is at the new end, because SwiftUI moves a `List` there
     /// for a moment before the finger moves it back (iOS 27.2 simulator, 2026-12-24).
     ///
-    /// If the host scrolls to the end, this is the offset that the reader or the host last chose on the
-    /// way there. A move of UIKit does not raise it, because the host can undo that move.
+    /// If the host scrolls to the end, a move of UIKit to a new end raises it only once a document
+    /// changes again, because the host can undo that move and glide there itself.
     private var lastEnd: CGFloat = 0
+
+    /// The largest offset since the reader last took hold of the scroll view.
+    private var largestOffsetOfReader: CGFloat = 0
 
     /// Whether a scroll view that bounces back has moved to its new end as its content grew.
     private var movedToEndInBounce = false
@@ -4635,6 +4641,7 @@ private final class ScrollAnchor {
         movedToEndInBounce = false
         followsOtherContent = false
         pendingLayout = nil
+        largestOffsetOfReader = scrollView.contentOffset.y
         take(from: scrollView)
         observedOffset = scrollView.contentOffset.y
         for view in views.allObjects {
@@ -4764,24 +4771,29 @@ private final class ScrollAnchor {
         if !scrollView.isListOrTable {
             returnToEnd()
         }
+        framesLeftInTurn = Self.mostFramesAfterTurn
         guard !keepsEndAtNewWidth else {
             return
         }
         keepsEndAtNewWidth = true
-        endTurn(of: scrollView, within: Self.mostFramesAfterTurn)
+        endTurn(of: scrollView)
     }
 
-    /// Gives the end back to the host once no document waits for a height, or after a number of frames
-    /// without UIKit's animation of the turn.
-    private func endTurn(of scrollView: UIScrollView, within frames: Int) {
+    /// Gives the end back to the host once no document waits for a height, or after
+    /// ``mostFramesAfterTurn`` without UIKit's animation of the turn.
+    private func endTurn(of scrollView: UIScrollView) {
         NextFrame.main.schedule { [weak self, weak scrollView] in
             guard let self else {
                 return
             }
+            framesLeftInTurn -= 1
             if let scrollView, scrollView.animatesWidth {
-                endTurn(of: scrollView, within: Self.mostFramesAfterTurn)
-            } else if let scrollView, frames > 1, views.allObjects.contains(where: \.awaitsHeight) {
-                endTurn(of: scrollView, within: frames - 1)
+                framesLeftInTurn = Self.mostFramesAfterTurn
+                endTurn(of: scrollView)
+            } else if let scrollView, framesLeftInTurn > 0,
+                views.allObjects.contains(where: \.awaitsHeight)
+            {
+                endTurn(of: scrollView)
             } else {
                 keepsEndAtNewWidth = false
             }
@@ -5654,6 +5666,9 @@ private final class ScrollAnchor {
         }
         followsEnd = followsEnd && !hasSelection
         observedOffset = current
+        if leavesEndToHost, followsEnd, current >= Self.end(of: scrollView, growth: 0) - 1 {
+            lastEnd = current
+        }
     }
 
     /// Returns whether the Markdown views set the offset of the scroll view after their changes.
@@ -5781,7 +5796,7 @@ private final class ScrollAnchor {
         guard movesOffset(of: scrollView, hasSelection: hasSelection) else {
             offset = scrollView.contentOffset.y
             if leavesEndToHost {
-                lastEnd = min(lastEnd, offset)
+                lastEnd = min(lastEnd, Self.end(of: scrollView, growth: 0))
             }
             return
         }
@@ -5826,12 +5841,16 @@ private final class ScrollAnchor {
     /// last end that they were at. A reader who was above the end when the finger lifted also
     /// leaves it once the scroll view decelerates upward.
     ///
+    /// If the host scrolls to the end, it can be on its way there for many frames. A reader then
+    /// leaves the end with any scroll up, and the host with one to above the last end.
+    ///
     /// All checks allow for a point, because UIKit rounds the offset to whole pixels.
     private func take(from scrollView: UIScrollView) {
         offset = scrollView.contentOffset.y
         viewAtEarlierWidth = nil
         let end = Self.end(of: scrollView, growth: 0)
         let isMovedByReader = isTouched(scrollView) || scrollView.isDecelerating
+        largestOffsetOfReader = max(largestOffsetOfReader, offset)
         if offset >= end - 1, isMovedByReader || offset <= end + 1 {
             followsEnd = !Self.isTableViewAtTop(scrollView)
             lastEnd = end
@@ -5839,12 +5858,11 @@ private final class ScrollAnchor {
         } else if isAboveEndAfterTouch {
             followsEnd =
                 followsEnd && scrollView.isDecelerating && offset >= observedOffset ?? offset
-        } else {
+        } else if leavesEndToHost {
             followsEnd =
-                followsEnd && (isMovedByReader || leavesEndToHost) && offset >= lastEnd - 1
-            if leavesEndToHost, followsEnd {
-                lastEnd = max(lastEnd, offset)
-            }
+                followsEnd && offset >= (isMovedByReader ? largestOffsetOfReader : lastEnd) - 1
+        } else {
+            followsEnd = followsEnd && isMovedByReader && offset >= lastEnd - 1
         }
         isScrollToEndUnfinished = false
         takesNextChange = false
