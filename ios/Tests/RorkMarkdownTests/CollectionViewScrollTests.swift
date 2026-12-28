@@ -1164,6 +1164,24 @@ func listLeavesItsEndToTheAppIfADocumentTakesLongAfterATurn() async throws {
     #expect(list.view.contentOffset.y == offset)
 }
 
+/// A layout can move the offset for the growth of a row below, too.
+@MainActor
+@Test(
+    "A row without a document stays in place if the list moves before another row takes its height",
+    arguments: [0, 3]
+)
+func rowStaysInPlaceIfTheListMovesBeforeTheRows(row: Int) async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToTop(of: 1)
+    list.setSize(CGSize(width: 480, height: 320))
+    try #require(abs(list.distanceFromTop(ofRow: 1)) < 1)
+    list.view.contentOffset.y += 60
+    list.grow([row: 60], movingOffsetFor: [])
+    #expect(abs(list.distanceFromTop(ofRow: 1)) < 1)
+    list.grow([0: 30], movingOffsetFor: [])
+    #expect(abs(list.distanceFromTop(ofRow: 1)) < 1)
+}
+
 /// The bottom inset gets smaller in a turn, and an app that moves the offset by that is past the end.
 ///
 /// The list then also gets less tall, so the offset is above the end again.

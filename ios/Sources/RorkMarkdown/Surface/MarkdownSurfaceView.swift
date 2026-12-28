@@ -4364,6 +4364,7 @@ private final class ScrollAnchor {
         let isTextBelowBar: Bool
         let anchor: CGFloat
         let rowCount: Int
+        let placeInRow: PlaceInRow?
 
         /// Whether the latest move went past the end, and not by the growth of rows above the reader.
         var wentPastEnd: Bool
@@ -4610,6 +4611,9 @@ private final class ScrollAnchor {
         /// The content offset when the views last returned to the row, which the end of the content can
         /// keep above the place.
         var offset: CGFloat
+
+        /// The height of the content in the layout when the views last returned to the row.
+        var contentHeight: CGFloat
     }
 
     /// The place in the row without a Markdown view that the reader saw first before the collection view
@@ -4874,20 +4878,20 @@ private final class ScrollAnchor {
             earlierBarHeight: barHeightAtWidth,
             top: row.frame.minY,
             height: row.frame.height,
-            offset: list.contentOffset.y
+            offset: list.contentOffset.y,
+            contentHeight: list.collectionViewLayout.collectionViewContentSize.height
         )
         startTurn(of: list)
     }
 
-    /// Returns the row of ``placeInRow`` in the layout that the collection view shows next, or `nil` until
-    /// the place knows the rows that the app has added or removed.
-    private func frameOfPlaceInRow(in list: UICollectionView) -> CGRect? {
-        guard let placeInRow, Self.rowCount(of: list) == placeInRow.rowCount,
-            Self.hasRow(at: placeInRow.indexPath, in: list)
+    /// Returns the row of a place in the layout that the collection view shows next, or `nil` until the
+    /// place knows the rows that the app has added or removed.
+    private func frameOfRow(of place: PlaceInRow, in list: UICollectionView) -> CGRect? {
+        guard Self.rowCount(of: list) == place.rowCount, Self.hasRow(at: place.indexPath, in: list)
         else {
             return nil
         }
-        return list.collectionViewLayout.layoutAttributesForItem(at: placeInRow.indexPath)?.frame
+        return list.collectionViewLayout.layoutAttributesForItem(at: place.indexPath)?.frame
     }
 
     private static func hasRow(at indexPath: IndexPath, in list: UICollectionView) -> Bool {
@@ -4895,23 +4899,24 @@ private final class ScrollAnchor {
             && indexPath.item < list.numberOfItems(inSection: indexPath.section)
     }
 
-    /// Returns whether UIKit has moved the content offset with the row of ``placeInRow`` after a row took a
-    /// new height.
+    /// Returns whether the list has moved the content offset with the row of ``placeInRow`` or because rows
+    /// took new heights.
     ///
-    /// The reader sees the row at the same place then. If the row itself has another height, UIKit moves
-    /// the offset by the difference first. It can also undo a move to the end that it made in the turn.
-    /// If the row is where it was, the app has scrolled.
+    /// UIKit moves the offset by the growth of the rows above and of the row itself. A layout can move it
+    /// for a row below too, by as much as the content grows. UIKit can also undo a move to the end that it
+    /// made in the turn. Any other move is a scroll of the app.
     private func movedWithPlaceInRow(_ scrollView: UIScrollView) -> Bool {
         guard let placeInRow, let list = scrollView as? UICollectionView, !isTouched(list),
-            !list.isDecelerating, let row = frameOfPlaceInRow(in: list)
+            !list.isDecelerating, let row = frameOfRow(of: placeInRow, in: list)
         else {
             return false
         }
-        let growth = row.height - placeInRow.height
+        let distance = list.contentOffset.y - placeInRow.offset
         let shift = row.minY - placeInRow.top
-        let distance = list.contentOffset.y - placeInRow.offset - shift
-        return abs(shift) > 0.5 && abs(distance) < 1
-            || abs(growth) > 0.5 && abs(distance - growth) < 1
+        let shiftOfEnd = row.maxY - placeInRow.top - placeInRow.height
+        let growth =
+            list.collectionViewLayout.collectionViewContentSize.height - placeInRow.contentHeight
+        return [shift, shiftOfEnd, growth].contains { abs($0) > 0.5 && abs(distance - $0) < 1 }
             || movedBackFromEarlyEnd(by: list.contentOffset.y - (observedOffset ?? 0))
     }
 
@@ -4983,8 +4988,8 @@ private final class ScrollAnchor {
     /// - Returns: `false` if the place is not in such a row, or if the app or the reader has scrolled.
     private func returnToPlaceInRow(of scrollView: UIScrollView) -> Bool {
         takeUnobservedScroll(in: scrollView)
-        guard let list = scrollView as? UICollectionView, let row = frameOfPlaceInRow(in: list),
-            var place = placeInRow
+        guard let list = scrollView as? UICollectionView, var place = placeInRow,
+            let row = frameOfRow(of: place, in: list)
         else {
             return false
         }
@@ -5003,12 +5008,33 @@ private final class ScrollAnchor {
         place.top = row.minY
         place.height = row.height
         place.offset = list.contentOffset.y
+        place.contentHeight = list.collectionViewLayout.collectionViewContentSize.height
         placeInRow = place
         if list.startsWidthAnimation {
             endVerticalMoves(in: list)
             list.slideContent(by: barHeight - place.earlierBarHeight)
         }
         return true
+    }
+
+    /// Scrolls to the place in a row that a move of the offset ended, if the list made the move because rows
+    /// took new heights.
+    ///
+    /// A layout can move the offset before it has the new heights, so the move first looks like a scroll of
+    /// the app. The heights are there once the content has its new size.
+    private func returnToPlaceInRow(
+        of scrollView: UIScrollView,
+        before move: AnchorBeforeMove?
+    ) -> Bool {
+        guard isInTurn, placeInRow == nil, let place = move?.placeInRow else {
+            return false
+        }
+        placeInRow = place
+        guard movedWithPlaceInRow(scrollView) else {
+            placeInRow = nil
+            return false
+        }
+        return returnToPlaceInRow(of: scrollView)
     }
 
     /// Starts a turn, which lasts until the documents have their heights for the new width and UIKit has
@@ -5400,7 +5426,7 @@ private final class ScrollAnchor {
         stopMovingWithTextOfOtherView()
         let isAtEnd = followsEnd || wasAtEnd == true
         let view = viewWithText ?? (isAtEnd ? nil : viewInFirstVisibleRow(in: scrollView))
-        guard followsEnd || takesNextChange || view != nil else {
+        guard followsEnd || takesNextChange || view != nil || placeInRow != nil else {
             return nil
         }
         return AnchorBeforeMove(
@@ -5412,6 +5438,7 @@ private final class ScrollAnchor {
             isTextBelowBar: isTextBelowBar,
             anchor: view?.layout?.anchor ?? 0,
             rowCount: viewWithText == nil ? Self.rowCount(of: scrollView) : rowCount,
+            placeInRow: placeInRow,
             wentPastEnd: wentPastEnd
         )
     }
@@ -5537,6 +5564,10 @@ private final class ScrollAnchor {
         }
         let earlier = isAtOtherWidth(than: scrollView) ? nil : anchorBeforeMove
         anchorBeforeMove = nil
+        guard !returnToPlaceInRow(of: scrollView, before: earlier) else {
+            recognizedGrowth = 0
+            return
+        }
         if let earlier, let list = scrollView as? UICollectionView {
             let top =
                 list.contentOffset.y - recognizedGrowth - earlier.distance
