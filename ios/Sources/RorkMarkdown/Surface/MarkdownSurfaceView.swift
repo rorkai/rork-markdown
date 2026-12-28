@@ -5180,9 +5180,10 @@ private final class ScrollAnchor {
             let growthBelow = Self.changedRows(in: list)
                 .reduce(0) { $0 + ($1.cell.frame.minY > top ? $1.growth : 0) }
             let isAtEnd = list.contentOffset.y >= Self.end(of: list, growth: 0) - 1
-            let hadNoPlace = earlier.takesNextChange && !isScrollToEndUnfinished
-            if (earlier.followsEnd || hadNoPlace) && isAtEnd
-                || abs(earlier.distance - growth + growthBelow) < 1
+            let isMoveForRows = abs(earlier.distance - growth + growthBelow) < 1
+            let isScrollOfApp = earlier.takesNextChange && earlier.distance > 1 && !isMoveForRows
+            if isMoveForRows
+                || (earlier.followsEnd || earlier.takesNextChange) && isAtEnd && !isScrollOfApp
             {
                 offset = earlier.offset + earlier.distance
                 followsEnd = earlier.followsEnd
@@ -5191,7 +5192,7 @@ private final class ScrollAnchor {
                 isTextBelowBar = earlier.isTextBelowBar
                 viewWithText?.layout?.anchor = earlier.anchor
                 rowCount = earlier.rowCount
-            } else if earlier.wentPastEnd, isScrollToEndUnfinished {
+            } else if isScrollOfApp && isAtEnd || earlier.wentPastEnd && isScrollToEndUnfinished {
                 take(from: list)
             }
         }

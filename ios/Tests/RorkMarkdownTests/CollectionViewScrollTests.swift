@@ -726,7 +726,8 @@ func documentInACellThatReachesAboveTheListLeavesItAtItsTop() async throws {
     #expect(list.view.contentOffset.y == 0)
 }
 
-/// UIKit finishes the scroll after the rows have their exact heights, and lays the rows out again.
+/// UIKit finishes the scroll once the rows have their exact heights, and then sets the size of the
+/// content again.
 @MainActor
 @Test("A list stays at its end if the app scrolls there before any document in it has changed")
 func listThatTheAppScrollsToItsEndBeforeAnyChangeStaysThere() async throws {
