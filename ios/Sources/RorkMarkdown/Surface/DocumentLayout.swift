@@ -268,6 +268,19 @@ package final class DocumentLayout {
             }
     }
 
+    /// Whether a block still has the height of an earlier width or an estimated one, so that the document
+    /// takes another height without new text.
+    ///
+    /// A layout job for new text does not count. Neither does a renderer's view that has no measurement
+    /// yet, because one far from the visible area waits until the reader scrolls there.
+    package var awaitsHeightsForWidth: Bool {
+        keepsHeightsOffScreen
+            || entries.contains {
+                $0.custom?.isReady != true
+                    && ($0.estimate > 0 || $0.fragmentsWidth.map { $0 != width } ?? false)
+            }
+    }
+
     /// The highlighter that colors code blocks, or `nil` to show code in the code style's color.
     ///
     /// The document calls the highlighter off the main actor each time a line of a code block ends,

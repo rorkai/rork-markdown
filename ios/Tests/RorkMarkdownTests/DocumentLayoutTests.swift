@@ -107,7 +107,11 @@ extension DocumentLayout {
 final class HeldJobs {
     private var starts: [@MainActor @Sendable () -> Void] = []
     private var holdWaiters: [CheckedContinuation<Void, Never>] = []
-    var isHolding = true
+    var isHolding: Bool
+
+    init(isHolding: Bool = true) {
+        self.isHolding = isHolding
+    }
 
     func schedule(_ start: @escaping @MainActor @Sendable () -> Void) {
         if isHolding {

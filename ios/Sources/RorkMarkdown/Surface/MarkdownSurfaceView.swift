@@ -1261,15 +1261,11 @@ package final class MarkdownSurfaceView: UIView {
         setNeedsLayout()
     }
 
-    /// Whether the document, the view or its row is about to take another height.
-    ///
-    /// A height that stays an estimate until the reader scrolls does not count, such as the one of a
-    /// code block far above that a view of the app shows.
+    /// Whether the document, the view or its row still has to take a height for the current width.
     fileprivate var awaitsHeight: Bool {
         window != nil
-            && (layout?.isIdle == false || layout?.keepsHeightsOffScreen == true
-                || pendingShift != nil || growthBeforeCell != 0 || isRowHeightCheckScheduled
-                || isWaiting)
+            && (layout?.awaitsHeightsForWidth == true || pendingShift != nil
+                || growthBeforeCell != 0 || isRowHeightCheckScheduled || isWaiting)
     }
 
     /// Whether the view sets the offset of the enclosing scroll view after a change of the
@@ -4275,8 +4271,8 @@ private final class ScrollAnchor {
 
     /// The frames after UIKit's animation in which the views still wait for heights.
     ///
-    /// A document that gets new text all the time is never done, and neither is one whose highlighter
-    /// takes long. The host has its end back after these frames then.
+    /// A very long document can take longer for all of its heights. The host has its end back after these
+    /// frames then.
     private static let mostFramesAfterTurn = 30
 
     /// The frames that are left until the host has its end back.
