@@ -37,6 +37,8 @@ mod parser;
 mod style;
 #[cfg(target_os = "android")]
 mod system_font;
+#[cfg(target_os = "android")]
+mod table;
 
 use std::any::Any;
 use std::ffi::{CStr, c_void};

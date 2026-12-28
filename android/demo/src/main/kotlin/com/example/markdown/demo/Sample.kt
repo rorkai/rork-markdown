@@ -55,6 +55,14 @@ internal enum class Sample(val text: String) {
         | --- | --- | --- |
         | 1 | The old town with its narrow streets | 9:40 |
         | 2 | Nara | 8:15 |
+
+        #### Trains back to Osaka
+
+        | Train | Platform | Leaves Kyoto | Arrives in Osaka | What to know |
+        | --- | :---: | ---: | ---: | --- |
+        | Rapid | 5 | 17:05 | 17:34 | It stops at every large station, so it is full after work. |
+        | Express | 2 | 18:20 | 18:48 | Seats need a reservation. |
+        | Local | 7 | 19:10 | 20:02 | It runs until midnight. |
         """.trimIndent(),
     ),
     ARABIC(
@@ -93,6 +101,14 @@ internal enum class Sample(val text: String) {
         | --- | --- | --- |
         | 1 | المدينة القديمة | 9:40 |
         | 2 | الجيزة | 8:15 |
+
+        #### قطارات العودة
+
+        | القطار | الرصيف | المغادرة من الجيزة | الوصول إلى القاهرة | ملاحظات |
+        | --- | :---: | --- | --- | --- |
+        | السريع | 5 | 17:05 | 17:34 | يتوقف في كل المحطات الكبيرة، ولذلك يزدحم بعد العمل. |
+        | المكيف | 2 | 18:20 | 18:48 | يحتاج إلى حجز مسبق. |
+        | المحلي | 7 | 19:10 | 20:02 | يعمل حتى منتصف الليل. |
         """.trimIndent(),
     ),
 }
