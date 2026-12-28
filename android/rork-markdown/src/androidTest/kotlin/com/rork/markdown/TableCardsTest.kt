@@ -172,6 +172,41 @@ internal class TableCardsTest {
         }
     }
 
+    /** The blocks of a text that starts over have the same ids as those of the text before. */
+    @Test
+    fun onlyATextThatStartsOverForgetsWhereItsTableIs() {
+        val view = viewOf("")
+        val text = "$TABLE\n- [ ] Pack"
+        TestScreen(view).use { screen ->
+            val document = screen.onScreen { view.document!! }
+            screen.frame { text.chunked(7).forEach(document::append) }
+            screen.drag(-200f, 0f)
+            screen.rest()
+            val offset = screen.onScreen { view.offset() }
+            assertTrue(offset > 0)
+            val changes =
+                listOf<() -> Unit>(
+                    { document.text += " and leave" },
+                    { document.finish() },
+                    { document.text = document.text.replace("[ ]", "[x]") },
+                    { document.append(" soon") },
+                    { document.finish() },
+                    { document.text = document.text.replace("[x]", "[ ]") },
+                    { document.text += " or later" },
+                )
+            for (change in changes) {
+                screen.frame(change)
+                assertEquals(offset, screen.onScreen { view.offset() })
+            }
+
+            screen.drag(-60f, 0f, steps = 3)
+            val id = screen.onScreen { view.card().id }
+            screen.frame { document.text = TABLE.replace("Rapid", "Night") }
+            screen.frames { it < 5 }
+            assertEquals(id to 0, screen.onScreen { view.card().id to view.offset() })
+        }
+    }
+
     @Test
     fun onlyATouchThatDoesNotScrollIsAClick() {
         var clicks = 0

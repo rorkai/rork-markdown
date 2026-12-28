@@ -113,6 +113,7 @@ mod resize;
 mod style;
 #[cfg(test)]
 mod tests;
+mod touch;
 mod view;
 mod visible;
 mod work;
@@ -134,6 +135,10 @@ pub use queue::LayoutJob;
 pub use request::{BlockRequest, ElementRequest, FrameHost, LayoutElements};
 pub use resize::KeptFragments;
 pub use style::{BlockValues, DocumentStyle};
+pub use touch::{
+    CardContent, Frame, PlacedCard, TaskBox, TaskReach, TouchTargets, Touchable, TouchedLink,
+    TouchedTaskBox,
+};
 pub use view::{CodeEvent, CodeViewKind};
 pub use visible::VisibleAreaOptions;
 pub use work::{BlockPlacement, BlockWork, MeasuredRows, TableWork};
@@ -749,13 +754,14 @@ impl<T> DocumentLayout<T> {
     /// bottom.
     ///
     /// Ink such as marks stacked on a letter can reach past the box of its fragment, so a view that
-    /// draws these heights draws these fragments.
+    /// draws these heights draws these fragments. The search among the boxes goes one step of `f64`
+    /// further on each side, because the sums can round to the edge of a box.
     pub fn fragments_drawing_in(
         &self,
         heights: Range<f64>,
     ) -> impl Iterator<Item = FragmentPlace<'_, T>> {
-        let start = heights.start - self.ink_overflow.below;
-        let end = heights.end + self.ink_overflow.above;
+        let start = (heights.start - self.ink_overflow.below).next_down();
+        let end = (heights.end + self.ink_overflow.above).next_up();
         self.fragments(start..end).filter(move |place| {
             let (top, bottom) = vertical_extent(place.top, &place.fragment.metrics);
             bottom > heights.start && top < heights.end

@@ -65,4 +65,7 @@ internal class CardOffsets {
     operator fun set(card: DocumentPlaces.Card, offset: Int) {
         offsets[card.id] = offset
     }
+
+    /** Puts every card back to its start, for a text whose tables can have the ids of these. */
+    fun clear() = offsets.clear()
 }

@@ -24,7 +24,7 @@ const COLUMN_TOLERANCE: f64 = 0.001;
 const IS_LOOSE: u16 = 2;
 
 /// The flag of an item with a box.
-const IS_TASK: u16 = 1;
+pub(crate) const IS_TASK: u16 = 1;
 
 /// The flag of an item with a checked box.
 const IS_CHECKED: u16 = 2;
