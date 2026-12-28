@@ -4607,6 +4607,10 @@ private final class ScrollAnchor {
 
         /// The distance from the top of the row down to the content offset at the latest width.
         var offsetInRow: CGFloat = 0
+
+        /// The content offset when the views last returned to the row, which the end of the content can
+        /// keep above the place.
+        var offset: CGFloat = 0
     }
 
     /// The place in the row without a Markdown view that the reader saw first before the collection view
@@ -4836,9 +4840,11 @@ private final class ScrollAnchor {
             return
         }
         hasLookedForPlaceInRow = true
+        let views = views.allObjects
         if let placeInRow, let cell = placeInRow.cell,
             list.cellForItem(at: placeInRow.indexPath) === cell,
-            cell.frame.height == placeInRow.height
+            cell.frame.height == placeInRow.height,
+            !views.contains(where: { $0.enclosingCell === cell })
         {
             self.placeInRow?.earlierBarHeight = barHeightAtWidth
             return
@@ -4850,7 +4856,6 @@ private final class ScrollAnchor {
             return
         }
         let top = (takesNextChange ? observedOffset ?? offset : offset) + barHeightAtWidth
-        let views = views.allObjects
         let row = list.subviews.lazy
             .compactMap { $0 as? UICollectionViewCell }
             .filter { cell in
@@ -4916,8 +4921,9 @@ private final class ScrollAnchor {
             return false
         }
         let growth = row.height - placeInRow.height
-        let distance = list.contentOffset.y - row.minY - placeInRow.offsetInRow
-        return abs(row.minY - placeInRow.top) > 0.5 && abs(distance) < 1
+        let shift = row.minY - placeInRow.top
+        let distance = list.contentOffset.y - placeInRow.offset - shift
+        return abs(shift) > 0.5 && abs(distance) < 1
             || abs(growth) > 0.5 && abs(distance - growth) < 1
     }
 
@@ -4990,7 +4996,11 @@ private final class ScrollAnchor {
     /// the place stays at its distance from the top of the row, because the row can change its height for
     /// another reason, such as a reader who opens the rest of a message.
     ///
-    /// - Returns: `false` if the place is not in such a row or if the row has gone.
+    /// An app can scroll as soon as the content has another size, before the views learn of it. The row is
+    /// where it was then, and the scroll ends the place.
+    ///
+    /// - Returns: `false` if the place is not in such a row, if the row has gone, or if the app has
+    ///   scrolled.
     private func returnToPlaceInRow(of scrollView: UIScrollView) -> Bool {
         takeUnobservedScroll(in: scrollView)
         guard var placeInRow, let list = scrollView as? UICollectionView else {
@@ -5009,6 +5019,11 @@ private final class ScrollAnchor {
             placeInRow.offsetInRow =
                 placeInRow.partAbove * row.height - placeInRow.distanceFromTop - barHeight
         } else {
+            let isUnchanged = row.minY == placeInRow.top && row.height == placeInRow.height
+            guard !isUnchanged || abs(list.contentOffset.y - placeInRow.offset) <= 0.5 else {
+                take(from: list)
+                return false
+            }
             placeInRow.rowCount = Self.rowCount(of: list)
             if row.height != placeInRow.height {
                 let above = placeInRow.offsetInRow + placeInRow.distanceFromTop + barHeight
@@ -5027,6 +5042,7 @@ private final class ScrollAnchor {
             list.contentOffset.y = target
         }
         observedOffset = list.contentOffset.y
+        self.placeInRow?.offset = list.contentOffset.y
         if list.startsWidthAnimation {
             endVerticalMoves(in: list)
             list.slideContent(by: barHeight - placeInRow.earlierBarHeight)

@@ -95,6 +95,19 @@ struct PlaceInRowTests {
         #expect(abs(distanceAfterScroll - distance + growth) < 1)
     }
 
+    @Test("An app can scroll a list as soon as the content gets shorter below a message")
+    func scrollOfTheAppAsTheContentGetsShorterCounts() async throws {
+        let list = try await ListOfMessages(paragraphs: 1)
+        await list.scroll(toPart: 0.5)
+        await list.turn(isAnimated: false)
+        let distance = try #require(list.distanceFromTop)
+        list.scrollWithNextContentSize = 40
+        await list.change { $0.removeRow(6) }
+        try #require(list.scrollWithNextContentSize == nil)
+        let newDistance = try #require(list.distanceFromTop)
+        #expect(abs(newDistance - distance + 40) < 1)
+    }
+
     @Test(
         "A message stays at its part if the app removes another row in a turn",
         arguments: [0, 6]
@@ -184,6 +197,10 @@ private final class ListOfMessages {
     private let texts: [String]
     private var source: UICollectionViewDiffableDataSource<Int, Int>?
 
+    /// The points by which the list scrolls down when its content next changes its height, or `nil`.
+    var scrollWithNextContentSize: CGFloat?
+    private var contentSizeObservation: NSKeyValueObservation?
+
     /// Creates a collection view on screen, in portrait.
     ///
     /// - Parameters:
@@ -206,6 +223,15 @@ private final class ListOfMessages {
         )
         view.contentInsetAdjustmentBehavior = .never
         view.contentInset.top = barHeight
+        contentSizeObservation = view.observe(\.contentSize, options: [.old, .new]) {
+            [unowned self] _, change in
+            guard change.oldValue?.height != change.newValue?.height else {
+                return
+            }
+            MainActor.assumeIsolated {
+                scrollWithContentSize()
+            }
+        }
         let cells = (0..<Self.rowCount).map { _ in
             UICollectionView.CellRegistration<MessageCell, Int> { [unowned self] cell, _, row in
                 cell.contentConfiguration = content(ofRow: row)
@@ -225,6 +251,15 @@ private final class ListOfMessages {
         await prepareDocuments()
         view.scrollToItem(at: IndexPath(item: Self.row, section: 0), at: .top, animated: false)
         await settle()
+    }
+
+    /// Scrolls before the Markdown views learn of the new size, because they observe it later.
+    private func scrollWithContentSize() {
+        guard let distance = scrollWithNextContentSize else {
+            return
+        }
+        scrollWithNextContentSize = nil
+        view.contentOffset.y += distance
     }
 
     private func content(ofRow row: Int) -> some UIContentConfiguration {
