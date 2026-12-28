@@ -73,9 +73,10 @@ func readerAboveTheEndOfATableViewKeepsUIKitsAnimation() async throws {
 @MainActor
 @Test("A turn of the phone leaves the animated offset alone if all rows fit after it")
 func tableViewWithoutAnythingToScrollKeepsUIKitsAnimation() async throws {
-    let table = try await TableOfDocuments(rows: 5, paragraphs: 1, isWide: true)
+    let table = try await TableOfDocuments(rows: 6, paragraphs: 1, isWide: true)
     try #require(table.end > 0)
     await table.turn()
+    try #require(table.end < 0)
     let keys = try #require(table.keysAtStartOfTurn)
     #expect(!keys.contains { $0.contains("row") })
 }
@@ -84,7 +85,7 @@ func tableViewWithoutAnythingToScrollKeepsUIKitsAnimation() async throws {
 @Test("A turn of the phone leaves the animated offset alone if all rows fit before it")
 func tableViewWithoutAnythingToScrollBeforeKeepsUIKitsAnimation() async throws {
     let table = try await TableOfDocuments(rows: 8, paragraphs: 1)
-    await table.removeLastRows(3)
+    await table.removeLastRows(2)
     try #require(table.end < 0)
     await table.turn()
     try #require(table.end > 0)
@@ -194,10 +195,23 @@ func lastRowOfATableViewStaysAboveAKeyboardDuringATurn() async throws {
     #expect(abs(distance + 336) < 1)
 }
 
+/// A cell that is as tall under the status bar as below it.
+///
+/// UIKit adds the safe area to the margins of a cell under the status bar. The height of a row then depends
+/// on where the row was when UIKit last measured it, and that differs from run to run.
+private final class DocumentCell: UITableViewCell {
+    override var safeAreaInsets: UIEdgeInsets { .zero }
+}
+
 /// A table view whose rows size themselves, with a short question above each document, whose reader
 /// is at the end.
 @MainActor
 private final class TableOfDocuments: NSObject, UITableViewDataSource {
+    /// The margin at both sides of each document.
+    ///
+    /// The default one depends on the version of iOS.
+    private static let sideMargin: CGFloat = 8
+
     let view: UITableView
     private var rows: Int
     private let paragraphs: Int
@@ -213,7 +227,7 @@ private final class TableOfDocuments: NSObject, UITableViewDataSource {
         super.init()
         view.contentInsetAdjustmentBehavior = .never
         view.separatorStyle = .none
-        view.register(UITableViewCell.self, forCellReuseIdentifier: "row")
+        view.register(DocumentCell.self, forCellReuseIdentifier: "row")
         view.dataSource = self
         window.addSubview(view)
         window.isHidden = false
@@ -342,6 +356,7 @@ private final class TableOfDocuments: NSObject, UITableViewDataSource {
         cell.contentConfiguration = UIHostingConfiguration {
             Markdown(text)
         }
+        .margins(.horizontal, Self.sideMargin)
         return cell
     }
 }
