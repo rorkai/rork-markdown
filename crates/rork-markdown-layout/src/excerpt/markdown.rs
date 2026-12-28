@@ -453,9 +453,9 @@ impl MarkdownWriter<'_> {
     /// The Markdown can start or end with white space. The backslash before an escaped character
     /// stays, although no record holds it.
     ///
-    /// A line break stays between two texts of the block, also as the first thing inside an
-    /// element. It goes away at the end of an element, and in a table cell or in code at the start
-    /// of one too.
+    /// A line break at the start of an element stays if the block has text before it and the
+    /// element has text after it. One at the end of an element goes away, and so does a `<br>` tag
+    /// at the start of formatted text in a table cell.
     ///
     /// Italic text inside italic text looks the same as the text around it, and so does struck text
     /// inside struck text. At the start or the end of that text its delimiters would join with
@@ -467,7 +467,7 @@ impl MarkdownWriter<'_> {
         let is_in_cut_link = parent.kind == RecordKind::Link && !self.holds_whole(index);
         let mut text = String::new();
         let mut line_break = String::new();
-        let mut follows_text = self.follows_text;
+        let mut has_text = false;
         let mut end = parent.start;
         let mut children = self.joined.children(index).peekable();
         while let Some(child) = children.next() {
@@ -479,15 +479,11 @@ impl MarkdownWriter<'_> {
             }
             if record.kind == RecordKind::Replaced && self.source(child) == "\n" {
                 line_break.clear();
-                if is_in_code && !text.is_empty() {
-                    line_break.push('\n');
-                } else if !is_in_code && follows_text {
+                if !text.is_empty() || self.follows_text && !is_in_code {
                     let before = self.source_in(child, above.max(self.range.start)..record.start);
-                    line_break.push_str(if before.ends_with('\\') {
-                        "\\\n"
-                    } else {
-                        "  \n"
-                    });
+                    let marks = ["\\", "  "].into_iter();
+                    line_break.extend(marks.filter(|mark| before.ends_with(mark)));
+                    line_break.push('\n');
                 }
                 continue;
             }
@@ -498,15 +494,21 @@ impl MarkdownWriter<'_> {
                 }
                 continue;
             }
+            let inside = Self {
+                range: self.range.clone(),
+                follows_text: self.follows_text || has_text,
+                ..*self
+            };
+            text.push_str(&line_break);
+            line_break.clear();
+            let start = text.len();
             let is_escaped = record.start > above
                 && record.start >= self.range.start
                 && self.code_unit_before(record.start, child) == Some(BACKSLASH);
-            let inside = Self {
-                range: self.range.clone(),
-                follows_text,
-                ..*self
-            };
-            let mut next = if record.kind == RecordKind::Text && !is_in_code {
+            if is_escaped && (place == Place::Table || !is_in_code) {
+                text.push('\\');
+            }
+            if record.kind == RecordKind::Text && !is_in_code {
                 let next = children.peek().map(|next| self.record(*next).start);
                 let cuts = Cuts {
                     start: record.start < self.range.start
@@ -515,26 +517,19 @@ impl MarkdownWriter<'_> {
                         || next.is_some_and(|next| next >= self.range.end),
                     is_in_link: is_in_cut_link,
                 };
-                self.text(child, cuts, is_escaped)
+                text.push_str(&self.text(child, cuts, is_escaped));
             } else if record.kind != RecordKind::Strong
                 && self.enclosing & bit(record.kind) != 0
                 && (text.trim().is_empty() || self.is_blank(children.clone()))
             {
-                inside.inline(child, place)
+                text.push_str(&inside.inline(child, place));
             } else {
-                inside.element(child, is_in_code, place)
-            };
-            if is_escaped && (place == Place::Table || !is_in_code) {
-                next.insert(0, '\\');
+                text.push_str(&inside.element(child, is_in_code, place));
             }
-            let is_blank = next.trim().is_empty();
-            if is_blank && !is_in_code && !line_break.is_empty() {
-                continue;
-            }
-            follows_text |= !is_blank;
-            text.push_str(&line_break);
-            line_break.clear();
-            text.push_str(&next);
+            has_text |= !text[start..].trim().is_empty();
+        }
+        if !has_text && text.contains('\\') {
+            text.retain(|character| !matches!(character, '\\' | '\n'));
         }
         text
     }

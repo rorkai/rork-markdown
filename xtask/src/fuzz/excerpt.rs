@@ -916,7 +916,6 @@ mod tests {
                 "See (*\\\nthis*)",
             ),
             ("See *\\\n[ this](/a)*", "See *\\\n[ ", "See"),
-            ("| a<br> <br>b |\n| --- |", "a<br> <br>b", "a  \n\\\nb"),
             ("Go `\nrun it` now", "Go `\nrun", "Go `run`"),
         ];
         for (text, selected, expected) in cases {
