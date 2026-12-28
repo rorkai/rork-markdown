@@ -539,16 +539,25 @@ public class MarkdownView @JvmOverloads constructor(
     /**
      * Lays out all of the text that a canvas without render nodes shows, such as that of a bitmap,
      * and returns the heights of this text.
+     *
+     * A frame leaves some elements to the job, such as a table row that is too wide for the columns
+     * of the rows before it. A picture has no later frame that shows them, so the whole text is
+     * laid out then. A window without hardware acceleration draws its frames this way too, and there
+     * they wait for the job.
      */
     private fun layoutPicture(core: CoreDocument, canvas: Canvas): Heights {
         measureNewDocument(core)
         canvas.getClipBounds(visible)
+        fun isWhole() = !core.needsLayout(visible.top - textTop, visible.bottom - textTop)
         do {
             val revision = core.revision
             core.layoutArea(visible.top - textTop, visible.bottom - textTop)
             followHeight(core)
-            val isWhole = !core.needsLayout(visible.top - textTop, visible.bottom - textTop)
-        } while (!isWhole && core.revision != revision)
+        } while (!isWhole() && core.revision != revision)
+        if (isHardwareAccelerated && !isWhole()) {
+            core.layout(fonts(), style, contentWidth(width))
+            followHeight(core)
+        }
         return Heights(visible.top - textTop, visible.bottom - textTop)
     }
 

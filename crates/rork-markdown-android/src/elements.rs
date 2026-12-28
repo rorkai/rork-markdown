@@ -1,36 +1,27 @@
 //! The layout of the elements of a document in a style and in the fonts of the system.
 
+use std::any::Any;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use rork_markdown_layout::attributed_text::StyledParagraphs;
-use rork_markdown_layout::block_text::{
-    self, BlockText, BlockTextOptions, Bounds, FormulaKind, ImageRequest, MarkerWidths,
-    MeasuredLine,
+use rork_markdown_layout::block_text::{self, Bounds, ImageRequest, MeasuredLine};
+use rork_markdown_layout::document::{CardInsets, DocumentStyle, ElementRequest, FragmentMetrics};
+use rork_markdown_layout::element_layout::{
+    ElementHost, LaidOutElement, Simplification, TextSources,
 };
-use rork_markdown_layout::content::TextElement;
-use rork_markdown_layout::document::{
-    CardInsets, DocumentStyle, ElementRequest, FragmentMetrics, Host, LayoutElements,
-};
-use rork_markdown_layout::font_state::{
-    CellPlacement, ElementLayout, ElementText, Error, FormulaFonts, RowPlacement, TextFormula,
-};
+use rork_markdown_layout::font_state::{CellPlacement, ElementText, FormulaFonts};
 use rork_markdown_layout::fragment::{FragmentLines, LineStart, RowMetrics, TextRun};
 use rork_markdown_layout::style::{FontTraits, LayoutStyle, StyleFont};
-use rork_markdown_layout::table::{CellWidths, RowWidths, TableColumns, TableMeasures};
+use rork_markdown_layout::table::{TableColumns, TableMeasures};
 use rork_markdown_layout::typesetter::ParagraphStyle;
 
-use crate::drawing::{self, Drawing, Frame, TextShapes};
+use crate::Failure;
+use crate::drawing::{self, Drawing, Frame};
 use crate::font_state::{FontState, FontStyle};
 use crate::style::{self, Color, Sizes};
-
-/// The space to the left of the text of a row and the width of the text.
-///
-/// The cells lie in the columns of the table, which count that space, and each cell breaks its lines
-/// to fit its column.
-const ROW: (f64, f64) = (0.0, f64::INFINITY);
 
 /// What the document keeps for an element that is laid out.
 #[derive(Clone)]
@@ -40,16 +31,6 @@ pub struct Fragment {
     pub card_insets: CardInsets,
     /// Where the lines of the element start, which takes 16 bytes for each line.
     line_starts: Box<[LineStart]>,
-}
-
-impl Fragment {
-    fn new(drawing: Drawing, layout: &ElementLayout, card_insets: &CardInsets) -> Self {
-        Self {
-            drawing,
-            card_insets: card_insets.clone(),
-            line_starts: layout.fragment.line_starts().collect(),
-        }
-    }
 }
 
 impl FragmentLines for Fragment {
@@ -69,18 +50,30 @@ pub enum Stop {
     Set(Arc<AtomicBool>),
 }
 
-/// Lays out elements in one style and in one font state.
+/// The elements of a document in one style and in one font state, which
+/// [`ElementLayouts`](rork_markdown_layout::element_layout::ElementLayouts) lays out.
 #[derive(Clone)]
 pub struct Elements {
     fonts: FontState,
-    sizes: Sizes,
     style: LayoutStyle,
+    /// The style of the elements in a quote, whose tables have the color of its text.
+    quoted_style: LayoutStyle,
     document_style: Arc<DocumentStyle>,
-    marker_widths: Arc<MarkerWidths>,
-    /// The fonts of the style that some text took so far, by their numbers.
-    found: Vec<(u32, FontTraits, Option<StyleFont>)>,
+    style_fonts: StyleFonts,
     narrowed: Option<NarrowedColumns>,
     stop: Stop,
+}
+
+/// Finds the fonts that a text needs while it is built.
+///
+/// It lies apart from the font state, because it notes each font that it finds while the state is
+/// lent to the layout.
+#[derive(Clone)]
+struct StyleFonts {
+    fonts: FontState,
+    sizes: Sizes,
+    /// The fonts that some text took so far, by their numbers in the style.
+    found: Vec<(u32, FontTraits, Option<StyleFont>)>,
 }
 
 /// The columns of the table that got narrower last, which each of its rows takes.
@@ -107,13 +100,19 @@ impl Elements {
             is_missing |= font.is_none();
             font.map_or(0.0, |font| ink(fonts, "x", font).height)
         });
+        let mut quoted_style = style;
+        quoted_style.table.color = Color::QuotedText.number();
+        quoted_style.table_header.color = Color::QuotedText.number();
         (!is_missing).then(|| Self {
             fonts: fonts.clone(),
-            sizes: sizes.clone(),
             style,
+            quoted_style,
             document_style: sizes.document_style(),
-            marker_widths: fonts.state.marker_widths(),
-            found,
+            style_fonts: StyleFonts {
+                fonts: fonts.clone(),
+                sizes: sizes.clone(),
+                found,
+            },
             narrowed: None,
             stop: Stop::Never,
         })
@@ -126,82 +125,15 @@ impl Elements {
 
     /// Returns whether the elements lay out in the fonts of a state and in some sizes.
     pub fn is_for(&self, fonts: &FontState, sizes: &Sizes) -> bool {
-        Arc::ptr_eq(&self.fonts.state, &fonts.state) && self.sizes == *sizes
+        Arc::ptr_eq(&self.fonts.state, &fonts.state) && *self.sizes() == *sizes
     }
 
     pub fn sizes(&self) -> &Sizes {
-        &self.sizes
+        &self.style_fonts.sizes
     }
 
     pub fn document_style(&self) -> Arc<DocumentStyle> {
         Arc::clone(&self.document_style)
-    }
-
-    /// Builds the text of an element and lays it out.
-    ///
-    /// A text that the core refuses takes the style of plain text. One that it refuses then too
-    /// takes no room, because the rest of the document can still show.
-    fn layout<T: Default>(
-        &mut self,
-        request: &ElementRequest<'_>,
-        (inset, width): (f64, f64),
-        layout: impl Fn(&Self, &BlockText, &ElementText<'_>) -> Result<T, Error>,
-    ) -> (BlockText, T) {
-        let marker_widths = Arc::clone(&self.marker_widths);
-        let mut style = self.style;
-        if !request.block.card_insets.quote_rules.is_empty() {
-            style.table.color = Color::QuotedText.number();
-            style.table_header.color = Color::QuotedText.number();
-        }
-        for is_plain_text in [false, true] {
-            let options = BlockTextOptions {
-                cell: None,
-                width,
-                wrapping_width: width,
-                inset,
-                code_colors: &[],
-                source_formulas: &[],
-                shows_images: false,
-                is_plain_text,
-                locates_records: false,
-                marker_widths: &marker_widths,
-            };
-            let Some(text) = BlockText::new(request.element, &style, &options, self) else {
-                continue;
-            };
-            let shapes = TextShapes::new(&text, &self.sizes);
-            let styles: Vec<StyledParagraphs<'_>> = text.paragraphs().collect();
-            let formulas: Vec<TextFormula> = text
-                .formulas
-                .iter()
-                .map(|formula| TextFormula {
-                    range: formula.range.clone(),
-                    identity: formula.identity,
-                    fonts: None,
-                    source_font: formula.source_font,
-                    is_closed: formula.is_closed,
-                    is_display: formula.kind != FormulaKind::Inline,
-                    shows_source: true,
-                })
-                .collect();
-            let input = ElementText {
-                text: &text.text,
-                runs: &text.runs,
-                styles: &styles,
-                formulas: &formulas,
-                shapes: shapes.heights(),
-                cells: &text.cells,
-                left_padding: text.padding.left,
-                right_padding: text.padding.right,
-                is_plain_text,
-                ..ElementText::default()
-            };
-            if let Ok(layout) = layout(self, &text, &input) {
-                drop(styles);
-                return (text, layout);
-            }
-        }
-        (BlockText::default(), T::default())
     }
 
     /// Returns the places of columns that are too wide for their room together.
@@ -211,7 +143,7 @@ impl Elements {
         {
             return Arc::clone(&known.places);
         }
-        let padding = self.sizes.cell_padding;
+        let padding = self.sizes().cell_padding;
         let places: Arc<[_]> = narrowed(columns, padding.left + padding.right, room).into();
         self.narrowed = Some(NarrowedColumns {
             columns: columns.clone(),
@@ -290,7 +222,7 @@ fn ink(fonts: &FontState, text: &str, font: u16) -> Bounds {
     }
 }
 
-impl block_text::Host for Elements {
+impl block_text::Host for StyleFonts {
     fn font(&mut self, font: u32, traits: FontTraits) -> Option<StyleFont> {
         let known = |(number, face, _): &&(u32, FontTraits, Option<StyleFont>)| {
             *number == font && *face == traits
@@ -323,135 +255,97 @@ impl block_text::Host for Elements {
     }
 }
 
-impl Host for Elements {
-    fn card_insets(
+impl ElementHost for Elements {
+    type Fragment = Fragment;
+
+    /// The first attempt already uses the fonts of the system, so there is no style that falls back
+    /// to them.
+    fn sources(
         &mut self,
-        element: &Arc<TextElement>,
-        _: &Arc<DocumentStyle>,
-        width: f64,
-    ) -> Vec<f64> {
-        let marker_widths = Arc::clone(&self.marker_widths);
-        let style = self.style;
-        block_text::card_insets(element, &style, width, &marker_widths, self).unwrap_or_default()
+        element: &ElementRequest<'_>,
+        simplification: Simplification,
+    ) -> Option<TextSources<'_>> {
+        let is_quoted = !element.block.card_insets.quote_rules.is_empty();
+        (simplification != Simplification::SystemFonts).then(|| TextSources {
+            fonts: &self.fonts.state,
+            style: if is_quoted {
+                &self.quoted_style
+            } else {
+                &self.style
+            },
+            code_colors: &[],
+            shows_images: false,
+            text: &mut self.style_fonts,
+            layout: &*self.fonts.fonts,
+        })
     }
 
-    fn image_size(&mut self, _: &Arc<TextElement>, _: &ImageRequest, _: u32) -> Option<(f64, f64)> {
-        None
-    }
-}
-
-impl LayoutElements<Fragment> for Elements {
-    /// Lays out an element with the line spacing of its first paragraph above it, so that the items
-    /// of a list are as far apart as the lines of an item.
-    fn element(&mut self, request: &ElementRequest<'_>) -> (FragmentMetrics, Fragment) {
-        let insets = &request.block.card_insets;
-        let width = request.block.width - insets.right();
-        let (text, layout) = self.layout(request, (insets.left(), width), |elements, _, input| {
-            let fonts = &elements.fonts;
-            fonts.state.layout_element(input, &*fonts.fonts)
-        });
-        let mut drawing = Drawing::default();
-        let shapes = TextShapes::new(&text, &self.sizes);
-        drawing::draw_text(&mut drawing, &text, &layout, &shapes, &self.sizes, width);
-        let fragment = Fragment::new(drawing, &layout, insets);
-        let first = text.paragraphs().next();
-        let line_spacing = first.map(|first| first.style.line_spacing);
-        let leading_spacing = text.leading_spacing + line_spacing.unwrap_or(0.0);
-        (metrics(&layout, leading_spacing), fragment)
-    }
-
-    /// Lays out a row with a line above it, except above the header row.
-    ///
-    /// Until tables scroll, the columns of a table that is wider than its room get narrower, so
-    /// that all of its text shows.
-    fn row(
-        &mut self,
-        request: &ElementRequest<'_>,
-        table: &Arc<TableMeasures>,
-        minimum_height: f64,
-    ) -> (FragmentMetrics, Fragment) {
-        let insets = &request.block.card_insets;
-        let room = insets.left()..request.block.width - insets.right();
-        let padding = self.sizes.cell_padding;
-        let columns = table.columns();
-        let (cells, edges) = if columns.scrolls {
-            (self.narrowed(columns, &room), room)
+    /// Every row has a line above it, except the header row.
+    fn row_metrics(&self, row: &ElementRequest<'_>, table: &TableMeasures) -> RowMetrics {
+        let padding = self.sizes().cell_padding;
+        let border_width = if row.index == 0 {
+            0.0
         } else {
-            let cells = columns.columns.iter().map(|column| CellPlacement {
-                left: column.left,
-                width: column.width,
-                text_width: f64::INFINITY,
-            });
-            (cells.collect(), columns.left..columns.right)
+            self.sizes().rule
         };
-        let is_header = request.index == 0;
-        let border_width = if is_header { 0.0 } else { self.sizes.rule };
-        let row_metrics = RowMetrics {
+        RowMetrics {
             top_padding: padding.top + border_width,
             bottom_padding: padding.bottom,
             border_width,
-            is_right_to_left: columns.is_right_to_left,
+            is_right_to_left: table.columns().is_right_to_left,
             drawing_shift: style::DRAWING_SHIFT,
-        };
-        let (text, layout) = self.layout(request, ROW, |elements, text, input| {
-            let fonts = &elements.fonts;
-            let placement = RowPlacement {
-                cells: &cells[..text.cells.len().min(cells.len())],
-                metrics: row_metrics,
-                least_wrapping_width: 0.0,
-            };
-            let row = fonts
-                .state
-                .layout_row(input, None, &placement, &*fonts.fonts)?;
-            Ok(row.unwrap_or_default())
-        });
-        let mut drawing = Drawing::default();
-        if !is_header {
-            let line = Frame {
-                left: edges.start.round(),
-                top: 0.0,
-                right: edges.end.round(),
-                bottom: border_width,
-            };
-            drawing.fill(Color::Rule.number(), 0.0, line);
         }
-        let shapes = TextShapes::default();
-        drawing::draw_text(
-            &mut drawing,
-            &text,
-            &layout,
-            &shapes,
-            &self.sizes,
-            request.block.width,
-        );
-        let fragment = Fragment::new(drawing, &layout, insets);
-        let metrics = metrics(&layout, 0.0);
-        let height = metrics.height.max(minimum_height);
-        let metrics = FragmentMetrics {
-            height,
-            advance: height,
-            can_overflow: false,
-            ..metrics
-        };
-        (metrics, fragment)
     }
 
-    fn row_widths(&mut self, request: &ElementRequest<'_>) -> Option<RowWidths> {
-        let (_, widths) = self.layout(request, ROW, |elements, _, input| {
-            let fonts = &elements.fonts;
-            let row = fonts.state.measure_row(input, &*fonts.fonts)?;
-            Ok(row.widths())
-        });
-        Some(widths)
+    /// Until tables scroll, the columns of a table that is wider than its room get narrower, so
+    /// that all of its text shows.
+    fn cell_places(
+        &mut self,
+        row: &ElementRequest<'_>,
+        table: &TableMeasures,
+    ) -> Option<Arc<[CellPlacement]>> {
+        let columns = table.columns();
+        columns.scrolls.then(|| self.narrowed(columns, &room(row)))
     }
 
-    fn cell_widths(&mut self, request: &ElementRequest<'_>, column: usize) -> Option<CellWidths> {
-        let widths = self.row_widths(request)?;
-        widths.cells.into_iter().find(|cell| cell.column == column)
-    }
-
-    fn has_room(&mut self, _: &ElementRequest<'_>, _: &TableMeasures) -> bool {
-        true
+    fn fragment(
+        &mut self,
+        element: &ElementRequest<'_>,
+        table: Option<&Arc<TableMeasures>>,
+        laid_out: Option<LaidOutElement>,
+        _: &FragmentMetrics,
+    ) -> Fragment {
+        let sizes = self.sizes();
+        let mut drawing = Drawing::default();
+        let mut width = room(element).end;
+        if let Some(table) = table {
+            width = element.block.width;
+            let columns = table.columns();
+            let edges = if columns.scrolls {
+                room(element)
+            } else {
+                columns.left..columns.right
+            };
+            if element.index > 0 {
+                let line = Frame {
+                    left: edges.start.round(),
+                    top: 0.0,
+                    right: edges.end.round(),
+                    bottom: sizes.rule,
+                };
+                drawing.fill(Color::Rule.number(), 0.0, line);
+            }
+        }
+        let mut line_starts = Box::default();
+        if let Some(LaidOutElement { text, layout, .. }) = laid_out {
+            drawing::draw_text(&mut drawing, &text, &layout, sizes, width);
+            line_starts = layout.fragment.line_starts().collect();
+        }
+        Fragment {
+            drawing,
+            card_insets: element.block.card_insets.clone(),
+            line_starts,
+        }
     }
 
     fn should_continue(&mut self) -> bool {
@@ -461,6 +355,18 @@ impl LayoutElements<Fragment> for Elements {
             Stop::Set(is_stopped) => !is_stopped.load(Ordering::Relaxed),
         }
     }
+
+    /// An exception of Kotlin has to go on in the call that started the layout, before anything
+    /// calls Kotlin again.
+    fn ends_layout(panic: &(dyn Any + Send)) -> bool {
+        panic.is::<Failure>()
+    }
+}
+
+/// Returns where the content of a block can lie between its cards.
+fn room(element: &ElementRequest<'_>) -> Range<f64> {
+    let insets = &element.block.card_insets;
+    insets.left()..element.block.width - insets.right()
 }
 
 /// Returns the places of columns that are too wide for their room together.
@@ -494,36 +400,4 @@ fn narrowed(columns: &TableColumns, sides: f64, room: &Range<f64>) -> Vec<CellPl
         left += sides + places[column].width;
     }
     places
-}
-
-/// Returns the sizes of a laid-out element that place it and its neighbors.
-///
-/// An element without ink keeps the elements around it clear of its lines.
-fn metrics(layout: &ElementLayout, leading_spacing: f64) -> FragmentMetrics {
-    let fragment = &layout.fragment;
-    let joined =
-        |heights: (f64, f64), other: (f64, f64)| (heights.0.min(other.0), heights.1.max(other.1));
-    let lines = || fragment.lines.iter();
-    let boxes = lines()
-        .map(|line| (line.top, line.top + line.height))
-        .reduce(joined);
-    let glyphs = lines().filter_map(|line| line.ink).reduce(joined);
-    let clear_ink = if glyphs.is_some() {
-        fragment.clear_ink
-    } else {
-        boxes
-    };
-    let painted = lines().filter_map(|line| line.painted);
-    let ink = glyphs.or(boxes).into_iter().chain(painted).reduce(joined);
-    FragmentMetrics {
-        height: fragment.height,
-        advance: fragment.advance,
-        leading_spacing,
-        ink,
-        clear_ink,
-        can_overflow: true,
-        first_baseline: fragment.lines.first().map(|line| line.baseline),
-        is_wide: false,
-        open_formulas: Box::default(),
-    }
 }

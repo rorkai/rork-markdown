@@ -1,11 +1,11 @@
 //! The rows of a table before and in its columns.
 
 use std::collections::HashMap;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use super::{
-    ElementHost, ElementLayouts, LaidOutElement, Simplification, TextArea, with_element_text,
+    ElementHost, ElementLayouts, LaidOutElement, Simplification, TextArea, catch_refusal,
+    with_element_text,
 };
 use crate::block_text::{BlockText, children};
 use crate::document::ElementRequest;
@@ -172,7 +172,7 @@ impl<H: ElementHost> ElementLayouts<'_, H> {
             })
         };
         if let Some((text, measured)) = self.rows.unwrapped.remove(&request.index) {
-            let layout = catch_unwind(AssertUnwindSafe(|| {
+            let layout = catch_refusal::<H, _>(|| {
                 let sources = self.host.sources(request, Simplification::None)?;
                 let height = sources.style.thematic_break_height;
                 with_element_text(&text, height, false, |input| {
@@ -181,8 +181,8 @@ impl<H: ElementHost> ElementLayouts<'_, H> {
                     let layout = fonts.layout_row(input, Some(&measured), &placement, host);
                     layout.ok()
                 })
-            }));
-            if let Ok(Some(layout)) = layout {
+            });
+            if let Some(layout) = layout {
                 return placed(text, layout, Simplification::None);
             }
         }

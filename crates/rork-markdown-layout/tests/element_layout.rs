@@ -4,6 +4,8 @@
 
 mod written_font;
 
+use std::any::Any;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 
 use rork_markdown_core::{MathDelimiters, Parser, TextMetrics};
@@ -100,6 +102,8 @@ const STYLE: LayoutStyle = LayoutStyle {
 struct Fonts {
     state: Arc<FontState>,
     is_refused: bool,
+    /// Whether the platform fails to answer.
+    fails: bool,
     /// The number of runs that asked for their font.
     requests: usize,
     /// The number of formulas that asked for theirs.
@@ -109,6 +113,9 @@ struct Fonts {
 impl block_text::Host for Fonts {
     fn font(&mut self, _: u32, _: FontTraits) -> Option<StyleFont> {
         self.requests += 1;
+        if self.fails {
+            resume_unwind(Box::new(NoAnswer));
+        }
         let index = if self.is_refused { MISSING } else { 0 };
         Some(StyleFont::with_metrics(index, 8.0, 2.0, 0.0))
     }
@@ -135,6 +142,9 @@ impl block_text::Host for Fonts {
         }
     }
 }
+
+/// The panic of a platform that fails to answer.
+struct NoAnswer;
 
 /// Answers of a platform that has no other fonts.
 struct NoOtherFonts;
@@ -170,6 +180,7 @@ impl Platform {
             fonts: Fonts {
                 state,
                 is_refused: false,
+                fails: false,
                 requests: 0,
                 formula_requests: 0,
             },
@@ -240,6 +251,10 @@ impl ElementHost for Platform {
         _: &FragmentMetrics,
     ) -> Shown {
         Shown(laid_out)
+    }
+
+    fn ends_layout(panic: &(dyn Any + Send)) -> bool {
+        panic.is::<NoAnswer>()
     }
 }
 
@@ -324,6 +339,27 @@ fn an_element_has_the_sizes_of_its_lines() -> Result {
             open_formulas: Box::default(),
         }
     );
+    Ok(())
+}
+
+#[test]
+fn a_platform_that_fails_to_answer_gets_no_further_question() -> Result {
+    for (markdown, fails_in_job) in [
+        ("Text", true),
+        ("| a |\n| - |\n| b |", true),
+        ("1. ```\n   code", false),
+    ] {
+        let mut platform = Platform::new()?;
+        platform.fonts.fails = !fails_in_job;
+        let layout = catch_unwind(AssertUnwindSafe(|| {
+            let job = job(&mut platform, markdown).ok()?;
+            platform.fonts.fails = true;
+            Some(job.run(&mut ElementLayouts::new(&mut platform)))
+        }));
+        let panic = layout.err().ok_or("the layout goes on")?;
+        assert!(panic.is::<NoAnswer>(), "{markdown:?}");
+        assert_eq!(platform.fonts.requests, 1, "{markdown:?}");
+    }
     Ok(())
 }
 
