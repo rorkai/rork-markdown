@@ -97,7 +97,7 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
      * The same text changes only [isFinished].
      *
      * Reading the property after the text changed makes a new string of the whole text. Half of an
-     * emoji that got something else than its other half reads as a question mark, as it shows.
+     * emoji becomes a question mark, here and on the screen, once other text follows it.
      *
      * @throws IllegalStateException The document is closed.
      */
