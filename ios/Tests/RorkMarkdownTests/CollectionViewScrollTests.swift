@@ -161,6 +161,35 @@ func readerAtTheEndFollowsADocumentThatBeginsOnScreen() async throws {
     }
 }
 
+/// The scroll first stops at the end of the content, because the rows are only estimated.
+///
+/// UIKit finishes it once they have their heights.
+@MainActor
+@Test("A document that the app scrolls to stays at the top as the rows take their exact heights")
+func documentThatTheAppScrollsToStaysAtTheTop() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    let distance = list.distanceFromTop(ofRow: 2)
+    try #require(distance > 0)
+
+    list.grow([3: 1_000], andMoveOffsetBy: distance)
+    #expect(abs(list.distanceFromTop(ofRow: 2)) < 1)
+    await list.stream(titled(9))
+    #expect(abs(list.distanceFromTop(ofRow: 2)) < 1)
+}
+
+@MainActor
+@Test("A reader follows the end after the app scrolls to the last row and the rows grow")
+func readerFollowsTheEndAfterTheAppScrollsToTheLastRow() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+
+    list.grow([2: 300, 3: 1_000], andMoveOffsetBy: 1_300)
+    try #require(abs(list.view.contentOffset.y - list.end) < 1)
+    await list.stream(titled(40))
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
 @MainActor
 @Test("A reader who scrolls away from the end of a collection view stays there as rows grow")
 func readerWhoLeftTheEndStaysAsRowsGrow() async throws {
@@ -1143,12 +1172,19 @@ private final class ListWithRowsAroundADocument {
     /// visible area. It does not move it for a row above that comes on screen only while other rows
     /// take their heights.
     func grow(_ growth: [Int: CGFloat], movingOffsetFor rows: Set<Int> = [0, 1, 2, 3]) {
-        let context = UICollectionViewLayoutInvalidationContext()
         let top = view.contentOffset.y + view.contentInset.top
-        context.contentOffsetAdjustment.y =
+        let distance =
             growth
             .filter { rows.contains($0.key) && layout.top(ofRow: $0.key) <= top }
             .reduce(0) { $0 + $1.value }
+        grow(growth, andMoveOffsetBy: distance)
+    }
+
+    /// Changes the heights of rows by the given points after the collection view has moved its offset
+    /// by a distance.
+    func grow(_ growth: [Int: CGFloat], andMoveOffsetBy distance: CGFloat) {
+        let context = UICollectionViewLayoutInvalidationContext()
+        context.contentOffsetAdjustment.y = distance
         for (row, points) in growth {
             layout.heights[row] += points
         }

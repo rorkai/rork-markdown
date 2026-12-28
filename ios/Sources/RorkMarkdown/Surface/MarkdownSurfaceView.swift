@@ -5075,6 +5075,11 @@ private final class ScrollAnchor {
     /// the visible area. It then changes the size of the content by the growth of every row. A
     /// reader who followed the end before the move still does.
     ///
+    /// UIKit also moves the offset first when it finishes a scroll by the app to a row below others
+    /// that it has only estimated (iOS 26.5 simulator, 2026-12-28). Until then, that scroll stops at the
+    /// end of the content, as if the reader followed it. The rows above do not account for such a
+    /// move, and the reader does not follow the end if the offset is above it at the new size.
+    ///
     /// A table view moves its offset first too, when rows above the reader take new heights and when
     /// it scrolls to a row below others that it has only estimated. Whether the reader is at its end
     /// shows only at the new size, so the place looks again there. At a new width it waits for
@@ -5143,6 +5148,8 @@ private final class ScrollAnchor {
                 isTextBelowBar = earlier.isTextBelowBar
                 viewWithText?.layout?.anchor = earlier.anchor
                 rowCount = earlier.rowCount
+            } else if earlier.followsEnd, followsEnd {
+                take(from: list)
             }
         }
         recognizedGrowth = 0
