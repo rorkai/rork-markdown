@@ -467,6 +467,13 @@ pub struct ParagraphStyle<'a> {
     /// for the text in its script, and otherwise those of [`FontInstance::languages`], as the
     /// [`language`](crate::language) module describes.
     pub language: Option<&'a str>,
+    /// The length of a point in the units of the widths and the font sizes, which is 1 when they
+    /// count points.
+    ///
+    /// It scales two lengths that nothing else sets. One is the height of the empty line after a
+    /// last paragraph that holds nothing but a line end. The other is the least size of a font that
+    /// the empty line after any other last paragraph can take from the text before it.
+    pub point_length: f64,
 }
 
 impl Default for ParagraphStyle<'_> {
@@ -488,6 +495,7 @@ impl Default for ParagraphStyle<'_> {
             paragraph_spacing_before: 0.0,
             paragraph_spacing: 0.0,
             language: None,
+            point_length: 1.0,
         }
     }
 }
@@ -1286,7 +1294,7 @@ impl Typesetter {
         if text.chars().next_back().is_some_and(adds_empty_line) {
             let (top, height) = if holds_empty_paragraph(text, last_start(text)..length) {
                 (
-                    last_top + f64::from(EMPTY_PARAGRAPH_LINE_HEIGHT),
+                    last_top + EMPTY_PARAGRAPH_LINE_HEIGHT * style.point_length,
                     LineHeight::AfterEmptyParagraph,
                 )
             } else {
@@ -4573,7 +4581,7 @@ impl Typesetter {
             .and_then(|run| fonts.get(usize::from(run.font)));
         fits && font.is_some_and(|instance| {
             decimal(instance.point_size) * decimal(instance.matrix.d)
-                >= f64::from(EMPTY_LINE_FONT_MINIMUM_SIZE)
+                >= EMPTY_LINE_FONT_MINIMUM_SIZE * style.point_length
         }) && paragraphs
             .get(index_of_last)
             .is_some_and(|paragraph| paragraph.range.start == last_start)
@@ -5509,11 +5517,11 @@ const INTERVAL_TOLERANCE: f64 = f32::EPSILON as f64;
 /// How high the empty line after a last paragraph is that holds nothing but a line end of one
 /// character, and how far below the top of that paragraph's line it starts, whatever the fonts and
 /// the paragraph style (macOS 27.0.1, 2026-12-18).
-const EMPTY_PARAGRAPH_LINE_HEIGHT: f32 = 14.0;
+const EMPTY_PARAGRAPH_LINE_HEIGHT: f64 = 14.0;
 
 /// How far below its top the baseline lies in the empty line that [`EMPTY_PARAGRAPH_LINE_HEIGHT`]
 /// describes (macOS 27.0.1, 2026-12-18).
-const EMPTY_PARAGRAPH_BASELINE: f32 = 11.0;
+const EMPTY_PARAGRAPH_BASELINE: f64 = 11.0;
 
 /// What gives a line its height.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -5556,8 +5564,8 @@ impl LineHeight {
                 (height, top + (height - below), spacing)
             }
             Self::AfterEmptyParagraph => (
-                f64::from(EMPTY_PARAGRAPH_LINE_HEIGHT),
-                top + f64::from(EMPTY_PARAGRAPH_BASELINE),
+                EMPTY_PARAGRAPH_LINE_HEIGHT * style.point_length,
+                top + EMPTY_PARAGRAPH_BASELINE * style.point_length,
                 spacing,
             ),
         }
@@ -7986,7 +7994,7 @@ const EMPTY_LINE_FONT_REACH: usize = 512;
 
 /// The smallest size, in points scaled by the font matrix's vertical factor, at which the text
 /// before the last line end can give the empty line after it its font.
-const EMPTY_LINE_FONT_MINIMUM_SIZE: f32 = 8.0;
+const EMPTY_LINE_FONT_MINIMUM_SIZE: f64 = 8.0;
 
 /// Returns whether the empty line after a paragraph that holds `character` in `font` can take the
 /// font of the character before the paragraph's line end, by the character rules in the module
@@ -8488,7 +8496,9 @@ fn check_style(style: &ParagraphStyle) -> Result<(), Error> {
         && style.paragraph_spacing_before.is_finite()
         && style.paragraph_spacing_before >= 0.0
         && style.paragraph_spacing.is_finite()
-        && style.paragraph_spacing >= 0.0;
+        && style.paragraph_spacing >= 0.0
+        && style.point_length.is_finite()
+        && style.point_length > 0.0;
     if valid {
         Ok(())
     } else {

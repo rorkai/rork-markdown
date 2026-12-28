@@ -51,6 +51,7 @@ const CODE: ParagraphStyle<'_> = ParagraphStyle {
     paragraph_spacing_before: 0.0,
     paragraph_spacing: 0.0,
     language: None,
+    point_length: 1.0,
 };
 
 #[test]

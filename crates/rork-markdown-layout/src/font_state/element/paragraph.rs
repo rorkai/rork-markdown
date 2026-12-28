@@ -209,6 +209,7 @@ impl Paragraphs<'_> {
         fonts: &mut LayoutFonts<'_>,
     ) -> Result<TypesetText<'_>, Error> {
         let element = self.element;
+        let style = &element.styles[paragraph.style].style;
         let start = paragraph.range.start;
         let source = part(element.text, &paragraph.range);
         let ranges: Vec<Range<u32>> = contents
@@ -226,6 +227,7 @@ impl Paragraphs<'_> {
                 .and_then(|first| element.fonts_of(first))
                 .copied(),
             boxes: Vec::new(),
+            point_length: style.point_length,
         };
         let Some(first) = contents.formulas.first() else {
             return Ok(typeset);
@@ -236,9 +238,8 @@ impl Paragraphs<'_> {
             if !formulas.lie_in(text) {
                 return Err(Error::InvalidText);
             }
-            let language = element.styles[paragraph.style].style.language;
             let math = &self.state.math;
-            typeset.boxes = math.typeset(text, &formulas, fonts, language, self.host)?;
+            typeset.boxes = math.typeset(text, &formulas, fonts, style.language, self.host)?;
         }
         if first.is_display && first.range.start > start && typeset.shows_source(0) {
             typeset.text = Text::new(source, &ranges[1..], element.is_plain_text)?;
@@ -361,6 +362,8 @@ struct TypesetText<'a> {
     formula_fonts: Option<FormulaFonts>,
     /// The box of each formula in `list`, or `None` for one that shows its source.
     boxes: Vec<Option<Arc<TypesetFormula>>>,
+    /// The length of a point in the style of the paragraph.
+    point_length: f64,
 }
 
 impl TypesetText<'_> {
@@ -378,6 +381,7 @@ impl TypesetText<'_> {
             style: 0,
             error_style: 0,
             rule_color: 0,
+            point_length: self.point_length,
         })
     }
 

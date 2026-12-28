@@ -92,11 +92,13 @@ pub struct Sizes {
     pub card_radius: f64,
     pub card_border: f64,
     pub cell_padding: Padding,
+    /// The number of pixels in a density-independent pixel (dp).
+    density: f64,
 }
 
 impl Sizes {
     /// Reads the numbers in the order in which `DocumentStyle` writes them, or returns `None` when
-    /// some are missing, left over, negative or not finite.
+    /// some are missing, left over, negative or not finite, or when the density is 0.
     pub fn read(numbers: &[f32]) -> Option<Self> {
         let mut numbers = numbers.iter().copied();
         let mut next = || {
@@ -139,6 +141,7 @@ impl Sizes {
             card_radius: length()?,
             card_border: length()?,
             cell_padding: Padding::default(),
+            density: 1.0,
         };
         for padding in [&mut sizes.code_padding, &mut sizes.cell_padding] {
             let (vertical, horizontal) = (length()?, length()?);
@@ -149,6 +152,7 @@ impl Sizes {
                 right: horizontal,
             };
         }
+        sizes.density = length().filter(|density| *density > 0.0)?;
         numbers.next().is_none().then_some(sizes)
     }
 
@@ -249,6 +253,7 @@ impl Sizes {
             code_tab_interval,
             tab_interval: self.tab_interval,
             thematic_break_height: self.rule,
+            point_length: self.density,
         }
     }
 
@@ -290,6 +295,7 @@ impl Sizes {
             },
             code_header_baseline: None,
             drawing_shift: DRAWING_SHIFT,
+            point_length: self.density,
         })
     }
 

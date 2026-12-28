@@ -12,8 +12,8 @@ use rork_markdown_math::{Formula, Mode};
 use super::fonts::LayoutFonts;
 use super::{Error, Host, lock};
 use crate::math::{
-    self, FormulaLayout, FormulaPiece, FormulaRow, GlyphFont, MathFont, MathGlyph, MathRule,
-    TextFonts,
+    self, FormulaLayout, FormulaPiece, FormulaRow, FormulaSize, GlyphFont, MathFont, MathGlyph,
+    MathRule, TextFonts,
 };
 use crate::shape::FontInstance;
 use crate::typesetter::{self, StyleRun};
@@ -108,6 +108,8 @@ pub struct Formulas<'a> {
     pub error_style: u16,
     /// The index of the color role of the formulas' rules.
     pub rule_color: u16,
+    /// The length of a point in the units of the font sizes, which is 1 when they count points.
+    pub point_length: f64,
 }
 
 impl Formulas<'_> {
@@ -187,7 +189,8 @@ pub(super) struct TypesetFormula {
 /// indices for the fonts, features and languages of its text. A box whose text or missing
 /// characters took fonts from a fallback holds that fallback's picks, so the key names the
 /// fallback, or 0 for none. The key names the paragraph's language, because the platform picks
-/// fonts by it and the formula's text takes the letter forms of it.
+/// fonts by it and the formula's text takes the letter forms of it. Two styles can share a font and
+/// differ in the length of a point, so the key holds its bits.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) struct BoxKey {
     pub(super) content: String,
@@ -196,6 +199,7 @@ pub(super) struct BoxKey {
     pub(super) text_fonts: TextFonts,
     pub(super) fallback: u64,
     pub(super) language: Option<String>,
+    pub(super) point_length: u64,
 }
 
 /// What a closed formula lays out as.
@@ -375,7 +379,10 @@ impl MathState {
         host: &dyn Host,
     ) -> Result<Vec<Option<Arc<TypesetFormula>>>, Error> {
         let instance = &fonts.fonts()[usize::from(formulas.math_font)];
-        let point_size = instance.point_size;
+        let size = FormulaSize {
+            point_size: instance.point_size,
+            point_length: formulas.point_length,
+        };
         let math_font = self
             .math_font(formulas.math_font, instance)
             .ok_or(Error::InvalidText)?;
@@ -394,6 +401,7 @@ impl MathState {
                 text_fonts: formulas.text_fonts,
                 fallback,
                 language: language.map(str::to_owned),
+                point_length: formulas.point_length.to_bits(),
             });
             if let Some(kept) = key.as_ref().and_then(|key| self.boxes().get(key)) {
                 typeset.push(match kept {
@@ -404,7 +412,7 @@ impl MathState {
             }
             let layout = formula.parse(content).map(|parsed| {
                 let text = formulas.text_fonts;
-                fonts.typeset(&math_font, &parsed, point_size, text, language)
+                fonts.typeset(&math_font, &parsed, size, text, language)
             });
             let boxed = match layout {
                 Some(Ok(mut layout)) => {

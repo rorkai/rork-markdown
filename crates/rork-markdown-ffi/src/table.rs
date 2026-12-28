@@ -359,6 +359,7 @@ impl RmdTableOptions {
             point_size: self.point_size,
             left_padding: self.left_padding,
             right_padding: self.right_padding,
+            point_length: 1.0,
         })
     }
 }

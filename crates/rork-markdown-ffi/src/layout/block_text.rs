@@ -1000,6 +1000,7 @@ impl RmdLayoutStyleValues {
             code_tab_interval: self.code_tab_interval,
             tab_interval: self.tab_interval,
             thematic_break_height: self.thematic_break_height,
+            point_length: 1.0,
         })
     }
 }

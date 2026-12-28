@@ -111,6 +111,7 @@ impl RmdFormulas {
             style: self.style,
             error_style: self.error_style,
             rule_color: self.rule_color,
+            point_length: 1.0,
         }
     }
 }

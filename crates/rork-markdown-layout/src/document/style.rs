@@ -6,7 +6,7 @@ use super::elements::Elements;
 use crate::style::Padding;
 
 /// The distances of a style that place the blocks of a document and estimate their heights, in
-/// points.
+/// points or in another unit of the host.
 ///
 /// The host makes one from each style that it shows. A block keeps the style of its fragments until
 /// they are laid out in the next one.
@@ -47,6 +47,8 @@ pub struct DocumentStyle {
     ///
     /// The height of a pixel is always enough, which is half a point at 2 pixels per point.
     pub drawing_shift: f64,
+    /// The length of a point in the units of the other lengths, which is 1 when they count points.
+    pub point_length: f64,
 }
 
 /// A value for each kind of block.

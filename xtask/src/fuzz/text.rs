@@ -73,6 +73,7 @@ const STYLE: LayoutStyle = LayoutStyle {
     code_tab_interval: 40.0,
     tab_interval: 28.0,
     thematic_break_height: 1.0,
+    point_length: 1.0,
 };
 
 /// The width of the document.

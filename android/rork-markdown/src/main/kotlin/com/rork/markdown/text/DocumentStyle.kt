@@ -88,7 +88,8 @@ internal class DocumentStyle(resources: Resources) {
                 cardBorder,
             ) +
             codePadding +
-            cellPadding
+            cellPadding +
+            density
 
     /** Returns the size of a text, its weight and the distance between its baselines. */
     private fun text(size: Float, weight: Int, lineHeight: Float): FloatArray {

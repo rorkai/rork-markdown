@@ -98,8 +98,8 @@ pub struct CellWidths {
     pub piece: f32,
 }
 
-/// The measures of a table that all its columns share, in points.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// The measures of a table that all its columns share, in points or in another unit of the host.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TableMetrics {
     /// The width that the table can take without scrolling.
     pub width: f32,
@@ -107,13 +107,15 @@ pub struct TableMetrics {
     pub point_size: f32,
     /// The padding of a cell on its left and right sides together.
     pub cell_padding: f32,
+    /// The length of a point in the units of the other measures.
+    pub point_length: f32,
 }
 
 /// Why a table has no column widths.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Error {
-    /// A measure is negative or not finite.
+    /// A measure is negative or not finite, or a point has no length.
     InvalidMeasure,
     /// A cell lies in a column that the table does not have.
     InvalidColumn,
@@ -130,7 +132,8 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Returns the width in points of each of a table's columns, without the padding of its cells.
+/// Returns the width of each of a table's columns in the unit of its metrics, without the padding
+/// of its cells.
 ///
 /// `cells` holds the cells in reading order. The first `columns` of them are the header row, and a
 /// later row can leave out cells without text. The module docs describe the rules that the widths
@@ -142,8 +145,8 @@ impl std::error::Error for Error {}
 ///
 /// # Errors
 ///
-/// Returns [`Error::InvalidMeasure`] when a measure is negative or not finite, and
-/// [`Error::InvalidColumn`] when the column of a cell is not below `columns`.
+/// Returns [`Error::InvalidMeasure`] when a measure is negative or not finite or a point has no
+/// length, and [`Error::InvalidColumn`] when the column of a cell is not below `columns`.
 ///
 /// # Examples
 ///
@@ -152,7 +155,12 @@ impl std::error::Error for Error {}
 /// ```
 /// use rork_markdown_layout::table::{CellWidths, TableMetrics, column_widths};
 ///
-/// let metrics = TableMetrics { width: 370.0, point_size: 17.0, cell_padding: 24.0 };
+/// let metrics = TableMetrics {
+///     width: 370.0,
+///     point_size: 17.0,
+///     cell_padding: 24.0,
+///     point_length: 1.0,
+/// };
 /// let cells = [
 ///     CellWidths { column: 0, text: 38.0, word: 38.0, piece: 0.0 },
 ///     CellWidths { column: 1, text: 90.0, word: 90.0, piece: 0.0 },
@@ -167,13 +175,19 @@ pub fn column_widths(
     columns: usize,
     metrics: &TableMetrics,
 ) -> Result<Vec<f32>, Error> {
-    let measures = [metrics.width, metrics.point_size, metrics.cell_padding];
+    let measures = [
+        metrics.width,
+        metrics.point_size,
+        metrics.cell_padding,
+        metrics.point_length,
+    ];
     let mut measures = measures.into_iter().chain(
         cells
             .iter()
             .flat_map(|cell| [cell.text, cell.word, cell.piece]),
     );
-    if !measures.all(|measure| measure.is_finite() && measure >= 0.0) {
+    let is_valid = |measure: f32| measure.is_finite() && measure >= 0.0;
+    if !measures.all(is_valid) || metrics.point_length == 0.0 {
         return Err(Error::InvalidMeasure);
     }
     if cells.iter().any(|cell| cell.column >= columns) {
@@ -328,8 +342,8 @@ fn index(offset: u32) -> usize {
 }
 
 /// Rounds a width up to a whole number of steps.
-fn stepped(width: f64) -> f64 {
-    (width / STEP).ceil() * STEP
+fn stepped(width: f64, step: f64) -> f64 {
+    (width / step).ceil() * step
 }
 
 /// What the cells of one column need so far.
@@ -372,6 +386,8 @@ struct Table {
     widest_total: f64,
     /// The widths of the text of all columns together, in whole steps.
     text_total: f64,
+    /// The step that the widths of the columns grow in.
+    step: f64,
     /// Whether the columns take the widths of a table that scrolls from the first cell on, even
     /// while the cells still fit.
     always_scrolls: bool,
@@ -402,6 +418,7 @@ impl Table {
             least_total: 0.0,
             widest_total: 0.0,
             text_total: 0.0,
+            step: STEP * f64::from(metrics.point_length),
             always_scrolls: false,
         }
     }
@@ -433,7 +450,7 @@ impl Table {
         new.wraps &= piece < old.widest;
         new.piece = old.piece.max(piece);
         new.widest = old.widest.max(text).max(word).max(piece);
-        new.text = stepped(new.widest);
+        new.text = stepped(new.widest, self.step);
         self.least_total += self.least_width(new) - self.least_width(old);
         self.widest_total += new.widest - old.widest;
         self.text_total += new.text - old.text;

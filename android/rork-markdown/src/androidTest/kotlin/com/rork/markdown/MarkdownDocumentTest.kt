@@ -1,10 +1,13 @@
 package com.rork.markdown
 
+import android.os.Build
+import android.util.DisplayMetrics
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.junit.Assume.assumeTrue
 
 internal class MarkdownDocumentTest {
     /**
@@ -85,6 +88,19 @@ internal class MarkdownDocumentTest {
         document.showWaitingText()
         assertTrue(view.isLayoutRequested)
         assertTrue(view.layoutAt().height > line)
+    }
+
+    /** Looks at the line below the header row, which is as wide as the table. */
+    @Test
+    fun aColumnGrowsInStepsOfTheSameSizeAtEveryDensity() = onMainThread {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        val padding = 2 * 12 * 3
+        for (name in listOf("Tea", "Milk", "Water", "Coffee", "Lemonade", "Orange juice")) {
+            val view = brightView(densityDpi = 3 * DisplayMetrics.DENSITY_DEFAULT)
+            view.document = MarkdownDocument("| $name |\n| --- |\n| 1 |").apply { finish() }
+            val width = view.layoutAt().picture().ink().width()
+            assertEquals(0, (width - padding) % (8 * 3), "$name in $width pixels")
+        }
     }
 
     private companion object {

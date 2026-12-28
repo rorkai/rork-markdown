@@ -430,7 +430,7 @@ A `MarkdownView` draws single glyphs, which the `Canvas` of Android can do from 
 
 The Android crate turns the lines of a [fragment](#text-elements-and-layout-fragments) into a list of glyphs, rectangles and lines, and Kotlin draws that list into a `RenderNode`. The view has one node for each fragment, and the system keeps what is in it. When the text grows, the view draws only the fragments that are new or changed, and a scroll draws none. The canvas of a bitmap cannot draw render nodes, so it gets the glyphs directly.
 
-A point of the layout is a pixel on Android. The view gives the core a style whose sizes already follow the density of the screen and the text size of the reader. Baselines, cards and rules lie on whole pixels.
+The core counts in pixels on Android. The view gives it a style whose sizes already follow the density of the screen and the text size of the reader. No size of the style sets a few lengths, such as the steps that a table column grows in and a space of 10 points in a formula. The style therefore also says how many pixels a density-independent pixel has, and the core takes that as the length of a point. Baselines, cards and rules lie on whole pixels.
 
 The list names each color by its purpose, such as the text or the rule of a quote. Kotlin looks the color up in the theme when it draws, so the light and the dark theme share a layout.
 

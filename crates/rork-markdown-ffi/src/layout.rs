@@ -700,6 +700,7 @@ impl RmdParagraphStyle {
             paragraph_spacing_before: self.paragraph_spacing_before,
             paragraph_spacing: self.paragraph_spacing,
             language: Some(language).filter(|language| !language.is_empty()),
+            point_length: 1.0,
         })
     }
 }

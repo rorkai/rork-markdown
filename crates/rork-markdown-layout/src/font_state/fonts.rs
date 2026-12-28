@@ -7,7 +7,7 @@ use rork_markdown_math::Formula;
 
 use super::{FontFallback, FontState};
 use crate::fallback::{BaseCoverage, FallbackCache, FallbackProvider};
-use crate::math::{self, FormulaLayout, MathFont, TextFonts};
+use crate::math::{self, FormulaLayout, FormulaSize, MathFont, TextFonts};
 use crate::shape::FontInstance;
 
 /// The number of the next fallback that a font state takes, from 1, since 0 stands for none.
@@ -128,24 +128,21 @@ impl<'a> LayoutFonts<'a> {
         }
     }
 
-    /// Typesets `formula` in `math_font` at `point_size`, with its text in `language` in the fonts
-    /// that `text` names and, with a fallback, in the fonts that the platform picks.
+    /// Typesets `formula` in `math_font` at a size, with its text in `language` in the fonts that
+    /// `text` names and, with a fallback, in the fonts that the platform picks.
     pub(super) fn typeset(
         &mut self,
         math_font: &MathFont,
         formula: &Formula,
-        point_size: f32,
+        size: FormulaSize,
         text: TextFonts,
         language: Option<&str>,
     ) -> Result<FormulaLayout, math::Error> {
         match self {
-            Self::Fixed { fonts, .. } => {
-                math_font.layout(formula, point_size, fonts, text, language)
-            }
+            Self::Fixed { fonts, .. } => math_font.layout(formula, size, fonts, text, language),
             Self::Fallback(fallback) => {
                 let answers = fallback.answers();
-                math_font
-                    .layout_with_fallback(formula, point_size, fallback, answers, text, language)
+                math_font.layout_with_fallback(formula, size, fallback, answers, text, language)
             }
         }
     }

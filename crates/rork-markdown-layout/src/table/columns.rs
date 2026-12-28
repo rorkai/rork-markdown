@@ -34,8 +34,8 @@ impl AvailableTableWidth {
     }
 }
 
-/// The size of a table's text and the space beside it, in points.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// The size of a table's text and the space beside it, in points or in another unit of the host.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CellMetrics {
     /// The point size of the text, which is one em.
     pub point_size: f64,
@@ -43,6 +43,20 @@ pub struct CellMetrics {
     pub left_padding: f64,
     /// The space between the text of a cell and its right edge.
     pub right_padding: f64,
+    /// The length of a point in the units of the other sizes.
+    pub point_length: f64,
+}
+
+impl Default for CellMetrics {
+    /// Returns sizes of 0 that count points.
+    fn default() -> Self {
+        Self {
+            point_size: 0.0,
+            left_padding: 0.0,
+            right_padding: 0.0,
+            point_length: 1.0,
+        }
+    }
 }
 
 /// Where the text of a column lies, in points.
@@ -111,6 +125,7 @@ impl TableColumns {
             width: narrow(width + TOLERANCE / 2.0),
             point_size: narrow(metrics.point_size),
             cell_padding: narrow(sides),
+            point_length: narrow(metrics.point_length),
         };
         let widths = column_widths(cells, count, &table).map_or_else(
             |_| {

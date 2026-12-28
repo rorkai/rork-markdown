@@ -55,6 +55,7 @@ fn key(content: &str) -> BoxKey {
         text_fonts: TextFonts::default(),
         fallback: 0,
         language: None,
+        point_length: 1.0_f64.to_bits(),
     }
 }
 

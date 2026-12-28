@@ -17,6 +17,7 @@ const PHONE: TableMetrics = TableMetrics {
     width: 370.0,
     point_size: 17.0,
     cell_padding: 24.0,
+    point_length: 1.0,
 };
 
 /// Returns the cells of rows that have a cell in every column, from the widths of the text and the
@@ -54,6 +55,19 @@ fn columns_take_the_width_of_their_text_when_the_table_fits() {
         Ok(vec![88.0, 64.0]),
         "a row whose last cell has not arrived"
     );
+}
+
+#[test]
+fn columns_grow_in_steps_of_8_points_in_any_unit() {
+    let widths = [(40.0, 40.0), (60.5, 60.5), (81.0, 30.0), (0.0, 0.0)];
+    let thirds = TableMetrics {
+        width: 3.0 * PHONE.width,
+        point_size: 3.0 * PHONE.point_size,
+        cell_padding: 3.0 * PHONE.cell_padding,
+        point_length: 3.0,
+    };
+    let cells = cells(2, &widths.map(|(text, word)| (3.0 * text, 3.0 * word)));
+    assert_eq!(column_widths(&cells, 2, &thirds), Ok(vec![264.0, 192.0]));
 }
 
 #[test]
@@ -409,6 +423,11 @@ fn a_measure_that_is_no_length_and_a_column_past_the_table_are_errors() {
         };
         assert_eq!(column_widths(&[], 1, &metrics), Err(Error::InvalidMeasure));
     }
+    let metrics = TableMetrics {
+        point_length: 0.0,
+        ..PHONE
+    };
+    assert_eq!(column_widths(&[], 1, &metrics), Err(Error::InvalidMeasure));
     let cells = cells(2, &[(1.0, 1.0); 2]);
     assert_eq!(column_widths(&cells, 1, &PHONE), Err(Error::InvalidColumn));
     assert_eq!(column_widths(&cells, 0, &PHONE), Err(Error::InvalidColumn));
@@ -470,6 +489,7 @@ fn columns(
         point_size,
         left_padding: padding,
         right_padding: padding,
+        point_length: 1.0,
     };
     let room = AvailableTableWidth {
         left: 0.0,
@@ -597,6 +617,7 @@ fn a_table_measures_the_rows_that_changed_and_those_that_an_estimate_passed_over
                 point_size: 17.0,
                 left_padding: 12.0,
                 right_padding: 12.0,
+                point_length: 1.0,
             },
             longest_row: is_frame.then_some(100),
             shown_rows: is_frame.then_some(&[100][..]),
