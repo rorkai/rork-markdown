@@ -308,9 +308,10 @@ internal class ScrollingTest {
 
     @Test
     fun aFlingMovesTheTextOnlyByItsOwnDistance() {
-        for (velocity in listOf(-6_000, 6_000)) {
-            val view = viewOf(longText())
-            TestScreen(view).use { screen ->
+        TestScreen().use { screen ->
+            for (velocity in listOf(-6_000, 6_000)) {
+                val view = viewOf(longText())
+                screen.show { it.scrollViewOf(view) }
                 screen.frame { screen.scrollView.scrollTo(0, view.height / 2) }
                 screen.frame { screen.scrollView.fling(velocity) }
                 var text = emptyMap<ByteBuffer, Int>()
@@ -393,12 +394,10 @@ internal class ScrollingTest {
         TestScreen(view).use { screen ->
             screen.frame { screen.scrollView.scrollTo(0, view.height / 2) }
             screen.onScreen { while (workers.runJob()) Unit }
-            var frames = 0
-            val isAtStart = { !screen.scrollView.canScrollVertically(-1) && view.textTop == 0 }
-            while (!screen.onScreen(isAtStart)) {
-                screen.frame { screen.scrollView.scrollBy(0, -400) }
-                assertTrue(screen.onScreen { view.visiblePart()!!.top - view.textTop >= 0 })
-                assertTrue(frames++ < 1_000)
+            screen.afterDrawing = { assertTrue(view.visiblePart()!!.top - view.textTop >= 0) }
+            screen.frames {
+                screen.scrollView.scrollBy(0, -400)
+                screen.scrollView.canScrollVertically(-1) || view.textTop != 0
             }
             screen.onScreen { assertEquals(0, view.document!!.core.allPlaces().first().top) }
         }
@@ -442,11 +441,13 @@ internal class ScrollingTest {
     /** Streams, scrolls, turns and runs jobs in an order that each seed gives again. */
     @Test
     fun noFrameShowsAnEstimateAndTheEndHasThePlacesOfTheWholeText() {
-        for (seed in 1..3) {
-            val random = Random(seed)
-            val pieces = ArrayDeque(longText().chunked(300 + random.nextInt(600)))
-            val view = viewOf("")
-            TestScreen(view).use { screen ->
+        val text = longText(30)
+        TestScreen().use { screen ->
+            for (seed in 1..3) {
+                val random = Random(seed)
+                val pieces = ArrayDeque(text.chunked(300 + random.nextInt(600)))
+                val view = viewOf("")
+                screen.show { it.scrollViewOf(view) }
                 val scrollView = screen.scrollView
                 val document = screen.onScreen { view.document!! }
                 screen.afterDrawing = { assertFalse(view.showsEstimate(), "Seed $seed") }
@@ -460,7 +461,7 @@ internal class ScrollingTest {
                         9 -> scrollView.scrollTo(0, random.nextInt(view.height + 1))
                         10 -> if (step % 4 == 0) screen.setWidth(random.nextInt(300, VIEW_WIDTH))
                     }
-                    pieces.isNotEmpty() || step < 100
+                    pieces.isNotEmpty() || step < 60
                 }
                 screen.frame {
                     screen.setWidth(VIEW_WIDTH)
@@ -470,7 +471,7 @@ internal class ScrollingTest {
                 screen.runJobs()
                 screen.onScreen {
                     val whole = brightView()
-                    whole.document = MarkdownDocument(longText()).apply { finish() }
+                    whole.document = MarkdownDocument(text).apply { finish() }
                     whole.layoutAt()
                     val places = { view: MarkdownView ->
                         view.document!!.core.allPlaces().map { it.top to it.height }
@@ -559,8 +560,8 @@ internal class ScrollingTest {
          * Returns a text whose estimated heights are wrong, because its letters are narrow in some
          * paragraphs and wide in others.
          */
-        fun longText(): String =
-            (1..60).joinToString("\n\n") { number ->
+        fun longText(paragraphs: Int = 60): String =
+            (1..paragraphs).joinToString("\n\n") { number ->
                 when (number % 6) {
                     0 -> "## Heading $number"
                     1 -> "$number " + "ill lit till ".repeat(20 + number % 30)

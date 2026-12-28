@@ -52,11 +52,15 @@ internal fun MarkdownDocument.withWorkers(workers: LayoutWorkers): MarkdownDocum
     apply { core.workers = workers }
 
 /** Opens a window with some views below each other in a [ScrollView]. */
-internal fun TestScreen(vararg views: View): TestScreen<ScrollView> = TestScreen { context ->
-    val content = LinearLayout(context)
+internal fun TestScreen(vararg views: View): TestScreen<ScrollView> =
+    TestScreen { it.scrollViewOf(*views) }
+
+/** Creates a [ScrollView] with some views below each other. */
+internal fun Context.scrollViewOf(vararg views: View): ScrollView {
+    val content = LinearLayout(this)
     content.orientation = LinearLayout.VERTICAL
     for (view in views) content.addView(view, MATCH_PARENT, WRAP_CONTENT)
-    ScrollView(context).apply { addView(content) }
+    return ScrollView(this).apply { addView(content) }
 }
 
 /**
@@ -67,8 +71,9 @@ internal fun TestScreen(vararg views: View): TestScreen<ScrollView> = TestScreen
  */
 internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container) : AutoCloseable {
     private val activity: Activity
-    private val content: View
-    val scrollView: Container
+    private lateinit var content: View
+    lateinit var scrollView: Container
+        private set
 
     /** Runs on the main thread after each drawing of a [frame], and can fail the test. */
     var afterDrawing: () -> Unit = {}
@@ -89,9 +94,26 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
             Intent(instrumentation.context, TestActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         activity = instrumentation.startActivitySync(intent)
-        var created: Pair<View, Container>? = null
-        instrumentation.runOnMainSync {
-            val scrollView = create(activity)
+        onMainThread {
+            val window = activity.window.decorView.viewTreeObserver
+            window.addOnDrawListener(ViewTreeObserver.OnDrawListener { drawnFrames++ })
+            window.addOnPreDrawListener {
+                preparedFrames++
+                true
+            }
+        }
+        show(create)
+    }
+
+    /**
+     * Shows other views in the same window, and returns after their first frame.
+     *
+     * This takes much less time than another window.
+     */
+    fun show(create: (Context) -> Container) {
+        onMainThread {
+            afterDrawing = {}
+            scrollView = create(activity)
             scrollView.isVerticalScrollBarEnabled = false
             val content =
                 object : FrameLayout(activity) {
@@ -102,18 +124,9 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
                 }
             content.addView(scrollView, FrameLayout.LayoutParams(VIEW_WIDTH, SCREEN_HEIGHT))
             activity.setContentView(content)
-            content.viewTreeObserver.addOnDrawListener(
-                ViewTreeObserver.OnDrawListener { drawnFrames++ },
-            )
-            content.viewTreeObserver.addOnPreDrawListener {
-                preparedFrames++
-                true
-            }
-            created = content to scrollView
+            this.content = content
+            drawnFrames = 0
         }
-        val (content, scrollView) = created!!
-        this.content = content
-        this.scrollView = scrollView
         var waitedFrames = 0
         while (onScreen { drawnFrames } == 0) {
             check(waitedFrames++ < 600) { "The window drew nothing." }
