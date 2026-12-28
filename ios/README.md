@@ -18,4 +18,4 @@ This folder holds the Swift package, two apps and the programs that check the pa
 
 `RorkMarkdown.xcworkspace` opens the package and both apps in Xcode. Run `make xcframework` before you open it for the first time.
 
-[CONTRIBUTING.md](../CONTRIBUTING.md) lists every command. [Testing.md](../docs/Testing.md) and [Packaging.md](../docs/Packaging.md) explain what the checks prove, and [Engineering.md](../docs/Engineering.md) explains how the Swift code and the core fit together.
+[CONTRIBUTING.md](../CONTRIBUTING.md) lists the other commands, and [Testing.md](../docs/Testing.md#benchmarks) describes `make benchmark` with its arguments. [Testing.md](../docs/Testing.md) and [Packaging.md](../docs/Packaging.md) explain what the checks prove, and [Engineering.md](../docs/Engineering.md) explains how the Swift code and the core fit together.
