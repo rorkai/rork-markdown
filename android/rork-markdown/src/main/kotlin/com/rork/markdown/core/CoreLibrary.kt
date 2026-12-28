@@ -78,6 +78,12 @@ internal object CoreLibrary {
      */
     external fun documentAppend(document: Long, text: ByteArray): Int
 
+    /** Returns the whole text of a document as UTF-8. */
+    external fun documentText(document: Long): ByteArray
+
+    /** Replaces the whole text of a document, and returns what [documentAppend] does. */
+    external fun documentSetText(document: Long, text: ByteArray): Int
+
     external fun documentFinish(document: Long)
 
     external fun documentShowWaitingText(document: Long)

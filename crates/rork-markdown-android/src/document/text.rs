@@ -1,0 +1,145 @@
+//! The text of a document, which can grow at its end or give way to another one.
+
+use std::borrow::Cow;
+
+use rork_markdown_core::{MathDelimiters, Parser, only_checks_tasks};
+use rork_markdown_layout::content::DocumentContent;
+
+use super::{Document, with_document};
+use crate::jni::{Environment, RawEnvironment, Reference};
+use crate::{Failure, call};
+
+impl Document {
+    /// Returns the whole text so far.
+    fn text(&self) -> Cow<'_, str> {
+        let text = self.parser.text();
+        if self.holds_return {
+            Cow::Owned(format!("{text}\r"))
+        } else {
+            Cow::Borrowed(text)
+        }
+    }
+
+    /// Reads more of the text.
+    ///
+    /// The end of a finished text can mean something else once more follows, so the whole text is
+    /// read again then.
+    pub(super) fn append(&mut self, added: &str) {
+        if added.is_empty() {
+            return;
+        }
+        if self.parser.is_finished() {
+            let text = self.text().into_owned() + added;
+            self.replace_text(&text);
+        } else {
+            self.push(added);
+            self.follow_parser();
+        }
+    }
+
+    /// Shows a whole text in place of the one so far.
+    ///
+    /// If the text starts with an open one, the parser reads only what is new. If it only checks
+    /// tasks, the blocks that it does not change keep their layout, and a finished document stays
+    /// finished. The same text changes nothing.
+    ///
+    /// The call first frees what the document dropped before. A job does that while a view shows the
+    /// document, but without a view every replaced text would stay in memory.
+    fn set_text(&mut self, text: &str) {
+        if let Some(shown) = &mut self.shown {
+            drop(shown.layout.take_dropped());
+        }
+        let earlier = self.text();
+        if text == earlier {
+            return;
+        }
+        if !self.parser.is_finished()
+            && let Some(added) = text.strip_prefix(&*earlier)
+        {
+            self.append(added);
+        } else if only_checks_tasks(text, &earlier) {
+            let is_finished = self.parser.is_finished();
+            self.parse(text);
+            if let Some(shown) = &mut self.shown {
+                shown.layout.wait_for_edit();
+            }
+            if is_finished {
+                self.finish();
+            } else {
+                self.follow_parser();
+            }
+        } else {
+            self.replace_text(text);
+        }
+    }
+
+    /// Drops the document for the one of another text, and stops the job that runs.
+    fn replace_text(&mut self, text: &str) {
+        self.running = None;
+        self.parse(text);
+        self.content = DocumentContent::new();
+        let change = self.content.update(&mut self.parser);
+        self.apply(&change, true);
+    }
+
+    /// Reads a whole text with a new parser.
+    fn parse(&mut self, text: &str) {
+        self.parser = Parser::with_math(MathDelimiters::ALL);
+        self.holds_return = false;
+        self.push(text);
+    }
+
+    fn push(&mut self, added: &str) {
+        let _ = self.parser.push(added.as_bytes());
+        self.holds_return = added.ends_with('\r');
+    }
+
+    /// Returns where the text starts that the document hides because it can still become a formula,
+    /// or -1 when it hides none.
+    pub(super) fn hidden_start(&self) -> i32 {
+        let start = self.content.hidden_wait();
+        start.and_then(|start| start.try_into().ok()).unwrap_or(-1)
+    }
+}
+
+/// Reads a text that Kotlin passes as UTF-8.
+pub(super) fn read(environment: &Environment, text: Reference) -> Result<String, Failure> {
+    String::from_utf8(environment.all_bytes(text)?)
+        .map_err(|_| Failure::IllegalArgument("The text is not UTF-8.".to_owned()))
+}
+
+/// Returns the whole text as UTF-8.
+pub(super) unsafe extern "system" fn text(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+) -> Reference {
+    // SAFETY: The virtual machine passes the environment of the thread, and `MarkdownDocument` a
+    // document that it has not freed and that no other call uses.
+    unsafe {
+        call(environment, |environment| {
+            with_document(document, |document| {
+                environment.byte_array(document.text().as_bytes())
+            })
+        })
+    }
+}
+
+/// Replaces the text and returns the offset that [`hidden_start`](Document::hidden_start) gives.
+pub(super) unsafe extern "system" fn set_text(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+    text: Reference,
+) -> i32 {
+    // SAFETY: As in `text`.
+    unsafe {
+        call(environment, |environment| {
+            let text = read(environment, text)?;
+            with_document(document, |document| {
+                document.set_text(&text);
+                Ok(document.hidden_start())
+            })
+        })
+    }
+}

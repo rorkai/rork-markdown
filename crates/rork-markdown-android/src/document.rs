@@ -1,5 +1,7 @@
 //! The functions behind the Kotlin class `MarkdownDocument`, and the layout of its text.
 
+mod text;
+
 use std::mem;
 use std::ops::Range;
 use std::sync::Arc;
@@ -25,10 +27,12 @@ use crate::style::{Color, Sizes};
 use crate::{Failure, borrow, call, free, give, share};
 
 /// Returns the functions that `CoreLibrary` declares for a document.
-pub fn functions() -> [NativeMethod; 20] {
+pub fn functions() -> [NativeMethod; 22] {
     [
         NativeMethod::new(c"documentCreate", c"()J", create as *const _),
         NativeMethod::new(c"documentAppend", c"(J[B)I", append as *const _),
+        NativeMethod::new(c"documentText", c"(J)[B", text::text as *const _),
+        NativeMethod::new(c"documentSetText", c"(J[B)I", text::set_text as *const _),
         NativeMethod::new(c"documentFinish", c"(J)V", finish as *const _),
         NativeMethod::new(
             c"documentShowWaitingText",
@@ -84,6 +88,9 @@ type Slot = Option<Document>;
 /// A Markdown text with its layout for the view that shows it.
 struct Document {
     parser: Parser,
+    /// Whether the text ends with a carriage return that the parser holds back, because a line feed
+    /// can follow it.
+    holds_return: bool,
     content: DocumentContent,
     /// The layout, or `None` before a view measured the document.
     shown: Option<Shown>,
@@ -109,21 +116,17 @@ impl Document {
     fn new() -> Self {
         Self {
             parser: Parser::with_math(MathDelimiters::ALL),
+            holds_return: false,
             content: DocumentContent::new(),
             shown: None,
             running: None,
         }
     }
 
-    /// Reads more of the text.
-    fn append(&mut self, text: &[u8]) {
-        let _ = self.parser.push(text);
-        self.follow_parser();
-    }
-
     /// Ends the text.
     fn finish(&mut self) {
         let _ = self.parser.finish();
+        self.holds_return = false;
         self.follow_parser();
     }
 
@@ -628,11 +631,10 @@ unsafe extern "system" fn append(
     // document that it has not freed and that no other call uses.
     unsafe {
         call(environment, |environment| {
-            let text = environment.all_bytes(text)?;
+            let text = text::read(environment, text)?;
             with_document(document, |document| {
                 document.append(&text);
-                let wait = document.content.hidden_wait();
-                Ok(wait.and_then(|start| start.try_into().ok()).unwrap_or(-1))
+                Ok(document.hidden_start())
             })
         })
     }

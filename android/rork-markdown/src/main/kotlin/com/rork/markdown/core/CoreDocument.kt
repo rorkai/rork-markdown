@@ -48,6 +48,27 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
     fun append(text: String): Int =
         call { CoreLibrary.documentAppend(it, text.encodeToByteArray()) }
 
+    /** Returns the whole text, which is a new copy for each call. */
+    fun text(): String = call(CoreLibrary::documentText).decodeToString()
+
+    /**
+     * Shows a whole text in place of the one so far.
+     *
+     * The blocks keep their layout if the text only grew or only checks tasks.
+     *
+     * A shorter text can end above a reader who was in the one before. They would then count as
+     * below the document, and all that is added in the same frame would push them on. The document
+     * therefore forgets their place until the next frame notes it again.
+     *
+     * @return The same as [append].
+     */
+    fun setText(text: String): Int {
+        val earlierHeight = height
+        val hiddenStart = call { CoreLibrary.documentSetText(it, text.encodeToByteArray()) }
+        if (readerTop in height until earlierHeight) setVisibleArea(0, 0)
+        return hiddenStart
+    }
+
     /** Ends the text. */
     fun finish() {
         call(CoreLibrary::documentFinish)
