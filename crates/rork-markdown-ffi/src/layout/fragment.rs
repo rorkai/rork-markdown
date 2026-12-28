@@ -6,6 +6,7 @@
 
 use std::mem::{self, MaybeUninit};
 use std::ptr;
+use std::sync::Arc;
 
 use rork_markdown_layout::font_state::{ElementLayout, ParagraphLayout};
 use rork_markdown_layout::fragment::{self, GlyphInk, LayoutFragment};
@@ -233,7 +234,8 @@ pub struct RmdFragmentParagraph {
 pub struct RmdLayoutFragment {
     paragraphs: Box<[OwnedParagraph]>,
     formulas_shown_as_source: Box<[u32]>,
-    lines: Box<[RmdFragmentLine]>,
+    /// The lines, which the core also reads to find the text that the reader sees.
+    lines: Arc<[RmdFragmentLine]>,
     backgrounds: Box<[RmdFragmentRectangle]>,
     formula_rules: Box<[RmdFragmentRectangle]>,
     links: Box<[RmdTextExtent]>,
@@ -445,6 +447,11 @@ impl RmdLayoutFragment {
             shapes,
             rest: fragment,
         }
+    }
+
+    /// Returns where the lines of the element are.
+    pub(super) const fn lines(&self) -> &Arc<[RmdFragmentLine]> {
+        &self.lines
     }
 
     fn contents(&self) -> RmdLayoutFragmentContents {

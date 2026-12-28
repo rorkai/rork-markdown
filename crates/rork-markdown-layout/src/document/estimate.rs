@@ -1,6 +1,7 @@
 //! The heights that blocks have before they are laid out.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use rork_markdown_core::{Record, RecordKind, TextCounts, TextMetrics};
 
@@ -96,7 +97,7 @@ impl EstimateMetrics {
     fn add_images(
         &self,
         height: f64,
-        element: &TextElement,
+        element: &Arc<TextElement>,
         width: f64,
         host: &mut dyn Host,
     ) -> f64 {

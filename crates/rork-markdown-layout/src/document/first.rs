@@ -111,11 +111,32 @@ struct RecentBlock<T> {
     table: Option<MeasuredTable>,
 }
 
+impl<T: Clone> RecentBlock<T> {
+    fn share(&self) -> Self {
+        Self {
+            style: Arc::clone(&self.style),
+            source_formulas: Arc::clone(&self.source_formulas),
+            card_insets: self.card_insets.clone(),
+            fragments: self.fragments.clone(),
+            table: self.table.clone(),
+            ..*self
+        }
+    }
+}
+
 impl<T: Clone> RecentLayouts<T> {
     /// Creates a value without blocks.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Adds the blocks of another value, which both then share.
+    pub fn add(&mut self, other: &Self) {
+        for (id, blocks) in &other.blocks {
+            let own = self.blocks.entry(*id).or_default();
+            own.extend(blocks.iter().map(RecentBlock::share));
+        }
     }
 
     /// Returns the layout of a block whose layout depended on equal values.
@@ -268,6 +289,36 @@ impl<T: FragmentLines> DocumentLayout<T> {
             recent.keep(request, *appearance, &result);
         }
         Some(result)
+    }
+
+    /// Returns whether the next [`layout_visible`](Self::layout_visible) goes on from the top after
+    /// the visible area, for as long as the host lets it.
+    #[must_use]
+    pub fn goes_on_from_top(&self) -> bool {
+        self.first_layout.frame != FirstFrame::HasLayout
+            && !self.first_layout.arrived_with_estimates
+    }
+
+    /// Adds the blocks that show their latest text to `recent`, for other documents with the same
+    /// text.
+    ///
+    /// A host does so with a document that it laid out ahead, once no block
+    /// [waits](Self::has_waiting_blocks) any more.
+    pub fn share_blocks(&self, recent: &mut RecentLayouts<T>, host: &mut dyn FrameHost<T>)
+    where
+        T: Clone,
+    {
+        for (index, block) in self.blocks.iter().enumerate() {
+            if block.is_in_view() || !block.is_current() || !block.shows_every_element(&self.style)
+            {
+                continue;
+            }
+            let request = self.request(index, 0..usize::MAX, &self.style, host);
+            let appearance = host.appearance(&request);
+            let fragments = block.fragments.iter().map(|placed| placed.fragment.clone());
+            let result = request.result(0, fragments.collect(), block.table.clone());
+            recent.keep(&request, appearance, &result);
+        }
     }
 
     /// Returns whether a job lays out the first screen of the document.

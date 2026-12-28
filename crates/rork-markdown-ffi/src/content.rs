@@ -11,6 +11,7 @@ use rork_markdown_layout::content::{
     TextElement,
 };
 use rork_markdown_layout::display_list::WritingDirection;
+use rork_markdown_layout::document::DocumentUpdate;
 
 use crate::layout::{
     RMD_NO_INDEX, RMD_WRITING_DIRECTION_LEFT_TO_RIGHT, RMD_WRITING_DIRECTION_NATURAL,
@@ -298,19 +299,48 @@ pub struct RmdDocumentContentChange {
 #[derive(Debug, Default)]
 pub struct RmdDocumentContent {
     content: DocumentContent,
+    /// The latest change of the content.
+    change: DocumentContentChange,
+    /// The parts of `change` in the form that the host reads.
     parts: Vec<RmdChangedPart>,
-    removed: Vec<u64>,
+}
+
+/// A change of the text with the elements that it gave the parts of the document.
+///
+/// `rmd_document_update_create` makes one, and `rmd_document_update_free` frees it. It never
+/// changes, so several documents can apply it, on any thread. The host never reads the fields.
+#[derive(Debug)]
+pub struct RmdDocumentUpdate {
+    update: DocumentUpdate,
+}
+
+impl RmdDocumentUpdate {
+    pub(crate) const fn update(&self) -> &DocumentUpdate {
+        &self.update
+    }
 }
 
 /// One part of a block that lays out on its own, with its own copy of the records, the strings and
 /// the text that it reads.
 ///
-/// `rmd_document_content_element` gives one, and `rmd_text_element_free` frees it. It never
-/// changes, and it stays valid after its content changes or is freed. Several threads can read it
-/// at once. The host never reads the fields.
+/// `rmd_document_content_element`, `rmd_document_layout_element` and `rmd_text_element_copy` give
+/// one, and `rmd_text_element_free` frees it. It never changes, and it stays valid after its content
+/// or its document changes or is freed. The core lends a callback one until the callback returns,
+/// which the callback does not free. Several threads can read one at once. The host never reads the
+/// fields.
+///
+/// A callback only lends an element. `rmd_text_element_copy` gives a host its own one to keep.
 #[derive(Debug)]
 pub struct RmdTextElement {
     element: Arc<TextElement>,
+}
+
+impl From<&Arc<TextElement>> for RmdTextElement {
+    fn from(element: &Arc<TextElement>) -> Self {
+        Self {
+            element: Arc::clone(element),
+        }
+    }
 }
 
 impl RmdTextElement {
@@ -453,7 +483,7 @@ pub unsafe extern "C" fn rmd_document_content_update(
         });
         match change {
             Ok(change) => {
-                *out_change = content.borrow(&change);
+                *out_change = content.keep(change);
                 RMD_OK
             }
             Err(status) => {
@@ -571,6 +601,95 @@ pub unsafe extern "C" fn rmd_document_content_element(
     })
 }
 
+/// Gives the host an element of its own for one that a callback lent.
+///
+/// Both have the same records and text, which take no more memory. On `RMD_OK`, `*out_element`
+/// holds an element that the caller owns and frees with `rmd_text_element_free`. A null argument
+/// returns `RMD_INVALID_ARGUMENT`. Several threads may call it for one element at once. A panic
+/// leaves `*out_element` null.
+///
+/// # Safety
+///
+/// `element` is null or an element of this library that nothing frees during the call.
+/// `out_element` is null or points to aligned storage for a pointer, which may be uninitialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_text_element_copy(
+    element: Option<&RmdTextElement>,
+    out_element: Option<&mut MaybeUninit<*mut RmdTextElement>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_element = clear(out_element, ptr::null_mut());
+        let (Some(element), Some(out_element)) = (element, out_element) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::TextElementCopy);
+        *out_element = Box::into_raw(Box::new(RmdTextElement::from(&element.element)));
+        RMD_OK
+    })
+}
+
+/// Creates an update from the latest change of the content of a document.
+///
+/// A host calls it on the thread that changed the content, right after that change. It then hands
+/// the update to `rmd_document_layout_apply`, which no longer needs the content.
+///
+/// On `RMD_OK`, `*out_update` holds an update that the caller owns and frees with
+/// `rmd_document_update_free`. It has no parts when the content has not changed yet. A null
+/// argument returns `RMD_INVALID_ARGUMENT`. A panic leaves `*out_update` null and the content as it
+/// was.
+///
+/// # Safety
+///
+/// `content` is null or content from `rmd_document_content_create` that no other thread is
+/// changing. `out_update` is null or points to aligned storage for a pointer, which may be
+/// uninitialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_document_update_create(
+    content: Option<&RmdDocumentContent>,
+    out_update: Option<&mut MaybeUninit<*mut RmdDocumentUpdate>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_update = clear(out_update, ptr::null_mut());
+        let (Some(content), Some(out_update)) = (content, out_update) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::DocumentUpdateCreate);
+        let update = DocumentUpdate::new(&content.content, &content.change);
+        *out_update = Box::into_raw(Box::new(RmdDocumentUpdate { update }));
+        RMD_OK
+    })
+}
+
+/// Frees an update and sets the caller's pointer to null.
+///
+/// A null `update` returns `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing and
+/// returns `RMD_OK`. If freeing it panics, the call returns `RMD_PANIC` and the pointer is null
+/// anyway. The call may run on any thread.
+///
+/// # Safety
+///
+/// `update` is null or points to a null pointer or to an update from `rmd_document_update_create`
+/// that nothing else frees or uses.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_document_update_free(
+    update: Option<&mut *mut RmdDocumentUpdate>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let Some(slot) = update else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        let raw = mem::replace(slot, ptr::null_mut());
+        if !raw.is_null() {
+            // SAFETY: The caller guarantees that `raw` came from `Box::into_raw` in this library
+            // and that nothing else frees or uses it. The caller's pointer is already null.
+            let update = unsafe { Box::from_raw(raw) };
+            panic_if_selected(Function::DocumentUpdateFree);
+            drop(update);
+        }
+        RMD_OK
+    })
+}
+
 /// Frees the content of a document and sets the caller's pointer to null.
 ///
 /// The elements that the caller took from it stay valid. A null `content` returns
@@ -609,7 +728,7 @@ pub unsafe extern "C" fn rmd_document_content_free(
 ///
 /// # Safety
 ///
-/// `element` is null or an element from `rmd_document_content_element` that has not been freed.
+/// `element` is null or an element that has not been freed, or that a callback has until it returns.
 /// `out_contents` is null or points to aligned storage for the contents, which may be
 /// uninitialized.
 #[unsafe(no_mangle)]
@@ -636,8 +755,8 @@ pub unsafe extern "C" fn rmd_text_element_contents(
 ///
 /// # Safety
 ///
-/// `first` and `second` are null or elements from `rmd_document_content_element` that have not been
-/// freed. `out_is_equal` is null or points to storage for a `bool`, which may be uninitialized.
+/// `first` and `second` are null or elements that have not been freed, or that a callback has until
+/// it returns. `out_is_equal` is null or points to storage for a `bool`, which may be uninitialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_text_element_is_equal(
     first: Option<&RmdTextElement>,
@@ -663,8 +782,8 @@ pub unsafe extern "C" fn rmd_text_element_is_equal(
 ///
 /// # Safety
 ///
-/// `element` is null or points to a null pointer or to an element from
-/// `rmd_document_content_element` that the caller owns and that nothing still reads.
+/// `element` is null or points to a null pointer or to an element that the caller owns and that
+/// nothing still reads.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_text_element_free(
     element: Option<&mut *mut RmdTextElement>,
@@ -700,7 +819,7 @@ impl RmdDocumentContent {
         }));
         match change {
             Ok(change) => {
-                *out_change = self.borrow(&change);
+                *out_change = self.keep(change);
                 RMD_OK
             }
             Err(payload) => {
@@ -712,7 +831,7 @@ impl RmdDocumentContent {
     }
 
     /// Keeps a change until the next one, and returns pointers to it.
-    fn borrow(&mut self, change: &DocumentContentChange) -> RmdDocumentContentChange {
+    fn keep(&mut self, change: DocumentContentChange) -> RmdDocumentContentChange {
         self.parts.clear();
         for part in &change.parts {
             let elements = self.content.part(part.index);
@@ -733,12 +852,12 @@ impl RmdDocumentContent {
                 same_element_count: narrow(part.same_element_count),
             });
         }
-        self.removed.clone_from(&change.removed);
+        self.change = change;
         RmdDocumentContentChange {
             parts: pointer(&self.parts),
             part_count: self.parts.len(),
-            removed: pointer(&self.removed),
-            removed_count: self.removed.len(),
+            removed: pointer(&self.change.removed),
+            removed_count: self.change.removed.len(),
             waiting_start: self.content.hidden_wait().unwrap_or(RMD_NO_INDEX),
         }
     }
@@ -824,11 +943,7 @@ impl RmdTextElementContents {
             half_ems: element.counts.half_ems,
             paragraph_count: element.counts.paragraphs,
             line_break_count: element.counts.line_breaks,
-            content: match element.content {
-                PartContent::Text => RMD_PART_TEXT,
-                PartContent::Marker => RMD_PART_MARKER,
-                PartContent::Card => RMD_PART_CARD,
-            },
+            content: part_content(element.content),
             direction: match element.direction {
                 Some(WritingDirection::LeftToRight) => RMD_WRITING_DIRECTION_LEFT_TO_RIGHT,
                 Some(WritingDirection::RightToLeft) => RMD_WRITING_DIRECTION_RIGHT_TO_LEFT,
@@ -836,6 +951,15 @@ impl RmdTextElementContents {
             },
             has_images: element.has_images,
         }
+    }
+}
+
+/// Returns what a part of a block holds as the C ABI holds it.
+pub(crate) const fn part_content(content: PartContent) -> RmdPartContent {
+    match content {
+        PartContent::Text => RMD_PART_TEXT,
+        PartContent::Marker => RMD_PART_MARKER,
+        PartContent::Card => RMD_PART_CARD,
     }
 }
 

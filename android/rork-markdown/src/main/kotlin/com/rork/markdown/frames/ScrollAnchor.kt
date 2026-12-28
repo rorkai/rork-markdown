@@ -3,7 +3,6 @@ package com.rork.markdown.frames
 import android.graphics.Rect
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.AnimationUtils
 import android.widget.AbsListView
 import android.widget.FrameLayout
 import android.widget.ScrollView
@@ -17,7 +16,7 @@ import kotlin.math.max
  * [ScrollView] in the middle of a fling takes such a move back before it draws. The view therefore
  * draws its text higher by [shift] at first and is that much shorter, so nothing moves on the
  * screen. Once the text has rested for some frames, the view gets its whole height, and the
- * scrolling view moves in the same frame.
+ * scrolling view moves in the same frame, once for all texts in it.
  *
  * A finger that never rests can put this off, but the distance stays small. It is the error of the
  * estimated heights above the reader, and each of them becomes exact only once.
@@ -39,12 +38,38 @@ internal class ScrollAnchor(private val view: View) {
     /** Whether the view gets its whole height in the next layout. */
     private var getsHeight = false
 
-    /** Where the view was before it got its whole height, or `null` until then. */
+    /**
+     * Where the view was in its scrolling view before it got its whole height, or `null` until then.
+     */
     private var topBefore: Int? = null
+
+    /** The part of [shift] that the view got as height in the latest layout. */
+    private var addedHeight = 0
+
+    /**
+     * Where the view was in its scrolling view at the latest [noteReader], or `null` once it is
+     * hidden.
+     */
+    private var notedPlace: Int? = null
+
+    /**
+     * How far below the top of the scrolling view the reader read from at the latest [noteReader].
+     *
+     * The scrolling view can get another padding with its width, and its content moves only in the
+     * layout after that.
+     */
+    private var notedInset: Int? = null
+
+    /** Whether the view shows other text than at the latest [noteReader]. */
+    val hasMoved: Boolean
+        get() = notedPlace != scrollingParent()?.let(::contentTopIn)
+
+    /** Whether the view got its whole height, and its scrolling view has not moved for it yet. */
+    val hasNewHeight: Boolean
+        get() = topBefore != null
 
     /** Where the view was in its window when it last showed text there. */
     private var shownPlace: Int? = null
-    private var hasNewWidth = false
     private val visible = Rect()
     private val place = IntArray(2)
 
@@ -83,76 +108,53 @@ internal class ScrollAnchor(private val view: View) {
     }
 
     /**
-     * Notes that the text got another width in this layout.
+     * Follows the view like [follow], and remembers for which place the text of the reader is noted.
      *
-     * The layout does not know yet how far that moves the text of the reader. When the text got
-     * shorter, the scrolling view can therefore move up to its new end too early.
+     * The reader can scroll on before a layout, and the noted text is then not the one they see.
      */
-    fun onNewWidth() {
-        hasNewWidth = true
+    fun noteReader(top: Int) {
+        follow(top)
+        val parent = scrollingParent()
+        notedPlace = parent?.let(::contentTopIn)
+        notedInset = parent?.let(::insetOf)
+    }
+
+    /** Notes that the screen shows nothing of the view. */
+    fun forgetReader() {
+        notedPlace = null
     }
 
     /**
-     * Ends the distance without a move of the scrolling view, when the view lies below the screen.
+     * Ends the distance without a move of the scrolling view.
      *
-     * Nothing that the reader sees depends on it then.
+     * This is for a view below the screen, where the reader does not see that it moves, and for one
+     * whose scrolling view moves to the text of the reader anyway.
      */
     fun dropShift() {
+        getsHeight = false
+        topBefore = null
         shift = 0
     }
 
     /** Returns how much shorter than its text the view is in the layout that measures it now. */
     fun onMeasure(): Int {
         if (!getsHeight) return shift
-        topBefore = topBefore ?: top()
+        topBefore = topBefore ?: topIn(scrollingParent())
+        addedHeight = shift
         return 0
     }
 
     /**
-     * Moves the scrolling view when the view got its whole height in the layout of this frame.
+     * Ends the part of the distance that the view got as height.
      *
-     * If the scrolling view moved during that layout, the app moved it and knows the new height, so
-     * its place counts. The exception is a scrolling view that came to its end because the text
-     * became shorter.
-     *
-     * A move alone asks for a drawing only in the next frame, so the scrolling view is also told to
-     * draw in this one.
+     * A text that got another width in the same layout can have moved farther than that.
      */
-    fun onPreDraw() {
-        if (hasNewWidth) followNewEnd()
-        val before = topBefore ?: return
-        val movedDown = top() - before
-        val distance = shift + movedDown
-        shift = 0
+    private fun takeHeight() {
         getsHeight = false
         topBefore = null
-        val parent = scrollingParent() ?: return
-        val isAtEnd = movedDown > 0 && distance < 0 && !canScroll(parent, 1)
-        if (movedDown != 0 && !isAtEnd) return
-        if (parent is AbsListView) scroll(parent, distance) else parent.scrollBy(0, distance)
-        parent.invalidate()
-    }
-
-    /** Keeps the text in its place when the scrolling view moved to its end at a new width. */
-    private fun followNewEnd() {
-        hasNewWidth = false
-        val place = top()
-        val movedDown = place - (shownPlace ?: return)
-        val parent = scrollingParent() ?: return
-        if (movedDown <= 0 || canScroll(parent, 1)) return
-        shownPlace = place
-        add(movedDown)
-    }
-
-    /** Moves a list by a distance, of which it takes less than its height at once. */
-    private fun scroll(list: AbsListView, distance: Int) {
-        val most = max(list.height - list.paddingTop - list.paddingBottom - 1, 1)
-        var rest = distance
-        while (rest != 0) {
-            val step = rest.coerceIn(-most, most)
-            list.scrollListBy(step)
-            rest -= step
-        }
+        val rest = shift - addedHeight
+        shift = 0
+        if (rest != 0) add(rest)
     }
 
     /**
@@ -177,43 +179,47 @@ internal class ScrollAnchor(private val view: View) {
      * Returns the view around the text that scrolls up or down with a single child, as a
      * [ScrollView] does, or `null` without any.
      *
-     * A list does not count, because it brings its rows back itself in the next window.
+     * A list does not count.
      */
     fun scrollView(): FrameLayout? = scrollingParent() as? FrameLayout
 
     /**
-     * Returns how far the view starts below the top of its [scrollView], or `null` when the reader
-     * does not need it to find the same line in the next window.
+     * Returns how many pixels the view starts below where the reader reads from in a scrolling view
+     * around it, or `null` when they do not need it to find the same line at another width.
      *
-     * That is so for a text that does not show or shows only under a bar. It is also so at the very
-     * top, where the reader stays anyway. The window of a replaced activity is hidden already, so
-     * only the views in it count.
+     * That is so for a text that does not show or shows only under a bar, and for one that has not
+     * shown in this window yet, such as that of a new row. It is also so at the very top, where the
+     * reader stays anyway. The window of a replaced activity is hidden already, so only the views in
+     * it count.
      */
-    fun startInScrollView(): Int? {
-        val parent = scrollView() ?: return null
+    fun startIn(parent: ViewGroup): Int? {
+        if (shownPlace == null) return null
         val isHidden =
             generateSequence(view) { it.parent as? View }
                 .takeWhile { it !== parent }
                 .any { it.visibility != View.VISIBLE }
         if (isHidden || !canScroll(parent, -1) || !view.getLocalVisibleRect(visible)) return null
         val visibleBottom = visible.bottom
-        val start = contentTop() - topOfContent(parent)
+        val start = contentTopIn(parent) - (notedInset ?: insetOf(parent))
         return start.takeIf { it + visibleBottom > 0 }
     }
 
     /**
-     * Scrolls until a height of the view is at the top of its [scrollView].
+     * Scrolls until a height of the view is at the top of its [scrollingParent].
      *
-     * A move alone asks for a drawing only in the next frame, so the scrolling view is also told to
-     * draw in this one.
+     * A [ScrollView] in a fling takes the move back, and then the text moves by it instead.
      *
      * @return Whether it got there, which a scrolling view with too little content below does not.
      */
     fun scrollTo(height: Int): Boolean {
-        val parent = scrollView() ?: return false
-        parent.scrollBy(0, contentTop() + height - topOfContent(parent))
-        parent.invalidate()
-        return contentTop() + height == topOfContent(parent)
+        val parent = scrollingParent() ?: return false
+        scroll(parent, contentTopIn(parent) + height - insetOf(parent))
+        val isThere = contentTopIn(parent) + height == insetOf(parent)
+        val offset = parent.scrollY
+        parent.computeScroll()
+        shownPlace = top()
+        add(offset - parent.scrollY)
+        return isThere
     }
 
     /** Forgets the distance, when the view shows another text or leaves its window. */
@@ -223,16 +229,17 @@ internal class ScrollAnchor(private val view: View) {
         getsHeight = false
         topBefore = null
         shownPlace = null
-        hasNewWidth = false
+        notedPlace = null
+        notedInset = null
         shift = 0
     }
+
+    fun isAbove(other: ScrollAnchor): Boolean = top() < other.top()
 
     /** Returns whether a view that is not on the screen lies above what the reader sees. */
     fun isAboveScreen(): Boolean {
         val parent = scrollingParent() ?: return false
-        val top = top()
-        parent.getLocationInWindow(place)
-        return top < place[1]
+        return topIn(parent) < 0
     }
 
     /**
@@ -265,7 +272,7 @@ internal class ScrollAnchor(private val view: View) {
             return
         }
         val isOver = restingFrames >= RESTING_FRAMES || lacksText || scrollingParent() == null
-        if (isOver && isFirstInFrame()) {
+        if (isOver) {
             getsHeight = true
             view.requestLayout()
         } else {
@@ -286,23 +293,38 @@ internal class ScrollAnchor(private val view: View) {
      */
     fun readerTop(visibleTop: Int): Int {
         val parent = scrollingParent() ?: return visibleTop
-        return max(visibleTop, topOfContent(parent) - contentTop())
+        return max(visibleTop, insetOf(parent) - contentTopIn(parent))
     }
 
     /**
-     * Returns where a scrolling view shows its content below its padding, in its window.
+     * Returns how far below its top a scrolling view shows its content, which is below its padding.
      *
      * A view around the scrolling view can hide its top, and even more than the padding.
      */
-    private fun topOfContent(parent: ViewGroup): Int {
+    private fun insetOf(parent: ViewGroup): Int {
         val isVisible = parent.getLocalVisibleRect(visible)
         val hiddenHeight = if (isVisible) visible.top - parent.scrollY else 0
-        parent.getLocationInWindow(place)
-        return place[1] + max(parent.paddingTop, hiddenHeight)
+        return max(parent.paddingTop, hiddenHeight)
     }
 
-    /** Returns the top of what the view shows in its window, which an app can scroll itself. */
-    private fun contentTop(): Int = top() - view.scrollY
+    /**
+     * Returns the top of what the view shows in a scrolling view around it.
+     *
+     * An app can scroll the view itself.
+     */
+    private fun contentTopIn(parent: ViewGroup): Int = topIn(parent) - view.scrollY
+
+    /**
+     * Returns the top of the view in a view around it, or in its window for `null`.
+     *
+     * A scrolling view can itself move in the window, such as in another scrolling view.
+     */
+    private fun topIn(parent: ViewGroup?): Int {
+        val top = top()
+        if (parent == null) return top
+        parent.getLocationInWindow(place)
+        return top - place[1]
+    }
 
     /** Returns the top of the view in its window. */
     private fun top(): Int {
@@ -316,50 +338,76 @@ internal class ScrollAnchor(private val view: View) {
      * The view that Compose draws in also says that it can scroll, but it cannot move its content.
      * It differs from the others in that it does not delay the pressed state of its children.
      */
-    private fun scrollingParent(): ViewGroup? =
+    fun scrollingParent(): ViewGroup? =
         parents().firstOrNull {
             it.shouldDelayChildPressedState() &&
                 (canScroll(it, 1) || canScroll(it, -1))
         }
 
-    /**
-     * Returns whether a view can scroll down or up, for a positive or a negative direction.
-     *
-     * When the scroll bar of a list counts whole rows only, so does its `canScrollVertically`.
-     */
-    private fun canScroll(parent: ViewGroup, direction: Int): Boolean =
-        if (parent is AbsListView) {
-            parent.canScrollList(direction)
-        } else {
-            parent.canScrollVertically(direction)
-        }
-
     private fun parents(): Sequence<ViewGroup> =
         generateSequence(view.parent as? ViewGroup) { it.parent as? ViewGroup }
 
-    private companion object {
+    companion object {
         /**
          * The frames without a move after which the text rests.
          *
          * The last pixels of a fling can take a few frames each, and the scrolling view must not
          * move before they are over.
          */
-        const val RESTING_FRAMES = 10
+        private const val RESTING_FRAMES = 10
 
         /** The most times that a view around the text is asked to scroll on in one frame. */
-        const val MOST_SCROLL_CALLS = 4
-
-        private var latestFrame = -1L
+        private const val MOST_SCROLL_CALLS = 4
 
         /**
-         * Returns whether no other view gets its whole height in this frame.
+         * Moves a scrolling view by the heights that its texts got in the latest layout.
          *
-         * Two of them in one scrolling view would each see the move of the other one as that of the
-         * app.
+         * If the scrolling view moved during that layout, the app moved it and knows the new
+         * heights, so its place counts. The exception is a scrolling view that came to its end
+         * because the texts became shorter.
          */
-        fun isFirstInFrame(): Boolean {
-            val frame = AnimationUtils.currentAnimationTimeMillis()
-            return (frame != latestFrame).also { latestFrame = frame }
+        fun takeHeights(parent: ViewGroup?, anchors: List<ScrollAnchor>) {
+            val moved = anchors.filter { it.hasNewHeight }
+            val topmost = moved.minByOrNull { it.top() } ?: return
+            val movedDown = topmost.topIn(parent) - topmost.topBefore!!
+            val distance = moved.sumOf { it.addedHeight } + movedDown
+            for (anchor in moved) anchor.takeHeight()
+            if (parent == null) return
+            val isAtEnd = movedDown > 0 && distance < 0 && !canScroll(parent, 1)
+            if (movedDown == 0 || isAtEnd) scroll(parent, distance)
         }
+
+        /**
+         * Moves a scrolling view by a distance, of which a list takes less than its height at once.
+         *
+         * A move alone asks for a drawing only in the next frame, so the scrolling view is also told
+         * to draw in this one.
+         */
+        private fun scroll(parent: ViewGroup, distance: Int) {
+            if (parent is AbsListView) {
+                val most = max(parent.height - parent.paddingTop - parent.paddingBottom - 1, 1)
+                var rest = distance
+                while (rest != 0) {
+                    val step = rest.coerceIn(-most, most)
+                    parent.scrollListBy(step)
+                    rest -= step
+                }
+            } else {
+                parent.scrollBy(0, distance)
+            }
+            parent.invalidate()
+        }
+
+        /**
+         * Returns whether a view can scroll down or up, for a positive or a negative direction.
+         *
+         * When the scroll bar of a list counts whole rows only, so does its `canScrollVertically`.
+         */
+        fun canScroll(parent: ViewGroup, direction: Int): Boolean =
+            if (parent is AbsListView) {
+                parent.canScrollList(direction)
+            } else {
+                parent.canScrollVertically(direction)
+            }
     }
 }

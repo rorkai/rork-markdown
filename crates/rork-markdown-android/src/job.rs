@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rork_markdown_layout::document::{BlockLayoutResult, Dropped, LayoutJob};
+use rork_markdown_layout::element_layout::ElementLayouts;
 
 use crate::elements::{Elements, Fragment};
 use crate::jni::{NativeMethod, RawEnvironment, Reference};
@@ -33,7 +34,9 @@ pub struct Job {
 impl Job {
     /// Lays out the text until the document stops the job.
     pub fn run(&mut self) {
-        self.results = self.blocks.run(&mut self.elements);
+        self.results = self
+            .blocks
+            .run(&mut ElementLayouts::new(&mut self.elements));
     }
 }
 

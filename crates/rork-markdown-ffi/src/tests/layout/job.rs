@@ -2,15 +2,20 @@
 
 use std::cell::Cell;
 
-use super::block_text::{VALUES, borrowed, bounds_of_bullet, create_style, find_font, free};
+use super::block_text::{
+    VALUES, borrowed, bounds_of_bullet, contents as text_contents, create_style, find_font, free,
+};
 use super::fragment::contents as fragment_contents;
 use super::*;
 use crate::tests::content::{TestContent, free as free_element, take_patch};
 
+/// How many bytes the host says that an object takes.
+pub(super) const OBJECT_BYTES: usize = 100;
+
 /// What a test host keeps for an element.
 pub(super) struct Made {
-    /// The indexes of the block and the element.
-    place: (usize, usize),
+    /// The index of the block in its job or its id in a document, and the index of the element.
+    pub(super) place: (u64, usize),
     text: *mut RmdAttributedText,
     fragment: Cell<*mut RmdLayoutFragment>,
     metrics: RmdFragmentMetrics,
@@ -43,14 +48,22 @@ pub(super) struct TestHost {
     colors: Vec<RmdCodeColor>,
     /// The number of styles that the host does not have, from the one without a simplification on.
     missing_styles: u32,
+    /// Whether the host draws images, which then have boxes of 30 by 20 points.
+    shows_images: bool,
     /// How often the host still lets a job go on.
-    steps: usize,
+    pub(super) steps: usize,
     /// How often the core asked whether to go on.
     questions: usize,
     /// The blocks, the elements and the simplifications of the sources that the core asked for.
-    requests: Vec<(usize, usize, RmdSimplification)>,
+    pub(super) requests: Vec<(u64, usize, RmdSimplification)>,
+    /// The document that the host calls again each time that the core asks for sources, or null.
+    pub(super) document: *mut RmdDocumentLayout,
+    /// What those calls returned.
+    pub(super) nested: Vec<RmdStatus>,
+    /// The number of calls that a document which is being freed refused.
+    pub(super) refused: Arc<AtomicUsize>,
     /// The number of objects that the core released.
-    released: Arc<AtomicUsize>,
+    pub(super) released: Arc<AtomicUsize>,
 }
 
 impl TestHost {
@@ -68,20 +81,29 @@ impl TestHost {
             style,
             colors: Vec::new(),
             missing_styles: 0,
+            shows_images: true,
             steps: usize::MAX,
             questions: 0,
             requests: Vec::new(),
+            document: ptr::null_mut(),
+            nested: Vec::new(),
+            refused: Arc::default(),
             released: Arc::default(),
         }
     }
 
     fn callbacks(&mut self) -> RmdLayoutCallbacks {
+        Self::callbacks_of(self)
+    }
+
+    /// Returns the callbacks with a host as their context.
+    pub(super) fn callbacks_of(host: *mut Self) -> RmdLayoutCallbacks {
         RmdLayoutCallbacks {
-            context: ptr::from_mut(self).cast(),
+            context: host.cast(),
             sources: Some(give_sources),
             font: Some(find_the_font),
             formula_fonts: None,
-            image_size: None,
+            image_size: Some(size_of_image),
             bullet_bounds: Some(bounds_of_the_bullet),
             sized_font: None,
             splits_ligature: None,
@@ -117,18 +139,24 @@ unsafe fn host<'a>(context: *mut c_void) -> &'a mut TestHost {
 
 unsafe extern "C" fn give_sources(
     context: *mut c_void,
-    block: usize,
-    element: usize,
+    element: *const RmdElementRequest,
     simplification: RmdSimplification,
     out_sources: *mut RmdTextSources,
 ) -> bool {
-    // SAFETY: As `host` asks, and the core passes sources that the callback can write.
-    let (host, out) = unsafe { (host(context), &mut *out_sources) };
-    host.requests.push((block, element, simplification));
+    // SAFETY: As `host` asks, and the core passes an element that the callback can read and sources
+    // that it can write.
+    let (host, element, out) = unsafe { (host(context), &*element, &mut *out_sources) };
+    host.requests
+        .push((element.block, element.index, simplification));
+    // SAFETY: The document is null or valid, and the call that asks for the sources uses it.
+    if let Some(layout) = unsafe { host.document.as_ref() } {
+        host.nested.extend(call_again(layout));
+    }
     out.fonts = host.fonts.state().map_or(ptr::null(), ptr::from_ref);
     out.style = host.style;
     out.code_colors = host.colors.as_ptr();
     out.code_color_count = host.colors.len();
+    out.shows_images = host.shows_images;
     simplification >= host.missing_styles
 }
 
@@ -140,6 +168,22 @@ unsafe extern "C" fn find_the_font(
 ) -> bool {
     // SAFETY: `find_font` takes a null context.
     unsafe { find_font(ptr::null_mut(), font, traits, out_font) }
+}
+
+unsafe extern "C" fn size_of_image(
+    _: *mut c_void,
+    _image: u32,
+    _maximum_width: f64,
+    _line_height: f64,
+    out_width: *mut f64,
+    out_height: *mut f64,
+) -> bool {
+    // SAFETY: The core passes numbers that the callback can write.
+    unsafe {
+        out_width.write(30.0);
+        out_height.write(20.0);
+    }
+    true
 }
 
 unsafe extern "C" fn bounds_of_the_bullet(
@@ -160,12 +204,30 @@ unsafe extern "C" fn take_step(context: *mut c_void) -> bool {
     goes_on
 }
 
-unsafe extern "C" fn make(context: *mut c_void, element: *const RmdLaidOutElement) -> *mut c_void {
+/// Calls a document from a callback, and returns the statuses of a call that changes it and of one
+/// that reads it.
+pub(super) fn call_again(layout: &RmdDocumentLayout) -> [RmdStatus; 2] {
+    let mut state = MaybeUninit::uninit();
+    // SAFETY: The document is valid, and `state` is aligned storage for a state.
+    unsafe {
+        [
+            rmd_document_layout_did_draw(Some(layout)),
+            rmd_document_layout_state(Some(layout), Some(&mut state)),
+        ]
+    }
+}
+
+unsafe extern "C" fn make(
+    context: *mut c_void,
+    element: *const RmdLaidOutElement,
+    out_byte_count: *mut usize,
+) -> *mut c_void {
     // SAFETY: As `host` asks, and the core passes an element that stays valid until the callback
-    // returns, with what it points to.
+    // returns, with what it points to, and a number that the callback can write.
     let (host, element, open_formulas, table) = unsafe {
         let element = &*element;
         let formulas = borrowed(element.open_formulas, element.open_formula_count);
+        *out_byte_count = OBJECT_BYTES;
         (host(context), element, formulas, element.table.as_ref())
     };
     let columns = table.map(|table| {
@@ -177,7 +239,7 @@ unsafe extern "C" fn make(context: *mut c_void, element: *const RmdLaidOutElemen
         }
     });
     let made = Made {
-        place: (element.block, element.element),
+        place: (element.request.block, element.request.index),
         text: element.text,
         fragment: Cell::new(element.fragment),
         metrics: element.metrics,
@@ -391,6 +453,23 @@ fn an_element_takes_the_first_style_that_the_host_has() {
         assert_eq!(made[0].open_formulas, formulas);
     }
     assert_eq!(host.released.load(Ordering::Relaxed), 3, "earlier results");
+}
+
+#[test]
+fn an_image_shows_its_alternative_text_once_the_host_draws_no_images() {
+    let _exclusive = exclusive();
+    let elements = Elements::new("![ab](c)\n");
+    let job = TestJob::new(&[&elements.block(0)]);
+    let mut host = TestHost::new();
+    let mut run = |shows_images| {
+        host.shows_images = shows_images;
+        assert_eq!(host.run(&job), RMD_OK);
+        let made = &job.made(0).1[0];
+        (text_contents(made.text).1.text_length, made.metrics.height)
+    };
+    let (length, height) = run(true);
+    assert!(length == 1 && height >= 20.0, "{length} {height}");
+    assert_eq!(run(false), (2, 10.0));
 }
 
 #[test]

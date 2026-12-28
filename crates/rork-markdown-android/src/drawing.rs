@@ -2,10 +2,9 @@
 
 use std::iter;
 
-use rork_markdown_layout::attributed_text::TextShape;
-use rork_markdown_layout::block_text::{BlockText, Bullet, TextMarker, TextMarkerKind};
+use rork_markdown_layout::block_text::{BlockText, Bullet, DrawnShape, TextMarker, TextMarkerKind};
 use rork_markdown_layout::font_state::{CheckedLineGroups, ElementLayout};
-use rork_markdown_layout::fragment::{Line, Rectangle, Shape, TextExtent};
+use rork_markdown_layout::fragment::{Line, Rectangle, TextExtent};
 use rork_markdown_layout::geometry::LineGroups;
 
 use crate::style::{Color, Sizes};
@@ -153,62 +152,6 @@ struct Glyph {
     y: f64,
 }
 
-/// The shapes that a text draws in the place of some characters, in the order of the text.
-#[derive(Default)]
-pub struct TextShapes<'a> {
-    shapes: Vec<TextShape>,
-    kinds: Vec<ShapeKind<'a>>,
-}
-
-/// What a shape of a text shows.
-#[derive(Clone, Copy)]
-enum ShapeKind<'a> {
-    Marker(&'a TextMarker),
-    /// A thematic break, with its distance from the edge of the block where text starts and from
-    /// the other edge.
-    Rule {
-        inset: f64,
-        trailing_inset: f64,
-    },
-}
-
-impl<'a> TextShapes<'a> {
-    pub fn new(text: &'a BlockText, sizes: &Sizes) -> Self {
-        let markers = text.markers.iter().map(|marker| {
-            let shape = Shape {
-                ascent: marker.ascent,
-                height: marker.height,
-                is_aligned: matches!(marker.kind, TextMarkerKind::TaskBox { .. }),
-            };
-            (marker.range.clone(), shape, ShapeKind::Marker(marker))
-        });
-        let rules = text.thematic_breaks.iter().map(|rule| {
-            let shape = Shape {
-                ascent: rule.ascent,
-                height: sizes.rule,
-                is_aligned: true,
-            };
-            let kind = ShapeKind::Rule {
-                inset: rule.inset,
-                trailing_inset: rule.trailing_inset,
-            };
-            (rule.offset..rule.offset + 1, shape, kind)
-        });
-        let mut shapes: Vec<_> = markers.chain(rules).collect();
-        shapes.sort_by_key(|(range, ..)| range.start);
-        let (shapes, kinds) = shapes
-            .into_iter()
-            .map(|(range, shape, kind)| (TextShape { range, shape }, kind))
-            .unzip();
-        Self { shapes, kinds }
-    }
-
-    /// Returns the heights of the shapes, which the layout keeps clear.
-    pub fn heights(&self) -> &[TextShape] {
-        &self.shapes
-    }
-}
-
 /// Draws the text of an element.
 ///
 /// `width` is the width of the block that holds the element.
@@ -216,7 +159,6 @@ pub fn draw_text(
     drawing: &mut Drawing,
     text: &BlockText,
     layout: &ElementLayout,
-    shapes: &TextShapes<'_>,
     sizes: &Sizes,
     width: f64,
 ) {
@@ -236,32 +178,26 @@ pub fn draw_text(
     for rectangle in layout.fragment.decorations(0..lines.len(), 1.0) {
         add_rectangle(drawing, &rectangle, lines);
     }
+    let shapes = text.drawn_shapes();
     for extent in layout.shapes() {
-        let kind = shapes.kinds.get(extent.source as usize);
-        match (kind, lines.get(extent.line)) {
-            (Some(ShapeKind::Marker(marker)), Some(line)) => {
+        let shape = shapes.get(extent.source as usize);
+        match (shape, lines.get(extent.line)) {
+            (Some(DrawnShape::Marker(marker)), Some(line)) => {
                 add_marker(drawing, marker, &extent, line, sizes);
             }
-            (
-                Some(ShapeKind::Rule {
-                    inset,
-                    trailing_inset,
-                }),
-                Some(line),
-            ) => {
+            (Some(DrawnShape::ThematicBreak(rule)), Some(line)) => {
                 let marker_end = if line.is_right_to_left {
                     width - extent.left
                 } else {
                     extent.right
                 };
-                let start = inset.max(marker_end);
+                let start = rule.inset.max(marker_end);
                 let (left, right) = if line.is_right_to_left {
-                    (*trailing_inset, start)
+                    (rule.trailing_inset, start)
                 } else {
-                    (start, *trailing_inset)
+                    (start, rule.trailing_inset)
                 };
-                let ascent = shapes.shapes[extent.source as usize].shape.ascent;
-                let top = (line.baseline - ascent).round();
+                let top = (line.baseline - rule.ascent).round();
                 let frame = Frame {
                     left,
                     top,

@@ -9,6 +9,7 @@ func describe(_ status: RmdStatus) -> String {
     case RMD_PANIC: "panic"
     case RMD_UNSUPPORTED: "unsupported"
     case RMD_LAYOUT_FAILED: "layout failed"
+    case RMD_RECURSIVE_CALL: "recursive call"
     default: "unknown"
     }
 }
@@ -366,14 +367,15 @@ final class LayoutHost {
             + [rmd_layout_job_free(&job), rmd_attributed_text_free(&text)]
     }
 
-    private func makeCallbacks() -> RmdLayoutCallbacks {
-        let sources: RmdTextSourcesCallback = { context, _, _, simplification, sources in
+    func makeCallbacks() -> RmdLayoutCallbacks {
+        let sources: RmdTextSourcesCallback = { context, _, simplification, sources in
             guard let host = context.map(LayoutHost.at) else { return false }
             sources?.pointee = RmdTextSources(
                 fonts: host.state,
                 style: host.style,
                 code_colors: host.codeColors.baseAddress,
-                code_color_count: host.codeColors.count
+                code_color_count: host.codeColors.count,
+                shows_images: true
             )
             return simplification != RMD_SIMPLIFICATION_SYSTEM_FONTS
                 && simplification != RMD_SIMPLIFICATION_PLAIN_TEXT
@@ -386,11 +388,12 @@ final class LayoutHost {
             return font == 0 && text[change] == 0x66
         }
         let shouldContinue: RmdShouldContinueCallback = { context in context != nil }
-        let makeFragment: RmdMakeFragmentCallback = { context, element in
+        let makeFragment: RmdMakeFragmentCallback = { context, element, byteCount in
             guard let host = context.map(LayoutHost.at), let element = element?.pointee else {
                 return nil
             }
-            let index: Int = element.block + element.element + element.open_formula_count
+            byteCount?.pointee = 0
+            let index: Int = element.request.index + element.open_formula_count
             let formula: UInt32 = element.open_formulas?.pointee ?? 0
             let isKnown = element.simplification == RMD_SIMPLIFICATION_NONE && index >= 0
             _ = rmd_attributed_text_free(&host.text)
@@ -753,6 +756,15 @@ func callEveryDocumentExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatu
         rmd_text_element_contents(element, &contents),
         rmd_text_element_is_equal(element, element, &isEqual),
     ]
+    var copy: OpaquePointer?
+    var update: OpaquePointer?
+    statuses += [
+        rmd_text_element_copy(element, &copy),
+        rmd_text_element_free(&copy),
+        rmd_document_update_create(content, &update),
+    ]
+    statuses += callEveryDocumentLayoutExport(update: update)
+    statuses.append(rmd_document_update_free(&update))
     let elements: [OpaquePointer?] = [element]
     let formats: [RmdExportFormat] = [RMD_EXPORT_MARKDOWN, RMD_EXPORT_HTML]
     let start = contents.text_start
@@ -783,4 +795,264 @@ func callEveryDocumentExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatu
         rmd_document_content_free(&content),
     ]
     return statuses
+}
+
+func cardKinds() -> [RmdCardKind] {
+    [RMD_CARD_NONE, RMD_CARD_CODE, RMD_CARD_TABLE, RMD_CARD_FORMULA]
+}
+
+func codeViewKinds() -> [RmdCodeViewKind] {
+    [RMD_CODE_VIEW_NONE, RMD_CODE_VIEW_WHEN_CLOSED, RMD_CODE_VIEW_LIVE]
+}
+
+func codeEventKinds() -> [RmdCodeEventKind] {
+    [
+        RMD_CODE_EVENT_VIEW_ADDED, RMD_CODE_EVENT_VIEW_REMOVED, RMD_CODE_EVENT_CODE_CHANGED,
+        RMD_CODE_EVENT_CLOSED, RMD_CODE_EVENT_COLORS_DROPPED,
+    ]
+}
+
+private func documentStyleValues() -> RmdDocumentStyleValues {
+    let text = RmdTextMetrics(
+        point_size: 17,
+        line_height: 22,
+        paragraph_spacing: 0,
+        block_spacing: 12
+    )
+    let padding = RmdPadding(top: 0, left: 0, bottom: 0, right: 0)
+    let block = RmdBlockStyle(padding: padding, spacing_below: 12, has_background: false)
+    return RmdDocumentStyleValues(
+        body: text,
+        table: text,
+        quoted_table: text,
+        code: text,
+        cell_padding: padding,
+        row_border_width: 1,
+        letter_height: 18,
+        thematic_break_height: 1,
+        code_header_baseline: .nan,
+        drawing_shift: 0.5,
+        headings: (block, block, block, block, block, block),
+        code_block: block,
+        formula: block,
+        table_block: block,
+        thematic_break: block,
+        other: block,
+        text_size: 3
+    )
+}
+
+private func documentCallbacks(of host: LayoutHost) -> RmdDocumentCallbacks {
+    let imageSize: RmdEstimatedImageSizeCallback = {
+        _,
+        element,
+        image,
+        maximumWidth,
+        lineHeight,
+        textSize,
+        width,
+        height in
+        width?.pointee = maximumWidth + Double(image)
+        height?.pointee = lineHeight + Double(textSize)
+        return element != nil
+    }
+    let codeView: RmdCodeViewCallback = { _, language, length in
+        language != nil && length > 0 ? RMD_CODE_VIEW_LIVE : RMD_CODE_VIEW_NONE
+    }
+    let appearance: RmdAppearanceCallback = { _, block, version in block ^ version }
+    return RmdDocumentCallbacks(
+        layout: host.makeCallbacks(),
+        estimated_image_size: imageSize,
+        code_view: codeView,
+        appearance: appearance,
+        release_context: { _ in }
+    )
+}
+
+private func callEveryDocumentLayoutExport(update: OpaquePointer?) -> [RmdStatus] {
+    let colors = UnsafeBufferPointer<RmdCodeColor>(start: nil, count: 0)
+    let host = LayoutHost(state: nil, style: nil, codeColors: colors)
+    defer { withExtendedLifetime(host) {} }
+    var values = documentStyleValues()
+    var callbacks = documentCallbacks(of: host)
+    var style: OpaquePointer?
+    var layout: OpaquePointer?
+    var statuses: [RmdStatus] = [
+        rmd_document_style_create(&values, nil, { _ in }, &style),
+        rmd_document_layout_create(370, style, &callbacks, &layout),
+    ]
+    statuses += changeEveryPart(of: layout, update: update, style: style)
+    statuses += layOutBlocks(of: layout) + callEveryCodeExport(layout)
+    statuses += readEveryBlock(of: layout) + readEveryFragment(of: layout)
+    return statuses + [
+        rmd_document_layout_free(&layout),
+        rmd_document_style_free(&style),
+    ]
+}
+
+private func changeEveryPart(
+    of layout: OpaquePointer?,
+    update: OpaquePointer?,
+    style: OpaquePointer?
+) -> [RmdStatus] {
+    var change = RmdDocumentLayoutChange()
+    var height: Double = 0
+    let counts = RmdTextCounts(half_ems: 10, lines: 1, paragraphs: 1)
+    let first = RmdFragmentId(block: 1, version: 1, element: 0)
+    var area = RmdVisibleArea(
+        anchor: 0,
+        height: 700,
+        scroll_end_start: 1,
+        scroll_end_end: 0,
+        has_selection: true,
+        first_selected: first,
+        last_selected: first
+    )
+    let kept: [RmdKeptFragments] = [
+        RMD_KEPT_FRAGMENTS_ALL, RMD_KEPT_FRAGMENTS_SELECTED_OR_LONG, RMD_KEPT_FRAGMENTS_NONE,
+    ]
+    let widths = kept.map { kept in
+        rmd_document_layout_set_width_and_style(layout, 320, style, kept, &change)
+    }
+    let statuses: [RmdStatus] = [
+        rmd_document_layout_wait_for_blocks(layout, counts, &change),
+        rmd_document_layout_apply(layout, update, true, false, &change),
+        rmd_document_layout_wait_for_edit(layout),
+        rmd_document_layout_set_visible_area(layout, &area),
+        rmd_document_layout_height_at_width(layout, 320, kept[0], &height),
+        rmd_document_layout_keep_heights_off_screen(layout),
+        rmd_document_layout_update_heights_off_screen(layout, &change),
+        rmd_document_layout_images_changed(layout, &change),
+    ]
+    let isKnown = change.anchor_shift.isNaN && change.earlier_height.isNaN && height >= 0
+    return widths + statuses + [isKnown ? RMD_OK : RMD_INVALID_ARGUMENT]
+}
+
+private func layOutBlocks(of layout: OpaquePointer?) -> [RmdStatus] {
+    var change = RmdDocumentLayoutChange()
+    var options = RmdVisibleAreaOptions(
+        longest_element: 2_048,
+        follows_anchor: true,
+        is_shared: false
+    )
+    var recent: OpaquePointer?
+    var other: OpaquePointer?
+    var job: OpaquePointer?
+    var dropped: OpaquePointer?
+    var byteCount: Int = 0
+    var isEstimated: Bool = false
+    var isEmpty: Bool = false
+    return [
+        rmd_document_layout_layout_visible(layout, 0, 700, &options, &change),
+        rmd_recent_layouts_create(&recent),
+        rmd_recent_layouts_create(&other),
+        rmd_document_layout_layout_from_top(layout, recent, &change),
+        rmd_document_layout_did_draw(layout),
+        rmd_document_layout_take_job(layout, false, &job),
+        rmd_document_layout_install(layout, job, &change),
+        rmd_layout_job_free(&job),
+        rmd_document_layout_did_show_first_screen(layout, readState(of: layout).generation),
+        rmd_document_layout_is_height_estimated(layout, &isEstimated),
+        rmd_document_layout_share_blocks(layout, other, &byteCount),
+        rmd_recent_layouts_add(recent, other),
+        rmd_recent_layouts_free(&other),
+        rmd_recent_layouts_free(&recent),
+        rmd_document_layout_take_dropped(layout, &dropped, &byteCount),
+        rmd_dropped_layouts_release_next(dropped, &byteCount, &isEmpty),
+        rmd_dropped_layouts_free(&dropped),
+    ]
+}
+
+private func readState(of layout: OpaquePointer?) -> RmdDocumentLayoutState {
+    var state = RmdDocumentLayoutState()
+    _ = rmd_document_layout_state(layout, &state)
+    let places: [Double] = [state.width, state.height, state.anchor, state.pixel_origin]
+    let counts: [UInt64] = [state.revision, state.update_count, state.reset_count]
+    let flags: [Bool] = [
+        state.last_reset_removed_anchor, state.waits_for_text, state.has_waiting_blocks,
+        state.needs_job, state.needs_first_layout, state.goes_on_from_top,
+        state.waits_for_first_screen, state.keeps_heights_off_screen, state.has_events,
+        state.has_dropped,
+    ]
+    let isKnown = places.allSatisfy(\.isFinite) && counts.allSatisfy { $0 < .max }
+    return isKnown && flags.contains(false) ? state : RmdDocumentLayoutState()
+}
+
+private func callEveryCodeExport(_ layout: OpaquePointer?) -> [RmdStatus] {
+    var change = RmdDocumentLayoutChange()
+    let heights = [RmdViewHeight(block: 1, height: 40)]
+    let blocks: [UInt64] = [1]
+    var events = [RmdCodeEvent](repeating: RmdCodeEvent(), count: 4)
+    var count: Int = 0
+    let statuses: [RmdStatus] = [
+        rmd_document_layout_code_views_changed(layout, true, &change),
+        rmd_document_layout_view_is_ready(layout, 1, 1, &change),
+        rmd_document_layout_set_view_heights(layout, heights, heights.count, &change),
+        rmd_document_layout_measure_views_again(layout, blocks, blocks.count, &change),
+        rmd_document_layout_set_highlighted_lines(layout, 1, true, 3),
+        rmd_document_layout_code_colors_changed(layout, 1, 0, true),
+        rmd_document_layout_take_events(layout, &events, events.count, &count),
+    ]
+    let isKnown = events.prefix(count).allSatisfy { event in
+        codeEventKinds().contains(event.kind) && codeViewKinds().contains(event.view)
+            && event.block | event.serial | UInt64(event.line) < .max
+    }
+    return statuses + [isKnown ? RMD_OK : RMD_INVALID_ARGUMENT]
+}
+
+private func readEveryBlock(of layout: OpaquePointer?) -> [RmdStatus] {
+    var blocks = [RmdPlacedBlock](repeating: RmdPlacedBlock(), count: 4)
+    var rules = [RmdQuoteRule](repeating: RmdQuoteRule(), count: 4)
+    var place = RmdCardPlace()
+    var element: OpaquePointer?
+    var needsLayout: Bool = false
+    var hasLayout: Bool = false
+    var count: Int = 0
+    let statuses: [RmdStatus] = [
+        rmd_document_layout_needs_layout(layout, 0, 700, &needsLayout),
+        rmd_document_layout_has_current_layout(layout, 0, 700, &hasLayout),
+        rmd_document_layout_blocks(layout, 0, 700, 1, &blocks, blocks.count, &count),
+        rmd_document_layout_block(layout, 1, &blocks[0]),
+        rmd_document_layout_element(layout, 1, 0, &element),
+        rmd_text_element_free(&element),
+        rmd_document_layout_card_place(layout, 1, &place, &rules, rules.count, &count),
+    ]
+    let block = blocks[0]
+    let heights: [Double] = [
+        block.top, block.height, block.estimate, block.top_padding, block.bottom_padding,
+        block.marker_height, place.left, place.right, place.leading_inset, rules[0].distance,
+    ]
+    let counts: [Int] = [
+        block.index, block.first_fragment, block.fragment_count, block.element_count,
+        Int(block.heading_level), Int(rules[0].record),
+    ]
+    let flags: [Bool] = [
+        block.is_in_view, block.shows_latest_text, block.is_finished, place.is_right_to_left,
+        place.needs_height,
+    ]
+    let isKnown =
+        cardKinds().contains(block.card) && partContents().contains(block.content)
+        && heights.allSatisfy(\.isFinite) && counts.allSatisfy { $0 >= 0 }
+        && (block.kind == 0 || recordKinds().contains(block.kind)) && flags.contains(false)
+        && block.id <= block.version && !block.fragments_width.isInfinite && block.style == nil
+    return statuses + [isKnown ? RMD_OK : RMD_INVALID_ARGUMENT]
+}
+
+private func readEveryFragment(of layout: OpaquePointer?) -> [RmdStatus] {
+    var fragments = [RmdPlacedFragment](repeating: RmdPlacedFragment(), count: 4)
+    var count: Int = 0
+    var id = RmdFragmentId(block: 1, version: 1, element: 0)
+    let statuses: [RmdStatus] = [
+        rmd_document_layout_fragments(layout, 0, 700, true, &fragments, fragments.count, &count),
+        rmd_document_layout_block_fragments(layout, 1, &fragments, fragments.count, &count),
+        rmd_document_layout_fragment(layout, id, &fragments[0]),
+        rmd_document_layout_fragment_below(layout, &id, &fragments[0]),
+        rmd_document_layout_fragment_above(layout, nil, &fragments[0]),
+    ]
+    let fragment = fragments[0]
+    let isKnown =
+        fragment.object == nil && fragment.serial == 0 && fragment.top >= 0
+        && fragment.id.element == 0 && fragment.heading_level <= 6 && !fragment.is_marker
+        && cardKinds().contains(fragment.card)
+    return statuses + [isKnown ? RMD_OK : RMD_INVALID_ARGUMENT]
 }

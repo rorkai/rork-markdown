@@ -1,0 +1,459 @@
+import CRorkMarkdown
+
+/// Panics in the exports that lay out a whole document.
+extension PanicChecks {
+    static func documentLayoutChecks() -> [PanicCheck] {
+        documentCalls.map { poisoningCall($0) } + [recentLayoutsAdd(), textElementCopy()]
+            + objects.flatMap { [creation(of: $0), release(of: $0)] }
+            + [droppedLayoutsReleaseNext(), droppedLayoutsFree()]
+    }
+
+    /// An export that takes a document.
+    private struct DocumentCall {
+        let name: String
+
+        /// Calls the export with outputs that hold something, and returns whether it emptied them.
+        let call: (DocumentSample) -> (status: RmdStatus, isEmpty: Bool)
+    }
+
+    /// The exports that create an object and free it.
+    private struct ObjectCalls {
+        let create: String
+        let free: String
+        let make: (DocumentSample, inout OpaquePointer?) -> RmdStatus
+        let release: (inout OpaquePointer?) -> RmdStatus
+    }
+
+    private static func change(
+        _ name: String,
+        _ call:
+            @escaping (DocumentSample, UnsafeMutablePointer<RmdDocumentLayoutChange>)
+            -> RmdStatus
+    ) -> DocumentCall {
+        DocumentCall(name: "rmd_document_layout_\(name)") { document in
+            var change = RmdDocumentLayoutChange(anchor_shift: 1, earlier_height: 1)
+            let status = call(document, &change)
+            return (status, change.anchor_shift.isNaN && change.earlier_height.isNaN)
+        }
+    }
+
+    private static func record(
+        _ name: String,
+        _ call: @escaping (DocumentSample) -> RmdStatus
+    ) -> DocumentCall {
+        DocumentCall(name: "rmd_document_layout_\(name)") { (call($0), true) }
+    }
+
+    private static func read<Value: Equatable>(
+        _ name: String,
+        from full: Value,
+        to empty: Value,
+        _ call: @escaping (DocumentSample, UnsafeMutablePointer<Value>) -> RmdStatus
+    ) -> DocumentCall {
+        DocumentCall(name: "rmd_document_layout_\(name)") { document in
+            var value = full
+            let status = call(document, &value)
+            return (status, value == empty)
+        }
+    }
+
+    private static var documentCalls: [DocumentCall] { changes + records + reads + places }
+
+    private static var changes: [DocumentCall] {
+        [
+            change("apply") { rmd_document_layout_apply($0.layout, $0.update, true, true, $1) },
+            change("wait_for_blocks") {
+                rmd_document_layout_wait_for_blocks($0.layout, RmdTextCounts(), $1)
+            },
+            change("set_width_and_style") {
+                rmd_document_layout_set_width_and_style(
+                    $0.layout,
+                    200,
+                    $0.style,
+                    RMD_KEPT_FRAGMENTS_ALL,
+                    $1
+                )
+            },
+            change("update_heights_off_screen") {
+                rmd_document_layout_update_heights_off_screen($0.layout, $1)
+            },
+            change("images_changed") { rmd_document_layout_images_changed($0.layout, $1) },
+            change("layout_visible") { document, change in
+                var options = RmdVisibleAreaOptions()
+                return rmd_document_layout_layout_visible(document.layout, 0, 700, &options, change)
+            },
+            change("layout_from_top") { rmd_document_layout_layout_from_top($0.layout, nil, $1) },
+            change("install") { rmd_document_layout_install($0.layout, $0.job, $1) },
+            change("code_views_changed") {
+                rmd_document_layout_code_views_changed($0.layout, true, $1)
+            },
+            change("view_is_ready") { rmd_document_layout_view_is_ready($0.layout, 1, 1, $1) },
+            change("set_view_heights") {
+                rmd_document_layout_set_view_heights($0.layout, nil, 0, $1)
+            },
+            change("measure_views_again") {
+                rmd_document_layout_measure_views_again($0.layout, nil, 0, $1)
+            },
+        ]
+    }
+
+    private static var records: [DocumentCall] {
+        [
+            record("wait_for_edit") { rmd_document_layout_wait_for_edit($0.layout) },
+            record("keep_heights_off_screen") {
+                rmd_document_layout_keep_heights_off_screen($0.layout)
+            },
+            record("set_visible_area") { document in
+                var area = RmdVisibleArea()
+                return rmd_document_layout_set_visible_area(document.layout, &area)
+            },
+            record("did_draw") { rmd_document_layout_did_draw($0.layout) },
+            record("did_show_first_screen") {
+                rmd_document_layout_did_show_first_screen($0.layout, 1)
+            },
+            record("set_highlighted_lines") {
+                rmd_document_layout_set_highlighted_lines($0.layout, 1, true, 1)
+            },
+            record("code_colors_changed") {
+                rmd_document_layout_code_colors_changed($0.layout, 1, 0, true)
+            },
+        ]
+    }
+
+    private static var reads: [DocumentCall] {
+        [
+            read("height_at_width", from: 1.0, to: 0.0) {
+                rmd_document_layout_height_at_width($0.layout, 200, RMD_KEPT_FRAGMENTS_ALL, $1)
+            },
+            read("is_height_estimated", from: true, to: false) {
+                rmd_document_layout_is_height_estimated($0.layout, $1)
+            },
+            read("needs_layout", from: true, to: false) {
+                rmd_document_layout_needs_layout($0.layout, 0, 700, $1)
+            },
+            read("has_current_layout", from: true, to: false) {
+                rmd_document_layout_has_current_layout($0.layout, 0, 700, $1)
+            },
+            read("take_job", from: unwritten, to: nil) {
+                rmd_document_layout_take_job($0.layout, false, $1)
+            },
+            read("element", from: unwritten, to: nil) {
+                rmd_document_layout_element($0.layout, $0.block, 0, $1)
+            },
+            read("take_events", from: 9, to: 0) {
+                rmd_document_layout_take_events($0.layout, nil, 0, $1)
+            },
+            read("blocks", from: 9, to: 0) {
+                rmd_document_layout_blocks($0.layout, 0, 700, 0, nil, 0, $1)
+            },
+            read("fragments", from: 9, to: 0) {
+                rmd_document_layout_fragments($0.layout, 0, 700, false, nil, 0, $1)
+            },
+            read("block_fragments", from: 9, to: 0) {
+                rmd_document_layout_block_fragments($0.layout, $0.block, nil, 0, $1)
+            },
+            read("share_blocks", from: 9, to: 0) {
+                rmd_document_layout_share_blocks($0.layout, $0.recent, $1)
+            },
+        ]
+    }
+
+    private static var places: [DocumentCall] {
+        [
+            DocumentCall(name: "rmd_document_layout_state") { document in
+                var state = RmdDocumentLayoutState()
+                state.height = 1
+                let status = rmd_document_layout_state(document.layout, &state)
+                return (status, state.height == 0)
+            },
+            DocumentCall(name: "rmd_document_layout_block") { document in
+                var block = RmdPlacedBlock()
+                block.version = 1
+                let status = rmd_document_layout_block(document.layout, document.block, &block)
+                return (status, block.version == 0)
+            },
+            fragment("fragment") { rmd_document_layout_fragment($0.layout, RmdFragmentId(), $1) },
+            fragment("fragment_below") { rmd_document_layout_fragment_below($0.layout, nil, $1) },
+            fragment("fragment_above") { rmd_document_layout_fragment_above($0.layout, nil, $1) },
+            DocumentCall(name: "rmd_document_layout_card_place") { document in
+                var place = RmdCardPlace()
+                place.right = 1
+                var count = 9
+                let status = rmd_document_layout_card_place(
+                    document.layout,
+                    document.block,
+                    &place,
+                    nil,
+                    0,
+                    &count
+                )
+                return (status, place.right == 0 && count == 0)
+            },
+            DocumentCall(name: "rmd_document_layout_take_dropped") { document in
+                var dropped = unwritten
+                var byteCount = 9
+                let status = rmd_document_layout_take_dropped(document.layout, &dropped, &byteCount)
+                return (status, dropped == nil && byteCount == 0)
+            },
+        ]
+    }
+
+    private static func fragment(
+        _ name: String,
+        _ call: @escaping (DocumentSample, UnsafeMutablePointer<RmdPlacedFragment>) -> RmdStatus
+    ) -> DocumentCall {
+        DocumentCall(name: "rmd_document_layout_\(name)") { document in
+            var fragment = RmdPlacedFragment()
+            fragment.serial = 1
+            let status = call(document, &fragment)
+            return (status, fragment.serial == 0)
+        }
+    }
+
+    /// Checks that a panic of a call poisons its document for every other call.
+    private static func poisoningCall(_ panickingCall: DocumentCall) -> PanicCheck {
+        var check = Expectations(export: panickingCall.name)
+        let document = DocumentSample()
+        guard document.isReady else {
+            return check.failing("could not lay out a document before the check")
+        }
+        let (status, isEmpty) = panicking(in: check.export) { panickingCall.call(document) }
+        check.expect(status, RMD_PANIC)
+        check.expect(isEmpty, "left something in its outputs")
+        for other in documentCalls {
+            let (later, isEmpty) = other.call(document)
+            check.expect(
+                later == RMD_POISONED && isEmpty,
+                "\(other.name) returned \(describe(later)) on the poisoned document"
+            )
+        }
+        check.expect(
+            document.free() == RMD_OK,
+            "left a document that rmd_document_layout_free refused"
+        )
+        return check.result
+    }
+
+    private static var objects: [ObjectCalls] {
+        [
+            ObjectCalls(
+                create: "rmd_document_update_create",
+                free: "rmd_document_update_free",
+                make: { rmd_document_update_create($0.content, &$1) },
+                release: { rmd_document_update_free(&$0) }
+            ),
+            ObjectCalls(
+                create: "rmd_document_style_create",
+                free: "rmd_document_style_free",
+                make: { DocumentSample.makeStyle(&$1) },
+                release: { rmd_document_style_free(&$0) }
+            ),
+            ObjectCalls(
+                create: "rmd_document_layout_create",
+                free: "rmd_document_layout_free",
+                make: { $0.makeLayout(&$1) },
+                release: { rmd_document_layout_free(&$0) }
+            ),
+            ObjectCalls(
+                create: "rmd_recent_layouts_create",
+                free: "rmd_recent_layouts_free",
+                make: { rmd_recent_layouts_create(&$1) },
+                release: { rmd_recent_layouts_free(&$0) }
+            ),
+        ]
+    }
+
+    private static func creation(of object: ObjectCalls) -> PanicCheck {
+        var check = Expectations(export: object.create)
+        let document = DocumentSample()
+        var pointer = unwritten
+        let status = panicking(in: check.export) { object.make(document, &pointer) }
+        check.expect(status, RMD_PANIC)
+        check.expect(pointer == nil, "left an object in its output")
+        check.expect(object.make(document, &pointer) == RMD_OK, "failed once the panic was over")
+        check.expect(
+            object.release(&pointer) == RMD_OK,
+            "made an object that \(object.free) refused"
+        )
+        return check.result
+    }
+
+    private static func release(of object: ObjectCalls) -> PanicCheck {
+        var check = Expectations(export: object.free)
+        let document = DocumentSample()
+        var pointer: OpaquePointer?
+        guard object.make(document, &pointer) == RMD_OK else {
+            return check.failing("\(object.create) failed before the check")
+        }
+        let status = panicking(in: check.export) { object.release(&pointer) }
+        check.expect(status, RMD_PANIC)
+        check.expect(pointer == nil, "left the caller's pointer set")
+        check.expect(object.release(&pointer) == RMD_OK, "failed on a cleared pointer")
+        return check.result
+    }
+
+    private static func recentLayoutsAdd() -> PanicCheck {
+        var check = Expectations(export: "rmd_recent_layouts_add")
+        let document = DocumentSample()
+        var other: OpaquePointer?
+        _ = rmd_recent_layouts_create(&other)
+        let status = panicking(in: check.export) { rmd_recent_layouts_add(document.recent, other) }
+        check.expect(status, RMD_PANIC)
+        check.expect(
+            rmd_recent_layouts_add(document.recent, other) == RMD_OK,
+            "failed once the panic was over"
+        )
+        _ = rmd_recent_layouts_free(&other)
+        return check.result
+    }
+
+    private static func textElementCopy() -> PanicCheck {
+        var check = Expectations(export: "rmd_text_element_copy")
+        let document = DocumentSample()
+        var element: OpaquePointer?
+        var copy = unwritten
+        _ = rmd_document_layout_element(document.layout, document.block, 0, &element)
+        let status = panicking(in: check.export) { rmd_text_element_copy(element, &copy) }
+        check.expect(status, RMD_PANIC)
+        check.expect(copy == nil, "left an element in its output")
+        check.expect(rmd_text_element_copy(element, &copy) == RMD_OK, "failed after the panic")
+        _ = rmd_text_element_free(&copy)
+        _ = rmd_text_element_free(&element)
+        return check.result
+    }
+
+    private static func droppedLayoutsReleaseNext() -> PanicCheck {
+        var check = Expectations(export: "rmd_dropped_layouts_release_next")
+        let document = DocumentSample()
+        guard var dropped = document.dropLayouts() else {
+            return check.failing("could not drop a layout before the check")
+        }
+        var byteCount = 9
+        var isEmpty = true
+        let status = panicking(in: check.export) {
+            rmd_dropped_layouts_release_next(dropped, &byteCount, &isEmpty)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(byteCount == 0 && !isEmpty, "left values in its outputs")
+        while !isEmpty,
+            rmd_dropped_layouts_release_next(dropped, &byteCount, &isEmpty) == RMD_OK
+        {}
+        check.expect(isEmpty, "released nothing after the panic")
+        _ = rmd_dropped_layouts_free(&dropped)
+        return check.result
+    }
+
+    private static func droppedLayoutsFree() -> PanicCheck {
+        var check = Expectations(export: "rmd_dropped_layouts_free")
+        let document = DocumentSample()
+        guard var dropped = document.dropLayouts() else {
+            return check.failing("could not drop a layout before the check")
+        }
+        let status = panicking(in: check.export) { rmd_dropped_layouts_free(&dropped) }
+        check.expect(status, RMD_PANIC)
+        check.expect(dropped == nil, "left the caller's pointer set")
+        check.expect(rmd_dropped_layouts_free(&dropped) == RMD_OK, "failed on a cleared pointer")
+        return check.result
+    }
+}
+
+/// A document of plain text with a layout, and what the exports take besides.
+private final class DocumentSample {
+    private(set) var layout: OpaquePointer?
+    private(set) var content: OpaquePointer?
+    private(set) var update: OpaquePointer?
+    private(set) var style: OpaquePointer?
+    private(set) var recent: OpaquePointer?
+
+    /// A job that has laid out the document, whose results the document does not have yet.
+    private(set) var job: OpaquePointer?
+
+    /// The id of the only block.
+    private(set) var block: UInt64 = 0
+
+    private var fonts = PanicChecks.fontState()
+    private var textStyle = PanicChecks.layoutStyle()
+
+    init() {
+        let text: [UInt8] = Array("Hello, world".utf8)
+        var contentChange = RmdDocumentContentChange()
+        var change = RmdDocumentLayoutChange()
+        _ = rmd_document_content_create(&content)
+        _ = rmd_document_content_show_plain_text(content, text, text.count, &contentChange)
+        block = contentChange.parts?.pointee.id ?? 0
+        _ = rmd_document_update_create(content, &update)
+        _ = Self.makeStyle(&style)
+        _ = rmd_recent_layouts_create(&recent)
+        _ = makeLayout(&layout)
+        _ = rmd_document_layout_apply(layout, update, true, true, &change)
+        _ = rmd_document_layout_take_job(layout, false, &job)
+        var callbacks = callbacks.layout
+        _ = rmd_layout_job_run(job, &callbacks)
+    }
+
+    deinit {
+        _ = rmd_layout_job_free(&job)
+        _ = rmd_document_layout_free(&layout)
+        _ = rmd_recent_layouts_free(&recent)
+        _ = rmd_document_style_free(&style)
+        _ = rmd_document_update_free(&update)
+        _ = rmd_document_content_free(&content)
+        _ = rmd_layout_style_free(&textStyle)
+        _ = rmd_font_state_free(&fonts)
+    }
+
+    var isReady: Bool { layout != nil && job != nil }
+
+    func free() -> RmdStatus { rmd_document_layout_free(&layout) }
+
+    static func makeStyle(_ style: inout OpaquePointer?) -> RmdStatus {
+        var values = RmdDocumentStyleValues()
+        values.code_header_baseline = .nan
+        return rmd_document_style_create(&values, nil, nil, &style)
+    }
+
+    func makeLayout(_ layout: inout OpaquePointer?) -> RmdStatus {
+        var callbacks = callbacks
+        return rmd_document_layout_create(370, style, &callbacks, &layout)
+    }
+
+    /// Shows the document and then nothing, and returns the layouts that it showed.
+    func dropLayouts() -> OpaquePointer?? {
+        var change = RmdDocumentLayoutChange()
+        var dropped: OpaquePointer?
+        var byteCount = 0
+        guard rmd_document_layout_install(layout, job, &change) == RMD_OK,
+            rmd_document_layout_wait_for_blocks(layout, RmdTextCounts(), &change) == RMD_OK,
+            rmd_document_layout_take_dropped(layout, &dropped, &byteCount) == RMD_OK,
+            dropped != nil
+        else {
+            return nil
+        }
+        return dropped
+    }
+
+    /// Answers what the core asks, and keeps each fragment as the context itself.
+    private var callbacks: RmdDocumentCallbacks {
+        var callbacks = RmdDocumentCallbacks()
+        callbacks.layout.context = Unmanaged.passUnretained(self).toOpaque()
+        callbacks.layout.sources = { context, _, _, sources in
+            guard let context, let sources else {
+                return false
+            }
+            let document = Unmanaged<DocumentSample>.fromOpaque(context).takeUnretainedValue()
+            sources.pointee.fonts = document.fonts
+            sources.pointee.style = document.textStyle
+            return true
+        }
+        callbacks.layout.font = { _, font, _, _ in font == 0 }
+        callbacks.layout.bullet_bounds = { _, _, _ in }
+        callbacks.layout.make_fragment = { context, element, _ in
+            var text = element?.pointee.text
+            var fragment = element?.pointee.fragment
+            _ = rmd_attributed_text_free(&text)
+            _ = rmd_layout_fragment_free(&fragment)
+            return context
+        }
+        return callbacks
+    }
+}

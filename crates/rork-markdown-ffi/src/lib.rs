@@ -15,41 +15,56 @@
 //! It reads the accessibility tree and the spoken form of each formula that a screen reader asks
 //! for. It measures the cells of a table and takes the widths of the table's columns.
 //!
+//! A host can also leave the layout of a whole document to the core. It applies each update of the
+//! content to a document layout, which keeps the height of every element and an object that the
+//! host made for it. It asks the host for fonts, styles and the sizes of images through callbacks.
+//! Text near the visible area is laid out at once when a frame needs it, and the rest in layout
+//! jobs that the host runs on another thread.
+//!
 //! Every symbol starts with the prefix rmd. A function that acts on an object is named
-//! `rmd_<object>_<verb>`, such as `rmd_parser_append`. A host creates a parser, the content of a
-//! document, a font state, a display list or a formula's accessibility with its `_create` function.
-//! It frees it, like the buffers that a parser returns and the elements of a document, with its
-//! `_free` function.
+//! `rmd_<object>_<verb>`, such as `rmd_parser_append`. A host creates a parser, the content or the
+//! layout of a document, a font state, a display list or a formula's accessibility with its
+//! `_create` function. It frees it, like the buffers that a parser returns and the elements of a
+//! document, with its `_free` function.
 //!
 //! An export borrows its pointer inputs only while it runs and keeps no pointer to them. The free
 //! functions are the exception, because they take ownership of the object that their argument
-//! points to. So are `rmd_font_state_add_font`, `rmd_font_state_set_fallback_provider` and
-//! `rmd_font_state_set_break_iterator`, which take ownership of the context of their source,
-//! provider or iterator, whatever status they return. An object that a call returns with `RMD_OK`
-//! belongs to the host, and the call's documentation names the function that frees it. The bytes
-//! that `rmd_buffer_bytes` and `rmd_display_list_line_group_bytes` return stay their object's, and
-//! so do the nodes, tokens and text that a formula's accessibility lends and the records and text
-//! that an element lends. They are valid until the host frees the object. What an update of the
-//! content lends is valid for as long as `RmdDocumentContentChange` says.
+//! points to. So are `rmd_font_state_add_font`, `rmd_font_state_set_fallback_provider`,
+//! `rmd_font_state_set_break_iterator` and `rmd_document_layout_create`, which take ownership of
+//! the context of their source, provider, iterator or callbacks, whatever status they return.
+//! `rmd_document_style_create` takes ownership of `host_style` in the same way. An object that a
+//! call returns with `RMD_OK` belongs to the host, and the call's documentation names the function
+//! that frees it. The bytes that `rmd_buffer_bytes` and `rmd_display_list_line_group_bytes` return
+//! stay their object's, and so do the nodes, tokens and text that a formula's accessibility lends
+//! and the records and text that an element lends. They are valid until the host frees the object.
+//! What an update of the content lends is valid for as long as `RmdDocumentContentChange` says.
+//! The layout of a document lends none of its own memory. It gives back the objects of the host,
+//! which it can release in the next call that changes it.
 //!
 //! Every export except `rmd_abi_version` returns a status code. Before an export does anything
 //! else, it sets each output pointer and length to null or zero, so an output the call did not
-//! produce is always empty. A free function takes the address of the caller's pointer instead,
-//! and it sets that pointer to null. The byte array that a caller passes to
-//! `rmd_parser_last_error` is written only when the whole message fits.
+//! produce is always empty. A free function takes the address of the caller's pointer instead, and
+//! it sets that pointer to null unless it returns `RMD_RECURSIVE_CALL`. The byte array that a
+//! caller passes to `rmd_parser_last_error` is written only when the whole message fits.
 //!
 //! A parser allows one buffer out at a time, so a call that would return a second one returns
 //! `RMD_BUSY` until the host frees the first. Each export catches a panic inside itself and returns
 //! `RMD_PANIC` with empty outputs, so a panic never unwinds into the caller. A panic in a call that
 //! takes a parser poisons that parser, and a panic in a call that changes the content of a document
-//! empties that content.
+//! empties that content. A panic in a call that takes the layout of a document poisons that layout,
+//! because it can hold half of a change. Every later call on it returns `RMD_POISONED`, except
+//! `rmd_document_layout_free`.
 //!
-//! A parser and the content of a document are not thread-safe, so the host calls each of them from
-//! one thread at a time. An element of a document and a formula's accessibility never change once
-//! they are created, so several threads may read one at once. Several threads may also call into
-//! one font state or display list at once. A panic in such a call leaves the object usable, because
-//! a layout that panics drops the scratch memory it used. A free function is the exception, and the
-//! host calls it only once every other call with the object has returned.
+//! The layout of a document calls back into the host, and the host can call the core from there. A
+//! call on the layout that asks returns `RMD_RECURSIVE_CALL` and changes nothing, so the host puts
+//! it off until the other call has returned. Calls on other objects work as they always do.
+//!
+//! A parser, the content of a document and its layout are not thread-safe, so the host calls each
+//! of them from one thread at a time. An element of a document and a formula's accessibility never
+//! change once they are created, so several threads may read one at once. Several threads may also
+//! call into one font state or display list at once. A panic in such a call leaves the object
+//! usable, because a layout that panics drops the scratch memory it used. A free function is the
+//! exception, and the host calls it only once every other call with the object has returned.
 //!
 //! With the `panic-injection` feature, an export panics while the `RMD_INJECT_PANIC` environment
 //! variable holds its name, such as `rmd_parser_append`. The panic comes where the export's own
@@ -96,50 +111,79 @@ pub use accessibility::{
 };
 
 pub use layout::{
-    RMD_AFFINITY_DOWNSTREAM, RMD_AFFINITY_UPSTREAM, RMD_CELL_ALIGNMENT_CENTER,
-    RMD_CELL_ALIGNMENT_LEFT, RMD_CELL_ALIGNMENT_RIGHT, RMD_CELL_ALIGNMENT_START,
-    RMD_FONT_TRAIT_BOLD, RMD_FONT_TRAIT_ITALIC, RMD_FONT_TRAIT_MONOSPACED_DIGITS,
-    RMD_LINE_HEIGHT_EXACT, RMD_LINE_HEIGHT_LEADING, RMD_LINE_HEIGHT_MULTIPLE,
-    RMD_LINE_HEIGHT_NATURAL, RMD_LIST_MARKER_CIRCLE, RMD_LIST_MARKER_COMPLETED_TASK,
-    RMD_LIST_MARKER_DISC, RMD_LIST_MARKER_SQUARE, RMD_LIST_MARKER_TASK, RMD_MAXIMUM_TEXT_DEPTH,
-    RMD_MEASURED_ROWS_EVERY, RMD_MEASURED_ROWS_FILLING, RMD_MEASURED_ROWS_SHORT, RMD_NO_INDEX,
+    RMD_AFFINITY_DOWNSTREAM, RMD_AFFINITY_UPSTREAM, RMD_CARD_CODE, RMD_CARD_FORMULA, RMD_CARD_NONE,
+    RMD_CARD_TABLE, RMD_CELL_ALIGNMENT_CENTER, RMD_CELL_ALIGNMENT_LEFT, RMD_CELL_ALIGNMENT_RIGHT,
+    RMD_CELL_ALIGNMENT_START, RMD_CODE_EVENT_CLOSED, RMD_CODE_EVENT_CODE_CHANGED,
+    RMD_CODE_EVENT_COLORS_DROPPED, RMD_CODE_EVENT_VIEW_ADDED, RMD_CODE_EVENT_VIEW_REMOVED,
+    RMD_CODE_VIEW_LIVE, RMD_CODE_VIEW_NONE, RMD_CODE_VIEW_WHEN_CLOSED, RMD_FONT_TRAIT_BOLD,
+    RMD_FONT_TRAIT_ITALIC, RMD_FONT_TRAIT_MONOSPACED_DIGITS, RMD_KEPT_FRAGMENTS_ALL,
+    RMD_KEPT_FRAGMENTS_NONE, RMD_KEPT_FRAGMENTS_SELECTED_OR_LONG, RMD_LINE_HEIGHT_EXACT,
+    RMD_LINE_HEIGHT_LEADING, RMD_LINE_HEIGHT_MULTIPLE, RMD_LINE_HEIGHT_NATURAL,
+    RMD_LIST_MARKER_CIRCLE, RMD_LIST_MARKER_COMPLETED_TASK, RMD_LIST_MARKER_DISC,
+    RMD_LIST_MARKER_SQUARE, RMD_LIST_MARKER_TASK, RMD_MAXIMUM_TEXT_DEPTH, RMD_MEASURED_ROWS_EVERY,
+    RMD_MEASURED_ROWS_FILLING, RMD_MEASURED_ROWS_SHORT, RMD_NO_INDEX,
     RMD_PATH_ELEMENT_ADD_CURVE_TO_POINT, RMD_PATH_ELEMENT_ADD_LINE_TO_POINT,
     RMD_PATH_ELEMENT_ADD_QUAD_CURVE_TO_POINT, RMD_PATH_ELEMENT_CLOSE_SUBPATH,
     RMD_PATH_ELEMENT_MOVE_TO_POINT, RMD_RECTANGLE_BACKGROUND, RMD_RECTANGLE_RULE,
     RMD_RECTANGLE_STRIKETHROUGH, RMD_RECTANGLE_UNDERLINE, RMD_SIMPLIFICATION_NONE,
     RMD_SIMPLIFICATION_PLAIN_TEXT, RMD_SIMPLIFICATION_SYSTEM_FONTS, RMD_TAB_ALIGNMENT_LEFT,
     RMD_TAB_ALIGNMENT_NATURAL, RMD_WRITING_DIRECTION_LEFT_TO_RIGHT, RMD_WRITING_DIRECTION_NATURAL,
-    RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdAttachment, RmdAttributedText,
-    RmdAttributedTextContents, RmdAttributedTextOptions, RmdBreakIterator, RmdBulletBoundsCallback,
-    RmdCascadeFontCallback, RmdCellAlignment, RmdCellText, RmdCodeColor, RmdCodePointRange,
-    RmdCopyOutlineCallback, RmdCopyTableCallback, RmdDisplayList, RmdFallbackFontCallback,
-    RmdFallbackProvider, RmdFeature, RmdFontMatrix, RmdFontMetrics, RmdFontSource, RmdFontState,
-    RmdFontTable, RmdFontTraits, RmdFormula, RmdFormulaDelimiters, RmdFormulaFonts,
-    RmdFormulaFontsCallback, RmdFormulas, RmdFragmentLine, RmdFragmentMetrics,
-    RmdFragmentParagraph, RmdFragmentRectangle, RmdGlyphBounds, RmdGraphemeEdges,
-    RmdImageSizeCallback, RmdLaidOutBlock, RmdLaidOutElement, RmdLayoutCallbacks,
-    RmdLayoutFragment, RmdLayoutFragmentContents, RmdLayoutJob, RmdLayoutJobBlock,
-    RmdLayoutJobTable, RmdLayoutStyle, RmdLayoutStyleValues, RmdLineBreaksCallback,
-    RmdLineHeightRule, RmdListItemStart, RmdListMarker, RmdListMarkerKind, RmdListStyle,
-    RmdMakeFragmentCallback, RmdMeasuredRows, RmdOutline, RmdPadding, RmdParagraphStyle,
-    RmdPathElement, RmdPathElementKind, RmdPoint, RmdQuote, RmdQuoteStyle, RmdQuotedText, RmdRect,
-    RmdRectangleKind, RmdReleaseCallback, RmdSelectionRect, RmdShouldContinueCallback,
-    RmdSimplification, RmdSizedFontCallback, RmdSpan, RmdSplitsLigatureCallback,
-    RmdStyleFontCallback, RmdStyleRun, RmdStyledParagraphs, RmdTabAlignment, RmdTabStop,
-    RmdTextAttachment, RmdTextExtent, RmdTextFonts, RmdTextFormula, RmdTextHeading, RmdTextLink,
-    RmdTextPosition, RmdTextRange, RmdTextRun, RmdTextShape, RmdTextSources,
-    RmdTextSourcesCallback, RmdTextStyle, RmdThematicBreak, RmdVariation, RmdWritingDirection,
+    RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdAppearanceCallback, RmdAttachment,
+    RmdAttributedText, RmdAttributedTextContents, RmdAttributedTextOptions, RmdBlockStyle,
+    RmdBreakIterator, RmdBulletBoundsCallback, RmdCardKind, RmdCardPlace, RmdCascadeFontCallback,
+    RmdCellAlignment, RmdCellText, RmdCodeColor, RmdCodeEvent, RmdCodeEventKind, RmdCodePointRange,
+    RmdCodeViewCallback, RmdCodeViewKind, RmdCopyOutlineCallback, RmdCopyTableCallback,
+    RmdDisplayList, RmdDocumentCallbacks, RmdDocumentLayout, RmdDocumentLayoutChange,
+    RmdDocumentLayoutState, RmdDocumentStyle, RmdDocumentStyleValues, RmdDroppedLayouts,
+    RmdElementRequest, RmdEstimatedImageSizeCallback, RmdFallbackFontCallback, RmdFallbackProvider,
+    RmdFeature, RmdFontMatrix, RmdFontMetrics, RmdFontSource, RmdFontState, RmdFontTable,
+    RmdFontTraits, RmdFormula, RmdFormulaDelimiters, RmdFormulaFonts, RmdFormulaFontsCallback,
+    RmdFormulas, RmdFragmentId, RmdFragmentLine, RmdFragmentMetrics, RmdFragmentParagraph,
+    RmdFragmentRectangle, RmdGlyphBounds, RmdGraphemeEdges, RmdImageSizeCallback, RmdKeptFragments,
+    RmdLaidOutBlock, RmdLaidOutElement, RmdLayoutCallbacks, RmdLayoutFragment,
+    RmdLayoutFragmentContents, RmdLayoutJob, RmdLayoutJobBlock, RmdLayoutJobTable, RmdLayoutStyle,
+    RmdLayoutStyleValues, RmdLineBreaksCallback, RmdLineHeightRule, RmdListItemStart,
+    RmdListMarker, RmdListMarkerKind, RmdListStyle, RmdMakeFragmentCallback, RmdMeasuredRows,
+    RmdOutline, RmdPadding, RmdParagraphStyle, RmdPathElement, RmdPathElementKind, RmdPlacedBlock,
+    RmdPlacedFragment, RmdPoint, RmdQuote, RmdQuoteRule, RmdQuoteStyle, RmdQuotedText,
+    RmdRecentLayouts, RmdRect, RmdRectangleKind, RmdReleaseCallback, RmdSelectionRect,
+    RmdShouldContinueCallback, RmdSimplification, RmdSizedFontCallback, RmdSpan,
+    RmdSplitsLigatureCallback, RmdStyleFontCallback, RmdStyleRun, RmdStyledParagraphs,
+    RmdTabAlignment, RmdTabStop, RmdTextAttachment, RmdTextExtent, RmdTextFonts, RmdTextFormula,
+    RmdTextHeading, RmdTextLink, RmdTextPosition, RmdTextRange, RmdTextRun, RmdTextShape,
+    RmdTextSources, RmdTextSourcesCallback, RmdTextStyle, RmdThematicBreak, RmdVariation,
+    RmdViewHeight, RmdVisibleArea, RmdVisibleAreaOptions, RmdWritingDirection,
     rmd_attributed_text_contents, rmd_attributed_text_create, rmd_attributed_text_free,
     rmd_display_list_caret_rect, rmd_display_list_closest_position, rmd_display_list_create,
     rmd_display_list_formulas_shown_as_source, rmd_display_list_free,
     rmd_display_list_grapheme_edges, rmd_display_list_line_group_bytes,
     rmd_display_list_line_group_count, rmd_display_list_line_rects,
-    rmd_display_list_selection_rects, rmd_font_state_add_font, rmd_font_state_create,
+    rmd_display_list_selection_rects, rmd_document_layout_apply, rmd_document_layout_block,
+    rmd_document_layout_block_fragments, rmd_document_layout_blocks,
+    rmd_document_layout_card_place, rmd_document_layout_code_colors_changed,
+    rmd_document_layout_code_views_changed, rmd_document_layout_create,
+    rmd_document_layout_did_draw, rmd_document_layout_did_show_first_screen,
+    rmd_document_layout_element, rmd_document_layout_fragment, rmd_document_layout_fragment_above,
+    rmd_document_layout_fragment_below, rmd_document_layout_fragments, rmd_document_layout_free,
+    rmd_document_layout_has_current_layout, rmd_document_layout_height_at_width,
+    rmd_document_layout_images_changed, rmd_document_layout_install,
+    rmd_document_layout_is_height_estimated, rmd_document_layout_keep_heights_off_screen,
+    rmd_document_layout_layout_from_top, rmd_document_layout_layout_visible,
+    rmd_document_layout_measure_views_again, rmd_document_layout_needs_layout,
+    rmd_document_layout_set_highlighted_lines, rmd_document_layout_set_view_heights,
+    rmd_document_layout_set_visible_area, rmd_document_layout_set_width_and_style,
+    rmd_document_layout_share_blocks, rmd_document_layout_state, rmd_document_layout_take_dropped,
+    rmd_document_layout_take_events, rmd_document_layout_take_job,
+    rmd_document_layout_update_heights_off_screen, rmd_document_layout_view_is_ready,
+    rmd_document_layout_wait_for_blocks, rmd_document_layout_wait_for_edit,
+    rmd_document_style_create, rmd_document_style_free, rmd_dropped_layouts_free,
+    rmd_dropped_layouts_release_next, rmd_font_state_add_font, rmd_font_state_create,
     rmd_font_state_free, rmd_font_state_set_break_iterator, rmd_font_state_set_fallback_provider,
     rmd_grapheme_cluster_ends, rmd_layout_fragment_contents, rmd_layout_fragment_decorations,
     rmd_layout_fragment_free, rmd_layout_fragment_paragraph, rmd_layout_job_add_block,
     rmd_layout_job_block, rmd_layout_job_create, rmd_layout_job_free, rmd_layout_job_run,
-    rmd_layout_style_create, rmd_layout_style_free, rmd_text_element_card_insets,
+    rmd_layout_style_create, rmd_layout_style_free, rmd_recent_layouts_add,
+    rmd_recent_layouts_create, rmd_recent_layouts_free, rmd_text_element_card_insets,
 };
 
 pub use excerpt::{
@@ -155,11 +199,12 @@ pub use content::{
     RMD_RECORD_PARAGRAPH, RMD_RECORD_QUOTE, RMD_RECORD_REPLACED, RMD_RECORD_ROW,
     RMD_RECORD_SHOWS_WAITING_TEXT, RMD_RECORD_STRIKETHROUGH, RMD_RECORD_STRONG, RMD_RECORD_TABLE,
     RMD_RECORD_TEXT, RMD_RECORD_THEMATIC_BREAK, RmdChangedPart, RmdContainer, RmdCutContainer,
-    RmdDocumentContent, RmdDocumentContentChange, RmdPartChange, RmdPartContent, RmdRecord,
-    RmdRecordKind, RmdTextElement, RmdTextElementContents, rmd_document_content_create,
+    RmdDocumentContent, RmdDocumentContentChange, RmdDocumentUpdate, RmdPartChange, RmdPartContent,
+    RmdRecord, RmdRecordKind, RmdTextElement, RmdTextElementContents, rmd_document_content_create,
     rmd_document_content_element, rmd_document_content_free, rmd_document_content_show_plain_text,
-    rmd_document_content_show_waiting_text, rmd_document_content_update, rmd_text_element_contents,
-    rmd_text_element_free, rmd_text_element_is_equal,
+    rmd_document_content_show_waiting_text, rmd_document_content_update,
+    rmd_document_update_create, rmd_document_update_free, rmd_text_element_contents,
+    rmd_text_element_copy, rmd_text_element_free, rmd_text_element_is_equal,
 };
 
 pub use table::{
@@ -191,9 +236,10 @@ pub const RMD_INVALID_ARGUMENT: RmdStatus = 3_u32;
 /// The parser already served a snapshot at its current revision.
 pub const RMD_SNAPSHOT_SERVED: RmdStatus = 4_u32;
 
-/// An earlier panic poisoned the parser.
+/// An earlier panic poisoned the parser or the document layout.
 ///
-/// Every later call on the parser returns this, except `rmd_parser_last_error` and `rmd_parser_free`.
+/// Every later call on it returns this, except the free call and `rmd_parser_last_error`. Half of a
+/// change can be in the object, so a host shows the text with a new one.
 pub const RMD_POISONED: RmdStatus = 5_u32;
 
 /// The call caught a panic, and its outputs are empty.
@@ -206,11 +252,17 @@ pub const RMD_UNSUPPORTED: RmdStatus = 7_u32;
 /// The layout could not shape the text or place its glyphs, and the call's outputs are empty.
 pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 
+/// The call came from a callback of another call that uses the same object. It changed nothing, and
+/// its outputs are empty.
+///
+/// A host repeats the call after the other one has returned.
+pub const RMD_RECURSIVE_CALL: RmdStatus = 9_u32;
+
 /// The version of this C ABI, which `rmd_abi_version` returns.
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 38_u32;
+pub const RMD_ABI_VERSION: u32 = 39_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -346,6 +398,55 @@ enum Function {
     LayoutJobFree,
     TableMeasuresContents,
     TableMeasuresFree,
+    TextElementCopy,
+    DocumentUpdateCreate,
+    DocumentUpdateFree,
+    DocumentStyleCreate,
+    DocumentStyleFree,
+    DocumentLayoutCreate,
+    DocumentLayoutFree,
+    DocumentLayoutApply,
+    DocumentLayoutWaitForBlocks,
+    DocumentLayoutWaitForEdit,
+    DocumentLayoutSetWidthAndStyle,
+    DocumentLayoutHeightAtWidth,
+    DocumentLayoutKeepHeightsOffScreen,
+    DocumentLayoutUpdateHeightsOffScreen,
+    DocumentLayoutImagesChanged,
+    DocumentLayoutSetVisibleArea,
+    DocumentLayoutLayoutVisible,
+    DocumentLayoutLayoutFromTop,
+    DocumentLayoutDidDraw,
+    DocumentLayoutState,
+    DocumentLayoutIsHeightEstimated,
+    DocumentLayoutTakeJob,
+    DocumentLayoutInstall,
+    DocumentLayoutDidShowFirstScreen,
+    DocumentLayoutTakeDropped,
+    DroppedLayoutsReleaseNext,
+    DroppedLayoutsFree,
+    RecentLayoutsCreate,
+    RecentLayoutsAdd,
+    DocumentLayoutShareBlocks,
+    RecentLayoutsFree,
+    DocumentLayoutNeedsLayout,
+    DocumentLayoutHasCurrentLayout,
+    DocumentLayoutBlocks,
+    DocumentLayoutBlock,
+    DocumentLayoutFragments,
+    DocumentLayoutBlockFragments,
+    DocumentLayoutFragment,
+    DocumentLayoutFragmentBelow,
+    DocumentLayoutFragmentAbove,
+    DocumentLayoutElement,
+    DocumentLayoutCardPlace,
+    DocumentLayoutCodeViewsChanged,
+    DocumentLayoutViewIsReady,
+    DocumentLayoutSetViewHeights,
+    DocumentLayoutMeasureViewsAgain,
+    DocumentLayoutSetHighlightedLines,
+    DocumentLayoutCodeColorsChanged,
+    DocumentLayoutTakeEvents,
 }
 
 /// Returns the version of this C ABI.
@@ -783,20 +884,32 @@ pub unsafe extern "C" fn rmd_estimated_height(
             return RMD_INVALID_ARGUMENT;
         };
         panic_if_selected(Function::EstimatedHeight);
-        let counts = TextCounts {
+        let counts = TextCounts::from(counts);
+        let metrics = TextMetrics::from(metrics);
+        *out_height = counts.estimated_height(&metrics, width, image_height);
+        RMD_OK
+    })
+}
+
+impl From<RmdTextCounts> for TextCounts {
+    fn from(counts: RmdTextCounts) -> Self {
+        Self {
             half_ems: counts.half_ems,
             lines: counts.lines,
             paragraphs: counts.paragraphs,
-        };
-        let metrics = TextMetrics {
+        }
+    }
+}
+
+impl From<RmdTextMetrics> for TextMetrics {
+    fn from(metrics: RmdTextMetrics) -> Self {
+        Self {
             point_size: metrics.point_size,
             line_height: metrics.line_height,
             paragraph_spacing: metrics.paragraph_spacing,
             block_spacing: metrics.block_spacing,
-        };
-        *out_height = counts.estimated_height(&metrics, width, image_height);
-        RMD_OK
-    })
+        }
+    }
 }
 
 /// Returns the TeX delimiters that the options of `rmd_parser_create` turn on, or `None` when
@@ -979,6 +1092,10 @@ impl Drop for Lease {
 }
 
 impl Function {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The match has one line for each export."
+    )]
     const fn name(self) -> &'static str {
         match self {
             Self::AbiVersion => "rmd_abi_version",
@@ -1041,6 +1158,59 @@ impl Function {
             Self::LayoutJobFree => "rmd_layout_job_free",
             Self::TableMeasuresContents => "rmd_table_measures_contents",
             Self::TableMeasuresFree => "rmd_table_measures_free",
+            Self::TextElementCopy => "rmd_text_element_copy",
+            Self::DocumentUpdateCreate => "rmd_document_update_create",
+            Self::DocumentUpdateFree => "rmd_document_update_free",
+            Self::DocumentStyleCreate => "rmd_document_style_create",
+            Self::DocumentStyleFree => "rmd_document_style_free",
+            Self::DocumentLayoutCreate => "rmd_document_layout_create",
+            Self::DocumentLayoutFree => "rmd_document_layout_free",
+            Self::DocumentLayoutApply => "rmd_document_layout_apply",
+            Self::DocumentLayoutWaitForBlocks => "rmd_document_layout_wait_for_blocks",
+            Self::DocumentLayoutWaitForEdit => "rmd_document_layout_wait_for_edit",
+            Self::DocumentLayoutSetWidthAndStyle => "rmd_document_layout_set_width_and_style",
+            Self::DocumentLayoutHeightAtWidth => "rmd_document_layout_height_at_width",
+            Self::DocumentLayoutKeepHeightsOffScreen => {
+                "rmd_document_layout_keep_heights_off_screen"
+            }
+            Self::DocumentLayoutUpdateHeightsOffScreen => {
+                "rmd_document_layout_update_heights_off_screen"
+            }
+            Self::DocumentLayoutImagesChanged => "rmd_document_layout_images_changed",
+            Self::DocumentLayoutSetVisibleArea => "rmd_document_layout_set_visible_area",
+            Self::DocumentLayoutLayoutVisible => "rmd_document_layout_layout_visible",
+            Self::DocumentLayoutLayoutFromTop => "rmd_document_layout_layout_from_top",
+            Self::DocumentLayoutDidDraw => "rmd_document_layout_did_draw",
+            Self::DocumentLayoutState => "rmd_document_layout_state",
+            Self::DocumentLayoutIsHeightEstimated => "rmd_document_layout_is_height_estimated",
+            Self::DocumentLayoutTakeJob => "rmd_document_layout_take_job",
+            Self::DocumentLayoutInstall => "rmd_document_layout_install",
+            Self::DocumentLayoutDidShowFirstScreen => "rmd_document_layout_did_show_first_screen",
+            Self::DocumentLayoutTakeDropped => "rmd_document_layout_take_dropped",
+            Self::DroppedLayoutsReleaseNext => "rmd_dropped_layouts_release_next",
+            Self::DroppedLayoutsFree => "rmd_dropped_layouts_free",
+            Self::RecentLayoutsCreate => "rmd_recent_layouts_create",
+            Self::RecentLayoutsAdd => "rmd_recent_layouts_add",
+            Self::DocumentLayoutShareBlocks => "rmd_document_layout_share_blocks",
+            Self::RecentLayoutsFree => "rmd_recent_layouts_free",
+            Self::DocumentLayoutNeedsLayout => "rmd_document_layout_needs_layout",
+            Self::DocumentLayoutHasCurrentLayout => "rmd_document_layout_has_current_layout",
+            Self::DocumentLayoutBlocks => "rmd_document_layout_blocks",
+            Self::DocumentLayoutBlock => "rmd_document_layout_block",
+            Self::DocumentLayoutFragments => "rmd_document_layout_fragments",
+            Self::DocumentLayoutBlockFragments => "rmd_document_layout_block_fragments",
+            Self::DocumentLayoutFragment => "rmd_document_layout_fragment",
+            Self::DocumentLayoutFragmentBelow => "rmd_document_layout_fragment_below",
+            Self::DocumentLayoutFragmentAbove => "rmd_document_layout_fragment_above",
+            Self::DocumentLayoutElement => "rmd_document_layout_element",
+            Self::DocumentLayoutCardPlace => "rmd_document_layout_card_place",
+            Self::DocumentLayoutCodeViewsChanged => "rmd_document_layout_code_views_changed",
+            Self::DocumentLayoutViewIsReady => "rmd_document_layout_view_is_ready",
+            Self::DocumentLayoutSetViewHeights => "rmd_document_layout_set_view_heights",
+            Self::DocumentLayoutMeasureViewsAgain => "rmd_document_layout_measure_views_again",
+            Self::DocumentLayoutSetHighlightedLines => "rmd_document_layout_set_highlighted_lines",
+            Self::DocumentLayoutCodeColorsChanged => "rmd_document_layout_code_colors_changed",
+            Self::DocumentLayoutTakeEvents => "rmd_document_layout_take_events",
         }
     }
 }
