@@ -163,12 +163,16 @@ func readerAtTheEndFollowsADocumentThatBeginsOnScreen() async throws {
 
 /// The scroll first stops at the end of the content, because the rows are only estimated.
 ///
-/// UIKit finishes it once they have their heights.
+/// UIKit finishes it as they take their heights, and it can go to the new end first.
 @MainActor
-@Test("A document that the app scrolls to stays at the top as the rows take their exact heights")
-func documentThatTheAppScrollsToStaysAtTheTop() async throws {
+@Test(
+    "A document that the app scrolls to stays at the top as the rows take their exact heights",
+    arguments: [0, 40]
+)
+func documentThatTheAppScrollsToStaysAtTheTop(firstStep: CGFloat) async throws {
     let list = try await ListWithRowsAroundADocument()
     list.scrollToEnd()
+    list.grow([3: firstStep], andMoveOffsetBy: firstStep)
     let distance = list.distanceFromTop(ofRow: 2)
     try #require(distance > 0)
 
@@ -200,6 +204,7 @@ func readerFollowsTheEndThatTheAppScrollsToAfterARowGrew() async throws {
     await list.layoutDocument { $0.update(text: titled(9), isComplete: false) }
     list.grow([3: 20])
     try #require(list.end - list.view.contentOffset.y > 19)
+    list.view.contentOffset.y -= 10
     list.view.contentOffset.y = list.end
     list.resizeDocument()
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
@@ -211,7 +216,6 @@ func readerFollowsTheEndThatTheAppScrollsToAfterARowGrew() async throws {
 func readerFollowsTheEndAfterTheAppAddsARowBelow() async throws {
     let list = try await ListWithRowsAroundADocument()
     list.scrollToEnd()
-    await list.waitForFrames(2)
 
     list.grow([1: 44], addingBelow: 52)
     try #require(list.distanceFromTop(ofRow: 2) > 0)
@@ -1158,17 +1162,6 @@ private final class ListWithRowsAroundADocument {
         window.layoutIfNeeded()
         view.contentOffset.y = end
         window.layoutIfNeeded()
-    }
-
-    /// Waits until the display has shown a number of frames.
-    func waitForFrames(_ count: Int) async {
-        for _ in 0..<count {
-            await withCheckedContinuation { continuation in
-                NextFrame.main.schedule {
-                    continuation.resume()
-                }
-            }
-        }
     }
 
     /// Scrolls until only the last points of a row show at the top of the screen.

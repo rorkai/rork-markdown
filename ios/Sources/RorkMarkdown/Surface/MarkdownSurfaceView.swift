@@ -4254,11 +4254,15 @@ private final class ScrollAnchor {
     /// undid none.
     private var heightAtUndoneMove: CGFloat?
 
-    /// Whether the app has just scrolled a collection view to its end, and the rows have not taken
-    /// their heights since.
+    /// Whether the app has just scrolled a collection view to its end, and UIKit can still finish that
+    /// scroll.
     ///
-    /// UIKit stops a scroll to a later row there while it has only estimated the rows.
+    /// UIKit stops a scroll to a later row at the end while it has only estimated the rows. As they
+    /// take their heights, it can first go to the new end and then on to the row.
     private var isScrollToEndUnfinished = false
+
+    /// How often the app has scrolled to the end.
+    private var scrollToEndCount = 0
 
     /// The recognizer that tells when a finger lands on the scroll view and when the last one lifts.
     private weak var touchRecognizer: TouchDownRecognizer?
@@ -4294,6 +4298,10 @@ private final class ScrollAnchor {
         let isTextBelowBar: Bool
         let anchor: CGFloat
         let rowCount: Int
+
+        /// Whether UIKit can have made the latest move to finish a scroll by the app that stopped at the
+        /// end.
+        var finishesScroll: Bool
     }
 
     /// The place before the latest move of a collection view's offset, or `nil` if the reader made
@@ -4882,7 +4890,13 @@ private final class ScrollAnchor {
             anchorBeforeMove = scrollView.isScrollAnimating ? nil : earlier
             return
         }
+        let followedEnd = followsEnd
         take(from: scrollView)
+        if scrollView is UICollectionView, followsEnd, !followedEnd, !isTouched(scrollView),
+            !scrollView.isDecelerating
+        {
+            waitForEndOfScroll()
+        }
         endAnimationOfUIKit(in: scrollView)
         if !followsEnd, let table = scrollView as? UITableView, !isFirstRowInPlace(in: table) {
             pendingLayout?.offsetWithRowOutOfPlace = offset
@@ -5005,8 +5019,10 @@ private final class ScrollAnchor {
             return nil
         }
         let distance = scrollView.contentOffset.y - observedOffset
+        let finishesScroll = isScrollToEndUnfinished && isPastEnd(of: scrollView)
         if var earlier = anchorBeforeMove, !followsEnd || earlier.followsEnd {
             earlier.distance += distance
+            earlier.finishesScroll = finishesScroll
             return earlier
         }
         stopMovingWithTextOfOtherView()
@@ -5023,7 +5039,8 @@ private final class ScrollAnchor {
             viewWithText: view,
             isTextBelowBar: isTextBelowBar,
             anchor: view?.layout?.anchor ?? 0,
-            rowCount: viewWithText == nil ? Self.rowCount(of: scrollView) : rowCount
+            rowCount: viewWithText == nil ? Self.rowCount(of: scrollView) : rowCount,
+            finishesScroll: finishesScroll
         )
     }
 
@@ -5142,8 +5159,9 @@ private final class ScrollAnchor {
                 list.contentOffset.y - recognizedGrowth - earlier.distance
                 + list.adjustedContentInset.top
             let growth = list.contentSize.height - heightBeforeResize - recognizedGrowth
-            let growthBelow = Self.changedRows(in: list)
-                .reduce(0) { $0 + ($1.cell.frame.minY > top ? $1.growth : 0) }
+            let rows = Self.changedRows(in: list)
+            let growthAbove = rows.reduce(0) { $0 + ($1.cell.frame.minY > top ? 0 : $1.growth) }
+            let growthBelow = rows.reduce(0) { $0 + ($1.cell.frame.minY > top ? $1.growth : 0) }
             let isAtEnd = list.contentOffset.y >= Self.end(of: list, growth: 0) - 1
             if (earlier.followsEnd || earlier.takesNextChange) && isAtEnd
                 || abs(earlier.distance - growth + growthBelow) < 1
@@ -5155,14 +5173,15 @@ private final class ScrollAnchor {
                 isTextBelowBar = earlier.isTextBelowBar
                 viewWithText?.layout?.anchor = earlier.anchor
                 rowCount = earlier.rowCount
-            } else if earlier.followsEnd, isScrollToEndUnfinished {
+            } else if earlier.finishesScroll, abs(earlier.distance - growthAbove) >= 1 {
                 take(from: list)
             }
         }
         recognizedGrowth = 0
         let growth = scrollView.contentSize.height - heightBeforeResize
         if growth != 0 {
-            isScrollToEndUnfinished = false
+            isScrollToEndUnfinished =
+                isScrollToEndUnfinished && scrollView.contentOffset.y >= end - 1
             if scrollsAfterContentGrows || isSettlingAtNewWidth {
                 scrollsAfterContentGrows = false
                 returnToEnd()
@@ -5677,7 +5696,6 @@ private final class ScrollAnchor {
     ///
     /// All checks allow for a point, because UIKit rounds the offset to whole pixels.
     private func take(from scrollView: UIScrollView) {
-        let followedEnd = followsEnd
         offset = scrollView.contentOffset.y
         viewAtEarlierWidth = nil
         let end = Self.end(of: scrollView, growth: 0)
@@ -5693,9 +5711,6 @@ private final class ScrollAnchor {
             followsEnd = followsEnd && isMovedByReader && offset >= lastEnd - 1
         }
         isScrollToEndUnfinished = false
-        if scrollView is UICollectionView, followsEnd, !followedEnd, !isMovedByReader {
-            waitForEndOfScroll()
-        }
         takesNextChange = false
         viewWithText = nil
         anchorBeforeMove = nil
@@ -5708,9 +5723,14 @@ private final class ScrollAnchor {
     /// That pass can run in the next frame, after its display links, so the note ends a frame later.
     private func waitForEndOfScroll() {
         isScrollToEndUnfinished = true
+        scrollToEndCount += 1
+        let count = scrollToEndCount
         NextFrame.main.schedule { [weak self] in
-            NextFrame.main.schedule {
-                self?.isScrollToEndUnfinished = false
+            NextFrame.main.schedule { [weak self] in
+                guard let self, scrollToEndCount == count else {
+                    return
+                }
+                isScrollToEndUnfinished = false
             }
         }
     }
