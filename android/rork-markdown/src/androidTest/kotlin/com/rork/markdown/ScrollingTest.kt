@@ -396,7 +396,7 @@ internal class ScrollingTest {
                 screen.afterDrawing = {
                     val movedDown = upper.distanceToTop(word) - distance
                     val isAtEnd = !screen.scrollView.canScrollVertically(1)
-                    assertTrue(movedDown == 0 || isAtEnd, "$count: $movedDown")
+                    assertTrue(if (isAtEnd) movedDown >= 0 else movedDown == 0, "$count: $movedDown")
                     places += movedDown
                 }
                 screen.frame { screen.setWidth(VIEW_WIDTH) }
@@ -425,9 +425,12 @@ internal class ScrollingTest {
                 val distances = { views.zip(words) { view, word -> view.distanceToTop(word) } }
                 val before = screen.onScreen(distances)
                 screen.afterDrawing = {
-                    val now = distances()
-                    val areAtEnd = parents.none { it.canScrollVertically(1) }
-                    assertTrue(now == before || areAtEnd, "$count: $before to $now")
+                    for ((pane, now) in distances().withIndex()) {
+                        val isAtEnd = !parents[pane].canScrollVertically(1)
+                        val movedDown = now - before[pane]
+                        val case = "$count, pane $pane: $movedDown"
+                        assertTrue(if (isAtEnd) movedDown >= 0 else movedDown == 0, case)
+                    }
                 }
                 screen.frame { screen.setWidth(VIEW_WIDTH) }
                 screen.runJobs()
