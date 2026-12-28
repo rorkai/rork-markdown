@@ -385,6 +385,29 @@ func firstScreenDeepInsideABlockStartsNearIt() async throws {
 }
 
 @MainActor
+@Test("A document waits for its heights until the items above the visible area are laid out")
+func documentWaitsForHeightsAboveTheVisibleArea() async throws {
+    let jobs = HeldJobs()
+    let document = TestDocument([
+        .list(TestList(items: (1...400).map { (nil, [.paragraph([.text("Item number \($0)")])]) }))
+    ])
+    let layout = makePendingLayout(document, jobs: jobs)
+    layout.synchronousBudget = .zero
+    layout.ensureLayout(in: (layout.height - 300)..<(layout.height + 2_000))
+    let fragments = layout.allFragments()
+    try #require(fragments.count < 100)
+    try #require(fragments.last?.layout.text.contains("Item number 400") == true)
+    #expect(layout.awaitsHeightsForWidth)
+
+    jobs.isHolding = false
+    jobs.startNext()
+    await layout.waitForLayout()
+    #expect(!layout.awaitsHeightsForWidth)
+    layout.waitForBlocks(of: "The gauge was clean at the visit.")
+    #expect(layout.awaitsHeightsForWidth)
+}
+
+@MainActor
 @Test(
     "A scroll that reaches items the job has not laid out yet shows them at once",
     arguments: [200..<900, 6_000..<6_300] as [Range<CGFloat>]

@@ -1114,7 +1114,7 @@ func appThatUndoesTheMoveForButtonsGlidesToTheEnd() async throws {
     #expect(abs(list.view.contentOffset.y - offset) < 1)
 }
 
-/// The document still waits for more text after the turn, which is not a height for the new width.
+/// The document gets new text in every frame after the turn, which is not a height for the new width.
 @MainActor
 @Test("A list stays at its end in a turn in which a document grows, and then leaves it to the app")
 func listStaysAtItsEndDuringATurnAndThenLeavesItToTheApp() async throws {
@@ -1129,11 +1129,14 @@ func listStaysAtItsEndDuringATurnAndThenLeavesItToTheApp() async throws {
     await mainRunLoopSleeps(times: 2)
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
 
-    list.waitForEditOfTheDocument()
     list.view.layer.removeAllAnimations()
-    await showFrames(3)
+    for count in 10...12 {
+        await list.stream(titled(count))
+        list.waitForEditOfTheDocument()
+        await showFrames(1)
+    }
     let offset = list.view.contentOffset.y
-    await list.stream(titled(10))
+    await list.stream(titled(13))
     try #require(list.distanceFromTop(ofRow: 2) > 0)
     #expect(list.view.contentOffset.y == offset)
 }

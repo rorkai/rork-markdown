@@ -274,10 +274,11 @@ package final class DocumentLayout {
     /// A layout job for new text does not count. Neither does a renderer's view that has no measurement
     /// yet, because one far from the visible area waits until the reader scrolls there.
     package var awaitsHeightsForWidth: Bool {
-        keepsHeightsOffScreen
+        keepsHeightsOffScreen || awaitedText != nil
             || entries.contains {
                 $0.custom?.isReady != true
-                    && ($0.estimate > 0 || $0.fragmentsWidth.map { $0 != width } ?? false)
+                    && ($0.estimate > 0 || $0.firstFragmentIndex > 0
+                        || $0.fragmentsWidth.map { $0 != width } ?? false)
             }
     }
 

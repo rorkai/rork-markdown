@@ -4758,6 +4758,7 @@ private final class ScrollAnchor {
             take(from: scrollView)
         }
         width = scrollView.bounds.width
+        anchorBeforeMove = nil
         observedOffset = scrollView.contentOffset.y
         isSettlingAtNewWidth = true
         Task { [weak self] in
@@ -4782,22 +4783,28 @@ private final class ScrollAnchor {
 
     /// Gives the end back to the host once no document waits for a height, or after
     /// ``mostFramesAfterTurn`` without UIKit's animation of the turn.
+    ///
+    /// The views compare the heights of their rows at the same frame, and the decision comes after that.
+    /// Otherwise it would wait for one more frame, and new text could move the scroll view in it.
     private func endTurn(of scrollView: UIScrollView) {
         NextFrame.main.schedule { [weak self, weak scrollView] in
-            guard let self else {
-                return
+            Task {
+                self?.endTurnOrWait(in: scrollView)
             }
-            framesLeftInTurn -= 1
-            if let scrollView, scrollView.animatesWidth {
-                framesLeftInTurn = Self.mostFramesAfterTurn
-                endTurn(of: scrollView)
-            } else if let scrollView, framesLeftInTurn > 0,
-                views.allObjects.contains(where: \.awaitsHeight)
-            {
-                endTurn(of: scrollView)
-            } else {
-                keepsEndAtNewWidth = false
-            }
+        }
+    }
+
+    private func endTurnOrWait(in scrollView: UIScrollView?) {
+        framesLeftInTurn -= 1
+        if let scrollView, scrollView.animatesWidth {
+            framesLeftInTurn = Self.mostFramesAfterTurn
+            endTurn(of: scrollView)
+        } else if let scrollView, framesLeftInTurn > 0,
+            views.allObjects.contains(where: \.awaitsHeight)
+        {
+            endTurn(of: scrollView)
+        } else {
+            keepsEndAtNewWidth = false
         }
     }
 
