@@ -1268,7 +1268,8 @@ package final class MarkdownSurfaceView: UIView {
     fileprivate var awaitsHeight: Bool {
         window != nil
             && (layout?.isIdle == false || layout?.keepsHeightsOffScreen == true
-                || pendingShift != nil || isRowHeightCheckScheduled || isWaiting)
+                || pendingShift != nil || growthBeforeCell != 0 || isRowHeightCheckScheduled
+                || isWaiting)
     }
 
     /// Whether the view sets the offset of the enclosing scroll view after a change of the
@@ -4287,13 +4288,13 @@ private final class ScrollAnchor {
     /// not raise it, even if the scroll view is at the new end, because SwiftUI moves a `List` there
     /// for a moment before the finger moves it back (iOS 27.2 simulator, 2026-12-24).
     ///
-    /// If the host scrolls to the end, a move of UIKit to a new end raises it only at the second change
-    /// of a document after that, because the host can undo the move and glide there itself.
+    /// If the host scrolls to the end, a move of UIKit to a new end raises it only after a tenth of a
+    /// second, because the host can undo the move and glide there itself.
     private var lastEnd: CGFloat = 0
 
-    /// The offset at the latest change of a document if the host scrolls to the end and the scroll view
-    /// was there, or `nil`.
-    private var endAtLatestChange: CGFloat?
+    /// An offset at the end and the time at which a document changed there, if the host scrolls to the
+    /// end and the scroll view has not been above it at a change since.
+    private var earlierEnd: (offset: CGFloat, time: CFTimeInterval)?
 
     /// The largest offset since the reader last took hold of the scroll view.
     private var largestOffsetOfReader: CGFloat = 0
@@ -4644,6 +4645,7 @@ private final class ScrollAnchor {
         movedToEndInBounce = false
         followsOtherContent = false
         pendingLayout = nil
+        takeUnobservedScroll(in: scrollView)
         largestOffsetOfReader = scrollView.contentOffset.y
         take(from: scrollView)
         observedOffset = scrollView.contentOffset.y
@@ -5301,11 +5303,14 @@ private final class ScrollAnchor {
             }
         }
         recognizedGrowth = 0
+        if leavesEndToHost, followsEnd {
+            lastEnd = min(lastEnd, scrollView.contentOffset.y)
+        }
         let growth = scrollView.contentSize.height - heightBeforeResize
         if growth != 0 {
             isScrollToEndUnfinished =
                 isScrollToEndUnfinished && scrollView.contentOffset.y >= end - 1
-            if scrollsAfterContentGrows || isSettlingAtNewWidth {
+            if scrollsAfterContentGrows || isSettlingAtNewWidth || keepsEndAtNewWidth {
                 scrollsAfterContentGrows = false
                 returnToEnd()
             } else if followsOtherContent {
@@ -5668,12 +5673,26 @@ private final class ScrollAnchor {
         followsEnd = followsEnd && !hasSelection
         observedOffset = current
         if leavesEndToHost, followsEnd {
-            let isAtEnd = current >= Self.end(of: scrollView, growth: 0) - 1
-            if isAtEnd, let endAtLatestChange {
-                lastEnd = max(lastEnd, min(endAtLatestChange, current))
-            }
-            endAtLatestChange = isAtEnd ? current : nil
+            noteEnd(of: scrollView)
         }
+    }
+
+    /// Raises ``lastEnd`` to an offset at the end where the host has left the scroll view for a tenth of a
+    /// second.
+    private func noteEnd(of scrollView: UIScrollView) {
+        let current = scrollView.contentOffset.y
+        guard current >= Self.end(of: scrollView, growth: 0) - 1 else {
+            earlierEnd = nil
+            return
+        }
+        let now = CACurrentMediaTime()
+        if let earlierEnd {
+            guard now - earlierEnd.time > 0.1 else {
+                return
+            }
+            lastEnd = max(lastEnd, min(earlierEnd.offset, current))
+        }
+        earlierEnd = (current, now)
     }
 
     /// Returns whether the Markdown views set the offset of the scroll view after their changes.
@@ -5800,9 +5819,6 @@ private final class ScrollAnchor {
         followsEnd = followsEnd && !hasSelection
         guard movesOffset(of: scrollView, hasSelection: hasSelection) else {
             offset = scrollView.contentOffset.y
-            if leavesEndToHost {
-                lastEnd = min(lastEnd, Self.end(of: scrollView, growth: 0))
-            }
             return
         }
         if movedToEndInBounce, scrollView.isDecelerating {

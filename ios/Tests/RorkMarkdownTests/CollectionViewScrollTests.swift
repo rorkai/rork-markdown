@@ -1058,6 +1058,23 @@ func readerWhoLeftTheEndKeepsTheirTextIfTheAppFollowsTheEnd() async throws {
 }
 
 @MainActor
+@Test("Only the app moves a list to its end after a row above got shorter on the way there")
+func appGlidesOnAfterARowAboveGotShorter() async throws {
+    let list = try await ListWithRowsAroundADocument(leavesEndToHost: true)
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.grow([3: 300])
+    list.grow([0: -80])
+    list.view.contentOffset.y += 20
+    let offset = list.view.contentOffset.y
+    var style = TextSize.standard.style
+    style.headingPadding[0].top += 40
+    await list.layoutDocument { $0.layout.setStyle(style) }
+    list.resizeDocumentView()
+    #expect(abs(list.view.contentOffset.y - offset) < 1)
+}
+
+@MainActor
 @Test("A list keeps the text of a reader who left the end in small steps after a growth")
 func readerWhoLeavesTheEndInSmallStepsKeepsTheirText() async throws {
     let list = try await ListWithRowsAroundADocument(leavesEndToHost: true)
