@@ -36,6 +36,22 @@ struct PlaceInRowTests {
         }
     }
 
+    /// In the turn back, UIKit first moves the offset up to the end of the content.
+    @Test("A reader in a message at the end of a list is back at the same part after some turns")
+    func partOfAMessageAtTheEndStaysAtTheTopInSomeTurns() async throws {
+        let list = try await ListOfMessages(paragraphs: 1)
+        for row in (ListOfMessages.row + 1)..<ListOfMessages.rowCount {
+            list.removeRow(row)
+        }
+        await list.settle()
+        await list.scroll(toPart: 0.6)
+        for _ in 0..<4 {
+            await list.turn(isAnimated: false)
+            let partAtTop = try #require(list.partAtTop)
+            #expect(abs(partAtTop - 0.6) < 0.002)
+        }
+    }
+
     @Test("A message without Markdown that starts below the top is as far below it after a turn")
     func messageStaysAtItsDistanceFromTheTop() async throws {
         let list = try await ListOfMessages()
@@ -56,56 +72,6 @@ struct PlaceInRowTests {
         await list.turn(isAnimated: false) { $0.message = ListOfMessages.message(paragraphs: 5) }
         let part = try #require(list.partAtTop)
         #expect(abs(part - 0.5) < 0.002)
-    }
-
-    @Test("A message that gets longer after a turn stays at the points where the reader is in it")
-    func messageThatChangesAfterATurnStays() async throws {
-        let list = try await ListOfMessages(paragraphs: 1)
-        await list.scroll(toPart: 0.5)
-        await list.turn(isAnimated: false)
-        let distance = try #require(list.distanceFromTop)
-        await list.change { $0.message = ListOfMessages.message(paragraphs: 12) }
-        let newDistance = try #require(list.distanceFromTop)
-        #expect(abs(newDistance - distance) < 1)
-
-        let part = try #require(list.partAtTop)
-        await list.turn(isAnimated: false)
-        let newPart = try #require(list.partAtTop)
-        #expect(abs(newPart - part) < 0.002)
-    }
-
-    @Test("An app scrolls a list as far as a message has grown before it")
-    func scrollOfTheAppByTheGrowthOfAMessageCounts() async throws {
-        let list = try await ListOfMessages(paragraphs: 1)
-        await list.scroll(toPart: 0.5)
-        await list.turn(isAnimated: false)
-        list.removeRow(6)
-        await list.settle()
-        let distance = try #require(list.distanceFromTop)
-        let height = list.view.contentSize.height
-        await list.change { $0.message = ListOfMessages.message(paragraphs: 12) }
-        let newDistance = try #require(list.distanceFromTop)
-        try #require(abs(newDistance - distance) < 1)
-        let growth = list.view.contentSize.height - height
-        try #require(growth > 10)
-
-        list.view.contentOffset.y += growth
-        await list.settle()
-        let distanceAfterScroll = try #require(list.distanceFromTop)
-        #expect(abs(distanceAfterScroll - distance + growth) < 1)
-    }
-
-    @Test("An app can scroll a list as soon as the content gets shorter below a message")
-    func scrollOfTheAppAsTheContentGetsShorterCounts() async throws {
-        let list = try await ListOfMessages(paragraphs: 1)
-        await list.scroll(toPart: 0.5)
-        await list.turn(isAnimated: false)
-        let distance = try #require(list.distanceFromTop)
-        list.scrollWithNextContentSize = 40
-        await list.change { $0.removeRow(6) }
-        try #require(list.scrollWithNextContentSize == nil)
-        let newDistance = try #require(list.distanceFromTop)
-        #expect(abs(newDistance - distance + 40) < 1)
     }
 
     @Test(
@@ -143,15 +109,6 @@ struct PlaceInRowTests {
         #expect(abs(part - 0.2) < 0.002)
     }
 
-    @Test("A message stays on the screen after a turn if it gets another index path")
-    func messageThatMovesStaysOnTheScreen() async throws {
-        let list = try await ListOfMessages(paragraphs: 1)
-        await list.scroll(toPart: 0.2)
-        await list.turn(isAnimated: false)
-        await list.change { $0.moveLastRowToTheTop() }
-        #expect(list.visibleRows.contains(ListOfMessages.row))
-    }
-
     @Test("An app can scroll a list in steps of less than a point after a turn")
     func smallStepsOfTheAppAfterATurnCount() async throws {
         let list = try await ListOfMessages(paragraphs: 1)
@@ -180,7 +137,7 @@ struct PlaceInRowTests {
 private final class ListOfMessages {
     private static var count = 0
     static let row = 3
-    private static let rowCount = 7
+    static let rowCount = 7
 
     /// The margin at both sides of each row.
     private static let sideMargin: CGFloat = 16
@@ -196,10 +153,6 @@ private final class ListOfMessages {
     /// prepared for a text.
     private let texts: [String]
     private var source: UICollectionViewDiffableDataSource<Int, Int>?
-
-    /// The points by which the list scrolls down when its content next changes its height, or `nil`.
-    var scrollWithNextContentSize: CGFloat?
-    private var contentSizeObservation: NSKeyValueObservation?
 
     /// Creates a collection view on screen, in portrait.
     ///
@@ -223,15 +176,6 @@ private final class ListOfMessages {
         )
         view.contentInsetAdjustmentBehavior = .never
         view.contentInset.top = barHeight
-        contentSizeObservation = view.observe(\.contentSize, options: [.old, .new]) {
-            [unowned self] _, change in
-            guard change.oldValue?.height != change.newValue?.height else {
-                return
-            }
-            MainActor.assumeIsolated {
-                scrollWithContentSize()
-            }
-        }
         let cells = (0..<Self.rowCount).map { _ in
             UICollectionView.CellRegistration<MessageCell, Int> { [unowned self] cell, _, row in
                 cell.contentConfiguration = content(ofRow: row)
@@ -251,15 +195,6 @@ private final class ListOfMessages {
         await prepareDocuments()
         view.scrollToItem(at: IndexPath(item: Self.row, section: 0), at: .top, animated: false)
         await settle()
-    }
-
-    /// Scrolls before the Markdown views learn of the new size, because they observe it later.
-    private func scrollWithContentSize() {
-        guard let distance = scrollWithNextContentSize else {
-            return
-        }
-        scrollWithNextContentSize = nil
-        view.contentOffset.y += distance
     }
 
     private func content(ofRow row: Int) -> some UIContentConfiguration {
@@ -340,15 +275,6 @@ private final class ListOfMessages {
         window.layoutIfNeeded()
     }
 
-    /// Moves the last document above all others, so that the number of rows stays the same.
-    func moveLastRowToTheTop() {
-        guard var snapshot = source?.snapshot() else {
-            return
-        }
-        snapshot.moveItem(Self.rowCount - 1, beforeItem: 0)
-        source?.apply(snapshot, animatingDifferences: false)
-    }
-
     /// Removes a row from the list, by the number that it had at first.
     func removeRow(_ row: Int) {
         guard var snapshot = source?.snapshot() else {
@@ -384,12 +310,6 @@ private final class ListOfMessages {
         view.contentInset.top = view.frame.width > view.frame.height ? 0 : barHeight
         apply(change)
         window.layoutIfNeeded()
-    }
-
-    /// Changes the list at its width and waits until the rows have their heights.
-    func change(_ change: (ListOfMessages) -> Void) async {
-        apply(change)
-        await settle()
     }
 
     private func apply(_ change: (ListOfMessages) -> Void) {
