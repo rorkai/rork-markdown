@@ -694,45 +694,48 @@ func readerInsideADocumentThatStartsOverKeepsTheirOffset() async throws {
     #expect(list.view.contentOffset.y == offset)
 }
 
-/// A collection view that gets its rows prepares their cells before it knows the heights of the rows.
+/// UIKit prepares the cells of new rows before the collection view has these rows.
 @MainActor
-@Test("A list stays at its top if a document shows before its row and the rows then get taller")
-func documentThatShowsBeforeItsRowLeavesTheListAtItsTop() async throws {
-    let window = try makeWindow()
-    let layout = RowLayout()
-    layout.heights = [100]
-    let view = UICollectionView(
-        frame: CGRect(x: 0, y: 0, width: 320, height: 480),
-        collectionViewLayout: layout
-    )
-    view.contentInsetAdjustmentBehavior = .never
-    window.addSubview(view)
-    window.isHidden = false
-    let registration = UICollectionView.CellRegistration<UICollectionViewCell, Int> { _, _, _ in }
-    let source = UICollectionViewDiffableDataSource<Int, Int>(collectionView: view) {
-        $0.dequeueConfiguredReusableCell(using: registration, for: $1, item: $2)
-    }
-    var snapshot = NSDiffableDataSourceSnapshot<Int, Int>()
-    snapshot.appendSections([0])
-    snapshot.appendItems([0])
-    await source.apply(snapshot, animatingDifferences: false)
+@Test("A list stays at its top if a document changes before it has a row and the rows then grow")
+func documentThatChangesBeforeItHasARowLeavesTheListAtItsTop() async throws {
+    let list = try await ListWithEstimatedRows()
+    list.view.preparesCell = true
+    list.showDocumentInFirstRow()
+    await list.updateDocument(titled(9))
+    list.setHeights([1_000, 100])
+    await list.updateDocument(titled(10))
+    list.setHeights([1_000, 200])
+    #expect(list.view.contentOffset.y == 0)
+}
 
-    let document = DocumentStorage(width: 320, style: TextSize.standard.style)
-    let surface = MarkdownSurfaceView()
-    surface.keepsVisibleContentInPlace = true
-    surface.layout = document.layout
-    let cell = UICollectionViewCell(frame: CGRect(x: 0, y: 0, width: 320, height: 100))
-    cell.contentView.addSubview(surface)
-    view.addSubview(cell)
-    for count in 8...9 {
-        document.update(text: titled(count), isComplete: false)
-        await document.layout.waitForLayout()
-        surface.frame = CGRect(x: 0, y: 0, width: 320, height: document.layout.height)
-        layout.heights = [1_000]
-        layout.invalidateLayout()
-        window.layoutIfNeeded()
-    }
-    #expect(view.contentOffset.y == 0)
+/// UIKit centers a cell without a row at the estimated place of the row, so a long one reaches above
+/// the top of the list.
+@MainActor
+@Test("A list stays at its top if a document first shows in a cell that reaches above the list")
+func documentInACellThatReachesAboveTheListLeavesItAtItsTop() async throws {
+    let words = String(repeating: "Thermoregulation characteristics ", count: 12)
+    let text = Array(repeating: words, count: 6).joined(separator: "\n\n")
+    let list = try await ListWithEstimatedRows(text, hasTimeForLayout: false)
+    list.setHeights([100, 1_600])
+    list.view.preparesCell = true
+    list.showDocumentInFirstRow(topOfCell: -900)
+    list.view.preparesCell = false
+    list.showDocumentInFirstRow(topInCell: 1)
+    let growth = await list.layOutDocument()
+    try #require(growth > 0)
+    #expect(list.view.contentOffset.y == 0)
+}
+
+/// UIKit finishes the scroll after the rows have their exact heights, and lays the rows out again.
+@MainActor
+@Test("A list stays at its end if the app scrolls there before any document in it has changed")
+func listThatTheAppScrollsToItsEndBeforeAnyChangeStaysThere() async throws {
+    let list = try await ListWithEstimatedRows()
+    list.showDocumentInFirstRow()
+    list.setHeights([400, 1_000])
+    list.view.contentOffset.y = 920
+    list.setHeights([400, 1_000])
+    #expect(list.view.contentOffset.y == 920)
 }
 
 @MainActor
@@ -1495,6 +1498,108 @@ private final class ListWithRowsAroundADocument {
         grow([2: document.layout.height + heightAroundDocument - layout.heights[2]])
         surface.frame.origin.y = topOfDocument
         surface.setNeedsLayout()
+        window.layoutIfNeeded()
+    }
+}
+
+/// A collection view that can still prepare its cells for their rows.
+private final class PreparingCollectionView: UICollectionView {
+    /// Whether no cell has a row yet.
+    var preparesCell = false
+
+    override func indexPath(for cell: UICollectionViewCell) -> IndexPath? {
+        preparesCell ? nil : super.indexPath(for: cell)
+    }
+
+    override func indexPath(forSupplementaryView view: UICollectionReusableView) -> IndexPath? {
+        preparesCell ? nil : super.indexPath(forSupplementaryView: view)
+    }
+}
+
+/// A collection view with two estimated rows that fit on the screen, and a document that has not
+/// changed since the collection view shows it.
+@MainActor
+private final class ListWithEstimatedRows {
+    let view: PreparingCollectionView
+    private let layout = RowLayout()
+    private let surface = MarkdownSurfaceView()
+    private let window: UIWindow
+    private let document = DocumentStorage(width: 320, style: TextSize.standard.style)
+    private let source: UICollectionViewDiffableDataSource<Int, Int>
+    private var firstCell: UICollectionViewCell?
+
+    /// Creates a collection view on screen.
+    ///
+    /// - Parameters:
+    ///   - text: The text of the document.
+    ///   - hasTimeForLayout: Whether the document has its exact height at first.
+    /// - Throws: An error that fails the test if the test runner has no window scene.
+    init(_ text: String = titled(8), hasTimeForLayout: Bool = true) async throws {
+        window = try makeWindow()
+        view = PreparingCollectionView(
+            frame: CGRect(x: 0, y: 0, width: 320, height: 480),
+            collectionViewLayout: layout
+        )
+        view.contentInsetAdjustmentBehavior = .never
+        layout.heights = [100, 100]
+        let cell = UICollectionView.CellRegistration<UICollectionViewCell, Int> { _, _, _ in }
+        source = UICollectionViewDiffableDataSource(collectionView: view) {
+            $0.dequeueConfiguredReusableCell(using: cell, for: $1, item: $2)
+        }
+        window.addSubview(view)
+        window.isHidden = false
+        surface.keepsVisibleContentInPlace = true
+        var snapshot = NSDiffableDataSourceSnapshot<Int, Int>()
+        snapshot.appendSections([0])
+        snapshot.appendItems([0, 1])
+        await source.apply(snapshot, animatingDifferences: false)
+        window.layoutIfNeeded()
+        firstCell = view.cellForItem(at: IndexPath(item: 0, section: 0))
+        document.layout.synchronousBudget = hasTimeForLayout ? .seconds(60) : .zero
+        document.update(text: text, isComplete: false)
+        if hasTimeForLayout {
+            await document.layout.waitForLayout()
+        }
+        surface.layout = document.layout
+    }
+
+    /// Shows the document in the cell of the first row, or moves both.
+    ///
+    /// - Parameters:
+    ///   - topOfCell: The distance from the top of the content down to the cell.
+    ///   - topInCell: The distance from the top of the cell down to the document.
+    func showDocumentInFirstRow(topOfCell: CGFloat = 0, topInCell: CGFloat = 0) {
+        firstCell?.frame.origin.y = topOfCell
+        surface.frame = CGRect(x: 0, y: topInCell, width: 320, height: document.layout.height)
+        if surface.superview == nil {
+            firstCell?.contentView.addSubview(surface)
+        }
+        surface.setNeedsLayout()
+        window.layoutIfNeeded()
+    }
+
+    /// Changes the document and gives its view the new height, but not its row.
+    func updateDocument(_ text: String) async {
+        document.update(text: text, isComplete: false)
+        await layOutDocument()
+    }
+
+    /// Waits until the document has its exact height, and gives it to the view, but not to the row.
+    ///
+    /// - Returns: The points that the document grew.
+    @discardableResult
+    func layOutDocument() async -> CGFloat {
+        let height = surface.frame.height
+        await document.layout.waitForLayout()
+        surface.frame = CGRect(x: 0, y: 0, width: 320, height: document.layout.height)
+        window.layoutIfNeeded()
+        return document.layout.height - height
+    }
+
+    /// Gives each row its height.
+    func setHeights(_ heights: [CGFloat]) {
+        layout.heights = heights
+        layout.invalidateLayout()
         window.layoutIfNeeded()
     }
 }

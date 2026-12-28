@@ -1886,15 +1886,21 @@ package final class MarkdownSurfaceView: UIView {
     /// Where a view is in a cell of a collection view, and the offset of the collection view.
     private struct PositionInCell {
         weak var cell: UIView?
+
+        /// Whether the collection view has placed the cell in a row.
+        ///
+        /// Until then, the cell is centered at its estimated place. A long one reaches above the top of
+        /// the screen there, which no reader sees.
+        let hasRow: Bool
         let cellHeight: CGFloat
         let top: CGFloat
         let offset: CGFloat
 
-        /// Returns whether the view has moved in its cell, but the cell still has its height and the
-        /// collection view its offset.
+        /// Returns whether the view has moved in its cell, but the cell still has its height and its
+        /// row, and the collection view its offset.
         func differsOnlyInTop(from other: PositionInCell) -> Bool {
-            cell === other.cell && cellHeight == other.cellHeight && offset == other.offset
-                && top != other.top
+            cell === other.cell && hasRow == other.hasRow && cellHeight == other.cellHeight
+                && offset == other.offset && top != other.top
         }
     }
 
@@ -1905,6 +1911,7 @@ package final class MarkdownSurfaceView: UIView {
         }
         return PositionInCell(
             cell: cell,
+            hasRow: !isInCellWithoutRow,
             cellHeight: cell.bounds.height,
             top: convert(CGPoint.zero, to: cell).y,
             offset: list.contentOffset.y
@@ -4922,6 +4929,11 @@ private final class ScrollAnchor {
             && scrollView.contentOffset.y > Self.end(of: scrollView, growth: 0)
     }
 
+    /// Returns whether a scroll view shows its whole content, so that its top is its end too.
+    private static func fitsOnScreen(_ scrollView: UIScrollView) -> Bool {
+        end(of: scrollView, growth: 0) <= 1 - scrollView.adjustedContentInset.top
+    }
+
     /// Returns whether a scroll view is a table view at its top.
     ///
     /// Such a table view does not count as being at its end, because its estimated rows can be too
@@ -5168,7 +5180,8 @@ private final class ScrollAnchor {
             let growthBelow = Self.changedRows(in: list)
                 .reduce(0) { $0 + ($1.cell.frame.minY > top ? $1.growth : 0) }
             let isAtEnd = list.contentOffset.y >= Self.end(of: list, growth: 0) - 1
-            if (earlier.followsEnd || earlier.takesNextChange) && isAtEnd
+            let hadNoPlace = earlier.takesNextChange && !isScrollToEndUnfinished
+            if (earlier.followsEnd || hadNoPlace) && isAtEnd
                 || abs(earlier.distance - growth + growthBelow) < 1
             {
                 offset = earlier.offset + earlier.distance
@@ -5520,8 +5533,8 @@ private final class ScrollAnchor {
     ///   - isUpdate: Whether the document got more text or ended, as ``DocumentLayout/updateCount``
     ///     counts it.
     ///   - waitsForRow: Whether a collection view still prepares the document's cell for a row. The list
-    ///     has only estimated its rows then and can look as if all of them fit on the screen. A new
-    ///     place therefore waits for a change in a row.
+    ///     has only estimated its rows then. If all of them seem to fit on the screen, a new place
+    ///     therefore waits for a later change.
     func changeDidArrive(
         in scrollView: UIScrollView,
         startsOver: Bool,
@@ -5538,7 +5551,7 @@ private final class ScrollAnchor {
             followsEnd = false
             pendingLayout = nil
             takesNextChange = true
-        } else if takesNextChange, waitsForRow {
+        } else if takesNextChange, waitsForRow, Self.fitsOnScreen(scrollView) {
             offset = current
         } else if takesNextChange {
             take(from: scrollView)
