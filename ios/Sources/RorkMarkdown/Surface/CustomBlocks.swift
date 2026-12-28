@@ -51,12 +51,21 @@ package enum CustomBlockContent {
     case uiKit(CodeBlockRenderer, language: String?)
 }
 
-/// What a renderer of the app draws for a code block, and the heights measured for it.
+/// The view that a renderer of the app draws for a code block, as the document places it.
 struct CustomBlock {
+    /// Tells the view apart from the other views of the document.
     let serial: UInt64
-    let renderer: CodeBlockRenderer
     let language: String?
-    var content: Content
+
+    /// Whether the view shows the block while it streams.
+    let isLive: Bool
+
+    /// Whether the view takes the colors of the code highlighter.
+    let takesColors: Bool
+
+    /// Whether the view can be measured, which the view of a closed block can only once its code is
+    /// joined.
+    var isReady: Bool
 
     /// The measured heights of the view, by the widths they were measured at.
     var heights: [CGFloat: CGFloat] = [:]
@@ -72,52 +81,12 @@ struct CustomBlock {
     /// view, so the view is measured once for each width.
     var heightsAhead: [CGFloat: CGFloat] = [:]
 
-    enum Content {
-        /// A closed block whose code is being joined off the main actor.
-        case awaitingCode
-
-        /// The view of a closed block.
-        case closed(AnyView)
-
-        /// The view of a streaming block and the lines it shows.
-        case streaming(MarkdownStreamingCode, AnyView, StreamingLines)
-
-        /// A UIKit view that the surface makes and feeds with the block's code.
-        case uiKit
-    }
-
-    /// The lines of a streaming block that wait to be built or shown.
-    struct StreamingLines {
-        /// The first line whose text changed since the last build, or `nil` if none did.
-        var firstStaleLine: Int? = 0
-
-        /// Whether a build of lines runs off the main actor.
-        var isBuilding = false
-
-        /// Built lines that the next frame shows, from the index of the first of them.
-        var pending: (first: Int, lines: [MarkdownCodeLine])?
-    }
-
-    /// Whether the view shows the block while it streams.
-    var isLive: Bool {
-        switch content {
-        case .streaming, .uiKit:
-            true
-        case .awaitingCode, .closed:
-            false
-        }
-    }
-
-    /// The view that a host shows, or `nil` while the code of a closed block is being joined.
-    var hostedContent: CustomBlockContent? {
-        switch content {
-        case .awaitingCode:
-            nil
-        case .closed(let view), .streaming(_, let view, _):
-            .swiftUI(view)
-        case .uiKit:
-            .uiKit(renderer, language: language)
-        }
+    init(serial: UInt64, language: String?, kind: CodeBlockRenderer.Kind) {
+        self.serial = serial
+        self.language = language
+        isLive = kind != .closed
+        takesColors = kind == .streaming
+        isReady = kind != .closed
     }
 
     /// Returns whether a language is the one the block had when the renderer took it, compared
@@ -173,7 +142,7 @@ struct CodeLineStyle: Sendable {
     }
 }
 
-extension DocumentLayout {
+extension CustomBlockViews {
     /// Returns the code of a block's lines joined by line feeds.
     @concurrent
     nonisolated static func joinCode(of elements: [TextElement], lineCount: Int) async -> String {

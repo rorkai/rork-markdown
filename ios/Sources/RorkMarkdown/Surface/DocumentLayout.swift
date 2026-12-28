@@ -267,7 +267,8 @@ package final class DocumentLayout {
     /// lines that wait for the next frame to reach it.
     package var isHeightEstimated: Bool {
         awaitedText != nil || awaitsEdit || isRunningJobWithWork || !pending.isEmpty
-            || runningCustomBuilds > 0 || firstScreenGeneration != nil || !changedLiveBlocks.isEmpty
+            || customBlockViews.isBuilding || firstScreenGeneration != nil
+            || customBlockViews.hasChanges
             || entries.contains {
                 $0.hasEstimatedHeight(atWidth: $0.custom == nil ? width : cardColumnWidth(of: $0))
             }
@@ -516,17 +517,6 @@ package final class DocumentLayout {
     private var idleWaiters: [(number: Int, continuation: CheckedContinuation<Void, Never>)] = []
     private var idleWaiterCount = 0
 
-    /// The number of blocks whose code or lines are being built off the main actor for a
-    /// renderer of the app.
-    private var runningCustomBuilds = 0
-
-    /// The blocks that a renderer's view shows while they stream and whose code changed since
-    /// the last frame.
-    private var changedLiveBlocks: Set<Key> = []
-
-    /// Whether the next frame shows the changes of ``changedLiveBlocks``.
-    private var isLiveFrameScheduled = false
-
     /// The end of the time that first layouts share, or `nil` before the first one.
     ///
     /// Tests set it to `nil` to give a layout all of its own time.
@@ -656,12 +646,9 @@ package final class DocumentLayout {
         /// It stays `true` until the block's records change.
         var isClosed = false
 
-        /// What a renderer of the app draws for the block, or `nil` if the built-in block draws it.
+        /// The view that a renderer of the app draws for the block, or `nil` if the built-in block
+        /// draws it.
         var custom: CustomBlock?
-
-        /// Counts the frames that changed the code of a block that a renderer's view shows while
-        /// it streams.
-        var liveRevision: UInt64 = 0
 
         init(key: Key, version: UInt64, plan: TextElements) {
             self.key = key
@@ -733,10 +720,7 @@ package final class DocumentLayout {
             guard isCustom, let custom else {
                 return true
             }
-            if case .streaming = custom.content {
-                return true
-            }
-            return false
+            return custom.takesColors
         }
 
         var height: CGFloat {
@@ -758,7 +742,7 @@ package final class DocumentLayout {
         /// A block with a renderer's view takes the view's height once the view is measured at
         /// the width. Until then it shows an estimate or its laid-out fragments.
         func hasEstimatedHeight(atWidth width: CGFloat) -> Bool {
-            if let custom, custom.hostedContent != nil {
+            if let custom, custom.isReady {
                 return custom.heights[width] == nil
             }
             return estimate > 0
@@ -1110,6 +1094,9 @@ package final class DocumentLayout {
     /// The calls of ``codeHighlighter`` for the blocks.
     private let codeHighlighting: CodeHighlighting
 
+    /// The views that ``codeBlockRenderers`` draw for the blocks.
+    private let customBlockViews: CustomBlockViews
+
     /// Runs work at the start of the next frame, such as the update of the views that show
     /// blocks while they stream.
     ///
@@ -1155,6 +1142,7 @@ package final class DocumentLayout {
         styleReference = StyleReference(style)
         self.schedule = schedule
         codeHighlighting = CodeHighlighting(schedule: schedule, pause: pause)
+        customBlockViews = CustomBlockViews(schedule: schedule, nextFrame: nextFrame)
         self.nextFrame = nextFrame
     }
 
@@ -1166,13 +1154,7 @@ package final class DocumentLayout {
     }
 
     /// Hands blocks that the document dropped to ``BackgroundRelease``.
-    ///
-    /// The views of the app's renderers are released first, on the main actor, because only the
-    /// laid-out text may be freed on another thread.
     private static func release(_ dropped: consuming [Entry]) {
-        for index in dropped.indices {
-            dropped[index].custom = nil
-        }
         BackgroundRelease.shared.release(consume dropped) { entry in
             entry.fragments.reduce(entry.plan.retainedBytes) { $0 + $1.layout.retainedBytes }
         }
@@ -1419,7 +1401,7 @@ package final class DocumentLayout {
     /// Whether no layout job, highlighter call or build for a renderer runs or waits.
     private var isIdle: Bool {
         !isPerformingLayout && pending.isEmpty && codeHighlighting.isIdle
-            && runningCustomBuilds == 0 && awaitedText == nil && !awaitsEdit
+            && !customBlockViews.isBuilding && awaitedText == nil && !awaitsEdit
             && firstScreenGeneration == nil
     }
 
@@ -1710,11 +1692,14 @@ package final class DocumentLayout {
         let anchorLocation = locateAnchor()
         self.style = style
         styleReference = StyleReference(style)
-        for index in entries.indices where entries[index].custom != nil {
+        for index in entries.indices {
+            guard let custom = entries[index].custom else {
+                continue
+            }
             entries[index].custom?.heights = [:]
             entries[index].custom?.heightsAhead = [:]
             forgetEmptyMeasurement(at: index)
-            markLinesStale(at: index, from: 0)
+            customBlockViews.markLinesStale(of: custom.serial, from: 0, in: self)
         }
         if let first = entries.firstIndex(where: { !$0.keepsItsStyle }) {
             restack(from: first)
@@ -2074,7 +2059,9 @@ package final class DocumentLayout {
 
     /// Returns the block of an entry with its frame, or `nil` if no renderer of the app draws it.
     private func customBlock(of entry: Entry) -> PlacedCustomBlock? {
-        guard let custom = entry.custom, let content = custom.hostedContent else {
+        guard let custom = entry.custom,
+            let content = customBlockViews.content(of: custom.serial)
+        else {
             return nil
         }
         let padding = padding(of: entry)
@@ -2092,7 +2079,7 @@ package final class DocumentLayout {
             needsHeight: custom.heights[columns.upperBound - columns.lowerBound] == nil,
             isShown: entry.isCustom,
             isLive: custom.isLive,
-            revision: entry.liveRevision,
+            revision: customBlockViews.revision(of: custom.serial),
             heightAhead: custom.heightsAhead[columns.upperBound - columns.lowerBound]
         )
     }
@@ -2531,6 +2518,9 @@ package final class DocumentLayout {
             positions[key] = nil
             pending[key] = nil
             codeHighlighting.forget(entries[index].blockVersion)
+            if let custom = entries[index].custom {
+                customBlockViews.removeViewOfRemovedBlock(custom.serial)
+            }
             entries.remove(at: index)
             blockCount -= key.isPlainText ? 0 : 1
         }
@@ -2673,6 +2663,7 @@ package final class DocumentLayout {
         resets += 1
         lastResetRemovedTextAtAnchor = !entries.isEmpty && anchor >= 0 && anchor < height
         pixelOrigin = 0
+        customBlockViews.removeAllViews()
         let dropped = entries
         entries = []
         Self.release(consume dropped)
@@ -2681,7 +2672,6 @@ package final class DocumentLayout {
         formulasShownAsSource = []
         positions = [:]
         pending = [:]
-        changedLiveBlocks = []
         blockCount = 0
         hasLayout = false
         hasFirstScreenLayout = false
@@ -5044,8 +5034,7 @@ extension DocumentLayout {
         if let custom = entries[index].custom {
             if custom.hasLanguage(language) {
                 if !wasClosed, entries[index].isClosed, custom.isLive {
-                    changedLiveBlocks.insert(entries[index].key)
-                    scheduleLiveFrame()
+                    customBlockViews.blockDidClose(custom.serial, in: self)
                 }
                 return false
             }
@@ -5055,44 +5044,24 @@ extension DocumentLayout {
         else {
             return heightChanged
         }
-        let serial = nextSerial
-        switch renderer.kind {
-        case .closed:
-            guard entries[index].isClosed else {
-                return heightChanged
-            }
-            nextSerial += 1
-            entries[index].custom = CustomBlock(
-                serial: serial,
-                renderer: renderer,
-                language: language,
-                content: .awaitingCode
-            )
-            joinCode(at: index)
+        let custom = CustomBlock(serial: nextSerial, language: language, kind: renderer.kind)
+        guard custom.isLive || entries[index].isClosed else {
             return heightChanged
-        case .streaming:
-            nextSerial += 1
-            let code = MarkdownStreamingCode(language: language)
-            entries[index].custom = CustomBlock(
-                serial: serial,
-                renderer: renderer,
-                language: language,
-                content: .streaming(code, renderer.makeView(code: code), .init())
-            )
-            dropFragments(at: index)
-            buildLines(at: index)
-            return true
-        case .uiKit:
-            nextSerial += 1
-            entries[index].custom = CustomBlock(
-                serial: serial,
-                renderer: renderer,
-                language: language,
-                content: .uiKit
-            )
-            dropFragments(at: index)
-            return true
         }
+        nextSerial += 1
+        entries[index].custom = custom
+        if custom.isLive {
+            dropFragments(at: index)
+        }
+        customBlockViews.addView(
+            custom.serial,
+            from: renderer,
+            language: language,
+            isClosed: entries[index].isClosed,
+            for: entries[index].blockVersion,
+            in: self
+        )
+        return heightChanged || custom.isLive
     }
 
     /// Drops the view that a renderer draws for a block, so that the built-in block draws the
@@ -5101,10 +5070,10 @@ extension DocumentLayout {
     /// - Returns: Whether the block's height can have changed.
     @discardableResult
     private func dropCustomBlock(at index: Int) -> Bool {
-        guard entries[index].custom != nil else {
+        guard let custom = entries[index].custom else {
             return false
         }
-        changedLiveBlocks.remove(entries[index].key)
+        customBlockViews.removeView(custom.serial)
         let wasCustom = entries[index].isCustom
         entries[index].custom = nil
         guard wasCustom else {
@@ -5169,195 +5138,50 @@ extension DocumentLayout {
         guard let custom = entries[index].custom else {
             return
         }
-        switch custom.content {
-        case .awaitingCode, .closed:
+        guard custom.isLive else {
             dropCustomBlock(at: index)
             entries[index].isClosed = false
-        case .streaming:
-            markLinesStale(at: index, from: entries[index].plan.codeLine(holding: record))
-        case .uiKit:
-            changedLiveBlocks.insert(entries[index].key)
-            scheduleLiveFrame()
+            return
         }
-        if entries[index].custom?.isLive == true {
-            entries[index].estimate = estimateHeight(
-                of: entries[index],
-                elements: 0..<entries[index].plan.count
-            )
-        }
+        let line = entries[index].plan.codeLine(holding: record)
+        customBlockViews.codeDidChange(of: custom.serial, fromLine: line, in: self)
+        entries[index].estimate = estimateHeight(
+            of: entries[index],
+            elements: 0..<entries[index].plan.count
+        )
     }
 
     /// Shows new highlighter colors of a block from one of its lines.
     private func colorsDidChange(at index: Int, fromLine line: Int) {
-        if entries[index].isCustom {
-            markLinesStale(at: index, from: line)
+        if entries[index].isCustom, let custom = entries[index].custom {
+            customBlockViews.markLinesStale(of: custom.serial, from: line, in: self)
         } else {
             invalidateLayout(at: index, fromElement: line / TextElements.linesPerElement)
         }
     }
 
-    /// Joins the code of a closed block off the main actor, then has the renderer make its view.
-    private func joinCode(at index: Int) {
-        let entry = entries[index]
-        guard let serial = entry.custom?.serial else {
+    /// Takes note that the view of a closed block is there, so that a view of the document measures
+    /// it.
+    func customBlockViewIsReady(for block: BlockVersion) {
+        guard let index = positions[block.key], entries[index].version == block.version else {
             return
         }
-        let elements = entry.plan.elements(from: 0)
-        let lineCount = entry.plan.codeLineCounts.all
-        let key = entry.key
-        let version = entry.version
-        runningCustomBuilds += 1
-        schedule { [weak self] in
-            Task { [weak self] in
-                let text = await Self.joinCode(of: elements, lineCount: lineCount)
-                self?.finishCode(text, key: key, version: version, serial: serial)
-            }
-        }
-    }
-
-    private func finishCode(_ text: String, key: Key, version: UInt64, serial: UInt64) {
-        runningCustomBuilds -= 1
-        defer { resumeIdleWaiters() }
-        guard let index = positions[key], entries[index].version == version,
-            let custom = entries[index].custom, custom.serial == serial,
-            case .awaitingCode = custom.content
-        else {
-            return
-        }
-        let code = MarkdownCode(text: text, language: custom.language)
-        entries[index].custom?.content = .closed(custom.renderer.makeView(code: code))
+        entries[index].custom?.isReady = true
         notifyChange(0)
         reportHeightChange()
     }
 
-    /// Marks the lines of a streaming block from one of them as changed and builds them again.
-    private func markLinesStale(at index: Int, from line: Int) {
-        guard let custom = entries[index].custom,
-            case .streaming(let code, let view, var lines) = custom.content
-        else {
-            return
-        }
-        lines.firstStaleLine = min(lines.firstStaleLine ?? line, line)
-        entries[index].custom?.content = .streaming(code, view, lines)
-        buildLines(at: index)
-    }
-
-    /// Builds the changed lines of a streaming block off the main actor, unless a build for the
-    /// block runs already.
-    private func buildLines(at index: Int) {
-        guard let custom = entries[index].custom,
-            case .streaming(let code, let view, var lines) = custom.content,
-            let first = lines.firstStaleLine, !lines.isBuilding
-        else {
-            return
-        }
-        lines.firstStaleLine = nil
-        lines.isBuilding = true
-        entries[index].custom?.content = .streaming(code, view, lines)
-        let plan = entries[index].plan
-        let firstElement = min(first / TextElements.linesPerElement, plan.count - 1)
-        let elements = plan.elements(from: firstElement)
-        let lineCount = plan.codeLineCounts.all
-        let colors = entries[index].codeColors.lines
-        let style = CodeLineStyle(self.style.code)
-        let key = entries[index].key
-        let version = entries[index].version
-        let serial = custom.serial
-        runningCustomBuilds += 1
-        schedule { [weak self] in
-            Task { [weak self] in
-                let built = await Self.makeLines(
-                    of: elements,
-                    firstElement: firstElement,
-                    from: first,
-                    lineCount: lineCount,
-                    colors: colors,
-                    style: style
-                )
-                self?.finishLines(built, from: first, key: key, version: version, serial: serial)
-            }
-        }
-    }
-
-    private func finishLines(
-        _ built: [MarkdownCodeLine],
-        from first: Int,
-        key: Key,
-        version: UInt64,
-        serial: UInt64
-    ) {
-        runningCustomBuilds -= 1
-        defer { resumeIdleWaiters() }
-        guard let index = positions[key], entries[index].version == version,
-            let custom = entries[index].custom, custom.serial == serial,
-            case .streaming(let code, let view, var lines) = custom.content
-        else {
-            return
-        }
-        lines.isBuilding = false
-        if let pending = lines.pending, pending.first < first {
-            let pendingEnd = pending.first + pending.lines.count
-            if first <= pendingEnd {
-                lines.pending = (
-                    pending.first,
-                    Array(pending.lines.prefix(first - pending.first)) + built
-                )
-            } else {
-                lines.firstStaleLine = min(lines.firstStaleLine ?? pendingEnd, pendingEnd)
-            }
-        } else {
-            lines.pending = (first, built)
-        }
-        entries[index].custom?.content = .streaming(code, view, lines)
-        changedLiveBlocks.insert(key)
-        scheduleLiveFrame()
-        buildLines(at: index)
-    }
-
-    private func scheduleLiveFrame() {
-        guard !isLiveFrameScheduled else {
-            return
-        }
-        isLiveFrameScheduled = true
-        nextFrame { [weak self] in
-            self?.showLiveChanges()
-        }
-    }
-
-    /// Gives the views that show blocks while they stream the changes since the last frame, and
-    /// asks for their measurement.
-    ///
-    /// This runs at most once in each frame, however many updates arrived since the last one.
-    private func showLiveChanges() {
-        isLiveFrameScheduled = false
-        guard !changedLiveBlocks.isEmpty else {
-            return
-        }
+    /// Asks for the measurement of views that show blocks while they stream, after their code
+    /// changed.
+    func customBlockViewsDidChange(for blocks: [BlockVersion]) {
         let anchorLocation = locateAnchor()
         var firstResized = entries.count
-        let keys = changedLiveBlocks
-        changedLiveBlocks = []
-        for key in keys {
-            guard let index = positions[key], var custom = entries[index].custom, custom.isLive
-            else {
+        for block in blocks {
+            guard let index = positions[block.key], entries[index].version == block.version else {
                 continue
             }
-            if case .streaming(let code, let view, var lines) = custom.content {
-                if let pending = lines.pending {
-                    code.replaceLines(from: pending.first, with: pending.lines)
-                    lines.pending = nil
-                }
-                code.setComplete(
-                    code.isComplete
-                        || entries[index].isClosed && lines.firstStaleLine == nil
-                            && !lines.isBuilding
-                )
-                custom.content = .streaming(code, view, lines)
-            }
-            custom.heights = [:]
-            custom.heightsAhead = [:]
-            entries[index].custom = custom
-            entries[index].liveRevision += 1
+            entries[index].custom?.heights = [:]
+            entries[index].custom?.heightsAhead = [:]
             if forgetEmptyMeasurement(at: index) {
                 firstResized = min(firstResized, index)
             }
