@@ -6,11 +6,8 @@ use rork_markdown_core::RecordKind;
 
 use super::anchor::{inks_overlap, upper_holds};
 use super::{DocumentLayout, FragmentId, FragmentPlace};
-use crate::block_text::{BlockText, DrawnShape, Link, TextMarkerKind};
+use crate::block_text::{BlockText, DrawnShape, IS_TASK, Link, TextMarkerKind};
 use crate::font_state::ElementLayout;
-
-/// The flag of an item's record that marks a task.
-const TASK: u16 = 1;
 
 /// A rectangle by its edges.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -397,7 +394,7 @@ impl<T> DocumentLayout<T> {
         let mut records = elements.flat_map(|element| &element.records);
         records.any(|record| {
             record.kind == RecordKind::Item
-                && record.flags & TASK != 0
+                && record.flags & IS_TASK != 0
                 && record.values[0] == marker_start
         })
     }
