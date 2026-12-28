@@ -14,6 +14,7 @@ use rork_markdown_layout::document::{
     self, BlockPlace, CardKind, DocumentLayout, DocumentLayoutChange, KeptFragments,
     VisibleAreaOptions,
 };
+use rork_markdown_layout::element_layout::ElementLayouts;
 
 use crate::drawing::{Drawing, Frame};
 use crate::elements::{Elements, Fragment, Stop};
@@ -143,7 +144,8 @@ impl Document {
             let Shown {
                 elements, layout, ..
             } = shown;
-            let change = layout.apply(&self.content, change, starts_over, is_complete, elements);
+            let host = &mut ElementLayouts::new(elements);
+            let change = layout.apply(&self.content, change, starts_over, is_complete, host);
             shown.follow(change);
         }
     }
@@ -173,11 +175,12 @@ impl Document {
         };
         if shown.layout.width().total_cmp(&width).is_ne() {
             let kept = KeptFragments::None;
-            let elements = &mut shown.elements;
-            return Ok(shown.layout.height_at_width(width, kept, elements));
+            let mut elements = ElementLayouts::new(&mut shown.elements);
+            return Ok(shown.layout.height_at_width(width, kept, &mut elements));
         }
         shown.elements.set_stop(Stop::At(end));
-        let change = shown.layout.layout_from_top(None, &mut shown.elements);
+        let mut elements = ElementLayouts::new(&mut shown.elements);
+        let change = shown.layout.layout_from_top(None, &mut elements);
         shown.follow(change);
         Ok(shown.layout.height())
     }
@@ -254,10 +257,10 @@ impl Document {
         };
         let style = shown.elements.document_style();
         let kept = KeptFragments::None;
-        let elements = &mut shown.elements;
+        let mut elements = ElementLayouts::new(&mut shown.elements);
         let change = shown
             .layout
-            .set_width_and_style(width, style, kept, elements);
+            .set_width_and_style(width, style, kept, &mut elements);
         shown.follow(change);
         self.running = None;
     }
@@ -283,9 +286,8 @@ impl Document {
             if !shown.layout.needs_layout(visible.clone()) {
                 return;
             }
-            let change = shown
-                .layout
-                .layout_visible(visible, options, &mut shown.elements);
+            let mut elements = ElementLayouts::new(&mut shown.elements);
+            let change = shown.layout.layout_visible(visible, options, &mut elements);
             shown.follow(change);
             if shown.layout.revision() == revision {
                 return;
@@ -304,9 +306,8 @@ impl Document {
             ..VisibleAreaOptions::default()
         };
         shown.elements.set_stop(Stop::At(Instant::now()));
-        let change = shown
-            .layout
-            .layout_visible(heights, options, &mut shown.elements);
+        let mut elements = ElementLayouts::new(&mut shown.elements);
+        let change = shown.layout.layout_visible(heights, options, &mut elements);
         shown.follow(change);
     }
 
@@ -319,7 +320,8 @@ impl Document {
             return None;
         }
         let shown = self.shown.as_mut()?;
-        let Some(blocks) = shown.layout.take_job(&mut shown.elements) else {
+        let mut elements = ElementLayouts::new(&mut shown.elements);
+        let Some(blocks) = shown.layout.take_job(&mut elements) else {
             drop(shown.layout.take_dropped());
             return None;
         };
@@ -345,9 +347,8 @@ impl Document {
         if let Some(shown) = &mut self.shown {
             let results = mem::take(&mut job.results);
             let generation = job.blocks.generation();
-            let change = shown
-                .layout
-                .install(results, generation, &mut shown.elements);
+            let mut elements = ElementLayouts::new(&mut shown.elements);
+            let change = shown.layout.install(results, generation, &mut elements);
             shown.follow(change);
             job.dropped.push(shown.layout.take_dropped());
         }

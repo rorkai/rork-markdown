@@ -223,7 +223,7 @@ fn create_text(
     (status, unsafe { text.assume_init() })
 }
 
-fn contents(text: *mut RmdAttributedText) -> (RmdStatus, RmdAttributedTextContents) {
+pub(super) fn contents(text: *mut RmdAttributedText) -> (RmdStatus, RmdAttributedTextContents) {
     let mut contents = MaybeUninit::uninit();
     // SAFETY: The text is null or came from `rmd_attributed_text_create` and has not been freed.
     let status = unsafe { rmd_attributed_text_contents(text.as_ref(), Some(&mut contents)) };

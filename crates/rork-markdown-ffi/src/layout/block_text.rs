@@ -131,7 +131,7 @@ pub struct RmdListStyle {
 }
 
 /// The space in points between the edges of a block and its text.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 #[repr(C)]
 pub struct RmdPadding {
     /// The space above the text.

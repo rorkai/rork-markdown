@@ -38,13 +38,15 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
     private var view = WeakReference<MarkdownView>(null)
 
     /**
-     * How far the view started below the top of its scrolling view when the system replaced its
-     * activity, or `null` when no reader waits to see the same line again.
+     * How many pixels the view started below where the reader reads from, before the text got
+     * another width, or `null` when no reader waits to see the same line again.
      *
-     * It is negative when the reader had scrolled into the text. The line is then the one at the
-     * start of the visible area, which [core] keeps.
+     * The reader reads from the top of the scrolling view, or from the lower edge of its padding.
+     * The value is negative when they had scrolled into the text. The line is then the one at the
+     * start of the visible area, which [core] keeps. When the screen turns, another view can show
+     * the document at the new width.
      */
-    internal var startBeforeTurn: Int? = null
+    internal var earlierStart: Int? = null
 
     /** The first half of an emoji whose other half has not come yet, or an empty text. */
     private var firstHalf = ""

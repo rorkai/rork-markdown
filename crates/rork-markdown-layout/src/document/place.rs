@@ -7,7 +7,9 @@ use rork_markdown_core::RecordKind;
 
 use super::block::{Block, clearance};
 use super::estimate::EstimateMetrics;
-use super::{CardInsets, DocumentLayout, DocumentStyle, FragmentMetrics, Host, InkOverflow};
+use super::{
+    CardInsets, CardPlace, DocumentLayout, DocumentStyle, FragmentMetrics, Host, InkOverflow,
+};
 use crate::style::Padding;
 
 /// The highest or the lowest ink of a block at one of its edges.
@@ -443,12 +445,35 @@ impl<T> DocumentLayout<T> {
     /// out again.
     pub(super) fn card_column_width(&self, index: usize, host: &mut dyn Host) -> f64 {
         let block = &self.blocks[index];
-        let insets = self.shown_insets(block, host);
+        let columns = self.card_columns(block, &self.shown_insets(block, host));
+        columns.end - columns.start
+    }
+
+    fn card_columns(&self, block: &Block<T>, insets: &CardInsets) -> Range<f64> {
         let keeps_width = block.columns().is_some() || block.is_wide_formula();
         let width = block.fragments_width.filter(|_| keeps_width);
         let width = width.unwrap_or(self.width);
         let left = insets.left().min(width);
-        left.max(width - insets.right()) - left
+        left..left.max(width - insets.right())
+    }
+
+    /// Returns where a block lies between the edges of the document, or `None` when the document
+    /// has no block with the id.
+    ///
+    /// Before the block has fragments, the lists and the quotes around it decide it in the latest
+    /// style. The card of a table or a formula keeps the width that its fragments fit until they are
+    /// laid out again.
+    pub fn card_place(&self, id: u64, host: &mut dyn Host) -> Option<CardPlace> {
+        let block = &self.blocks[self.index(id)?];
+        let insets = self.shown_insets(block, host);
+        let columns = self.card_columns(block, &insets);
+        let width = columns.end - columns.start;
+        let view = block.view.as_ref();
+        Some(CardPlace {
+            needs_height: view.is_some_and(|view| view.height_at(width).is_none()),
+            insets,
+            columns,
+        })
     }
 
     /// Estimates the height of some elements of a block at a width of the document.

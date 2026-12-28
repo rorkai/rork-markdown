@@ -13,6 +13,45 @@ use crate::content::{
 };
 use crate::fragment::FragmentLines;
 
+/// A change of the text with the elements that it gave the parts of the document.
+///
+/// It no longer needs the [`DocumentContent`] that changed, so it can move from the thread that
+/// parsed the text to the one that shows it. Several documents can
+/// [apply](DocumentLayout::apply_update) the same one.
+#[derive(Clone, Debug, Default)]
+pub struct DocumentUpdate {
+    /// The changed parts, each with the number of its elements in `elements`.
+    parts: Vec<(ChangedPart, usize)>,
+    elements: Vec<Arc<TextElement>>,
+    removed: Vec<u64>,
+}
+
+impl DocumentUpdate {
+    /// Takes the elements of a change, which `content` holds right after the change.
+    #[must_use]
+    pub fn new(content: &DocumentContent, change: &DocumentContentChange) -> Self {
+        let mut update = Self {
+            removed: change.removed.clone(),
+            ..Self::default()
+        };
+        for part in PartUpdate::of_change(content, change) {
+            update.parts.push((part.part, part.elements.len()));
+            update.elements.extend_from_slice(part.elements);
+        }
+        update
+    }
+
+    fn parts(&self) -> Vec<PartUpdate<'_>> {
+        let mut rest = self.elements.as_slice();
+        let parts = self.parts.iter().map(|&(part, count)| {
+            let (elements, others) = rest.split_at(count);
+            rest = others;
+            PartUpdate { part, elements }
+        });
+        parts.collect()
+    }
+}
+
 /// A changed part with its elements from the first one that changed to the last one that did.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PartUpdate<'a> {
@@ -57,6 +96,30 @@ impl<T: FragmentLines> DocumentLayout<T> {
         host: &mut dyn Host,
     ) -> DocumentLayoutChange {
         let updates = PartUpdate::of_change(content, change);
+        self.apply_parts(&updates, &change.removed, starts_over, is_complete, host)
+    }
+
+    /// Applies a change of the text that no longer needs its content, as [`apply`](Self::apply)
+    /// does.
+    pub fn apply_update(
+        &mut self,
+        update: &DocumentUpdate,
+        starts_over: bool,
+        is_complete: bool,
+        host: &mut dyn Host,
+    ) -> DocumentLayoutChange {
+        let parts = update.parts();
+        self.apply_parts(&parts, &update.removed, starts_over, is_complete, host)
+    }
+
+    fn apply_parts(
+        &mut self,
+        updates: &[PartUpdate<'_>],
+        removed: &[u64],
+        starts_over: bool,
+        is_complete: bool,
+        host: &mut dyn Host,
+    ) -> DocumentLayoutChange {
         let awaited_height = self
             .text
             .awaited
@@ -79,16 +142,16 @@ impl<T: FragmentLines> DocumentLayout<T> {
             self.forget_blocks();
             self.start_generation();
         }
-        let mut first_moved = self.remove_parts(&change.removed);
-        first_moved = first_moved.min(self.insert_parts(&updates, host));
-        first_moved = first_moved.min(self.update_parts(&updates, is_edit, host));
+        let mut first_moved = self.remove_parts(removed);
+        first_moved = first_moved.min(self.insert_parts(updates, host));
+        first_moved = first_moved.min(self.update_parts(updates, is_edit, host));
         let ids = updates.iter().map(|update| update.part.id);
         let changed: Vec<u64> = ids.filter(|id| id & PLAIN_TEXT_PART == 0).collect();
         let all = starts_over || completes;
         first_moved = first_moved.min(self.update_views(&changed, last_block, all, host));
         self.restack(first_moved);
         if self.height < earlier_height && !starts_over {
-            self.estimate_new_parts(&updates, host);
+            self.estimate_new_parts(updates, host);
         }
         if let Some(height) = awaited_height {
             self.keep_height(height);

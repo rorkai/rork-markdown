@@ -207,6 +207,37 @@ impl TableRequest {
     }
 }
 
+impl<'a> BlockRequest<'a> {
+    /// Returns a request for the only element of a block, which has no place in a document.
+    pub(crate) fn of_element(
+        element: &'a Arc<TextElement>,
+        style: &Arc<DocumentStyle>,
+        width: f64,
+    ) -> Self {
+        BlockRequest {
+            block: element.block,
+            version: 0,
+            width,
+            style: Arc::clone(style),
+            source_formulas: Arc::default(),
+            is_in_job: false,
+            revision: 0,
+            earlier_revision: None,
+            elements: Cow::Borrowed(std::slice::from_ref(element)),
+            elements_start: 0,
+            element_count: 1,
+            range: 0..1,
+            keeps_fragments_after: false,
+            limit: Limit::HOST,
+            longest_element: LARGEST_FRAME_ELEMENT,
+            measuring: TableMeasuring::Later,
+            joins_rows: false,
+            table: None,
+            card_insets: CardInsets::default(),
+        }
+    }
+}
+
 impl BlockRequest<'_> {
     /// Returns the request with its own copy of the elements, because those of the document can
     /// change while a job runs.
@@ -229,12 +260,19 @@ impl BlockRequest<'_> {
         table.is_some_and(|table| table.measured.is_some())
     }
 
+    /// Returns whether the block is a table inside a quote, whose text can take the font of the
+    /// quote.
+    #[must_use]
+    pub fn is_quoted_table(&self) -> bool {
+        self.table.is_some() && !self.card_insets.quote_rules.is_empty()
+    }
+
     /// Returns the sizes of the text in the rows of a table, which can be another one in a quote.
     pub(crate) fn table_text(&self) -> &TextMetrics {
-        if self.card_insets.quote_rules.is_empty() {
-            &self.style.table
-        } else {
+        if self.is_quoted_table() {
             &self.style.quoted_table
+        } else {
+            &self.style.table
         }
     }
 
@@ -244,7 +282,7 @@ impl BlockRequest<'_> {
         self.elements.get(start..).unwrap_or_default()
     }
 
-    fn element(&self, index: usize) -> ElementRequest<'_> {
+    pub(crate) fn element(&self, index: usize) -> ElementRequest<'_> {
         ElementRequest {
             block: self,
             index,

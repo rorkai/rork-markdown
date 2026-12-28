@@ -48,6 +48,7 @@ enum PanicChecks {
             + [formulaAccessibilitySpokenForm(), formulaAccessibilityText()]
             + [formulaAccessibilityFree(), textCounts(), estimatedHeight()]
             + [tableMeasuresContents(), tableMeasuresFree()]
+            + documentLayoutChecks()
     }
 
     private typealias ParserCall = (OpaquePointer?, inout OpaquePointer?) -> RmdStatus
@@ -60,7 +61,7 @@ enum PanicChecks {
 
     private static let paragraph: [UInt8] = Array(paragraphText.utf8)
 
-    private static var unwritten: OpaquePointer? { OpaquePointer(bitPattern: 0x10) }
+    static var unwritten: OpaquePointer? { OpaquePointer(bitPattern: 0x10) }
 
     private static let identity = RmdFontMatrix(a: 1, b: 0, c: 0, d: 1)
 
@@ -1080,7 +1081,7 @@ enum PanicChecks {
     }
 
     /// Returns a style whose texts all have the font at index 0 of the font state.
-    private static func layoutStyle() -> OpaquePointer? {
+    static func layoutStyle() -> OpaquePointer? {
         var values = RmdLayoutStyleValues()
         var style: OpaquePointer?
         _ = rmd_layout_style_create(&values, &style)
@@ -1213,7 +1214,7 @@ enum PanicChecks {
     }
 
     /// Returns a font state that holds the system font at index 0, or nil when either call fails.
-    private static func fontState() -> OpaquePointer? {
+    static func fontState() -> OpaquePointer? {
         var state: OpaquePointer?
         guard rmd_font_state_create(&state) == RMD_OK else {
             return nil
@@ -1339,7 +1340,7 @@ enum PanicChecks {
         func run() -> RmdStatus {
             var callbacks = RmdLayoutCallbacks()
             callbacks.context = Unmanaged.passUnretained(self).toOpaque()
-            callbacks.sources = { context, _, _, _, sources in
+            callbacks.sources = { context, _, _, sources in
                 guard let context, let sources else {
                     return false
                 }
@@ -1350,7 +1351,7 @@ enum PanicChecks {
             }
             callbacks.font = { _, font, _, _ in font == 0 }
             callbacks.bullet_bounds = { _, _, _ in }
-            callbacks.make_fragment = { context, element in
+            callbacks.make_fragment = { context, element, _ in
                 guard let context, let element else {
                     return nil
                 }
@@ -1563,7 +1564,7 @@ enum PanicChecks {
         return check.result
     }
 
-    private static func panicking<Result>(in export: String, _ body: () -> Result) -> Result {
+    static func panicking<Result>(in export: String, _ body: () -> Result) -> Result {
         setenv(variable, export, 1)
         defer { unsetenv(variable) }
         return body()
@@ -1583,7 +1584,7 @@ enum PanicChecks {
     }
 }
 
-private struct Expectations {
+struct Expectations {
     let export: String
     private var failures: [String] = []
 
@@ -1622,6 +1623,7 @@ func describe(_ status: RmdStatus) -> String {
     case RMD_PANIC: "RMD_PANIC"
     case RMD_UNSUPPORTED: "RMD_UNSUPPORTED"
     case RMD_LAYOUT_FAILED: "RMD_LAYOUT_FAILED"
+    case RMD_RECURSIVE_CALL: "RMD_RECURSIVE_CALL"
     default: "status \(status)"
     }
 }

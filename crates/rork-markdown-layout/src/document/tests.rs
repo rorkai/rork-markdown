@@ -65,11 +65,16 @@ struct App {
 }
 
 impl Host for App {
-    fn card_insets(&mut self, element: &TextElement, _: &Arc<DocumentStyle>, _: f64) -> Vec<f64> {
+    fn card_insets(
+        &mut self,
+        element: &Arc<TextElement>,
+        _: &Arc<DocumentStyle>,
+        _: f64,
+    ) -> Vec<f64> {
         element.card_containers.iter().map(|_| 24.0).collect()
     }
 
-    fn image_size(&mut self, _: &TextElement, _: &ImageRequest, _: u32) -> Option<(f64, f64)> {
+    fn image_size(&mut self, _: &Arc<TextElement>, _: &ImageRequest, _: u32) -> Option<(f64, f64)> {
         None
     }
 
@@ -357,6 +362,21 @@ fn a_space_between_blocks_has_only_the_neighbors_around_it() {
     assert_eq!(around(0), []);
     assert_eq!(around(1), blocks[1..3]);
     assert_eq!(around(usize::MAX), blocks);
+}
+
+#[test]
+fn a_block_without_height_counts_with_its_padding() {
+    let mut page = Page::of("One\n\n");
+    page.change_style(KeptFragments::None, |style| {
+        style.padding.code.top = 6.0;
+    });
+    page.install_all();
+    page.push("```\nTwo\n```\n");
+    let code = page.blocks()[1];
+    assert_eq!((code.height, code.top), (0.0, page.layout.height()));
+    let blocks_above = |height: f64| page.layout.blocks_in(0.0..height).count();
+    assert_eq!(blocks_above(code.top - 5.0), 2);
+    assert_eq!(blocks_above(code.top - 7.0), 1);
 }
 
 #[test]
