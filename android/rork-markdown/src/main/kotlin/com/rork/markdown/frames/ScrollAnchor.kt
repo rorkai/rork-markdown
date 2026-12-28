@@ -5,6 +5,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.animation.AnimationUtils
 import android.widget.AbsListView
+import android.widget.FrameLayout
 import android.widget.ScrollView
 import kotlin.math.abs
 import kotlin.math.max
@@ -172,6 +173,46 @@ internal class ScrollAnchor(private val view: View) {
         }
     }
 
+    /**
+     * Returns the view around the text that scrolls up or down with a single child, as a
+     * [ScrollView] does, or `null` without any.
+     *
+     * A list does not count, because it brings its rows back itself in the next window.
+     */
+    fun scrollView(): FrameLayout? = scrollingParent() as? FrameLayout
+
+    /**
+     * Returns how far the view starts below the top of its [scrollView], or `null` when the reader
+     * does not need it to find the same line in the next window.
+     *
+     * That is so for a text that does not show, and at the very top, where the reader stays anyway.
+     * The window of a replaced activity is hidden already, so only the views in it count.
+     */
+    fun startInScrollView(): Int? {
+        val parent = scrollView() ?: return null
+        val isHidden =
+            generateSequence(view) { it.parent as? View }
+                .takeWhile { it !== parent }
+                .any { it.visibility != View.VISIBLE }
+        if (isHidden || !canScroll(parent, -1) || !view.getLocalVisibleRect(visible)) return null
+        return top() - topOfContent(parent)
+    }
+
+    /**
+     * Scrolls until a height of the view is at the top of its [scrollView].
+     *
+     * A move alone asks for a drawing only in the next frame, so the scrolling view is also told to
+     * draw in this one.
+     *
+     * @return Whether it got there, which a scrolling view with too little content below does not.
+     */
+    fun scrollTo(height: Int): Boolean {
+        val parent = scrollView() ?: return false
+        parent.scrollBy(0, top() + height - topOfContent(parent))
+        parent.invalidate()
+        return top() + height == topOfContent(parent)
+    }
+
     /** Forgets the distance, when the view shows another text or leaves its window. */
     fun reset() {
         view.removeCallbacks(nextFrame)
@@ -232,6 +273,13 @@ internal class ScrollAnchor(private val view: View) {
     private fun waitForFrame() {
         isWaiting = true
         view.postOnAnimation(nextFrame)
+    }
+
+    /** Returns the top of the part of a scrolling view that shows its content, in its window. */
+    private fun topOfContent(parent: ViewGroup): Int {
+        parent.getLocationInWindow(place)
+        val top = place[1] + if (parent.clipToPadding) parent.paddingTop else 0
+        return if (parent.getGlobalVisibleRect(visible)) max(top, visible.top) else top
     }
 
     /** Returns the top of the view in its window. */
