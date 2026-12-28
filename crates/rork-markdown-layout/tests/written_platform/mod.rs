@@ -1,0 +1,243 @@
+//! A platform with the one font of [`written_font`](crate::written_font), which lays out the
+//! elements of a document.
+//!
+//! Every character is 5 points wide and every line 10 points high. The text of a list item starts 9
+//! points from its edge, and a quote is indented by 10 points.
+
+use std::sync::Arc;
+
+use rork_markdown_core::{MathDelimiters, Parser, TextMetrics};
+use rork_markdown_layout::block_text::{self, Bounds, ImageRequest, MeasuredLine};
+use rork_markdown_layout::content::DocumentContent;
+use rork_markdown_layout::document::{
+    BlockValues, DocumentLayout, DocumentStyle, ElementRequest, FragmentMetrics,
+};
+use rork_markdown_layout::element_layout::{
+    ElementHost, ElementLayouts, LaidOutElement, Simplification, TextSources,
+};
+use rork_markdown_layout::font_state::{self, CellPlacement, FontState, FormulaFonts};
+use rork_markdown_layout::fragment::{FragmentLines, LineStart, RowMetrics};
+use rork_markdown_layout::style::{
+    CodeSpanStyle, FontTraits, LIST_LEVELS, LayoutStyle, LineHeight, LinkStyle, ListStyle, Padding,
+    QuoteStyle, StyleFont, TextStyle,
+};
+use rork_markdown_layout::table::TableMeasures;
+
+use crate::written_font::{Result, font_with};
+
+const BODY: TextStyle = TextStyle {
+    font: 0,
+    point_size: 10.0,
+    x_height: 5.0,
+    color: 0,
+    line_height: LineHeight::Natural,
+};
+
+const LIST: ListStyle = ListStyle {
+    indent: None,
+    marker_spacing: 4.0,
+    paragraph_spacing: 6.0,
+    number_color: 0,
+    bullet_size: None,
+    task_box_size: 10.0,
+};
+
+const NO_PADDING: Padding = Padding {
+    top: 0.0,
+    left: 0.0,
+    bottom: 0.0,
+    right: 0.0,
+};
+
+const STYLE: LayoutStyle = LayoutStyle {
+    body: BODY,
+    quote: QuoteStyle {
+        text: BODY,
+        indent: 10.0,
+        paragraph_spacing: 6.0,
+        rule_width: 3.0,
+    },
+    bulleted_lists: [LIST; LIST_LEVELS],
+    ordered_lists: [LIST; LIST_LEVELS],
+    hidden_color: 0,
+    code: BODY,
+    code_line_width: None,
+    thematic_break: BODY,
+    headings: [BODY; 6],
+    table: BODY,
+    table_header: BODY,
+    is_table_header_bold: false,
+    code_span: CodeSpanStyle {
+        font: None,
+        color: None,
+        background: None,
+    },
+    link: LinkStyle {
+        color: None,
+        is_underlined: false,
+    },
+    inline_formula_color: None,
+    formula_font: None,
+    formula_color: None,
+    heading_padding: [NO_PADDING; 6],
+    code_padding: NO_PADDING,
+    formula_padding: NO_PADDING,
+    thematic_break_padding: NO_PADDING,
+    code_tab_interval: 20.0,
+    tab_interval: 30.0,
+    thematic_break_height: 2.0,
+    point_length: 1.0,
+};
+
+struct Fonts(Arc<FontState>);
+
+impl block_text::Host for Fonts {
+    fn font(&mut self, _: u32, _: FontTraits) -> Option<StyleFont> {
+        Some(StyleFont::with_metrics(0, 8.0, 2.0, 0.0))
+    }
+
+    fn formula_fonts(&mut self, _: u32) -> Option<FormulaFonts> {
+        None
+    }
+
+    fn image_size(&mut self, _: &ImageRequest) -> Option<(f64, f64)> {
+        None
+    }
+
+    fn measure(&mut self, text: &str, font: u16) -> Option<MeasuredLine> {
+        self.0.measure(text, font)
+    }
+
+    fn bullet_bounds(&mut self, _: u32) -> Bounds {
+        Bounds {
+            x: 1.0,
+            y: 2.0,
+            width: 3.0,
+            height: 3.0,
+        }
+    }
+}
+
+struct NoOtherFonts;
+
+impl font_state::Host for NoOtherFonts {
+    fn sized_font(&self, _: u16, _: f32) -> Option<u16> {
+        None
+    }
+
+    fn splits_ligature(&self, _: u16, _: &[u16], _: usize) -> bool {
+        false
+    }
+}
+
+/// The platform, which can put the cells of every table at some places.
+struct Platform {
+    state: Arc<FontState>,
+    fonts: Fonts,
+    cells: Option<Arc<[CellPlacement]>>,
+}
+
+/// What the platform keeps for an element, which is all of its layout.
+pub struct Shown(pub Option<LaidOutElement>);
+
+impl FragmentLines for Shown {
+    fn line_starts(&self) -> impl Iterator<Item = LineStart> {
+        let laid_out = self.0.as_ref();
+        laid_out
+            .into_iter()
+            .flat_map(|laid_out| laid_out.layout.fragment.line_starts())
+    }
+}
+
+impl ElementHost for Platform {
+    type Fragment = Shown;
+
+    fn sources(&mut self, _: &ElementRequest<'_>, _: Simplification) -> Option<TextSources<'_>> {
+        Some(TextSources {
+            fonts: &self.state,
+            style: &STYLE,
+            code_colors: &[],
+            shows_images: false,
+            text: &mut self.fonts,
+            layout: &NoOtherFonts,
+        })
+    }
+
+    fn row_metrics(&self, _: &ElementRequest<'_>, _: &TableMeasures) -> RowMetrics {
+        RowMetrics {
+            top_padding: 3.0,
+            bottom_padding: 4.0,
+            border_width: 1.0,
+            is_right_to_left: false,
+            drawing_shift: 0.0,
+        }
+    }
+
+    fn cell_places(
+        &mut self,
+        _: &ElementRequest<'_>,
+        _: &TableMeasures,
+    ) -> Option<Arc<[CellPlacement]>> {
+        self.cells.clone()
+    }
+
+    fn fragment(
+        &mut self,
+        _: &ElementRequest<'_>,
+        _: Option<&Arc<TableMeasures>>,
+        laid_out: Option<LaidOutElement>,
+        _: &FragmentMetrics,
+    ) -> Shown {
+        Shown(laid_out)
+    }
+}
+
+/// Lays out a document that is 100 points wide, with the cells of its tables at `cells`.
+///
+/// Each formula shows its source, because the font has no `MATH` table.
+pub fn lay_out(markdown: &str, cells: Option<&[CellPlacement]>) -> Result<DocumentLayout<Shown>> {
+    let state = FontState::new();
+    state.add_font(font_with(None)?);
+    let state = Arc::new(state);
+    let mut platform = Platform {
+        fonts: Fonts(Arc::clone(&state)),
+        state,
+        cells: cells.map(Arc::from),
+    };
+    let text = TextMetrics {
+        point_size: 10.0,
+        line_height: 10.0,
+        paragraph_spacing: 6.0,
+        block_spacing: 6.0,
+    };
+    let style = DocumentStyle {
+        body: text,
+        table: text,
+        quoted_table: text,
+        cell_left_padding: 5.0,
+        cell_right_padding: 5.0,
+        code: text,
+        letter_height: 8.0,
+        thematic_break_height: 2.0,
+        text_size: 0,
+        spacing: BlockValues::default(),
+        padding: BlockValues::default(),
+        has_background: BlockValues::default(),
+        code_header_baseline: None,
+        drawing_shift: 0.0,
+        point_length: 1.0,
+    };
+    let mut parser = Parser::with_math(MathDelimiters::ALL);
+    let _ = parser.push(markdown.as_bytes());
+    let _ = parser.finish();
+    let mut content = DocumentContent::new();
+    let change = content.update(&mut parser);
+    let mut layout = DocumentLayout::new(100.0, Arc::new(style));
+    let mut elements = ElementLayouts::new(&mut platform);
+    layout.apply(&content, &change, false, true, &mut elements);
+    while let Some(job) = layout.take_job(&mut elements) {
+        let generation = job.generation();
+        layout.install(job.run(&mut elements), generation, &mut elements);
+    }
+    Ok(layout)
+}
