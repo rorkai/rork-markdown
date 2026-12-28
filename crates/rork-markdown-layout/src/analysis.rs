@@ -147,11 +147,12 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// The platform's knowledge of where lines can break inside text of the scripts that are written
-/// without spaces between words, such as Thai, Lao, Khmer and Burmese, which takes a dictionary.
+/// The platform's knowledge of where lines can break and words end inside text of the scripts that
+/// are written without spaces between words, such as Thai, Lao, Khmer and Burmese, which takes a
+/// dictionary.
 ///
-/// An [`Analyzer`] calls it on the thread that analyzes, and analyzers on several threads can call
-/// it at the same time.
+/// An [`Analyzer`] and the [`TextUnits`](crate::text_units::TextUnits) of a text call it on the thread that they
+/// run on, and several threads can call it at the same time.
 pub trait BreakIterator: Send + Sync {
     /// Adds to `breaks`, which is empty, the byte offsets in `text` where a line can start, in
     /// increasing order.
@@ -162,6 +163,14 @@ pub trait BreakIterator: Send + Sync {
     /// a grapheme cluster. The same text always gets the same offsets, because a layout can keep
     /// them.
     fn line_breaks(&self, text: &str, breaks: &mut Vec<usize>);
+
+    /// Adds to `breaks`, which is empty, the byte offsets in `text` where a word or the text
+    /// between two words ends, in increasing order up to the length of `text`.
+    ///
+    /// `text` holds at least one character of such a script or of Chinese or Japanese. Only the
+    /// offsets between two of these characters count, because UAX #29 gives the others. An iterator
+    /// that knows no words adds nothing, as this function does unless it is overridden.
+    fn word_breaks(&self, _text: &str, _breaks: &mut Vec<usize>) {}
 }
 
 /// The results of analyzing a text, which [`Analyzer::analyze`] fills in and line layout reads.
@@ -923,7 +932,7 @@ fn break_opportunity(
 
 /// Returns whether `character` has the class SA of UAX #14, which the property data calls Complex
 /// Context.
-fn is_complex_context(character: char) -> bool {
+pub(crate) fn is_complex_context(character: char) -> bool {
     character >= '\u{0E00}'
         && CodePointMapData::<LineBreak>::new().get(character) == LineBreak::ComplexContext
 }
@@ -938,7 +947,7 @@ fn joins_next_letter(character: char) -> bool {
 }
 
 /// Returns whether `character` is a nonspacing, spacing or enclosing mark.
-fn is_mark(character: char) -> bool {
+pub(crate) fn is_mark(character: char) -> bool {
     matches!(
         CodePointMapData::<GeneralCategory>::new().get(character),
         GeneralCategory::NonspacingMark
