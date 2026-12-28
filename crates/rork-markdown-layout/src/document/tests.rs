@@ -120,6 +120,7 @@ impl Page {
             has_background: BlockValues::default(),
             code_header_baseline: Some(17.0),
             drawing_shift: 0.5,
+            point_length: 1.0,
         };
         Self {
             parser: Parser::with_math(MathDelimiters::ALL),

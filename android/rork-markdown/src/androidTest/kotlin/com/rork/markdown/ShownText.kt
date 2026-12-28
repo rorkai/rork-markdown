@@ -28,10 +28,21 @@ internal fun onMainThread(test: () -> Unit) {
     result.getOrThrow()
 }
 
-/** Creates a view in a theme with blue text, red quotes, green links and a white background. */
-internal fun brightView(languages: LocaleList = LocaleList.getDefault()): MarkdownView {
+/**
+ * Creates a view in a theme with blue text, red quotes, green links and a white background.
+ *
+ * It takes the density of the screen without a [densityDpi].
+ */
+internal fun brightView(
+    languages: LocaleList = LocaleList.getDefault(),
+    densityDpi: Int = Configuration.DENSITY_DPI_UNDEFINED,
+): MarkdownView {
     val context = InstrumentationRegistry.getInstrumentation().context
-    val configuration = Configuration().apply { setLocales(languages) }
+    val configuration =
+        Configuration().apply {
+            setLocales(languages)
+            this.densityDpi = densityDpi
+        }
     return MarkdownView(
         ContextThemeWrapper(
             context.createConfigurationContext(configuration),

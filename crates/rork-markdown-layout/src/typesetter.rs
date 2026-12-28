@@ -372,7 +372,7 @@ pub enum TabAlignment {
 /// A tab stop, as an `NSTextTab` sets one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TabStop {
-    /// The stop's location in points, which in a left-to-right paragraph is its distance from the
+    /// The stop's location, which in a left-to-right paragraph is its distance from the
     /// left edge of the width. The module docs describe where it lies in other paragraphs.
     pub location: f64,
     /// How the text after a tab lines up at the stop.
@@ -405,75 +405,84 @@ const fn left_tab_stop(location: f64) -> TabStop {
 }
 
 /// How the lines of a paragraph fill its width and stack, as an `NSParagraphStyle` sets them.
+///
+/// Lengths are in points, or in another unit when [`point_length`](Self::point_length) is not 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParagraphStyle<'a> {
-    /// The width in points that lines break to fit, or infinity for none. Lines then wrap only
-    /// where a positive tail indent ends their box, and otherwise end only where a line must end,
-    /// such as after a line feed, or before a tab that the line cannot place, such as one past the
-    /// last tab stop. A width past `f32::MAX`, such as `f64::MAX`, lays out as infinity, because
-    /// the display list cannot place a line that reaches it.
+    /// The width that lines break to fit, or infinity for none. Lines then wrap only where a
+    /// positive tail indent ends their box, and otherwise end only where a line must end, such as
+    /// after a line feed, or before a tab that the line cannot place, such as one past the last tab
+    /// stop. A width past `f32::MAX`, such as `f64::MAX`, lays out as infinity, because the display
+    /// list cannot place a line that reaches it.
     pub width: f64,
-    /// The direction of every paragraph of the text, or `None` to give each paragraph the
-    /// direction of its first strong character.
+    /// The direction of every paragraph of the text, or `None` to give each paragraph the direction
+    /// of its first strong character.
     pub direction: Option<WritingDirection>,
-    /// The distance in points from the start edge of the width to the start of the first line of
-    /// each paragraph, where a negative distance counts as 0. The start edge is the right edge
-    /// when `direction` is right to left and the left edge otherwise, also for a paragraph whose
-    /// text makes it run right to left. The module docs describe the lines that a paragraph
-    /// starts.
+    /// The distance from the start edge of the width to the start of the first line of each
+    /// paragraph, where a negative distance counts as 0. The start edge is the right edge when
+    /// `direction` is right to left and the left edge otherwise, also for a paragraph whose text
+    /// makes it run right to left. The module docs describe the lines that a paragraph starts.
     pub first_line_head_indent: f64,
-    /// The distance in points from the start edge of the width to the start of every line other
-    /// than the first of a paragraph, where a negative distance counts as 0.
+    /// The distance from the start edge of the width to the start of every line other than the
+    /// first of a paragraph, where a negative distance counts as 0.
     pub head_indent: f64,
-    /// Where each line ends, in points. A positive value is the distance from the start edge of
-    /// the width, and any other value is the distance back from the opposite edge, so -10 ends
-    /// each line 10 points before it. Lines break to fit before that edge. The module docs
-    /// describe the box of a line that the indents leave no room for, which can reach past the
-    /// width, and a tab can move text past the edge too.
+    /// Where each line ends. A positive value is the distance from the start edge of the width, and
+    /// any other value is the distance back from the opposite edge, so -10 ends each line 10 units
+    /// before it. Lines break to fit before that edge. The module docs describe the box of a line
+    /// that the indents leave no room for, which can reach past the width, and a tab can move text
+    /// past the edge too.
     pub tail_indent: f64,
     /// The tab stops. A tab moves to the first of them in this order that lies past the text before
-    /// it by at least a thousandth of a point. They are not sorted. When `default_tab_interval` is
-    /// more than 0, the last of them only has to lie past the text by more than `f32::EPSILON`
-    /// points. A line places at most 256 tabs and breaks before the next, which iOS does not do.
+    /// it by at least a thousandth of a unit. They are not sorted. When `default_tab_interval` is
+    /// more than 0, the last of them only has to lie past the text by more than `f32::EPSILON`. A
+    /// line places at most 256 tabs and breaks before the next, which iOS does not do.
     pub tab_stops: &'a [TabStop],
-    /// The distance in points between the tab stops that follow the last of `tab_stops`, which
-    /// align as [`TabAlignment::Natural`] does, or 0 for no more stops. When it is more than 0, a
-    /// tab takes these stops, and the last of `tab_stops` too, when they lie past the text before
-    /// it by more than `f32::EPSILON` points.
+    /// The distance between the tab stops that follow the last of `tab_stops`, which align as
+    /// [`TabAlignment::Natural`] does, or 0 for no more stops. When it is more than 0, a tab takes
+    /// these stops, and the last of `tab_stops` too, when they lie past the text before it by more
+    /// than `f32::EPSILON`.
     pub default_tab_interval: f64,
-    /// The least height of a line box without the space below its largest descent, in points.
-    /// The empty line after a last paragraph that holds nothing but a line end of one character
-    /// ignores it, as the module docs describe.
+    /// The least height of a line box without the space below its largest descent. The empty line
+    /// after a last paragraph that holds nothing but a line end of one character ignores it, as the
+    /// module docs describe.
     pub minimum_line_height: f64,
-    /// The space in points between the bottom of one line box and the top of the next. The line
-    /// box of a paragraph that holds nothing but a line end of one character holds the space
-    /// before it at its bottom instead, and the empty line after such a last paragraph ignores
-    /// it, as the module docs describe.
+    /// The space between the bottom of one line box and the top of the next. The line box of a
+    /// paragraph that holds nothing but a line end of one character holds the space before it at
+    /// its bottom instead, and the empty line after such a last paragraph ignores it, as the module
+    /// docs describe.
     pub line_spacing: f64,
-    /// The space in points above the paragraph's first line, which [`fragment::layout`] adds
-    /// between two paragraphs. The typesetter does not add it, because it lays out each text alone.
+    /// The space above the paragraph's first line, which [`fragment::layout`] adds between two
+    /// paragraphs. The typesetter does not add it, because it lays out each text alone.
     ///
     /// [`fragment::layout`]: crate::fragment::layout
     pub paragraph_spacing_before: f64,
-    /// The space in points below the paragraph's last line, which [`fragment::layout`] adds between
-    /// two paragraphs. The typesetter does not add it either.
+    /// The space below the paragraph's last line, which [`fragment::layout`] adds between two
+    /// paragraphs. The typesetter does not add it either.
     ///
     /// [`fragment::layout`]: crate::fragment::layout
     pub paragraph_spacing: f64,
     /// The paragraph's language as a BCP 47 tag, such as `"en"` or `"zh-Hans"`, or `None` when it
     /// is not known.
     ///
-    /// Fallback gives it to the [`FallbackProvider`]. Shaping takes the letter forms of the language
-    /// for the text in its script, and otherwise those of [`FontInstance::languages`], as the
-    /// [`language`](crate::language) module describes.
+    /// Fallback gives it to the [`FallbackProvider`]. Shaping takes the letter forms of the
+    /// language for the text in its script, and otherwise those of [`FontInstance::languages`], as
+    /// the [`language`](crate::language) module describes.
     pub language: Option<&'a str>,
+    /// The length of a point in the units of the widths and the font sizes, which is 1 when they
+    /// count points and always above 0.
+    ///
+    /// It scales the lengths that nothing else sets. They are those of the empty line at the end of
+    /// a text and those that a formula gives in points, such as `\hspace{10bp}`. The other lengths
+    /// here, such as the places of the tab stops, count in the units of the width already.
+    pub point_length: f64,
 }
 
 impl Default for ParagraphStyle<'_> {
     /// Returns a style with an infinite width, no indents and the default tab stops of an
     /// `NSParagraphStyle` with no interval after them. It has no minimum line height, no line
     /// spacing and no language, and it leaves the direction natural, so each paragraph takes the
-    /// direction of its first strong character.
+    /// direction of its first strong character. A point is 1 long, and the tab stops lie where they
+    /// do at that length.
     fn default() -> Self {
         Self {
             width: f64::INFINITY,
@@ -488,6 +497,7 @@ impl Default for ParagraphStyle<'_> {
             paragraph_spacing_before: 0.0,
             paragraph_spacing: 0.0,
             language: None,
+            point_length: 1.0,
         }
     }
 }
@@ -627,7 +637,7 @@ pub enum Error {
     InvalidRuns,
     /// The width is negative or not a number, an indent or the location of a tab stop is not
     /// finite, or the default tab interval, the minimum line height or the line spacing is
-    /// negative or not finite.
+    /// negative or not finite, or the length of a point is not finite or not above 0.
     InvalidStyle,
     /// A font instance's point size is negative or not finite, or a position or an advance in
     /// the layout is not finite, which a large point size or a large value in the style can
@@ -664,8 +674,9 @@ impl fmt::Display for Error {
                  font"
             }
             Self::InvalidStyle => {
-                "the width is negative or not a number, an indent or tab stop is not finite, or \
-                 the tab interval, a line height or the spacing is negative or not finite"
+                "the width is negative or not a number, an indent or tab stop is not finite, the \
+                 tab interval, a line height or the spacing is negative or not finite, or a point \
+                 has no length"
             }
             Self::InvalidPointSize => {
                 "a point size is negative or not finite, or a position in the layout is not finite"
@@ -1286,7 +1297,7 @@ impl Typesetter {
         if text.chars().next_back().is_some_and(adds_empty_line) {
             let (top, height) = if holds_empty_paragraph(text, last_start(text)..length) {
                 (
-                    last_top + f64::from(EMPTY_PARAGRAPH_LINE_HEIGHT),
+                    last_top + EMPTY_PARAGRAPH_LINE_HEIGHT * style.point_length,
                     LineHeight::AfterEmptyParagraph,
                 )
             } else {
@@ -4573,7 +4584,7 @@ impl Typesetter {
             .and_then(|run| fonts.get(usize::from(run.font)));
         fits && font.is_some_and(|instance| {
             decimal(instance.point_size) * decimal(instance.matrix.d)
-                >= f64::from(EMPTY_LINE_FONT_MINIMUM_SIZE)
+                >= EMPTY_LINE_FONT_MINIMUM_SIZE * style.point_length
         }) && paragraphs
             .get(index_of_last)
             .is_some_and(|paragraph| paragraph.range.start == last_start)
@@ -5509,11 +5520,11 @@ const INTERVAL_TOLERANCE: f64 = f32::EPSILON as f64;
 /// How high the empty line after a last paragraph is that holds nothing but a line end of one
 /// character, and how far below the top of that paragraph's line it starts, whatever the fonts and
 /// the paragraph style (macOS 27.0.1, 2026-12-18).
-const EMPTY_PARAGRAPH_LINE_HEIGHT: f32 = 14.0;
+const EMPTY_PARAGRAPH_LINE_HEIGHT: f64 = 14.0;
 
 /// How far below its top the baseline lies in the empty line that [`EMPTY_PARAGRAPH_LINE_HEIGHT`]
 /// describes (macOS 27.0.1, 2026-12-18).
-const EMPTY_PARAGRAPH_BASELINE: f32 = 11.0;
+const EMPTY_PARAGRAPH_BASELINE: f64 = 11.0;
 
 /// What gives a line its height.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -5556,8 +5567,8 @@ impl LineHeight {
                 (height, top + (height - below), spacing)
             }
             Self::AfterEmptyParagraph => (
-                f64::from(EMPTY_PARAGRAPH_LINE_HEIGHT),
-                top + f64::from(EMPTY_PARAGRAPH_BASELINE),
+                EMPTY_PARAGRAPH_LINE_HEIGHT * style.point_length,
+                top + EMPTY_PARAGRAPH_BASELINE * style.point_length,
                 spacing,
             ),
         }
@@ -7986,7 +7997,7 @@ const EMPTY_LINE_FONT_REACH: usize = 512;
 
 /// The smallest size, in points scaled by the font matrix's vertical factor, at which the text
 /// before the last line end can give the empty line after it its font.
-const EMPTY_LINE_FONT_MINIMUM_SIZE: f32 = 8.0;
+const EMPTY_LINE_FONT_MINIMUM_SIZE: f64 = 8.0;
 
 /// Returns whether the empty line after a paragraph that holds `character` in `font` can take the
 /// font of the character before the paragraph's line end, by the character rules in the module
@@ -8488,7 +8499,9 @@ fn check_style(style: &ParagraphStyle) -> Result<(), Error> {
         && style.paragraph_spacing_before.is_finite()
         && style.paragraph_spacing_before >= 0.0
         && style.paragraph_spacing.is_finite()
-        && style.paragraph_spacing >= 0.0;
+        && style.paragraph_spacing >= 0.0
+        && style.point_length.is_finite()
+        && style.point_length > 0.0;
     if valid {
         Ok(())
     } else {

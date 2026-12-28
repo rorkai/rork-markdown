@@ -8,6 +8,9 @@ use crate::shape::FontInstance;
 use crate::typesetter::{ParagraphStyle, font_line_metrics};
 
 /// The fonts, colors and distances that the text of an element takes.
+///
+/// Lengths are in points, or in another unit when [`point_length`](Self::point_length) is not 1. A
+/// host that places text in pixels passes every length and font size in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayoutStyle {
     /// The text outside of blocks with a style of their own.
@@ -58,6 +61,11 @@ pub struct LayoutStyle {
     pub tab_interval: f64,
     /// The height of the rule that a thematic break draws.
     pub thematic_break_height: f64,
+    /// The length of a point in the units of the other lengths, which is 1 when they count points.
+    ///
+    /// It scales the lengths that no value of the style sets, such as a `\hspace` of 10 points in
+    /// a formula.
+    pub point_length: f64,
 }
 
 /// The font, the color and the line height of some text.

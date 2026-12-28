@@ -82,6 +82,7 @@
 //!     has_background: BlockValues::default(),
 //!     code_header_baseline: None,
 //!     drawing_shift: 0.5,
+//!     point_length: 1.0,
 //! });
 //!
 //! let mut parser = Parser::new();

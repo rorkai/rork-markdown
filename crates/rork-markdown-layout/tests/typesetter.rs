@@ -6980,6 +6980,12 @@ fn the_empty_line_after_a_last_paragraph_without_text_is_14_points_high()
         let (before, last) = last_two(text, &style)?;
         assert_eq!(last, (before + 14.0, 14.0, before + 25.0), "{text:?}");
     }
+    let thirds = ParagraphStyle {
+        point_length: 3.0,
+        ..style
+    };
+    let (before, last) = last_two("a\n\n", &thirds)?;
+    assert_eq!(last, (before + 42.0, 42.0, before + 75.0));
     assert_eq!(
         styled_line_boxes("a\n\n\nb", &one_run("a\n\n\nb"), &style)?,
         [
@@ -7193,7 +7199,10 @@ fn the_empty_line_keeps_no_font_whose_symbol_subtable_lists_a_stand_in_under_ano
 #[test]
 fn the_empty_line_takes_the_font_before_the_line_end_only_from_8_points_high()
 -> Result<(), Box<dyn std::error::Error>> {
-    let heights = |point_size: f32, d: f32| -> Result<Vec<f32>, Box<dyn std::error::Error>> {
+    let heights = |point_size: f32,
+                   d: f32,
+                   point_length: f64|
+     -> Result<Vec<f32>, Box<dyn std::error::Error>> {
         let first = FontInstance {
             point_size,
             matrix: FontMatrix {
@@ -7202,21 +7211,28 @@ fn the_empty_line_takes_the_font_before_the_line_end_only_from_8_points_high()
             },
             ..latin_and_hebrew()?
         };
+        let style = ParagraphStyle {
+            point_length,
+            ..width(30.0)
+        };
         let runs = [(0..1, 0), (1..2, 1)].map(|(range, font)| StyleRun {
             range,
             font,
             style: 0,
         });
-        let lines = line_boxes_with(first, "a\n", &runs, &width(30.0))?;
+        let lines = line_boxes_with(first, "a\n", &runs, &style)?;
         Ok(lines.iter().map(|line| line.1).collect())
     };
     for (point_size, d) in [(8.0, 1.0), (16.0, 0.5), (32.0, 0.25)] {
-        let lines = heights(point_size, d)?;
+        let lines = heights(point_size, d, 1.0)?;
         assert_eq!(lines[1], lines[0], "{point_size} {d}");
     }
     for (point_size, d) in [(7.99, 1.0), (8.0008, 0.9999), (16.0, 0.49), (32.0, 0.24)] {
-        assert_eq!(heights(point_size, d)?[1], 20.0, "{point_size} {d}");
+        assert_eq!(heights(point_size, d, 1.0)?[1], 20.0, "{point_size} {d}");
     }
+    let lines = heights(24.0, 1.0, 3.0)?;
+    assert_eq!(lines[1], lines[0]);
+    assert_eq!(heights(23.99, 1.0, 3.0)?[1], 20.0);
     Ok(())
 }
 

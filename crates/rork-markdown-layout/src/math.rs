@@ -158,8 +158,8 @@ enum MathSize {
 
 /// A formula that [`MathFont::layout`] typeset.
 ///
-/// Its box lies on the baseline with its left edge at x 0, and every position counts points, with
-/// y growing downward from the baseline as in the display list.
+/// Its box lies on the baseline with its left edge at x 0. Every position is in the unit of the
+/// [`FormulaSize`], with y growing downward from the baseline as in the display list.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FormulaLayout {
     /// The advance of the box, which counts the formula's spacing and is negative for a formula
@@ -290,7 +290,7 @@ pub struct MathGlyph {
     pub id: u16,
     /// The font that draws the glyph.
     pub font: GlyphFont,
-    /// The size in points of the font's instance that draws the glyph.
+    /// The point size of the font's instance that draws the glyph.
     pub point_size: f32,
     /// The x of the glyph's origin from the left edge of the formula's box, or of the tag's box
     /// for a glyph of the tag.
@@ -343,6 +343,27 @@ pub struct TextFonts {
     pub monospace: u16,
 }
 
+/// The size that a formula is typeset at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FormulaSize {
+    /// The point size of the math font in display and text style.
+    pub point_size: f32,
+    /// The length of a point in the units of the point size, which is 1 when it counts points.
+    ///
+    /// It scales the lengths that a formula gives in points, inches or other absolute units.
+    pub point_length: f64,
+}
+
+impl From<f32> for FormulaSize {
+    /// Returns the size of a font whose size counts points.
+    fn from(point_size: f32) -> Self {
+        Self {
+            point_size,
+            point_length: 1.0,
+        }
+    }
+}
+
 /// A rule of a typeset formula, such as a fraction bar, the bar of a radical or a side of a frame,
 /// which a renderer fills as a rectangle of the rule kind.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -366,7 +387,7 @@ pub enum Error {
     /// The font has no `MATH` table that can be read.
     MissingMathTable,
     /// The point size is negative or not finite, or so large that a length of the layout
-    /// overflows `f32`.
+    /// overflows `f32`, or the length of a point is not finite and above 0.
     InvalidPointSize,
     /// The formula holds an item that this module does not typeset yet, whose range of the source
     /// in bytes this gives.
@@ -455,8 +476,9 @@ impl MathFont {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidPointSize`] when `point_size` is negative or not finite, or a
-    /// length of the layout overflows `f32`,
+    /// Returns [`Error::InvalidPointSize`] when the point size is negative, when the length of a
+    /// point is not above 0, when one of them is not finite or a length of the layout overflows
+    /// `f32`,
     /// [`Error::Unsupported`] when the formula holds an item that this module does not typeset
     /// yet, [`Error::Shaping`] when the math font cannot shape one of its characters,
     /// [`Error::TooLarge`] when typesetting would produce more than 65,536 boxes, glyphs and
@@ -465,7 +487,7 @@ impl MathFont {
     pub fn layout(
         &self,
         formula: &Formula,
-        point_size: f32,
+        size: impl Into<FormulaSize>,
         fonts: &[FontInstance],
         text: TextFonts,
         language: Option<&str>,
@@ -476,7 +498,7 @@ impl MathFont {
             cache: None,
             language,
         };
-        self.layout_text(formula, point_size, fallback, text)
+        self.layout_text(formula, size.into(), fallback, text)
     }
 
     /// Typesets `formula` as [`Self::layout`] does, but gives each grapheme cluster of its text,
@@ -491,7 +513,7 @@ impl MathFont {
     pub fn layout_with_fallback(
         &self,
         formula: &Formula,
-        point_size: f32,
+        size: impl Into<FormulaSize>,
         provider: &mut dyn FallbackProvider,
         cache: &FallbackCache,
         text: TextFonts,
@@ -502,21 +524,22 @@ impl MathFont {
             cache: Some(cache),
             language,
         };
-        self.layout_text(formula, point_size, fallback, text)
+        self.layout_text(formula, size.into(), fallback, text)
     }
 
     /// Typesets `formula` with the fonts of `fallback`, which set its text.
     fn layout_text<'a>(
         &'a self,
         formula: &'a Formula,
-        point_size: f32,
+        size: FormulaSize,
         fallback: Fallback<'a>,
         text: TextFonts,
     ) -> Result<FormulaLayout, Error> {
-        if !point_size.is_finite() || point_size < 0.0 {
+        let has_point_size = size.point_size.is_finite() && size.point_size >= 0.0;
+        if !has_point_size || !size.point_length.is_finite() || size.point_length <= 0.0 {
             return Err(Error::InvalidPointSize);
         }
-        typeset::typeset(self, formula, f64::from(point_size), fallback, text)
+        typeset::typeset(self, formula, size, fallback, text)
     }
 }
 

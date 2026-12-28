@@ -416,7 +416,7 @@ impl Builder<'_> {
             MarkerKind::Bullet(bullet) => {
                 let shape = bullet.bounds(list.bullet_size, self.disc(font)?);
                 let character = self.marker_width(bullet.character(), font)?;
-                (shape.width + list.marker_spacing).max(character + 1.0)
+                (shape.width + list.marker_spacing).max(character + self.style.point_length)
             }
             MarkerKind::Task { .. } => list.task_box_size + list.marker_spacing,
         })

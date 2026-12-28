@@ -62,10 +62,7 @@ impl FontState {
             return Err(Error::InvalidText);
         }
         let typeset = match &paragraph.formulas {
-            Some(formulas) => {
-                self.math
-                    .typeset(text, formulas, &mut fonts, style.language, host)?
-            }
+            Some(formulas) => self.math.typeset(text, formulas, &mut fonts, style, host)?,
             None => Vec::new(),
         };
         let line_groups = self.line_groups(&mut fonts, paragraph, &typeset, style)?;

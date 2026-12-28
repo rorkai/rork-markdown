@@ -11,7 +11,7 @@ const TOLERANCE: f64 = 0.01;
 /// The least width in em that the padding of a cell leaves to the text of a column.
 const LEAST_TEXT_EMS: f64 = 6.0;
 
-/// The part of the width of a document that a table can take, in points from the left edge of the
+/// The part of the width of a document that a table can take, from the left edge of the
 /// document.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct AvailableTableWidth {
@@ -34,8 +34,8 @@ impl AvailableTableWidth {
     }
 }
 
-/// The size of a table's text and the space beside it, in points.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// The size of a table's text and the space beside it, in points or in another unit of the host.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CellMetrics {
     /// The point size of the text, which is one em.
     pub point_size: f64,
@@ -43,9 +43,23 @@ pub struct CellMetrics {
     pub left_padding: f64,
     /// The space between the text of a cell and its right edge.
     pub right_padding: f64,
+    /// The length of a point in the units of the other sizes.
+    pub point_length: f64,
 }
 
-/// Where the text of a column lies, in points.
+impl Default for CellMetrics {
+    /// Returns sizes of 0 that count points.
+    fn default() -> Self {
+        Self {
+            point_size: 0.0,
+            left_padding: 0.0,
+            right_padding: 0.0,
+            point_length: 1.0,
+        }
+    }
+}
+
+/// Where the text of a column lies, in the unit of the [`CellMetrics`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ColumnPlace {
     /// The distance from the left edge of the text around the table.
@@ -54,7 +68,9 @@ pub struct ColumnPlace {
     pub width: f64,
 }
 
-/// Where the columns of a table lie, in points from the left edge of the text around it.
+/// Where the columns of a table lie, from the left edge of the text around it.
+///
+/// The places are in the unit of the [`CellMetrics`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TableColumns {
     /// The places of the columns in the order of the source.
@@ -111,6 +127,7 @@ impl TableColumns {
             width: narrow(width + TOLERANCE / 2.0),
             point_size: narrow(metrics.point_size),
             cell_padding: narrow(sides),
+            point_length: narrow(metrics.point_length),
         };
         let widths = column_widths(cells, count, &table).map_or_else(
             |_| {

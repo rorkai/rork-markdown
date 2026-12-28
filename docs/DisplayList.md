@@ -10,7 +10,7 @@ A paragraph is any unit of text that the core lays out on its own, such as a hea
 
 A line group holds at most 4,096 glyphs. A line with more glyphs, such as a long line of code, continues into the next line group. The line then has an entry in each line group it reaches. Each entry has the line's top, height and baseline, and the text range, ink and edges of the part of the line that its runs and inline boxes hold. The header's flags say which ends continue.
 
-Positions are 32-bit floats in points. The origin is the paragraph's top left corner, x grows to the right and y grows down. A text range counts UTF-16 code units of the paragraph's rendered text from the start of the paragraph, from its start up to but not including its end.
+Positions are 32-bit floats in the unit that the host lays out in, which is a point on iOS and a pixel on Android. The origin is the paragraph's top left corner, x grows to the right and y grows down. A text range counts UTF-16 code units of the paragraph's rendered text from the start of the paragraph, from its start up to but not including its end.
 
 A line's runs are in visual order, from left to right, and so are the glyphs of each run, whatever the run's direction, except inside an inline box. A renderer draws the arrays in the order they lie and never reorders anything. A run's text range is in logical order, so the clusters of the glyphs in a right-to-left run count down.
 

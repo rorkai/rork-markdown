@@ -23,8 +23,8 @@ use self::alignments::{TaggedRow, shifted_baseline};
 use self::stretch::Fit;
 use super::boxes::{MathBox, PlacedGlyph};
 use super::{
-    Error, FormulaLayout, FormulaPiece, FormulaRow, FormulaTag, GlyphFont, MathFont, MathGlyph,
-    MathRule, MathSize, TextFonts, narrow,
+    Error, FormulaLayout, FormulaPiece, FormulaRow, FormulaSize, FormulaTag, GlyphFont, MathFont,
+    MathGlyph, MathRule, MathSize, TextFonts, narrow,
 };
 use crate::analysis::{Analysis, Analyzer};
 use crate::display_list::{LineGroupContents, WritingDirection};
@@ -65,12 +65,11 @@ const LINE_SKIP: f64 = 0.1;
 /// script.
 const MATH_SCRIPT: [u8; 4] = *b"Zmth";
 
-/// Typesets a formula at `point_size`, the size of display and text style, with the text fonts
-/// that `text` names among those of `fallback`.
+/// Typesets a formula at a size with the text fonts that `text` names among those of `fallback`.
 pub(super) fn typeset<'a>(
     font: &'a MathFont,
     formula: &'a Formula,
-    point_size: f64,
+    size: FormulaSize,
     fallback: Fallback<'a>,
     text: TextFonts,
 ) -> Result<FormulaLayout, Error> {
@@ -79,7 +78,8 @@ pub(super) fn typeset<'a>(
     let mut typesetter = Typesetter {
         font,
         source: formula.source(),
-        point_size,
+        point_size: f64::from(size.point_size),
+        point_length: size.point_length,
         shaped: Vec::new(),
         texts: HashMap::new(),
         items_left: MAX_ITEMS,
@@ -352,6 +352,8 @@ struct Typesetter<'a> {
     font: &'a MathFont,
     source: &'a str,
     point_size: f64,
+    /// The length of a point in the units of the point size.
+    point_length: f64,
     shaped: Vec<ShapedGlyph>,
     /// The texts that the formula shaped, for each size and feature, so a symbol that repeats
     /// shapes once.
@@ -1434,14 +1436,14 @@ impl Typesetter<'_> {
             Unit::Em => em,
             Unit::Ex => self.font.x_height(em),
             Unit::Mu => em / 18.0,
-            Unit::Pt => TEX_POINT,
-            Unit::Pc => 12.0 * TEX_POINT,
-            Unit::In => 72.0,
-            Unit::Bp => 1.0,
-            Unit::Cm => 72.0 / 2.54,
-            Unit::Mm => 72.0 / 25.4,
-            Unit::Dd => DIDOT_POINT * TEX_POINT,
-            Unit::Cc => 12.0 * DIDOT_POINT * TEX_POINT,
+            Unit::Pt => TEX_POINT * self.point_length,
+            Unit::Pc => 12.0 * TEX_POINT * self.point_length,
+            Unit::In => 72.0 * self.point_length,
+            Unit::Bp => self.point_length,
+            Unit::Cm => 72.0 / 2.54 * self.point_length,
+            Unit::Mm => 72.0 / 25.4 * self.point_length,
+            Unit::Dd => DIDOT_POINT * TEX_POINT * self.point_length,
+            Unit::Cc => 12.0 * DIDOT_POINT * TEX_POINT * self.point_length,
         };
         f64::from(width.scaled) / 65_536.0 * unit
     }

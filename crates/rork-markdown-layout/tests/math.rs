@@ -42,7 +42,7 @@ use read_fonts::{FontRef, TableProvider as _};
 use rork_markdown_layout::fallback::{BaseCoverage, FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{Font, TableData};
 use rork_markdown_layout::math::{
-    Error, FormulaLayout, GlyphFont, MathFont, MathGlyph, MathRule, TextFonts,
+    Error, FormulaLayout, FormulaSize, GlyphFont, MathFont, MathGlyph, MathRule, TextFonts,
 };
 use rork_markdown_layout::shape::{FontInstance, FontMetrics};
 use rork_markdown_math::{Formula, Mode};
@@ -352,20 +352,25 @@ impl Fonts {
         }
     }
 
-    /// Lays out `formula` at `point_size`, with its text in STIX Two Text at [`TEXT_SCALE`] of that
-    /// size and the fallback font after it.
-    fn layout(&self, formula: &Formula, point_size: f32) -> Result<FormulaLayout, Error> {
+    /// Lays out `formula` at a size, with its text in STIX Two Text at [`TEXT_SCALE`] of that size
+    /// and the fallback font after it.
+    fn layout(
+        &self,
+        formula: &Formula,
+        size: impl Into<FormulaSize>,
+    ) -> Result<FormulaLayout, Error> {
+        let size = size.into();
         let mut provider = LastFont(
             self.text
                 .iter()
                 .map(|face| {
-                    FontInstance::with_point_size(face.font.clone(), point_size * TEXT_SCALE)
+                    FontInstance::with_point_size(face.font.clone(), size.point_size * TEXT_SCALE)
                 })
                 .collect(),
         );
         self.math.layout_with_fallback(
             formula,
-            point_size,
+            size,
             &mut provider,
             &FallbackCache::new(),
             TEXT_FONTS,
@@ -1041,6 +1046,36 @@ fn a_glyph_whose_image_core_text_cannot_draw_takes_the_ink_of_its_outline() -> R
         TableData::from_owner(sbix(glyph, glyph_count, PNG_HEADER)),
     );
     assert_eq!(layout(broken)?, outline);
+    Ok(())
+}
+
+#[test]
+fn absolute_lengths_scale_with_the_length_of_a_point() -> Result<(), String> {
+    let fonts = fonts()?;
+    for unit in ["pt", "pc", "in", "bp", "cm", "mm", "dd", "cc"] {
+        let tex = format!("a\\hspace{{0.5{unit}}}b \\\\[1{unit}] c");
+        let formula = Formula::parse(&tex, Mode::Display).map_err(|error| error.to_string())?;
+        let layout = |size: FormulaSize| {
+            fonts
+                .layout(&formula, size)
+                .map_err(|error| error.to_string())
+        };
+        let points = layout(16.0.into())?;
+        let thirds = layout(FormulaSize {
+            point_size: 48.0,
+            point_length: 3.0,
+        })?;
+        for (length, expected) in [
+            (thirds.width, 3.0 * points.width),
+            (thirds.height, 3.0 * points.height),
+            (thirds.depth, 3.0 * points.depth),
+        ] {
+            assert!(
+                (length - expected).abs() < 0.01,
+                "{tex}: {length} {expected}"
+            );
+        }
+    }
     Ok(())
 }
 

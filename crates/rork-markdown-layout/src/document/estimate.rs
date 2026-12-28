@@ -20,6 +20,7 @@ pub(super) struct EstimateMetrics {
     letter_height: f64,
     thematic_break_height: f64,
     text_size: u32,
+    point_length: f64,
 }
 
 impl EstimateMetrics {
@@ -43,6 +44,7 @@ impl EstimateMetrics {
             letter_height: style.letter_height,
             thematic_break_height: style.thematic_break_height,
             text_size: style.text_size,
+            point_length: style.point_length,
         }
     }
 
@@ -102,7 +104,7 @@ impl EstimateMetrics {
         for record in images_without_text(element) {
             let request = ImageRequest {
                 record,
-                maximum_width: width.max(1.0),
+                maximum_width: width.max(self.point_length),
                 line_height: self.letter_height,
             };
             let image = host.image_size(element, &request, self.text_size);

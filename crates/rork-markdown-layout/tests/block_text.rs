@@ -115,6 +115,7 @@ const STYLE: LayoutStyle = LayoutStyle {
     code_tab_interval: 20.0,
     tab_interval: 30.0,
     thematic_break_height: 1.0,
+    point_length: 1.0,
 };
 
 static WIDTHS: LazyLock<MarkerWidths> = LazyLock::new(MarkerWidths::new);
@@ -436,6 +437,13 @@ fn plain_text_gives_up_the_style_of_its_paragraphs() -> Result {
         }
     );
     assert_eq!(text(&code), "a\nb");
+    let pixels = LayoutStyle {
+        point_length: 3.0,
+        ..STYLE
+    };
+    let code = block_with(&elements("a")[0], &pixels, &options)?;
+    let paragraphs = code.paragraphs().next().ok_or("no paragraph")?;
+    assert_eq!(paragraphs.style.tab_stops[0].location, 84.0);
     let image = elements("![Rain](u)");
     let mut host = TestHost {
         image: Some((20.0, 10.0)),

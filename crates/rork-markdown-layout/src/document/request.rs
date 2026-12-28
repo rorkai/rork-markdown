@@ -458,6 +458,7 @@ impl BlockRequest<'_> {
                 point_size: text.point_size,
                 left_padding: self.style.cell_left_padding,
                 right_padding: self.style.cell_right_padding,
+                point_length: self.style.point_length,
             },
             longest_row: (!measures_every_row).then_some(self.longest_element),
             shown_rows: shown.as_deref(),

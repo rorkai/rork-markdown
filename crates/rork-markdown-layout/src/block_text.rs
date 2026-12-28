@@ -652,7 +652,7 @@ impl<'a> Builder<'a> {
         let first_line = self.add_markers(context)?;
         let start = self.block.text.len();
         let edges = context.indent + context.trailing_indent;
-        self.line_width = (self.options.width - edges).max(1.0);
+        self.line_width = (self.options.width - edges).max(self.style.point_length);
         let mut attributes = ParagraphAttributes::default();
         add(self, &mut attributes, &context.text)?;
         if self.block.text.len() == paragraph && fills_empty_text {
@@ -733,9 +733,14 @@ impl<'a> Builder<'a> {
             let plain = ParagraphStyle {
                 width: options.wrapping_width,
                 tab_stops: &[],
+                point_length: style.point_length,
                 ..ParagraphStyle::default()
             };
-            self.block.add_style(end, plain, DEFAULT_TAB_STOPS.to_vec());
+            let tab_stops = DEFAULT_TAB_STOPS.map(|stop| TabStop {
+                location: stop.location * style.point_length,
+                ..stop
+            });
+            self.block.add_style(end, plain, tab_stops.to_vec());
             return Some(());
         }
         let is_code = context.tab_stops == ContextTabStops::Code;
@@ -767,6 +772,7 @@ impl<'a> Builder<'a> {
             } else {
                 context.spacing_before
             },
+            point_length: style.point_length,
             ..ParagraphStyle::default()
         };
         context.text.set_line_height(&font, &mut paragraph);
