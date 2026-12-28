@@ -125,8 +125,11 @@ internal object CoreLibrary {
 
     external fun documentInstall(document: Long, job: Long)
 
-    /** Returns the places of the fragments and what lies behind them, as [DocumentPlaces] reads it. */
-    external fun documentPlaces(document: Long): ByteArray
+    /**
+     * Returns the places of the fragments in some heights and what lies behind them, as
+     * [DocumentPlaces] reads it.
+     */
+    external fun documentPlaces(document: Long, top: Int, bottom: Int): ByteArray
 
     /** Returns what a fragment draws, as [DrawingPlayer] reads it. */
     external fun documentDrawing(document: Long, serial: Long, top: Int): ByteArray

@@ -19,7 +19,7 @@ This table gives the decision of each section.
 | [Streaming](#streaming) | An append lays out its paragraph whole, because real paragraphs are too short for an incremental layout to pay for its code. |
 | [Threading](#threading) | The core owns no threads. A job's results commit on the main actor as one value, for each paragraph whose input is still current. |
 | [Drawing on iOS](#drawing-on-ios) | Core Graphics draws the text into tiles on the main thread, near the visible area. Ordinary layers in the scroll content hold the tiles, so a scroll moves them without drawing them again. |
-| [Drawing on Android](#drawing-on-android) | A render node for each fragment keeps its glyphs, and the system draws the nodes. |
+| [Drawing on Android](#drawing-on-android) | A render node for each fragment near the screen keeps its glyphs, and the system draws the nodes. |
 | [Selection](#selection-hit-testing-and-accessibility) | The system's selection and `UITextInput`, on geometry from the core. |
 | [Math](#math) | Formulas lay out in the core as pieces that the line breaker never splits, with the engine's own analysis off inside them, as the requests in Math.md ask. |
 | [Embedding in a host](#embedding-in-a-host) | Documents and their geometry, which the `Markdown` view is built on. |
@@ -428,7 +428,11 @@ Changing the alpha of the glyphs in the drawing was the alternative. It draws th
 
 A `MarkdownView` draws single glyphs, which the `Canvas` of Android can do from version 12 on. On Android 10 and 11 the view takes the room that the text needs and stays empty for now.
 
-The Android crate turns the lines of a [fragment](#text-elements-and-layout-fragments) into a list of glyphs, rectangles and lines, and Kotlin draws that list into a `RenderNode`. The view has one node for each fragment, and the system keeps what is in it. When the text grows, the view draws only the fragments that are new or changed, and a scroll draws none. The canvas of a bitmap cannot draw render nodes, so it gets the glyphs directly.
+The Android crate turns the lines of a [fragment](#text-elements-and-layout-fragments) into a list of glyphs, rectangles and lines, and Kotlin draws that list into a `RenderNode`. The system keeps what is in a node, so when the text grows, the view draws only the fragments that are new or changed.
+
+The fragments in the window and up to one window above and below it have a node each. A scroll draws nothing until less than half a window is left on the side that it moves to, and then the view draws the next part. When nothing on the screen has a node yet, as in the first frame or after a jump, the frame draws only the screen, and the next one adds the text around it. The canvas of a bitmap cannot draw render nodes, so it gets the glyphs directly.
+
+A node for a paragraph of about 500 characters takes 6 KB, and three screens of text take 18 to 53 KB. Android itself emptied the nodes of a window that no longer showed, within 250 ms, so the view does not listen for `onTrimMemory`. All of this was measured on emulators with Android 14 and 16 (2026-12-28).
 
 A point of the layout is a pixel on Android. The view gives the core a style whose sizes already follow the density of the screen and the text size of the reader. Baselines, cards and rules lie on whole pixels.
 
@@ -440,7 +444,7 @@ When the text above the screen gets its exact height, the text on the screen mus
 
 A paragraph with more than 8,192 UTF-16 code units of source takes too long for one frame, so its place stays empty until its job is done. On emulators with Android 14 and 16, where jobs took 4 and 12 times as long as usual, no frame of a fling, a far jump or a turn had an empty place in a text with paragraphs of 2,500 or 5,000 characters. With paragraphs of 20,000 characters, a far jump left it empty for 16 frames or more (2026-12-27).
 
-The view does not do everything yet. It draws the fragments outside the screen too. A formula shows its TeX source and an image its alternative text. A table that is too wide gets narrower columns, because it does not scroll yet. TalkBack cannot read the text, and a reader cannot select it or open its links.
+The view does not do everything yet. In a scrolling layout of Jetpack Compose, the text on the screen moves when text above it gets another height. A formula shows its TeX source and an image its alternative text. A table that is too wide gets narrower columns, because it does not scroll yet. TalkBack cannot read the text, and a reader cannot select it or open its links.
 
 ## Selection, hit testing and accessibility
 

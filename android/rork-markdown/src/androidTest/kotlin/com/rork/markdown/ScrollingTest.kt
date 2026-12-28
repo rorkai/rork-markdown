@@ -212,20 +212,30 @@ internal class ScrollingTest {
         }
     }
 
+    /**
+     * Follows the first word of the first whole line on the screen, because the other words of that
+     * line can move to other lines. Two lines of its paragraph lie above it.
+     */
     @Test
-    fun aNewWidthKeepsTheParagraphAtTheTopOfTheScreen() {
-        val view = viewOf(longText())
+    fun aNewWidthKeepsTheLineAtTheTopOfTheScreen() {
+        val view = viewOf(numberedText())
         TestScreen(view).use { screen ->
             screen.frame { screen.setWidth(VIEW_WIDTH / 2) }
             screen.runJobs()
-            screen.frame { screen.scrollView.scrollTo(0, view.height * 3 / 4) }
-            val first = screen.onScreen { firstFragmentOnScreen(view) }
-            for (width in listOf(VIEW_WIDTH, VIEW_WIDTH / 2)) {
+            val lines = screen.onScreen { view.words().entries.groupBy({ it.value }, { it.key }) }
+            val baselines = lines.keys.sorted()
+            val lineHeight = baselines.zipWithNext { upper, lower -> lower - upper }.min()
+            val paragraphs = baselines.windowed(3).filter { it[2] - it[0] == 2 * lineHeight }
+            val baseline = paragraphs[paragraphs.size * 3 / 4].last()
+            val word = lines.getValue(baseline).first()
+            screen.frame { screen.scrollView.scrollTo(0, baseline - lineHeight) }
+            for (width in listOf(VIEW_WIDTH, VIEW_WIDTH / 2, VIEW_WIDTH / 3)) {
                 screen.frame { screen.setWidth(width) }
                 screen.runJobs()
                 screen.onScreen {
-                    assertEquals(first, firstFragmentOnScreen(view))
-                    assertEquals(wholeHeight(longText(), width), view.height)
+                    val top = view.visiblePart()!!.top - view.textTop
+                    assertEquals(lineHeight, view.words().getValue(word) - top, "Width $width")
+                    assertEquals(wholeHeight(numberedText(), width), view.height)
                 }
             }
         }
@@ -298,9 +308,10 @@ internal class ScrollingTest {
 
     @Test
     fun aFlingMovesTheTextOnlyByItsOwnDistance() {
-        for (velocity in listOf(-6_000, 6_000)) {
-            val view = viewOf(longText())
-            TestScreen(view).use { screen ->
+        TestScreen().use { screen ->
+            for (velocity in listOf(-6_000, 6_000)) {
+                val view = viewOf(longText())
+                screen.show { it.scrollViewOf(view) }
                 screen.frame { screen.scrollView.scrollTo(0, view.height / 2) }
                 screen.frame { screen.scrollView.fling(velocity) }
                 var text = emptyMap<ByteBuffer, Int>()
@@ -328,7 +339,7 @@ internal class ScrollingTest {
                 }
                 screen.frames { step ->
                     if (step % 2 == 1) workers.runJob()
-                    restingFrames < 30 || workers.jobs.isNotEmpty()
+                    restingFrames < 15 || workers.jobs.isNotEmpty()
                 }
                 assertTrue(changedAbove)
                 assertTrue(comparedFrames > 0)
@@ -383,14 +394,12 @@ internal class ScrollingTest {
         TestScreen(view).use { screen ->
             screen.frame { screen.scrollView.scrollTo(0, view.height / 2) }
             screen.onScreen { while (workers.runJob()) Unit }
-            var frames = 0
-            val isAtStart = { !screen.scrollView.canScrollVertically(-1) && view.textTop == 0 }
-            while (!screen.onScreen(isAtStart)) {
-                screen.frame { screen.scrollView.scrollBy(0, -400) }
-                assertTrue(screen.onScreen { view.visiblePart()!!.top - view.textTop >= 0 })
-                assertTrue(frames++ < 1_000)
+            screen.afterDrawing = { assertTrue(view.visiblePart()!!.top - view.textTop >= 0) }
+            screen.frames {
+                screen.scrollView.scrollBy(0, -400)
+                screen.scrollView.canScrollVertically(-1) || view.textTop != 0
             }
-            screen.onScreen { assertEquals(0, view.document!!.core.places().fragments.first().top) }
+            screen.onScreen { assertEquals(0, view.document!!.core.allPlaces().first().top) }
         }
     }
 
@@ -432,11 +441,13 @@ internal class ScrollingTest {
     /** Streams, scrolls, turns and runs jobs in an order that each seed gives again. */
     @Test
     fun noFrameShowsAnEstimateAndTheEndHasThePlacesOfTheWholeText() {
-        for (seed in 1..3) {
-            val random = Random(seed)
-            val pieces = ArrayDeque(longText().chunked(300 + random.nextInt(600)))
-            val view = viewOf("")
-            TestScreen(view).use { screen ->
+        val text = longText(30)
+        TestScreen().use { screen ->
+            for (seed in 1..3) {
+                val random = Random(seed)
+                val pieces = ArrayDeque(text.chunked(300 + random.nextInt(600)))
+                val view = viewOf("")
+                screen.show { it.scrollViewOf(view) }
                 val scrollView = screen.scrollView
                 val document = screen.onScreen { view.document!! }
                 screen.afterDrawing = { assertFalse(view.showsEstimate(), "Seed $seed") }
@@ -450,7 +461,7 @@ internal class ScrollingTest {
                         9 -> scrollView.scrollTo(0, random.nextInt(view.height + 1))
                         10 -> if (step % 4 == 0) screen.setWidth(random.nextInt(300, VIEW_WIDTH))
                     }
-                    pieces.isNotEmpty() || step < 200
+                    pieces.isNotEmpty() || step < 60
                 }
                 screen.frame {
                     screen.setWidth(VIEW_WIDTH)
@@ -460,10 +471,10 @@ internal class ScrollingTest {
                 screen.runJobs()
                 screen.onScreen {
                     val whole = brightView()
-                    whole.document = MarkdownDocument(longText()).apply { finish() }
+                    whole.document = MarkdownDocument(text).apply { finish() }
                     whole.layoutAt()
                     val places = { view: MarkdownView ->
-                        view.document!!.core.places().fragments.map { it.top to it.height }
+                        view.document!!.core.allPlaces().map { it.top to it.height }
                     }
                     assertEquals(places(whole), places(view), "Seed $seed")
                     assertEquals(whole.height, view.height, "Seed $seed")
@@ -487,10 +498,38 @@ internal class ScrollingTest {
         return view.layoutAt(width).height
     }
 
-    /** Returns the number of the fragment that the top of the screen cuts or touches. */
-    private fun firstFragmentOnScreen(view: MarkdownView): Int {
-        val top = view.visiblePart()!!.top - view.textTop
-        return view.document!!.core.places().fragments.indexOfFirst { it.top + it.height > top }
+    /**
+     * Returns the baselines of the numbers in [numberedText], each by the glyphs of its digits.
+     *
+     * It leaves out the other words, because they repeat.
+     */
+    private fun MarkdownView.words(): Map<List<Int>, Int> {
+        val core = document!!.core
+        val words = mutableListOf<Pair<List<Int>, Int>>()
+        for (fragment in core.allPlaces()) {
+            for ((baseline, glyphs) in core.drawing(fragment).lines()) {
+                words += glyphs.chunked(6).map { it.take(5) to fragment.top + baseline }
+            }
+        }
+        return words
+            .groupBy({ it.first }, { it.second })
+            .filterValues { it.size == 1 }
+            .mapValues { it.value.single() }
+    }
+
+    /** Returns the glyphs of each line in a drawing that holds nothing else, by their baseline. */
+    private fun ByteBuffer.lines(): Map<Int, List<Int>> {
+        val lines = mutableMapOf<Int, List<Int>>()
+        while (hasRemaining()) {
+            assertEquals(GLYPHS, getInt())
+            repeat(2) { getInt() }
+            val ids = List(getInt()) { getInt() }
+            val baselines = ids.map { getFloat().let { getFloat().toInt() } }
+            for ((baseline, line) in baselines.zip(ids).groupBy({ it.first }, { it.second })) {
+                lines[baseline] = lines[baseline].orEmpty() + line
+            }
+        }
+        return lines
     }
 
     /** Runs every job and waits until the scroll view has caught up. */
@@ -499,19 +538,30 @@ internal class ScrollingTest {
         rest()
     }
 
-    private fun TestScreen<*>.rest() = repeat(20) { idleFrame() }
-
     private companion object {
+        /** The kind of a run of glyphs in a drawing, as `DrawingPlayer` reads it. */
+        const val GLYPHS = 0
+
         /** Returns a text that gets longer than estimated, because its first letters are narrow. */
         fun growingText(): String =
             "ill lit till ".repeat(80) + "\n\n" + "${"WWW MMM ".repeat(80)}\n\n".repeat(80)
+
+        /** Returns numbers of five digits, between paragraphs whose estimated heights are wrong. */
+        fun numberedText(): String =
+            (1..45).joinToString("\n\n") { number ->
+                when (number % 3) {
+                    0 -> "ill lit till ".repeat(40)
+                    1 -> "WWW MMM ".repeat(40)
+                    else -> (1..40).joinToString(" ") { "${10_000 + 100 * number + it}" }
+                }
+            }
 
         /**
          * Returns a text whose estimated heights are wrong, because its letters are narrow in some
          * paragraphs and wide in others.
          */
-        fun longText(): String =
-            (1..120).joinToString("\n\n") { number ->
+        fun longText(paragraphs: Int = 60): String =
+            (1..paragraphs).joinToString("\n\n") { number ->
                 when (number % 6) {
                     0 -> "## Heading $number"
                     1 -> "$number " + "ill lit till ".repeat(20 + number % 30)

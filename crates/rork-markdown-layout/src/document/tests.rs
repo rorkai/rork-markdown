@@ -344,6 +344,33 @@ fn markers_share_the_baseline_of_the_card_beside_them() {
 }
 
 #[test]
+fn a_space_between_blocks_has_only_the_neighbors_around_it() {
+    let mut page = Page::of("One\n\nTwo\n\nThree\n\nFour\n");
+    page.install_all();
+    let blocks = page.blocks();
+    let space = blocks[1].top + blocks[1].height + 1.0..blocks[2].top - 1.0;
+    let around = |neighbors| -> Vec<_> {
+        let blocks = page.layout.blocks_around(space.clone(), neighbors);
+        blocks.collect()
+    };
+    assert_eq!(around(0), []);
+    assert_eq!(around(1), blocks[1..3]);
+    assert_eq!(around(usize::MAX), blocks);
+}
+
+#[test]
+fn a_block_has_no_fragments_until_it_is_laid_out() {
+    let mut page = Page::of("One\n\n- Two\n- Three\n\nFour\n");
+    let list = page.blocks()[1].id;
+    assert_eq!(page.layout.fragments_of(list).count(), 0);
+    page.install(1, &height(LINE_HEIGHT));
+    let fragments: Vec<_> = page.layout.fragments_of(list).collect();
+    assert_eq!(fragments.len(), 2);
+    assert!(fragments[0].top < fragments[1].top);
+    assert_eq!(page.layout.fragments_of(u64::MAX).count(), 0);
+}
+
+#[test]
 fn results_for_an_earlier_text_or_width_change_nothing() {
     let mut page = Page::of("- One\n- Two\n");
     let earlier = page.result(0, &height(90.0));
