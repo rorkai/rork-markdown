@@ -453,9 +453,9 @@ impl MarkdownWriter<'_> {
     /// The Markdown can start or end with white space. The backslash before an escaped character
     /// stays, although no record holds it.
     ///
-    /// A line break at the start of an element stays if the block has text before it and the
-    /// element has text after it. One at the end of an element goes away, and so does a `<br>` tag
-    /// at the start of formatted text in a table cell.
+    /// A hard line break at the start of an element stays if the selection holds text of the block
+    /// before it and text of the element after it. One at the end of an element goes away. In a
+    /// paragraph with the text of a table cell, a `<br>` tag goes away at both ends of an element.
     ///
     /// Italic text inside italic text looks the same as the text around it, and so does struck text
     /// inside struck text. At the start or the end of that text its delimiters would join with
