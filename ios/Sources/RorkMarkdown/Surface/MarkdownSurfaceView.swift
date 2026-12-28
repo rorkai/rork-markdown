@@ -4254,6 +4254,12 @@ private final class ScrollAnchor {
     /// undid none.
     private var heightAtUndoneMove: CGFloat?
 
+    /// Whether the app has just scrolled a collection view to its end, and the rows have not taken
+    /// their heights since.
+    ///
+    /// UIKit stops a scroll to a later row there while it has only estimated the rows.
+    private var isScrollToEndUnfinished = false
+
     /// The recognizer that tells when a finger lands on the scroll view and when the last one lifts.
     private weak var touchRecognizer: TouchDownRecognizer?
 
@@ -5077,8 +5083,9 @@ private final class ScrollAnchor {
     ///
     /// UIKit also moves the offset first when it finishes a scroll by the app to a row below others
     /// that it has only estimated (iOS 26.5 simulator, 2026-12-28). Until then, that scroll stops at the
-    /// end of the content, as if the reader followed it. The rows above do not account for such a
-    /// move, and the reader does not follow the end if the offset is above it at the new size.
+    /// end of the content, as if the reader followed it. If the offset is above the new end, the
+    /// reader does not follow it. A reader who was at the end before does, because the app can add a
+    /// row below them while one above grows.
     ///
     /// A table view moves its offset first too, when rows above the reader take new heights and when
     /// it scrolls to a row below others that it has only estimated. Whether the reader is at its end
@@ -5148,13 +5155,14 @@ private final class ScrollAnchor {
                 isTextBelowBar = earlier.isTextBelowBar
                 viewWithText?.layout?.anchor = earlier.anchor
                 rowCount = earlier.rowCount
-            } else if earlier.followsEnd, followsEnd {
+            } else if earlier.followsEnd, isScrollToEndUnfinished {
                 take(from: list)
             }
         }
         recognizedGrowth = 0
         let growth = scrollView.contentSize.height - heightBeforeResize
         if growth != 0 {
+            isScrollToEndUnfinished = false
             if scrollsAfterContentGrows || isSettlingAtNewWidth {
                 scrollsAfterContentGrows = false
                 returnToEnd()
@@ -5669,6 +5677,7 @@ private final class ScrollAnchor {
     ///
     /// All checks allow for a point, because UIKit rounds the offset to whole pixels.
     private func take(from scrollView: UIScrollView) {
+        let followedEnd = followsEnd
         offset = scrollView.contentOffset.y
         viewAtEarlierWidth = nil
         let end = Self.end(of: scrollView, growth: 0)
@@ -5683,11 +5692,27 @@ private final class ScrollAnchor {
         } else {
             followsEnd = followsEnd && isMovedByReader && offset >= lastEnd - 1
         }
+        isScrollToEndUnfinished = false
+        if scrollView is UICollectionView, followsEnd, !followedEnd, !isMovedByReader {
+            waitForEndOfScroll()
+        }
         takesNextChange = false
         viewWithText = nil
         anchorBeforeMove = nil
         offsetBeforeMove = nil
         width = scrollView.bounds.width
+    }
+
+    /// Notes that UIKit can still finish a scroll by the app, which it does in the next layout pass.
+    ///
+    /// That pass can run in the next frame, after its display links, so the note ends a frame later.
+    private func waitForEndOfScroll() {
+        isScrollToEndUnfinished = true
+        NextFrame.main.schedule { [weak self] in
+            NextFrame.main.schedule {
+                self?.isScrollToEndUnfinished = false
+            }
+        }
     }
 
     /// Takes the place from the scroll view if its offset moved without a notification, as it

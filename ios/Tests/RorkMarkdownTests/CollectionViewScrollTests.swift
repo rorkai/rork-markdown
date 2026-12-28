@@ -184,9 +184,38 @@ func readerFollowsTheEndAfterTheAppScrollsToTheLastRow() async throws {
     let list = try await ListWithRowsAroundADocument()
     list.scrollToEnd()
 
-    list.grow([2: 300, 3: 1_000], andMoveOffsetBy: 1_300)
+    list.grow([3: 20], andMoveOffsetBy: 20)
     try #require(abs(list.view.contentOffset.y - list.end) < 1)
-    await list.stream(titled(40))
+    try #require(list.distanceFromTop(ofRow: 2) > 0)
+    await list.stream(titled(9))
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
+@MainActor
+@Test("A reader follows the end after a row grows below them and the app scrolls to the new end")
+func readerFollowsTheEndThatTheAppScrollsToAfterARowGrew() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+
+    await list.layoutDocument { $0.update(text: titled(9), isComplete: false) }
+    list.grow([3: 20])
+    try #require(list.end - list.view.contentOffset.y > 19)
+    list.view.contentOffset.y = list.end
+    list.resizeDocument()
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
+/// The new row has no cell in that layout pass, so the rows on screen do not tell its height.
+@MainActor
+@Test("A reader follows the end after a row above them grows and the app adds one below")
+func readerFollowsTheEndAfterTheAppAddsARowBelow() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    await list.waitForFrames(2)
+
+    list.grow([1: 44], addingBelow: 52)
+    try #require(list.distanceFromTop(ofRow: 2) > 0)
+    await list.stream(titled(9))
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
 }
 
@@ -1131,6 +1160,17 @@ private final class ListWithRowsAroundADocument {
         window.layoutIfNeeded()
     }
 
+    /// Waits until the display has shown a number of frames.
+    func waitForFrames(_ count: Int) async {
+        for _ in 0..<count {
+            await withCheckedContinuation { continuation in
+                NextFrame.main.schedule {
+                    continuation.resume()
+                }
+            }
+        }
+    }
+
     /// Scrolls until only the last points of a row show at the top of the screen.
     func scrollToEnd(of row: Int, showing points: CGFloat) {
         view.contentOffset.y = layout.top(ofRow: row + 1) - points
@@ -1171,12 +1211,22 @@ private final class ListWithRowsAroundADocument {
     /// UIKit first moves the offset by the growth of the rows that begin at or above the top of the
     /// visible area. It does not move it for a row above that comes on screen only while other rows
     /// take their heights.
-    func grow(_ growth: [Int: CGFloat], movingOffsetFor rows: Set<Int> = [0, 1, 2, 3]) {
+    ///
+    /// - Parameters:
+    ///   - growth: The points by which each row grows.
+    ///   - rows: The rows for which UIKit moves the offset.
+    ///   - heightBelow: The height of new content below the rows.
+    func grow(
+        _ growth: [Int: CGFloat],
+        movingOffsetFor rows: Set<Int> = [0, 1, 2, 3],
+        addingBelow heightBelow: CGFloat = 0
+    ) {
         let top = view.contentOffset.y + view.contentInset.top
         let distance =
             growth
             .filter { rows.contains($0.key) && layout.top(ofRow: $0.key) <= top }
             .reduce(0) { $0 + $1.value }
+        layout.heightBelow += heightBelow
         grow(growth, andMoveOffsetBy: distance)
     }
 
@@ -1394,8 +1444,11 @@ private enum GrowthOrder: CaseIterable {
 private final class RowLayout: UICollectionViewLayout {
     var heights: [CGFloat] = []
 
+    /// The height of the content below the rows.
+    var heightBelow: CGFloat = 0
+
     override var collectionViewContentSize: CGSize {
-        CGSize(width: 320, height: top(ofRow: heights.count))
+        CGSize(width: 320, height: top(ofRow: heights.count) + heightBelow)
     }
 
     /// Returns the distance from the top of the content to a row, or to its end for the number of
