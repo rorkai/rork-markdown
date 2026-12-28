@@ -1077,7 +1077,7 @@ package final class DocumentLayout {
     /// The cards that a view asked for since the document last changed, by the ids of their blocks.
     ///
     /// A view reads the cards on the screen in every frame of a scroll. The widest line of a code
-    /// block can be in any of its fragments.
+    /// block can be in any of its fragments, while each row of a table has the columns of all rows.
     private var knownCards: [UInt64: Card] = [:]
 
     private func card(of block: RmdPlacedBlock) -> Card {
@@ -1091,26 +1091,29 @@ package final class DocumentLayout {
 
     private func makeCard(of block: RmdPlacedBlock) -> Card {
         let columns = cardColumns(of: block)
-        let fragments = core.fragments(ofBlock: block.id)
-        let first = fragments.first?.layout
-        let formula = block.card == RMD_CARD_FORMULA ? first as? CoreBlockLayout : nil
+        let first = core.laidOutElement(
+            LayoutFragmentID(block: block.id, version: block.version, index: block.first_fragment)
+        )
+        let formula = block.card == RMD_CARD_FORMULA ? first?.layout as? CoreBlockLayout : nil
         let left = formula?.drawingBounds.minX ?? columns.lowerBound
-        let contentWidth = fragments.reduce(0) { max($0, $1.layout.contentWidth) }
         let content =
-            (first as? TableRowLayout)?.columns.extent
-            ?? left..<max(columns.upperBound, contentWidth)
+            (first?.layout as? TableRowLayout)?.columns.extent
+            ?? left..<max(columns.upperBound, contentWidth(of: block))
         let showsInkBesideDocument =
             formula != nil && block.coreStyle?.text.style.mathBlockBackground == nil
         let edge = showsInkBesideDocument ? content.lowerBound : columns.lowerBound
         let isCode = block.card == RMD_CARD_CODE
-        let firstElement = fragments.first.flatMap { core.laidOutElement($0.id)?.element }
         return Card(
             content: content,
             extent: content.clamped(to: edge..<columns.upperBound),
             language: isCode ? core.elements(of: block).codeLanguage : nil,
             hasCode: isCode && block.first_fragment == 0
-                && (firstElement?.records.count ?? 0) > 1
+                && (first?.element.records.count ?? 0) > 1
         )
+    }
+
+    private func contentWidth(of block: RmdPlacedBlock) -> CGFloat {
+        core.fragments(ofBlock: block.id).reduce(0) { max($0, $1.layout.contentWidth) }
     }
 
     /// Returns the part of the document's width that the card of a block can take, in points from
