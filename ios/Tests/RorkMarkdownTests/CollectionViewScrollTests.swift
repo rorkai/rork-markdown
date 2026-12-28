@@ -976,6 +976,174 @@ func readerAtTheEndFollowsRowsAtANewWidth() async throws {
     #expect(list.view.contentOffset.y == offset)
 }
 
+/// UIKit does not always move the offset for a row above that takes its exact height.
+///
+/// The views would do it then for any other reader.
+@MainActor
+@Test(
+    "Only the app moves a list to its end if it glides there while a document above takes its height",
+    arguments: [true, false]
+)
+func appGlidesToTheEndWhileADocumentAboveGrows(listMovesForTheRow: Bool) async throws {
+    let list = try await ListWithRowsAroundADocument(leavesEndToHost: true)
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    let start = list.view.contentOffset.y
+    list.grow([3: 300])
+    try #require(list.view.contentOffset.y == start && list.end > start + 299)
+
+    for step in 0..<12 {
+        list.view.contentOffset.y += (list.end - list.view.contentOffset.y) / 4
+        list.resizeDocument()
+        let offset = list.view.contentOffset.y
+        var growth: CGFloat = 0
+        if step == 4 {
+            let height = list.heightOfDocument
+            var style = TextSize.standard.style
+            style.headingPadding[0].top += 40
+            await list.layoutDocument { $0.layout.setStyle(style) }
+            list.resizeDocumentView()
+            growth = list.heightOfDocument - height
+            try #require(growth > 1)
+            list.grow([2: growth], movingOffsetFor: listMovesForTheRow ? [2] : [])
+        }
+        list.resizeDocument()
+        await mainRunLoopSleeps(times: 1)
+        let distance = list.view.contentOffset.y - offset
+        #expect(abs(distance - (listMovesForTheRow ? growth : 0)) < 1)
+    }
+    #expect(list.end - list.view.contentOffset.y < 20)
+}
+
+/// UIKit moves the offset by the growth of a row that begins above the screen, so an app that glides
+/// to the end undoes that first, at once or in the next frame.
+@MainActor
+@Test(
+    "Only the app moves a list to its end if it undoes the list's own move for a long document",
+    arguments: [false, true]
+)
+func appThatUndoesTheMoveForALongDocumentGlidesToTheEnd(undoesLater: Bool) async throws {
+    let list = try await ListWithRowsAroundADocument(leavesEndToHost: true)
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    var offset = list.view.contentOffset.y
+    for count in [42, 44, 46] {
+        await list.stream(titled(count))
+        try #require(list.view.contentOffset.y > offset + 1)
+        if undoesLater {
+            await mainRunLoopSleeps(times: 2)
+        }
+        list.view.contentOffset.y = offset
+        list.grow([0: 60], movingOffsetFor: [])
+        #expect(abs(list.view.contentOffset.y - offset) < 1)
+        offset += (list.end - offset) / 4
+        list.view.contentOffset.y = offset
+    }
+}
+
+@MainActor
+@Test("A list keeps the text of a reader who left the end, although the app follows the end itself")
+func readerWhoLeftTheEndKeepsTheirTextIfTheAppFollowsTheEnd() async throws {
+    let list = try await ListWithRowsAroundADocument(leavesEndToHost: true)
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    await list.stream(titled(44))
+    list.view.contentOffset.y -= 200
+    let distance = list.distanceFromTop(ofRow: 2)
+    try #require(distance < 0)
+    for count in [48, 52] {
+        await list.stream(titled(count))
+        #expect(abs(list.distanceFromTop(ofRow: 2) - distance) < 1)
+    }
+}
+
+@MainActor
+@Test("Only the app moves a list to its end after a row above got shorter on the way there")
+func appGlidesOnAfterARowAboveGotShorter() async throws {
+    let list = try await ListWithRowsAroundADocument(leavesEndToHost: true)
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.grow([3: 300])
+    list.grow([0: -80])
+    list.view.contentOffset.y += 20
+    let offset = list.view.contentOffset.y
+    var style = TextSize.standard.style
+    style.headingPadding[0].top += 40
+    await list.layoutDocument { $0.layout.setStyle(style) }
+    list.resizeDocumentView()
+    #expect(abs(list.view.contentOffset.y - offset) < 1)
+}
+
+/// The reader stays below the last end, so only their finger tells that they leave the way to the new one.
+@MainActor
+@Test("A list keeps the text of a reader who scrolls up slowly while the app glides to the end")
+func readerWhoScrollsUpDuringAGlideKeepsTheirText() async throws {
+    let list = try await ListWithRowsAroundADocument(leavesEndToHost: true)
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.grow([3: 300])
+    list.view.contentOffset.y += 100
+    list.view.touchDown()
+    for _ in 0..<40 {
+        list.view.contentOffset.y -= 0.5
+    }
+    list.view.isTouched = false
+    let offset = list.view.contentOffset.y
+    var style = TextSize.standard.style
+    style.headingPadding[0].top += 40
+    await list.layoutDocument { $0.layout.setStyle(style) }
+    list.resizeDocumentView()
+    #expect(list.view.contentOffset.y > offset + 10)
+}
+
+@MainActor
+@Test("Only the app moves a list to its end if it undoes the list's move for buttons in a row")
+func appThatUndoesTheMoveForButtonsGlidesToTheEnd() async throws {
+    let list = try await ListWithRowsAroundADocument(leavesEndToHost: true)
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.grow([3: 100])
+    let offset = list.view.contentOffset.y
+    list.addContentToTheRow(height: 40, isAbove: false, isCentered: true)
+    await mainRunLoopSleeps(times: 2)
+    list.view.contentOffset.y = offset
+    var style = TextSize.standard.style
+    style.headingPadding[0].top += 40
+    await list.layoutDocument { $0.layout.setStyle(style) }
+    list.resizeDocumentView()
+    #expect(abs(list.view.contentOffset.y - offset) < 1)
+}
+
+/// The list also gives its end back if a document does not get its height soon after the turn.
+@MainActor
+@Test("A list stays at its end in a turn in which a document grows, and then leaves it to the app")
+func listStaysAtItsEndDuringATurnAndThenLeavesItToTheApp() async throws {
+    let list = try await ListWithRowsAroundADocument(leavesEndToHost: true)
+    list.scrollToEnd()
+    UIView.animate(withDuration: 3_600) {
+        list.setWidth(300)
+    }
+    list.grow([3: 20])
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+    await list.stream(titled(9))
+    await mainRunLoopSleeps(times: 2)
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+
+    list.waitForEditOfTheDocument()
+    list.view.layer.removeAllAnimations()
+    for _ in 0..<35 {
+        await withCheckedContinuation { continuation in
+            NextFrame.main.schedule {
+                continuation.resume()
+            }
+        }
+    }
+    let offset = list.view.contentOffset.y
+    await list.stream(titled(10))
+    try #require(list.distanceFromTop(ofRow: 2) > 0)
+    #expect(list.view.contentOffset.y == offset)
+}
+
 @MainActor
 @Test("A document that stopped a return to the end leaves the next animated scroll alone")
 func documentLeavesAnAnimatedScrollAfterAReturnToTheEndAlone() async throws {
@@ -1132,7 +1300,7 @@ private final class ListWithDocument {
 /// Row 3 can hold another document.
 @MainActor
 private final class ListWithRowsAroundADocument {
-    let view: UICollectionView
+    let view: TouchedCollectionView
     private let layout = RowLayout()
     private let surface = MarkdownSurfaceView()
     private let surfaceBelow = MarkdownSurfaceView()
@@ -1156,15 +1324,17 @@ private final class ListWithRowsAroundADocument {
     private var offsetToRestore: CGFloat?
     private var contentSizeObservation: NSKeyValueObservation?
 
-    init(hasDocumentBelow: Bool = false) async throws {
+    init(hasDocumentBelow: Bool = false, leavesEndToHost: Bool = false) async throws {
         window = try makeWindow()
-        view = UICollectionView(
+        view = TouchedCollectionView(
             frame: CGRect(x: 0, y: 0, width: 320, height: 480),
             collectionViewLayout: layout
         )
         view.contentInsetAdjustmentBehavior = .never
+        surface.leavesEndToHost = leavesEndToHost
         surface.keepsVisibleContentInPlace = true
         surface.layout = document.layout
+        surfaceBelow.leavesEndToHost = leavesEndToHost
         surfaceBelow.keepsVisibleContentInPlace = true
         surfaceBelow.layout = documentBelow.layout
         let cell = UICollectionView.CellRegistration<UICollectionViewCell, Int> {
@@ -1321,6 +1491,11 @@ private final class ListWithRowsAroundADocument {
     func change(_ update: (DocumentStorage) -> Void, rowMovesFirst: Bool = false) async {
         await layoutDocument(update)
         resizeDocument(rowMovesFirst: rowMovesFirst)
+    }
+
+    /// Makes the document wait for an edit, so that its height counts as open until its text changes.
+    func waitForEditOfTheDocument() {
+        document.layout.waitForEdit()
     }
 
     /// Changes the document and waits for its layout, but leaves its view and its row as they are.
@@ -1500,6 +1675,21 @@ private final class ListWithRowsAroundADocument {
         surface.frame.origin.y = topOfDocument
         surface.setNeedsLayout()
         window.layoutIfNeeded()
+    }
+}
+
+/// A collection view that counts as touched while a test says so, because a test cannot make a touch.
+private final class TouchedCollectionView: UICollectionView {
+    var isTouched = false
+
+    override var isTracking: Bool { isTouched }
+
+    /// Starts a touch that lands in the collection view and stays there.
+    func touchDown() {
+        isTouched = true
+        for case let recognizer as TouchDownRecognizer in gestureRecognizers ?? [] {
+            recognizer.touchesBegan([], with: UIEvent())
+        }
     }
 }
 

@@ -1393,7 +1393,7 @@ package final class DocumentLayout {
     }
 
     /// Whether no layout job, highlighter call or build for a renderer runs or waits.
-    private var isIdle: Bool {
+    var isIdle: Bool {
         !isPerformingLayout && pending.isEmpty && codeHighlighting.isIdle
             && !customBlockViews.isBuilding && awaitedText == nil && !awaitsEdit
             && firstScreenGeneration == nil

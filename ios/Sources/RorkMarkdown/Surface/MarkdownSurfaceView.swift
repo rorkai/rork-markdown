@@ -116,6 +116,18 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
+    /// Whether the host scrolls to the end of the content as the document grows.
+    ///
+    /// The view then leaves the scroll view alone while the reader is at the end, except after a new
+    /// width. In a table view, ``keepsVisibleContentInPlace`` has no effect then.
+    package var leavesEndToHost = false {
+        didSet {
+            if leavesEndToHost != oldValue {
+                updateScrollAnchor()
+            }
+        }
+    }
+
     /// Whether the view lays out the document or updates its layers, so that it reports a change of
     /// the document once that work is done.
     private var isUpdatingLayers = false
@@ -932,7 +944,7 @@ package final class MarkdownSurfaceView: UIView {
         } else if startsTurnAtEnd {
             scrollAnchor.endVerticalMoves(in: list)
             scrollAnchor.slideToEnd(of: list)
-        } else if takesHeightsAtOnce, !list.startsWidthAnimation {
+        } else if takesHeightsAtOnce, !list.startsWidthAnimation, movesOffset {
             scrollAnchor.endVerticalMoves(in: list)
         }
         takesHeightsAtOnce =
@@ -1247,6 +1259,17 @@ package final class MarkdownSurfaceView: UIView {
     fileprivate func returnToScrollAnchor() {
         pendingShift = pendingShift ?? 0
         setNeedsLayout()
+    }
+
+    /// Whether the document, the view or its row is about to take another height.
+    ///
+    /// A height that stays an estimate until the reader scrolls does not count, such as the one of a
+    /// code block far above that a view of the app shows.
+    fileprivate var awaitsHeight: Bool {
+        window != nil
+            && (layout?.isIdle == false || layout?.keepsHeightsOffScreen == true
+                || pendingShift != nil || growthBeforeCell != 0 || isRowHeightCheckScheduled
+                || isWaiting)
     }
 
     /// Whether the view sets the offset of the enclosing scroll view after a change of the
@@ -1746,11 +1769,14 @@ package final class MarkdownSurfaceView: UIView {
     /// on, and leaves the place that the view shared before.
     private func updateScrollAnchor() {
         scrollAnchor?.remove(self)
-        guard keepsVisibleContentInPlace, let scrollView else {
+        guard keepsVisibleContentInPlace, let scrollView,
+            !leavesEndToHost || !(scrollView is UITableView)
+        else {
             scrollAnchor = nil
             return
         }
         let anchor = ScrollAnchor.shared(by: scrollView)
+        anchor.leavesEndToHost = leavesEndToHost
         anchor.add(self, in: scrollView)
         scrollAnchor = anchor
     }
@@ -4236,12 +4262,42 @@ private final class ScrollAnchor {
     /// then.
     private(set) var followsEnd = false
 
+    /// Whether the host scrolls to the end of the content as documents grow, and the views do so only
+    /// after a new width.
+    var leavesEndToHost = false
+
+    /// Whether the views keep a reader at the end there after a new width, although the host scrolls
+    /// to the end otherwise.
+    ///
+    /// The documents take their exact heights for the width in several steps, and some of them only
+    /// after UIKit has animated the turn. All of these steps belong to the turn.
+    private var keepsEndAtNewWidth = false
+
+    /// The frames after UIKit's animation in which the views still wait for heights.
+    ///
+    /// A document that gets new text all the time is never done, and neither is one whose highlighter
+    /// takes long. The host has its end back after these frames then.
+    private static let mostFramesAfterTurn = 30
+
+    /// The frames that are left until the host has its end back.
+    private var framesLeftInTurn = 0
+
     /// The end of the content when the reader was last at it or past it.
     ///
     /// The content can grow later, before a view has scrolled for it. A growth under a finger does
     /// not raise it, even if the scroll view is at the new end, because SwiftUI moves a `List` there
     /// for a moment before the finger moves it back (iOS 27.2 simulator, 2026-12-24).
+    ///
+    /// If the host scrolls to the end, a move of UIKit to a new end raises it only after a tenth of a
+    /// second, because the host can undo the move and glide there itself.
     private var lastEnd: CGFloat = 0
+
+    /// An offset at the end and the time at which the content changed there, if the host scrolls to the
+    /// end and the scroll view has not been above it at a change since.
+    private var earlierEnd: (offset: CGFloat, time: CFTimeInterval)?
+
+    /// The largest offset since the reader last took hold of the scroll view.
+    private var largestOffsetOfReader: CGFloat = 0
 
     /// Whether a scroll view that bounces back has moved to its new end as its content grew.
     private var movedToEndInBounce = false
@@ -4577,7 +4633,7 @@ private final class ScrollAnchor {
     func remove(_ view: MarkdownSurfaceView) {
         views.remove(view)
         stopMovingWithText(of: view)
-        if !view.keepsVisibleContentInPlace, views.allObjects.isEmpty {
+        if !view.keepsVisibleContentInPlace || view.leavesEndToHost, views.allObjects.isEmpty {
             pendingLayout = nil
         }
     }
@@ -4589,6 +4645,8 @@ private final class ScrollAnchor {
         movedToEndInBounce = false
         followsOtherContent = false
         pendingLayout = nil
+        takeUnobservedScroll(in: scrollView)
+        largestOffsetOfReader = scrollView.contentOffset.y
         take(from: scrollView)
         observedOffset = scrollView.contentOffset.y
         for view in views.allObjects {
@@ -4602,7 +4660,9 @@ private final class ScrollAnchor {
     /// No view scrolls if the reader is still at the end. A scroll while text is selected would end
     /// following, although the document has not changed.
     private func readerLetGo(of scrollView: UIScrollView) {
-        let end = Self.end(of: scrollView, growth: 0)
+        let end =
+            leavesEndToHost && !keepsEndAtNewWidth
+            ? scrollView.contentOffset.y : Self.end(of: scrollView, growth: 0)
         isAboveEndAfterTouch = scrollView.contentOffset.y < end - 1
         if isAboveEndAfterTouch {
             returnToEnd()
@@ -4658,6 +4718,9 @@ private final class ScrollAnchor {
     /// A new width can also take a reader above the end of a table view to its end, because the
     /// content gets shorter. At the next width, that reader is one at the end.
     func takeNewWidth(of scrollView: UIScrollView) {
+        if leavesEndToHost, width.map({ $0 != scrollView.bounds.width }) ?? false {
+            keepEndAtNewWidth(of: scrollView)
+        }
         guard isAtOtherWidth(than: scrollView) else {
             width = scrollView.bounds.width
             noteWhetherAtEnd(of: scrollView)
@@ -4704,6 +4767,41 @@ private final class ScrollAnchor {
         Task { [weak self] in
             self?.isSettlingAtNewWidth = false
             self?.distanceMovedToEarlyEnd = 0
+        }
+    }
+
+    /// Keeps a reader at the end there until the documents have their heights for a new width and UIKit
+    /// has finished its animation.
+    private func keepEndAtNewWidth(of scrollView: UIScrollView) {
+        if !scrollView.isListOrTable {
+            returnToEnd()
+        }
+        framesLeftInTurn = Self.mostFramesAfterTurn
+        guard !keepsEndAtNewWidth else {
+            return
+        }
+        keepsEndAtNewWidth = true
+        endTurn(of: scrollView)
+    }
+
+    /// Gives the end back to the host once no document waits for a height, or after
+    /// ``mostFramesAfterTurn`` without UIKit's animation of the turn.
+    private func endTurn(of scrollView: UIScrollView) {
+        NextFrame.main.schedule { [weak self, weak scrollView] in
+            guard let self else {
+                return
+            }
+            framesLeftInTurn -= 1
+            if let scrollView, scrollView.animatesWidth {
+                framesLeftInTurn = Self.mostFramesAfterTurn
+                endTurn(of: scrollView)
+            } else if let scrollView, framesLeftInTurn > 0,
+                views.allObjects.contains(where: \.awaitsHeight)
+            {
+                endTurn(of: scrollView)
+            } else {
+                keepsEndAtNewWidth = false
+            }
         }
     }
 
@@ -5143,6 +5241,9 @@ private final class ScrollAnchor {
     ///   - isPrior: Whether the size is about to change. Otherwise it has changed.
     func contentSizeChanges(in scrollView: UIScrollView, isPrior: Bool) {
         guard !isPrior else {
+            if leavesEndToHost, followsEnd {
+                noteEnd(of: scrollView)
+            }
             if let table = scrollView as? UITableView {
                 noteAnimation(of: table)
                 returnToEndAfterLayout(of: table)
@@ -5205,11 +5306,14 @@ private final class ScrollAnchor {
             }
         }
         recognizedGrowth = 0
+        if leavesEndToHost, followsEnd {
+            lastEnd = min(lastEnd, scrollView.contentOffset.y)
+        }
         let growth = scrollView.contentSize.height - heightBeforeResize
         if growth != 0 {
             isScrollToEndUnfinished =
                 isScrollToEndUnfinished && scrollView.contentOffset.y >= end - 1
-            if scrollsAfterContentGrows || isSettlingAtNewWidth {
+            if scrollsAfterContentGrows || isSettlingAtNewWidth || keepsEndAtNewWidth {
                 scrollsAfterContentGrows = false
                 returnToEnd()
             } else if followsOtherContent {
@@ -5571,20 +5675,46 @@ private final class ScrollAnchor {
         }
         followsEnd = followsEnd && !hasSelection
         observedOffset = current
+        if leavesEndToHost, followsEnd {
+            noteEnd(of: scrollView)
+        }
+    }
+
+    /// Raises ``lastEnd`` to an offset at the end where the host has left the scroll view for a tenth of a
+    /// second.
+    private func noteEnd(of scrollView: UIScrollView) {
+        let end = Self.end(of: scrollView, growth: 0)
+        let current = min(scrollView.contentOffset.y, end)
+        guard current >= end - 1 else {
+            earlierEnd = nil
+            return
+        }
+        let now = CACurrentMediaTime()
+        if let earlierEnd {
+            guard now - earlierEnd.time > 0.1 else {
+                return
+            }
+            lastEnd = max(lastEnd, min(earlierEnd.offset, current))
+        }
+        earlierEnd = (current, now)
     }
 
     /// Returns whether the Markdown views set the offset of the scroll view after their changes.
     ///
     /// A table view moves its own offset as the estimated heights of its rows become exact, so the
-    /// views move it only for a reader who follows the end and has no finger on it.
+    /// views move it only for a reader who follows the end and has no finger on it. If the host scrolls
+    /// to the end, that reader is the one for whom the views do not move a scroll view.
     ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
     ///   - hasSelection: Whether the reader has selected text, which ends following the end.
-    /// - Returns: `true` for every scroll view that is not a table view.
+    /// - Returns: `true` for every scroll view that is not a table view, unless the host moves it.
     func movesOffset(of scrollView: UIScrollView, hasSelection: Bool) -> Bool {
-        !(scrollView is UITableView)
-            || (followsEnd && !hasSelection && !isTouched(scrollView))
+        let movesToEnd = followsEnd && !hasSelection && !isTouched(scrollView)
+        guard !(scrollView is UITableView) else {
+            return movesToEnd
+        }
+        return !(leavesEndToHost && movesToEnd) || keepsEndAtNewWidth
     }
 
     /// Returns the content offset that the Markdown views scroll to after their changes.
@@ -5703,6 +5833,7 @@ private final class ScrollAnchor {
         if isTouched(scrollView) || isAboveEndAfterTouch && scrollView.isDecelerating {
             offset += shift
             lastEnd += shift
+            largestOffsetOfReader += shift
         } else {
             offset = followsEnd ? target : offset + shift
             lastEnd = Self.end(of: scrollView, growth: 0)
@@ -5736,12 +5867,16 @@ private final class ScrollAnchor {
     /// last end that they were at. A reader who was above the end when the finger lifted also
     /// leaves it once the scroll view decelerates upward.
     ///
+    /// If the host scrolls to the end, it can be on its way there for many frames. A reader then
+    /// leaves the end with any scroll up, and the host with one to above the last end.
+    ///
     /// All checks allow for a point, because UIKit rounds the offset to whole pixels.
     private func take(from scrollView: UIScrollView) {
         offset = scrollView.contentOffset.y
         viewAtEarlierWidth = nil
         let end = Self.end(of: scrollView, growth: 0)
         let isMovedByReader = isTouched(scrollView) || scrollView.isDecelerating
+        largestOffsetOfReader = max(largestOffsetOfReader, offset)
         if offset >= end - 1, isMovedByReader || offset <= end + 1 {
             followsEnd = !Self.isTableViewAtTop(scrollView)
             lastEnd = end
@@ -5749,6 +5884,9 @@ private final class ScrollAnchor {
         } else if isAboveEndAfterTouch {
             followsEnd =
                 followsEnd && scrollView.isDecelerating && offset >= observedOffset ?? offset
+        } else if leavesEndToHost {
+            followsEnd =
+                followsEnd && offset >= (isMovedByReader ? largestOffsetOfReader : lastEnd) - 1
         } else {
             followsEnd = followsEnd && isMovedByReader && offset >= lastEnd - 1
         }

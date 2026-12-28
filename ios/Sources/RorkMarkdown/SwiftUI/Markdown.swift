@@ -90,9 +90,9 @@ import UIKit
 /// as the text grows, until the reader scrolls. Otherwise the view scrolls it by the distance
 /// that a change moves the text at the top of the visible area, so the text the reader sees stays
 /// where it is. A `UITableView` sets its content offset itself, so there the view only keeps
-/// showing the end, and only once the reader or the app has scrolled to it. If the host sets the
-/// content offset itself, turn this off with
-/// ``SwiftUICore/View/markdownScrollAdjustmentDisabled(_:)``.
+/// showing the end, and only once the reader or the app has scrolled to it. If your app sets the
+/// content offset itself, choose what it leaves to the view with
+/// ``SwiftUICore/View/markdownScrollAdjustment(_:)``.
 public struct Markdown: View {
     private let content: MarkdownContent
 
@@ -235,7 +235,9 @@ private struct MarkdownSurface: UIViewRepresentable {
     }
 
     func updateUIView(_ view: MarkdownSurfaceView, context: Context) {
-        view.keepsVisibleContentInPlace = !context.environment.markdownDisablesScrollAdjustment
+        let scrollAdjustment = context.environment.markdownScrollAdjustment
+        view.leavesEndToHost = scrollAdjustment.leavesEndToHost
+        view.keepsVisibleContentInPlace = scrollAdjustment.keepsScrollPosition
         let document = context.coordinator.update(content, environment: context.environment)
         view.setsDocumentWidth = !context.coordinator.showsHostDocument
         if view.layout !== document.layout {

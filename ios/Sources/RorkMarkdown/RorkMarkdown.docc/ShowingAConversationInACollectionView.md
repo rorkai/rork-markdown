@@ -188,11 +188,32 @@ let reader = UIHostingController(
 Add the controller as a child and put its view behind the collection view. It draws nothing, and
 SwiftUI updates it when the reader changes the text size.
 
+### Follow the end in your own way
+
+The Markdown views scroll to the end at once when a reply gets another line. If your app glides
+there instead, or follows the end in any other way, leave only that to your app.
+
+```swift
+cell.contentConfiguration = UIHostingConfiguration {
+    Markdown(message.text, isComplete: message.isComplete)
+        .markdownScrollAdjustment(.scrollPosition)
+}
+```
+
+The views then leave the collection view alone while the reader is at the end, also while your app is
+still on its way there. They still keep the text in place for a reader who is anywhere else, and they
+keep every reader in place when the phone turns. Pause your own scrolling from the start of the turn
+to its end, so that only the views move the collection view then.
+
+If a long reply begins above the visible area, UIKit moves the content offset by its whole growth
+(iOS 26.5 and 27.2 simulators, 2026-12-24). An app that glides to the end sets the offset back first.
+
 ### Set the content offset yourself
 
-If your layout or your app sets the content offset, turn off the scrolling of the Markdown views
-with ``SwiftUICore/View/markdownScrollAdjustmentDisabled(_:)`` inside the configuration. Your app
-then keeps the reader's place itself.
+If your layout or your app sets the content offset for every change, turn off the scrolling of the
+Markdown views with ``SwiftUICore/View/markdownScrollAdjustment(_:)`` and
+``MarkdownScrollAdjustment/never`` inside the configuration. Your app then keeps the reader's place
+itself.
 
 A row can change its height more than once after it appears, because a long reply starts with an
 estimated height that becomes exact in steps. If the row begins above the visible area, UIKit moves

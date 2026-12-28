@@ -437,7 +437,7 @@ private struct Documents {
         UIHostingConfiguration {
             Markdown(text(ofRow: row))
                 .font(font)
-                .markdownScrollAdjustmentDisabled(!adjustsScroll)
+                .markdownScrollAdjustment(adjustsScroll ? .automatic : .never)
                 .dynamicTypeSize(.large)
         }
         .margins(.vertical, Self.margin)

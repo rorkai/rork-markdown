@@ -4,9 +4,9 @@ import Testing
 import UIKit
 
 @MainActor
-@Test("With scroll adjustment disabled, no change of a document moves the content offset")
+@Test("Without scroll adjustment, no change of a document moves the content offset")
 func disabledScrollAdjustmentKeepsTheOffset() async throws {
-    let chat = try await HostedChat(isAdjustmentDisabled: true)
+    let chat = try await HostedChat(.never)
     chat.scroll(to: chat.top(ofDocument: 1) + 300)
     let offset = chat.scrollView.contentOffset.y
     try await chat.change { $0.texts[0] += "\n\nOne more paragraph" }
@@ -25,12 +25,12 @@ func disabledScrollAdjustmentKeepsTheOffset() async throws {
 @MainActor
 @Test("Scroll adjustment that is enabled again starts from where the reader is")
 func scrollAdjustmentEnabledAgainStartsFromTheReader() async throws {
-    let chat = try await HostedChat(isAdjustmentDisabled: true)
+    let chat = try await HostedChat(.never)
     chat.scroll(to: chat.end)
     let offset = chat.scrollView.contentOffset.y
     try await chat.change { $0.texts[1] += "\n\nOne more paragraph" }
     try await chat.change {
-        $0.isAdjustmentDisabled = false
+        $0.adjustment = .automatic
         $0.texts[1] += "\n\nOne more paragraph"
     }
     let afterChangeBelow = chat.scrollView.contentOffset.y
@@ -46,13 +46,30 @@ func scrollAdjustmentEnabledAgainStartsFromTheReader() async throws {
     #expect(chat.scrollView.contentOffset.y > offsetInDocument + 10)
 }
 
+@MainActor
+@Test("The app follows the end itself, and the views keep the text of a reader above it")
+func scrollPositionLeavesOnlyTheEndToTheApp() async throws {
+    let chat = try await HostedChat(.scrollPosition)
+    chat.scroll(to: chat.end)
+    let end = chat.scrollView.contentOffset.y
+    try await chat.change { $0.texts[1] += "\n\nOne more paragraph" }
+    let afterChangeAtEnd = chat.scrollView.contentOffset.y
+    chat.scroll(to: chat.end)
+    chat.scroll(to: chat.top(ofDocument: 1) + 300)
+    let distance = chat.scrollView.contentOffset.y - chat.top(ofDocument: 1)
+    try await chat.change { $0.texts[0] += "\n\nOne more paragraph" }
+
+    #expect(afterChangeAtEnd == end)
+    #expect(abs(chat.scrollView.contentOffset.y - chat.top(ofDocument: 1) - distance) < 0.5)
+}
+
 /// Two documents in a `ScrollView` whose text, spacing and scroll adjustment a test changes.
 @MainActor
 private final class HostedChat {
     struct Content {
         var texts: [String]
         var spacing: CGFloat = 10
-        var isAdjustmentDisabled: Bool
+        var adjustment: MarkdownScrollAdjustment
     }
 
     let scrollView: UIScrollView
@@ -60,12 +77,9 @@ private final class HostedChat {
     private let window: UIWindow
     private let controller: UIHostingController<AnyView>
 
-    init(isAdjustmentDisabled: Bool) async throws {
+    init(_ adjustment: MarkdownScrollAdjustment) async throws {
         let paragraphs = (0..<40).map { "Paragraph \($0)" }.joined(separator: "\n\n")
-        content = Content(
-            texts: [paragraphs, paragraphs],
-            isAdjustmentDisabled: isAdjustmentDisabled
-        )
+        content = Content(texts: [paragraphs, paragraphs], adjustment: adjustment)
         controller = UIHostingController(rootView: Self.view(content))
         window = try makeWindow()
         window.rootViewController = controller
@@ -137,7 +151,7 @@ private final class HostedChat {
                 }
             }
             .markdownBlockSpacing(content.spacing)
-            .markdownScrollAdjustmentDisabled(content.isAdjustmentDisabled)
+            .markdownScrollAdjustment(content.adjustment)
         )
     }
 
