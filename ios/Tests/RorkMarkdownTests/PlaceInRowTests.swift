@@ -74,11 +74,35 @@ struct PlaceInRowTests {
         #expect(abs(newPart - part) < 0.002)
     }
 
-    @Test("A message stays at its part if the app removes a row below it in a turn")
-    func messageAboveARemovedRowStays() async throws {
+    @Test("An app scrolls a list as far as a message has grown before it")
+    func scrollOfTheAppByTheGrowthOfAMessageCounts() async throws {
+        let list = try await ListOfMessages(paragraphs: 1)
+        await list.scroll(toPart: 0.5)
+        await list.turn(isAnimated: false)
+        list.removeRow(6)
+        await list.settle()
+        let distance = try #require(list.distanceFromTop)
+        let height = list.view.contentSize.height
+        await list.change { $0.message = ListOfMessages.message(paragraphs: 12) }
+        let newDistance = try #require(list.distanceFromTop)
+        try #require(abs(newDistance - distance) < 1)
+        let growth = list.view.contentSize.height - height
+        try #require(growth > 10)
+
+        list.view.contentOffset.y += growth
+        await list.settle()
+        let distanceAfterScroll = try #require(list.distanceFromTop)
+        #expect(abs(distanceAfterScroll - distance + growth) < 1)
+    }
+
+    @Test(
+        "A message stays at its part if the app removes another row in a turn",
+        arguments: [0, 6]
+    )
+    func messageBesideARemovedRowStays(row: Int) async throws {
         let list = try await ListOfMessages()
         await list.scroll(toPart: 0.5)
-        await list.turn(isAnimated: false) { $0.removeRow(6) }
+        await list.turn(isAnimated: false) { $0.removeRow(row) }
         let part = try #require(list.partAtTop)
         #expect(abs(part - 0.5) < 0.002)
     }
@@ -121,11 +145,12 @@ struct PlaceInRowTests {
         await list.scroll(toPart: 0.4)
         await list.turn(isAnimated: false)
         let offset = list.view.contentOffset.y
+        let pixel = 1 / list.view.traitCollection.displayScale
         for _ in 0..<30 {
-            list.view.contentOffset.y += 2 / 3
+            list.view.contentOffset.y += pixel
             list.layout()
         }
-        #expect(abs(list.view.contentOffset.y - offset - 20) < 1)
+        #expect(abs(list.view.contentOffset.y - offset - 30 * pixel) < 1)
     }
 
     @Test("A message without Markdown starts a turn at the place that it has after it")
@@ -164,7 +189,7 @@ private final class ListOfMessages {
     /// - Parameters:
     ///   - paragraphs: The number of paragraphs in each document.
     ///   - barHeight: The height of the bar that covers its top in portrait.
-    /// - Throws: An error that fails the test if the test runner has no window scene.
+    /// - Throws: The error of ``makeWindow()``.
     init(paragraphs: Int = 6, barHeight: CGFloat = 0) async throws {
         self.barHeight = barHeight
         Self.count += 1
@@ -250,7 +275,7 @@ private final class ListOfMessages {
     }
 
     private var frameOfMessage: CGRect? {
-        view.layoutAttributesForItem(at: IndexPath(item: Self.row, section: 0))?.frame
+        source?.indexPath(for: Self.row).flatMap(view.layoutAttributesForItem)?.frame
     }
 
     /// The part of the message's height that lies above the visible area below the bar.

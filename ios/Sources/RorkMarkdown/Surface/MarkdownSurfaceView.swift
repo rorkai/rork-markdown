@@ -4587,8 +4587,7 @@ private final class ScrollAnchor {
 
         var indexPath: IndexPath
 
-        /// The number of rows in the collection view, which tells whether the row still has its index
-        /// path.
+        /// The number of rows in the collection view when the views last returned to the row.
         var rowCount: Int
 
         /// The part of the row's height that lies above the visible area.
@@ -4603,7 +4602,7 @@ private final class ScrollAnchor {
         /// The top of the row when the views last returned to it.
         var top: CGFloat
 
-        /// The height of the row at the latest width.
+        /// The height of the row when the views last returned to it.
         var height: CGFloat
 
         /// The distance from the top of the row down to the content offset at the latest width.
@@ -4837,8 +4836,9 @@ private final class ScrollAnchor {
             return
         }
         hasLookedForPlaceInRow = true
-        if let placeInRow,
-            list.cellForItem(at: placeInRow.indexPath)?.frame.height == placeInRow.height
+        if let placeInRow, let cell = placeInRow.cell,
+            list.cellForItem(at: placeInRow.indexPath) === cell,
+            cell.frame.height == placeInRow.height
         {
             self.placeInRow?.earlierBarHeight = barHeightAtWidth
             return
@@ -4860,7 +4860,7 @@ private final class ScrollAnchor {
             .min { $0.frame.minY < $1.frame.minY }
         let distanceOfText = views.compactMap { $0.distanceOfText(below: top, in: list) }.min()
         guard let row, let indexPath = list.indexPath(for: row),
-            row.frame.minY - top < distanceOfText ?? .infinity
+            max(0, row.frame.minY - top) < distanceOfText ?? .infinity
         else {
             return
         }
@@ -4879,13 +4879,17 @@ private final class ScrollAnchor {
     /// Returns the row of ``placeInRow`` in the layout that the collection view shows next, or `nil` if the
     /// row has gone or has another index path.
     ///
-    /// An app can remove a row and add another one in the same update, so the number of rows alone does
-    /// not tell. The cell does, except while the collection view takes a new width.
+    /// The cell tells which row it is. While the collection view takes a new width, UIKit can give the row
+    /// another cell, so the number of rows tells it then.
     private func frameOfPlaceInRow(in list: UICollectionView) -> CGRect? {
-        guard let placeInRow, Self.rowCount(of: list) == placeInRow.rowCount else {
+        guard let placeInRow, Self.hasRow(at: placeInRow.indexPath, in: list) else {
             return nil
         }
-        if !isAtOtherWidth(than: list), !isSettlingAtNewWidth {
+        if isAtOtherWidth(than: list) || isSettlingAtNewWidth {
+            guard Self.rowCount(of: list) == placeInRow.rowCount else {
+                return nil
+            }
+        } else {
             guard let cell = placeInRow.cell, !cell.isHidden,
                 list.indexPath(for: cell) == placeInRow.indexPath
             else {
@@ -4893,6 +4897,11 @@ private final class ScrollAnchor {
             }
         }
         return list.collectionViewLayout.layoutAttributesForItem(at: placeInRow.indexPath)?.frame
+    }
+
+    private static func hasRow(at indexPath: IndexPath, in list: UICollectionView) -> Bool {
+        indexPath.section < list.numberOfSections
+            && indexPath.item < list.numberOfItems(inSection: indexPath.section)
     }
 
     /// Returns whether UIKit has moved the content offset with the row of ``placeInRow`` after a row took a
@@ -4914,38 +4923,63 @@ private final class ScrollAnchor {
 
     /// Finds ``placeInRow`` again if the app has added or removed rows in the turn.
     ///
-    /// If the row still has its cell and its index path, the change was below it. If it has gone, the place
-    /// becomes the top of the row that follows it, so the reader sees the rows around the gap.
+    /// The row can have moved up or down with the rows above it. If it has gone, the place becomes the top
+    /// of the row that follows it, so the reader sees the rows around the gap.
     ///
     /// Call this in the layout pass of a view, once the collection view has given its cells to the rows.
     private func findPlaceInChangedRows(of scrollView: UIScrollView) {
         guard isAtOtherWidth(than: scrollView) || isSettlingAtNewWidth, var place = placeInRow,
-            let list = scrollView as? UICollectionView,
-            place.indexPath.section < list.numberOfSections
+            let list = scrollView as? UICollectionView
         else {
             return
         }
-        let rowCount = Self.rowCount(of: list)
-        guard rowCount != place.rowCount else {
+        let growth = Self.rowCount(of: list) - place.rowCount
+        guard growth != 0 else {
             return
         }
-        let rowsInSection = list.numberOfItems(inSection: place.indexPath.section)
-        let hasCell =
-            place.cell.map { cell in
-                !cell.isHidden && list.indexPath(for: cell) == place.indexPath
-                    && !views.allObjects.contains { $0.enclosingCell === cell }
-            } ?? false
-        if !hasCell {
-            guard rowCount < place.rowCount, rowsInSection > 0 else {
-                placeInRow = nil
-                return
-            }
-            place.indexPath.item = min(place.indexPath.item, rowsInSection - 1)
+        if let indexPath = indexPathOfCell(of: place, in: list, growth: growth) {
+            place.indexPath = indexPath
+        } else if growth < 0, let indexPath = Self.firstRow(from: place.indexPath, in: list) {
+            place.indexPath = indexPath
             place.partAbove = 0
             place.distanceFromTop = 0
+        } else {
+            placeInRow = nil
+            return
         }
-        place.rowCount = rowCount
+        place.rowCount += growth
         placeInRow = place
+    }
+
+    /// Returns the index path that the cell of a place has after the app added or removed rows, or `nil` if
+    /// the cell does not show the row any more.
+    ///
+    /// The collection view can use the cell again for another row in the same layout pass. That row is
+    /// farther from the earlier index path than the rows that came or went can have moved it.
+    private func indexPathOfCell(
+        of place: PlaceInRow,
+        in list: UICollectionView,
+        growth: Int
+    ) -> IndexPath? {
+        guard let cell = place.cell, !cell.isHidden, let indexPath = list.indexPath(for: cell),
+            indexPath.section == place.indexPath.section,
+            !views.allObjects.contains(where: { $0.enclosingCell === cell })
+        else {
+            return nil
+        }
+        let shift = indexPath.item - place.indexPath.item
+        return (min(0, growth)...max(0, growth)).contains(shift) ? indexPath : nil
+    }
+
+    /// Returns the first index path from another one on that has a row, or `nil` if no row follows.
+    private static func firstRow(from indexPath: IndexPath, in list: UICollectionView) -> IndexPath?
+    {
+        if hasRow(at: indexPath, in: list) {
+            return indexPath
+        }
+        let sections = (0..<list.numberOfSections).dropFirst(indexPath.section + 1)
+        return sections.first { list.numberOfItems(inSection: $0) > 0 }
+            .map { IndexPath(item: 0, section: $0) }
     }
 
     /// Scrolls to the same part of the row without a Markdown view that the reader saw at the earlier
@@ -4972,11 +5006,17 @@ private final class ScrollAnchor {
         if isAtOtherWidth(than: list) || isSettlingAtNewWidth {
             placeInRow.cell =
                 list.cellForItem(at: placeInRow.indexPath) ?? placeInRow.cell
-            placeInRow.height = row.height
             placeInRow.offsetInRow =
                 placeInRow.partAbove * row.height - placeInRow.distanceFromTop - barHeight
+        } else {
+            placeInRow.rowCount = Self.rowCount(of: list)
+            if row.height != placeInRow.height {
+                let above = placeInRow.offsetInRow + placeInRow.distanceFromTop + barHeight
+                placeInRow.partAbove = max(0, above) / row.height
+            }
         }
         placeInRow.top = row.minY
+        placeInRow.height = row.height
         self.placeInRow = placeInRow
         offset = row.minY + placeInRow.offsetInRow
         viewWithText = nil
