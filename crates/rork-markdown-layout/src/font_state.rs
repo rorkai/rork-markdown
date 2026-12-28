@@ -188,12 +188,12 @@ impl From<line_group::Error> for Error {
 /// sized for such paragraphs, which took about 1.3 MB together in the largest case measured. A
 /// longer paragraph lays out with scratch memory that is freed before the layout returns.
 ///
-/// The state also keeps the box of each closed formula that it typeset, under its content, its
-/// kind, its math font, its text fonts and the paragraph's language, and with a fallback under
-/// that fallback too. A later layout of the same formula takes the box without typesetting it
-/// again. The boxes take at most 256 KiB, and the box used least recently goes first. A larger box
-/// is not kept. The bounds of up to 4,096 glyphs stay with the state too, for the next element, and
-/// so do the widths of the markers of lists.
+/// The state also keeps the box of each closed formula that it typeset. A later layout of the same
+/// formula takes the box without typesetting it again if the formula has the same fonts and the
+/// same fallback, and its paragraph the same language and the same length of a point. The boxes
+/// take at most 256 KiB, and the box used least recently goes first. A larger box is not kept. The
+/// bounds of up to 4,096 glyphs stay with the state too, for the next element, and so do the widths
+/// of the markers of lists.
 #[derive(Default)]
 pub struct FontState {
     fonts: Mutex<Arc<Vec<FontInstance>>>,

@@ -11,7 +11,7 @@ const TOLERANCE: f64 = 0.01;
 /// The least width in em that the padding of a cell leaves to the text of a column.
 const LEAST_TEXT_EMS: f64 = 6.0;
 
-/// The part of the width of a document that a table can take, in points from the left edge of the
+/// The part of the width of a document that a table can take, from the left edge of the
 /// document.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct AvailableTableWidth {
@@ -59,7 +59,7 @@ impl Default for CellMetrics {
     }
 }
 
-/// Where the text of a column lies, in points.
+/// Where the text of a column lies, in the unit of the [`CellMetrics`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ColumnPlace {
     /// The distance from the left edge of the text around the table.
@@ -68,7 +68,9 @@ pub struct ColumnPlace {
     pub width: f64,
 }
 
-/// Where the columns of a table lie, in points from the left edge of the text around it.
+/// Where the columns of a table lie, from the left edge of the text around it.
+///
+/// The places are in the unit of the [`CellMetrics`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TableColumns {
     /// The places of the columns in the order of the source.

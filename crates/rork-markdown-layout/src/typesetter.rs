@@ -372,7 +372,7 @@ pub enum TabAlignment {
 /// A tab stop, as an `NSTextTab` sets one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TabStop {
-    /// The stop's location in points, which in a left-to-right paragraph is its distance from the
+    /// The stop's location, which in a left-to-right paragraph is its distance from the
     /// left edge of the width. The module docs describe where it lies in other paragraphs.
     pub location: f64,
     /// How the text after a tab lines up at the stop.
@@ -409,65 +409,64 @@ const fn left_tab_stop(location: f64) -> TabStop {
 /// Lengths are in points, or in another unit when [`point_length`](Self::point_length) is not 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParagraphStyle<'a> {
-    /// The width in points that lines break to fit, or infinity for none. Lines then wrap only
-    /// where a positive tail indent ends their box, and otherwise end only where a line must end,
-    /// such as after a line feed, or before a tab that the line cannot place, such as one past the
-    /// last tab stop. A width past `f32::MAX`, such as `f64::MAX`, lays out as infinity, because
-    /// the display list cannot place a line that reaches it.
+    /// The width that lines break to fit, or infinity for none. Lines then wrap only where a
+    /// positive tail indent ends their box, and otherwise end only where a line must end, such as
+    /// after a line feed, or before a tab that the line cannot place, such as one past the last tab
+    /// stop. A width past `f32::MAX`, such as `f64::MAX`, lays out as infinity, because the display
+    /// list cannot place a line that reaches it.
     pub width: f64,
-    /// The direction of every paragraph of the text, or `None` to give each paragraph the
-    /// direction of its first strong character.
+    /// The direction of every paragraph of the text, or `None` to give each paragraph the direction
+    /// of its first strong character.
     pub direction: Option<WritingDirection>,
-    /// The distance in points from the start edge of the width to the start of the first line of
-    /// each paragraph, where a negative distance counts as 0. The start edge is the right edge
-    /// when `direction` is right to left and the left edge otherwise, also for a paragraph whose
-    /// text makes it run right to left. The module docs describe the lines that a paragraph
-    /// starts.
+    /// The distance from the start edge of the width to the start of the first line of each
+    /// paragraph, where a negative distance counts as 0. The start edge is the right edge when
+    /// `direction` is right to left and the left edge otherwise, also for a paragraph whose text
+    /// makes it run right to left. The module docs describe the lines that a paragraph starts.
     pub first_line_head_indent: f64,
-    /// The distance in points from the start edge of the width to the start of every line other
-    /// than the first of a paragraph, where a negative distance counts as 0.
+    /// The distance from the start edge of the width to the start of every line other than the
+    /// first of a paragraph, where a negative distance counts as 0.
     pub head_indent: f64,
-    /// Where each line ends, in points. A positive value is the distance from the start edge of
-    /// the width, and any other value is the distance back from the opposite edge, so -10 ends
-    /// each line 10 points before it. Lines break to fit before that edge. The module docs
-    /// describe the box of a line that the indents leave no room for, which can reach past the
-    /// width, and a tab can move text past the edge too.
+    /// Where each line ends. A positive value is the distance from the start edge of the width, and
+    /// any other value is the distance back from the opposite edge, so -10 ends each line 10 units
+    /// before it. Lines break to fit before that edge. The module docs describe the box of a line
+    /// that the indents leave no room for, which can reach past the width, and a tab can move text
+    /// past the edge too.
     pub tail_indent: f64,
     /// The tab stops. A tab moves to the first of them in this order that lies past the text before
     /// it by at least a thousandth of a point. They are not sorted. When `default_tab_interval` is
     /// more than 0, the last of them only has to lie past the text by more than `f32::EPSILON`
     /// points. A line places at most 256 tabs and breaks before the next, which iOS does not do.
     pub tab_stops: &'a [TabStop],
-    /// The distance in points between the tab stops that follow the last of `tab_stops`, which
-    /// align as [`TabAlignment::Natural`] does, or 0 for no more stops. When it is more than 0, a
-    /// tab takes these stops, and the last of `tab_stops` too, when they lie past the text before
-    /// it by more than `f32::EPSILON` points.
+    /// The distance between the tab stops that follow the last of `tab_stops`, which align as
+    /// [`TabAlignment::Natural`] does, or 0 for no more stops. When it is more than 0, a tab takes
+    /// these stops, and the last of `tab_stops` too, when they lie past the text before it by more
+    /// than `f32::EPSILON` points.
     pub default_tab_interval: f64,
-    /// The least height of a line box without the space below its largest descent, in points.
-    /// The empty line after a last paragraph that holds nothing but a line end of one character
-    /// ignores it, as the module docs describe.
+    /// The least height of a line box without the space below its largest descent. The empty line
+    /// after a last paragraph that holds nothing but a line end of one character ignores it, as the
+    /// module docs describe.
     pub minimum_line_height: f64,
-    /// The space in points between the bottom of one line box and the top of the next. The line
-    /// box of a paragraph that holds nothing but a line end of one character holds the space
-    /// before it at its bottom instead, and the empty line after such a last paragraph ignores
-    /// it, as the module docs describe.
+    /// The space between the bottom of one line box and the top of the next. The line box of a
+    /// paragraph that holds nothing but a line end of one character holds the space before it at
+    /// its bottom instead, and the empty line after such a last paragraph ignores it, as the module
+    /// docs describe.
     pub line_spacing: f64,
-    /// The space in points above the paragraph's first line, which [`fragment::layout`] adds
-    /// between two paragraphs. The typesetter does not add it, because it lays out each text alone.
+    /// The space above the paragraph's first line, which [`fragment::layout`] adds between two
+    /// paragraphs. The typesetter does not add it, because it lays out each text alone.
     ///
     /// [`fragment::layout`]: crate::fragment::layout
     pub paragraph_spacing_before: f64,
-    /// The space in points below the paragraph's last line, which [`fragment::layout`] adds between
-    /// two paragraphs. The typesetter does not add it either.
+    /// The space below the paragraph's last line, which [`fragment::layout`] adds between two
+    /// paragraphs. The typesetter does not add it either.
     ///
     /// [`fragment::layout`]: crate::fragment::layout
     pub paragraph_spacing: f64,
     /// The paragraph's language as a BCP 47 tag, such as `"en"` or `"zh-Hans"`, or `None` when it
     /// is not known.
     ///
-    /// Fallback gives it to the [`FallbackProvider`]. Shaping takes the letter forms of the language
-    /// for the text in its script, and otherwise those of [`FontInstance::languages`], as the
-    /// [`language`](crate::language) module describes.
+    /// Fallback gives it to the [`FallbackProvider`]. Shaping takes the letter forms of the
+    /// language for the text in its script, and otherwise those of [`FontInstance::languages`], as
+    /// the [`language`](crate::language) module describes.
     pub language: Option<&'a str>,
     /// The length of a point in the units of the widths and the font sizes, which is 1 when they
     /// count points and always above 0.

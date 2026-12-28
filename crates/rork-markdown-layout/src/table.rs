@@ -345,9 +345,18 @@ fn index(offset: u32) -> usize {
     usize::try_from(offset).unwrap_or(usize::MAX)
 }
 
-/// Rounds a width up to a whole number of steps.
+/// Rounds a width in single precision up to a whole number of steps.
+///
+/// Dividing by a step such as 22.4 can give slightly more than a whole number for a width that is
+/// one.
 fn stepped(width: f64, step: f64) -> f64 {
-    (width / step).ceil() * step
+    let steps = width / step;
+    let below = steps.floor() * step;
+    if f64::from(narrow(below)) >= width {
+        below
+    } else {
+        steps.ceil() * step
+    }
 }
 
 /// What the cells of one column need so far.

@@ -290,7 +290,7 @@ pub struct MathGlyph {
     pub id: u16,
     /// The font that draws the glyph.
     pub font: GlyphFont,
-    /// The size in points of the font's instance that draws the glyph.
+    /// The point size of the font's instance that draws the glyph.
     pub point_size: f32,
     /// The x of the glyph's origin from the left edge of the formula's box, or of the tag's box
     /// for a glyph of the tag.

@@ -16,7 +16,7 @@ use crate::math::{
     MathRule, TextFonts,
 };
 use crate::shape::FontInstance;
-use crate::typesetter::{self, StyleRun};
+use crate::typesetter::{self, ParagraphStyle, StyleRun};
 
 /// The most bytes that the boxes a font state keeps take, which hold about 300 formulas.
 ///
@@ -108,8 +108,6 @@ pub struct Formulas<'a> {
     pub error_style: u16,
     /// The index of the color role of the formulas' rules.
     pub rule_color: u16,
-    /// The length of a point in the units of the font sizes, which is 1 when they count points.
-    pub point_length: f64,
 }
 
 impl Formulas<'_> {
@@ -375,13 +373,14 @@ impl MathState {
         text: &str,
         formulas: &Formulas<'_>,
         fonts: &mut LayoutFonts<'_>,
-        language: Option<&str>,
+        style: &ParagraphStyle<'_>,
         host: &dyn Host,
     ) -> Result<Vec<Option<Arc<TypesetFormula>>>, Error> {
+        let language = style.language;
         let instance = &fonts.fonts()[usize::from(formulas.math_font)];
         let size = FormulaSize {
             point_size: instance.point_size,
-            point_length: formulas.point_length,
+            point_length: style.point_length,
         };
         let math_font = self
             .math_font(formulas.math_font, instance)
@@ -401,7 +400,7 @@ impl MathState {
                 text_fonts: formulas.text_fonts,
                 fallback,
                 language: language.map(str::to_owned),
-                point_length: formulas.point_length.to_bits(),
+                point_length: style.point_length.to_bits(),
             });
             if let Some(kept) = key.as_ref().and_then(|key| self.boxes().get(key)) {
                 typeset.push(match kept {
