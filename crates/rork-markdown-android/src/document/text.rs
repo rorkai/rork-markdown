@@ -11,7 +11,7 @@ use crate::{Failure, call};
 
 impl Document {
     /// Returns the whole text so far.
-    fn text(&self) -> Cow<'_, str> {
+    pub(super) fn text(&self) -> Cow<'_, str> {
         let text = self.parser.text();
         if self.holds_return {
             Cow::Owned(format!("{text}\r"))
