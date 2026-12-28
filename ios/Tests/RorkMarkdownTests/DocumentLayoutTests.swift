@@ -173,9 +173,10 @@ func makePendingLayout(
 @MainActor
 private func makeLayoutAtOnce(
     _ document: TestDocument,
-    width: CGFloat = LayoutSample.width
+    width: CGFloat = LayoutSample.width,
+    style: LayoutStyle = TextSize.standard.style
 ) async -> DocumentLayout {
-    let layout = makePendingLayout(document, width: width)
+    let layout = makePendingLayout(document, width: width, style: style)
     await layout.waitForLayout()
     return layout
 }
@@ -650,6 +651,228 @@ private func newWidthKeepsTheLineBelowTheAnchor(place: AnchorPlace) async throws
     #expect(abs(newDistance - (textTop(in: wide.layout) - distance)) < 1)
 }
 
+/// The caret of a line starts below the ink that reaches into it from above, its box does not.
+@MainActor
+@Test("A new width keeps a line in place whose upper neighbor had ink that reached into it")
+func newWidthKeepsALineBelowLowInk() async throws {
+    let lowMarks = String(repeating: "\u{0331}", count: 6)
+    let sentence = "Words before a g\(lowMarks) with low marks go on in the same line. "
+    let paragraph = TestBlock.paragraph([.text(String(repeating: sentence, count: 20))])
+    let document = TestDocument([paragraph, paragraph])
+    let narrowLayout = makePendingLayout(document, width: 150)
+    await narrowLayout.waitForLayout()
+    let narrow = narrowLayout.allFragments()[1].layout
+    let layout = makePendingLayout(document)
+    await layout.waitForLayout()
+    layout.didDraw()
+    let wide = layout.allFragments()[1]
+    func newLine(ofLine line: Int) -> Int {
+        let start = wide.layout.start(ofLine: line)
+        return narrow.lines.indices.last { narrow.start(ofLine: $0) <= start } ?? 0
+    }
+    func reach(intoLine line: Int, of layout: any LayoutFragment) -> CGFloat {
+        layout.heights(ofLine: line).lowerBound - layout.lines[line].bounds.minY
+    }
+    let line = try #require(
+        wide.layout.lines.indices.first {
+            reach(intoLine: $0, of: wide.layout) > 2
+                && reach(intoLine: newLine(ofLine: $0), of: narrow) < 1
+        }
+    )
+    let anchor = wide.top + wide.layout.lines[line].bounds.minY
+    ensureLayoutAsAView(layout, in: anchor..<(anchor + 400))
+    layout.estimatesNewWidths = true
+
+    layout.setWidth(150)
+    layout.ensureLayout(in: layout.anchor..<(layout.anchor + 400), followsAnchor: true)
+    let top = try #require(layout.allFragments().first { $0.id == wide.id }).top
+    let moved = top + narrow.lines[newLine(ofLine: line)].bounds.minY - layout.anchor
+    #expect(abs(moved) < 1, "The line moved by \(moved)")
+}
+
+/// The words after the formula get a shorter line of their own at the smaller width.
+@MainActor
+@Test("A reader in the last line of a paragraph is back at their place after a second new width")
+func readerInTheLastLineIsBackAfterASecondNewWidth() async throws {
+    let words = String(repeating: "Words that fill the lines above it. ", count: 9)
+    let paragraph = words + "\\\nHere $\\dfrac{\\dfrac{a}{b}}{\\dfrac{c}{d}}$ and a few words more"
+    let document = TestDocument(
+        markdown: [paragraph, paragraph, paragraph].joined(separator: "\n\n"),
+        mathDelimiters: .dollar
+    )
+    let layout = makePendingLayout(document)
+    await layout.waitForLayout()
+    layout.didDraw()
+    let wide = layout.allFragments()[1]
+    let lastLine = try #require(wide.layout.lines.last).bounds
+    let anchor = wide.top + lastLine.minY + 10
+    ensureLayoutAsAView(layout, in: anchor..<(anchor + 400))
+    layout.estimatesNewWidths = true
+
+    layout.setWidth(150)
+    layout.ensureLayout(in: layout.anchor..<(layout.anchor + 400), followsAnchor: true)
+    await layout.waitForLayout()
+    let narrow = try #require(layout.allFragments().first { $0.id == wide.id })
+    try #require(narrow.layout.lines.last!.bounds.height < lastLine.height - 20)
+    layout.setWidth(LayoutSample.width)
+    layout.ensureLayout(in: layout.anchor..<(layout.anchor + 400), followsAnchor: true)
+    await layout.waitForLayout()
+    let moved = layout.anchor - anchor
+    #expect(abs(moved) < 1, "The anchor moved by \(moved)")
+}
+
+/// The paragraph is too long to lay out within a frame, so it keeps its earlier layout until a job
+/// has the new one.
+@MainActor
+@Test("A new text size that comes with two new widths keeps the reader's line in place")
+func newTextSizeWithTwoNewWidthsKeepsTheLine() async throws {
+    let sentence = "A sentence that takes other lines in another size. "
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let long = String(repeating: sentence, count: 60)
+    let layout = makePendingLayout(TestDocument.paragraph(long), jobs: jobs)
+    await layout.waitForLayout()
+    layout.didDraw()
+    let small = layout.allFragments()[0].layout
+    let line = small.lines.count / 2
+    let start = small.start(ofLine: line)
+    let anchor = small.lines[line].bounds.minY
+    ensureLayoutAsAView(layout, in: anchor..<(anchor + 400))
+    jobs.isHolding = true
+    layout.estimatesNewWidths = true
+
+    layout.setStyle(TextSize.largest.style)
+    layout.setWidth(150)
+    layout.setWidth(LayoutSample.width)
+    jobs.isHolding = false
+    while jobs.isHoldingAJob {
+        jobs.startNext()
+    }
+    await layout.waitForLayout()
+    let large = layout.allFragments()[0]
+    try #require(large.layout.height > small.height * 1.5)
+    let newLine = try #require(
+        large.layout.lines.indices.last { large.layout.start(ofLine: $0) <= start }
+    )
+    let moved = large.top + large.layout.lines[newLine].bounds.minY - layout.anchor
+    #expect(abs(moved) < 1, "The line moved by \(moved)")
+}
+
+/// A scroll view rounds its offset to pixels, so the anchor can come back a little off its place.
+@MainActor
+@Test("A rounded offset keeps the reader's line while its paragraph waits for a job")
+func roundedOffsetKeepsTheLineOfAWaitingParagraph() async throws {
+    let sentence = "A sentence that takes other lines at another width. "
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let long = String(repeating: sentence, count: 60)
+    let layout = makePendingLayout(TestDocument.paragraph(long), jobs: jobs)
+    await layout.waitForLayout()
+    layout.didDraw()
+    let wide = layout.allFragments()[0].layout
+    let line = wide.lines.count / 2
+    let start = wide.start(ofLine: line)
+    let anchor = wide.lines[line].bounds.minY
+    ensureLayoutAsAView(layout, in: anchor..<(anchor + 400))
+    jobs.isHolding = true
+    layout.estimatesNewWidths = true
+
+    layout.setWidth(150)
+    layout.anchor += 1.0 / 3
+    jobs.isHolding = false
+    while jobs.isHoldingAJob {
+        jobs.startNext()
+    }
+    await layout.waitForLayout()
+    let narrow = layout.allFragments()[0]
+    let newLine = try #require(
+        narrow.layout.lines.indices.last { narrow.layout.start(ofLine: $0) <= start }
+    )
+    let moved = narrow.top + narrow.layout.lines[newLine].bounds.minY - layout.anchor
+    #expect(abs(moved) < 1, "The line moved by \(moved)")
+}
+
+/// A finger can move a list by less than a point between two frames of a turn.
+///
+/// A paragraph of 80 sentences keeps its earlier layout until a job has the new one, after all of
+/// the widths.
+@MainActor
+@Test(
+    "Many small scrolls between new widths choose another line as one long scroll does",
+    arguments: [(sentences: 20, turns: 40), (sentences: 80, turns: 1)]
+)
+func smallScrollsBetweenNewWidthsAddUp(sentences: Int, turns: Int) async throws {
+    let sentence = "A sentence that takes other lines at another width. "
+    let text = [TestBlock.paragraph([.text(String(repeating: sentence, count: sentences))])]
+    let layout = makePendingLayout(TestDocument(text + text + text))
+    await layout.waitForLayout()
+    layout.didDraw()
+    let id = layout.allFragments()[1].id
+    func showAtAnchor(movedBy distance: CGFloat) {
+        let anchor = layout.anchor + distance
+        ensureLayoutAsAView(layout, in: anchor..<(anchor + 400))
+    }
+    let paragraph = layout.allFragments()[1]
+    showAtAnchor(movedBy: paragraph.top + paragraph.layout.lines[3].bounds.minY)
+    layout.estimatesNewWidths = true
+    for width: CGFloat in Array(repeating: [260, 300], count: turns).joined() {
+        layout.setWidth(width)
+        showAtAnchor(movedBy: 0)
+        showAtAnchor(movedBy: 0.75)
+    }
+
+    let wide = try #require(layout.allFragments().first { $0.id == id })
+    let line = try #require(
+        wide.layout.lines.indices.first {
+            wide.top + wide.layout.lines[$0].bounds.minY > layout.anchor - 1
+        }
+    )
+    let start = wide.layout.start(ofLine: line)
+    let distance = wide.top + wide.layout.lines[line].bounds.minY - layout.anchor
+    layout.setWidth(150)
+    showAtAnchor(movedBy: 0)
+    await layout.waitForLayout()
+    let narrow = try #require(layout.allFragments().first { $0.id == id })
+    let lines = narrow.layout.lines
+    let newLine = try #require(lines.indices.last { narrow.layout.start(ofLine: $0) <= start })
+    let newDistance = narrow.top + lines[newLine].bounds.minY - layout.anchor
+    #expect(abs(newDistance - distance) < 1, "The line moved by \(newDistance - distance)")
+}
+
+/// A paragraph longer than a frame lays out keeps its earlier layout until a job has the new one.
+@MainActor
+@Test("A long paragraph above the reader's line takes its new height without moving the line")
+func paragraphAboveTheReadersLineTakesItsNewHeight() async throws {
+    let sentence = "A sentence that takes other lines at another width. "
+    let long = TestBlock.paragraph([.text(String(repeating: sentence, count: 60))])
+    let read = TestBlock.paragraph([.text(String(repeating: sentence, count: 10))])
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let layout = makePendingLayout(TestDocument([long, read, read]), jobs: jobs)
+    await layout.waitForLayout()
+    layout.didDraw()
+    let narrow = layout.allFragments()[1]
+    let lineStart = narrow.layout.offset(closestTo: 0, onLine: 1)
+    let anchor = narrow.top + 2
+    func distance() throws -> CGFloat {
+        let paragraph = try #require(layout.allFragments().first { $0.id == narrow.id })
+        return paragraph.top + paragraph.layout.caretRect(at: lineStart).minY - layout.anchor
+    }
+    ensureLayoutAsAView(layout, in: anchor..<(anchor + 400))
+    let expected = try distance()
+    jobs.isHolding = true
+    layout.estimatesNewWidths = true
+
+    layout.setWidth(700)
+    layout.ensureLayout(in: layout.anchor..<(layout.anchor + 400), followsAnchor: true)
+    #expect(abs(try distance() - expected) < 1)
+    jobs.isHolding = false
+    jobs.startNext()
+    await layout.waitForLayout()
+    let moved = try distance() - expected
+    #expect(abs(moved) < 1, "The line moved by \(moved)")
+}
+
 @MainActor
 @Test(
     "A new width keeps a paragraph on screen that is too long to lay out within a frame",
@@ -689,6 +912,58 @@ func selectedTextIsCompleteWhileTheDocumentLaysOutAtANewWidth() async throws {
 
     layout.setWidth(150)
     #expect(layout.text(from: start, to: end) == text)
+}
+
+@MainActor
+@Test("A new width after a new style gives about the height of a document made with both")
+func newStyleAndWidthGiveTheHeightInBoth() async {
+    let style = TextSize.largest.style
+    let final = await makeLayoutAtOnce(longDocument(), width: 300, style: style)
+    let (layout, _) = await drawnLongDocument(jobs: HeldJobs())
+    layout.estimatesNewWidths = true
+    layout.setStyle(style)
+    layout.setWidth(300)
+    #expect(abs(layout.height - final.height) < final.height / 10)
+}
+
+@MainActor
+@Test(
+    "A document has its height again when its width comes back before the layout at another one",
+    arguments: [false, true]
+)
+func widthThatComesBackGivesTheHeightAgain(keepsHeightsOffScreen: Bool) async throws {
+    let (layout, _) = await drawnLongDocument(jobs: HeldJobs())
+    let height = layout.height
+    let start = try #require(layout.textStart)
+    let end = try #require(layout.textEnd)
+    layout.selectedFragments = (start.fragment, end.fragment)
+    layout.estimatesNewWidths = true
+    layout.setWidth(150)
+    layout.selectedFragments = nil
+    if keepsHeightsOffScreen {
+        layout.keepHeightsOffScreen()
+    }
+    layout.setWidth(LayoutSample.width)
+    layout.updateHeightsOffScreen()
+    #expect(abs(layout.height - height) < height / 100)
+}
+
+@MainActor
+@Test("Selected text that waits for its first layout takes a new height at a new width")
+func selectedTextWithoutALayoutTakesANewHeight() async throws {
+    let estimated = makePendingLayout(longDocument(), width: 150, jobs: HeldJobs()).height
+    let layout = makePendingLayout(longDocument(), jobs: HeldJobs())
+    layout.synchronousBudget = .zero
+    layout.ensureLayout(in: 0..<600)
+    let end = layout.height
+    layout.ensureLayout(in: (end - 600)..<end)
+    layout.didDraw()
+    let first = try #require(layout.textStart)
+    let last = try #require(layout.textEnd)
+    layout.selectedFragments = (first.fragment, last.fragment)
+    layout.estimatesNewWidths = true
+    layout.setWidth(150)
+    #expect(abs(layout.height - estimated) < estimated / 10)
 }
 
 @MainActor
@@ -1531,7 +1806,7 @@ private func startNextJob(_ jobs: HeldJobs) throws {
 
 /// Returns after the document reports its next change.
 @MainActor
-private func nextChange(of layout: DocumentLayout) async {
+func nextChange(of layout: DocumentLayout) async {
     await withCheckedContinuation { continuation in
         layout.onChange = { [weak layout] _ in
             layout?.onChange = nil

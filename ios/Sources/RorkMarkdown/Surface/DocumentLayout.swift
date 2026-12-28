@@ -641,7 +641,8 @@ package final class DocumentLayout {
     /// ready, so the selection stays and a copy meanwhile has all of its text.
     package var selectedFragments: (first: LayoutFragmentID, last: LayoutFragmentID)?
 
-    /// Where the anchor is in an element that has no layout at the document's width yet, or `nil`.
+    /// Where the anchor is in an element that has no layout at the document's width and in its
+    /// style yet, or `nil`.
     ///
     /// It keeps the anchor at the same text from the estimated height to the exact one.
     private var anchorBeforeNewLayout: AnchorLocation?
@@ -1133,11 +1134,11 @@ package final class DocumentLayout {
             }
         }
 
-        /// The earlier width of the document that the height of the block belongs to while the
-        /// block waits for ``DocumentLayout/updateHeightsOffScreen()``, or `nil` if it does not
-        /// wait.
+        /// The width of the document that the height of the block belongs to while the block waits
+        /// for ``DocumentLayout/updateHeightsOffScreen()``, or `nil` if it does not wait.
         ///
-        /// A new ``estimate`` ends the wait.
+        /// It is an earlier one, except for a block that a renderer's view showed until the latest
+        /// width. A new ``estimate`` ends the wait.
         var earlierWidth: CGFloat?
         var top: CGFloat = 0
 
@@ -1695,39 +1696,47 @@ package final class DocumentLayout {
         /// The part of the fragment's height that is above the anchor, from 0 to 1.
         private let part: CGFloat
 
-        /// The offset in the text where the line starts, or `nil` if every line starts above the
-        /// anchor.
+        /// The offset in the text where the line starts, or `nil` for the end of the fragment.
+        ///
+        /// The end takes the place of the line if every line started above the anchor when the
+        /// document looked for it.
         let lineStart: Int?
 
-        /// The distance from the anchor down to the line, or to the end of the fragment if every line
-        /// starts above the anchor.
+        /// The distance from the anchor down to the line or to the end of the fragment.
         ///
         /// It is `nil` if the fragment has no lines, as an image has none.
-        private let distanceToText: CGFloat?
+        let distanceToText: CGFloat?
 
         /// Notes the place of the anchor.
         ///
         /// - Parameters:
         ///   - y: The distance of the anchor below the top of the fragment.
         ///   - layout: The layout of the fragment at the earlier width.
-        ///   - lineStart: The offset in the text where the line started at the width before that one,
-        ///     or `nil` to look for the line.
-        init(at y: CGFloat, in layout: any LayoutFragment, lineStart: Int?) {
+        ///   - line: The line at the width before that one, or `nil` to look for the line.
+        init(at y: CGFloat, in layout: any LayoutFragment, line: LineAtAnchor?) {
             distanceAbove = max(0, -y)
             part = layout.height > 0 ? min(max(y / layout.height, 0), 1) : 0
-            let line = layout.lines.firstIndex { $0.bounds.minY > y - 1 }
-            self.lineStart =
-                lineStart ?? line.map(layout.start(ofLine:))
-            distanceToText =
-                layout.lines.isEmpty ? nil : Self.textTop(from: self.lineStart, in: layout) - y
+            if let line {
+                lineStart = line.start
+            } else {
+                let first = layout.lines.firstIndex { $0.bounds.minY > y - 1 }
+                lineStart = first.map(layout.start(ofLine:))
+            }
+            distanceToText = Self.textTop(from: lineStart, in: layout).map { $0 - y }
         }
 
-        /// Returns the distance of the text that the reader reads on from below the top of a fragment.
+        /// Returns the distance of the text that the reader reads on from below the top of a
+        /// fragment, or `nil` if the fragment has no lines.
         private static func textTop(
             from lineStart: Int?,
             in layout: any LayoutFragment
-        ) -> CGFloat {
-            lineStart.map { layout.caretRect(at: $0).minY } ?? layout.height
+        ) -> CGFloat? {
+            let lines = layout.lines
+            guard let lineStart, !lines.isEmpty else {
+                return lines.isEmpty ? nil : layout.height
+            }
+            let next = lines.indices.partitioningIndex { layout.start(ofLine: $0) > lineStart }
+            return lines[max(0, next - 1)].bounds.minY
         }
 
         /// Returns the distance of the anchor below the top of the fragment while only an estimate of
@@ -1741,21 +1750,36 @@ package final class DocumentLayout {
 
         /// Returns the distance of the anchor below the top of the fragment in its new layout.
         func distance(in layout: any LayoutFragment) -> CGFloat {
-            distanceToText.map { Self.textTop(from: lineStart, in: layout) - $0 }
-                ?? distance(atEstimatedHeight: layout.height)
+            guard let distanceToText, let top = Self.textTop(from: lineStart, in: layout) else {
+                return distance(atEstimatedHeight: layout.height)
+            }
+            return top - distanceToText
         }
     }
 
     /// The line that the reader reads on from at the anchor.
     private struct LineAtAnchor {
-        /// The anchor while the reader has not scrolled.
+        /// The anchor when the document found the line, moved with it since.
+        ///
+        /// The reader has scrolled once the anchor is a point or more away from here, so small
+        /// moves between several new widths add up.
         var anchor: CGFloat
         let key: Key
         let version: UInt64
         let element: Int
 
-        /// The offset in the text of the element where the line starts.
-        let start: Int
+        /// The offset in the text of the element where the line starts, or `nil` for the end of the
+        /// element.
+        let start: Int?
+
+        /// The distance from the anchor down to the line or the end, or `nil` without lines.
+        let distance: CGFloat?
+
+        /// Returns whether two notes name the same line of the same element.
+        func isSameLine(as other: LineAtAnchor?) -> Bool {
+            (key, version, element) == (other?.key, other?.version, other?.element)
+                && start == other?.start
+        }
     }
 
     private enum AnchorLocation {
@@ -2163,8 +2187,10 @@ package final class DocumentLayout {
     /// estimates each block's height at the new one. A view that measures the document at several
     /// widths before it shows it, as a SwiftUI stack does, then gets the first layout at the width
     /// it shows. If ``estimatesNewWidths`` is on, the call does so for a document that a view has
-    /// drawn too, with the heights that ``height(forProposedWidth:)`` gave for the width. The call
-    /// reports how far the new heights moved the text at the anchor. A negative width counts as 0.
+    /// drawn too, with the heights that ``height(forProposedWidth:)`` gave for the width. Only a
+    /// closed code block whose view has no height then takes an estimated one, which that height
+    /// left out. The call reports how far the new heights moved the text at the anchor. A negative
+    /// width counts as 0.
     package func setWidth(_ width: CGFloat) {
         let width = max(0, width)
         guard width != self.width else {
@@ -2174,13 +2200,17 @@ package final class DocumentLayout {
         let estimates =
             hasBeenDrawn && estimatesNewWidths
             ? entries.indices.map { index in
-                shown?.contains(index) == false
+                shown?.contains(index) == false && !entries[index].isCustom
                     ? entries[index].fragmentsHeight
                     : estimateHeight(of: entries[index], atNewWidth: width)
             } : nil
-        let earlierWidths = entries.indices.map { index in
-            estimates != nil && shown?.contains(index) == false
-                ? entries[index].earlierWidth ?? self.width : nil
+        let widthsOffScreen: [CGFloat?] = entries.indices.map { index in
+            guard estimates != nil, shown?.contains(index) == false else {
+                return nil
+            }
+            let entry = entries[index]
+            return entry.isCustom
+                ? width : entry.earlierWidth ?? entry.fragmentsWidth ?? self.width
         }
         let dropsLayouts = !hasBeenDrawn || estimates != nil
         let anchorLocation = estimates == nil ? locateAnchor() : locateAnchorBeforeNewLayout()
@@ -2213,7 +2243,7 @@ package final class DocumentLayout {
             for index in entries.indices where !entries[index].isCustom {
                 if estimates != nil, keepsFragmentsAtNewWidth(entries[index]) {
                     measureFragments(at: index)
-                    entries[index].earlierWidth = earlierWidths[index]
+                    entries[index].earlierWidth = widthsOffScreen[index]
                     continue
                 }
                 dropped.append(contentsOf: entries[index].fragments)
@@ -2226,7 +2256,7 @@ package final class DocumentLayout {
                 entries[index].estimate =
                     estimates?[index]
                     ?? estimateHeight(of: entries[index], elements: 0..<entries[index].plan.count)
-                entries[index].earlierWidth = earlierWidths[index]
+                entries[index].earlierWidth = widthsOffScreen[index]
             }
             Self.release(consume dropped)
             if !hasBeenDrawn {
@@ -2275,17 +2305,41 @@ package final class DocumentLayout {
 
     /// Estimates the height of a block's fragments at another width.
     ///
-    /// The estimate is off by about as much at one width as at another. The height at the current
-    /// width therefore scales it, so that the text moves little when its exact height arrives. A
-    /// block that ``keepsFragmentsAtNewWidth(_:)`` keeps its height with its fragments.
+    /// The estimate is off by about as much at one width as at another. The height that the block
+    /// has therefore scales it, so that the text moves little when its exact height arrives. That
+    /// height can belong to an earlier width or style than those of the document. A block that
+    /// ``keepsFragmentsAtNewWidth(_:)`` keeps its height with its fragments. A block that a
+    /// renderer's view shows gets the plain estimate, for when the view goes.
     private func estimateHeight(of entry: Entry, atNewWidth newWidth: CGFloat) -> CGFloat {
-        let elements = 0..<entry.plan.count
-        let estimate = estimateHeight(of: entry, elements: elements, width: entry.earlierWidth)
-        guard estimate > 0, !keepsFragmentsAtNewWidth(entry) else {
+        guard !entry.isCustom else {
+            return estimateHeight(of: entry.plan, width: newWidth)
+        }
+        guard !keepsFragmentsAtNewWidth(entry) else {
             return entry.fragmentsHeight
         }
-        let newEstimate = estimateHeight(of: entry, elements: elements, width: newWidth)
-        return entry.fragmentsHeight * newEstimate / estimate
+        let estimate = estimateHeight(
+            of: entry,
+            elements: 0..<entry.plan.count,
+            width: entry.earlierWidth ?? entry.fragmentsWidth
+        )
+        guard estimate > 0 else {
+            return entry.fragmentsHeight
+        }
+        return entry.fragmentsHeight * estimateHeight(of: entry.plan, width: newWidth) / estimate
+    }
+
+    /// Estimates the height of a block in the latest style at a width of the document, as if it had
+    /// no fragments.
+    private func estimateHeight(of plan: TextElements, width: CGFloat) -> CGFloat {
+        let isTable = plan.rootKind == .table
+        let leading =
+            isTable ? cardInsets(of: plan, in: styleReference, atWidth: width).leading : 0
+        return styleReference.estimator(of: plan).height(
+            of: plan,
+            elements: 0..<plan.count,
+            width: width - leading,
+            imageRenderer: imageRenderer
+        )
     }
 
     /// Returns the height that a block gains at a new width, with the estimate for its fragments
@@ -2363,9 +2417,10 @@ package final class DocumentLayout {
     /// out.
     ///
     /// A block with a fragment too long for the main actor does, because nothing would show in its
-    /// place until the job ends. So does a selected block, because a copy reads its fragments.
+    /// place until the job ends. So does a selected block with fragments, because a copy reads
+    /// them.
     private func keepsFragmentsAtNewWidth(_ entry: Entry) -> Bool {
-        isSelected(entry)
+        !entry.fragments.isEmpty && isSelected(entry)
             || entry.fragments.contains { $0.shown.sourceLength > Self.largestSynchronousElement }
     }
 
@@ -2688,12 +2743,20 @@ package final class DocumentLayout {
 
     /// Returns where the card of a code block or a table lies in a style, which is across the whole
     /// width for a block at the root of the document.
+    ///
+    /// - Parameters:
+    ///   - plan: The elements of the block.
+    ///   - reference: The style.
+    ///   - width: The width of the document in points, or `nil` for the one that it has.
+    /// - Returns: The insets of the card.
     private func cardInsets(
         of plan: TextElements,
-        in reference: StyleReference
+        in reference: StyleReference,
+        atWidth width: CGFloat? = nil
     ) -> CardInsets {
         plan.cardContainers.isEmpty
-            ? CardInsets() : CardInsets(ofCardIn: plan[0], style: reference.core, width: width)
+            ? CardInsets()
+            : CardInsets(ofCardIn: plan[0], style: reference.core, width: width ?? self.width)
     }
 
     /// Returns the width that the card of a block fits.
@@ -5793,14 +5856,16 @@ package final class DocumentLayout {
     /// - Parameter visibleBottom: The bottom of the visible area, in points from the top of the
     ///   document. Without it, the visible area ends ``visibleHeight`` below the anchor.
     /// - Returns: The place of the anchor, or `nil` if the anchor is at the top of the document or
-    ///   above it. If the line that the reader reads on from still waits for its new layout, the
-    ///   place is by that line wherever the anchor is.
+    ///   above it. If the reader has not scrolled since the latest new width, the place is by the
+    ///   paragraph with their line wherever the anchor is.
     private func locateAnchor(visibleBottom: CGFloat? = nil) -> AnchorLocation? {
-        if let anchorBeforeNewLayout,
-            case let .beforeNewLayout(y, _, _, _, _) = anchorBeforeNewLayout,
-            y == anchor, awaitsFragment(of: anchorBeforeNewLayout)
+        if let anchorBeforeNewLayout, let line = lineAtAnchor, abs(line.anchor - anchor) < 1,
+            awaitsFragment(of: anchorBeforeNewLayout)
         {
             return anchorBeforeNewLayout
+        }
+        if let location = locateAnchorFromReadersParagraph() {
+            return location
         }
         guard anchor > 0 else {
             return nil
@@ -5851,6 +5916,43 @@ package final class DocumentLayout {
         )
     }
 
+    /// Returns where the anchor is from the fragment with the line that the reader read on from
+    /// before the latest new width, or `nil` if they have scrolled since.
+    ///
+    /// The line can start below the anchor, while the paragraph above it holds the anchor and takes
+    /// its new height later.
+    private func locateAnchorFromReadersParagraph() -> AnchorLocation? {
+        guard let line = lineAtAnchor, abs(line.anchor - anchor) < 1,
+            let index = positions[line.key], entries[index].version == line.version
+        else {
+            return nil
+        }
+        let entry = entries[index]
+        guard let fragment = entry.fragments[safe: line.element - entry.firstFragmentIndex],
+            anchor < entry.top + fragment.offset + fragment.layout.height
+        else {
+            lineAtAnchor = nil
+            return nil
+        }
+        if line.element == 0, anchor < entry.top {
+            return .aboveText(
+                y: anchor,
+                key: entry.key,
+                version: entry.version,
+                distanceBelowPadding: anchor - entry.top + padding(of: entry).top
+            )
+        }
+        return .inside(
+            y: anchor,
+            key: entry.key,
+            version: entry.version,
+            element: line.element,
+            distanceBelowFragment: anchor - entry.top - fragment.offset,
+            distanceBelowBlock: anchor - entry.top,
+            isInInk: false
+        )
+    }
+
     /// Returns where the anchor is in or above the fragment with the line that the reader reads on from.
     ///
     /// That is the line that they read on from before an earlier new width, if the anchor has stayed
@@ -5861,11 +5963,10 @@ package final class DocumentLayout {
     private func locateAnchorBeforeNewLayout() -> AnchorLocation? {
         if let line = lineAtAnchor, abs(line.anchor - anchor) < 1, let index = positions[line.key],
             entries[index].version == line.version,
-            let location = anchorLocation(
-                byElement: line.element,
-                ofEntryAt: index,
-                lineStart: line.start
-            )
+            let location = anchorLocation(byElement: line.element, ofEntryAt: index, line: line),
+            case let .beforeNewLayout(_, _, _, _, place) = location,
+            let distance = line.distance, let newDistance = place.distanceToText,
+            abs(newDistance - distance) < 1
         {
             return location
         }
@@ -5889,14 +5990,14 @@ package final class DocumentLayout {
     /// - Parameters:
     ///   - element: The index of the element in the block's plan.
     ///   - index: The index of the block's entry.
-    ///   - lineStart: The offset in the element's text where the reader's line starts, or `nil` to look
-    ///     for the first line at the anchor or below it.
+    ///   - line: The reader's line in the element, or `nil` to look for the first line at the
+    ///     anchor or below it.
     /// - Returns: The place, or `nil` if the element has no layout or the latest records of its block
     ///   don't have it.
     private func anchorLocation(
         byElement element: Int,
         ofEntryAt index: Int,
-        lineStart: Int? = nil
+        line: LineAtAnchor? = nil
     ) -> AnchorLocation? {
         let entry = entries[index]
         guard element < entry.plan.count,
@@ -5912,13 +6013,13 @@ package final class DocumentLayout {
             place: PlaceInFragment(
                 at: anchor - entry.top - fragment.offset,
                 in: fragment.layout,
-                lineStart: lineStart
+                line: line
             )
         )
     }
 
     /// Returns whether an anchor in or above a fragment waits for the fragment's layout at the
-    /// document's width.
+    /// document's width and in its style.
     private func awaitsFragment(of location: AnchorLocation) -> Bool {
         guard case let .beforeNewLayout(_, key, version, element, _) = location,
             let index = positions[key], entries[index].version == version,
@@ -5927,7 +6028,7 @@ package final class DocumentLayout {
             return false
         }
         let entry = entries[index]
-        return entry.fragmentsWidth != width
+        return entry.fragmentsWidth != width || styleReference(of: entry) !== styleReference
             || !entry.fragments.indices.contains(element - entry.firstFragmentIndex)
     }
 
@@ -6067,23 +6168,25 @@ package final class DocumentLayout {
         }
         anchor += shift
         anchorBeforeNewLayout = nil
-        if case let .beforeNewLayout(_, key, version, element, place) = location {
+        if case let .beforeNewLayout(y, key, version, element, place) = location {
             let moved = AnchorLocation.beforeNewLayout(
-                y: anchor,
+                y: y + shift,
                 key: key,
                 version: version,
                 element: element,
                 place: place
             )
             anchorBeforeNewLayout = awaitsFragment(of: moved) ? moved : nil
-            lineAtAnchor = place.lineStart.map {
-                LineAtAnchor(
-                    anchor: anchor,
-                    key: key,
-                    version: version,
-                    element: element,
-                    start: $0
-                )
+            let line = LineAtAnchor(
+                anchor: y + shift,
+                key: key,
+                version: version,
+                element: element,
+                start: place.lineStart,
+                distance: place.distanceToText
+            )
+            if !line.isSameLine(as: lineAtAnchor) {
+                lineAtAnchor = line
             }
         }
         if location?.isInText == true {

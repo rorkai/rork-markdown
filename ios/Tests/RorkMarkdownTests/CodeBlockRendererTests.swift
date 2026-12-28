@@ -544,6 +544,62 @@ func closedViewKeepsHeightsAfterEmptyMeasurement() async throws {
 }
 
 @MainActor
+@Test("Code whose view had no height keeps room at a new width until the view has one there")
+func codeWithAnEmptyViewKeepsRoomAtANewWidth() async throws {
+    let probe = RendererProbe()
+    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
+    document.layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
+    document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
+    await document.layout.waitForLayout()
+    let layout = document.layout
+    let id = try #require(layout.customBlocks(in: wholeDocument(of: document)).first).id
+    layout.setHeight(0, ofCustomBlock: id)
+    layout.didDraw()
+    layout.estimatesNewWidths = true
+    layout.setWidth(LayoutSample.width / 2)
+    #expect(layout.height > 0)
+}
+
+@MainActor
+@Test("Code below the screen whose view had no height gets a layout once the turn has ended")
+func codeWithAnEmptyViewBelowTheScreenWaitsForTheTurn() async throws {
+    let probe = RendererProbe()
+    let jobs = HeldJobs()
+    let document = DocumentStorage(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        schedule: jobs.schedule
+    )
+    let layout = document.layout
+    layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
+    jobs.isHolding = false
+    let paragraphs = String(repeating: "Text above the code.\n\n", count: 30)
+    document.update(text: paragraphs + "```swift\nlet a = 1\n```", isComplete: true)
+    await layout.waitForLayout()
+    jobs.isHolding = true
+    let id = try #require(layout.customBlocks(in: wholeDocument(of: document)).first).id
+    layout.setHeight(0, ofCustomBlock: id)
+    layout.visibleHeight = 200
+    layout.didDraw()
+    layout.estimatesNewWidths = true
+    layout.keepHeightsOffScreen()
+    let height = layout.height
+
+    layout.setWidth(LayoutSample.width / 2)
+    #expect(layout.height > height)
+    try #require(jobs.isHoldingAJob)
+    jobs.startNext()
+    await nextChange(of: layout)
+    #expect(layout.hasCurrentLayout(in: 0..<200))
+    let end = wholeDocument(of: document).divided(atDistance: 100, from: .maxYEdge).slice
+    #expect(layout.fragments(in: end).isEmpty)
+    #expect(!jobs.isHoldingAJob)
+
+    layout.updateHeightsOffScreen()
+    #expect(jobs.isHoldingAJob)
+}
+
+@MainActor
 @Test("A closed live block stays complete while two style changes rebuild its lines")
 func liveBlockStaysCompleteWhileRestyled() async throws {
     let frames = Frames()
