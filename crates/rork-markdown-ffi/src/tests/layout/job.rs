@@ -478,34 +478,6 @@ fn a_job_refuses_a_block_with_a_wrong_value() {
         }))
     };
     let null = [ptr::null()];
-    let neighbor = RmdFragmentMetrics {
-        height: 10.0,
-        advance: 10.0,
-        leading_spacing: 0.0,
-        ink: RmdSpan {
-            start: 0.0,
-            end: f64::INFINITY,
-        },
-        clear_ink: RmdSpan {
-            start: f64::INFINITY,
-            end: f64::NEG_INFINITY,
-        },
-        first_baseline: f64::NAN,
-        can_overflow: true,
-        is_wide: false,
-    };
-    let without_top = RmdFragmentMetrics {
-        ink: RmdSpan {
-            start: f64::NAN,
-            end: 10.0,
-        },
-        ..neighbor
-    };
-    let without_height = RmdFragmentMetrics {
-        height: f64::NAN,
-        ink: neighbor.clear_ink,
-        ..neighbor
-    };
     let wrong_blocks = [
         RmdLayoutJobBlock {
             elements: ptr::null(),
@@ -531,18 +503,6 @@ fn a_job_refuses_a_block_with_a_wrong_value() {
         },
         RmdLayoutJobBlock {
             inset: f64::NAN,
-            ..elements.block(0)
-        },
-        RmdLayoutJobBlock {
-            neighbor: &raw const neighbor,
-            ..elements.block(0)
-        },
-        RmdLayoutJobBlock {
-            neighbor: &raw const without_top,
-            ..elements.block(0)
-        },
-        RmdLayoutJobBlock {
-            neighbor: &raw const without_height,
             ..elements.block(0)
         },
         RmdLayoutJobBlock {
@@ -577,6 +537,49 @@ fn a_job_refuses_a_block_with_a_wrong_value() {
     ];
     for table in &wrong_tables {
         assert_eq!(with_table(table), RMD_INVALID_ARGUMENT, "{table:?}");
+    }
+}
+
+#[test]
+fn a_job_refuses_a_neighbor_whose_sizes_are_not_finite() {
+    let _exclusive = exclusive();
+    let elements = Elements::new("a\n");
+    let job = TestJob::new(&[]);
+    let without_bottom = RmdFragmentMetrics {
+        height: 10.0,
+        advance: 10.0,
+        leading_spacing: 0.0,
+        ink: RmdSpan {
+            start: 0.0,
+            end: f64::INFINITY,
+        },
+        clear_ink: RmdSpan {
+            start: f64::INFINITY,
+            end: f64::NEG_INFINITY,
+        },
+        first_baseline: f64::NAN,
+        can_overflow: true,
+        is_wide: false,
+    };
+    let without_top = RmdFragmentMetrics {
+        ink: RmdSpan {
+            start: f64::NAN,
+            end: 10.0,
+        },
+        ..without_bottom
+    };
+    let without_height = RmdFragmentMetrics {
+        height: f64::NAN,
+        ink: without_bottom.clear_ink,
+        ..without_bottom
+    };
+    for neighbor in [without_bottom, without_top, without_height] {
+        let block = RmdLayoutJobBlock {
+            neighbor: &raw const neighbor,
+            ..elements.block(0)
+        };
+        let status = job.add(Some(&block));
+        assert_eq!(status, RMD_INVALID_ARGUMENT, "{neighbor:?}");
     }
 }
 
