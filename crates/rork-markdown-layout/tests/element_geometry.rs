@@ -20,7 +20,7 @@ fn with_element<T>(
     cells: Option<&[CellPlacement]>,
     ask: impl FnOnce(&ElementGeometry<'_>) -> T,
 ) -> Result<T> {
-    let layout = lay_out(markdown, cells)?;
+    let layout = lay_out(markdown, true, cells)?;
     let fragment = layout.fragments(0.0..1000.0).next().ok_or("no element")?;
     let element = fragment.fragment.value.0.as_ref().ok_or("no layout")?;
     Ok(ask(&ElementGeometry::new(element, 100.0)))

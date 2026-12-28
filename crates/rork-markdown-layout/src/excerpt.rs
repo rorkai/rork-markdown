@@ -1,10 +1,11 @@
-//! A selected part of a document, written as Markdown or as HTML.
+//! A selected part of a document, written as Markdown, as HTML or as plain text.
 //!
-//! Both show the same text with the same formatting as the document. They are written from the
-//! records of the elements and not cut out of the source, because the source of a selection can
-//! start inside bold text or below the header row of its table, and would then mean something else.
+//! Markdown and HTML show the same text with the same formatting as the document. They are written
+//! from the records of the elements and not cut out of the source, because the source of a selection
+//! can start inside bold text or below the header row of its table, and would then mean something
+//! else. Plain text is written from the text that the elements show.
 //!
-//! A selection is the elements that it touches, in the order of the document, with a range of
+//! For Markdown and HTML, a selection is the elements that it touches, in the order of the document, with a range of
 //! UTF-16 offsets in the source. The first element of a table or a code block always comes with the
 //! others of its block, because only that element holds the header row or the language. The range
 //! holds the marker of a list item if it holds the start of the item. The work grows with the
@@ -14,10 +15,13 @@ mod escape;
 mod html;
 mod joined;
 mod markdown;
+mod plain;
 
 use std::ops::Range;
 
 use crate::content::{PLAIN_TEXT_PART, TextElement};
+
+pub use plain::{SelectedText, plain_text};
 
 use html::HtmlWriter;
 use joined::JoinedRecords;

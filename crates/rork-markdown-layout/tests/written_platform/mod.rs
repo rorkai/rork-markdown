@@ -194,8 +194,13 @@ impl ElementHost for Platform {
 
 /// Lays out a document that is 100 points wide, with the cells of its tables at `cells`.
 ///
+/// The text of an unfinished document can go on, as after a formula without its closing delimiter.
 /// Each formula shows its source, because the font has no `MATH` table.
-pub fn lay_out(markdown: &str, cells: Option<&[CellPlacement]>) -> Result<DocumentLayout<Shown>> {
+pub fn lay_out(
+    markdown: &str,
+    is_finished: bool,
+    cells: Option<&[CellPlacement]>,
+) -> Result<DocumentLayout<Shown>> {
     let state = FontState::new();
     state.add_font(font_with(None)?);
     let state = Arc::new(state);
@@ -229,7 +234,9 @@ pub fn lay_out(markdown: &str, cells: Option<&[CellPlacement]>) -> Result<Docume
     };
     let mut parser = Parser::with_math(MathDelimiters::ALL);
     let _ = parser.push(markdown.as_bytes());
-    let _ = parser.finish();
+    if is_finished {
+        let _ = parser.finish();
+    }
     let mut content = DocumentContent::new();
     let change = content.update(&mut parser);
     let mut layout = DocumentLayout::new(100.0, Arc::new(style));
