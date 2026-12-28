@@ -1,6 +1,5 @@
 package com.rork.markdown.core
 
-import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.drawing.DrawingPlayer
 import com.rork.markdown.text.DocumentStyle
@@ -14,9 +13,9 @@ import com.rork.markdown.text.SystemFont
  * `UnsatisfiedLinkError` when there is none. The library registers its functions with this object
  * while it loads, so their names and types match those in `crates/rork-markdown-android`.
  *
- * A parser, a font state and a document are addresses of Rust objects. Only [CoreParser],
- * [FontState] and [MarkdownDocument] call the functions that take them, because an address that was
- * freed crashes the process.
+ * A parser, a font state, a document and a job are addresses of Rust objects. Only [CoreParser],
+ * [FontState], [CoreDocument] and [LayoutJob] call the functions that take them, because an address
+ * that was freed crashes the process.
  */
 internal object CoreLibrary {
     init {
@@ -83,8 +82,48 @@ internal object CoreLibrary {
 
     external fun documentShowWaitingText(document: Long)
 
-    /** Returns the height in pixels of a document in a [DocumentStyle] at a width in pixels. */
+    /** Lays out all of a document at a width in pixels, and returns its height in pixels. */
     external fun documentLayout(document: Long, fonts: Long, style: FloatArray, width: Int): Int
+
+    /**
+     * Returns the height in pixels of a document in a [DocumentStyle] at a width in pixels.
+     *
+     * The first layout starts no more text after a time in nanoseconds, and the height of the rest
+     * is estimated.
+     */
+    external fun documentMeasure(
+        document: Long,
+        fonts: Long,
+        style: FloatArray,
+        width: Int,
+        nanoseconds: Long,
+    ): Int
+
+    external fun documentSetWidth(document: Long, width: Int)
+
+    external fun documentSetVisibleArea(document: Long, top: Int, height: Int)
+
+    /** Lays out what the visible area shows, and at first more for a time in nanoseconds. */
+    external fun documentLayoutVisible(document: Long, nanoseconds: Long)
+
+    external fun documentLayoutArea(document: Long, top: Int, bottom: Int)
+
+    external fun documentNeedsFirstLayout(document: Long): Boolean
+
+    external fun documentNeedsLayout(document: Long, top: Int, bottom: Int): Boolean
+
+    external fun documentHeight(document: Long): Int
+
+    /** Returns how far the text at the top of the visible area moved down since the last call. */
+    external fun documentTakeShift(document: Long): Int
+
+    /** Returns a number that changes when the places of the fragments do. */
+    external fun documentRevision(document: Long): Long
+
+    /** Returns the address of a job for [LayoutJob], or 0 when the document needs none now. */
+    external fun documentTakeJob(document: Long): Long
+
+    external fun documentInstall(document: Long, job: Long)
 
     /** Returns the places of the fragments and what lies behind them, as [DocumentPlaces] reads it. */
     external fun documentPlaces(document: Long): ByteArray
@@ -93,4 +132,8 @@ internal object CoreLibrary {
     external fun documentDrawing(document: Long, serial: Long, top: Int): ByteArray
 
     external fun documentFree(document: Long)
+
+    external fun jobRun(job: Long)
+
+    external fun jobFree(job: Long)
 }

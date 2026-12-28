@@ -107,6 +107,16 @@ internal class MarkdownViewTest {
     }
 
     @Test
+    fun aViewWithoutAWindowDrawsTextThatCameAfterItsLayout() = onMainThread {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        val view = brightView()
+        view.document = MarkdownDocument("Text")
+        val earlier = view.layoutAt().picture().ink()
+        view.document?.append(" goes on")
+        assertTrue(view.picture().ink().right > earlier.right)
+    }
+
+    @Test
     fun androidTenAndElevenShowNoText() = onMainThread {
         assumeTrue(Build.VERSION.SDK_INT < Build.VERSION_CODES.S)
         val view = brightView()

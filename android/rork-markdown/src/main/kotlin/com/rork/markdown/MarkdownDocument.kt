@@ -2,15 +2,9 @@ package com.rork.markdown
 
 import android.os.Handler
 import android.os.Looper
-import com.rork.markdown.core.CoreLibrary
-import com.rork.markdown.core.CoreObject
+import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.core.checkMainThread
-import com.rork.markdown.drawing.DocumentPlaces
-import com.rork.markdown.text.DocumentStyle
-import com.rork.markdown.text.FontState
-import java.lang.ref.Reference
 import java.lang.ref.WeakReference
-import java.nio.ByteBuffer
 
 /**
  * A Markdown text that a [MarkdownView] shows, with its layout.
@@ -34,7 +28,8 @@ import java.nio.ByteBuffer
  * @param text The start of the text, to which [append] adds more.
  */
 public class MarkdownDocument @JvmOverloads constructor(text: String = "") : AutoCloseable {
-    private val document: CoreObject
+    /** The text and its layout, which the view of the document uses. */
+    internal val core: CoreDocument
     private val handler = Handler(Looper.getMainLooper())
     private val endOfWait = Runnable(::showWaitingText)
 
@@ -57,16 +52,17 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
 
     init {
         checkMainThread()
-        document = CoreObject(this, CoreLibrary.documentCreate(), CoreLibrary::documentFree)
+        core = CoreDocument { view.get()?.onLayoutChanged() }
         append(text)
     }
 
     /**
      * Adds a piece to the end of the text.
      *
-     * A piece can end anywhere, even between the two halves of an emoji. The view shows the new
-     * text in its next frame. When the end of the text can still become a formula, as after a `$`,
-     * the view holds it back for a moment.
+     * A piece can end anywhere, even between the two halves of an emoji. The call reads the piece,
+     * and the view lays it out later, on another thread if a window already shows the text. When
+     * the end of the text can still become a formula, as after a `$`, the view holds it back for a
+     * moment.
      *
      * @throws IllegalStateException The text is finished or the document is closed.
      */
@@ -88,12 +84,12 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
      */
     public fun finish() {
         checkMainThread()
-        requireOpen()
+        core.requireOpen()
         if (isFinished) return
         read(firstHalf)
         firstHalf = ""
         handler.removeCallbacks(endOfWait)
-        call(CoreLibrary::documentFinish)
+        core.finish()
         isFinished = true
         view.get()?.onTextChanged()
     }
@@ -109,12 +105,7 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
         checkMainThread()
         handler.removeCallbacks(endOfWait)
         view.get()?.document = null
-        document.close()
-    }
-
-    /** Throws an [IllegalStateException] when the document is closed. */
-    internal fun requireOpen() {
-        document.requireAddress()
+        core.close()
     }
 
     /** Takes the document away from the view that shows it, and gives it to another one. */
@@ -129,24 +120,9 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
         if (view.get() === earlier) view.clear()
     }
 
-    /** Lays out the text at a width in pixels, and returns its height in pixels. */
-    internal fun layout(fonts: FontState, style: DocumentStyle, width: Int): Int =
-        call { document ->
-            fonts.call { CoreLibrary.documentLayout(document, it, style.numbers, width) }
-        }
-
-    /** Returns where the fragments of the latest layout lie. */
-    internal fun places(): DocumentPlaces = DocumentPlaces(call(CoreLibrary::documentPlaces))
-
-    /** Returns what a fragment of the latest layout draws. */
-    internal fun drawing(fragment: DocumentPlaces.Fragment): ByteBuffer =
-        ByteBuffer.wrap(
-            call { CoreLibrary.documentDrawing(it, fragment.serial, fragment.top) },
-        )
-
     /** Reads more of the text, and limits the time that text at its end stays hidden. */
     private fun read(text: String) {
-        val start = call { CoreLibrary.documentAppend(it, text.encodeToByteArray()) }
+        val start = core.append(text)
         if (start != waitingStart) {
             waitingStart = start
             handler.removeCallbacks(endOfWait)
@@ -157,20 +133,8 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
 
     /** Shows the text at the end that can still become a formula, after it waited long enough. */
     internal fun showWaitingText() {
-        call(CoreLibrary::documentShowWaitingText)
+        core.showWaitingText()
         view.get()?.onTextChanged()
-    }
-
-    /**
-     * Calls the core, which needs the main thread because no other call may use the document then.
-     */
-    private inline fun <T> call(work: (Long) -> T): T {
-        checkMainThread()
-        try {
-            return work(document.requireAddress())
-        } finally {
-            Reference.reachabilityFence(this)
-        }
     }
 
     private companion object {

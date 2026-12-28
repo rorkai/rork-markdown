@@ -77,7 +77,7 @@ impl Frame {
 ///   the line and the number of points, and then the x* and the y* of each.
 ///
 /// A color is the number of a [`Color`].
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Drawing(Vec<u8>);
 
 impl Drawing {

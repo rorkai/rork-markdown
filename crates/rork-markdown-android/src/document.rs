@@ -1,24 +1,30 @@
 //! The functions behind the Kotlin class `MarkdownDocument`, and the layout of its text.
 
+use std::mem;
 use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use rork_markdown_core::{MathDelimiters, Parser, RecordKind};
 use rork_markdown_layout::content::{
     ChangedPart, DocumentContent, DocumentContentChange, PART_BLOCK_BITS, PartChange, PartContent,
 };
 use rork_markdown_layout::document::{
-    self, BlockPlace, CardKind, DocumentLayout, FragmentPlace, KeptFragments,
+    self, BlockPlace, CardKind, DocumentLayout, DocumentLayoutChange, FragmentPlace, KeptFragments,
+    VisibleAreaOptions,
 };
 
 use crate::drawing::{Drawing, Frame};
-use crate::elements::{Elements, Fragment};
+use crate::elements::{Elements, Fragment, Stop};
 use crate::font_state::FontState;
 use crate::jni::{Environment, NativeMethod, RawEnvironment, Reference};
+use crate::job::{Job, RunningJob};
 use crate::style::{Color, Sizes};
 use crate::{Failure, borrow, call, free, give, share};
 
 /// Returns the functions that `CoreLibrary` declares for a document.
-pub fn functions() -> [NativeMethod; 8] {
+pub fn functions() -> [NativeMethod; 20] {
     [
         NativeMethod::new(c"documentCreate", c"()J", create as *const _),
         NativeMethod::new(c"documentAppend", c"(J[B)I", append as *const _),
@@ -29,11 +35,45 @@ pub fn functions() -> [NativeMethod; 8] {
             show_waiting_text as *const _,
         ),
         NativeMethod::new(c"documentLayout", c"(JJ[FI)I", layout as *const _),
+        NativeMethod::new(c"documentMeasure", c"(JJ[FIJ)I", measure as *const _),
+        NativeMethod::new(c"documentSetWidth", c"(JI)V", set_width as *const _),
+        NativeMethod::new(
+            c"documentSetVisibleArea",
+            c"(JII)V",
+            set_visible_area as *const _,
+        ),
+        NativeMethod::new(
+            c"documentLayoutVisible",
+            c"(JJ)V",
+            layout_visible as *const _,
+        ),
+        NativeMethod::new(c"documentLayoutArea", c"(JII)V", layout_area as *const _),
+        NativeMethod::new(
+            c"documentNeedsFirstLayout",
+            c"(J)Z",
+            needs_first_layout as *const _,
+        ),
+        NativeMethod::new(c"documentNeedsLayout", c"(JII)Z", needs_layout as *const _),
+        NativeMethod::new(c"documentHeight", c"(J)I", height as *const _),
+        NativeMethod::new(c"documentTakeShift", c"(J)I", take_shift as *const _),
+        NativeMethod::new(c"documentRevision", c"(J)J", revision as *const _),
+        NativeMethod::new(c"documentTakeJob", c"(J)J", take_job as *const _),
+        NativeMethod::new(c"documentInstall", c"(JJ)V", install as *const _),
         NativeMethod::new(c"documentPlaces", c"(J)[B", places as *const _),
         NativeMethod::new(c"documentDrawing", c"(JJI)[B", drawing as *const _),
         NativeMethod::new(c"documentFree", c"(J)V", free_document as *const _),
     ]
 }
+
+/// The most UTF-16 code units in an element that a frame lays out.
+///
+/// Jobs are done with the text near the screen before a scroll gets there, so a longer element is
+/// blank only after a jump or at a new width. One late frame looks better there than several
+/// without the text.
+const LONGEST_FRAME_ELEMENT: usize = 8_192;
+
+/// The most times that a frame looks for text without a layout in its visible area.
+const MOST_PASSES: usize = 4;
 
 /// The document of a `MarkdownDocument`, or nothing once a call failed.
 ///
@@ -44,14 +84,22 @@ type Slot = Option<Document>;
 struct Document {
     parser: Parser,
     content: DocumentContent,
-    /// The layout, or `None` before the first one.
+    /// The layout, or `None` before a view measured the document.
     shown: Option<Shown>,
+    /// The job that another thread runs, which stops when the document drops this.
+    running: Option<RunningJob>,
 }
 
-/// The layout of a document in one style.
+/// The layout of a document at one width and in one style.
 struct Shown {
     elements: Elements,
     layout: DocumentLayout<Fragment>,
+    /// The height of the area that the view shows, from the anchor of the layout down.
+    visible_height: f64,
+    /// How far the text at the top of the visible area moved down since the view last asked.
+    shift: f64,
+    /// Whether a view drew the text at any width.
+    was_drawn: bool,
 }
 
 impl Document {
@@ -60,6 +108,7 @@ impl Document {
             parser: Parser::with_math(MathDelimiters::ALL),
             content: DocumentContent::new(),
             shown: None,
+            running: None,
         }
     }
 
@@ -88,44 +137,217 @@ impl Document {
 
     fn apply(&mut self, change: &DocumentContentChange, starts_over: bool) {
         let is_complete = self.parser.is_finished();
-        if let Some(Shown { elements, layout }) = &mut self.shown {
-            let _ = layout.apply(&self.content, change, starts_over, is_complete, elements);
+        if let Some(shown) = &mut self.shown {
+            let Shown {
+                elements, layout, ..
+            } = shown;
+            let change = layout.apply(&self.content, change, starts_over, is_complete, elements);
+            shown.follow(change);
         }
     }
 
-    /// Lays out everything that has no layout at a width yet, and returns the height in pixels.
+    /// Returns the height in pixels at a width in a style, with estimates for the text that is not
+    /// laid out.
     ///
-    /// The call does nothing when the text, the style and the width are those of the last one.
-    fn layout(&mut self, fonts: &FontState, sizes: &Sizes, width: f64) -> Result<f64, Failure> {
-        let shown = self.shown.as_mut();
-        if let Some(shown) = shown.filter(|shown| shown.elements.is_for(fonts, sizes)) {
-            let style = shown.elements.document_style();
-            let kept = KeptFragments::None;
-            let _ = shown
-                .layout
-                .set_width_and_style(width, style, kept, &mut shown.elements);
-        } else {
-            let elements = Elements::new(fonts, sizes).ok_or_else(|| {
-                Failure::IllegalState("The core cannot read the fonts of the system.".to_owned())
-            })?;
-            let layout = DocumentLayout::new(width, elements.document_style());
-            self.shown = Some(Shown { elements, layout });
-            self.apply(&all_parts(&self.content), true);
+    /// A new style applies at once. A new width applies only until a view drew the document, because
+    /// a parent can measure a view at several widths and then give it the one that it had.
+    /// [`set_width`](Self::set_width) sets the width that the view gets. The first layout goes on for
+    /// `time`, so a short document has its exact height in its first frame.
+    fn measure(
+        &mut self,
+        fonts: &FontState,
+        sizes: &Sizes,
+        width: f64,
+        time: Duration,
+    ) -> Result<f64, Failure> {
+        let end = Instant::now() + time;
+        self.set_style(fonts, sizes, width)?;
+        let was_drawn = self.shown.as_ref().is_some_and(|shown| shown.was_drawn);
+        if !was_drawn {
+            self.set_width(width);
         }
-        let Some(Shown { elements, layout }) = &mut self.shown else {
+        let Some(shown) = &mut self.shown else {
             return Ok(0.0);
         };
-        while let Some(job) = layout.take_job(elements) {
-            let results = job.run(elements);
-            let is_complete = results.iter().all(|result| result.is_complete);
-            let _ = layout.install(results, job.generation(), elements);
-            if !is_complete {
-                break;
+        if shown.layout.width().total_cmp(&width).is_ne() {
+            let kept = KeptFragments::None;
+            let elements = &mut shown.elements;
+            return Ok(shown.layout.height_at_width(width, kept, elements));
+        }
+        shown.elements.set_stop(Stop::At(end));
+        let change = shown.layout.layout_from_top(None, &mut shown.elements);
+        shown.follow(change);
+        Ok(shown.layout.height())
+    }
+
+    /// Lays out all of the text at a width in a style, and returns the height in pixels.
+    ///
+    /// A job that runs keeps a part of the text to itself, so the layout then starts over.
+    fn layout(&mut self, fonts: &FontState, sizes: &Sizes, width: f64) -> Result<f64, Failure> {
+        if self.running.is_some() {
+            self.start_over(fonts, sizes, width)?;
+        } else {
+            self.set_style(fonts, sizes, width)?;
+        }
+        self.set_width(width);
+        while let Some(mut job) = self.take_job() {
+            job.elements.set_stop(Stop::Never);
+            job.run();
+            self.install(&mut job);
+        }
+        Ok(self
+            .shown
+            .as_ref()
+            .map_or(0.0, |shown| shown.layout.height()))
+    }
+
+    /// Lays out the document in another style from now on, unless it has that style already.
+    ///
+    /// The first layout of the document takes the width.
+    fn set_style(&mut self, fonts: &FontState, sizes: &Sizes, width: f64) -> Result<(), Failure> {
+        let shown = self.shown.as_ref();
+        if shown.is_some_and(|shown| shown.elements.is_for(fonts, sizes)) {
+            return Ok(());
+        }
+        self.start_over(fonts, sizes, width)
+    }
+
+    /// Drops the layout for one in a style, which the first layout of the document does at a width.
+    fn start_over(&mut self, fonts: &FontState, sizes: &Sizes, width: f64) -> Result<(), Failure> {
+        let elements = Elements::new(fonts, sizes).ok_or_else(|| {
+            Failure::IllegalState("The core cannot read the fonts of the system.".to_owned())
+        })?;
+        if let Some(shown) = &mut self.shown {
+            shown.elements = elements;
+            let width = shown.layout.width();
+            self.set_width_and_style(width);
+        } else {
+            let layout = DocumentLayout::new(width, elements.document_style());
+            self.shown = Some(Shown {
+                elements,
+                layout,
+                visible_height: 0.0,
+                shift: 0.0,
+                was_drawn: false,
+            });
+            self.apply(&all_parts(&self.content), true);
+        }
+        Ok(())
+    }
+
+    /// Lays out the document at another width from now on.
+    fn set_width(&mut self, width: f64) {
+        let shown = self.shown.as_ref();
+        if shown.is_some_and(|shown| shown.layout.width().total_cmp(&width).is_ne()) {
+            self.set_width_and_style(width);
+        }
+    }
+
+    /// Drops the layout for one at a width and in the style of the elements, and stops the job that
+    /// runs, whose results are of no use then.
+    fn set_width_and_style(&mut self, width: f64) {
+        let Some(shown) = &mut self.shown else {
+            return;
+        };
+        let style = shown.elements.document_style();
+        let kept = KeptFragments::None;
+        let elements = &mut shown.elements;
+        let change = shown
+            .layout
+            .set_width_and_style(width, style, kept, elements);
+        shown.follow(change);
+        self.running = None;
+    }
+
+    /// Lays out the text of the visible area that has only an estimated height, for the frame that
+    /// is about to draw it.
+    ///
+    /// The heights that this corrects can move other text into the area, so it looks again up to
+    /// [`MOST_PASSES`] times. The first layout goes on below the area for `time`.
+    fn layout_visible(&mut self, time: Duration) {
+        let Some(shown) = &mut self.shown else {
+            return;
+        };
+        let options = VisibleAreaOptions {
+            follows_anchor: true,
+            longest_element: LONGEST_FRAME_ELEMENT,
+            ..VisibleAreaOptions::default()
+        };
+        shown.elements.set_stop(Stop::At(Instant::now() + time));
+        for _ in 0..MOST_PASSES {
+            let visible = shown.visible_area();
+            let revision = shown.layout.revision();
+            if !shown.layout.needs_layout(visible.clone()) {
+                return;
+            }
+            let change = shown
+                .layout
+                .layout_visible(visible, options, &mut shown.elements);
+            shown.follow(change);
+            if shown.layout.revision() == revision {
+                return;
             }
         }
-        drop(layout.take_dropped());
-        let _ = layout.take_events();
-        Ok(layout.height())
+    }
+
+    /// Lays out the text in some heights that has only an estimated height, for a picture that no
+    /// frame waits for.
+    fn layout_area(&mut self, heights: Range<f64>) {
+        let Some(shown) = &mut self.shown else {
+            return;
+        };
+        let options = VisibleAreaOptions {
+            longest_element: usize::MAX,
+            ..VisibleAreaOptions::default()
+        };
+        shown.elements.set_stop(Stop::At(Instant::now()));
+        let change = shown
+            .layout
+            .layout_visible(heights, options, &mut shown.elements);
+        shown.follow(change);
+    }
+
+    /// Returns the next text to lay out on another thread, or `None` when a job runs already or
+    /// nothing waits.
+    ///
+    /// The job also frees what the document no longer shows. Without a job, that happens here.
+    fn take_job(&mut self) -> Option<Job> {
+        if self.running.is_some() {
+            return None;
+        }
+        let shown = self.shown.as_mut()?;
+        let Some(blocks) = shown.layout.take_job(&mut shown.elements) else {
+            drop(shown.layout.take_dropped());
+            return None;
+        };
+        let is_stopped = Arc::new(AtomicBool::new(false));
+        self.running = Some(RunningJob(Arc::clone(&is_stopped)));
+        let mut elements = shown.elements.clone();
+        elements.set_stop(Stop::Set(Arc::clone(&is_stopped)));
+        Some(Job {
+            blocks,
+            elements,
+            results: Vec::new(),
+            dropped: vec![shown.layout.take_dropped()],
+            is_stopped,
+        })
+    }
+
+    /// Puts the results of a job in place, unless the document stopped it.
+    fn install(&mut self, job: &mut Job) {
+        if job.is_stopped.load(Ordering::Relaxed) {
+            return;
+        }
+        self.running = None;
+        if let Some(shown) = &mut self.shown {
+            let results = mem::take(&mut job.results);
+            let generation = job.blocks.generation();
+            let change = shown
+                .layout
+                .install(results, generation, &mut shown.elements);
+            shown.follow(change);
+            job.dropped.push(shown.layout.take_dropped());
+        }
     }
 
     /// Returns the places of the fragments, and what the document draws behind them.
@@ -134,10 +356,14 @@ impl Document {
     /// For each fragment follow its serial number with 64 bits, and then its top and its height in
     /// pixels with 32 bits each. The remaining bytes are a [`Drawing`] of the cards and of the quote
     /// rules beside them.
-    fn places(&self) -> Vec<u8> {
-        let Some(shown) = &self.shown else {
+    ///
+    /// A view asks for them when it draws, so the document counts as drawn from then on.
+    fn places(&mut self) -> Vec<u8> {
+        let Some(shown) = &mut self.shown else {
             return 0_u32.to_be_bytes().to_vec();
         };
+        shown.layout.did_draw();
+        shown.was_drawn = true;
         let fragments: Vec<_> = shown.layout.fragments(shown.all_heights()).collect();
         let count = u32::try_from(fragments.len()).unwrap_or(0);
         let mut bytes = count.to_be_bytes().to_vec();
@@ -161,6 +387,17 @@ impl Document {
 }
 
 impl Shown {
+    /// Adds up how far the text of the reader moved.
+    fn follow(&mut self, change: DocumentLayoutChange) {
+        self.shift += change.anchor_shift.unwrap_or(0.0);
+        let _ = self.layout.take_events();
+    }
+
+    fn visible_area(&self) -> Range<f64> {
+        let top = self.layout.anchor();
+        top..top + self.visible_height
+    }
+
     fn all_heights(&self) -> Range<f64> {
         0.0..self.layout.height() + 1.0
     }
@@ -340,6 +577,37 @@ unsafe fn with_document<T>(
     result
 }
 
+/// Returns what a document knows about its layout, or the default before a view measured it.
+///
+/// # Safety
+///
+/// As for [`call`] and [`with_document`].
+unsafe fn ask<T: Default>(
+    environment: *mut RawEnvironment,
+    document: i64,
+    question: impl FnOnce(&mut Shown) -> T,
+) -> T {
+    // SAFETY: The caller guarantees what both functions ask for.
+    unsafe {
+        call(environment, |_| {
+            with_document(document, |document| {
+                Ok(document.shown.as_mut().map_or_else(T::default, question))
+            })
+        })
+    }
+}
+
+fn read_sizes(environment: &Environment, sizes: Reference) -> Result<Sizes, Failure> {
+    Sizes::read(&environment.floats(sizes)?).ok_or_else(|| {
+        Failure::IllegalArgument("The style has a number that is no size.".to_owned())
+    })
+}
+
+/// Returns a time in nanoseconds, which is zero for a negative number.
+fn duration(nanoseconds: i64) -> Duration {
+    Duration::from_nanos(nanoseconds.try_into().unwrap_or(0))
+}
+
 unsafe extern "system" fn create(environment: *mut RawEnvironment, _library: Reference) -> i64 {
     // SAFETY: The virtual machine passes the environment of the thread.
     unsafe { call(environment, |_| Ok(give::<Slot>(Some(Document::new())))) }
@@ -409,15 +677,214 @@ unsafe extern "system" fn layout(
     // SAFETY: As in `append`, and `FontState` passes a state that nothing frees during the call.
     unsafe {
         call(environment, |environment| {
-            let sizes = Sizes::read(&environment.floats(sizes)?).ok_or_else(|| {
-                Failure::IllegalArgument("The style has a number that is no size.".to_owned())
-            })?;
+            let sizes = read_sizes(environment, sizes)?;
             let fonts = share::<FontState>(fonts);
             with_document(document, |document| {
                 let height = document.layout(fonts, &sizes, f64::from(width))?;
                 Ok(whole(height.ceil()))
             })
         })
+    }
+}
+
+unsafe extern "system" fn measure(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+    fonts: i64,
+    sizes: Reference,
+    width: i32,
+    nanoseconds: i64,
+) -> i32 {
+    // SAFETY: As in `append`, and `FontState` passes a state that nothing frees during the call.
+    unsafe {
+        call(environment, |environment| {
+            let sizes = read_sizes(environment, sizes)?;
+            let fonts = share::<FontState>(fonts);
+            with_document(document, |document| {
+                let time = duration(nanoseconds);
+                let height = document.measure(fonts, &sizes, f64::from(width), time)?;
+                Ok(whole(height.ceil()))
+            })
+        })
+    }
+}
+
+unsafe extern "system" fn set_width(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+    width: i32,
+) {
+    // SAFETY: As in `append`.
+    unsafe {
+        call(environment, |_| {
+            with_document(document, |document| {
+                document.set_width(f64::from(width));
+                Ok(())
+            })
+        });
+    }
+}
+
+unsafe extern "system" fn set_visible_area(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+    top: i32,
+    height: i32,
+) {
+    // SAFETY: As in `append`.
+    unsafe {
+        call(environment, |_| {
+            with_document(document, |document| {
+                if let Some(shown) = &mut document.shown {
+                    shown.visible_height = f64::from(height);
+                    shown
+                        .layout
+                        .set_visible_area(f64::from(top), f64::from(height));
+                }
+                Ok(())
+            })
+        });
+    }
+}
+
+unsafe extern "system" fn layout_visible(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+    nanoseconds: i64,
+) {
+    // SAFETY: As in `append`.
+    unsafe {
+        call(environment, |_| {
+            with_document(document, |document| {
+                document.layout_visible(duration(nanoseconds));
+                Ok(())
+            })
+        });
+    }
+}
+
+unsafe extern "system" fn layout_area(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+    top: i32,
+    bottom: i32,
+) {
+    // SAFETY: As in `append`.
+    unsafe {
+        call(environment, |_| {
+            with_document(document, |document| {
+                document.layout_area(f64::from(top)..f64::from(bottom));
+                Ok(())
+            })
+        });
+    }
+}
+
+unsafe extern "system" fn needs_first_layout(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+) -> bool {
+    // SAFETY: As in `append`.
+    unsafe {
+        ask(environment, document, |shown| {
+            shown.layout.needs_first_layout()
+        })
+    }
+}
+
+unsafe extern "system" fn needs_layout(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+    top: i32,
+    bottom: i32,
+) -> bool {
+    // SAFETY: As in `append`.
+    unsafe {
+        ask(environment, document, |shown| {
+            shown.layout.needs_layout(f64::from(top)..f64::from(bottom))
+        })
+    }
+}
+
+unsafe extern "system" fn height(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+) -> i32 {
+    // SAFETY: As in `append`.
+    unsafe {
+        ask(environment, document, |shown| {
+            whole(shown.layout.height().ceil())
+        })
+    }
+}
+
+/// Returns how far the text at the top of the visible area moved down since the last call.
+unsafe extern "system" fn take_shift(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+) -> i32 {
+    // SAFETY: As in `append`.
+    unsafe {
+        ask(environment, document, |shown| {
+            whole(mem::take(&mut shown.shift))
+        })
+    }
+}
+
+/// Returns a number that changes when the places of the fragments do.
+unsafe extern "system" fn revision(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+) -> i64 {
+    // SAFETY: As in `append`.
+    unsafe {
+        ask(environment, document, |shown| {
+            shown.layout.revision().cast_signed()
+        })
+    }
+}
+
+/// Returns the address of a [`Job`], or 0 when the document needs none now.
+unsafe extern "system" fn take_job(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+) -> i64 {
+    // SAFETY: As in `append`.
+    unsafe {
+        call(environment, |_| {
+            with_document(document, |document| {
+                Ok(document.take_job().map_or(0, give::<Job>))
+            })
+        })
+    }
+}
+
+unsafe extern "system" fn install(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+    job: i64,
+) {
+    // SAFETY: As in `append`, and `LayoutJob` passes a job that it has not freed and that no other
+    // call uses.
+    unsafe {
+        call(environment, |_| {
+            with_document(document, |document| {
+                document.install(borrow::<Job>(job));
+                Ok(())
+            })
+        });
     }
 }
 
