@@ -1397,7 +1397,8 @@ package final class MarkdownSurfaceView: UIView {
                 in: scrollView,
                 startsOver: startsOver && !scrollAnchor.movesWithTextOfOtherView(than: self),
                 hasSelection: hasSelection(in: scrollView),
-                isUpdate: isUpdate
+                isUpdate: isUpdate,
+                waitsForRow: isInCellWithoutRow && !isInHeaderOrFooter
             )
             if startsOver || isUpdate && layout?.isComplete == false {
                 scrollAnchor.stopMovingWithText(of: self)
@@ -5518,11 +5519,15 @@ private final class ScrollAnchor {
     ///   - hasSelection: Whether the reader has selected text, which ends following the end.
     ///   - isUpdate: Whether the document got more text or ended, as ``DocumentLayout/updateCount``
     ///     counts it.
+    ///   - waitsForRow: Whether a collection view still prepares the document's cell for a row. The list
+    ///     has only estimated its rows then and can look as if all of them fit on the screen. A new
+    ///     place therefore waits for a change in a row.
     func changeDidArrive(
         in scrollView: UIScrollView,
         startsOver: Bool,
         hasSelection: Bool,
-        isUpdate: Bool
+        isUpdate: Bool,
+        waitsForRow: Bool
     ) {
         let current = scrollView.contentOffset.y
         followsOtherContent = followsOtherContent || isUpdate
@@ -5533,6 +5538,8 @@ private final class ScrollAnchor {
             followsEnd = false
             pendingLayout = nil
             takesNextChange = true
+        } else if takesNextChange, waitsForRow {
+            offset = current
         } else if takesNextChange {
             take(from: scrollView)
             followsEnd = followsEnd || isPastEnd(of: scrollView)

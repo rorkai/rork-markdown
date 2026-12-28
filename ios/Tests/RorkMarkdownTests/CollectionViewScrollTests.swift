@@ -694,6 +694,47 @@ func readerInsideADocumentThatStartsOverKeepsTheirOffset() async throws {
     #expect(list.view.contentOffset.y == offset)
 }
 
+/// A collection view that gets its rows prepares their cells before it knows the heights of the rows.
+@MainActor
+@Test("A list stays at its top if a document shows before its row and the rows then get taller")
+func documentThatShowsBeforeItsRowLeavesTheListAtItsTop() async throws {
+    let window = try makeWindow()
+    let layout = RowLayout()
+    layout.heights = [100]
+    let view = UICollectionView(
+        frame: CGRect(x: 0, y: 0, width: 320, height: 480),
+        collectionViewLayout: layout
+    )
+    view.contentInsetAdjustmentBehavior = .never
+    window.addSubview(view)
+    window.isHidden = false
+    let registration = UICollectionView.CellRegistration<UICollectionViewCell, Int> { _, _, _ in }
+    let source = UICollectionViewDiffableDataSource<Int, Int>(collectionView: view) {
+        $0.dequeueConfiguredReusableCell(using: registration, for: $1, item: $2)
+    }
+    var snapshot = NSDiffableDataSourceSnapshot<Int, Int>()
+    snapshot.appendSections([0])
+    snapshot.appendItems([0])
+    await source.apply(snapshot, animatingDifferences: false)
+
+    let document = DocumentStorage(width: 320, style: TextSize.standard.style)
+    let surface = MarkdownSurfaceView()
+    surface.keepsVisibleContentInPlace = true
+    surface.layout = document.layout
+    let cell = UICollectionViewCell(frame: CGRect(x: 0, y: 0, width: 320, height: 100))
+    cell.contentView.addSubview(surface)
+    view.addSubview(cell)
+    for count in 8...9 {
+        document.update(text: titled(count), isComplete: false)
+        await document.layout.waitForLayout()
+        surface.frame = CGRect(x: 0, y: 0, width: 320, height: document.layout.height)
+        layout.heights = [1_000]
+        layout.invalidateLayout()
+        window.layoutIfNeeded()
+    }
+    #expect(view.contentOffset.y == 0)
+}
+
 @MainActor
 @Test("A document in a cell that a collection view has no row for yet does not move the reader")
 func documentInACellWithoutARowKeepsTheOffset() async throws {
