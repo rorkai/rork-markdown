@@ -63,6 +63,20 @@ internal enum class Sample(val text: String) {
         | Rapid | 5 | 17:05 | 17:34 | It stops at every large station, so it is full after work. |
         | Express | 2 | 18:20 | 18:48 | Seats need a reservation. |
         | Local | 7 | 19:10 | 20:02 | It runs until midnight. |
+
+        #### How long a trip takes
+
+        A train at the speed \(v\) needs \(t = \frac{s}{v}\) for the distance \(s\). It loses more time when it has to brake, stop for \(w\) minutes and speed up again.
+
+        \[
+        t = \frac{s}{v} + \frac{v}{2} \left( \frac{1}{a} + \frac{1}{b} \right) + w
+        \]
+
+        A trip with several parts takes the sum of their times.
+
+        \[
+        T = \frac{s_1}{v_1} + \frac{s_2}{v_2} + \frac{s_3}{v_3} + \frac{s_4}{v_4} + \frac{s_5}{v_5} + \frac{s_6}{v_6} + \frac{s_7}{v_7} + \frac{s_8}{v_8} + \frac{s_9}{v_9} + \frac{s_{10}}{v_{10}} + \frac{s_{11}}{v_{11}}
+        \]
         """.trimIndent(),
     ),
     ARABIC(
@@ -109,6 +123,20 @@ internal enum class Sample(val text: String) {
         | السريع | 5 | 17:05 | 17:34 | يتوقف في كل المحطات الكبيرة، ولذلك يزدحم بعد العمل. |
         | المكيف | 2 | 18:20 | 18:48 | يحتاج إلى حجز مسبق. |
         | المحلي | 7 | 19:10 | 20:02 | يعمل حتى منتصف الليل. |
+
+        #### كم تستغرق الرحلة
+
+        يحتاج قطار سرعته \(v\) إلى الزمن \(t = \frac{s}{v}\) ليقطع المسافة \(s\).
+
+        \[
+        t = \frac{s}{v} + \frac{v}{2} \left( \frac{1}{a} + \frac{1}{b} \right) + w
+        \]
+
+        وتستغرق الرحلة مجموع أزمنة أجزائها.
+
+        \[
+        T = \frac{s_1}{v_1} + \frac{s_2}{v_2} + \frac{s_3}{v_3} + \frac{s_4}{v_4} + \frac{s_5}{v_5} + \frac{s_6}{v_6} + \frac{s_7}{v_7} + \frac{s_8}{v_8} + \frac{s_9}{v_9} + \frac{s_{10}}{v_{10}} + \frac{s_{11}}{v_{11}}
+        \]
         """.trimIndent(),
     ),
 }
