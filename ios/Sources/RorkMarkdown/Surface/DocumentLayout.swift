@@ -231,6 +231,15 @@ package final class DocumentLayout {
             || core.read(true) { rmd_document_layout_is_height_estimated($0, $1) }
     }
 
+    /// Whether a block still has an estimated height, or one of an earlier width or style.
+    ///
+    /// The document then takes another height without new text. A layout job for new text does not
+    /// count. Neither does a renderer's view that has no measurement yet, because one far from the
+    /// visible area waits until the reader scrolls there.
+    package var awaitsHeightsForWidth: Bool {
+        core.read(true) { rmd_document_layout_awaits_heights_for_width($0, $1) }
+    }
+
     /// The highlighter that colors code blocks, or `nil` to show code in the code style's color.
     ///
     /// The document calls the highlighter off the main actor each time a line of a code block ends,

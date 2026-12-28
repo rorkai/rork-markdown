@@ -365,6 +365,13 @@ impl<T> DocumentLayout<T> {
         block.fragments_style().unwrap_or(&self.style)
     }
 
+    /// Returns whether the fragments of a block are those of an earlier width or style.
+    pub(super) fn has_earlier_layout(&self, block: &Block<T>) -> bool {
+        let width = block.fragments_width;
+        width.is_some_and(|width| width.total_cmp(&self.width).is_ne())
+            || !Arc::ptr_eq(self.style_of(block), &self.style)
+    }
+
     /// Returns the distance from the top of the document to the end of the padding of a block, or to
     /// the end of the markers beside it when they reach further down.
     ///

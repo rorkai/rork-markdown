@@ -4,8 +4,10 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
+use super::block::Block;
 use super::queue::LayoutJob;
 use super::request::{BlockRequest, Limit, TableMeasuring};
+use super::view::CodeView;
 use super::{
     BlockLayoutResult, CardInsets, DocumentLayout, DocumentLayoutChange, DocumentStyle, Fragment,
     FrameHost, Host, MeasuredTable, TextElement,
@@ -400,6 +402,29 @@ impl<T: FragmentLines> DocumentLayout<T> {
                     None => block.estimate() > 0.0,
                 }
             })
+    }
+
+    /// Returns whether a block still has an estimated height, or one of an earlier width or style.
+    ///
+    /// The document then takes another height without new text. A layout job for new text does not
+    /// count. Neither does a view of the app without a measurement, because one far from the visible
+    /// area waits until the reader scrolls there.
+    #[must_use]
+    pub fn awaits_heights_for_width(&self) -> bool {
+        self.keeps_heights_off_screen()
+            || self.text.awaited.is_some()
+            || self.blocks.iter().any(|block| self.awaits_height(block))
+    }
+
+    fn awaits_height(&self, block: &Block<T>) -> bool {
+        if block.view.as_ref().is_some_and(CodeView::is_hosted) {
+            return false;
+        }
+        let table = block.table.as_ref();
+        block.estimate() > 0.0
+            || block.first_fragment > 0
+            || table.is_some_and(|table| table.measures.is_estimate())
+            || self.has_earlier_layout(block)
     }
 
     /// Prepares a job that lays out the blocks from a screen above the visible area to a screen

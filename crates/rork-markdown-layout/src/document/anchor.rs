@@ -1,7 +1,6 @@
 //! The place of the reader, which a change keeps where it is.
 
 use std::ops::Range;
-use std::sync::Arc;
 
 use super::block::{Block, PlacedFragment};
 use super::{DocumentLayout, Fragment, FragmentMetrics, Host, INK_TOLERANCE};
@@ -341,12 +340,8 @@ impl<T: FragmentLines> DocumentLayout<T> {
         let index = self.index_of_version(place.block.id, place.block.version);
         let block = index.map(|index| &self.blocks[index]);
         block.is_some_and(|block| {
-            let is_current = block
-                .fragments_width
-                .is_some_and(|width| width.total_cmp(&self.width).is_eq())
-                && Arc::ptr_eq(self.style_of(block), &self.style);
             place.element < block.elements.len()
-                && (!is_current || block.fragment(place.element).is_none())
+                && (self.has_earlier_layout(block) || block.fragment(place.element).is_none())
         })
     }
 

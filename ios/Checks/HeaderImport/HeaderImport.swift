@@ -846,6 +846,7 @@ private func layOutBlocks(of layout: OpaquePointer?, host: LayoutHost) -> [RmdSt
         rmd_document_layout_install(layout, job, &change),
         rmd_document_layout_did_show_first_screen(layout, readState(of: layout).generation),
         rmd_document_layout_is_height_estimated(layout, &isEstimated),
+        rmd_document_layout_awaits_heights_for_width(layout, &isEstimated),
         rmd_document_layout_share_blocks(layout, other, &byteCount),
         rmd_recent_layouts_add(recent, other),
         rmd_recent_layouts_free(&other),

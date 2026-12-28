@@ -712,12 +712,18 @@ fn a_view_of_the_app_shows_a_code_block() {
         value(|change| rmd_document_layout_view_is_ready(layout, block, serial, change));
         let is_estimated = || value(|out| rmd_document_layout_is_height_estimated(layout, out));
         assert!(is_estimated());
+        assert!(value(|out| {
+            rmd_document_layout_awaits_heights_for_width(layout, out)
+        }));
         assert_eq!(document.layout_visible(0.0..300.0).0, RMD_OK);
         assert!(is_estimated());
         value(|change| {
             rmd_document_layout_set_view_heights(layout, heights.as_ptr(), heights.len(), change)
         });
         assert!(!is_estimated());
+        assert!(!value(|out| {
+            rmd_document_layout_awaits_heights_for_width(layout, out)
+        }));
         let ids = [blocks[0].id];
         value(|change| rmd_document_layout_measure_views_again(layout, ids.as_ptr(), 1, change));
         assert!(is_estimated());

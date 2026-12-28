@@ -8,8 +8,8 @@ use rork_markdown_core::{RecordKind, TextCounts};
 
 use super::{App, LINE_HEIGHT, Lines, Page, assert_near, height};
 use crate::document::{
-    DocumentLayoutChange, ElementRequest, FragmentMetrics, KeptFragments, LayoutElements,
-    LayoutJob, RecentLayouts, VisibleAreaOptions,
+    CodeViewKind, DocumentLayoutChange, ElementRequest, FragmentMetrics, KeptFragments,
+    LayoutElements, LayoutJob, RecentLayouts, VisibleAreaOptions,
 };
 use crate::table::{CellWidths, RowWidths, TableMeasures};
 
@@ -309,6 +309,48 @@ fn a_height_that_a_block_keeps_off_screen_belongs_to_the_width_of_its_fragments(
     page.layout.update_heights_off_screen(&mut page.app);
     assert_eq!(page.blocks()[200].fragment_count, 0);
     assert_near(page.layout.height(), earlier_height);
+}
+
+#[test]
+fn a_document_awaits_its_heights_until_every_block_has_the_current_width_and_style() {
+    let table = format!("| a | b |\n|---|---|\n{}", "| c | d |\n".repeat(200));
+    for text in [paragraphs(40), "- Item\n".repeat(400), table] {
+        let mut page = Page::of(&text);
+        page.show(page.layout.height() - SCREEN);
+        assert!(page.layout.awaits_heights_for_width());
+        page.finish_every_job();
+        assert!(!page.layout.awaits_heights_for_width());
+
+        page.set_width(200.0, KeptFragments::All);
+        assert!(page.layout.awaits_heights_for_width());
+        page.finish_every_job();
+        page.change_style(KeptFragments::All, |style| style.spacing.other += 4.0);
+        assert!(page.layout.awaits_heights_for_width());
+        page.finish_every_job();
+        assert!(!page.layout.awaits_heights_for_width());
+
+        page.push("\nMore text");
+        page.show(0.0);
+        page.finish_every_job();
+        page.layout.keep_heights_off_screen();
+        assert!(page.layout.awaits_heights_for_width());
+        page.layout.update_heights_off_screen(&mut page.app);
+        assert!(!page.layout.awaits_heights_for_width());
+    }
+}
+
+#[test]
+fn a_document_does_not_await_the_height_of_a_view_of_the_app() {
+    let mut page = Page::new();
+    page.app.view = Some(CodeViewKind::Live);
+    page.push("```\ncode\n```\n\nText\n");
+    page.finish_every_job();
+    assert!(page.layout.is_height_estimated(&mut page.app));
+    assert!(!page.layout.awaits_heights_for_width());
+    let _ = page
+        .layout
+        .wait_for_blocks(TextCounts::from_bytes(b"Text"), &mut page.app);
+    assert!(page.layout.awaits_heights_for_width());
 }
 
 #[test]

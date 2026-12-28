@@ -156,7 +156,8 @@ pub use layout::{
     rmd_display_list_formulas_shown_as_source, rmd_display_list_free,
     rmd_display_list_grapheme_edges, rmd_display_list_line_group_bytes,
     rmd_display_list_line_group_count, rmd_display_list_line_rects,
-    rmd_display_list_selection_rects, rmd_document_layout_apply, rmd_document_layout_block,
+    rmd_display_list_selection_rects, rmd_document_layout_apply,
+    rmd_document_layout_awaits_heights_for_width, rmd_document_layout_block,
     rmd_document_layout_block_fragments, rmd_document_layout_blocks,
     rmd_document_layout_card_place, rmd_document_layout_code_colors_changed,
     rmd_document_layout_code_views_changed, rmd_document_layout_create,
@@ -407,6 +408,7 @@ enum Function {
     DocumentLayoutDidDraw,
     DocumentLayoutState,
     DocumentLayoutIsHeightEstimated,
+    DocumentLayoutAwaitsHeightsForWidth,
     DocumentLayoutTakeJob,
     DocumentLayoutInstall,
     DocumentLayoutDidShowFirstScreen,
@@ -1125,6 +1127,9 @@ impl Function {
             Self::DocumentLayoutDidDraw => "rmd_document_layout_did_draw",
             Self::DocumentLayoutState => "rmd_document_layout_state",
             Self::DocumentLayoutIsHeightEstimated => "rmd_document_layout_is_height_estimated",
+            Self::DocumentLayoutAwaitsHeightsForWidth => {
+                "rmd_document_layout_awaits_heights_for_width"
+            }
             Self::DocumentLayoutTakeJob => "rmd_document_layout_take_job",
             Self::DocumentLayoutInstall => "rmd_document_layout_install",
             Self::DocumentLayoutDidShowFirstScreen => "rmd_document_layout_did_show_first_screen",

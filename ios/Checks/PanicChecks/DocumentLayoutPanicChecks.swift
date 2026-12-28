@@ -128,6 +128,9 @@ extension PanicChecks {
             read("is_height_estimated", from: true, to: false) {
                 rmd_document_layout_is_height_estimated($0.layout, $1)
             },
+            read("awaits_heights_for_width", from: true, to: false) {
+                rmd_document_layout_awaits_heights_for_width($0.layout, $1)
+            },
             read("needs_layout", from: true, to: false) {
                 rmd_document_layout_needs_layout($0.layout, 0, 700, $1)
             },

@@ -751,6 +751,31 @@ pub unsafe extern "C" fn rmd_document_layout_is_height_estimated(
     })
 }
 
+/// Returns whether a block still has an estimated height, or one of an earlier width or style.
+///
+/// The document then takes another height without new text. A layout job for new text does not count.
+/// Neither does a view of the app without a measurement, because one far from the visible area waits
+/// until the reader scrolls there.
+///
+/// The call returns the same statuses as `rmd_document_layout_state`.
+///
+/// # Safety
+///
+/// As for `rmd_document_layout_is_height_estimated`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_document_layout_awaits_heights_for_width(
+    layout: Option<&RmdDocumentLayout>,
+    out_awaits_heights: Option<&mut MaybeUninit<bool>>,
+) -> RmdStatus {
+    read(
+        Function::DocumentLayoutAwaitsHeightsForWidth,
+        layout,
+        out_awaits_heights,
+        false,
+        |state| state.layout.awaits_heights_for_width(),
+    )
+}
+
 /// Takes the next job, which the host runs on any thread with `rmd_layout_job_run`.
 ///
 /// With `is_first_screen`, it is the job that lays out the first screen ahead of the rest. A host
