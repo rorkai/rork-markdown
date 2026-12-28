@@ -183,6 +183,21 @@ func documentThatTheAppScrollsToStaysAtTheTop(firstStep: CGFloat) async throws {
 }
 
 @MainActor
+@Test("A document that the app scrolls to stays at the top if the reader followed the end before")
+func documentThatTheAppScrollsToFromTheEndStaysAtTheTop() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    list.grow([3: 20])
+    list.view.contentOffset.y = list.end
+    let distance = list.distanceFromTop(ofRow: 2)
+    try #require(distance > 0)
+
+    list.grow([3: 1_000], andMoveOffsetBy: distance)
+    await list.stream(titled(9))
+    #expect(abs(list.distanceFromTop(ofRow: 2)) < 1)
+}
+
+@MainActor
 @Test("A reader follows the end after the app scrolls to the last row and the rows grow")
 func readerFollowsTheEndAfterTheAppScrollsToTheLastRow() async throws {
     let list = try await ListWithRowsAroundADocument()
@@ -210,14 +225,21 @@ func readerFollowsTheEndThatTheAppScrollsToAfterARowGrew() async throws {
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
 }
 
-/// The new row has no cell in that layout pass, so the rows on screen do not tell its height.
 @MainActor
-@Test("A reader follows the end after a row above them grows and the app adds one below")
-func readerFollowsTheEndAfterTheAppAddsARowBelow() async throws {
+@Test(
+    "A reader follows the end as a row above them grows and a row or a footer comes below",
+    arguments: [false, true]
+)
+func readerFollowsTheEndAsARowAboveGrowsAndContentComesBelow(addsRow: Bool) async throws {
     let list = try await ListWithRowsAroundADocument()
     list.scrollToEnd()
 
-    list.grow([1: 44], addingBelow: 52)
+    if addsRow {
+        list.addRow(height: 52)
+        list.grow([1: 44])
+    } else {
+        list.grow([1: 44], addingBelow: 52)
+    }
     try #require(list.distanceFromTop(ofRow: 2) > 0)
     await list.stream(titled(9))
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
@@ -1233,6 +1255,15 @@ private final class ListWithRowsAroundADocument {
         }
         offsetToRestore = putsOffsetBack ? view.contentOffset.y : nil
         layout.invalidateLayout(with: context)
+        window.layoutIfNeeded()
+    }
+
+    /// Adds an empty row with a height below the others.
+    func addRow(height: CGFloat) {
+        var snapshot = source.snapshot()
+        snapshot.appendItems([layout.heights.count])
+        layout.heights.append(height)
+        source.apply(snapshot, animatingDifferences: false)
         window.layoutIfNeeded()
     }
 
