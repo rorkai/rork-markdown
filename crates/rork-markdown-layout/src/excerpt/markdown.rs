@@ -49,6 +49,58 @@ enum Place {
     Table,
 }
 
+/// The Markdown of inline records, with the line breaks at its ends apart from the text.
+///
+/// A line break at the end of an element moves out of it, because a delimiter such as `**` does not
+/// count beside white space. At the end of a block it goes away.
+#[derive(Default)]
+struct Inline {
+    /// The line breaks before the text, or all of them without a text.
+    start_breaks: String,
+    text: String,
+    end_breaks: String,
+}
+
+impl Inline {
+    /// Adds a line break with its mark.
+    ///
+    /// A break right after another one gets a backslash, because the empty line between them would
+    /// end the paragraph. One that shows as a space goes away there.
+    fn add_break(&mut self, line_break: &str) {
+        let breaks = if self.text.is_empty() {
+            &mut self.start_breaks
+        } else {
+            &mut self.end_breaks
+        };
+        if breaks.is_empty() {
+            breaks.push_str(line_break);
+        } else if line_break != "\n" {
+            breaks.push_str("\\\n");
+        }
+    }
+
+    /// Adds the Markdown of the next record.
+    fn append(&mut self, next: &Self) {
+        for line_break in next.start_breaks.split_inclusive('\n') {
+            self.add_break(line_break);
+        }
+        if !next.text.is_empty() {
+            self.text.push_str(&self.end_breaks);
+            self.text.push_str(&next.text);
+            self.end_breaks.clone_from(&next.end_breaks);
+        }
+    }
+}
+
+impl From<String> for Inline {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            ..Self::default()
+        }
+    }
+}
+
 /// Where a selection leaves out the text beside a text segment.
 #[derive(Clone, Copy)]
 struct Cuts {
@@ -293,7 +345,7 @@ impl MarkdownWriter<'_> {
         } else {
             Place::Paragraph
         };
-        let text = self.inline(index, place);
+        let text = self.inline(index, place).text;
         let lines = text.trim().lines().enumerate().map(|(position, line)| {
             escaping_block_start(line.trim_start_matches([' ', '\t']), position > 0)
         });
@@ -301,7 +353,7 @@ impl MarkdownWriter<'_> {
     }
 
     fn heading(&self, index: usize) -> String {
-        let text = self.inline(index, Place::Paragraph);
+        let text = self.inline(index, Place::Paragraph).text;
         let text = text.trim();
         let level = self.record(index).values[0];
         if text.contains('\n') {
@@ -406,7 +458,7 @@ impl MarkdownWriter<'_> {
     fn row(&self, index: usize) -> String {
         let cells = self.joined.children(index).map(|cell| {
             if self.holds_part(cell) {
-                self.inline(cell, Place::Table).trim().to_owned()
+                self.inline(cell, Place::Table).text.trim().to_owned()
             } else {
                 String::new()
             }
@@ -454,12 +506,11 @@ impl MarkdownWriter<'_> {
     /// inside struck text. At the start or the end of that text its delimiters would join with
     /// those outside, so it is written without them. Bold text keeps its delimiters, because they
     /// nest where they meet.
-    fn inline(&self, index: usize, place: Place) -> String {
+    fn inline(&self, index: usize, place: Place) -> Inline {
         let parent = self.record(index);
         let is_in_code = parent.kind == RecordKind::CodeSpan;
         let is_in_cut_link = parent.kind == RecordKind::Link && !self.holds_whole(index);
-        let mut text = String::new();
-        let mut line_break = String::new();
+        let mut content = Inline::default();
         let mut end = parent.start;
         let mut children = self.joined.children(index).peekable();
         while let Some(child) = children.next() {
@@ -470,30 +521,20 @@ impl MarkdownWriter<'_> {
                 continue;
             }
             if record.kind == RecordKind::Replaced && self.source(child) == "\n" {
-                line_break.clear();
-                if !text.is_empty() {
-                    let mark = above.max(self.range.start)..record.start;
-                    line_break = self.source_in(child, mark);
-                    line_break.push('\n');
-                }
+                let before = self.source_in(child, above.max(self.range.start)..record.start);
+                let is_mark = |character| matches!(character, '\\' | ' ');
+                let mark = before.trim_start_matches(|character| !is_mark(character));
+                content.add_break(&format!("{mark}\n"));
                 continue;
             }
             if place == Place::ParagraphFromCell && self.is_break(child) {
-                if !text.is_empty() {
-                    let is_first = line_break.is_empty();
-                    line_break.push_str(if is_first { "  \n" } else { "\\\n" });
-                }
+                content.add_break("  \n");
                 continue;
             }
-            text.push_str(&line_break);
-            line_break.clear();
             let is_escaped = record.start > above
                 && record.start >= self.range.start
                 && self.code_unit_before(record.start, child) == Some(BACKSLASH);
-            if is_escaped && (place == Place::Table || !is_in_code) {
-                text.push('\\');
-            }
-            if record.kind == RecordKind::Text && !is_in_code {
+            let mut next = if record.kind == RecordKind::Text && !is_in_code {
                 let next = children.peek().map(|next| self.record(*next).start);
                 let cuts = Cuts {
                     start: record.start < self.range.start
@@ -502,17 +543,21 @@ impl MarkdownWriter<'_> {
                         || next.is_some_and(|next| next >= self.range.end),
                     is_in_link: is_in_cut_link,
                 };
-                text.push_str(&self.text(child, cuts, is_escaped));
+                self.text(child, cuts, is_escaped).into()
             } else if record.kind != RecordKind::Strong
                 && self.enclosing & bit(record.kind) != 0
-                && (text.trim().is_empty() || self.is_blank(children.clone()))
+                && (content.text.trim().is_empty() || self.is_blank(children.clone()))
             {
-                text.push_str(&self.inline(child, place));
+                self.inline(child, place)
             } else {
-                text.push_str(&self.element(child, is_in_code, place));
+                self.element(child, is_in_code, place)
+            };
+            if is_escaped && (place == Place::Table || !is_in_code) {
+                next.text.insert(0, '\\');
             }
+            content.append(&next);
         }
-        text
+        content
     }
 
     /// Returns whether the selection holds only white space of some siblings, or nothing.
@@ -530,32 +575,32 @@ impl MarkdownWriter<'_> {
         record.kind == RecordKind::InlineHtml && is_break(self.joined.element(index), record)
     }
 
-    fn element(&self, index: usize, is_in_code: bool, place: Place) -> String {
+    fn element(&self, index: usize, is_in_code: bool, place: Place) -> Inline {
         let record = self.record(index);
         let is_in_table = place == Place::Table;
-        match record.kind {
+        let text = match record.kind {
             RecordKind::Text => self.selected_source(index),
             RecordKind::Replaced => self.replaced(index, is_in_code, is_in_table),
             RecordKind::Emphasis
             | RecordKind::Strong
             | RecordKind::Strikethrough
-            | RecordKind::CodeSpan => self.delimited(index, place),
+            | RecordKind::CodeSpan => return self.delimited(index, place),
             RecordKind::Link => {
-                let text = self.inline(index, place);
-                if text.trim().is_empty() {
-                    return text;
+                let mut content = self.inline(index, place);
+                if !content.text.trim().is_empty() {
+                    content.text = self.link(index, &content.text, is_in_table);
                 }
-                self.link(index, &text, is_in_table)
+                return content;
             }
             RecordKind::Image => {
-                let text = self.whole(index).inline(index, place);
+                let text = self.whole(index).inline(index, place).text;
                 format!("!{}", self.link(index, &text, is_in_table))
             }
             RecordKind::InlineMath if record.flags & WAITS != 0 => {
                 if record.flags & SHOWS_WAITING_TEXT == 0 {
-                    return String::new();
+                    return Inline::default();
                 }
-                self.inline(index, place)
+                return self.inline(index, place);
             }
             RecordKind::InlineMath => self.formula(index, is_in_table),
             RecordKind::InlineHtml
@@ -564,7 +609,8 @@ impl MarkdownWriter<'_> {
                 escaped(&self.selected_source(index))
             }
             _ => self.source(index),
-        }
+        };
+        text.into()
     }
 
     /// Returns the selected part of a text segment, with a backslash before each character that
@@ -640,34 +686,41 @@ impl MarkdownWriter<'_> {
     /// does not count beside it. Only an element that the selection cuts or that still arrives has
     /// such white space. An element shows nothing as long as all of its text waits, such as the
     /// text of a link that is still open.
-    fn delimited(&self, index: usize, place: Place) -> String {
+    fn delimited(&self, index: usize, place: Place) -> Inline {
         let record = self.record(index);
         let inside = Self {
             range: self.range.clone(),
             enclosing: self.enclosing | bit(record.kind),
             ..*self
         };
-        let text = inside.inline(index, place);
+        let mut content = inside.inline(index, place);
         let Some(first) = self.joined.children(index).next() else {
-            return String::new();
+            return content;
         };
         let start = self.source_in(index, record.start..self.record(first).start);
         let opening = start.split('\\').next().unwrap_or("");
         let closing: String = opening.chars().rev().collect();
         let is_code = record.kind == RecordKind::CodeSpan;
         if is_code && self.holds_whole(index) {
-            return format!("{opening}{text}{closing}");
+            let Inline {
+                start_breaks,
+                text,
+                end_breaks,
+            } = content;
+            return format!("{opening}{start_breaks}{text}{end_breaks}{closing}").into();
         }
-        let content = text.trim();
-        if content.is_empty() {
-            return text;
+        let text = content.text.trim_start();
+        let before = &content.text[..content.text.len() - text.len()];
+        let text = text.trim_end();
+        let after = &content.text[before.len() + text.len()..];
+        if !text.is_empty() {
+            content.text = if is_code {
+                format!("{before}{}{after}", code_span(text))
+            } else {
+                format!("{before}{opening}{text}{closing}{after}")
+            };
         }
-        let before = &text[..text.len() - text.trim_start().len()];
-        let after = &text[text.trim_end().len()..];
-        if is_code {
-            return format!("{before}{}{after}", code_span(content));
-        }
-        format!("{before}{opening}{content}{closing}{after}")
+        content
     }
 
     /// Returns a link around text, or the part after the exclamation mark of an image.
