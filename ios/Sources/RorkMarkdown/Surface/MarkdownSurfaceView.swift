@@ -5214,7 +5214,8 @@ private final class ScrollAnchor {
     ///
     /// UIKit moves the offset first, by the growth of the rows that begin at or above the top of
     /// the visible area. It then changes the size of the content by the growth of every row. A
-    /// reader who followed the end before the move still does.
+    /// reader who followed the end before the move still does. A move from before a new width does not
+    /// tell anything about the rows at that width, so it does not count there.
     ///
     /// UIKit also moves the offset first when it finishes a scroll by the app to a row below others
     /// that it has only estimated (iOS 26.5 simulator, 2026-12-28). Until then, that scroll stops at the
@@ -5274,8 +5275,9 @@ private final class ScrollAnchor {
             lastEnd = end
             movedToEndInBounce = true
         }
-        if let earlier = anchorBeforeMove, let list = scrollView as? UICollectionView {
-            anchorBeforeMove = nil
+        let earlier = isAtOtherWidth(than: scrollView) ? nil : anchorBeforeMove
+        anchorBeforeMove = nil
+        if let earlier, let list = scrollView as? UICollectionView {
             let top =
                 list.contentOffset.y - recognizedGrowth - earlier.distance
                 + list.adjustedContentInset.top

@@ -1144,6 +1144,20 @@ func listStaysAtItsEndDuringATurnAndThenLeavesItToTheApp() async throws {
     #expect(list.view.contentOffset.y == offset)
 }
 
+/// The bottom inset gets smaller in a turn, and an app that moves the offset by that is past the end.
+///
+/// The list then also gets less tall, so the offset is above the end again.
+@MainActor
+@Test("A list stays at its end in a turn right after the app has scrolled past the end")
+func listStaysAtItsEndInATurnAfterAScrollPastTheEnd() async throws {
+    let list = try await ListWithRowsAroundADocument(leavesEndToHost: true)
+    list.scrollToEnd()
+    list.view.contentOffset.y = list.end + 30
+    list.setSize(CGSize(width: 480, height: 320))
+    list.grow([3: 20])
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
 @MainActor
 @Test("A document that stopped a return to the end leaves the next animated scroll alone")
 func documentLeavesAnAnimatedScrollAfterAReturnToTheEndAlone() async throws {
@@ -1431,8 +1445,14 @@ private final class ListWithRowsAroundADocument {
     /// Gives the collection view and the document another width and leaves the rows at their
     /// heights.
     func setWidth(_ width: CGFloat) {
-        view.frame.size.width = width
-        surface.frame.size.width = width
+        setSize(CGSize(width: width, height: view.frame.height))
+    }
+
+    /// Gives the collection view another size and the document its width, and leaves the rows at their
+    /// heights.
+    func setSize(_ size: CGSize) {
+        view.frame.size = size
+        surface.frame.size.width = size.width
         window.layoutIfNeeded()
     }
 
