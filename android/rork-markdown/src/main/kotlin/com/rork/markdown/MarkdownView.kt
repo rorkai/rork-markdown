@@ -255,10 +255,22 @@ public class MarkdownView @JvmOverloads constructor(
         return fits || !SkippedFrames.skip(this)
     }
 
+    /**
+     * Draws the text on Android 12 and later.
+     *
+     * On Android 10 and 11 the view stays empty, but it asks the core for places all the same, so
+     * that the document counts as drawn. Until then the document takes the width of every
+     * measurement, and a parent that measures the view at two widths would cause layouts without
+     * end.
+     */
     override fun onDraw(canvas: Canvas) {
         val core = document?.core ?: return
         val width = contentWidth(width)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || width <= 0) return
+        if (width <= 0) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            core.places(0, 0)
+            return
+        }
         val picture = if (canvas.isHardwareAccelerated) null else layoutPicture(core, canvas)
         if (!isMeasured) layoutVisibleText(core)
         val renderer = renderer()
