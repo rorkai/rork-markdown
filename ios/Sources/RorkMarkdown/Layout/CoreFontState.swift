@@ -431,23 +431,31 @@ package final class CoreFontState: Sendable {
     /// fonts to it, also while layouts on other threads use it.
     package static var shared: CoreFontState? { sharedStates.stateForLayout() }
 
+    /// Returns the state for a text that gives up part of its style, or `nil` when the core cannot
+    /// create one.
+    ///
+    /// Such a text gets a state of its own, because the shared one can hold what the core refuses.
+    static func forLayout(
+        simplifiedBy simplification: CoreBlockLayout.Simplification
+    ) -> CoreFontState? {
+        simplification == .none ? shared : try? CoreFontState()
+    }
+
     /// Calls a closure with the shared state, and again for a simpler text while the core refuses the
     /// text or one of its fonts.
     ///
     /// The text first takes system fonts and then becomes plain, as
-    /// ``CoreBlockLayout/Simplification`` describes. Each of these calls has a state of its own,
-    /// because the shared one can hold what the core refuses.
+    /// ``CoreBlockLayout/Simplification`` describes.
     ///
     /// - Parameter body: Builds or lays out the text.
     /// - Returns: The first result, or `nil` if every call throws.
     static func simplifyingOnFailure<Result>(
         _ body: (CoreFontState, CoreBlockLayout.Simplification) throws -> Result
     ) -> Result? {
-        if let fonts = shared, let result = try? body(fonts, .none) {
-            return result
-        }
-        for simplification in [CoreBlockLayout.Simplification.systemFonts, .plainText] {
-            if let fonts = try? CoreFontState(), let result = try? body(fonts, simplification) {
+        for simplification in [CoreBlockLayout.Simplification.none, .systemFonts, .plainText] {
+            if let fonts = forLayout(simplifiedBy: simplification),
+                let result = try? body(fonts, simplification)
+            {
                 return result
             }
         }
@@ -593,7 +601,7 @@ package final class CoreFontState: Sendable {
     /// Returns the index of the font at `index` at another point size, after adding that size
     /// when the state holds no equal font, or nil when the state holds no font at `index` or the
     /// core cannot take the copy.
-    private func sizedFont(of index: UInt16, pointSize: CGFloat) -> UInt16? {
+    func sizedFont(of index: UInt16, pointSize: CGFloat) -> UInt16? {
         instance(at: index).flatMap { self.index(of: $0.sized(pointSize)) }
     }
 
@@ -1204,134 +1212,6 @@ package final class CoreFontState: Sendable {
         return CoreDisplayList(taking: displayList)
     }
 
-    /// Lays out the text of an element that the core built with this state.
-    ///
-    /// - Parameters:
-    ///   - text: The text.
-    ///   - scrollsFormulas: Whether a part of a formula that is wider than its line scrolls on a
-    ///     card of its own.
-    /// - Returns: The lines and what lies on them.
-    /// - Throws: ``Failure/status(_:)`` if the core refuses the text.
-    func layoutFragment(
-        of text: CoreAttributedText,
-        scrollsFormulas: Bool
-    ) throws(Failure) -> CoreLayoutFragment {
-        var layout: OpaquePointer?
-        let status = withLayoutInput(of: text) { input in
-            input.scrolls_formulas = scrollsFormulas
-            return rmd_layout_fragment_create(state, &input, &layout)
-        }
-        guard status == RMD_OK, let layout else {
-            throw .status(status)
-        }
-        return try CoreLayoutFragment(taking: layout)
-    }
-
-    /// Lays out the cells of a table row on lines that do not wrap.
-    ///
-    /// - Parameter text: The text of the row, which the core built with this state.
-    /// - Returns: The cells with the widths of their text.
-    /// - Throws: ``Failure/status(_:)`` if the core refuses the text.
-    func unwrappedRow(of text: CoreAttributedText) throws(Failure) -> CoreTableRow {
-        var row: OpaquePointer?
-        let status = withLayoutInput(of: text) { rmd_table_row_create(state, &$0, &row) }
-        guard status == RMD_OK, let row else {
-            throw .status(status)
-        }
-        return CoreTableRow(taking: row)
-    }
-
-    /// Lays out a table row in the columns of its table.
-    ///
-    /// - Parameters:
-    ///   - text: The text of the row, which the core built with this state.
-    ///   - unwrapped: What ``unwrappedRow(of:)`` gave for the text, or `nil` when nothing measured
-    ///     the row. A cell that fits its column keeps its lines.
-    ///   - columns: The columns of the table. The core refuses fewer columns than cells.
-    ///   - cells: The widths of the cells, which tell whether a cell wraps when `unwrapped` is `nil`,
-    ///     or nothing when they are not known.
-    ///   - borderWidth: The width in points of the lines between two rows.
-    ///   - leastWrappingWidth: The least width in points of a column in which text may wrap, or 0
-    ///     for columns that fit the text of the row.
-    /// - Returns: The lines of all cells, or `nil` when text would wrap in a narrower column or a
-    ///   part of a formula that no line can break is wider than its column.
-    /// - Throws: ``Failure/status(_:)`` if the core refuses the text.
-    func rowLayout(
-        of text: CoreAttributedText,
-        unwrapped: CoreTableRow?,
-        in columns: TableColumns,
-        cells: [RmdCellWidths],
-        borderWidth: CGFloat,
-        leastWrappingWidth: CGFloat
-    ) throws(Failure) -> CoreLayoutFragment? {
-        let places = columns.widths.indices.prefix(text.cells.count).map { column in
-            RmdCellPlacement(
-                left: columns.textEdge(ofColumn: column),
-                width: columns.widths[column],
-                text_width: cells[safe: column].map { Double($0.text) } ?? .infinity
-            )
-        }
-        var layout: OpaquePointer?
-        let status = places.withUnsafeBufferPointer { places in
-            var placement = RmdRowPlacement(
-                cells: places.baseAddress,
-                cell_count: places.count,
-                top_padding: columns.padding.top,
-                bottom_padding: columns.padding.bottom,
-                border_width: borderWidth,
-                least_wrapping_width: leastWrappingWidth,
-                is_right_to_left: columns.isRightToLeft
-            )
-            return withLayoutInput(of: text) { input in
-                withExtendedLifetime(unwrapped) {
-                    rmd_layout_fragment_create_row(
-                        state,
-                        &input,
-                        unwrapped?.pointer,
-                        &placement,
-                        &layout
-                    )
-                }
-            }
-        }
-        guard status == RMD_OK else {
-            throw .status(status)
-        }
-        guard let layout else {
-            return nil
-        }
-        return try CoreLayoutFragment(taking: layout)
-    }
-
-    /// Calls a closure with text and what the core asks this state for while it lays it out.
-    private func withLayoutInput(
-        of text: CoreAttributedText,
-        _ body: (inout RmdLayoutInput) -> RmdStatus
-    ) -> RmdStatus {
-        withExtendedLifetime(text) {
-            var input = text.contents.input
-            input.context = Unmanaged.passUnretained(self).toOpaque()
-            input.sized_font = Self.sizedFont
-            input.splits_ligature = Self.splitsLigature
-            return body(&input)
-        }
-    }
-
-    /// Calls ``splitsLigature(in:at:font:)`` of the state that the context is.
-    private static let splitsLigature: RmdSplitsLigatureCallback = {
-        context,
-        font,
-        text,
-        length,
-        change in
-        guard let context, let text else {
-            return false
-        }
-        let state = Unmanaged<CoreFontState>.fromOpaque(context).takeUnretainedValue()
-        let characters = UnsafeBufferPointer(start: text, count: length)
-        return state.splitsLigature(in: characters, at: change, font: font)
-    }
-
     /// Returns whether Core Text starts a glyph at a change of attributes inside a glyph of the
     /// core, because it splits a ligature there.
     ///
@@ -1342,7 +1222,7 @@ package final class CoreFontState: Sendable {
     /// The core shapes each part without the text around it when the font has a `morx` table, so
     /// the ligature then stays whole if its letters take other forms apart than Core Text gives
     /// them, as joined Arabic letters do.
-    private func splitsLigature(
+    func splitsLigature(
         in characters: UnsafeBufferPointer<UInt16>,
         at change: Int,
         font index: UInt16

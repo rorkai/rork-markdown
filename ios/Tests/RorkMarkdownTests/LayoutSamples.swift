@@ -52,7 +52,12 @@ struct LayoutSample: Sendable, CustomTestStringConvertible {
     func layouts(style: LayoutStyle) throws -> [CoreBlockLayout] {
         let fonts = try #require(CoreFontState.shared)
         return try document.elements.map { element in
-            try CoreBlockLayout(element: element, style: style, width: Self.width, fonts: fonts)
+            try CoreBlockLayout.layout(
+                element: element,
+                style: style,
+                width: Self.width,
+                fonts: fonts
+            )
         }
     }
 }

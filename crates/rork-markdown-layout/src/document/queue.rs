@@ -119,7 +119,7 @@ impl LayoutJob {
     pub fn run<T>(&self, host: &mut dyn LayoutElements<T>) -> Vec<BlockLayoutResult<T>> {
         let mut results = Vec::with_capacity(self.blocks.len());
         for block in &self.blocks {
-            if !host.goes_on() {
+            if !host.should_continue() {
                 break;
             }
             results.push(block.layout_down(0, None, host));

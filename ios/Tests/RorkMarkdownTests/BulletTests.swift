@@ -35,7 +35,7 @@ func bulletsAreAsHeavyAsTheFontsOwn(size: TextSize, isRightToLeft: Bool) throws 
         context.textPosition = CGPoint(x: 10, y: 30)
         CTLineDraw(line, context)
     }
-    let layout = try CoreBlockLayout(
+    let layout = try CoreBlockLayout.layout(
         element: document.elements[0],
         style: style,
         width: 1_000,

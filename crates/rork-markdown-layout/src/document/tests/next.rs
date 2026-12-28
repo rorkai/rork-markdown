@@ -33,7 +33,7 @@ impl LayoutElements<Lines> for App {
     fn row(
         &mut self,
         row: &ElementRequest<'_>,
-        table: &TableMeasures,
+        table: &Arc<TableMeasures>,
         minimum_height: f64,
     ) -> (FragmentMetrics, Lines) {
         self.row_columns.push(table.columns().clone());
@@ -71,7 +71,7 @@ impl LayoutElements<Lines> for App {
         true
     }
 
-    fn goes_on(&mut self) -> bool {
+    fn should_continue(&mut self) -> bool {
         self.time = self.time.saturating_sub(1);
         self.time > 0
     }

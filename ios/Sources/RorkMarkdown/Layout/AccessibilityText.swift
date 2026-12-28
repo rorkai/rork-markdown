@@ -21,12 +21,36 @@ struct AccessibilityText {
         images = layout.images
     }
 
-    /// Creates the text of a table cell that is not laid out.
+    /// Creates the text of a table cell without laying out its row, or `nil` if the row has no such
+    /// cell.
     ///
-    /// - Parameter cell: The text of the cell, where every image is its alternative text.
-    init(ofCell cell: CoreAttributedText) {
-        characters = TableRowLayout.shownText(of: cell.string) as NSString
-        formulas = cell.formulas.map(\.formula)
+    /// Every image is its alternative text.
+    ///
+    /// - Parameters:
+    ///   - column: The index of the cell's column.
+    ///   - element: An element of a table, which holds the table's record and one row.
+    ///   - style: The style of the text.
+    init?(ofColumn column: Int, in element: TextElement, style: CoreLayoutStyle) {
+        let records = element.records
+        guard let row = records.firstIndex(where: { $0.kind == .row }),
+            let cell = records.children(of: row).dropFirst(column).first
+        else {
+            return nil
+        }
+        let text = CoreFontState.simplifyingOnFailure { fonts, simplification in
+            try fonts.attributedText(
+                of: ElementRecords(cell: cell, ofRow: row, in: element),
+                style: style.simplified(by: simplification),
+                width: 0,
+                wrappingWidth: .infinity,
+                simplification: simplification
+            )
+        }
+        guard let text else {
+            return nil
+        }
+        characters = TableRowLayout.shownText(of: text.string) as NSString
+        formulas = text.formulas.map(\.formula)
         images = []
     }
 

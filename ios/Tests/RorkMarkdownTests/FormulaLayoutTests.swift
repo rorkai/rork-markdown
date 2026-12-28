@@ -89,7 +89,7 @@ func formulaKeepsTheSourceItShowed() throws {
     let document = TestDocument(markdown: "\\(x\\) and \\(y\\)", mathDelimiters: .all)
     let fonts = try CoreFontState()
     let mathGlyphs = try [[], [0], [0, 10]].map { (sourceFormulas: Set<UInt32>) in
-        let layout = try CoreBlockLayout(
+        let layout = try CoreBlockLayout.layout(
             element: document.elements[0],
             style: TextSize.standard.style,
             width: LayoutSample.width,

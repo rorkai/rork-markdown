@@ -1,19 +1,17 @@
 //! The exports that lay out a block of a document.
 //!
-//! A host gives the text of a block with its fonts, its attributes and the styles of its paragraphs
-//! to `rmd_layout_fragment_create`. The fragment holds the display list of each paragraph, and in
-//! the coordinates of the block the lines, the backgrounds, the links, the strikethroughs and the
-//! underlines, the rules of the formulas and the reach of the ink.
+//! A job hands a fragment to the host for each element that it lays out. The fragment holds the
+//! display list of each paragraph. In the coordinates of the element it holds the lines and what
+//! they draw besides glyphs, such as backgrounds, links and the rules of formulas.
 
 use std::mem::{self, MaybeUninit};
 use std::ptr;
 
 use rork_markdown_layout::font_state::{ElementLayout, ParagraphLayout};
-use rork_markdown_layout::fragment::{self, GlyphInk, LayoutFragment, TextRun};
+use rork_markdown_layout::fragment::{self, GlyphInk, LayoutFragment};
 
-use super::attributed_text::RmdLayoutInput;
-use super::{RmdDisplayList, RmdFontState, outputs, status, write};
-use crate::{Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RMD_UNSUPPORTED, RmdStatus};
+use super::{RmdDisplayList, outputs, write};
+use crate::{Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RmdStatus};
 use crate::{clear, guarded, panic_if_selected};
 
 /// The index that stands for no background and for no link in an `RmdTextRun`.
@@ -228,10 +226,9 @@ pub struct RmdFragmentParagraph {
 
 /// The paragraphs and the lines of a fragment and what they draw.
 ///
-/// Create one with `rmd_layout_fragment_create`, or with `rmd_layout_fragment_create_row` for a
-/// table row, and free it with `rmd_layout_fragment_free`. It never changes and stays valid after
-/// the font state that it came from is freed. Every call that takes one, except the free call, may
-/// run on any thread at the same time as others.
+/// A job gives one to its `make_fragment`, and the host frees it with `rmd_layout_fragment_free`.
+/// It never changes and stays valid after the font state that it came from is freed. Every call
+/// that takes one, except the free call, may run on any thread at the same time as others.
 #[derive(Debug)]
 pub struct RmdLayoutFragment {
     paragraphs: Box<[OwnedParagraph]>,
@@ -263,86 +260,6 @@ impl From<ParagraphLayout> for OwnedParagraph {
             text_length: paragraph.range.end - paragraph.range.start,
         }
     }
-}
-
-/// Lays out the text of an input.
-///
-/// The core lays out each paragraph as `rmd_display_list_create` does, with the fonts of the runs.
-/// Paragraphs of one style whose direction is set and that have no space between them, such as the
-/// lines of code, can share a display list. A paragraph whose first line turns out to run from
-/// right to left while its direction is `RMD_WRITING_DIRECTION_NATURAL` has its indents and tab
-/// stops mirrored to the other side, apart from `left_padding` and `right_padding`. A font can join
-/// letters with different attributes in one glyph, and `splits_ligature` tells whether the core
-/// shapes them apart. A link that holds the first character of a glyph and ends inside it covers
-/// the rest of the glyph too, up to the next link. A vertical tab lays out as a space, and so does
-/// each tab after the 256th of a paragraph.
-///
-/// The core then stacks the paragraphs and places what their text draws besides its glyphs. A line
-/// keeps its paragraph's line spacing below it, the spacing before a paragraph lies above its first
-/// line, and the spacing after it below its last line. A line grows above its glyphs by whole
-/// points where its ink would reach into the ink of an earlier paragraph, or where a background, a
-/// strikethrough, an underline or a shape on it would reach into the ink of an earlier line, or its
-/// ink into those of one. The lines below it move down by as much.
-///
-/// The caller owns the fragment and releases it with `rmd_layout_fragment_free`. It keeps no
-/// pointer to the input or the state, so those can go before it. The state keeps the bounds of the
-/// glyphs that it measures here for the next fragment. The call can run the callbacks that
-/// `rmd_display_list_create` runs.
-///
-/// The call returns `RMD_INVALID_ARGUMENT` when `state`, `input` or `out_fragment` is null, when an
-/// array is null with a nonzero count, and when the text is not valid UTF-16 or has more code units
-/// than a `uint32_t` counts. It returns the same when the ends of the runs or of the styles
-/// decrease or the last one is not the length of the text, when something names a font that the
-/// state does not hold or fonts that `formula_fonts` lacks, and when a shape is empty or has a
-/// value that is not finite. The formulas, the attachments and the shapes also have to come in
-/// order inside the text, and each formula inside one paragraph. No run, formula or shape may end
-/// or start inside a surrogate pair. The call otherwise fails as `rmd_display_list_create` does for
-/// the text of a paragraph. An input with `cells` gives `RMD_UNSUPPORTED`, because
-/// `rmd_layout_fragment_create_row` lays it out. A panic leaves `*out_fragment` null, and there is
-/// nothing to free.
-///
-/// # Safety
-///
-/// `state` is null or a font state from `rmd_font_state_create` that is not being freed. `input` is
-/// null or points to a readable input whose arrays point to as many readable values as their counts
-/// tell, unless the count is 0. The style of each of `styled_paragraphs` keeps the promises that
-/// `rmd_display_list_create` asks of its style. The callbacks of the input keep the promises of
-/// `RmdSizedFontCallback` and `RmdSplitsLigatureCallback` with its `context`. The input and all
-/// that it points to stay unchanged until the call returns, also while callbacks run.
-/// `out_fragment` is null or points to aligned storage for a pointer, which may be uninitialized
-/// and which nothing else reads or writes until the call returns.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_layout_fragment_create(
-    state: Option<&RmdFontState>,
-    input: Option<&RmdLayoutInput>,
-    out_fragment: Option<&mut MaybeUninit<*mut RmdLayoutFragment>>,
-) -> RmdStatus {
-    guarded(RMD_PANIC, || {
-        let out_fragment = clear(out_fragment, ptr::null_mut());
-        let (Some(state), Some(input), Some(out_fragment)) = (state, input, out_fragment) else {
-            return RMD_INVALID_ARGUMENT;
-        };
-        // SAFETY: The caller guarantees what `read` asks for until the call returns.
-        let fragment = unsafe {
-            input.read(|text, host| {
-                if !text.cells.is_empty() {
-                    return Err(RMD_UNSUPPORTED);
-                }
-                panic_if_selected(Function::LayoutFragmentCreate);
-                let layout = state.state.layout_element(text, host);
-                layout
-                    .map(RmdLayoutFragment::new)
-                    .map_err(|error| status(&error))
-            })
-        };
-        match fragment {
-            Ok(fragment) => {
-                *out_fragment = Box::into_raw(Box::new(fragment));
-                RMD_OK
-            }
-            Err(status) => status,
-        }
-    })
 }
 
 /// Gives what a layout fragment holds.
@@ -678,23 +595,6 @@ impl From<&fragment::Rectangle> for RmdFragmentRectangle {
             color: rectangle.color,
             line: narrow(rectangle.line),
             kind: u8::from(rectangle.kind).into(),
-        }
-    }
-}
-
-impl From<&RmdTextRun> for TextRun {
-    fn from(run: &RmdTextRun) -> Self {
-        let index = |index: u32| (index != RMD_NO_INDEX).then_some(index);
-        Self {
-            end: run.end,
-            font: run.font,
-            color: run.color,
-            background: index(run.background),
-            link: index(run.link),
-            is_struck: run.is_struck,
-            is_underlined: run.is_underlined,
-            is_formula: false,
-            shape: None,
         }
     }
 }

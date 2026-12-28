@@ -115,6 +115,7 @@ mod style;
 mod tests;
 mod view;
 mod visible;
+mod work;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -134,6 +135,7 @@ pub use resize::KeptFragments;
 pub use style::{BlockValues, DocumentStyle};
 pub use view::{CodeEvent, CodeViewKind};
 pub use visible::VisibleAreaOptions;
+pub use work::{BlockPlacement, BlockWork, MeasuredRows, TableWork};
 
 use anchor::{PlaceInElement, vertical_extent};
 use block::{Block, PlacedFragment};

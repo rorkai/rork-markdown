@@ -65,12 +65,14 @@ package final class CoreLayoutStyle: Sendable {
             quote: RmdQuoteStyle(
                 text: core(style.quotedText(in: style.body)),
                 indent: style.quoteTextIndent,
-                paragraph_spacing: style.quoteParagraphSpacing ?? style.paragraphSpacing
+                paragraph_spacing: style.quoteParagraphSpacing ?? style.paragraphSpacing,
+                rule_width: style.quoteRuleWidth
             ),
             bulleted_lists: Self.ten(bulletedLists),
             ordered_lists: Self.ten(orderedLists),
             heading_padding: Self.six(headingPadding),
             code_padding: RmdPadding(style.codeBlockPadding),
+            code_line_width: CoreBlockLayout.maximumUnwrappedWidth,
             formula_padding: RmdPadding(style.mathBlockPadding),
             thematic_break_padding: RmdPadding(style.thematicBreakPadding),
             code_tab_interval: Self.codeTabInterval(of: style.code.font),
@@ -101,7 +103,7 @@ package final class CoreLayoutStyle: Sendable {
         _ = rmd_layout_style_free(&pointer)
     }
 
-    /// Returns the style for a text that gives up part of its look.
+    /// Returns the style with the fonts of the system, or this one for a text that keeps its style.
     func simplified(by simplification: CoreBlockLayout.Simplification) -> CoreLayoutStyle {
         simplification == .none ? self : CoreLayoutStyle(style.withSystemFonts())
     }
@@ -192,7 +194,7 @@ extension RmdTextStyle {
 }
 
 extension RmdPadding {
-    fileprivate init(_ padding: BlockPadding) {
+    init(_ padding: BlockPadding) {
         self.init(
             top: padding.top,
             left: padding.left,

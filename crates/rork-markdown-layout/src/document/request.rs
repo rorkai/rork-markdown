@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 
-use rork_markdown_core::RecordKind;
+use rork_markdown_core::{RecordKind, TextMetrics};
 
 use super::block::distance;
 use super::{
@@ -34,7 +34,7 @@ pub trait LayoutElements<T> {
     fn row(
         &mut self,
         row: &ElementRequest<'_>,
-        table: &TableMeasures,
+        table: &Arc<TableMeasures>,
         minimum_height: f64,
     ) -> (FragmentMetrics, T);
 
@@ -68,7 +68,7 @@ pub trait LayoutElements<T> {
     ///
     /// The first layout of a document stops when its time is up, and a job stops once the document
     /// drops its results.
-    fn goes_on(&mut self) -> bool {
+    fn should_continue(&mut self) -> bool {
         true
     }
 }
@@ -108,14 +108,14 @@ pub struct BlockRequest<'a> {
     /// Whether a job lays out the elements, which can also do what the first draw of a fragment
     /// would do.
     pub is_in_job: bool,
-    revision: u64,
-    earlier_revision: Option<u64>,
+    pub(super) revision: u64,
+    pub(super) earlier_revision: Option<u64>,
     /// The elements in `range`, or every row of a table.
-    elements: Cow<'a, [Arc<TextElement>]>,
+    pub(super) elements: Cow<'a, [Arc<TextElement>]>,
     /// The index in the block of the first of `elements`.
-    elements_start: usize,
+    pub(super) elements_start: usize,
     /// The number of elements in the block.
-    element_count: usize,
+    pub(super) element_count: usize,
     pub(super) range: Range<usize>,
     /// Whether the block keeps the fragments after `range`, whose elements did not change.
     pub(super) keeps_fragments_after: bool,
@@ -128,7 +128,7 @@ pub struct BlockRequest<'a> {
     /// A frame that lays out longer elements than the one before could otherwise measure every row,
     /// and find other columns than the estimate that the earlier rows lie in.
     pub(super) joins_rows: bool,
-    table: Option<TableRequest>,
+    pub(super) table: Option<TableRequest>,
 }
 
 /// Where a layout stops before the end of its elements.
@@ -156,7 +156,7 @@ impl Limit {
 
     /// Returns whether the host lets the layout go on, or does not limit it.
     fn host_allows<T>(&self, host: &mut dyn LayoutElements<T>) -> bool {
-        !self.asks_host || host.goes_on()
+        !self.asks_host || host.should_continue()
     }
 }
 
@@ -176,19 +176,19 @@ pub(super) enum TableMeasuring {
 /// What laying out some rows of a table needs, because the text of every row sets the widths of
 /// the columns.
 #[derive(Clone, Debug)]
-struct TableRequest {
+pub(super) struct TableRequest {
     /// The part of the width of the document that the table can take.
-    room: AvailableTableWidth,
+    pub(super) room: AvailableTableWidth,
     /// The measures from the latest layout of the table, or `None` without one in the same style.
-    measured: Option<MeasuredTable>,
+    pub(super) measured: Option<MeasuredTable>,
     /// The columns of the rows that stay above the first one to lay out.
-    shown: Option<Arc<TableMeasures>>,
+    pub(super) shown: Option<Arc<TableMeasures>>,
     /// The heights of the rows that the table shows from `first_shown_row` on.
     ///
     /// While a document streams, a row keeps at least this height, so that the text below it never
     /// moves up.
-    shown_heights: Vec<f64>,
-    first_shown_row: usize,
+    pub(super) shown_heights: Vec<f64>,
+    pub(super) first_shown_row: usize,
 }
 
 impl TableRequest {
@@ -227,6 +227,15 @@ impl BlockRequest<'_> {
     pub(super) fn has_measured_table(&self) -> bool {
         let table = self.table.as_ref();
         table.is_some_and(|table| table.measured.is_some())
+    }
+
+    /// Returns the sizes of the text in the rows of a table, which can be another one in a quote.
+    pub(crate) fn table_text(&self) -> &TextMetrics {
+        if self.card_insets.quote_rules.is_empty() {
+            &self.style.table
+        } else {
+            &self.style.quoted_table
+        }
     }
 
     /// Returns the elements to lay out.
@@ -434,11 +443,7 @@ impl BlockRequest<'_> {
         if self.joins_rows && table.measured.is_some() {
             return table.measured.clone();
         }
-        let text = if self.card_insets.quote_rules.is_empty() {
-            &self.style.table
-        } else {
-            &self.style.quoted_table
-        };
+        let text = self.table_text();
         let shown = match self.measuring {
             TableMeasuring::Rows { height } => {
                 let row_height = text.line_height + text.paragraph_spacing;

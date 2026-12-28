@@ -9,7 +9,7 @@ import UIKit
 private struct TableSample {
     let elements: TextElements
     var style: LayoutStyle
-    let width: CGFloat
+    var width: CGFloat
 
     static let padding = BlockPadding(top: 6, left: 12, bottom: 6, right: 12)
 
@@ -25,57 +25,60 @@ private struct TableSample {
         self.width = width
     }
 
-    func row(_ index: Int) throws -> TableRow {
-        let element = try #require(elements.sharedElements(from: index, to: index + 1).first)
-        return TableRow(element: element, style: CoreLayoutStyle(style))
+    /// Lays out every row of the table.
+    ///
+    /// - Parameters:
+    ///   - earlier: The measures from an earlier layout of the table.
+    ///   - availableWidth: The part of the document that the table can take, or `nil` for all.
+    ///   - shownHeights: The heights of the rows that the document shows already.
+    ///   - measuring: How much of a long table the layout may measure.
+    /// - Returns: The rows and the measures of the table.
+    func layout(
+        after earlier: MeasuredTable? = nil,
+        in availableWidth: AvailableTableWidth? = nil,
+        keeping shownHeights: [CGFloat] = [],
+        measuring: DocumentLayout.TableMeasuring = .everyRow
+    ) -> DocumentLayout.BlockLayoutResult {
+        let rows = elements.sharedElements(from: 0, to: .max)
+        let table = DocumentLayout.TableWork(
+            rows: rows,
+            availableWidth: availableWidth ?? AvailableTableWidth(width: width),
+            measured: earlier,
+            shown: nil,
+            shownHeights: shownHeights,
+            firstShownRow: 0
+        )
+        return DocumentLayout.layout(
+            DocumentLayout.Work(rows, table: table, measuring: measuring),
+            at: DocumentLayout.Placement(isInFrame: measuring != .everyRow),
+            width: width,
+            style: CoreLayoutStyle(style)
+        )
     }
 
     func table(
         after earlier: MeasuredTable? = nil,
         in availableWidth: AvailableTableWidth? = nil
-    ) throws -> TableLayout {
-        try #require(
-            TableLayout(
-                elements: elements.sharedElements(from: 0, to: .max),
-                earlier: earlier,
-                availableWidth: availableWidth ?? AvailableTableWidth(width: width),
-                style: CoreLayoutStyle(style)
-            )
-        )
+    ) throws -> MeasuredTable {
+        try #require(layout(after: earlier, in: availableWidth).table)
     }
 
-    func estimate(showing shown: [Int]) -> TableLayout? {
-        TableLayout(
-            elements: elements.sharedElements(from: 0, to: .max),
-            earlier: nil,
-            availableWidth: AvailableTableWidth(width: width),
-            style: CoreLayoutStyle(style),
-            showing: shown,
-            maximumRowLength: 2_048
+    /// Measures the table as a frame does that shows some rows with one line of text.
+    func estimate(showing rowCount: Int) throws -> MeasuredTable {
+        let padding = style.table.cellPadding
+        let rowHeight = style.tableText.font.lineHeight + padding.top + padding.bottom
+        return try #require(
+            layout(measuring: .rows(height: CGFloat(rowCount) * rowHeight)).table
         )
     }
 
     func layouts() throws -> (columns: TableColumns, rows: [TableRowLayout]) {
-        let table = try table()
-        return (table.measured.columns, (0..<elements.count).map { table.row($0) })
+        let result = layout()
+        return (
+            try #require(result.table).columns,
+            try result.fragments.map { try #require($0.layout as? TableRowLayout) }
+        )
     }
-}
-
-/// Returns columns without padding that lie side by side.
-private func columns(widths: [CGFloat]) -> TableColumns {
-    var end: CGFloat = 0
-    let edges = widths.map { width in
-        defer { end += width }
-        return end
-    }
-    return TableColumns(
-        widths: widths,
-        padding: .zero,
-        isRightToLeft: false,
-        extent: 0..<end,
-        scrolls: false,
-        textEdges: edges
-    )
 }
 
 private let sentence = "A long sentence that needs more than one line in every column of a phone"
@@ -347,23 +350,24 @@ func accentsDrawOverTheBackgroundAbove() throws {
 
 @Test("The widest word of a header cell counts on any of its lines")
 func widestHeaderWordCountsOnAnyLine() throws {
+    let word = "Donaudampfschifffahrtsgesellschaften"
     let header = String(repeating: "数字列", count: 60)
-    let sample = try TableSample("| \(header)<br>Donau 1 |\n|---|")
-    let cell = try #require(sample.table().measured.cells(ofRow: 0).first)
-    let layout = try sample.row(0).layout(in: columns(widths: [CGFloat(cell.text)]), cells: [cell])
-    let word = try #require(layout.text.range(of: "Donau"))
-    let rects = layout.selectionRects(in: try #require(Range(NSRange(word, in: layout.text))))
-    #expect(CGFloat(cell.word) == rects.first?.rect.width.rounded(.up))
+    let widths = try ["\(word) 1", "\(header)<br>\(word) 1", header].map { cell in
+        let sample = try TableSample("| \(cell) | \(sentence) |\n|---|---|")
+        return try #require(sample.table().columns.widths.first)
+    }
+    #expect(widths[1] == widths[0])
+    #expect(widths[2] < widths[0])
 }
 
 @Test(
     "A word is as wide as its parts when other text lies between them"
 )
 func wordOfBothDirectionsIsNarrow() throws {
-    let sample = try TableSample("| USD:שלום | USD:שלום חברים יקרים |\n|---|---|")
-    let cells = try sample.table().measured.cells(ofRow: 0)
-    #expect(abs(cells[0].word - cells[1].word) <= 1)
-    #expect(cells[1].word < cells[1].text)
+    let word = "Donaudampfschifffahrtsgesellschaft:שלום"
+    let sample = try TableSample("| \(word) | \(word) חברים יקרים |\n|---|---|")
+    let widths = try sample.table().columns.widths
+    #expect(abs(widths[0] - widths[1]) <= 8)
 }
 
 @Test("The lines of a cell follow the alignment of its column")
@@ -452,18 +456,16 @@ func measuresTellWhenACellWraps() throws {
             """,
             size: size
         )
-        let table = try sample.table().measured
-        for index in 0..<sample.elements.count {
-            let row = try sample.row(index)
-            let cells = table.cells(ofRow: index)
-            for column in cells.indices {
-                for (extra, wraps) in [(CGFloat(0), false), (-3, true)] {
-                    let widths = cells.indices.map {
-                        $0 == column ? CGFloat(cells[column].text) + extra : 9_000
-                    }
-                    let lines = row.layout(in: columns(widths: widths), cells: cells).lines.count
-                    #expect((lines > cells.count) == wraps, "\(size) \(index) \(column)")
-                }
+        var wide = sample
+        wide.width = 9_000
+        let texts = try wide.layouts().rows.map { row in row.lines.map(\.bounds.width) }
+        let (columns, rows) = try sample.layouts()
+        for (row, texts) in zip(rows, texts) {
+            for (column, text) in texts.enumerated() {
+                let edge = columns.textEdge(ofColumn: column)
+                let cell = edge - 0.01..<edge + columns.widths[column] + 0.01
+                let lines = row.lines.count { cell.contains($0.bounds.midX) }
+                #expect((lines > 1) == (text > columns.widths[column]), "\(size) \(column)")
             }
         }
     }
@@ -474,10 +476,8 @@ func rowsKeepBaselinesAndHeights() throws {
     let sample = try TableSample(
         "| Name | 名字 | `code` |\n|---|---|---|\n| a | \(sentence) | `b` |"
     )
-    let table = try sample.table()
-    let columns = table.measured.columns
-    for row in 0..<sample.elements.count {
-        let layout = table.row(row)
+    let (columns, rows) = try sample.layouts()
+    for layout in rows {
         var baselines: [CGFloat] = []
         for column in 0..<3 {
             let edge = columns.textEdge(ofColumn: column)
@@ -485,30 +485,29 @@ func rowsKeepBaselinesAndHeights() throws {
             baselines.append(try #require(lines.map(\.baseline).min()))
         }
         #expect(Set(baselines.map { ($0 * 100).rounded() }).count == 1)
-        #expect(table.row(row, minimumHeight: 200).height == 200)
-        #expect(table.row(row, minimumHeight: 1).height == layout.height)
     }
+    let heights = { (shown: [CGFloat]) in
+        sample.layout(keeping: shown).fragments.map(\.layout.height)
+    }
+    #expect(heights([200, 200]) == [200, 200])
+    #expect(heights([1, 1]) == rows.map(\.height))
 }
 
 @Test("A table that grows keeps the widths of its unchanged rows and of the earlier text of others")
 func growingTableKeepsItsMeasures() throws {
     let header = "| Name | Link |\n|---|---|\n| one | two |\n"
     let row = "| a | [link](https://example.com/docs) |"
-    var earlier = try TableSample(header + row.dropLast(3)).table().measured
+    var earlier = try TableSample(header + row.dropLast(3)).table()
     earlier.discardRows(from: 2)
     let sample = try TableSample(header + row)
     let mirrored = AvailableTableWidth(left: 0, right: sample.width, isFilledFromRight: true)
-    let moved = try sample.table(after: earlier, in: mirrored).measured
-    let link = { (table: MeasuredTable) in table.cells(ofRow: 2).last?.text ?? 0 }
-    #expect(link(moved) == link(earlier))
-    let grown = try sample.table(after: earlier).measured
-    let direct = try sample.table().measured
-    for row in 0..<2 {
-        let words = [grown, direct].map { $0.cells(ofRow: row).map(\.word) }
-        #expect(words[0] == words[1])
-    }
-    #expect(link(grown) == link(earlier))
-    #expect(link(direct) < link(grown))
+    let moved = try sample.table(after: earlier, in: mirrored)
+    let grown = try sample.table(after: earlier)
+    let direct = try sample.table()
+    #expect(moved.columns.widths == earlier.columns.widths)
+    #expect(grown.columns.widths == earlier.columns.widths)
+    #expect(direct.columns.widths[0] == grown.columns.widths[0])
+    #expect(direct.columns.widths[1] < grown.columns.widths[1])
 }
 
 @Test("A layout in a frame leaves a table with too much to measure to a later one")
@@ -523,13 +522,7 @@ func tableWithTooMuchToMeasureWaits() throws {
     ]
     for (name, rows, fits) in tables {
         let sample = try TableSample(header + rows)
-        let table = TableLayout(
-            elements: sample.elements.sharedElements(from: 0, to: .max),
-            earlier: nil,
-            availableWidth: AvailableTableWidth(width: sample.width),
-            style: CoreLayoutStyle(sample.style),
-            maximumRowLength: 2_048
-        )
+        let table = sample.layout(measuring: .none).table
         #expect((table != nil) == fits, "\(name)")
     }
 }
@@ -539,10 +532,10 @@ func rowWithoutLines() throws {
     let sample = try TableSample("| A | B |\n|---|---|")
     let row = TableRowLayout(
         block: CoreBlockLayout(emptyWithWidth: sample.width),
-        columns: try sample.table().measured.columns,
+        columns: try sample.table().columns,
         style: sample.style.table,
         isHeader: true,
-        minimumHeight: 20
+        height: 20
     )
     #expect(row.height == 20)
     #expect(row.offset(closestTo: CGPoint(x: 100, y: 10)) == 0)
@@ -579,9 +572,9 @@ func estimateCountsLongestText() throws {
     let markdown = (["| Domain | Notes | More |", "| --- | --- | --- |"] + rows)
         .joined(separator: "\n")
     let sample = try TableSample(markdown)
-    let estimate = try #require(sample.estimate(showing: Array(0..<20)))
-    #expect(!estimate.fitsEveryRow)
-    #expect(estimate.measured.columns == (try sample.table().measured.columns))
+    let estimate = try sample.estimate(showing: 20)
+    #expect(estimate.isEstimate)
+    #expect(estimate.columns == (try sample.table().columns))
 }
 
 @Test("An estimate leaves room in a column whose only text it did not compare")
@@ -589,7 +582,7 @@ func estimateKeepsEmptyColumnsOpen() throws {
     let rows = (0..<2_100).map { "| \($0) | \($0 == 2_090 ? "Hail" : "") | Dry |" }
     let markdown = (["| No | | Rain |", "| --- | --- | --- |"] + rows).joined(separator: "\n")
     let sample = try TableSample(markdown)
-    let estimate = try #require(sample.estimate(showing: Array(0..<20)))
+    let estimate = try sample.estimate(showing: 20)
     let em = TextSize.standard.style.tableText.font.pointSize
-    #expect(estimate.measured.columns.widths.allSatisfy { $0 >= em })
+    #expect(estimate.columns.widths.allSatisfy { $0 >= em })
 }

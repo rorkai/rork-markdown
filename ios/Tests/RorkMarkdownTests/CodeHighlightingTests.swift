@@ -1,9 +1,10 @@
 import Foundation
-import RorkMarkdown
 import SwiftUI
 import Synchronization
 import Testing
 import UIKit
+
+@testable import RorkMarkdown
 
 /// Colors every `let` in red and records the code of each call.
 private final class RecordingHighlighter: MarkdownCodeHighlighter {
@@ -203,17 +204,14 @@ func highlightAcrossElementsColorsEachElement() throws {
         lines: codeLines,
         text: text
     )
-    let texts = try (0..<elements.count).map { index in
-        try ElementString(
-            element: elements[index],
-            style: TextSize.standard.style,
-            width: LayoutSample.width,
-            codeColors: colors,
-            firstCodeLine: index * 32
-        )
-    }
-    #expect(redText(of: texts[0]) == "= 30\nvalue31 = 31")
-    #expect(redText(of: texts[1]) == "value32 = 32\nvalue33")
+    let result = DocumentLayout.layout(
+        DocumentLayout.Work(elements.sharedElements(from: 0, to: .max), codeColors: colors),
+        at: DocumentLayout.Placement(),
+        width: LayoutSample.width,
+        style: CoreLayoutStyle(TextSize.standard.style)
+    )
+    let layouts = try result.fragments.map { try #require($0.layout as? CoreBlockLayout) }
+    #expect(layouts.map { redText(of: $0) } == ["= 30value31 = 31", "value32 = 32value33"])
 }
 
 @Test("Overlapping highlights keep one run for each part of a line that a highlight shows in")
@@ -243,19 +241,12 @@ func overlappingHighlightsKeepVisibleRuns() {
     }
 }
 
-private func redText(of text: ElementString) -> String {
-    let traits = UITraitCollection(userInterfaceStyle: .light)
-    let red = UIColor.systemRed.resolvedColor(with: traits)
-    let string = text.string
-    var red16: [UInt16] = []
-    string.enumerateAttribute(
-        .foregroundColor,
-        in: NSRange(location: 0, length: string.length)
-    ) { value, range, _ in
-        guard let color = value as? UIColor, color.resolvedColor(with: traits) == red else {
-            return
-        }
-        red16.append(contentsOf: (string.string as NSString).substring(with: range).utf16)
-    }
-    return String(decoding: red16, as: UTF16.self)
+/// Returns the characters whose glyphs draw in red, without the ends of lines.
+private func redText(of layout: CoreBlockLayout) -> String {
+    let characters = Array(layout.text.utf16)
+    let offsets = layout.glyphRuns(lines: layout.lines.indices)
+        .filter { $0.color == UIColor(Color(uiColor: .systemRed)) }
+        .flatMap(\.positions)
+        .compactMap { layout.characterRange(at: CGPoint(x: $0.x + 1, y: $0.y))?.lowerBound }
+    return String(decoding: offsets.map { characters[$0] }, as: UTF16.self)
 }

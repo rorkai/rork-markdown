@@ -760,7 +760,7 @@ impl LayoutElements<Drawing> for Platform {
     fn row(
         &mut self,
         row: &ElementRequest<'_>,
-        table: &TableMeasures,
+        table: &Arc<TableMeasures>,
         minimum_height: f64,
     ) -> (FragmentMetrics, Drawing) {
         let line_height = row.block.style.table.line_height;
@@ -803,7 +803,7 @@ impl LayoutElements<Drawing> for Platform {
         !row.element.text.len().is_multiple_of(7)
     }
 
-    fn goes_on(&mut self) -> bool {
+    fn should_continue(&mut self) -> bool {
         self.time = self.time.saturating_sub(1);
         self.time > 0
     }

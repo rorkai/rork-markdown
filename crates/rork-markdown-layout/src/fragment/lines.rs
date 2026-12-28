@@ -252,6 +252,7 @@ impl Stack {
                 part_count: stacked.part_count,
                 text_start: start + line.text_start,
                 is_right_to_left: line.direction == WritingDirection::RightToLeft,
+                has_wide_formula: false,
             });
             lowest_ink = lowest_ink.max(ink.1 + raise);
             clear_ink.0 = clear_ink.0.min(own_clear_ink.0 + raise);

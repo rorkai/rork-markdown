@@ -38,12 +38,6 @@ package final class DocumentLayout {
     /// one element cannot stall a frame.
     package nonisolated static let largestSynchronousElement = 2_048
 
-    /// The most rows of a long table that an estimate of its columns measures because they show.
-    ///
-    /// Rows with one line of text at the standard size fill the tallest iPad in portrait
-    /// orientation with that many. A theme with smaller rows can show more of them.
-    nonisolated static let largestSampledScreen = 40
-
     /// The width in points that the text wraps at.
     package private(set) var width: CGFloat
 
@@ -3033,7 +3027,7 @@ package final class DocumentLayout {
         else {
             return nil
         }
-        return TableRow.accessibilityText(
+        return AccessibilityText(
             ofColumn: column,
             in: header,
             style: styleReference(of: entries[index]).core
@@ -3312,15 +3306,13 @@ package final class DocumentLayout {
         sharingWith blocks: RecentBlockLayouts.Blocks?,
         while hasTime: () -> Bool
     ) -> BlockLayoutResult? {
-        guard hasTime() else {
-            return nil
-        }
         let result = Self.layout(
             work,
+            at: Placement(isInFrame: true),
             width: width,
             style: styleReference.core,
-            maximumElementLength: Self.largestSynchronousElement
-        ) { _ in hasTime() }
+            while: hasTime
+        )
         guard result.isComplete else {
             return nil
         }
@@ -3436,7 +3428,7 @@ package final class DocumentLayout {
         index = 0
         while index < entries.count, clock.now < deadline {
             if pending[entries[index].key] != nil, entries[index].earlierWidth == nil {
-                layoutNow(at: index) { _ in clock.now < deadline }
+                layoutNow(at: index) { clock.now < deadline }
             }
             index += 1
         }
@@ -3687,12 +3679,16 @@ package final class DocumentLayout {
                 style: fragmentsStyle,
                 measuring: tableMeasuring(at: index, filling: visible.upperBound - top)
             ),
+            at: Placement(
+                neighbor: previous?.layout,
+                start: top,
+                end: visible.upperBound,
+                frameRowCount: frameRowCounts[key] ?? 0,
+                isInFrame: true
+            ),
             width: width,
-            style: fragmentsStyle.core,
-            maximumElementLength: Self.largestSynchronousElement,
-            frameRowCount: frameRowCounts[key] ?? 0,
-            after: previous?.layout
-        ) { top + $0 < visible.upperBound }
+            style: fragmentsStyle.core
+        )
         if result.table != nil {
             frameRowCounts[key, default: 0] += result.fragments.count
         }
@@ -3879,7 +3875,7 @@ package final class DocumentLayout {
             entries[index].layoutRevision == entries[index].revision
             && !entries[index].fragments.isEmpty && entries[index].firstFragmentIndex == end
         pending[key] = nil
-        let result = Self.layoutBackward(
+        let result = Self.layout(
             work(
                 at: index,
                 fromElement: 0,
@@ -3888,12 +3884,16 @@ package final class DocumentLayout {
                 style: fragmentsStyle,
                 measuring: tableMeasuring(at: index, filling: space)
             ),
+            at: Placement(
+                goesUp: true,
+                neighbor: keepsFragments ? entries[index].fragments[0].layout : nil,
+                end: space,
+                frameRowCount: frameRowCounts[key] ?? 0,
+                isInFrame: true
+            ),
             width: width,
-            style: fragmentsStyle.core,
-            maximumElementLength: Self.largestSynchronousElement,
-            frameRowCount: frameRowCounts[key] ?? 0,
-            fragmentBelow: keepsFragments ? entries[index].fragments[0].layout : nil
-        ) { $0 < space }
+            style: fragmentsStyle.core
+        )
         if result.table != nil {
             frameRowCounts[key, default: 0] += result.fragments.count
         }
@@ -3986,8 +3986,8 @@ package final class DocumentLayout {
     }
 
     /// Lays out a block that has no fragments yet, one fragment after another while
-    /// `shouldContinue` returns `true` for the bottom of the fragments so far.
-    private func layoutNow(at index: Int, while shouldContinue: (_ bottom: CGFloat) -> Bool) {
+    /// `shouldContinue` returns `true`.
+    private func layoutNow(at index: Int, while shouldContinue: () -> Bool) {
         guard entries[index].layoutRevision == nil, !entries[index].isCustom,
             !takesTextFromAbove(at: index)
         else {
@@ -3995,9 +3995,9 @@ package final class DocumentLayout {
         }
         let result = Self.layout(
             work(at: index, fromElement: 0, sharesElements: true, measuring: .none),
+            at: Placement(isInFrame: true),
             width: width,
             style: styleReference.core,
-            maximumElementLength: Self.largestSynchronousElement,
             while: shouldContinue
         )
         guard !result.fragments.isEmpty else {
@@ -4044,7 +4044,7 @@ package final class DocumentLayout {
     ///     element while the work lives.
     ///   - reference: The style that the work lays out in, or `nil` for the latest one.
     ///   - tableMeasuring: How much of a long table the work may measure.
-    /// - Returns: The work for ``layout(_:width:style:maximumElementLength:while:)``.
+    /// - Returns: The work for ``layout(_:at:width:style:while:)``.
     private func work(
         at index: Int,
         fromElement element: Int,
@@ -4141,7 +4141,7 @@ package final class DocumentLayout {
                     isFilledFromRight: cardInsets.isRightToLeft
                 ),
             measured: measured,
-            shownColumns: sharesElements ? nil : entry.table?.columns,
+            shown: sharesElements ? nil : entry.table,
             shownHeights: keepsHeights ? entry.fragments.map(\.layout.height) : [],
             firstShownRow: entry.firstFragmentIndex
         )

@@ -72,6 +72,11 @@ package struct TableColumns: Equatable, Sendable {
         textEdges[column]
     }
 
+    /// Returns where the text of a column can lie, in points from the left edge of the document.
+    func textExtent(ofColumn column: Int) -> ClosedRange<CGFloat> {
+        textEdges[column]...textEdges[column] + widths[column]
+    }
+
     /// Returns the columns whose left edges, with the padding of their cells, lie between two
     /// horizontal places.
     ///

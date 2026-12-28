@@ -230,10 +230,12 @@ pub struct Line {
     pub text_start: u32,
     /// Whether the line's paragraph runs from right to left.
     pub is_right_to_left: bool,
+    /// Whether the line holds a part of a formula that is wider than the line and scrolls sideways.
+    pub has_wide_formula: bool,
 }
 
 impl Line {
-    fn bottom(&self) -> f64 {
+    pub(crate) fn bottom(&self) -> f64 {
         self.top + self.height
     }
 }

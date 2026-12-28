@@ -127,6 +127,19 @@ impl From<&RmdFormula> for ParagraphFormula {
     }
 }
 
+impl From<TextFonts> for RmdTextFonts {
+    fn from(fonts: TextFonts) -> Self {
+        Self {
+            regular: fonts.regular,
+            bold: fonts.bold,
+            italic: fonts.italic,
+            bold_italic: fonts.bold_italic,
+            sans_serif: fonts.sans_serif,
+            monospace: fonts.monospace,
+        }
+    }
+}
+
 impl From<RmdTextFonts> for TextFonts {
     fn from(fonts: RmdTextFonts) -> Self {
         Self {

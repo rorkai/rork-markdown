@@ -184,8 +184,8 @@ impl<T: FragmentLines> DocumentLayout<T> {
             }
     }
 
-    /// Lays out blocks from the top before a view first shows the document, while the host
-    /// [goes on](super::LayoutElements::goes_on).
+    /// Lays out blocks from the top before a view first shows the document, while the host lets it
+    /// [continue](super::LayoutElements::should_continue).
     ///
     /// A view whose height is that of the document calls this before it reports its size, so a
     /// document that needs little time has its exact height in the first frame. If the host stops
@@ -257,7 +257,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
         {
             return Some(result);
         }
-        if !host.goes_on() {
+        if !host.should_continue() {
             return None;
         }
         let result = request.layout_down(0, None, host);
