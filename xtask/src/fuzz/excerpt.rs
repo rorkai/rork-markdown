@@ -906,12 +906,18 @@ mod tests {
             ("See (*\\\nthis*)", "See (*\\\nthis*)", "See (*\\\nthis*)"),
             ("See (*\\\nthis*)", "*\\\nthis*", "*this*"),
             (
-                "See [\\\nthis\\\n](/a)\nnow",
-                "See [\\\nthis\\\n](/a)\nnow",
-                "See [\\\nthis\\\n](/a)\nnow",
+                "See [\\\nthis](/a) now",
+                "See [\\\nthis](/a) now",
+                "See [\\\nthis](/a) now",
             ),
+            (
+                "> See (*\\\n> this*)",
+                "See (*\\\n> this*)",
+                "See (*\\\nthis*)",
+            ),
+            ("See *\\\n[ this](/a)*", "See *\\\n[ ", "See"),
+            ("| a<br> <br>b |\n| --- |", "a<br> <br>b", "a  \n\\\nb"),
             ("Go `\nrun it` now", "Go `\nrun", "Go `run`"),
-            ("| a **<br>b** |\n| --- |", "a **<br>b", "a   \n**b**"),
         ];
         for (text, selected, expected) in cases {
             let selection = select(text, selected);

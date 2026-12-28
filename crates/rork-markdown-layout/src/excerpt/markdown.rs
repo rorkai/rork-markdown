@@ -28,7 +28,7 @@ pub(super) struct MarkdownWriter<'a> {
     is_plain_text: bool,
     /// The kinds of the bold, italic and struck text around the record, with a bit for each.
     enclosing: u64,
-    /// Whether the selection holds text of the block before the record.
+    /// Whether the selection holds text of the block before the record, other than white space.
     follows_text: bool,
 }
 
@@ -451,8 +451,11 @@ impl MarkdownWriter<'_> {
     /// element, without the indentation and the quote marks that start the lines of the source.
     ///
     /// The Markdown can start or end with white space. The backslash before an escaped character
-    /// stays, although no record holds it. A line break at the start or the end goes away where the
-    /// selection holds no text beside it, and stays inside the element otherwise.
+    /// stays, although no record holds it.
+    ///
+    /// A line break stays between two texts of the block, also as the first thing inside an
+    /// element. It goes away at the end of an element, and in a table cell or in code at the start
+    /// of one too.
     ///
     /// Italic text inside italic text looks the same as the text around it, and so does struck text
     /// inside struck text. At the start or the end of that text its delimiters would join with
@@ -462,9 +465,9 @@ impl MarkdownWriter<'_> {
         let parent = self.record(index);
         let is_in_code = parent.kind == RecordKind::CodeSpan;
         let is_in_cut_link = parent.kind == RecordKind::Link && !self.holds_whole(index);
-        let ends_before_text = parent.kind == RecordKind::Link && self.range.end > parent.end;
         let mut text = String::new();
         let mut line_break = String::new();
+        let mut follows_text = self.follows_text;
         let mut end = parent.start;
         let mut children = self.joined.children(index).peekable();
         while let Some(child) = children.next() {
@@ -474,34 +477,36 @@ impl MarkdownWriter<'_> {
             if !self.holds_part(child) {
                 continue;
             }
-            let has_text_before = !text.is_empty() || self.follows_text && !is_in_code;
             if record.kind == RecordKind::Replaced && self.source(child) == "\n" {
                 line_break.clear();
-                if has_text_before {
-                    let mark = above.max(self.range.start)..record.start;
-                    let mark = self.source_in(child, mark);
-                    let is_mark = |character| matches!(character, '\\' | ' ');
-                    let mark = mark.trim_start_matches(|character| !is_mark(character));
-                    line_break = format!("{mark}\n");
+                if is_in_code && !text.is_empty() {
+                    line_break.push('\n');
+                } else if !is_in_code && follows_text {
+                    let before = self.source_in(child, above.max(self.range.start)..record.start);
+                    line_break.push_str(if before.ends_with('\\') {
+                        "\\\n"
+                    } else {
+                        "  \n"
+                    });
                 }
                 continue;
             }
             if place == Place::ParagraphFromCell && self.is_break(child) {
-                if has_text_before {
+                if !text.is_empty() {
                     let is_first = line_break.is_empty();
                     line_break.push_str(if is_first { "  \n" } else { "\\\n" });
                 }
                 continue;
             }
-            text.push_str(&line_break);
-            line_break.clear();
             let is_escaped = record.start > above
                 && record.start >= self.range.start
                 && self.code_unit_before(record.start, child) == Some(BACKSLASH);
-            if is_escaped && (place == Place::Table || !is_in_code) {
-                text.push('\\');
-            }
-            if record.kind == RecordKind::Text && !is_in_code {
+            let inside = Self {
+                range: self.range.clone(),
+                follows_text,
+                ..*self
+            };
+            let mut next = if record.kind == RecordKind::Text && !is_in_code {
                 let next = children.peek().map(|next| self.record(*next).start);
                 let cuts = Cuts {
                     start: record.start < self.range.start
@@ -510,29 +515,28 @@ impl MarkdownWriter<'_> {
                         || next.is_some_and(|next| next >= self.range.end),
                     is_in_link: is_in_cut_link,
                 };
-                text.push_str(&self.text(child, cuts, is_escaped));
+                self.text(child, cuts, is_escaped)
             } else if record.kind != RecordKind::Strong
                 && self.enclosing & bit(record.kind) != 0
                 && (text.trim().is_empty() || self.is_blank(children.clone()))
             {
-                text.push_str(&self.after(&text).inline(child, place));
+                inside.inline(child, place)
             } else {
-                text.push_str(&self.after(&text).element(child, is_in_code, place));
+                inside.element(child, is_in_code, place)
+            };
+            if is_escaped && (place == Place::Table || !is_in_code) {
+                next.insert(0, '\\');
             }
-        }
-        if ends_before_text {
+            let is_blank = next.trim().is_empty();
+            if is_blank && !is_in_code && !line_break.is_empty() {
+                continue;
+            }
+            follows_text |= !is_blank;
             text.push_str(&line_break);
+            line_break.clear();
+            text.push_str(&next);
         }
         text
-    }
-
-    /// Returns a writer for a record that follows some text of its parent.
-    fn after(&self, text: &str) -> Self {
-        Self {
-            range: self.range.clone(),
-            follows_text: self.follows_text || !text.trim().is_empty(),
-            ..*self
-        }
     }
 
     /// Returns whether the selection holds only white space of some siblings, or nothing.
