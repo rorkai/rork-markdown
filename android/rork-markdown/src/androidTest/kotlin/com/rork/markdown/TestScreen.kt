@@ -70,7 +70,7 @@ internal fun Context.scrollViewOf(vararg views: View): ScrollView {
  * layout stops at the end of the screen, so that the speed of the device changes nothing.
  */
 internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container) : AutoCloseable {
-    private val activity: Activity
+    private var activity: Activity
     private lateinit var content: View
     lateinit var scrollView: Container
         private set
@@ -94,15 +94,17 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
             Intent(instrumentation.context, TestActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         activity = instrumentation.startActivitySync(intent)
-        onMainThread {
-            val window = activity.window.decorView.viewTreeObserver
-            window.addOnDrawListener(ViewTreeObserver.OnDrawListener { drawnFrames++ })
-            window.addOnPreDrawListener {
-                preparedFrames++
-                true
-            }
+        onMainThread(::countFrames)
+        show(create = create)
+    }
+
+    private fun countFrames() {
+        val window = activity.window.decorView.viewTreeObserver
+        window.addOnDrawListener(ViewTreeObserver.OnDrawListener { drawnFrames++ })
+        window.addOnPreDrawListener {
+            preparedFrames++
+            true
         }
-        show(create)
     }
 
     /**
@@ -110,9 +112,8 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
      *
      * This takes much less time than another window.
      */
-    fun show(create: (Context) -> Container) {
+    fun show(width: Int = VIEW_WIDTH, create: (Context) -> Container) {
         onMainThread {
-            afterDrawing = {}
             scrollView = create(activity)
             scrollView.isVerticalScrollBarEnabled = false
             val content =
@@ -122,7 +123,7 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
                         runCatching(afterDrawing).onFailure { failure = failure ?: it }
                     }
                 }
-            content.addView(scrollView, FrameLayout.LayoutParams(VIEW_WIDTH, SCREEN_HEIGHT))
+            content.addView(scrollView, FrameLayout.LayoutParams(width, SCREEN_HEIGHT))
             activity.setContentView(content)
             this.content = content
             drawnFrames = 0
@@ -132,6 +133,17 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
             check(waitedFrames++ < 600) { "The window drew nothing." }
             idleFrame()
         }
+    }
+
+    /** Shows other views at a width in a new activity, as the system does when the screen turns. */
+    fun turn(width: Int, create: (Context) -> Container) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val monitor = instrumentation.addMonitor(TestActivity::class.java.name, null, false)
+        onMainThread { activity.recreate() }
+        activity = monitor.waitForActivity()
+        instrumentation.removeMonitor(monitor)
+        onMainThread(::countFrames)
+        show(width, create)
     }
 
     /** Runs a change on the main thread, and returns after the frame that shows it. */
@@ -209,7 +221,7 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
         return answer!!.getOrThrow()
     }
 
-    /** Gives the views another width, as a turn of the screen does. */
+    /** Gives the views another width. */
     fun setWidth(width: Int) {
         scrollView.layoutParams = scrollView.layoutParams.apply { this.width = width }
     }

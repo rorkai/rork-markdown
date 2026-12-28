@@ -3,7 +3,9 @@ package com.rork.markdown
 import android.content.Context
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.BaseAdapter
+import android.widget.FrameLayout
 import android.widget.ListView
 import android.widget.ScrollView
 import com.rork.markdown.frames.SkippedFrames
@@ -212,32 +214,206 @@ internal class ScrollingTest {
         }
     }
 
-    /**
-     * Follows the first word of the first whole line on the screen, because the other words of that
-     * line can move to other lines. Two lines of its paragraph lie above it.
-     */
     @Test
     fun aNewWidthKeepsTheLineAtTheTopOfTheScreen() {
         val view = viewOf(numberedText())
         TestScreen(view).use { screen ->
             screen.frame { screen.setWidth(VIEW_WIDTH / 2) }
-            screen.runJobs()
-            val lines = screen.onScreen { view.words().entries.groupBy({ it.value }, { it.key }) }
-            val baselines = lines.keys.sorted()
-            val lineHeight = baselines.zipWithNext { upper, lower -> lower - upper }.min()
-            val paragraphs = baselines.windowed(3).filter { it[2] - it[0] == 2 * lineHeight }
-            val baseline = paragraphs[paragraphs.size * 3 / 4].last()
-            val word = lines.getValue(baseline).first()
-            screen.frame { screen.scrollView.scrollTo(0, baseline - lineHeight) }
+            val word = screen.scrollToWord(view)
+            val distance = screen.onScreen { view.distanceToTop(word) }
             for (width in listOf(VIEW_WIDTH, VIEW_WIDTH / 2, VIEW_WIDTH / 3)) {
                 screen.frame { screen.setWidth(width) }
                 screen.runJobs()
                 screen.onScreen {
-                    val top = view.visiblePart()!!.top - view.textTop
-                    assertEquals(lineHeight, view.words().getValue(word) - top, "Width $width")
+                    assertEquals(distance, view.distanceToTop(word), "Width $width")
                     assertEquals(wholeHeight(numberedText(), width), view.height)
                 }
             }
+        }
+    }
+
+    @Test
+    fun aTurnKeepsTheLineAtTheTopOfTheScreen() {
+        val document = documentOf(numberedText())
+        lateinit var view: MarkdownView
+        val create = { context: Context ->
+            view = MarkdownView(context)
+            view.document = document
+            context.scrollViewOf(view)
+        }
+        TestScreen(create).use { screen ->
+            val word = screen.scrollToWord(view)
+            val distance = screen.onScreen { view.distanceToTop(word) }
+            for (width in listOf(VIEW_WIDTH / 2, VIEW_WIDTH, VIEW_WIDTH / 3)) {
+                screen.afterDrawing = {
+                    assertEquals(distance, view.distanceToTop(word), "Width $width")
+                    assertFalse(view.showsEstimate(), "Width $width")
+                }
+                screen.turn(width, create)
+                screen.runJobs()
+                screen.onScreen {
+                    assertEquals(wholeHeight(numberedText(), width), view.height)
+                }
+            }
+        }
+    }
+
+    /**
+     * The new text gets higher than estimated, and only then can the line be at the top of the
+     * screen.
+     */
+    @Test
+    fun aTurnKeepsTheLineWhenNewTextComesMeanwhile() {
+        lateinit var rest: String
+        lateinit var newText: String
+        onMainThread {
+            val texts = generateSequence("WWWWWWWWWWWW") { "$it WWWWWWWWWWWW" }
+            rest = texts.first { wholeHeight(it, VIEW_WIDTH / 3) > TestScreen.SCREEN_HEIGHT }
+            newText = texts.first { wholeHeight(it) > TestScreen.SCREEN_HEIGHT * 3 / 4 }
+        }
+        val document = documentOf(numberedText(44) + "\n\n" + rest)
+        lateinit var view: MarkdownView
+        val create = { context: Context ->
+            view = MarkdownView(context)
+            view.document = document
+            context.scrollViewOf(view)
+        }
+        TestScreen(create).use { screen ->
+            screen.turn(VIEW_WIDTH / 3, create)
+            val word = screen.scrollToWord(view, quarters = 4)
+            val distance = screen.onScreen { view.distanceToTop(word) }
+            screen.afterDrawing = { assertEquals(distance, view.distanceToTop(word)) }
+            screen.turn(VIEW_WIDTH) { context ->
+                document.append("\n\n" + newText)
+                create(context)
+            }
+            screen.runJobs()
+        }
+    }
+
+    /** The end of the text cannot go up to the place that its line had in a narrow window. */
+    @Test
+    fun aTurnAtTheEndShowsTheEnd() {
+        val document = documentOf(numberedText())
+        lateinit var view: MarkdownView
+        val create = { context: Context ->
+            view = MarkdownView(context)
+            view.document = document
+            context.scrollViewOf(view)
+        }
+        TestScreen(create).use { screen ->
+            screen.turn(VIEW_WIDTH / 3, create)
+            screen.runJobs()
+            screen.frame { screen.scrollView.scrollTo(0, view.height) }
+            screen.afterDrawing = {
+                assertEquals(view.height, view.visiblePart()!!.bottom)
+                assertFalse(view.showsEstimate())
+            }
+            screen.turn(VIEW_WIDTH, create)
+            screen.runJobs()
+        }
+    }
+
+    /** A hidden text above it does not count, though it takes its room on the screen. */
+    @Test
+    fun aTurnKeepsTheFirstTextInItsPlaceBelowAnotherView() {
+        val documents = listOf(longText(), "A short text.", longText(), "Hidden").map(::documentOf)
+        lateinit var views: List<MarkdownView>
+        val create = { context: Context ->
+            views = documents.map { text -> MarkdownView(context).apply { document = text } }
+            val image = View(context)
+            image.minimumHeight = 300
+            views[3].visibility = View.INVISIBLE
+            context.scrollViewOf(views[0], image, views[3], views[1], views[2])
+        }
+        TestScreen(create).use { screen ->
+            screen.runJobs()
+            screen.frame { screen.scrollView.scrollTo(0, views[1].top - 200) }
+            screen.afterDrawing = { assertEquals(200, views[1].top - screen.scrollView.scrollY) }
+            screen.turn(VIEW_WIDTH / 2, create)
+            screen.runJobs()
+        }
+    }
+
+    @Test
+    fun aTurnKeepsTheNextTextInItsPlaceWhenItHidesTheTopmostOne() {
+        val documents = List(2) { documentOf(longText()) }
+        lateinit var views: List<MarkdownView>
+        val create = { context: Context, imageHeight: Int ->
+            views = documents.map { text -> MarkdownView(context).apply { document = text } }
+            val image = View(context)
+            image.minimumHeight = imageHeight
+            context.scrollViewOf(views[0], image, views[1])
+        }
+        TestScreen { create(it, 100) }.use { screen ->
+            screen.runJobs()
+            screen.frame { screen.scrollView.scrollTo(0, views[1].top - 200) }
+            screen.afterDrawing = { assertEquals(200, views[1].top - screen.scrollView.scrollY) }
+            screen.turn(VIEW_WIDTH / 2) { context ->
+                create(context, 300).also { views[0].visibility = View.GONE }
+            }
+            screen.runJobs()
+        }
+    }
+
+    @Test
+    fun aTurnKeepsTheLinesOfAScrollViewAndOfOneInsideIt() {
+        val documents = listOf(44, 45).map { documentOf(numberedText(it)) }
+        lateinit var views: List<MarkdownView>
+        lateinit var inner: ScrollView
+        val create = { context: Context ->
+            views = documents.map { text -> MarkdownView(context).apply { document = text } }
+            inner = context.scrollViewOf(views[1])
+            val frame = FrameLayout(context)
+            frame.addView(inner, MATCH_PARENT, TestScreen.SCREEN_HEIGHT)
+            context.scrollViewOf(views[0], frame)
+        }
+        TestScreen(create).use { screen ->
+            val words =
+                listOf(
+                    screen.scrollToWord(views[0], quarters = 4),
+                    screen.scrollToWord(views[1], parent = inner),
+                )
+            val distances = { views.zip(words) { view, word -> view.distanceToTop(word) } }
+            val before = screen.onScreen { distances() }
+            screen.afterDrawing = { assertEquals(before, distances()) }
+            screen.turn(VIEW_WIDTH / 2, create)
+            screen.runJobs()
+        }
+    }
+
+    @Test
+    fun aReaderAtTheVeryTopStaysThereInATurn() {
+        val document = documentOf(longText())
+        val create = { context: Context, imageHeight: Int ->
+            val image = View(context)
+            image.minimumHeight = imageHeight
+            context.scrollViewOf(image, MarkdownView(context).apply { this.document = document })
+        }
+        TestScreen { create(it, 300) }.use { screen ->
+            screen.afterDrawing = { assertEquals(0, screen.scrollView.scrollY) }
+            screen.turn(VIEW_WIDTH / 2) { create(it, 600) }
+            screen.runJobs()
+        }
+    }
+
+    @Test
+    fun aTextThatComesAfterATurnLeavesTheScrollViewInItsPlace() {
+        val (first, second) = List(2) { documentOf(longText()) }
+        TestScreen { context ->
+            context.scrollViewOf(MarkdownView(context).apply { document = first })
+        }.use { screen ->
+            screen.runJobs()
+            screen.frame { screen.scrollView.scrollTo(0, 2_000) }
+            screen.turn(VIEW_WIDTH / 2) { context ->
+                context.scrollViewOf(MarkdownView(context).apply { document = second })
+            }
+            screen.afterDrawing = { assertEquals(0, screen.scrollView.scrollY) }
+            screen.frame {
+                val content = screen.scrollView.getChildAt(0) as ViewGroup
+                content.addView(MarkdownView(content.context).apply { document = first })
+            }
+            screen.runJobs()
         }
     }
 
@@ -485,11 +661,15 @@ internal class ScrollingTest {
 
     private fun viewOf(text: String): MarkdownView {
         lateinit var view: MarkdownView
-        onMainThread {
-            view = brightView()
-            view.document = MarkdownDocument(text).withWorkers(workers)
-        }
+        val text = documentOf(text)
+        onMainThread { view = brightView().apply { document = text } }
         return view
+    }
+
+    private fun documentOf(text: String): MarkdownDocument {
+        lateinit var document: MarkdownDocument
+        onMainThread { document = MarkdownDocument(text).withWorkers(workers) }
+        return document
     }
 
     private fun wholeHeight(text: String, width: Int = VIEW_WIDTH): Int {
@@ -497,6 +677,34 @@ internal class ScrollingTest {
         view.document = MarkdownDocument(text)
         return view.layoutAt(width).height
     }
+
+    /**
+     * Scrolls into a paragraph of [numberedText], and returns the first word of the first whole line
+     * on the screen.
+     *
+     * Two lines of the paragraph lie above that line. A test follows only its first word, because
+     * the other words can move to other lines at another width.
+     *
+     * @param quarters How far down in the numbers the line lies, where 4 is their last line.
+     */
+    private fun TestScreen<ScrollView>.scrollToWord(
+        view: MarkdownView,
+        quarters: Int = 3,
+        parent: ScrollView = scrollView,
+    ): List<Int> {
+        runJobs()
+        val lines = onScreen { view.words().entries.groupBy({ it.value }, { it.key }) }
+        val baselines = lines.keys.sorted()
+        val lineHeight = baselines.zipWithNext { upper, lower -> lower - upper }.min()
+        val paragraphs = baselines.windowed(3).filter { it[2] - it[0] == 2 * lineHeight }
+        val baseline = paragraphs[(paragraphs.size - 1) * quarters / 4].last()
+        frame { parent.scrollTo(0, baseline - lineHeight) }
+        return lines.getValue(baseline).first()
+    }
+
+    /** Returns how far the baseline of a word lies below the top of the screen. */
+    private fun MarkdownView.distanceToTop(word: List<Int>): Int =
+        words().getValue(word) - (visiblePart()!!.top - textTop)
 
     /**
      * Returns the baselines of the numbers in [numberedText], each by the glyphs of its digits.
@@ -547,8 +755,8 @@ internal class ScrollingTest {
             "ill lit till ".repeat(80) + "\n\n" + "${"WWW MMM ".repeat(80)}\n\n".repeat(80)
 
         /** Returns numbers of five digits, between paragraphs whose estimated heights are wrong. */
-        fun numberedText(): String =
-            (1..45).joinToString("\n\n") { number ->
+        fun numberedText(paragraphs: Int = 45): String =
+            (1..paragraphs).joinToString("\n\n") { number ->
                 when (number % 3) {
                     0 -> "ill lit till ".repeat(40)
                     1 -> "WWW MMM ".repeat(40)

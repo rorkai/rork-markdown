@@ -1,7 +1,9 @@
 package com.rork.markdown
 
 import android.annotation.TargetApi
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Matrix
@@ -10,6 +12,7 @@ import android.graphics.RectF
 import android.os.Build
 import android.util.AttributeSet
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.core.checkMainThread
@@ -41,6 +44,12 @@ import kotlin.math.min
  * of Jetpack Compose it does not work yet, so the text can jump there. The view never does it for
  * text that arrives at the end, nor for a reader at the very top, and an app that scrolls at the
  * same time wins.
+ *
+ * When the screen turns, Android replaces the activity. If the app gives the same document to a view
+ * in the next one, a `ScrollView` or a `NestedScrollView` around it starts at the line that the
+ * reader saw. With several texts, the topmost one on the screen decides. A document that comes when
+ * the reader can already scroll other content there leaves it in its place. A list brings its rows
+ * back itself, at the distance in pixels that it had before.
  *
  * In a window, the view draws only the text on the screen and near it. A picture of the whole text
  * needs a canvas without hardware acceleration, such as that of a bitmap.
@@ -77,6 +86,7 @@ public class MarkdownView @JvmOverloads constructor(
     private var fonts: FontState? = null
 
     private val scrollAnchor = ScrollAnchor(this)
+    private val afterLayout = ViewTreeObserver.OnGlobalLayoutListener(::returnToReader)
     private val beforeDrawing = ViewTreeObserver.OnPreDrawListener(::prepareFrame)
 
     /** Whether the document has the fonts, the style and the width of this view. */
@@ -124,7 +134,7 @@ public class MarkdownView @JvmOverloads constructor(
             field?.leave(this)
             field = value
             value?.moveTo(this)
-            startAtTop()
+            findStart()
             measureAgain()
         }
 
@@ -172,7 +182,7 @@ public class MarkdownView @JvmOverloads constructor(
         } else {
             measureText(width)
         }
-        scrollAnchor.add(core.takeShift())
+        followReader(core)
         if (width != textWidth) {
             textWidth = width
             textHeight = core.height - scrollAnchor.shift
@@ -192,8 +202,11 @@ public class MarkdownView @JvmOverloads constructor(
         if (document == null || !isShown || contentWidth(width) <= 0) return true
         scrollAnchor.onPreDraw()
         scrollAnchor.finishScroll()
-        val core = document?.core ?: return true
+        val document = document ?: return true
         if (!isShown) return true
+        if (document.startBeforeTurn != null && SkippedFrames.skip(this)) return false
+        document.startBeforeTurn = null
+        val core = document.core
         val fits = layoutVisibleText(core)
         drawChanges(core)
         followWindow(core)
@@ -222,17 +235,29 @@ public class MarkdownView @JvmOverloads constructor(
     /** Reads the settings again if they changed while the view was in no window. */
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        viewTreeObserver.addOnGlobalLayoutListener(afterLayout)
         viewTreeObserver.addOnPreDrawListener(beforeDrawing)
-        startAtTop()
+        findStart()
         if (resources.configuration.diff(settings) != 0) readSettings()
     }
 
     /**
      * Forgets the drawing and an estimated height, because a view without a window has the height of
      * its text.
+     *
+     * When the system replaces the activity, the document takes the place of the reader along.
      */
     override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnGlobalLayoutListener(afterLayout)
         viewTreeObserver.removeOnPreDrawListener(beforeDrawing)
+        document?.apply {
+            startBeforeTurn =
+                if (isActivityReplaced()) {
+                    startBeforeTurn ?: scrollAnchor.startInScrollView()
+                } else {
+                    null
+                }
+        }
         scrollAnchor.reset()
         renderer = null
         isMeasured = false
@@ -252,13 +277,25 @@ public class MarkdownView @JvmOverloads constructor(
         measureAgain()
     }
 
-    /** Forgets what a reader saw of the document in another view or window. */
-    private fun startAtTop() {
+    /**
+     * Forgets what a reader saw of the document in another view or window.
+     *
+     * The exception is a view that takes the place of one in an activity that the system replaced.
+     * A scrolling view that already has other content to scroll keeps its place, though.
+     */
+    private fun findStart() {
         scrollAnchor.reset()
-        val core = document?.core ?: return
-        core.setVisibleArea(0, 0)
-        core.takeShift()
+        val document = document ?: return
+        if (isAttachedToWindow && scrollAnchor.scrollView() != null) document.startBeforeTurn = null
+        if (document.startBeforeTurn != null) return
+        document.core.setVisibleArea(0, 0)
+        document.core.takeShift()
     }
+
+    /** Returns whether the system replaces the activity of the view, as after a turn. */
+    private fun isActivityReplaced(): Boolean =
+        generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+            .any { it is Activity && it.isChangingConfigurations }
 
     /** Starts over with another document or in another look. */
     private fun measureAgain() {
@@ -285,9 +322,53 @@ public class MarkdownView @JvmOverloads constructor(
                 core.layout(fonts(), style, width)
             }
         isMeasured = true
-        scrollAnchor.add(core.takeShift())
+        followReader(core)
         return height
     }
+
+    /**
+     * Scrolls to the line that the reader saw before the system replaced the activity.
+     *
+     * This happens before any view in the window prepares the frame, because each of them lays out
+     * what shows of it then. The distance counts from where the scrolling view is now, because
+     * Android can have put it back to the offset that it had at the earlier width.
+     *
+     * A line near the end can need more text below it first. The next layout then tries again.
+     *
+     * Of several texts in one scrolling view, only the topmost one from before the turn that still
+     * shows does this. The heights of all of them can change, so they cannot all come back to their
+     * places.
+     */
+    private fun returnToReader() {
+        val document = document ?: return
+        val start = document.startBeforeTurn ?: return
+        if (!isShown || contentWidth(width) <= 0) return
+        val parent = scrollAnchor.scrollView()
+        val waiting = parent?.let(::markdownViews).orEmpty().filter { it.waitsIn(parent) }
+        val topmost = waiting.filter { it.isShown }.minByOrNull { it.document?.startBeforeTurn!! }
+        for (other in waiting) if (other !== topmost) other.document?.startBeforeTurn = null
+        if (document.startBeforeTurn == null) return
+        val core = document.core
+        measureNewDocument(core)
+        core.setVisibleArea(core.visibleTop, rootView.height)
+        FirstLayoutTime.use(core::layoutVisible)
+        followHeight(core)
+        val height = if (start < 0) core.visibleTop + textTop else -start
+        if (scrollAnchor.scrollTo(height)) document.startBeforeTurn = null
+    }
+
+    /** Returns whether the view waits to move a scrolling view, and not another one inside it. */
+    private fun waitsIn(parent: ViewGroup?): Boolean =
+        document?.startBeforeTurn != null && scrollAnchor.scrollView() === parent
+
+    private fun markdownViews(group: ViewGroup): List<MarkdownView> =
+        (0 until group.childCount).map(group::getChildAt).flatMap { child ->
+            when (child) {
+                is MarkdownView -> listOf(child)
+                is ViewGroup -> markdownViews(child)
+                else -> emptyList()
+            }
+        }
 
     /**
      * Lays out the text that the screen shows, and returns whether the view has the right height
@@ -334,9 +415,15 @@ public class MarkdownView @JvmOverloads constructor(
         core.setWidth(width)
     }
 
+    /** Keeps the text of the reader in its place, unless the view still has to scroll to it. */
+    private fun followReader(core: CoreDocument) {
+        val shift = core.takeShift()
+        if (document?.startBeforeTurn == null) scrollAnchor.add(shift)
+    }
+
     /** Keeps the reader's place and asks for a layout if the text has another height now. */
     private fun followHeight(core: CoreDocument) {
-        scrollAnchor.add(core.takeShift())
+        followReader(core)
         if (core.height - scrollAnchor.shift != textHeight) requestLayout()
     }
 

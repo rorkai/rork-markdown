@@ -19,8 +19,9 @@ import java.lang.ref.WeakReference
  * document.finish()
  * ```
  *
- * A document holds no `Context`, so an app can keep it in a `ViewModel` while the screen turns. The
- * width and the look of the text come from the view, and one view at a time shows a document.
+ * A document holds no `Context`, so an app can keep it in a `ViewModel` while the screen turns, and
+ * the next view can show the reader the same line, as [MarkdownView] explains. The width and the
+ * look of the text come from the view, and one view at a time shows a document.
  *
  * Every call belongs on the main thread, and a call on another thread throws an
  * [IllegalStateException].
@@ -35,6 +36,15 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
 
     /** The view that shows the document, which a document in a `ViewModel` can outlive. */
     private var view = WeakReference<MarkdownView>(null)
+
+    /**
+     * How far the view started below the top of its scrolling view when the system replaced its
+     * activity, or `null` when no reader waits to see the same line again.
+     *
+     * It is negative when the reader had scrolled into the text. The line is then the one at the
+     * start of the visible area, which [core] keeps.
+     */
+    internal var startBeforeTurn: Int? = null
 
     /** The first half of an emoji whose other half has not come yet, or an empty text. */
     private var firstHalf = ""
