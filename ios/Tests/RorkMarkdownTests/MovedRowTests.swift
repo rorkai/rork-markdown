@@ -411,7 +411,8 @@ func reorderedSwiftUIRowsShowTheirText(adjustsScroll: Bool) async throws {
     let rows = Rows()
     rows.texts = rowTexts
     window.rootViewController = UIHostingController(
-        rootView: StackOfRows(rows: rows).markdownScrollAdjustmentDisabled(!adjustsScroll)
+        rootView: StackOfRows(rows: rows)
+            .markdownScrollAdjustment(adjustsScroll ? .automatic : .never)
     )
     try await expectReversedRowsShowTheirText(in: window) {
         rows.texts.reverse()
@@ -424,7 +425,7 @@ func reorderedStackViewRowsShowTheirText(adjustsScroll: Bool) async throws {
     let window = try makeWindow()
     let controllers = rowTexts.map {
         UIHostingController(
-            rootView: Markdown($0).markdownScrollAdjustmentDisabled(!adjustsScroll)
+            rootView: Markdown($0).markdownScrollAdjustment(adjustsScroll ? .automatic : .never)
         )
     }
     for controller in controllers {
@@ -469,7 +470,7 @@ func resizedCellShowsItsText(adjustsScroll: Bool) async throws {
     )
     let cell = UICollectionView.CellRegistration<UICollectionViewCell, String> { cell, _, text in
         cell.contentConfiguration = UIHostingConfiguration {
-            Markdown(text).markdownScrollAdjustmentDisabled(!adjustsScroll)
+            Markdown(text).markdownScrollAdjustment(adjustsScroll ? .automatic : .never)
         }
     }
     let source = UICollectionViewDiffableDataSource<Int, String>(collectionView: collectionView) {

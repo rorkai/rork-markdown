@@ -82,8 +82,9 @@ lists, tables and formulas as what they are, and it offers Copy, or the entries 
 edit menu, as actions of the text that the reader can select.
 
 A Markdown view moves the scroll view around it so that the reader keeps following the end of a
-growing document, or keeps the text in place that they read. If your app sets the content offset
-itself, turn this off with ``SwiftUICore/View/markdownScrollAdjustmentDisabled(_:)``.
+growing document, or keeps the text in place that they read. If your app follows the end in its own
+way or sets the content offset itself, choose what it leaves to the view with
+``SwiftUICore/View/markdownScrollAdjustment(_:)``.
 
 ### Checking tasks
 
@@ -158,7 +159,8 @@ change.
 - ``Markdown/prepareForDisplay(_:width:environment:)``
 - <doc:ShowingAConversation>
 - <doc:ShowingAConversationInACollectionView>
-- ``SwiftUICore/View/markdownScrollAdjustmentDisabled(_:)``
+- ``SwiftUICore/View/markdownScrollAdjustment(_:)``
+- ``MarkdownScrollAdjustment``
 
 ### Selecting Text
 

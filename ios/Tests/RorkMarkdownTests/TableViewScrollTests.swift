@@ -36,6 +36,18 @@ func readerAtTheEndOfATableViewFollowsIt() async throws {
 }
 
 @MainActor
+@Test("A table view keeps its offset as a document grows if the app follows the end itself")
+func tableViewKeepsItsOffsetIfTheAppFollowsTheEnd() async throws {
+    let table = try await TableWithDocument(leavesEndToHost: true)
+    table.view.contentOffset.y = table.end
+    let offset = table.view.contentOffset.y
+    await table.change { $0.update(text: paragraphs(30), isComplete: false) }
+
+    #expect(table.end > offset)
+    #expect(table.view.contentOffset.y == offset)
+}
+
+@MainActor
 @Test("A reader at the end of a table view sees each new line of a document in a row")
 func readerAtTheEndOfATableViewFollowsADocumentInARow() async throws {
     let table = try await TableWithDocumentInARow(text: paragraphs(6))
@@ -592,9 +604,10 @@ private struct TableWithDocument {
     private let document = DocumentStorage(width: 320, style: TextSize.standard.style)
     private let surface = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: 320, height: 1))
 
-    init() async throws {
+    init(leavesEndToHost: Bool = false) async throws {
         window = try makeWindow()
         view.contentInsetAdjustmentBehavior = .never
+        surface.leavesEndToHost = leavesEndToHost
         surface.keepsVisibleContentInPlace = true
         surface.layout = document.layout
         window.addSubview(view)
