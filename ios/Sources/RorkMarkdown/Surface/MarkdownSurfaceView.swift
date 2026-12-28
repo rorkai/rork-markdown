@@ -944,7 +944,7 @@ package final class MarkdownSurfaceView: UIView {
         } else if startsTurnAtEnd {
             scrollAnchor.endVerticalMoves(in: list)
             scrollAnchor.slideToEnd(of: list)
-        } else if takesHeightsAtOnce, !list.startsWidthAnimation {
+        } else if takesHeightsAtOnce, !list.startsWidthAnimation, movesOffset {
             scrollAnchor.endVerticalMoves(in: list)
         }
         takesHeightsAtOnce =
@@ -1268,7 +1268,7 @@ package final class MarkdownSurfaceView: UIView {
     fileprivate var awaitsHeight: Bool {
         window != nil
             && (layout?.isIdle == false || layout?.keepsHeightsOffScreen == true
-                || pendingShift != nil || isRowHeightCheckScheduled || isUrgent)
+                || pendingShift != nil || isRowHeightCheckScheduled || isWaiting)
     }
 
     /// Whether the view sets the offset of the enclosing scroll view after a change of the
@@ -4287,9 +4287,13 @@ private final class ScrollAnchor {
     /// not raise it, even if the scroll view is at the new end, because SwiftUI moves a `List` there
     /// for a moment before the finger moves it back (iOS 27.2 simulator, 2026-12-24).
     ///
-    /// If the host scrolls to the end, a move of UIKit to a new end raises it only once a document
-    /// changes again, because the host can undo that move and glide there itself.
+    /// If the host scrolls to the end, a move of UIKit to a new end raises it only at the second change
+    /// of a document after that, because the host can undo the move and glide there itself.
     private var lastEnd: CGFloat = 0
+
+    /// The offset at the latest change of a document if the host scrolls to the end and the scroll view
+    /// was there, or `nil`.
+    private var endAtLatestChange: CGFloat?
 
     /// The largest offset since the reader last took hold of the scroll view.
     private var largestOffsetOfReader: CGFloat = 0
@@ -4357,7 +4361,6 @@ private final class ScrollAnchor {
         let isTextBelowBar: Bool
         let anchor: CGFloat
         let rowCount: Int
-        let lastEnd: CGFloat
 
         /// Whether the latest move went past the end, and not by the growth of rows above the reader.
         var wentPastEnd: Bool
@@ -5153,7 +5156,6 @@ private final class ScrollAnchor {
             isTextBelowBar: isTextBelowBar,
             anchor: view?.layout?.anchor ?? 0,
             rowCount: viewWithText == nil ? Self.rowCount(of: scrollView) : rowCount,
-            lastEnd: lastEnd,
             wentPastEnd: wentPastEnd
         )
     }
@@ -5288,7 +5290,6 @@ private final class ScrollAnchor {
                 isTextBelowBar = earlier.isTextBelowBar
                 viewWithText?.layout?.anchor = earlier.anchor
                 rowCount = earlier.rowCount
-                lastEnd = leavesEndToHost ? earlier.lastEnd : lastEnd
             } else if isScrollOfApp && isAtEnd {
                 if takesNextChange {
                     take(from: list)
@@ -5666,8 +5667,12 @@ private final class ScrollAnchor {
         }
         followsEnd = followsEnd && !hasSelection
         observedOffset = current
-        if leavesEndToHost, followsEnd, current >= Self.end(of: scrollView, growth: 0) - 1 {
-            lastEnd = current
+        if leavesEndToHost, followsEnd {
+            let isAtEnd = current >= Self.end(of: scrollView, growth: 0) - 1
+            if isAtEnd, let endAtLatestChange {
+                lastEnd = max(lastEnd, min(endAtLatestChange, current))
+            }
+            endAtLatestChange = isAtEnd ? current : nil
         }
     }
 
@@ -5808,6 +5813,7 @@ private final class ScrollAnchor {
         if isTouched(scrollView) || isAboveEndAfterTouch && scrollView.isDecelerating {
             offset += shift
             lastEnd += shift
+            largestOffsetOfReader += shift
         } else {
             offset = followsEnd ? target : offset + shift
             lastEnd = Self.end(of: scrollView, growth: 0)
