@@ -4929,9 +4929,11 @@ private final class ScrollAnchor {
             && scrollView.contentOffset.y > Self.end(of: scrollView, growth: 0)
     }
 
-    /// Returns whether a scroll view shows its whole content, so that its top is its end too.
-    private static func fitsOnScreen(_ scrollView: UIScrollView) -> Bool {
-        end(of: scrollView, growth: 0) <= 1 - scrollView.adjustedContentInset.top
+    /// Returns whether a scroll view shows its whole content and rests at its top, which is its end
+    /// too then.
+    private static func showsWholeContent(_ scrollView: UIScrollView) -> Bool {
+        let top = 1 - scrollView.adjustedContentInset.top
+        return scrollView.contentOffset.y <= top && end(of: scrollView, growth: 0) <= top
     }
 
     /// Returns whether a scroll view is a table view at its top.
@@ -5192,7 +5194,13 @@ private final class ScrollAnchor {
                 isTextBelowBar = earlier.isTextBelowBar
                 viewWithText?.layout?.anchor = earlier.anchor
                 rowCount = earlier.rowCount
-            } else if isScrollOfApp && isAtEnd || earlier.wentPastEnd && isScrollToEndUnfinished {
+            } else if isScrollOfApp && isAtEnd {
+                if takesNextChange {
+                    take(from: list)
+                    followsEnd = followsEnd || isPastEnd(of: list)
+                    waitForEndOfScroll()
+                }
+            } else if earlier.wentPastEnd, isScrollToEndUnfinished {
                 take(from: list)
             }
         }
@@ -5552,7 +5560,7 @@ private final class ScrollAnchor {
             followsEnd = false
             pendingLayout = nil
             takesNextChange = true
-        } else if takesNextChange, waitsForRow, Self.fitsOnScreen(scrollView) {
+        } else if takesNextChange, waitsForRow, Self.showsWholeContent(scrollView) {
             offset = current
         } else if takesNextChange {
             take(from: scrollView)
