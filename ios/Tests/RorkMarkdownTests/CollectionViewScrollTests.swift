@@ -1238,9 +1238,12 @@ func firstRowStaysInPlaceAtOtherHeightsInATurn(row: Int) async throws {
 }
 
 @MainActor
-@Test("A list stays at its end if it also gets other heights in a turn")
-func listStaysAtItsEndAtOtherHeightsInATurn() async throws {
-    let list = try await ListWithRowsAroundADocument()
+@Test(
+    "A list stays at its end if it also gets other heights in a turn",
+    arguments: [false, true]
+)
+func listStaysAtItsEndAtOtherHeightsInATurn(hasDocumentBelow: Bool) async throws {
+    let list = try await ListWithRowsAroundADocument(hasDocumentBelow: hasDocumentBelow)
     list.movesOffsetWithHeight()
     list.scrollToEnd()
     for height in [320, 280, 200, 260] as [CGFloat] {

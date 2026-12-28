@@ -4345,10 +4345,6 @@ private final class ScrollAnchor {
     /// change that finds another offset takes the place from the scroll view.
     private var observedOffset: CGFloat?
 
-    /// The height of the scroll view at its latest offset, or before that if UIKit still moves the offset for
-    /// a new height.
-    private var observedHeight: CGFloat?
-
     /// The height of the scroll view's content before the current change of its size, or `nil` if
     /// the size is not changing.
     private var heightBeforeResize: CGFloat?
@@ -4485,6 +4481,9 @@ private final class ScrollAnchor {
 
     /// The width of the scroll view that the place belongs to, or `nil` for a new place.
     private var width: CGFloat?
+
+    /// The height of the scroll view that the place belongs to.
+    private var height: CGFloat = 0
 
     /// Whether a list or a table view was at the end of its content when the place last saw it at
     /// ``width``, or `nil` if all of the content fits.
@@ -4773,7 +4772,7 @@ private final class ScrollAnchor {
             startTurn(of: scrollView)
         }
         guard isAtOtherWidth(than: scrollView) else {
-            width = scrollView.bounds.width
+            noteSize(of: scrollView)
             noteWhetherAtEnd(of: scrollView)
             findPlaceInChangedRows(of: scrollView)
             _ = returnToPlaceInRow(of: scrollView)
@@ -4819,7 +4818,7 @@ private final class ScrollAnchor {
         } else {
             take(from: scrollView)
         }
-        width = scrollView.bounds.width
+        noteSize(of: scrollView)
         hasLookedForPlaceInRow = false
         anchorBeforeMove = nil
         observedOffset = scrollView.contentOffset.y
@@ -5264,11 +5263,11 @@ private final class ScrollAnchor {
             observedOffset = scrollView.contentOffset.y
             noteWhetherAtEnd(of: scrollView)
         }
-        let isMoveForHeight = movedWithNewHeight(of: scrollView)
         lookForPlaceInRow(of: scrollView)
         noteMoveToEarlyEnd(in: scrollView)
-        guard !isResizing, !isScrolling, !isAtOtherWidth(than: scrollView), !isMoveForHeight,
-            !movedWithPlaceInRow(scrollView), !movedWithRowHeights(scrollView),
+        guard !isResizing, !isScrolling, !isAtOtherWidth(than: scrollView),
+            !movedWithNewHeight(of: scrollView), !movedWithPlaceInRow(scrollView),
+            !movedWithRowHeights(scrollView),
             !undidMove(scrollView, isReported: true)
         else {
             return
@@ -5311,26 +5310,31 @@ private final class ScrollAnchor {
     /// turn changes the height in every frame, also after the new width. A reader would lose the first line
     /// then, and a reader at the end would leave it.
     private func movedWithNewHeight(of scrollView: UIScrollView) -> Bool {
-        let height = scrollView.bounds.height
-        let growth = height - (observedHeight ?? height)
-        let end = Self.end(of: scrollView, growth: 0)
-        let earlierOffset = observedOffset ?? end
-        let distance = scrollView.contentOffset.y - min(earlierOffset, end)
-        let isMoveToNewEnd = growth > 0 && earlierOffset > end && distance == 0
-        if !isMoveToNewEnd {
-            observedHeight = height
-        }
-        guard isInTurn, !isScrolling, !isAtOtherWidth(than: scrollView), growth != 0,
-            scrollView is UICollectionView, !isTouched(scrollView), !scrollView.isDecelerating,
-            isMoveToNewEnd || abs(distance + growth / 2) < 1,
-            followsEnd || placeInRow != nil || viewWithText != nil
+        let growth = scrollView.bounds.height - height
+        guard isInTurn, growth != 0, !takesNextChange, let observedOffset,
+            scrollView is UICollectionView, !isTouched(scrollView), !scrollView.isDecelerating
         else {
+            return false
+        }
+        let pixel = 1 / scrollView.traitCollection.displayScale
+        let end = Self.end(of: scrollView, growth: 0)
+        let distance = scrollView.contentOffset.y - min(observedOffset, end)
+        let isMoveToNewEnd = growth > 0 && observedOffset > end && abs(distance) <= pixel
+        guard isMoveToNewEnd || abs(distance + growth / 2) <= pixel else {
             return false
         }
         for view in views.allObjects {
             view.returnToScrollAnchor()
         }
         return true
+    }
+
+    /// Notes the size of the scroll view that the place belongs to.
+    ///
+    /// UIKit has finished its moves for a new size once a view lays out.
+    private func noteSize(of scrollView: UIScrollView) {
+        width = scrollView.bounds.width
+        height = scrollView.bounds.height
     }
 
     /// Returns whether a collection view or a table view that the reader does not hold has its offset
@@ -6237,7 +6241,7 @@ private final class ScrollAnchor {
         viewWithText = nil
         anchorBeforeMove = nil
         offsetBeforeMove = nil
-        width = scrollView.bounds.width
+        noteSize(of: scrollView)
     }
 
     /// Notes that UIKit can still finish a scroll by the app, which it does in the next layout pass.
