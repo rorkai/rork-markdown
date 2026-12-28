@@ -5855,9 +5855,8 @@ package final class DocumentLayout {
     ///   above it. If the line that the reader reads on from still waits for its new layout, the
     ///   place is by that line wherever the anchor is.
     private func locateAnchor(visibleBottom: CGFloat? = nil) -> AnchorLocation? {
-        if let anchorBeforeNewLayout,
-            case let .beforeNewLayout(y, _, _, _, _) = anchorBeforeNewLayout,
-            abs(y - anchor) < 1, awaitsFragment(of: anchorBeforeNewLayout)
+        if let anchorBeforeNewLayout, let line = lineAtAnchor, abs(line.anchor - anchor) < 1,
+            awaitsFragment(of: anchorBeforeNewLayout)
         {
             return anchorBeforeNewLayout
         }

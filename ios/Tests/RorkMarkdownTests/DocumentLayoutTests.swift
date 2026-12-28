@@ -793,11 +793,17 @@ func roundedOffsetKeepsTheLineOfAWaitingParagraph() async throws {
 }
 
 /// A finger can move a list by less than a point between two frames of a turn.
+///
+/// A paragraph of 80 sentences keeps its earlier layout until a job has the new one, after all of
+/// the widths.
 @MainActor
-@Test("Many small scrolls between new widths choose another line as one long scroll does")
-func smallScrollsBetweenNewWidthsAddUp() async throws {
+@Test(
+    "Many small scrolls between new widths choose another line as one long scroll does",
+    arguments: [(sentences: 20, turns: 40), (sentences: 80, turns: 1)]
+)
+func smallScrollsBetweenNewWidthsAddUp(sentences: Int, turns: Int) async throws {
     let sentence = "A sentence that takes other lines at another width. "
-    let text = [TestBlock.paragraph([.text(String(repeating: sentence, count: 20))])]
+    let text = [TestBlock.paragraph([.text(String(repeating: sentence, count: sentences))])]
     let layout = makePendingLayout(TestDocument(text + text + text))
     await layout.waitForLayout()
     layout.didDraw()
@@ -806,9 +812,10 @@ func smallScrollsBetweenNewWidthsAddUp() async throws {
         let anchor = layout.anchor + distance
         ensureLayoutAsAView(layout, in: anchor..<(anchor + 400))
     }
-    showAtAnchor(movedBy: layout.allFragments()[1].top + 50)
+    let paragraph = layout.allFragments()[1]
+    showAtAnchor(movedBy: paragraph.top + paragraph.layout.lines[3].bounds.minY)
     layout.estimatesNewWidths = true
-    for width: CGFloat in Array(repeating: [260, 300], count: 40).joined() {
+    for width: CGFloat in Array(repeating: [260, 300], count: turns).joined() {
         layout.setWidth(width)
         showAtAnchor(movedBy: 0)
         showAtAnchor(movedBy: 0.75)
@@ -824,6 +831,7 @@ func smallScrollsBetweenNewWidthsAddUp() async throws {
     let distance = wide.top + wide.layout.lines[line].bounds.minY - layout.anchor
     layout.setWidth(150)
     showAtAnchor(movedBy: 0)
+    await layout.waitForLayout()
     let narrow = try #require(layout.allFragments().first { $0.id == id })
     let lines = narrow.layout.lines
     let newLine = try #require(lines.indices.last { narrow.layout.start(ofLine: $0) <= start })
