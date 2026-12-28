@@ -4,7 +4,7 @@ import android.annotation.TargetApi
 import android.graphics.Canvas
 import android.graphics.RenderNode
 import android.os.Build
-import com.rork.markdown.MarkdownDocument
+import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.text.FontState
 import java.nio.ByteBuffer
 
@@ -41,12 +41,10 @@ internal class DocumentPlaces(bytes: ByteArray) {
 internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
     private val player = DrawingPlayer(fonts, colors)
     private var places: DocumentPlaces? = null
-    private var nodes = HashMap<Long, RenderNode>()
 
-    /** Forgets where the fragments lie, after the document was laid out again. */
-    fun onLayoutChanged() {
-        places = null
-    }
+    /** The revision of the document that [places] belong to. */
+    private var revision = 0L
+    private var nodes = HashMap<Long, RenderNode>()
 
     /**
      * Draws a document that is laid out at a width in pixels.
@@ -54,8 +52,10 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
      * A canvas without hardware acceleration, such as that of a bitmap, cannot draw render nodes and
      * gets the glyphs themselves.
      */
-    fun draw(document: MarkdownDocument, width: Int, canvas: Canvas) {
-        val places = places ?: document.places().also(::follow)
+    fun draw(document: CoreDocument, width: Int, canvas: Canvas) {
+        val places =
+            places?.takeIf { revision == document.revision } ?: document.places().also(::follow)
+        revision = document.revision
         player.draw(places.background, canvas)
         for (fragment in places.fragments) {
             val save = canvas.save()
@@ -81,7 +81,7 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
 
     private fun node(
         fragment: DocumentPlaces.Fragment,
-        document: MarkdownDocument,
+        document: CoreDocument,
         width: Int,
     ): RenderNode {
         val node =

@@ -1,0 +1,218 @@
+package com.rork.markdown
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.view.Choreographer
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.ViewTreeObserver
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import androidx.test.platform.app.InstrumentationRegistry
+import com.rork.markdown.core.LayoutWorkers
+import com.rork.markdown.frames.FirstLayoutTime
+import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+
+/** The empty activity whose window shows the views of a test. */
+internal class TestActivity : Activity()
+
+/** Workers that lay out text only when a test says so, on the main thread. */
+internal class TestWorkers : LayoutWorkers {
+    /** The work of each job with what follows on the main thread, in the order of their start. */
+    val jobs = ArrayDeque<Pair<() -> Unit, () -> Unit>>()
+
+    override fun run(work: () -> Unit) = work()
+
+    override fun run(work: () -> Unit, followUp: () -> Unit) {
+        jobs += work to followUp
+    }
+
+    /** Runs the oldest job, and returns whether there was one. */
+    fun runJob(): Boolean {
+        val (work, followUp) = jobs.removeFirstOrNull() ?: return false
+        work()
+        followUp()
+        return true
+    }
+}
+
+/** Creates a document whose layout away from the screen waits for [workers]. */
+internal fun MarkdownDocument.withWorkers(workers: LayoutWorkers): MarkdownDocument =
+    apply { core.workers = workers }
+
+/** Opens a window with some views below each other in a [ScrollView]. */
+internal fun TestScreen(vararg views: View): TestScreen<ScrollView> = TestScreen { context ->
+    val content = LinearLayout(context)
+    content.orientation = LinearLayout.VERTICAL
+    for (view in views) content.addView(view, MATCH_PARENT, WRAP_CONTENT)
+    ScrollView(context).apply { addView(content) }
+}
+
+/**
+ * A window with a scrolling view, whose frames a test steps through.
+ *
+ * The scrolling view has no scroll bar, because that draws more frames while it fades. The first
+ * layout stops at the end of the screen, so that the speed of the device changes nothing.
+ */
+internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container) : AutoCloseable {
+    private val activity: Activity
+    private val content: View
+    val scrollView: Container
+
+    /** Runs on the main thread after each drawing of a [frame], and can fail the test. */
+    var afterDrawing: () -> Unit = {}
+    private var failure: Throwable? = null
+
+    /** The number of frames that the window has drawn. */
+    var drawnFrames = 0
+        private set
+
+    /** The number of frames that the window has prepared, drawn or not. */
+    var preparedFrames = 0
+        private set
+
+    init {
+        FirstLayoutTime.nanoseconds = 0
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val intent =
+            Intent(instrumentation.context, TestActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        activity = instrumentation.startActivitySync(intent)
+        var created: Pair<View, Container>? = null
+        instrumentation.runOnMainSync {
+            val scrollView = create(activity)
+            scrollView.isVerticalScrollBarEnabled = false
+            val content =
+                object : FrameLayout(activity) {
+                    override fun dispatchDraw(canvas: Canvas) {
+                        super.dispatchDraw(canvas)
+                        runCatching(afterDrawing).onFailure { failure = failure ?: it }
+                    }
+                }
+            content.addView(scrollView, FrameLayout.LayoutParams(VIEW_WIDTH, SCREEN_HEIGHT))
+            activity.setContentView(content)
+            content.viewTreeObserver.addOnDrawListener(
+                ViewTreeObserver.OnDrawListener { drawnFrames++ },
+            )
+            content.viewTreeObserver.addOnPreDrawListener {
+                preparedFrames++
+                true
+            }
+            created = content to scrollView
+        }
+        val (content, scrollView) = created!!
+        this.content = content
+        this.scrollView = scrollView
+        var waitedFrames = 0
+        while (onScreen { drawnFrames } == 0) {
+            check(waitedFrames++ < 600) { "The window drew nothing." }
+            idleFrame()
+        }
+    }
+
+    /** Runs a change on the main thread, and returns after the frame that shows it. */
+    fun frame(change: () -> Unit) = frames { step ->
+        if (step == 0) change()
+        step == 0
+    }
+
+    /**
+     * Runs a step on the main thread at the start of each frame until it returns `false`.
+     *
+     * The window draws every one of these frames.
+     */
+    fun frames(step: (Int) -> Boolean) = run(step, content::invalidate)
+
+    /** Returns after a frame in which the test asks for no drawing. */
+    fun idleFrame() = run({ it == 0 }, {})
+
+    private fun run(step: (Int) -> Boolean, draw: () -> Unit) {
+        val end = CountDownLatch(1)
+        var result = Result.success(Unit)
+        val callback =
+            object : Choreographer.FrameCallback {
+                private var count = 0
+
+                override fun doFrame(time: Long) {
+                    val goesOn =
+                        runCatching {
+                            failure?.let { throw it }
+                            check(count < MOST_FRAMES) { "The test asked for too many frames." }
+                            step(count++)
+                        }
+                    goesOn.onFailure { result = Result.failure(it) }
+                    if (goesOn.getOrDefault(false)) {
+                        draw()
+                        Choreographer.getInstance().postFrameCallback(this)
+                    } else {
+                        end.countDown()
+                    }
+                }
+            }
+        onMainThread { Choreographer.getInstance().postFrameCallback(callback) }
+        end.await()
+        result.getOrThrow()
+    }
+
+    /** Returns what a question gives on the main thread. */
+    fun <T> onScreen(question: () -> T): T {
+        var answer: Result<T>? = null
+        onMainThread { answer = runCatching(question) }
+        return answer!!.getOrThrow()
+    }
+
+    /** Gives the views another width, as a turn of the screen does. */
+    fun setWidth(width: Int) {
+        scrollView.layoutParams = scrollView.layoutParams.apply { this.width = width }
+    }
+
+    /** Takes the views out of the window. */
+    fun removeViews() = scrollView.removeAllViews()
+
+    override fun close() {
+        onMainThread { activity.finish() }
+        FirstLayoutTime.nanoseconds = FirstLayoutTime.NANOSECONDS
+    }
+
+    companion object {
+        const val SCREEN_HEIGHT = 1000
+
+        /** More frames than any test needs, so that a test which waits for nothing ends. */
+        private const val MOST_FRAMES = 5_000
+    }
+}
+
+/** The part of a view that its scrolling view shows, or `null` when it shows none. */
+internal fun MarkdownView.visiblePart(): Rect? = Rect().takeIf(::getLocalVisibleRect)
+
+/** Returns whether the screen shows text of a view that has only an estimated height. */
+internal fun MarkdownView.showsEstimate(): Boolean {
+    val visible = visiblePart() ?: return false
+    return document!!.core.needsLayout(visible.top - textTop, visible.bottom - textTop)
+}
+
+/**
+ * Returns where the fragments on the screen lie in the window, by what they draw.
+ *
+ * It leaves out those that draw the same as another one.
+ */
+internal fun MarkdownView.shownText(): Map<ByteBuffer, Int> {
+    val visible = visiblePart() ?: return emptyMap()
+    val place = IntArray(2)
+    getLocationInWindow(place)
+    val core = document!!.core
+    return core.places().fragments
+        .filter { it.top + textTop < visible.bottom && it.top + it.height + textTop > visible.top }
+        .groupBy(core::drawing) { place[1] + textTop + it.top }
+        .filterValues { it.size == 1 }
+        .mapValues { (_, tops) -> tops.single() }
+}

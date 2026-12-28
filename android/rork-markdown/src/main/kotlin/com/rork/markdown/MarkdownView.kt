@@ -4,21 +4,37 @@ import android.annotation.TargetApi
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
+import android.graphics.Rect
 import android.os.Build
 import android.util.AttributeSet
 import android.view.View
+import android.view.ViewTreeObserver
+import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.core.checkMainThread
 import com.rork.markdown.drawing.DocumentColors
 import com.rork.markdown.drawing.DocumentRenderer
+import com.rork.markdown.frames.FirstLayoutTime
+import com.rork.markdown.frames.ScrollAnchor
+import com.rork.markdown.frames.SkippedFrames
 import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * A view that shows the Markdown text of a [document].
  *
- * The view fills the width that its parent gives it and is as high as its text. It does not scroll,
- * so an app puts a long text into a scrolling view. It follows the text while pieces arrive.
+ * The view fills the width that its parent gives it and is as high as its text. It does not
+ * scroll, so an app puts a long text into a scrolling view. It follows the text while pieces
+ * arrive.
+ *
+ * The view lays out the text on the screen before it draws, and other threads lay out the rest. A
+ * paragraph that is too long for one frame shows once they are done with it. Until then, the height
+ * of the view is an estimate. When text above the screen gets another height, the view moves the
+ * scrolling view around it by the same distance, so that the reader keeps their place. This works
+ * in a `ScrollView`, a `NestedScrollView`, a `RecyclerView` and a `ListView`. The view never does
+ * it for text that arrives at the end, nor for a reader at the very top, and an app that scrolls at
+ * the same time wins.
  *
  * The colors come from the Android theme of the view's context, in which `textColorPrimary` colors
  * the text, `textColorSecondary` quotes and the markers of lists, and `textColorLink` links. The
@@ -50,8 +66,30 @@ public class MarkdownView @JvmOverloads constructor(
      */
     private var fonts: FontState? = null
 
-    /** Whether the document is laid out in the fonts and the style of this view. */
-    private var hasCurrentLayout = false
+    private val scrollAnchor = ScrollAnchor(this)
+    private val beforeDrawing = ViewTreeObserver.OnPreDrawListener(::prepareFrame)
+
+    /** Whether the document has the fonts, the style and the width of this view. */
+    private var isMeasured = false
+
+    /** The width and the height that the view reported for its text last. */
+    private var textWidth = 0
+    private var textHeight = 0
+
+    /** The revision of the layout and the top of the text that the view last asked to draw. */
+    private var shownRevision = -1L
+    private var shownTop = 0
+
+    private val visible = Rect()
+
+    /**
+     * Where the text starts below the top of the view, in pixels.
+     *
+     * Everything that turns a place in the view into one in the text, or the other way, starts from
+     * here. The text can lie elsewhere than below the padding, as [ScrollAnchor] explains.
+     */
+    internal val textTop: Int
+        get() = paddingTop - scrollAnchor.shift
 
     /**
      * The document that the view shows, or `null` for an empty view.
@@ -70,19 +108,28 @@ public class MarkdownView @JvmOverloads constructor(
         set(value) {
             checkMainThread()
             if (value === field) return
-            value?.requireOpen()
+            value?.core?.requireOpen()
             field?.leave(this)
             field = value
             value?.moveTo(this)
-            renderer = null
-            onTextChanged()
+            startAtTop()
+            measureAgain()
         }
 
-    /** Lays out and draws the view again in the next frame, after the text changed. */
+    /** Lays out new text, on another thread unless nothing shows yet. */
     internal fun onTextChanged() {
-        hasCurrentLayout = false
-        requestLayout()
-        invalidate()
+        val core = document?.core ?: return
+        if (!isAttachedToWindow) isMeasured = false
+        if (!isAttachedToWindow || core.needsFirstLayout) requestLayout()
+        onLayoutChanged()
+    }
+
+    /** Shows what changed in the layout of the document, in the next frame. */
+    internal fun onLayoutChanged() {
+        val core = document?.core ?: return
+        followHeight(core)
+        drawChanges(core)
+        if (isAttachedToWindow && !core.needsFirstLayout) core.startJob()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -92,32 +139,84 @@ public class MarkdownView @JvmOverloads constructor(
             } else {
                 MeasureSpec.getSize(widthMeasureSpec)
             }
-        val height = layoutDocument(width) + paddingTop + paddingBottom
+        textWidth = contentWidth(width)
+        textHeight = measureText(textWidth) - scrollAnchor.onMeasure()
+        val height = textHeight + paddingTop + paddingBottom
         setMeasuredDimension(
             width,
             resolveSize(max(height, suggestedMinimumHeight), heightMeasureSpec),
         )
     }
 
-    /** Lays out the text again when the parent measured it at another width before. */
+    /** Gives the text the width of the view, which its parent can have measured at others too. */
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        layoutDocument(right - left)
+        val core = document?.core ?: return
+        val width = contentWidth(right - left)
+        if (width <= 0) return
+        if (isAttachedToWindow) {
+            val revision = core.revision
+            core.setWidth(width)
+            if (core.revision != revision) scrollAnchor.onNewWidth()
+        } else {
+            measureText(width)
+        }
+        scrollAnchor.add(core.takeShift())
+        if (width != textWidth) {
+            textWidth = width
+            textHeight = core.height - scrollAnchor.shift
+        }
+    }
+
+    /**
+     * Prepares the text on the screen for the frame that is about to be drawn.
+     *
+     * A hidden view does nothing here, because its parent can leave out its layout. The scrolling
+     * views call listeners of the app, which can close the document.
+     *
+     * @return Whether the window draws the frame. It leaves out one frame when the end of the text
+     *   shows and the view first needs another height for it.
+     */
+    internal fun prepareFrame(): Boolean {
+        if (document == null || !isShown || contentWidth(width) <= 0) return true
+        scrollAnchor.onPreDraw()
+        scrollAnchor.finishScroll()
+        val core = document?.core ?: return true
+        if (!isShown) return true
+        val fits = layoutVisibleText(core)
+        drawChanges(core)
+        core.startJob()
+        return fits || !SkippedFrames.skip(this)
     }
 
     override fun onDraw(canvas: Canvas) {
-        val document = document ?: return
+        val core = document?.core ?: return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || contentWidth(width) <= 0) return
-        if (!hasCurrentLayout) layoutDocument(width)
+        if (!canvas.isHardwareAccelerated) {
+            layoutPicture(core, canvas)
+        } else if (!isMeasured) {
+            layoutVisibleText(core)
+        }
         val save = canvas.save()
-        canvas.translate(paddingLeft.toFloat(), paddingTop.toFloat())
-        renderer().draw(document, contentWidth(width), canvas)
+        canvas.translate(paddingLeft.toFloat(), textTop.toFloat())
+        renderer().draw(core, contentWidth(width), canvas)
         canvas.restoreToCount(save)
     }
 
     /** Reads the settings again if they changed while the view was in no window. */
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        viewTreeObserver.addOnPreDrawListener(beforeDrawing)
+        startAtTop()
         if (resources.configuration.diff(settings) != 0) readSettings()
+    }
+
+    /** Forgets an estimated height, because a view without a window has the height of its text. */
+    override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnPreDrawListener(beforeDrawing)
+        scrollAnchor.reset()
+        isMeasured = false
+        forceLayout()
+        super.onDetachedFromWindow()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration?) {
@@ -129,17 +228,99 @@ public class MarkdownView @JvmOverloads constructor(
         if (resources.configuration.locales != settings.locales) fonts = null
         settings = Configuration(resources.configuration)
         style = DocumentStyle(resources)
-        renderer = null
-        onTextChanged()
+        measureAgain()
     }
 
-    /** Returns the height of the text in pixels at a width of the view, without the padding. */
-    private fun layoutDocument(viewWidth: Int): Int {
-        val document = document ?: return 0
-        val width = contentWidth(viewWidth)
+    /** Forgets what a reader saw of the document in another view or window. */
+    private fun startAtTop() {
+        scrollAnchor.reset()
+        val core = document?.core ?: return
+        core.setVisibleArea(0, 0)
+        core.takeShift()
+    }
+
+    /** Starts over with another document or in another look. */
+    private fun measureAgain() {
+        renderer = null
+        isMeasured = false
+        shownRevision = -1
+        requestLayout()
+        invalidate()
+    }
+
+    /**
+     * Returns the height of the text at a width.
+     *
+     * A view in a window lays out only what its first frame has time for. A view without one has no
+     * later frames, so it lays out the whole text.
+     */
+    private fun measureText(width: Int): Int {
+        val core = document?.core ?: return 0
         if (width <= 0) return 0
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) renderer?.onLayoutChanged()
-        return document.layout(fonts(), style, width).also { hasCurrentLayout = true }
+        val height =
+            if (isAttachedToWindow) {
+                FirstLayoutTime.use { core.measure(fonts(), style, width, it) }
+            } else {
+                core.layout(fonts(), style, width)
+            }
+        isMeasured = true
+        scrollAnchor.add(core.takeShift())
+        return height
+    }
+
+    /**
+     * Lays out the text that the screen shows, and returns whether the view has the right height
+     * for the part on the screen.
+     */
+    private fun layoutVisibleText(core: CoreDocument): Boolean {
+        measureNewDocument(core)
+        if (!getLocalVisibleRect(visible)) {
+            val isAbove = scrollAnchor.isAboveScreen()
+            if (!isAbove) scrollAnchor.dropShift()
+            core.setVisibleArea(if (isAbove) core.height else 0, rootView.height)
+            followHeight(core)
+            return true
+        }
+        scrollAnchor.follow(visible.top - paddingTop)
+        core.setVisibleArea(visible.top - textTop, visible.height())
+        FirstLayoutTime.use(core::layoutVisible)
+        followHeight(core)
+        val nextHeight = core.height - scrollAnchor.shift + paddingTop + paddingBottom
+        return visible.bottom < min(height, nextHeight) || !isLayoutRequested
+    }
+
+    /** Lays out all of the text that a canvas without render nodes shows, such as a bitmap. */
+    private fun layoutPicture(core: CoreDocument, canvas: Canvas) {
+        measureNewDocument(core)
+        canvas.getClipBounds(visible)
+        do {
+            val revision = core.revision
+            core.layoutArea(visible.top - textTop, visible.bottom - textTop)
+            followHeight(core)
+            val isWhole = !core.needsLayout(visible.top - textTop, visible.bottom - textTop)
+        } while (!isWhole && core.revision != revision)
+    }
+
+    /** Measures a document that the view got after its layout and shows before the next one. */
+    private fun measureNewDocument(core: CoreDocument) {
+        if (isMeasured) return
+        val width = contentWidth(width)
+        measureText(width)
+        core.setWidth(width)
+    }
+
+    /** Keeps the reader's place and asks for a layout if the text has another height now. */
+    private fun followHeight(core: CoreDocument) {
+        scrollAnchor.add(core.takeShift())
+        if (core.height - scrollAnchor.shift != textHeight) requestLayout()
+    }
+
+    /** Draws the view again if the text changed or moved in it. */
+    private fun drawChanges(core: CoreDocument) {
+        if (core.revision == shownRevision && textTop == shownTop) return
+        shownRevision = core.revision
+        shownTop = textTop
+        invalidate()
     }
 
     @TargetApi(Build.VERSION_CODES.S)
