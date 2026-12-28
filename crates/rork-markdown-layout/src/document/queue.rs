@@ -218,7 +218,7 @@ impl<T> DocumentLayout<T> {
         let is_kept = changed.revision == block.revision
             && changed.range.start == first
             && block.shown_revision == block.revision.checked_sub(1)
-            && self.shows_every_element(block)
+            && block.shows_every_element(&self.style)
             && block.fragments.len() == block.elements.len()
             && width.is_some_and(|width| width.total_cmp(&self.width).is_eq())
             && block.elements.kind() != Some(RecordKind::Table)

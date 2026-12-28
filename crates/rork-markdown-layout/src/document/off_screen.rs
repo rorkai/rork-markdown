@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use super::resize::NextLayout;
 use super::{DocumentLayout, DocumentLayoutChange, Host, KeptFragments};
+use crate::fragment::FragmentLines;
 
-impl<T> DocumentLayout<T> {
+impl<T: FragmentLines> DocumentLayout<T> {
     /// Returns whether the blocks outside the visible area keep their heights at a new width until
     /// [`update_heights_off_screen`](Self::update_heights_off_screen).
     #[must_use]

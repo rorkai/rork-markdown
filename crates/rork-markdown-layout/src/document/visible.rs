@@ -11,6 +11,7 @@ use super::{
     BlockLayoutResult, DocumentLayout, DocumentLayoutChange, DocumentStyle, FrameHost,
     LARGEST_FRAME_ELEMENT,
 };
+use crate::fragment::FragmentLines;
 
 /// How a view shows the visible area of a document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,7 +119,7 @@ impl<T> Block<T> {
     }
 }
 
-impl<T> DocumentLayout<T> {
+impl<T: FragmentLines> DocumentLayout<T> {
     /// Returns whether a view should lay out a part of the document before it draws it.
     ///
     /// That is so before the [first layout](Self::needs_first_layout) and while the part shows

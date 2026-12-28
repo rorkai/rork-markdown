@@ -4,7 +4,14 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::block::{Block, PlacedFragment};
-use super::{DocumentLayout, FragmentMetrics, Host, INK_TOLERANCE};
+use super::{DocumentLayout, Fragment, FragmentMetrics, Host, INK_TOLERANCE};
+use crate::fragment::{FragmentLines, LineStart};
+
+/// How far the anchor can move without a scroll, in the unit of the layout.
+///
+/// Hosts round the offsets of their scroll views, so a line at the anchor can also start this much
+/// above it.
+const ANCHOR_TOLERANCE: f64 = 1.0;
 
 /// Where the anchor is before a change.
 #[derive(Clone, Copy, Debug)]
@@ -12,8 +19,8 @@ pub(super) enum AnchorPlace {
     /// The anchor lies in a block, or above it in blocks without fragments or in ink that rises from
     /// it.
     Inside(AnchorInBlock),
-    /// The anchor lies in an element whose estimated height takes the place of its fragment.
-    InElement(ElementPart),
+    /// The anchor lies in or above an element that gets another layout.
+    InElement(PlaceInElement),
     /// The anchor lies above the text of a block, at a distance below the top of its padding.
     ///
     /// It then stays where it is when the padding changes, as when a view of the app starts to show
@@ -31,7 +38,7 @@ impl AnchorPlace {
     pub(super) const fn block(&self) -> Option<u64> {
         match self {
             Self::Inside(inside) => Some(inside.block.id),
-            Self::InElement(part) => Some(part.block.id),
+            Self::InElement(place) => Some(place.block.id),
             Self::AboveText { block, .. } => Some(block.id),
             Self::Below { .. } => None,
         }
@@ -75,23 +82,100 @@ pub(super) struct AnchorInBlock {
     is_in_ink: bool,
 }
 
-/// A part of the height of an element, from 0 to 1.
+/// The place of the anchor in or above an element that gets another layout.
 ///
-/// The text moves within an element about as the height of the element changes, so the anchor stays
-/// close to its text while only the estimate is known.
+/// A reader reads on from the first line that starts at the anchor or below it, so that line keeps
+/// its distance from the anchor. The lines above it break at new places and can move.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct ElementPart {
+pub(super) struct PlaceInElement {
     block: BlockVersion,
     element: usize,
-    part: f64,
-    /// The anchor when the part was found.
+    /// The anchor when the document found this place, moved with it since.
+    ///
+    /// The distances count from here. The host can have moved the anchor by less than
+    /// [`ANCHOR_TOLERANCE`] since.
     anchor: f64,
+    /// The part of the height of the element above the anchor, from 0 to 1.
+    ///
+    /// The text moves within an element about as the height of the element changes, so the anchor
+    /// stays close to its text while only the estimate is known.
+    part: f64,
+    /// How far the anchor lies above the element, or 0 if it does not.
+    above: f64,
+    /// The text that the reader reads on from, or `None` for an element without lines.
+    text: Option<ReadText>,
+}
+
+/// The text that a reader reads on from.
+#[derive(Clone, Copy, Debug)]
+struct ReadText {
+    /// The offset where its line started when the document found it, or `None` for the end of the
+    /// element.
+    start: Option<u32>,
+    /// Its distance from the anchor.
+    ///
+    /// The anchor moves by whole numbers only. This is the distance before that, so that many new
+    /// widths do not add up to a move.
+    below_anchor: f64,
+}
+
+impl ReadText {
+    /// Returns the first line of a fragment that starts less than [`ANCHOR_TOLERANCE`] above an
+    /// anchor or below it, or the end of the fragment when every line starts above it.
+    ///
+    /// The anchor counts from the top of the fragment. The result is `None` without lines.
+    fn new<T: FragmentLines>(fragment: &Fragment<T>, anchor: f64) -> Option<Self> {
+        let line = lines(fragment).find(|line| line.top > anchor - ANCHOR_TOLERANCE);
+        let start = line.map(|line| line.text_start);
+        Some(Self {
+            start,
+            below_anchor: top_of(start, fragment)? - anchor,
+        })
+    }
+
+    /// Returns where the anchor belongs in a layout, from the top of the fragment, or `None` if the
+    /// layout has no lines.
+    fn anchor_in<T: FragmentLines>(&self, fragment: &Fragment<T>) -> Option<f64> {
+        Some(top_of(self.start, fragment)? - self.below_anchor)
+    }
+}
+
+/// Returns the lines of a fragment that start in its box.
+fn lines<T: FragmentLines>(fragment: &Fragment<T>) -> impl Iterator<Item = LineStart> {
+    let heights = 0.0..=fragment.metrics.height;
+    let lines = fragment.value.line_starts();
+    lines.filter(move |line| heights.contains(&line.top))
+}
+
+/// Returns the top of the line that holds an offset, or the height of the fragment without an
+/// offset.
+///
+/// The result is `None` without lines. The last line stands in for a line that streamed text took
+/// out of the element again, as the header of a table.
+fn top_of<T: FragmentLines>(start: Option<u32>, fragment: &Fragment<T>) -> Option<f64> {
+    let mut lines = lines(fragment);
+    let first = lines.next()?;
+    let Some(start) = start else {
+        return Some(fragment.metrics.height);
+    };
+    let line = lines.take_while(|line| line.text_start <= start).last();
+    Some(line.unwrap_or(first).top)
+}
+
+impl PlaceInElement {
+    /// Returns whether an anchor that the host sets is still at this place.
+    ///
+    /// A list view can move the anchor away and back while its rows take their heights, so only the
+    /// next change of the document counts and not each anchor that the host sets.
+    fn holds(&self, anchor: f64) -> bool {
+        (anchor - self.anchor).abs() < ANCHOR_TOLERANCE
+    }
 }
 
 /// A fragment with the block that holds it.
 type Owned<'a, T> = (&'a Block<T>, usize, &'a PlacedFragment<T>);
 
-impl<T> DocumentLayout<T> {
+impl<T: FragmentLines> DocumentLayout<T> {
     /// Returns where the anchor is, or `None` when it is at the top of the document or above it.
     ///
     /// If the anchor lies in estimated space, it follows the first fragment or view below it in the
@@ -102,6 +186,18 @@ impl<T> DocumentLayout<T> {
     /// The visible area ends at `visible_bottom`, or at the height that the view set.
     pub(super) fn locate_anchor(&self, visible_bottom: Option<f64>) -> Option<AnchorPlace> {
         let anchor = self.anchor;
+        if let Some(place) = self.anchor_in_element
+            && place.holds(anchor)
+            && self.awaits_element(&place)
+        {
+            return Some(AnchorPlace::InElement(place));
+        }
+        if let Some(read) = self.reader_place
+            && read.holds(anchor)
+            && let Some(place) = self.anchor_from_element(&read)
+        {
+            return Some(place);
+        }
         if anchor.is_nan() || anchor <= 0.0 {
             return None;
         }
@@ -110,12 +206,6 @@ impl<T> DocumentLayout<T> {
         };
         if anchor >= self.height {
             return Some(below);
-        }
-        if let Some(part) = self.anchor_in_element
-            && part.anchor.total_cmp(&anchor).is_eq()
-            && self.awaits_element(&part)
-        {
-            return Some(AnchorPlace::InElement(part));
         }
         if let Some(place) = self.locate_anchor_in_ink() {
             return Some(place);
@@ -149,6 +239,28 @@ impl<T> DocumentLayout<T> {
         }))
     }
 
+    /// Returns where the anchor is from the fragment that the reader reads on from, which can start
+    /// below it.
+    ///
+    /// The result is `None` when the element has no fragment or ends above the anchor, which a
+    /// small scroll can do.
+    fn anchor_from_element(&self, place: &PlaceInElement) -> Option<AnchorPlace> {
+        let index = self.index_of_version(place.block.id, place.block.version)?;
+        let block = &self.blocks[index];
+        let placed = block.fragment(place.element)?;
+        if place.element == 0 && self.anchor < block.top {
+            return Some(self.above_text(block));
+        }
+        let below_fragment = self.anchor - block.top - placed.offset;
+        (below_fragment < placed.metrics().height).then_some(AnchorPlace::Inside(AnchorInBlock {
+            block: place.block,
+            below_block: self.anchor - block.top,
+            element: Some(place.element),
+            below_fragment,
+            is_in_ink: false,
+        }))
+    }
+
     fn above_text(&self, block: &Block<T>) -> AnchorPlace {
         AnchorPlace::AboveText {
             block: BlockVersion::new(block),
@@ -156,51 +268,85 @@ impl<T> DocumentLayout<T> {
         }
     }
 
-    /// Returns where the anchor is as a part of the height of the element that holds it, or what
-    /// [`locate_anchor`](Self::locate_anchor) returns when no fragment holds it or the block no
-    /// longer has the element.
-    pub(super) fn locate_anchor_in_element(&self) -> Option<AnchorPlace> {
+    /// Returns where the anchor is in or above the element with the text that the reader reads on
+    /// from, or what [`locate_anchor`](Self::locate_anchor) returns when no fragment holds or
+    /// follows the anchor or the block no longer has the element.
+    ///
+    /// The text is the one from before an earlier new width if the reader has not scrolled since. A
+    /// line at a larger width can begin earlier in the text, so a phone that turns and turns back
+    /// would otherwise move the text by a line each time.
+    pub(super) fn locate_anchor_by_text(&self) -> Option<AnchorPlace> {
+        if let Some(place) = self.reader_place
+            && place.holds(self.anchor)
+            && let Some(text) = place.text
+            && let Some(place) =
+                self.place_in_element(place.block, place.element, place.anchor, Some(text))
+        {
+            return Some(AnchorPlace::InElement(place));
+        }
         let place = self.locate_anchor(None);
-        let Some(AnchorPlace::Inside(inside)) = place else {
-            return place;
+        let (block, element) = match place {
+            Some(AnchorPlace::Inside(inside)) => (inside.block, inside.element),
+            Some(AnchorPlace::AboveText { block, .. }) => (block, Some(0)),
+            _ => return place,
         };
-        let block = self.index(inside.block.id).map(|index| &self.blocks[index]);
-        let element = inside.element;
-        let Some((element, block)) = element.zip(block) else {
-            return place;
-        };
-        let Some(placed) = block
-            .fragment(element)
-            .filter(|_| element < block.elements.len())
-        else {
-            return place;
-        };
-        let height = placed.metrics().height;
-        let part = if height > 0.0 {
-            (inside.below_fragment / height).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        Some(AnchorPlace::InElement(ElementPart {
-            block: inside.block,
-            element,
-            part,
-            anchor: self.anchor,
-        }))
+        element
+            .and_then(|element| self.place_in_element(block, element, self.anchor, None))
+            .map_or(place, |place| Some(AnchorPlace::InElement(place)))
     }
 
-    /// Returns whether the element that holds the anchor waits for its fragment at the width and in
-    /// the style of the document.
-    fn awaits_element(&self, part: &ElementPart) -> bool {
-        let index = self.index_of_version(part.block.id, part.block.version);
+    /// Returns the place of an anchor in or above an element, or `None` when the element has no
+    /// fragment or the latest text of the block does not have it.
+    ///
+    /// `earlier` is what the reader read on from before an earlier new width. The result is also
+    /// `None` when that text has moved in the element since, as in another style.
+    fn place_in_element(
+        &self,
+        block: BlockVersion,
+        element: usize,
+        anchor: f64,
+        earlier: Option<ReadText>,
+    ) -> Option<PlaceInElement> {
+        let index = self.index_of_version(block.id, block.version)?;
+        let holder = &self.blocks[index];
+        if element >= holder.elements.len() {
+            return None;
+        }
+        let placed = holder.fragment(element)?;
+        let height = placed.metrics().height;
+        let from_top = anchor - holder.top - placed.offset;
+        if let Some(text) = earlier {
+            let expected = text.anchor_in(&placed.fragment)?;
+            if (from_top - expected).abs() >= ANCHOR_TOLERANCE {
+                return None;
+            }
+        }
+        Some(PlaceInElement {
+            block,
+            element,
+            anchor,
+            part: if height > 0.0 {
+                (from_top / height).clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            above: (-from_top).max(0.0),
+            text: earlier.or_else(|| ReadText::new(&placed.fragment, from_top)),
+        })
+    }
+
+    /// Returns whether the element at the anchor waits for its fragment at the width and in the
+    /// style of the document.
+    fn awaits_element(&self, place: &PlaceInElement) -> bool {
+        let index = self.index_of_version(place.block.id, place.block.version);
         let block = index.map(|index| &self.blocks[index]);
         block.is_some_and(|block| {
             let is_current = block
                 .fragments_width
                 .is_some_and(|width| width.total_cmp(&self.width).is_eq())
                 && Arc::ptr_eq(self.style_of(block), &self.style);
-            part.element < block.elements.len()
-                && (!is_current || block.fragment(part.element).is_none())
+            place.element < block.elements.len()
+                && (!is_current || block.fragment(place.element).is_none())
         })
     }
 
@@ -286,14 +432,26 @@ impl<T> DocumentLayout<T> {
     /// Moves the anchor with the content that it was at, and records how far it moved.
     pub(super) fn report(&mut self, place: Option<AnchorPlace>, host: &mut dyn Host) {
         let shift = place.map_or(0.0, |place| self.anchor_shift(&place, host));
-        self.anchor += shift;
-        self.anchor_in_element = match place {
-            Some(AnchorPlace::InElement(part)) => {
-                let anchor = self.anchor;
-                Some(ElementPart { anchor, ..part }).filter(|part| self.awaits_element(part))
+        let earlier = self.reader_place.filter(|read| read.holds(self.anchor));
+        let read = match place {
+            Some(AnchorPlace::InElement(place)) => Some(place),
+            Some(AnchorPlace::Inside(AnchorInBlock { block, element, .. })) => {
+                earlier.filter(|read| read.block == block && Some(read.element) == element)
+            }
+            Some(AnchorPlace::AboveText { block, .. }) => {
+                earlier.filter(|read| read.block == block && read.element == 0)
             }
             _ => None,
         };
+        self.anchor += shift;
+        self.reader_place = read.map(|place| PlaceInElement {
+            anchor: place.anchor + shift,
+            ..place
+        });
+        self.anchor_in_element = self
+            .reader_place
+            .filter(|_| matches!(place, Some(AnchorPlace::InElement(_))))
+            .filter(|place| self.awaits_element(place));
         if place.is_some_and(|place| !matches!(place, AnchorPlace::Below { .. })) {
             self.pixel_origin += shift;
         }
@@ -305,7 +463,7 @@ impl<T> DocumentLayout<T> {
         let block = match place {
             AnchorPlace::Below { height } => return self.height - height,
             AnchorPlace::Inside(inside) => inside.block,
-            AnchorPlace::InElement(part) => part.block,
+            AnchorPlace::InElement(place) => place.block,
             AnchorPlace::AboveText { block, .. } => *block,
         };
         let Some(index) = self.index_of_version(block.id, block.version) else {
@@ -333,19 +491,32 @@ impl<T> DocumentLayout<T> {
                 };
                 block.top + placed.offset + inside.below_fragment.max(rise).min(reach) - anchor
             }
-            AnchorPlace::InElement(ElementPart { element, part, .. }) => {
-                if *element >= block.elements.len() {
+            AnchorPlace::InElement(place) => {
+                let element = place.element;
+                if element >= block.elements.len() {
                     return 0.0;
                 }
                 let block_top = block.top;
-                let (top, height) = if let Some(placed) = block.fragment(*element) {
-                    (placed.offset, placed.metrics().height)
+                let (top, height) = if let Some(placed) = block.fragment(element) {
+                    let height = placed.metrics().height;
+                    let top = block_top + placed.offset;
+                    let text = place.text.as_ref();
+                    if let Some(from_top) = text.and_then(|text| text.anchor_in(&placed.fragment)) {
+                        return (top + from_top - place.anchor + 0.5).floor();
+                    }
+                    (top, height)
                 } else {
-                    let top = self.element_top(index, *element, host);
-                    (top, self.element_top(index, element + 1, host) - top)
+                    let top = self.element_top(index, element, host);
+                    let height = self.element_top(index, element + 1, host) - top;
+                    (block_top + top, height)
                 };
-                let top = block_top + top - anchor;
-                whole_shift(top + part * height, top..top + height)
+                let top = top - place.anchor;
+                let shift = top + place.part * height - place.above;
+                if place.above > 0.0 {
+                    (shift + 0.5).floor()
+                } else {
+                    whole_shift(shift, top..top + height)
+                }
             }
         }
     }

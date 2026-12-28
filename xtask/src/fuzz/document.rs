@@ -5,7 +5,6 @@
 //! whole. Its lengths are whole numbers, so the places of the document have to be too.
 
 use std::collections::HashMap;
-use std::ops::Range;
 use std::sync::Arc;
 
 use rork_markdown_core::{RecordKind, TextCounts, TextMetrics};
@@ -15,9 +14,10 @@ use rork_markdown_layout::content::{
 };
 use rork_markdown_layout::document::{
     BlockPlace, BlockValues, DocumentLayout, DocumentLayoutChange, DocumentStyle, ElementRequest,
-    FragmentMetrics, FragmentPlace, Host, KeptFragments, LayoutElements, LayoutJob,
+    FragmentId, FragmentMetrics, FragmentPlace, Host, KeptFragments, LayoutElements, LayoutJob,
     VisibleAreaOptions,
 };
+use rork_markdown_layout::fragment::{FragmentLines, LineStart};
 use rork_markdown_layout::style::Padding;
 use rork_markdown_layout::table::{CellWidths, RowWidths, TableMeasures};
 
@@ -32,18 +32,47 @@ const LAST_WIDTH: f64 = 320.0;
 /// The most jobs that the end of a document may take.
 const LARGEST_JOB_COUNT: usize = 10_000;
 
-/// The left edges and the widths of the columns that a row of a table was laid out in, which are
-/// empty for another element.
-type Columns = Vec<(f64, f64)>;
+const LETTER_WIDTH: f64 = 8.0;
+
+/// What the platform keeps for an element.
+#[derive(Clone, Debug)]
+struct Drawing {
+    /// The left edges and the widths of the columns that a row of a table was laid out in, which
+    /// are empty for another element.
+    columns: Vec<(f64, f64)>,
+    line_count: u32,
+    line_height: f64,
+    letters_per_line: f64,
+}
+
+impl FragmentLines for Drawing {
+    fn line_starts(&self) -> impl Iterator<Item = LineStart> {
+        (0..self.line_count).map(|line| {
+            let start = f64::from(line) * self.letters_per_line;
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "an element is short"
+            )]
+            let text_start = start.ceil() as u32;
+            LineStart {
+                top: f64::from(line) * self.line_height,
+                text_start,
+            }
+        })
+    }
+}
 
 /// A document that a view shows, scrolls and draws between the steps of a case.
 pub struct Page {
-    layout: DocumentLayout<Columns>,
+    layout: DocumentLayout<Drawing>,
     style: Arc<DocumentStyle>,
     was_drawn: bool,
     platform: Platform,
     job: Option<LayoutJob>,
     first_screen_jobs: Vec<LayoutJob>,
+    /// What the document follows since a new width, until the reader scrolls.
+    read: Option<Read>,
     /// The generation of the first screen that no frame has shown yet.
     unseen: Option<u64>,
     random: Random,
@@ -59,6 +88,7 @@ impl Default for Page {
             platform: Platform::default(),
             job: None,
             first_screen_jobs: Vec::new(),
+            read: None,
             unseen: None,
             random: Random::for_case(0, 0),
         }
@@ -96,6 +126,7 @@ impl Page {
             &mut self.platform,
         );
         self.check("a change of the text", content, before, applied)?;
+        self.move_read(applied);
         self.take_first_screen_job();
         for _ in 0..self.random.below(5) {
             self.step(content)?;
@@ -149,7 +180,86 @@ impl Page {
                 ));
             }
         }
+        other.random = Random::for_case(self.layout.revision(), self.layout.height().to_bits());
+        other.turn()
+    }
+
+    /// Gives a document that is laid out whole another width and then its own again, and checks
+    /// that the text that a reader reads on from is where it was both times.
+    ///
+    /// The ink of a neighbor can hold the anchor, and the markers beside a card can end below the
+    /// text after them, so a document with either is left out.
+    fn turn(&mut self) -> Result<(), String> {
+        if self.platform.draws_tall_ink || !self.has_ends_in_order() {
+            return Ok(());
+        }
+        self.scroll();
+        let anchor = self.layout.anchor();
+        self.layout.did_draw();
+        self.was_drawn = true;
+        if anchor <= 0.0 {
+            return Ok(());
+        }
+        let Some((id, start, distance)) = self.read_text() else {
+            return Ok(());
+        };
+        for width in [*self.random.pick(&[500.0, 90.0, 210.0]), LAST_WIDTH] {
+            if self.random.one_in(2) {
+                self.layout.keep_heights_off_screen();
+            }
+            let kept = *self
+                .random
+                .pick(&[KeptFragments::SelectedOrLong, KeptFragments::None]);
+            let _ = self.show_at(width, kept);
+            for _ in 0..self.random.below(3) {
+                let _ = self.draw();
+            }
+            if width.total_cmp(&LAST_WIDTH).is_ne() && self.random.one_in(4) {
+                continue;
+            }
+            self.job = self.layout.take_job(&mut self.platform);
+            let _ = self.finish_job();
+            let _ = self.layout.update_heights_off_screen(&mut self.platform);
+            self.layout_rest()?;
+            let moved = self.distance_to(id, start) - distance;
+            if !is_near(moved, anchor) {
+                return Err(format!(
+                    "the text at {start:?} in {id:?} moved by {moved} from the anchor {anchor} at the width {width}"
+                ));
+            }
+        }
+        let moved = self.layout.anchor() - anchor;
+        if !is_near(moved, anchor) {
+            return Err(format!(
+                "the anchor {anchor} moved by {moved} after a width that came back"
+            ));
+        }
         Ok(())
+    }
+
+    /// Returns the element that a reader at the anchor reads on from, the offset where its first
+    /// line below the anchor starts, or `None` for its end, and how far below the anchor that is.
+    fn read_text(&self) -> Option<(FragmentId, Option<u32>, f64)> {
+        let anchor = self.layout.anchor();
+        let mut fragments = self.layout.fragments(0.0..f64::INFINITY);
+        let place = fragments.find(|place| place.top + place.fragment.metrics.height > anchor)?;
+        let mut lines = place.fragment.value.line_starts();
+        let line = lines.find(|line| place.top + line.top > anchor - 1.0);
+        let start = line.map(|line| line.text_start);
+        Some((place.id, start, self.distance_to(place.id, start)))
+    }
+
+    fn distance_to(&self, id: FragmentId, start: Option<u32>) -> f64 {
+        let mut fragments = self.layout.fragments(0.0..f64::INFINITY);
+        let top = fragments.find(|place| place.id == id).map(|place| {
+            let lines = place.fragment.value.line_starts();
+            let distance = start.map_or(place.fragment.metrics.height, |start| {
+                let line = lines.take_while(|line| line.text_start <= start).last();
+                line.map_or(f64::INFINITY, |line| line.top)
+            });
+            place.top + distance
+        });
+        top.unwrap_or(f64::INFINITY) - self.layout.anchor()
     }
 
     /// Returns a document that waited for its blocks and scrolled before its first frame.
@@ -222,7 +332,9 @@ impl Page {
             8 => ("a measurement", self.measure()),
             _ => ("a new width or style", self.resize(content)?),
         };
-        self.check(name, content, before, change)
+        self.check(name, content, before, change)?;
+        self.move_read(change);
+        Ok(())
     }
 
     /// Shows the document at another width, in another style or both, and checks that its height is
@@ -248,6 +360,18 @@ impl Page {
         if is_new_style {
             let line_height = *self.random.pick(&[LINE_HEIGHT, 33.0]);
             self.style = Arc::new(style(line_height));
+        }
+        let is_new_width = width.total_cmp(&self.layout.width()).is_ne();
+        if kept != KeptFragments::All && self.was_drawn && (is_new_width || is_new_style) {
+            let known = self.read.filter(|read| self.follows(read));
+            self.read = Some(Read {
+                element: match known {
+                    Some(read) => read.element,
+                    None => self.fragment_at_anchor().map(|place| place.id),
+                },
+                anchor: known.map_or(self.layout.anchor(), |read| read.anchor),
+                has_fragment: false,
+            });
         }
         let change = self.show_at(width, kept);
         let height = self.layout.height();
@@ -279,6 +403,42 @@ impl Page {
             top
         };
         self.layout.set_visible_area(top, height);
+    }
+
+    fn move_read(&mut self, change: DocumentLayoutChange) {
+        let (Some(mut read), Some(shift)) = (self.read, change.anchor_shift) else {
+            return;
+        };
+        read.anchor += shift;
+        if (self.layout.anchor() - read.anchor).abs() >= 1.0 {
+            self.read = None;
+            return;
+        }
+        let mut fragments = self.layout.fragments(0.0..f64::INFINITY);
+        if fragments.any(|place| Some(place.id) == read.element) {
+            read.has_fragment = true;
+        } else if read.has_fragment {
+            read.element = None;
+        }
+        self.read = Some(read);
+    }
+
+    /// Returns whether the document still follows the element, because the reader has not scrolled
+    /// and it still has the block of the element.
+    ///
+    /// A scroll by less than 1 can pass the end of the element, which then no longer counts either.
+    fn follows(&self, read: &Read) -> bool {
+        let anchor = self.layout.anchor();
+        let has_scrolled = (anchor - read.anchor).abs() >= 1.0;
+        !has_scrolled
+            && read.element.is_none_or(|id| {
+                let block = self.layout.block(id.block);
+                let mut fragments = self.layout.fragments(0.0..f64::INFINITY);
+                let fragment = fragments.find(|place| place.id == id);
+                block.is_some_and(|block| block.version == id.version)
+                    && fragment
+                        .is_none_or(|place| anchor < place.top + place.fragment.metrics.height)
+            })
     }
 
     fn draw(&mut self) -> DocumentLayoutChange {
@@ -371,15 +531,31 @@ impl Page {
     }
 
     fn anchored(&self) -> Anchored {
+        let place = match self.read.filter(|read| self.follows(read)) {
+            Some(read) => {
+                let mut fragments = self.layout.fragments(0.0..f64::INFINITY);
+                fragments.find(|place| Some(place.id) == read.element)
+            }
+            None => self.fragment_at_anchor(),
+        };
+        Anchored {
+            anchor: self.layout.anchor(),
+            fragment: place.map(|place| (place.serial, place.top)),
+        }
+    }
+
+    /// Returns the fragment whose box holds the anchor, or `None` if the ink or the markers of
+    /// another one can hold it.
+    fn fragment_at_anchor(&self) -> Option<FragmentPlace<'_, Drawing>> {
+        if self.platform.draws_tall_ink || !self.has_ends_in_order() {
+            return None;
+        }
         let anchor = self.layout.anchor();
         let mut fragments = self.layout.fragments(anchor..anchor + 1.0);
-        let is_sure = !self.platform.draws_tall_ink && self.has_ends_in_order();
-        let holds = |heights: Range<f64>| heights.contains(&anchor);
-        let fragment = fragments
-            .find(|place| holds(place.top..place.top + place.fragment.metrics.height))
-            .filter(|_| is_sure)
-            .map(|place| (place.serial, place.top));
-        Anchored { anchor, fragment }
+        fragments.find(|place| {
+            let heights = place.top..place.top + place.fragment.metrics.height;
+            heights.contains(&anchor)
+        })
     }
 
     /// Checks that every place is a whole number, that the rows of a table lie in the same columns,
@@ -397,7 +573,7 @@ impl Page {
         }
         let mut rows = HashMap::new();
         for place in self.layout.fragments(0.0..f64::INFINITY) {
-            let columns = &place.fragment.value;
+            let columns = &place.fragment.value.columns;
             if rows.entry(place.id.block).or_insert(columns) != &columns {
                 return Err(format!("a table has rows in other columns after {name}"));
             }
@@ -423,7 +599,7 @@ impl Page {
             let bottom = place.top + metrics.height.max(ink_bottom);
             bottom > area.start && place.top + ink_top.min(0.0) < area.end
         });
-        let serial = |place: FragmentPlace<'_, Columns>| place.serial;
+        let serial = |place: FragmentPlace<'_, Drawing>| place.serial;
         let found = self.layout.fragments_drawing_in(area.clone());
         if !found.map(serial).eq(expected.map(serial)) {
             return Err(format!(
@@ -503,13 +679,33 @@ fn is_whole(number: f64) -> bool {
     (number - number.round()).abs() < 1e-6
 }
 
+/// Returns whether text moved from its place by no more than an anchor that moves by whole numbers
+/// can move it.
+fn is_near(moved: f64, anchor: f64) -> bool {
+    let largest_move = if is_whole(anchor) { 1e-6 } else { 0.5 + 1e-6 };
+    moved.abs() <= largest_move
+}
+
+/// What a document follows since a new width.
+#[derive(Clone, Copy)]
+struct Read {
+    /// The element with the text that the reader reads on from, or `None` if the check does not
+    /// know it.
+    element: Option<FragmentId>,
+    /// The anchor at the new width, moved as the document said since.
+    anchor: f64,
+    /// Whether the element has had a fragment since the new width.
+    ///
+    /// The document stops following an element that loses it again.
+    has_fragment: bool,
+}
+
 /// The anchor before a step.
 #[derive(Clone, Copy)]
 struct Anchored {
     anchor: f64,
-    /// The fragment whose box holds it, by its serial number, with its top.
-    ///
-    /// It is `None` if tall ink of another element can hold the anchor.
+    /// The fragment that it follows, by its serial number, with its top, or `None` if the check
+    /// does not know it.
     fragment: Option<(u64, f64)>,
 }
 
@@ -532,11 +728,13 @@ impl Host for Platform {
     }
 }
 
-impl LayoutElements<Columns> for Platform {
-    fn element(&mut self, element: &ElementRequest<'_>) -> (FragmentMetrics, Columns) {
+impl LayoutElements<Drawing> for Platform {
+    fn element(&mut self, element: &ElementRequest<'_>) -> (FragmentMetrics, Drawing) {
         #[expect(clippy::cast_precision_loss, reason = "an element is short")]
-        let width = element.element.text.len() as f64 * 8.0;
-        let lines = (width / element.block.width.max(1.0)).ceil().max(1.0);
+        let letters = element.element.text.len() as f64;
+        let letters_per_line = element.block.width.max(1.0) / LETTER_WIDTH;
+        let last_letter = (letters - 1.0).max(0.0);
+        let lines = (last_letter / letters_per_line).floor() + 1.0;
         let leading_spacing = if element.index > 0 { 4.0 } else { 0.0 };
         let line_height = element.block.style.body.line_height;
         let mut metrics = metrics(lines * line_height, leading_spacing);
@@ -544,7 +742,19 @@ impl LayoutElements<Columns> for Platform {
             metrics.ink = Some((-7.0, metrics.height + 9.0));
             metrics.clear_ink = metrics.ink;
         }
-        (metrics, Vec::new())
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "an element is short"
+        )]
+        let line_count = lines as u32;
+        let drawing = Drawing {
+            columns: Vec::new(),
+            line_count,
+            line_height,
+            letters_per_line,
+        };
+        (metrics, drawing)
     }
 
     fn row(
@@ -552,12 +762,18 @@ impl LayoutElements<Columns> for Platform {
         row: &ElementRequest<'_>,
         table: &TableMeasures,
         minimum_height: f64,
-    ) -> (FragmentMetrics, Columns) {
+    ) -> (FragmentMetrics, Drawing) {
         let line_height = row.block.style.table.line_height;
         let columns = table.columns().columns.iter();
         let columns = columns.map(|column| (column.left, column.width));
         let metrics = metrics(line_height.max(minimum_height), 0.0);
-        (metrics, columns.collect())
+        let drawing = Drawing {
+            columns: columns.collect(),
+            line_count: 1,
+            line_height,
+            letters_per_line: 0.0,
+        };
+        (metrics, drawing)
     }
 
     fn row_widths(&mut self, row: &ElementRequest<'_>) -> Option<RowWidths> {

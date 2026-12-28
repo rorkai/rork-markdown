@@ -11,6 +11,7 @@ use crate::content::{
     ChangedPart, DocumentContent, DocumentContentChange, PART_BLOCK_BITS, PLAIN_TEXT_PART,
     PartChange,
 };
+use crate::fragment::FragmentLines;
 
 /// A changed part with its elements from the first one that changed to the last one that did.
 #[derive(Clone, Copy, Debug)]
@@ -38,7 +39,7 @@ impl<'a> PartUpdate<'a> {
     }
 }
 
-impl<T> DocumentLayout<T> {
+impl<T: FragmentLines> DocumentLayout<T> {
     /// Applies a change of the text, which `content` holds right after the change.
     ///
     /// Set `starts_over` to `true` if the change replaces the whole text and names every part as

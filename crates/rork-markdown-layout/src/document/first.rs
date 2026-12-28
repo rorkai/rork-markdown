@@ -10,6 +10,7 @@ use super::{
     BlockLayoutResult, CardInsets, DocumentLayout, DocumentLayoutChange, DocumentStyle, Fragment,
     FrameHost, Host, MeasuredTable, TextElement,
 };
+use crate::fragment::FragmentLines;
 use crate::table::AvailableTableWidth;
 
 /// How much of a document has been laid out and shown.
@@ -166,7 +167,7 @@ fn is_same(first: &Arc<TextElement>, second: &Arc<TextElement>) -> bool {
     Arc::ptr_eq(first, second) || first == second
 }
 
-impl<T> DocumentLayout<T> {
+impl<T: FragmentLines> DocumentLayout<T> {
     /// Returns whether the document has blocks that a view should lay out before it first draws
     /// them.
     ///

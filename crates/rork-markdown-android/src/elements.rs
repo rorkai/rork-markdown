@@ -17,7 +17,7 @@ use rork_markdown_layout::document::{
 use rork_markdown_layout::font_state::{
     CellPlacement, ElementLayout, ElementText, Error, RowPlacement, TextFormula,
 };
-use rork_markdown_layout::fragment::{RowMetrics, TextRun};
+use rork_markdown_layout::fragment::{FragmentLines, LineStart, RowMetrics, TextRun};
 use rork_markdown_layout::style::{FontTraits, LayoutStyle, StyleFont};
 use rork_markdown_layout::table::{CellWidths, RowWidths, TableColumns, TableMeasures};
 use rork_markdown_layout::typesetter::ParagraphStyle;
@@ -38,6 +38,24 @@ pub struct Fragment {
     pub drawing: Drawing,
     /// Where the card that holds the element lies.
     pub card_insets: CardInsets,
+    /// Where the lines of the element start, which takes 16 bytes for each line.
+    line_starts: Box<[LineStart]>,
+}
+
+impl Fragment {
+    fn new(drawing: Drawing, layout: &ElementLayout, card_insets: &CardInsets) -> Self {
+        Self {
+            drawing,
+            card_insets: card_insets.clone(),
+            line_starts: layout.fragment.line_starts().collect(),
+        }
+    }
+}
+
+impl FragmentLines for Fragment {
+    fn line_starts(&self) -> impl Iterator<Item = LineStart> {
+        self.line_starts.iter().copied()
+    }
 }
 
 /// When a layout stops that no frame needs whole.
@@ -335,10 +353,7 @@ impl LayoutElements<Fragment> for Elements {
         let mut drawing = Drawing::default();
         let shapes = TextShapes::new(&text, &self.sizes);
         drawing::draw_text(&mut drawing, &text, &layout, &shapes, &self.sizes, width);
-        let fragment = Fragment {
-            drawing,
-            card_insets: insets.clone(),
-        };
+        let fragment = Fragment::new(drawing, &layout, insets);
         let first = text.paragraphs().next();
         let line_spacing = first.map(|first| first.style.line_spacing);
         let leading_spacing = text.leading_spacing + line_spacing.unwrap_or(0.0);
@@ -409,10 +424,7 @@ impl LayoutElements<Fragment> for Elements {
             &self.sizes,
             request.block.width,
         );
-        let fragment = Fragment {
-            drawing,
-            card_insets: insets.clone(),
-        };
+        let fragment = Fragment::new(drawing, &layout, insets);
         let metrics = metrics(&layout, 0.0);
         let height = metrics.height.max(minimum_height);
         let metrics = FragmentMetrics {

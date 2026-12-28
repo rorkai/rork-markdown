@@ -6,31 +6,42 @@ use std::sync::Arc;
 
 use rork_markdown_core::{RecordKind, TextCounts};
 
-use super::{App, LINE_HEIGHT, Page, assert_near, height};
+use super::{App, LINE_HEIGHT, Lines, Page, assert_near, height};
 use crate::document::{
     DocumentLayoutChange, ElementRequest, FragmentMetrics, KeptFragments, LayoutElements,
     LayoutJob, RecentLayouts, VisibleAreaOptions,
 };
 use crate::table::{CellWidths, RowWidths, TableMeasures};
 
-const SCREEN: f64 = 600.0;
+pub(super) const SCREEN: f64 = 600.0;
 
-impl LayoutElements<()> for App {
-    fn element(&mut self, element: &ElementRequest<'_>) -> (FragmentMetrics, ()) {
-        #[expect(clippy::cast_precision_loss, reason = "the texts are short")]
-        let width = element.element.text.len() as f64 * 8.0;
-        let lines = (width / element.block.width).ceil().max(1.0);
-        (height(lines * LINE_HEIGHT), ())
+impl LayoutElements<Lines> for App {
+    fn element(&mut self, element: &ElementRequest<'_>) -> (FragmentMetrics, Lines) {
+        let lines = Lines::of(
+            element.element.text.len(),
+            element.block.width,
+            self.line_height,
+        );
+        let height = height(lines.height(self.line_height));
+        if self.has_lines {
+            (height, lines)
+        } else {
+            (height, Lines::default())
+        }
     }
 
     fn row(
         &mut self,
-        _: &ElementRequest<'_>,
+        row: &ElementRequest<'_>,
         table: &TableMeasures,
         minimum_height: f64,
-    ) -> (FragmentMetrics, ()) {
+    ) -> (FragmentMetrics, Lines) {
         self.row_columns.push(table.columns().clone());
-        (height(LINE_HEIGHT.max(minimum_height)), ())
+        let lines = self
+            .row_lines
+            .map_or_else(Lines::default, |lines| lines(row.block.width));
+        let row_height = lines.height(self.line_height).max(LINE_HEIGHT);
+        (height(row_height.max(minimum_height)), lines)
     }
 
     fn row_widths(&mut self, row: &ElementRequest<'_>) -> Option<RowWidths> {
@@ -68,7 +79,7 @@ impl LayoutElements<()> for App {
 
 impl Page {
     /// Shows a document in which a view drew the top while the rest waits for a job.
-    fn drawn(text: &str) -> Self {
+    pub(super) fn drawn(text: &str) -> Self {
         let mut page = Self::of(text);
         page.layout.set_visible_area(0.0, SCREEN);
         page.show(0.0);
@@ -77,7 +88,7 @@ impl Page {
     }
 
     /// Lays out the visible area that starts at a height, as a view does before it draws.
-    fn show(&mut self, top: f64) -> DocumentLayoutChange {
+    pub(super) fn show(&mut self, top: f64) -> DocumentLayoutChange {
         self.show_area(top..top + SCREEN)
     }
 
@@ -109,7 +120,7 @@ impl Page {
         }
     }
 
-    fn finish_every_job(&mut self) {
+    pub(super) fn finish_every_job(&mut self) {
         while let Some(job) = self.take_job() {
             self.finish(&job);
         }

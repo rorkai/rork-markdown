@@ -9,6 +9,7 @@ use super::block::Block;
 use super::elements::CodeExcerpt;
 use super::{DocumentLayout, DocumentLayoutChange, Host};
 use crate::content::LINES_PER_ELEMENT;
+use crate::fragment::FragmentLines;
 
 /// When a view of an app shows a code block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -112,7 +113,7 @@ impl<T> Block<T> {
     }
 }
 
-impl<T> DocumentLayout<T> {
+impl<T: FragmentLines> DocumentLayout<T> {
     /// Gives the code blocks their views again, after the app changed which languages it draws.
     pub fn code_views_changed(&mut self, host: &mut dyn Host) -> DocumentLayoutChange {
         let anchor = self.locate_anchor(None);
