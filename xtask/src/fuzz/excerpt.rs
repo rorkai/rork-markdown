@@ -903,14 +903,15 @@ mod tests {
                 "- [ ] \\~\\~\\~5~~\n- b",
             ),
             ("- one\n  - > 1. b", "- one\n  - > 1", "- one"),
-            ("See (*\\\nthis*)", "See (*\\\nthis*)", "See (\\\n*this*)"),
-            ("See (*\\\nthis*)", "this", "*this*"),
+            ("See (*\\\nthis*)", "See (*\\\nthis*)", "See (*\\\nthis*)"),
+            ("See (*\\\nthis*)", "*\\\nthis*", "*this*"),
             (
-                "See [\\\nthis\\\n](/a) now",
-                "See [\\\nthis\\\n](/a) now",
-                "See \\\n[this](/a)\\\nnow",
+                "See [\\\nthis\\\n](/a)\nnow",
+                "See [\\\nthis\\\n](/a)\nnow",
+                "See [\\\nthis\\\n](/a)\nnow",
             ),
-            ("| **a<br>** b |\n| --- |", "**a<br>** b", "**a**  \nb"),
+            ("Go `\nrun it` now", "Go `\nrun", "Go `run`"),
+            ("| a **<br>b** |\n| --- |", "a **<br>b", "a   \n**b**"),
         ];
         for (text, selected, expected) in cases {
             let selection = select(text, selected);
@@ -986,6 +987,11 @@ mod tests {
                 "a formula beside a letter without the marks between them",
                 ("*a $x$*b* c*", "$x$*b"),
                 "*$x$b*",
+            ),
+            (
+                "a line break of a cell at the end of bold text",
+                ("| **a<br>** b |\n| --- |", "**a<br>** b"),
+                "**a** b",
             ),
             (
                 "an address that becomes a link without the letter before it",
