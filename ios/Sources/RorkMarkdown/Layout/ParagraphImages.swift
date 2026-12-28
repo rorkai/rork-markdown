@@ -3,11 +3,6 @@ struct ParagraphImages {
     /// The images by the positions of their records.
     private var images: [Int: MarkdownImage] = [:]
 
-    /// The images that share their lines with no text, in no order.
-    var withoutText: [MarkdownImage] {
-        images.values.filter(\.isAlone)
-    }
-
     /// Creates the images of a paragraph without any.
     init() {}
 

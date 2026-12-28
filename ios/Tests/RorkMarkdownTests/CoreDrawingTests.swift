@@ -25,17 +25,17 @@ func matchedBlocks(
     var matched: [MatchedBlock] = []
     var unmatched = 0
     for sample in samples {
-        for (index, element) in sample.document.elements.enumerated() {
+        let layouts = try CoreBlockLayout.layouts(
+            of: sample.document,
+            style: style,
+            width: LayoutSample.width,
+            fonts: fonts
+        )
+        for (index, (element, core)) in zip(sample.document.elements, layouts).enumerated() {
             let textKit = try TextKitLayout(
                 element: element,
                 style: style,
                 width: LayoutSample.width
-            )
-            let core = try CoreBlockLayout.layout(
-                element: element,
-                style: style,
-                width: LayoutSample.width,
-                fonts: fonts
             )
             guard !core.text.contains("\u{0B}"), linesMatch(core, textKit) else {
                 unmatched += 1
@@ -135,13 +135,13 @@ func coreLinesHoldTheirInk(size: TextSize) throws {
     var inkAboveBox = 0
     var outside: [String] = []
     for sample in try LayoutSamples.all() + drawingSamples {
-        for (blockIndex, element) in sample.document.elements.enumerated() {
-            let layout = try CoreBlockLayout.layout(
-                element: element,
-                style: size.style,
-                width: LayoutSample.width,
-                fonts: fonts
-            )
+        let layouts = try CoreBlockLayout.layouts(
+            of: sample.document,
+            style: size.style,
+            width: LayoutSample.width,
+            fonts: fonts
+        )
+        for (blockIndex, layout) in layouts.enumerated() {
             let name = "\(sample.name) block \(blockIndex)"
             if size == .standard {
                 let whole = InkCanvas(width: layout.contentWidth, height: layout.height) {
@@ -222,32 +222,29 @@ func coreLinesKeepTheirInkApart(size: TextSize) throws {
     let pixel = 1 / InkCanvas.scale
     var overlaps: [String] = []
     for sample in try LayoutSamples.all() + drawingSamples {
-        for (partIndex, part) in sample.document.parts.enumerated() {
-            var top: CGFloat = 0
-            var above: CoreBlockLayout?
-            var inkBottom = -CGFloat.infinity
-            for elementIndex in 0..<part.count {
-                let layout = try CoreBlockLayout.layout(
-                    element: part[elementIndex],
-                    style: style,
-                    width: LayoutSample.width,
-                    fonts: fonts
-                )
-                top += above.map { DocumentLayout.distance(from: $0, to: layout) } ?? 0
-                above = layout
-                for index in layout.lines.indices {
-                    guard let ink = lineInk(index, of: layout, size: size) else {
-                        continue
-                    }
-                    if top + ink.minY < inkBottom - pixel {
-                        overlaps.append(
-                            "\(sample.name) part \(partIndex) element \(elementIndex) line \(index) has "
-                                + "ink from \(top + ink.minY), and the lines above have ink down "
-                                + "to \(inkBottom)"
-                        )
-                    }
-                    inkBottom = max(inkBottom, top + ink.maxY)
+        let fragments = try sample.document.fragments(
+            style: style,
+            width: LayoutSample.width,
+            fonts: fonts
+        )
+        var inkBottom = -CGFloat.infinity
+        for (fragmentIndex, fragment) in fragments.enumerated() {
+            let layout = try #require(fragment.layout as? CoreBlockLayout)
+            if fragment.id.index == 0 {
+                inkBottom = -.infinity
+            }
+            for index in layout.lines.indices {
+                guard let ink = lineInk(index, of: layout, size: size) else {
+                    continue
                 }
+                if fragment.top + ink.minY < inkBottom - pixel {
+                    overlaps.append(
+                        "\(sample.name) element \(fragmentIndex) line \(index) has ink from "
+                            + "\(fragment.top + ink.minY), and the lines above have ink down to "
+                            + "\(inkBottom)"
+                    )
+                }
+                inkBottom = max(inkBottom, fragment.top + ink.maxY)
             }
         }
     }
@@ -260,8 +257,8 @@ func coreLayout(
     style: LayoutStyle = TextSize.standard.style,
     fonts: CoreFontState
 ) throws -> CoreBlockLayout {
-    return try CoreBlockLayout.layout(
-        element: document.elements[0],
+    try CoreBlockLayout.layout(
+        of: document,
         style: style,
         width: LayoutSample.width,
         fonts: fonts

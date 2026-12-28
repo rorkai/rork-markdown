@@ -3,17 +3,45 @@ import UIKit
 @testable import RorkMarkdown
 
 extension TestDocument {
-    /// The parts that a layout stacks for the document, from top to bottom.
-    ///
-    /// A list or a quote with code blocks or tables inside can give several parts, and every other
-    /// block gives one.
-    var parts: [TextElements] {
-        change.parts.map { TextElements($0.elements) }
-    }
-
     /// The elements of all parts, from top to bottom.
     var elements: [TextElement] {
-        change.parts.flatMap(\.elements)
+        parts.flatMap { $0.elements(from: 0) }
+    }
+
+    /// Lays out the document as a view does, and returns its fragments from top to bottom.
+    ///
+    /// - Parameters:
+    ///   - style: The style of the document.
+    ///   - width: The width of the document in points.
+    ///   - fonts: The font state of every text.
+    ///   - imageRenderer: The renderer that gives the boxes of images their sizes.
+    ///   - simplification: How much of its style the text gives up.
+    /// - Returns: The fragments, one for each of ``elements``.
+    /// - Throws: ``RefusedText`` when the core leaves out an element.
+    func fragments(
+        style: LayoutStyle,
+        width: CGFloat,
+        fonts: CoreFontState,
+        imageRenderer: ImageRenderer? = nil,
+        simplification: CoreBlockLayout.Simplification = .none
+    ) throws -> [PlacedFragment] {
+        let callbacks = LayoutCallbacks { $0 == simplification ? fonts : nil }
+        callbacks.documentImageRenderer = imageRenderer
+        let layout = CoreDocumentLayout(
+            width: width,
+            style: CoreDocumentStyle(style),
+            callbacks: callbacks
+        )
+        _ = layout.apply(change, startsOver: true, isComplete: true)
+        while let job = layout.takeJob(isFirstScreen: false) {
+            job.runNow()
+            _ = layout.install(job)
+        }
+        let fragments = layout.fragments(in: -.infinity ... .infinity)
+        guard fragments.count == elements.count else {
+            throw RefusedText()
+        }
+        return fragments
     }
 }
 
@@ -21,76 +49,53 @@ extension TestDocument {
 struct RefusedText: Error {}
 
 extension CoreBlockLayout {
-    /// Lays out an element that is not a table row, as a document does.
+    /// Lays out every element of a document without tables, from top to bottom.
     ///
-    /// - Parameters:
-    ///   - element: The element.
-    ///   - style: The style of the document.
-    ///   - width: The width of the document in points.
-    ///   - fonts: The font state of the text.
-    ///   - sourceFormulas: The formulas that show their source, by the offsets of their opening
-    ///     delimiters in the source text.
-    ///   - imageRenderer: The renderer that gives the boxes of images their sizes.
-    ///   - simplification: How much of its style the text gives up.
-    /// - Returns: The layout.
-    /// - Throws: ``RefusedText`` when the core refuses the text.
-    static func layout(
-        element: TextElement,
+    /// ``TestDocument/fragments(style:width:fonts:imageRenderer:simplification:)`` describes the
+    /// parameters.
+    static func layouts(
+        of document: TestDocument,
         style: LayoutStyle,
         width: CGFloat,
         fonts: CoreFontState,
-        sourceFormulas: Set<UInt32> = [],
+        imageRenderer: ImageRenderer? = nil,
+        simplification: Simplification = .none
+    ) throws -> [CoreBlockLayout] {
+        let fragments = try document.fragments(
+            style: style,
+            width: width,
+            fonts: fonts,
+            imageRenderer: imageRenderer,
+            simplification: simplification
+        )
+        return try fragments.map { fragment in
+            guard let layout = fragment.layout as? CoreBlockLayout,
+                layout.simplification == simplification, !layout.lines.isEmpty
+            else {
+                throw RefusedText()
+            }
+            return layout
+        }
+    }
+
+    /// Lays out the first element of a document without tables.
+    static func layout(
+        of document: TestDocument,
+        style: LayoutStyle,
+        width: CGFloat,
+        fonts: CoreFontState,
         imageRenderer: ImageRenderer? = nil,
         simplification: Simplification = .none
     ) throws -> CoreBlockLayout {
-        let work = DocumentLayout.Work(
-            [element],
-            sourceFormulas: sourceFormulas,
-            imageRenderer: imageRenderer
-        )
-        let job = CoreLayoutJob(
-            [(work, DocumentLayout.Placement())],
+        let layouts = try layouts(
+            of: document,
+            style: style,
             width: width,
-            style: CoreLayoutStyle(style),
-            fonts: { $0 == simplification ? fonts : nil },
-            while: { true }
-        )
-        guard let layout = job.run().first?.fragments.first?.layout as? CoreBlockLayout,
-            layout.simplification == simplification, !layout.lines.isEmpty
-        else {
-            throw RefusedText()
-        }
-        return layout
-    }
-}
-
-extension DocumentLayout.Work {
-    /// Creates the work of laying out every element of a block that no document holds.
-    init(
-        _ elements: ArraySlice<TextElement>,
-        codeColors: CodeColors = CodeColors(),
-        sourceFormulas: Set<UInt32> = [],
-        imageRenderer: ImageRenderer? = nil,
-        table: DocumentLayout.TableWork? = nil,
-        measuring tableMeasuring: DocumentLayout.TableMeasuring = .everyRow
-    ) {
-        self.init(
-            key: DocumentLayout.Key(id: 0),
-            version: 0,
-            revision: 0,
-            previousRevision: nil,
-            elementCount: elements.count,
-            firstElement: 0,
-            elements: elements,
-            codeColors: codeColors,
-            cardInsets: CardInsets(),
-            preparesDrawing: false,
-            sourceFormulas: sourceFormulas,
+            fonts: fonts,
             imageRenderer: imageRenderer,
-            table: table,
-            tableMeasuring: tableMeasuring,
-            keepsFragmentsAfter: false
+            simplification: simplification
         )
+        return layouts[0]
     }
 }
 

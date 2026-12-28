@@ -50,15 +50,12 @@ struct LayoutSample: Sendable, CustomTestStringConvertible {
 
     /// Lays out every element of the sample.
     func layouts(style: LayoutStyle) throws -> [CoreBlockLayout] {
-        let fonts = try #require(CoreFontState.shared)
-        return try document.elements.map { element in
-            try CoreBlockLayout.layout(
-                element: element,
-                style: style,
-                width: Self.width,
-                fonts: fonts
-            )
-        }
+        try CoreBlockLayout.layouts(
+            of: document,
+            style: style,
+            width: Self.width,
+            fonts: #require(CoreFontState.shared)
+        )
     }
 }
 

@@ -232,6 +232,23 @@ package final class DocumentStorage {
             style.formulaFonts.prepare(beside: style.body.font, of: style.faces)
         }
         core = try? Core(mathDelimiters: mathDelimiters)
+        layout.onFailure = { [weak self] in self?.showPlainText() }
+    }
+
+    /// Shows the latest text as plain text, after its layout failed.
+    ///
+    /// The layout stays empty if it fails for plain text too.
+    private func showPlainText() {
+        guard coreWithBlocks != nil else {
+            return
+        }
+        if let latest = textAfterParse {
+            textAfterParse = nil
+            text = latest.text
+            isComplete = latest.isComplete
+        }
+        show(Self.readPlainText(text))
+        releaseParsedBlocks()
     }
 
     /// Shows new text, and ends the document if it is complete.
@@ -334,11 +351,11 @@ package final class DocumentStorage {
             mathDelimiters: mathDelimiters,
             editing: nil
         )
-        guard !Task.isCancelled else {
+        guard !Task.isCancelled, let change = parsed.change else {
             return nil
         }
         parsed.core?.releaseParser()
-        layout.apply(parsed.change, startsOver: true, isComplete: true)
+        layout.apply(change, startsOver: true, isComplete: true)
         await layout.waitForLayout()
         guard !Task.isCancelled else {
             return nil
@@ -532,6 +549,7 @@ package final class DocumentStorage {
         isComplete: Bool,
         editing editedText: EditedText?
     ) {
+        let generation = generation
         textAfterParse = (text, isComplete)
         isParsingEdit = editedText != nil
         if isParsingEdit {
@@ -539,7 +557,10 @@ package final class DocumentStorage {
         } else {
             layout.waitForBlocks(of: text)
         }
-        Task { [weak self, mathDelimiters, generation] in
+        guard self.generation == generation else {
+            return
+        }
+        Task { [weak self, mathDelimiters] in
             let read = await BackgroundRelease.shared.pausing {
                 await Self.readOffMainActor(
                     text,
@@ -562,7 +583,9 @@ package final class DocumentStorage {
         fileprivate var core: Core?
 
         /// The parts of the text that changed, which are all parts unless the text is an edit.
-        var change: DocumentContentChange
+        ///
+        /// It is `nil` when the core failed for the plain text too.
+        var change: DocumentContentChange?
 
         /// Whether the text is an edit, so that the parts that did not change stay.
         var isEdit = false
@@ -647,7 +670,7 @@ package final class DocumentStorage {
         guard let core = try? Core(mathDelimiters: nil),
             let change = try? core.read("", endOf: text, isComplete: false)
         else {
-            return ParsedText(core: nil, change: DocumentContentChange())
+            return ParsedText(core: nil, change: nil)
         }
         return ParsedText(core: core, change: change)
     }
@@ -722,7 +745,12 @@ package final class DocumentStorage {
         } else {
             generation += 1
         }
-        show(read.change, startsOver: !read.isEdit)
+        guard let change = read.change else {
+            waitingStart = nil
+            layout.startOver()
+            return
+        }
+        show(change, startsOver: !read.isEdit)
     }
 
     /// Shows what changed in the parts of the document, and limits the time that text at its end

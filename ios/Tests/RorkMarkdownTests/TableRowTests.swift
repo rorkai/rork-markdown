@@ -7,7 +7,7 @@ import UIKit
 
 /// Lays out the rows of a table as a document does.
 private struct TableSample {
-    let elements: TextElements
+    let document: TestDocument
     var style: LayoutStyle
     var width: CGFloat
 
@@ -17,8 +17,8 @@ private struct TableSample {
         _ markdown: String,
         size: TextSize = .standard,
         width: CGFloat = 370
-    ) throws {
-        elements = TestDocument(markdown: markdown).parts[0]
+    ) {
+        document = TestDocument(markdown: markdown)
         var style = size.style
         style.table.cellPadding = Self.padding
         self.style = style
@@ -26,66 +26,58 @@ private struct TableSample {
     }
 
     /// Lays out every row of the table.
+    func layouts() throws -> (columns: TableColumns, rows: [TableRowLayout]) {
+        let fragments = try document.fragments(style: style, width: width, fonts: CoreFontState())
+        let rows = try fragments.map { try #require($0.layout as? TableRowLayout) }
+        return (try #require(rows.first).columns, rows)
+    }
+
+    /// Returns a document that shows the table once it has laid it out itself.
     ///
-    /// - Parameters:
-    ///   - earlier: The measures from an earlier layout of the table.
-    ///   - availableWidth: The part of the document that the table can take, or `nil` for all.
-    ///   - shownHeights: The heights of the rows that the document shows already.
-    ///   - measuring: How much of a long table the layout may measure.
-    /// - Returns: The rows and the measures of the table.
-    func layout(
-        after earlier: MeasuredTable? = nil,
-        in availableWidth: AvailableTableWidth? = nil,
-        keeping shownHeights: [CGFloat] = [],
-        measuring: DocumentLayout.TableMeasuring = .everyRow
-    ) -> DocumentLayout.BlockLayoutResult {
-        let rows = elements.sharedElements(from: 0, to: .max)
-        let table = DocumentLayout.TableWork(
-            rows: rows,
-            availableWidth: availableWidth ?? AvailableTableWidth(width: width),
-            measured: earlier,
-            shown: nil,
-            shownHeights: shownHeights,
-            firstShownRow: 0
-        )
-        return DocumentLayout.layout(
-            DocumentLayout.Work(rows, table: table, measuring: measuring),
-            at: DocumentLayout.Placement(isInFrame: measuring != .everyRow),
-            width: width,
-            style: CoreLayoutStyle(style)
-        )
+    /// Its layout jobs never start.
+    @MainActor
+    func makeWaitingLayout() -> DocumentLayout {
+        let jobs = HeldJobs()
+        let layout = DocumentLayout(width: width, style: style, schedule: { jobs.schedule($0) })
+        layout.show(document, isComplete: true)
+        return layout
     }
 
-    func table(
-        after earlier: MeasuredTable? = nil,
-        in availableWidth: AvailableTableWidth? = nil
-    ) throws -> MeasuredTable {
-        try #require(layout(after: earlier, in: availableWidth).table)
-    }
-
-    /// Measures the table as a frame does that shows some rows with one line of text.
-    func estimate(showing rowCount: Int) throws -> MeasuredTable {
+    /// Returns the columns that the table takes in a frame that shows some rows with one line of
+    /// text.
+    @MainActor
+    func estimatedColumns(showing rowCount: Int) throws -> TableColumns {
+        let layout = makeWaitingLayout()
         let padding = style.table.cellPadding
         let rowHeight = style.tableText.font.lineHeight + padding.top + padding.bottom
-        return try #require(
-            layout(measuring: .rows(height: CGFloat(rowCount) * rowHeight)).table
-        )
+        layout.ensureLayout(in: 0..<CGFloat(rowCount) * rowHeight)
+        #expect(layout.isHeightEstimated)
+        let row = try #require(layout.firstFragment?.layout as? TableRowLayout)
+        return row.columns
     }
+}
 
-    func layouts() throws -> (columns: TableColumns, rows: [TableRowLayout]) {
-        let result = layout()
-        return (
-            try #require(result.table).columns,
-            try result.fragments.map { try #require($0.layout as? TableRowLayout) }
+/// Streams a table into a document that lays out each step whole, and ends the document with the
+/// last one.
+@MainActor
+private func streamedTable(_ steps: [String]) async throws -> [[TableRowLayout]] {
+    let document = DocumentStorage(width: 370, style: TableSample("").style)
+    var rows: [[TableRowLayout]] = []
+    for step in steps {
+        document.update(text: step, isComplete: step == steps.last)
+        await document.layout.waitForLayout()
+        rows.append(
+            try document.layout.allFragments().map { try #require($0.layout as? TableRowLayout) }
         )
     }
+    return rows
 }
 
 private let sentence = "A long sentence that needs more than one line in every column of a phone"
 
 @Test("A caret and a selection stay in the column of their cell")
 func rowPlacesOffsetsInColumns() throws {
-    let sample = try TableSample(
+    let sample = TableSample(
         """
         | Name | Notes | Last |
         |---|:-:|--:|
@@ -134,7 +126,7 @@ func rowPlacesOffsetsInColumns() throws {
 func selectionsFillTheirColumn() throws {
     let hebrew = "שלום עולם וכל מי שגר בו ועוד מילים רבות שממשיכות לשורה הבאה"
     for alignment in [":--", ":-:", "--:"] {
-        let sample = try TableSample(
+        let sample = TableSample(
             "| \(sentence) | \(hebrew) |\n|\(alignment)|\(alignment)|"
         )
         let (columns, rows) = try sample.layouts()
@@ -159,7 +151,7 @@ func selectionsFillTheirColumn() throws {
 )
 func selectionsFillTheirColumnAfterLineBreaks() throws {
     for alignment in [":--", ":-:", "--:"] {
-        let sample = try TableSample(
+        let sample = TableSample(
             "| Heading | Heading |\n|\(alignment)|\(alignment)|\n| i<br>word | ו<br>שלום |"
         )
         let (columns, rows) = try sample.layouts()
@@ -175,7 +167,7 @@ func selectionsFillTheirColumnAfterLineBreaks() throws {
     "A selection that ends where a line wraps ends at the text"
 )
 func selectionsEndWhereALineWraps() throws {
-    let sample = try TableSample("| i Extraordinary |\n|---|", width: 130)
+    let sample = TableSample("| i Extraordinary |\n|---|", width: 130)
     let (columns, rows) = try sample.layouts()
     try #require(rows[0].start(ofLine: 1) == 2)
     let middle = columns.textEdge(ofColumn: 0) + columns.widths[0] / 2
@@ -190,7 +182,7 @@ func selectionsEndWhereALineWraps() throws {
 )
 func linksStayInTheirColumn() throws {
     let spaces = String(repeating: "&#x20;", count: 8)
-    let sample = try TableSample(
+    let sample = TableSample(
         """
         | [hello\(spaces)Extraordinary](https://example.com/a) | [b](https://example.com/b) |
         |--:|---|
@@ -220,7 +212,7 @@ func linksStayInTheirColumn() throws {
 func spacesStayInTheirColumn(
     sample: (cell: String, alignment: String, caret: Int)
 ) throws {
-    let table = try TableSample(
+    let table = TableSample(
         "| A | B |\n|\(sample.alignment)|---|\n| \(sample.cell) | b |",
         width: 190
     )
@@ -259,7 +251,7 @@ func spacesStayInTheirColumn(
 )
 func touchesAtAnEdgeStayOnTheirLine() throws {
     let word = String(repeating: "A", count: 21)
-    let table = try TableSample(
+    let table = TableSample(
         "| A | B |\n|--:|---|\n| \(word) | b |",
         width: 165
     )
@@ -278,7 +270,7 @@ func touchesAtAnEdgeStayOnTheirLine() throws {
     "Spaces after a letter that leans out of its column leave the letter whole"
 )
 func spacesLeaveALeaningLetterWhole() throws {
-    let table = try TableSample(
+    let table = TableSample(
         "| A | B |\n|--:|---|\n| *`W`* | |\n| *`W     `* | |"
     )
     let (columns, rows) = try table.layouts()
@@ -298,7 +290,7 @@ func spacesLeaveALeaningLetterWhole() throws {
 )
 func partsOfARowDrawTheWholeRow() throws {
     let letters = Array(repeating: "Ǻ", count: 24).joined(separator: "<br>")
-    var table = try TableSample("| A | B |\n|---|--:|\n| \(letters) | `b          ` |")
+    var table = TableSample("| A | B |\n|---|--:|\n| \(letters) | `b          ` |")
     table.style.body.font = try #require(UIFont(name: "AvenirNext-Regular", size: 17))
     let row = try table.layouts().rows[1]
     let whole = InkCanvas(width: row.contentWidth, height: row.height) { context in
@@ -324,7 +316,7 @@ func partsOfARowDrawTheWholeRow() throws {
     "The background of a line does not cover an accent that rises from the line below"
 )
 func accentsDrawOverTheBackgroundAbove() throws {
-    var table = try TableSample(
+    var table = TableSample(
         "| A | B |\n|--:|---|\n| `W`<br>`Ǻ     ` | |"
     )
     let font: UIFont = try #require(UIFont(name: "AvenirNext-Regular", size: 36))
@@ -353,8 +345,8 @@ func widestHeaderWordCountsOnAnyLine() throws {
     let word = "Donaudampfschifffahrtsgesellschaften"
     let header = String(repeating: "数字列", count: 60)
     let widths = try ["\(word) 1", "\(header)<br>\(word) 1", header].map { cell in
-        let sample = try TableSample("| \(cell) | \(sentence) |\n|---|---|")
-        return try #require(sample.table().columns.widths.first)
+        let sample = TableSample("| \(cell) | \(sentence) |\n|---|---|")
+        return try #require(sample.layouts().columns.widths.first)
     }
     #expect(widths[1] == widths[0])
     #expect(widths[2] < widths[0])
@@ -365,15 +357,15 @@ func widestHeaderWordCountsOnAnyLine() throws {
 )
 func wordOfBothDirectionsIsNarrow() throws {
     let word = "Donaudampfschifffahrtsgesellschaft:שלום"
-    let sample = try TableSample("| \(word) | \(word) חברים יקרים |\n|---|---|")
-    let widths = try sample.table().columns.widths
+    let sample = TableSample("| \(word) | \(word) חברים יקרים |\n|---|---|")
+    let widths = try sample.layouts().columns.widths
     #expect(abs(widths[0] - widths[1]) <= 8)
 }
 
 @Test("The lines of a cell follow the alignment of its column")
 func cellsAlign() throws {
     let thai = Array(repeating: "สวัสดี\u{200B}", count: 12).joined()
-    let sample = try TableSample(
+    let sample = TableSample(
         """
         | \(sentence) | \(sentence) | \(sentence) |
         |:--|:-:|--:|
@@ -413,7 +405,7 @@ func cellsAlign() throws {
     "The first column of a right-to-left table is the rightmost one"
 )
 func rightToLeftTableStartsAtTheRight() throws {
-    let sample = try TableSample(
+    let sample = TableSample(
         """
         | שם | מספר |
         |---|---|
@@ -438,7 +430,7 @@ func rightToLeftTableStartsAtTheRight() throws {
     ]
 )
 func breakTagsBreakLines(cell: String, text: String) throws {
-    let sample = try TableSample("| \(cell) |\n|---|")
+    let sample = TableSample("| \(cell) |\n|---|")
     let row = try #require(sample.layouts().rows.first)
     #expect(row.text == text)
     #expect(row.lines.count == text.split(separator: "\u{2028}").count)
@@ -447,7 +439,7 @@ func breakTagsBreakLines(cell: String, text: String) throws {
 @Test("A cell wraps exactly when its text is wider than its column")
 func measuresTellWhenACellWraps() throws {
     for size in TextSize.allCases {
-        let sample = try TableSample(
+        let sample = TableSample(
             """
             | Word | **\(sentence)** |
             |---|---|
@@ -471,9 +463,9 @@ func measuresTellWhenACellWraps() throws {
     }
 }
 
-@Test("The first lines of a row share a baseline, and a row keeps the height it had")
+@Test("The first lines of a row share a baseline")
 func rowsKeepBaselinesAndHeights() throws {
-    let sample = try TableSample(
+    let sample = TableSample(
         "| Name | 名字 | `code` |\n|---|---|---|\n| a | \(sentence) | `b` |"
     )
     let (columns, rows) = try sample.layouts()
@@ -486,32 +478,40 @@ func rowsKeepBaselinesAndHeights() throws {
         }
         #expect(Set(baselines.map { ($0 * 100).rounded() }).count == 1)
     }
-    let heights = { (shown: [CGFloat]) in
-        sample.layout(keeping: shown).fragments.map(\.layout.height)
-    }
-    #expect(heights([200, 200]) == [200, 200])
-    #expect(heights([1, 1]) == rows.map(\.height))
 }
 
-@Test("A table that grows keeps the widths of its unchanged rows and of the earlier text of others")
-func growingTableKeepsItsMeasures() throws {
-    let header = "| Name | Link |\n|---|---|\n| one | two |\n"
-    let row = "| a | [link](https://example.com/docs) |"
-    var earlier = try TableSample(header + row.dropLast(3)).table()
-    earlier.discardRows(from: 2)
-    let sample = try TableSample(header + row)
-    let mirrored = AvailableTableWidth(left: 0, right: sample.width, isFilledFromRight: true)
-    let moved = try sample.table(after: earlier, in: mirrored)
-    let grown = try sample.table(after: earlier)
-    let direct = try sample.table()
-    #expect(moved.columns.widths == earlier.columns.widths)
-    #expect(grown.columns.widths == earlier.columns.widths)
-    #expect(direct.columns.widths[0] == grown.columns.widths[0])
-    #expect(direct.columns.widths[1] < grown.columns.widths[1])
+@MainActor
+@Test("A row keeps the height it had when its text gets shorter while a document streams")
+func rowKeepsItsHeight() async throws {
+    let label = String(repeating: "docs ", count: 30) + "page"
+    let table = "| Name | Link |\n|---|---|\n| a | [link][\(label)] |"
+    let definition = "\n\n[\(label)]: https://example.com"
+    let steps = try await streamedTable([table, table + definition])
+    let rows = try TableSample(table + definition).layouts().rows
+    try #require(steps.map(\.count) == [2, 2])
+    #expect(steps[0][1].height > rows[1].height)
+    #expect(steps[1][1].height == steps[0][1].height)
+    #expect(steps[1][1].text == rows[1].text)
 }
 
-@Test("A layout in a frame leaves a table with too much to measure to a later one")
-func tableWithTooMuchToMeasureWaits() throws {
+@MainActor
+@Test("A table that grows keeps the widths that its earlier text gave the columns")
+func growingTableKeepsItsMeasures() async throws {
+    let table = "| Name | Link |\n|---|---|\n| one | two |\n| a | [link][docs page] |"
+    let definition = "\n\n[docs page]: https://example.com"
+    let steps = try await streamedTable([table, table + definition])
+    let earlier = try #require(steps[0].first).columns.widths
+    let grown = try #require(steps[1].first).columns.widths
+    let direct = try TableSample(table + definition).layouts().columns.widths
+    #expect(steps[1].map(\.text) != steps[0].map(\.text))
+    #expect(grown == earlier)
+    #expect(direct[0] == grown[0])
+    #expect(direct[1] < grown[1])
+}
+
+@MainActor
+@Test("A layout from the top leaves a table with too much to measure to a later one")
+func tableWithTooMuchToMeasureWaits() {
     let header =
         "|" + String(repeating: "a|", count: 10) + "\n|"
         + String(repeating: "-|", count: 10) + "\n"
@@ -521,18 +521,21 @@ func tableWithTooMuchToMeasureWaits() throws {
         ("a long row", "| \(String(repeating: "word ", count: 500))|", false),
     ]
     for (name, rows, fits) in tables {
-        let sample = try TableSample(header + rows)
-        let table = sample.layout(measuring: .none).table
-        #expect((table != nil) == fits, "\(name)")
+        let layout = TableSample(header + rows).makeWaitingLayout()
+        layout.synchronousBudget = .seconds(60)
+        DocumentLayout.sharedFirstLayoutDeadline = nil
+        layout.layoutFromTop()
+        DocumentLayout.sharedFirstLayoutDeadline = nil
+        #expect((layout.firstFragment != nil) == fits, "\(name)")
     }
 }
 
 @Test("A row that the core could not lay out answers points and offsets")
 func rowWithoutLines() throws {
-    let sample = try TableSample("| A | B |\n|---|---|")
+    let sample = TableSample("| A | B |\n|---|---|")
     let row = TableRowLayout(
         block: CoreBlockLayout(emptyWithWidth: sample.width),
-        columns: try sample.table().columns,
+        columns: try sample.layouts().columns,
         style: sample.style.table,
         isHeader: true,
         height: 20
@@ -548,7 +551,7 @@ func rowWithoutLines() throws {
 @Test("Every cell of a table with many columns keeps to its column")
 func manyColumnsKeepTheirText() throws {
     let cells = String(repeating: "word|", count: 20)
-    let sample = try TableSample(
+    let sample = TableSample(
         "|\(cells)\n|\(String(repeating: "-|", count: 20))"
     )
     let (columns, rows) = try sample.layouts()
@@ -561,6 +564,7 @@ func manyColumnsKeepTheirText() throws {
     }
 }
 
+@MainActor
 @Test(
     "An estimate of the columns counts the longest text of rows that do not show"
 )
@@ -571,18 +575,17 @@ func estimateCountsLongestText() throws {
     }
     let markdown = (["| Domain | Notes | More |", "| --- | --- | --- |"] + rows)
         .joined(separator: "\n")
-    let sample = try TableSample(markdown)
-    let estimate = try sample.estimate(showing: 20)
-    #expect(estimate.isEstimate)
-    #expect(estimate.columns == (try sample.table().columns))
+    let sample = TableSample(markdown)
+    #expect(try sample.estimatedColumns(showing: 20) == sample.layouts().columns)
 }
 
+@MainActor
 @Test("An estimate leaves room in a column whose only text it did not compare")
 func estimateKeepsEmptyColumnsOpen() throws {
     let rows = (0..<2_100).map { "| \($0) | \($0 == 2_090 ? "Hail" : "") | Dry |" }
     let markdown = (["| No | | Rain |", "| --- | --- | --- |"] + rows).joined(separator: "\n")
-    let sample = try TableSample(markdown)
-    let estimate = try sample.estimate(showing: 20)
+    let sample = TableSample(markdown)
+    let columns = try sample.estimatedColumns(showing: 20)
     let em = TextSize.standard.style.tableText.font.pointSize
-    #expect(estimate.columns.widths.allSatisfy { $0 >= em })
+    #expect(columns.widths.allSatisfy { $0 >= em })
 }

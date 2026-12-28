@@ -55,7 +55,6 @@ package enum CustomBlockContent {
 struct CustomBlock {
     /// Tells the view apart from the other views of the document.
     let serial: UInt64
-    let language: String?
 
     /// Whether the view shows the block while it streams.
     let isLive: Bool
@@ -63,39 +62,17 @@ struct CustomBlock {
     /// Whether the view takes the colors of the code highlighter.
     let takesColors: Bool
 
-    /// Whether the view can be measured, which the view of a closed block can only once its code is
-    /// joined.
-    var isReady: Bool
-
-    /// The measured heights of the view, by the widths they were measured at.
-    var heights: [CGFloat: CGFloat] = [:]
-
-    /// The height that the document gives the view, which is the latest measurement, or `nil`
-    /// before the first.
-    var height: CGFloat?
-
     /// Heights that the view asked for before the document took them, by the widths they were
     /// measured at.
     ///
-    /// The document drops them together with ``heights``, and keeps them while no surface holds the
-    /// view, so the view is measured once for each width.
+    /// The document drops them when the style or the code changes, and keeps them while no surface
+    /// holds the view, so the view is measured once for each width.
     var heightsAhead: [CGFloat: CGFloat] = [:]
 
-    init(serial: UInt64, language: String?, kind: CodeBlockRenderer.Kind) {
+    init(serial: UInt64, kind: CodeBlockRenderer.Kind) {
         self.serial = serial
-        self.language = language
         isLive = kind != .closed
         takesColors = kind == .streaming
-        isReady = kind != .closed
-    }
-
-    /// Returns whether a language is the one the block had when the renderer took it, compared
-    /// by Unicode scalars.
-    func hasLanguage(_ other: String?) -> Bool {
-        guard let language, let other else {
-            return language == nil && other == nil
-        }
-        return language.unicodeScalars.elementsEqual(other.unicodeScalars)
     }
 }
 

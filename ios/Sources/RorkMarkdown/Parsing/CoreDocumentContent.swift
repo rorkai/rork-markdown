@@ -78,48 +78,38 @@ package final class CoreDocumentContent {
         guard status == RMD_OK else {
             throw CoreParser.Failure(status: status, message: "")
         }
-        var parts: [DocumentContentChange.Part] = []
-        parts.reserveCapacity(change.part_count)
-        for part in UnsafeBufferPointer(start: change.parts, count: change.part_count) {
-            parts.append(try readPart(part))
+        var update: OpaquePointer?
+        let updateStatus = rmd_document_update_create(content, &update)
+        guard updateStatus == RMD_OK, let update else {
+            throw CoreParser.Failure(status: updateStatus, message: "")
         }
         return DocumentContentChange(
-            parts: parts,
-            removed: Array(
+            changedParts: UnsafeBufferPointer(start: change.parts, count: change.part_count)
+                .map(\.id),
+            removedParts: Array(
                 UnsafeBufferPointer(start: change.removed, count: change.removed_count)
             ),
-            waitingStart: change.waiting_start == RMD_NO_INDEX ? nil : change.waiting_start
+            waitingStart: change.waiting_start == RMD_NO_INDEX ? nil : change.waiting_start,
+            update: DocumentUpdate(taking: update)
         )
     }
 
-    /// Takes the elements of a part that changed, but not those at its end that stayed the same.
-    private func readPart(
-        _ part: RmdChangedPart
-    ) throws(CoreParser.Failure) -> DocumentContentChange.Part {
-        let changed = Int(part.first_element)..<(part.element_count - Int(part.same_element_count))
+    /// Returns the elements of a part of the latest text.
+    ///
+    /// - Parameter part: The index of the part among all parts of the document.
+    /// - Returns: The elements in document order, or none when the document has no such part.
+    package func elements(ofPartAt part: Int) -> [TextElement] {
         var elements: [TextElement] = []
-        elements.reserveCapacity(changed.count)
-        for index in changed {
+        while true {
             var element: OpaquePointer?
-            let status = rmd_document_content_element(content, part.index, index, &element)
-            guard status == RMD_OK, let element else {
-                throw CoreParser.Failure(status: status, message: "")
+            guard
+                rmd_document_content_element(content, part, elements.count, &element) == RMD_OK,
+                let element, let taken = try? TextElement(taking: element)
+            else {
+                return elements
             }
-            elements.append(try TextElement(taking: element))
+            elements.append(taken)
         }
-        let change: DocumentContentChange.Part.Change =
-            switch part.change {
-            case RMD_PART_NEW: .new
-            case RMD_PART_REPLACED: .replaced
-            default: .elements(from: Int(part.first_element), record: Int(part.first_record))
-            }
-        return DocumentContentChange.Part(
-            id: part.id,
-            index: part.index,
-            change: change,
-            elements: elements,
-            sameElementCount: Int(part.same_element_count)
-        )
     }
 }
 
@@ -146,45 +136,41 @@ package enum PartID {
 }
 
 /// What changed in the parts of a document.
+///
+/// Several layouts can apply one change, because it holds the elements of the parts.
 package struct DocumentContentChange: Sendable {
-    /// A part of the document that changed.
-    package struct Part: Sendable {
-        /// How a part changed.
-        enum Change: Equatable, Sendable {
-            /// The part is new.
-            case new
-
-            /// Another block or another piece took the place of the part under the same id.
-            case replaced
-
-            /// Elements changed, the first of them at an index and at a record of the block.
-            case elements(from: Int, record: Int)
-        }
-
-        /// The id of the part, which ``PartID`` describes.
-        package let id: UInt64
-
-        /// The index of the part among all parts of the document after the change.
-        let index: Int
-
-        let change: Change
-
-        /// The elements from the first one that changed to the last one that did, at least one.
-        package let elements: [TextElement]
-
-        /// The number of elements after ``elements``, which stayed the same at the same indexes.
-        let sameElementCount: Int
-    }
-
-    /// The parts that changed, from top to bottom.
+    /// The ids of the parts that changed and of the new ones, from top to bottom.
     ///
     /// The other parts keep their order.
-    package var parts: [Part] = []
+    package let changedParts: [UInt64]
 
     /// The ids of the parts that are gone.
-    private(set) var removed: [UInt64] = []
+    let removedParts: [UInt64]
 
     /// The offset in UTF-16 code units where text starts that no part shows, because it can still
     /// turn out to be a formula, or `nil` when no text waits.
-    private(set) var waitingStart: UInt32?
+    let waitingStart: UInt32?
+
+    /// What the layout of a document applies.
+    let update: DocumentUpdate
+}
+
+/// A change with the elements that it gave the parts of a document, as the core keeps it for the
+/// layout.
+///
+/// It is `Sendable`, with its pointer `nonisolated(unsafe)`, because the core never changes an
+/// update once it creates it, and every call on one except the free call may run on any thread at
+/// the same time as others.
+final class DocumentUpdate: Sendable {
+    nonisolated(unsafe) let pointer: OpaquePointer
+
+    /// Takes ownership of an update from `rmd_document_update_create`.
+    init(taking update: OpaquePointer) {
+        pointer = update
+    }
+
+    deinit {
+        var pointer: OpaquePointer? = pointer
+        _ = rmd_document_update_free(&pointer)
+    }
 }

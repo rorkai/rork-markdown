@@ -76,31 +76,12 @@ func deepFormulaShowsItsSource() async throws {
     let open = try #require(fragments(of: document).first?.layout as? CoreBlockLayout)
     let codeFont = TextSize.standard.style.code.font
     #expect(open.glyphRuns(lines: open.lines.indices).allSatisfy { $0.font == codeFont })
-    #expect(open.openFormulasShownAsSource == [0])
+    #expect(open.formulas.map(\.showsSource) == [true])
 
     document.update(text: "$$x$$", isComplete: true)
     await document.layout.waitForLayout()
     let closed = try #require(fragments(of: document).first?.layout as? CoreBlockLayout)
     #expect(isTypeset(closed))
-}
-
-@Test("A formula that showed its source while it was open keeps it once it closes")
-func formulaKeepsTheSourceItShowed() throws {
-    let document = TestDocument(markdown: "\\(x\\) and \\(y\\)", mathDelimiters: .all)
-    let fonts = try CoreFontState()
-    let mathGlyphs = try [[], [0], [0, 10]].map { (sourceFormulas: Set<UInt32>) in
-        let layout = try CoreBlockLayout.layout(
-            element: document.elements[0],
-            style: TextSize.standard.style,
-            width: LayoutSample.width,
-            fonts: fonts,
-            sourceFormulas: sourceFormulas
-        )
-        return layout.glyphRuns(lines: layout.lines.indices)
-            .filter { $0.font.fontName == "STIXTwoMath-Regular" }
-            .reduce(0) { $0 + $1.glyphs.count }
-    }
-    #expect(mathGlyphs == [2, 1, 0])
 }
 
 @MainActor
@@ -348,7 +329,7 @@ func displayFormulaStartsAListItem(marker: String) async throws {
     for length in (marker.count + 3)..<source.count {
         let open = try await firstLayout(of: String(source.prefix(length)), isComplete: false)
         #expect(open.caretRect(at: start).minX == item.caretRect(at: start).minX)
-        #expect(open.openFormulasShownAsSource.isEmpty)
+        #expect(open.formulas.allSatisfy { !$0.showsSource })
     }
 }
 

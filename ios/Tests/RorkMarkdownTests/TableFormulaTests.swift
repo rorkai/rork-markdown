@@ -210,7 +210,6 @@ func deepFormulaInACellShowsItsSource() async throws {
     let layout = await makeMathLayout(start + deep, isComplete: false)
     let row = try #require(rows(of: layout).last)
     #expect(row.formulas.map(\.showsSource) == [false, true])
-    #expect(row.openFormulasShownAsSource == [UInt32(start.utf16.count)])
 }
 
 @MainActor

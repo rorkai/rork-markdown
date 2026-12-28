@@ -51,7 +51,7 @@ const OPTIONS: RmdVisibleAreaOptions = RmdVisibleAreaOptions {
 };
 
 /// The heights that hold a whole document.
-const EVERY_HEIGHT: Range<f64> = f64::NEG_INFINITY..f64::INFINITY;
+pub(super) const EVERY_HEIGHT: Range<f64> = f64::NEG_INFINITY..f64::INFINITY;
 
 /// Returns the status and the output of an export.
 fn output<T>(call: impl FnOnce(Option<&mut MaybeUninit<T>>) -> RmdStatus) -> (RmdStatus, T) {
@@ -144,25 +144,29 @@ unsafe extern "C" fn release_host(host: *mut c_void) {
 
 /// A document that is 100 points wide with its host and its text, which are freed when it is
 /// dropped.
-struct TestDocument {
+pub(super) struct TestDocument {
     layout: *mut RmdDocumentLayout,
     host: *mut TestHost,
     parser: Host,
     content: TestContent,
-    released: Arc<AtomicUsize>,
+    pub(super) released: Arc<AtomicUsize>,
     styles_released: Arc<AtomicUsize>,
 }
 
 impl TestDocument {
     /// Creates a document of a text that goes on.
-    fn new(markdown: &str) -> Self {
+    pub(super) fn new(markdown: &str) -> Self {
         let mut document = Self::empty();
         document.append(markdown);
         document
     }
 
     fn empty() -> Self {
-        let host = TestHost::new();
+        Self::with_host(TestHost::new())
+    }
+
+    /// Creates a document without text.
+    pub(super) fn with_host(host: TestHost) -> Self {
         let released = Arc::clone(&host.released);
         let styles_released = Arc::default();
         let style = TestStyle::new(&styles_released);
@@ -193,12 +197,17 @@ impl TestDocument {
         unsafe { self.layout.as_ref() }
     }
 
-    fn host(&mut self) -> &mut TestHost {
+    /// Returns the callbacks for a job of the document.
+    pub(super) fn callbacks(&self) -> RmdLayoutCallbacks {
+        TestHost::callbacks_of(self.host)
+    }
+
+    pub(super) fn host(&mut self) -> &mut TestHost {
         // SAFETY: The host lives as long as the document, and no callback runs now.
         unsafe { &mut *self.host }
     }
 
-    fn append(&mut self, markdown: &str) -> RmdDocumentLayoutChange {
+    pub(super) fn append(&mut self, markdown: &str) -> RmdDocumentLayoutChange {
         take_patch(self.parser.append(markdown.as_bytes()));
         let (status, change) = self.apply(false);
         assert_eq!(status, RMD_OK);
@@ -227,12 +236,12 @@ impl TestDocument {
         });
     }
 
-    fn state(&self) -> RmdDocumentLayoutState {
+    pub(super) fn state(&self) -> RmdDocumentLayoutState {
         // SAFETY: The document is valid.
         value(|state| unsafe { rmd_document_layout_state(self.get(), state) })
     }
 
-    fn blocks(&self, heights: Range<f64>) -> Vec<RmdPlacedBlock> {
+    pub(super) fn blocks(&self, heights: Range<f64>) -> Vec<RmdPlacedBlock> {
         let (status, blocks, _) = self.blocks_up_to(16, heights);
         assert_eq!(status, RMD_OK);
         blocks
@@ -258,14 +267,25 @@ impl TestDocument {
     fn fragments(&self, heights: Range<f64>, draws: bool) -> Vec<RmdPlacedFragment> {
         let (start, end) = (heights.start, heights.end);
         // SAFETY: The document is valid, and `list` passes room for the capacity.
-        let (status, fragments, _) = list(16, |fragments, capacity, count| unsafe {
+        let (status, fragments, count) = list(16, |fragments, capacity, count| unsafe {
             rmd_document_layout_fragments(self.get(), start, end, draws, fragments, capacity, count)
         });
-        assert_eq!(status, RMD_OK);
+        assert_eq!((status, fragments.len()), (RMD_OK, count));
         fragments
     }
 
-    fn layout_visible(&self, heights: Range<f64>) -> (RmdStatus, RmdDocumentLayoutChange) {
+    /// Returns what the host keeps for each element that is laid out, from top to bottom.
+    pub(super) fn made(&self) -> Vec<&Made> {
+        let fragments = self.fragments(EVERY_HEIGHT, false).into_iter();
+        // SAFETY: The objects came from the host, and the document keeps them until it changes.
+        let made = fragments.map(|fragment| unsafe { &*fragment.object.cast::<Made>() });
+        made.collect()
+    }
+
+    pub(super) fn layout_visible(
+        &self,
+        heights: Range<f64>,
+    ) -> (RmdStatus, RmdDocumentLayoutChange) {
         let (start, end) = (heights.start, heights.end);
         // SAFETY: The document is valid.
         output(|change| unsafe {
@@ -273,15 +293,15 @@ impl TestDocument {
         })
     }
 
-    fn take_job(&self, is_first_screen: bool) -> *mut RmdLayoutJob {
+    pub(super) fn take_job(&self, is_first_screen: bool) -> *mut RmdLayoutJob {
         // SAFETY: The document is valid.
         value(|job| unsafe { rmd_document_layout_take_job(self.get(), is_first_screen, job) })
     }
 
     /// Runs a job of the document and installs its results.
-    fn run(&mut self, mut job: *mut RmdLayoutJob) -> RmdDocumentLayoutChange {
+    pub(super) fn run(&mut self, mut job: *mut RmdLayoutJob) -> RmdDocumentLayoutChange {
         assert!(!job.is_null(), "The document has a job.");
-        let callbacks = TestHost::callbacks_of(self.host);
+        let callbacks = self.callbacks();
         // SAFETY: The job came from the document, and the callbacks take the host as their context.
         unsafe {
             assert_eq!(rmd_layout_job_run(job.as_mut(), Some(&callbacks)), RMD_OK);
@@ -570,6 +590,28 @@ fn dropped_fragments_go_back_one_by_one() {
     // SAFETY: As above.
     let status = unsafe { rmd_dropped_layouts_free(Some(&mut dropped)) };
     assert_eq!((status, dropped), (RMD_OK, ptr::null_mut()));
+}
+
+#[test]
+fn dropped_elements_without_a_fragment_count_their_text() {
+    let _exclusive = exclusive();
+    let mut document = TestDocument::new("Some text\n\nMore text\n");
+    document.host().steps = 0;
+    assert_eq!(document.layout_visible(0.0..10.0).0, RMD_OK);
+    let mut byte_count = MaybeUninit::uninit();
+    // SAFETY: The document is valid, and nothing else uses what it dropped. The call that takes it
+    // writes its outputs before anything else.
+    let byte_count = unsafe {
+        let counts = RmdTextCounts::default();
+        value(|change| rmd_document_layout_wait_for_blocks(document.get(), counts, change));
+        let mut dropped = value(|out| {
+            rmd_document_layout_take_dropped(document.get(), out, Some(&mut byte_count))
+        });
+        assert_eq!(rmd_dropped_layouts_free(Some(&mut dropped)), RMD_OK);
+        byte_count.assume_init()
+    };
+    assert_eq!(document.released.load(Ordering::Relaxed), 1);
+    assert!(byte_count > OBJECT_BYTES + 2 * "More text".len());
 }
 
 #[test]

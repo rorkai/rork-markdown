@@ -115,7 +115,6 @@ mod style;
 mod tests;
 mod view;
 mod visible;
-mod work;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -136,7 +135,6 @@ pub use resize::KeptFragments;
 pub use style::{BlockValues, DocumentStyle};
 pub use view::{CodeEvent, CodeViewKind};
 pub use visible::VisibleAreaOptions;
-pub use work::{BlockPlacement, BlockWork, MeasuredRows, TableWork};
 
 use anchor::{PlaceInElement, vertical_extent};
 use block::{Block, PlacedFragment};
@@ -406,6 +404,20 @@ impl<T> Dropped<T> {
         let of_results = self.results.iter().flat_map(|result| &result.fragments);
         let of_blocks = of_blocks.map(|placed| &placed.fragment);
         self.fragments.iter().chain(of_blocks).chain(of_results)
+    }
+
+    /// Returns about how many bytes of memory the elements that no fragment shows take.
+    #[must_use]
+    pub fn text_byte_count(&self) -> usize {
+        let hidden = self.blocks.iter().flat_map(|block| {
+            let elements = block.elements.items().iter().enumerate();
+            elements.filter(|(index, element)| {
+                let index = index.checked_sub(block.first_fragment);
+                let placed = index.and_then(|index| block.fragments.get(index));
+                !placed.is_some_and(|placed| Arc::ptr_eq(&placed.fragment.element, element))
+            })
+        });
+        hidden.map(|(_, element)| element.byte_count()).sum()
     }
 
     /// Takes a fragment, or frees a block without fragments and returns `None`.

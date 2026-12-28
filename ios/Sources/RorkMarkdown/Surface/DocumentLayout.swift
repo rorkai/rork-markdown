@@ -3,15 +3,14 @@ package import UIKit
 
 /// The layout of one document, kept up to date as its blocks change.
 ///
-/// The core splits each block into elements, as ``TextElements`` describes, and the document stacks
-/// their layout fragments from top to bottom. After a change, only the elements from the first
-/// changed one to the end of each changed block lay out again. The core copies the records and the
-/// text of only those elements, so the time that an update at the end of a block takes does not
-/// grow with the block. The layout runs off the main actor, one job at a time. Each job takes the
-/// waiting blocks near the visible area, and then the others nearest to it until their text reaches
-/// a budget, so that a new width or style shows on screen before the rest of the document lays out.
-/// Changes that arrive while a job runs wait for a later job, and an element keeps its earlier
-/// layout until its new one is ready.
+/// The core splits each block into elements and stacks their layout fragments from top to bottom.
+/// After a change, only the elements from the first changed one to the end of each changed block
+/// lay out again, so the time that an update at the end of a block takes does not grow with the
+/// block. The layout runs off the main actor, one job at a time. Each job takes the waiting blocks
+/// near the visible area, and then the others nearest to it until their text reaches a budget, so
+/// that a new width or style shows on screen before the rest of the document lays out. Changes that
+/// arrive while a job runs wait for a later job, and an element keeps its earlier layout until its
+/// new one is ready.
 ///
 /// Until a document is first laid out, its blocks have heights estimated from the width of their
 /// text, its paragraphs and its line breaks. A view that is about to show the document calls
@@ -26,10 +25,23 @@ package import UIKit
 ///
 /// Every change reports how far it moved the content at ``anchor``, so that a scroll view can keep
 /// the content the reader is looking at where it is.
+///
+/// The core keeps the blocks and decides their places. This class starts its jobs, answers its
+/// questions, and brings the views of the app and the code highlighter up to date.
 @MainActor
 package final class DocumentLayout {
     /// The largest height in points of a run of lines that draws as one tile.
     package nonisolated static let maximumTileHeight: CGFloat = 512
+
+    /// How far a line's box may lie outside a tile for it to draw the line, in points, because a
+    /// line's ink can reach past its box.
+    nonisolated static let lineReach: CGFloat = 48
+
+    /// The most in points that drawing can move the ink of a line down.
+    ///
+    /// Drawing puts a line on the next whole pixel, which lies up to half a point lower at 2 pixels
+    /// per point.
+    nonisolated static let drawingShift: CGFloat = 0.5
 
     /// The most UTF-16 code units of source in an element that a first layout lays out on the main
     /// actor.
@@ -48,48 +60,9 @@ package final class DocumentLayout {
     /// too.
     package private(set) var style: LayoutStyle
 
-    /// A reference to ``style`` that blocks keep while their layouts are in it.
-    private var styleReference: StyleReference
-
-    /// A style that several blocks can share without a copy each.
-    ///
-    /// Placement and estimates read the spacing, paddings and line heights that it keeps apart from
-    /// ``style``, because a call to a method of the style copies the whole style.
-    private final class StyleReference {
-        /// The style with the core's copy of it.
-        let core: CoreLayoutStyle
-
-        var style: LayoutStyle { core.style }
-
-        /// The space in points below each kind of block.
-        let spacingBelow: BlockValues<CGFloat>
-
-        /// The padding of each kind of block.
-        let blockPadding: BlockValues<BlockPadding>
-        private let estimator: HeightEstimator
-        private let quotedTableEstimator: HeightEstimator
-
-        init(_ style: LayoutStyle) {
-            core = CoreLayoutStyle(style)
-            spacingBelow = style.spacingBelow
-            blockPadding = style.blockPadding
-            estimator = HeightEstimator(style)
-            quotedTableEstimator = HeightEstimator(style.quotingTables())
-        }
-
-        /// Returns what estimates the heights of a block, which for a table in a quote has the font
-        /// of the quote.
-        func estimator(of plan: TextElements) -> HeightEstimator {
-            let isQuoted = plan.cardContainers.contains { container in
-                if case .quote = container { true } else { false }
-            }
-            return isQuoted ? quotedTableEstimator : estimator
-        }
-    }
-
     /// The height in points of the whole document, with estimated heights for blocks that are not
     /// laid out yet.
-    package private(set) var height: CGFloat = 0
+    package var height: CGFloat { state.height }
 
     /// Whether a new width gives every block an estimated height at once, also after a view has
     /// drawn the document.
@@ -102,17 +75,7 @@ package final class DocumentLayout {
 
     /// Whether the blocks outside the visible area keep their heights at a new width until
     /// ``updateHeightsOffScreen()``.
-    package var keepsHeightsOffScreen: Bool {
-        earlierVisibleHeight != nil
-    }
-
-    /// The height of the visible area when the blocks outside it began to keep their heights, or
-    /// `nil` if they do not.
-    ///
-    /// A list can measure the document before it reports the visible height at the new width.
-    /// Without this height, more blocks would keep their heights once the document takes the width
-    /// than when the list measured it.
-    private var earlierVisibleHeight: CGFloat?
+    package var keepsHeightsOffScreen: Bool { state.keeps_heights_off_screen }
 
     /// How long the first layout may run on the main actor beyond the visible fragments.
     ///
@@ -125,34 +88,30 @@ package final class DocumentLayout {
     ///
     /// Each change that moves this content also moves the anchor with it. Several changes before
     /// the view sets the anchor again then report the distance of the same content.
-    package var anchor: CGFloat = 0
+    package var anchor: CGFloat {
+        get { core.anchor }
+        set { core.anchor = newValue }
+    }
 
     /// The first and the last fragment of the text that the reader selected, or `nil` without a
     /// selection.
     ///
     /// Their blocks and those in between keep their layouts at a new width until the new ones are
     /// ready, so the selection stays and a copy meanwhile has all of its text.
-    package var selectedFragments: (first: LayoutFragmentID, last: LayoutFragmentID)?
-
-    /// Where the anchor is in an element that has no layout at the document's width and in its
-    /// style yet, or `nil`.
-    ///
-    /// It keeps the anchor at the same text from the estimated height to the exact one.
-    private var anchorBeforeNewLayout: AnchorLocation?
-
-    /// The line that the reader read on from before the latest new width.
-    ///
-    /// A line at a larger width can begin earlier in the text. The next new width therefore keeps the
-    /// start of the earlier line in place, as long as the anchor stays there. Otherwise the text
-    /// would move by a line each time the phone turns and turns back.
-    private var lineAtAnchor: LineAtAnchor?
+    package var selectedFragments: (first: LayoutFragmentID, last: LayoutFragmentID)? {
+        get { core.selection }
+        set { core.selection = newValue }
+    }
 
     /// The height in points of the area that a view shows, from ``anchor`` down.
     ///
     /// Layout jobs lay out the blocks in this area and a screen above and below it ahead of the
     /// rest of the document. A document that no view has shown keeps 0, and a job then takes every
     /// block that waits.
-    package var visibleHeight: CGFloat = 0
+    package var visibleHeight: CGFloat {
+        get { core.visibleHeight }
+        set { core.visibleHeight = newValue }
+    }
 
     /// The heights in points from the top of the document that a view shows when its scroll view
     /// shows the end of its content, or `nil` when the view then shows none of the document.
@@ -161,7 +120,10 @@ package final class DocumentLayout {
     /// in the frame that gives the document its exact height. Layout jobs lay out this area
     /// together with the visible one, so that the move does not show blocks that still have
     /// estimated heights or an earlier width.
-    package var scrollEndArea: Range<CGFloat>?
+    package var scrollEndArea: Range<CGFloat>? {
+        get { core.scrollEndArea }
+        set { core.scrollEndArea = newValue }
+    }
 
     /// Called after the layout changes, with the distance in points that the content at
     /// ``anchor`` moved down.
@@ -200,7 +162,11 @@ package final class DocumentLayout {
     ///
     /// The document moves it with the content at ``anchor``. A change above that content then moves
     /// everything below by the same number of whole pixels.
-    package private(set) var pixelOrigin: CGFloat = 0
+    package var pixelOrigin: CGFloat { state.pixel_origin }
+
+    /// Called after the core failed and the document lost its text, so that the host shows it again
+    /// in another way.
+    var onFailure: (() -> Void)?
 
     /// Adds a handler that the document calls after each change of its layout, until the owner
     /// removes it or goes away.
@@ -260,12 +226,9 @@ package final class DocumentLayout {
     /// it as well. So can a renderer's view that has no measurement at the current width, or new
     /// lines that wait for the next frame to reach it.
     package var isHeightEstimated: Bool {
-        awaitedText != nil || awaitsEdit || isRunningJobWithWork || !pending.isEmpty
-            || customBlockViews.isBuilding || firstScreenGeneration != nil
-            || customBlockViews.hasChanges
-            || entries.contains {
-                $0.hasEstimatedHeight(atWidth: $0.custom == nil ? width : cardColumnWidth(of: $0))
-            }
+        isRunningJobWithWork || customBlockViews.isBuilding || customBlockViews.hasChanges
+            || firstScreenGeneration != nil
+            || core.read(true) { rmd_document_layout_is_height_estimated($0, $1) }
     }
 
     /// The highlighter that colors code blocks, or `nil` to show code in the code style's color.
@@ -282,17 +245,27 @@ package final class DocumentLayout {
     /// before colors nothing.
     package var codeHighlighter: CodeHighlighter? {
         didSet {
-            guard codeHighlighter != oldValue else {
-                return
+            if codeHighlighter != oldValue {
+                codeHighlighting.stopSharingColors()
+                reloadCodeColors()
             }
-            for index in entries.indices where entries[index].plan.rootKind == .code {
-                if dropCodeColors(at: index) {
-                    colorsDidChange(at: index, fromLine: 0)
-                }
-                codeHighlighting.highlightIfNeeded(entries[index].blockVersion, in: self)
-            }
-            startJob()
         }
+    }
+
+    /// Drops the colors of every code block and calls the latest highlighter for it.
+    private func reloadCodeColors() {
+        guard !putsAside({ $0.reloadCodeColors() }) else {
+            return
+        }
+        for block in codeBlocks {
+            codeHighlighting.didDropColors(of: block)
+            core.record { rmd_document_layout_set_highlighted_lines($0, block.id, false, 0) }
+            if callbacks.codeColors.removeValue(forKey: block) != nil {
+                colorsDidChange(of: block, fromLine: 0, hasColors: false)
+            }
+            codeHighlighting.highlightIfNeeded(block, in: self)
+        }
+        endChange()
     }
 
     /// Whether the highlighter also colors code that is too long for ``recentCodeColors``.
@@ -328,27 +301,30 @@ package final class DocumentLayout {
     /// renderers drop every block's view and take the blocks again.
     package var codeBlockRenderers: [CodeBlockRenderer] = [] {
         didSet {
-            guard !codeBlockRenderers.elementsEqual(oldValue, by: { $0.isSame(as: $1) }) else {
-                return
+            if !codeBlockRenderers.elementsEqual(oldValue, by: { $0.isSame(as: $1) }) {
+                reloadCustomBlocks()
             }
-            let anchorLocation = locateAnchor()
-            var firstChange = entries.count
-            for index in 0..<blockCount {
-                let dropped = dropCustomBlock(at: index)
-                if updateCustomBlock(at: index) || dropped {
-                    firstChange = min(firstChange, index)
-                }
-                codeHighlighting.highlightIfNeeded(entries[index].blockVersion, in: self)
-            }
-            restack(from: firstChange)
-            report(anchorLocation)
-            startJob()
         }
+    }
+
+    /// Gives every code block the view that the latest renderers draw for it.
+    private func reloadCustomBlocks() {
+        guard !putsAside({ $0.reloadCustomBlocks() }) else {
+            return
+        }
+        let hasViews = !codeBlockRenderers.isEmpty
+        let change = core.change { rmd_document_layout_code_views_changed($0, hasViews, $1) }
+        handleEvents()
+        for block in codeHighlighter == nil ? [] : codeBlocks {
+            codeHighlighting.highlightIfNeeded(block, in: self)
+        }
+        report(change)
+        endChange()
     }
 
     /// The renderer of the app that draws images, or `nil` to show the alternative text of every
     /// image.
-    package private(set) var imageRenderer: ImageRenderer?
+    package var imageRenderer: ImageRenderer? { callbacks.documentImageRenderer }
 
     /// Draws the images with another renderer.
     ///
@@ -357,31 +333,14 @@ package final class DocumentLayout {
     /// new estimated heights at once, and the document reports how far they moved the text at the
     /// anchor. A renderer of the same type that is equal to the current one changes nothing.
     package func setImageRenderer(_ renderer: ImageRenderer?) {
-        guard !ImageRenderer.isSame(renderer, imageRenderer) else {
+        guard !putsAside({ $0.setImageRenderer(renderer) }),
+            !ImageRenderer.isSame(renderer, imageRenderer)
+        else {
             return
         }
-        let anchorLocation = locateAnchor()
-        imageRenderer = renderer
-        var firstChange = entries.count
-        for index in 0..<blockCount where !entries[index].isCustom {
-            guard let element = entries[index].plan.firstElementWithImages else {
-                continue
-            }
-            entries[index].discardEstimatedHeights(from: element)
-            let elementCount = entries[index].plan.count
-            let layoutEnd = entries[index].firstFragmentIndex + entries[index].fragments.count
-            if entries[index].estimate > 0 {
-                entries[index].estimate = estimateHeight(
-                    of: entries[index],
-                    elements: min(layoutEnd, elementCount)..<elementCount
-                )
-                firstChange = min(firstChange, index)
-            }
-            invalidateLayout(at: index, fromElement: element)
-        }
-        restack(from: firstChange)
-        report(anchorLocation)
-        startJob()
+        callbacks.documentImageRenderer = renderer
+        report(core.change { rmd_document_layout_images_changed($0, $1) })
+        endChange()
     }
 
     /// Whether the text of the latest changes is final, so that the last line of each code block
@@ -394,25 +353,39 @@ package final class DocumentLayout {
     /// A new layout of the same text does not count. Checked or unchecked task boxes, or text that
     /// replaces the text before it, as in a cell that a list uses again, count only if they end the
     /// document.
-    package private(set) var updateCount: UInt64 = 0
+    package var updateCount: UInt64 { state.update_count }
 
-    /// Whether the document has got any text.
-    private var hasText = false
+    /// Names a block, unless another one has taken its id since.
+    struct BlockVersion: Hashable {
+        let id: UInt64
+        let version: UInt64
+    }
 
-    private var entries: [Entry] = []
-    private var positions: [Key: Int] = [:]
+    /// The document in the core.
+    private var core: CoreDocumentLayout
 
-    /// The number of ``entries`` that belong to blocks and not to the plain text tail.
-    private var blockCount = 0
-    private var pending: [Key: Int] = [:]
+    /// The answers to what the core asks on the main actor.
+    private let callbacks: LayoutCallbacks
+
+    /// What the document is like after the latest call of the core.
+    private var state: RmdDocumentLayoutState { core.state }
+
+    /// The changes that a renderer of the app asked for while the core worked on another one.
+    private var waitingChanges: [@MainActor (DocumentLayout) -> Void] = []
+
+    /// Whether the next change is the one that waited the longest, which goes ahead of the others.
+    private var isMakingWaitingChange = false
+
+    /// Whether the document makes the changes that waited now, one after the other.
+    private var isApplyingWaitingChanges = false
+
+    /// The views that ``codeBlockRenderers`` draw, by the ids of their blocks.
+    private var customBlocks: [UInt64: CustomBlock] = [:]
+
+    /// The renderers that the core asked about since the latest events, by the language of a block.
+    private var askedRenderers: [[UInt8]?: CodeBlockRenderer] = [:]
+
     private var isPerformingLayout = false
-
-    /// The number of rows of each table that the current ``ensureLayout(in:followsAnchor:)`` laid
-    /// out.
-    ///
-    /// The call can come back to a table, such as for the rows above the anchor and then for those
-    /// below it, and together these visits lay out no more rows than one frame has time for.
-    private var frameRowCounts: [Key: Int] = [:]
 
     /// The task of the layout job that runs off the main actor, or `nil` while none runs.
     ///
@@ -424,27 +397,9 @@ package final class DocumentLayout {
     ///
     /// A job that starts after the main actor laid out all of its blocks has nothing to change.
     private var isRunningJobWithWork = false
-    private var hasLayout = false
-    private var hasFirstScreenLayout = false
 
-    /// Whether ``layoutFromTop()`` ran out of time before it laid out the whole document.
-    private var leftBlocksForFirstScreen = false
-
-    /// The counts of the text whose blocks the document waits for, or `nil` when it waits for none.
-    private var awaitedText: TextCounts?
-
-    /// Whether the next change comes from checked or unchecked task boxes, as ``waitForEdit()``
-    /// announced.
-    private var awaitsEdit = false
-
-    /// Whether the blocks came from a parse off the main actor after the document waited for them.
-    ///
-    /// Until a view draws such a document, it keeps the estimated heights that match the height it
-    /// had while it waited. Its first layout then lays out only the visible fragments.
-    private var arrivedWithEstimates = false
-
-    /// The layout generation of the job that lays out the visible blocks ahead of the rest, or
-    /// `nil` when no such job runs.
+    /// The generation of the job that lays out the visible blocks ahead of the rest, or `nil` when
+    /// no such job runs.
     private var firstScreenGeneration: UInt64?
 
     /// Whether a job lays out the visible blocks of a document that a parse off the main actor
@@ -452,60 +407,36 @@ package final class DocumentLayout {
     ///
     /// A view draws nothing of the document until the job ends, because the blocks still have
     /// estimated heights and places.
-    package var waitsForFirstScreen: Bool {
-        firstScreenGeneration == layoutGeneration
-    }
+    package var waitsForFirstScreen: Bool { state.waits_for_first_screen }
 
     /// Whether the job for the first screen has ended and its results wait for the next frame,
     /// which installs them.
     package var firstScreenIsReady: Bool {
-        waitsForFirstScreen && readyFirstScreenGeneration == layoutGeneration
+        waitsForFirstScreen && readyFirstScreenGeneration == state.generation
     }
 
     /// The layout generation of the first screen whose job ended and whose results wait for the
     /// next frame, or `nil` when none wait.
     private var readyFirstScreenGeneration: UInt64?
 
-    /// The layout generation whose blocks a parse off the main actor gave, until a frame after
-    /// the job for their first screen ends, or `nil` after that.
-    ///
-    /// Until then, ``ensureLayout(in:followsAnchor:)`` lays out the visible area in another such
-    /// job instead of on the main actor, because no frame has shown the document yet and a scroll
-    /// view can move to blocks with estimated heights in the frame that installs the job's results.
-    private var firstScreenFollowsGeneration: UInt64?
-
-    /// Whether a view has drawn the document, after which a new width keeps the old layouts on
-    /// screen until the new ones are ready.
-    private var hasBeenDrawn = false
-    private var layoutGeneration: UInt64 = 0
-    private var nextSerial: UInt64 = 1
-    private var nextVersion: UInt64 = 1
-
-    /// How far the ink of any fragment laid out so far reaches above its top and below its height,
-    /// which ``fragments(drawingIn:)`` searches beyond an area.
-    ///
-    /// It only grows until the document drops every fragment, so a search may look at more
-    /// fragments than reach the area, but never misses one.
-    private var inkOverflow = InkOverflow()
-
-    /// The formulas that showed their source while they were open, by the offsets of their opening
-    /// delimiters in the source text.
-    ///
-    /// They keep their source for as long as the source stays the same but for its task boxes and
-    /// text at its end, so that no formula turns from its source into its typeset form.
-    private var formulasShownAsSource: Set<UInt32> = []
+    /// The generation and the number of resets of the document that ``job`` and the views of the
+    /// app belong to.
+    private var knownLayout: (generation: UInt64, resets: UInt64) = (0, 0)
 
     /// The number of resets that made a block id name a different block.
     ///
     /// A view that keeps state for a block by its id drops that state when the count changes.
-    package private(set) var resets: UInt64 = 0
+    package var resets: UInt64 { earlierResets + state.reset_count }
+
+    /// The number of resets before the document last started over after a failure of the core.
+    private var earlierResets: UInt64 = 0
 
     /// Whether the last reset removed the text at ``anchor``.
     ///
     /// It is `false` if the anchor lay above or below the document, because the reset then only
     /// moved the text at the anchor. It is also `false` if the document had no blocks, as while it
     /// waits for the blocks of a parse off the main actor.
-    package private(set) var lastResetRemovedTextAtAnchor = false
+    package var lastResetRemovedTextAtAnchor: Bool { state.last_reset_removed_anchor }
 
     /// The calls of ``waitForLayout()`` that wait, from the first to the last, with a number each.
     private var idleWaiters: [(number: Int, continuation: CheckedContinuation<Void, Never>)] = []
@@ -516,580 +447,17 @@ package final class DocumentLayout {
     /// Tests set it to `nil` to give a layout all of its own time.
     static var sharedFirstLayoutDeadline: ContinuousClock.Instant?
 
-    /// Names a part of the document by the id that the core gives it.
-    struct Key: Hashable {
-        var id: UInt64
-
-        /// Whether the part holds text that the parser did not read.
-        var isPlainText: Bool { PartID.isPlainText(id) }
-    }
-
-    /// Names a block, unless another one has taken its id since.
-    struct BlockVersion: Hashable {
-        let key: Key
-        let version: UInt64
-    }
-
-    private struct Entry {
-        let key: Key
-
-        /// Tells this entry apart from an earlier one with the same block id.
-        let version: UInt64
-
-        /// Counts the changes after which the block needs new fragments, such as new records, new
-        /// code colors or a new width.
-        ///
-        /// The fragments are current while ``layoutRevision`` equals this count. A new style does
-        /// not count. The fragments keep the style that ``fragmentsStyle`` records until a layout
-        /// job replaces them.
-        var revision: UInt64 = 0
-
-        /// The revision whose layout the fragments show, or `nil` before the first layout.
-        var layoutRevision: UInt64?
-
-        /// The first revision whose layout the block can show, because some of its text before that
-        /// is now in other parts of the same list or quote, or because a job for the first screen
-        /// has this revision.
-        var firstShownRevision: UInt64 = 0
-
-        /// The part of the same list or quote whose text can go on in this one, which a change split
-        /// off, or `nil` for another block.
-        var partAbove: Key?
-
-        /// The style that ``fragments`` were laid out in.
-        var fragmentsStyle: StyleReference?
-
-        /// The width in points that ``fragments`` were laid out at, or `nil` before the first
-        /// layout.
-        var fragmentsWidth: CGFloat?
-
-        /// Where the card that ``fragments`` were laid out for lies.
-        var fragmentsCardInsets = CardInsets()
-
-        /// The elements that a change gave the block, with elements after them that stayed the
-        /// same.
-        struct ChangedElements {
-            /// The revision that the change made.
-            let revision: UInt64
-
-            /// The indexes of the elements in ``plan``.
-            let range: Range<Int>
-        }
-
-        /// The elements of the last change that left elements after them alone, or `nil` if the
-        /// last change of the elements reached their end.
-        var changedElements: ChangedElements?
-
-        /// The elements of the block's latest revision.
-        ///
-        /// The layout that the document shows can be from an older revision. Change the elements
-        /// only through ``replacePlan(from:with:keepingLast:)``, which keeps ``estimatedHeights``
-        /// in step with them.
-        private(set) var plan: TextElements
-
-        private var estimatedHeights = EstimatedElementHeights()
-        var fragments: [Fragment] = []
-
-        /// The columns that ``fragments`` lie in and the measures behind them, for a table whose
-        /// rows were laid out in ``tableStyle``.
-        private(set) var table: MeasuredTable?
-
-        /// The style that ``table`` was measured in.
-        private(set) var tableStyle: StyleReference?
-
-        /// The width in points of the widest of ``fragments``.
-        ///
-        /// A code block reads the width on every frame, so ``measureContentWidth()`` stores it
-        /// after the fragments change rather than reading each fragment's layout every time.
-        private(set) var contentWidth: CGFloat = 0
-
-        /// The index in ``plan`` of the first of ``fragments``, which is more than 0 while the
-        /// elements above it have only an estimated height.
-        var firstFragmentIndex = 0
-
-        /// Whether the block has fragments that are not laid out.
-        var isPartial = false
-
-        /// The estimated height in points of the part of the block below its fragments, or of the
-        /// whole block before it has fragments.
-        ///
-        /// A block with fragments estimates in their style.
-        var estimate: CGFloat = 0 {
-            didSet {
-                earlierWidth = nil
-            }
-        }
-
-        /// The width of the document that the height of the block belongs to while the block waits
-        /// for ``DocumentLayout/updateHeightsOffScreen()``, or `nil` if it does not wait.
-        ///
-        /// It is an earlier one, except for a block that a renderer's view showed until the latest
-        /// width. A new ``estimate`` ends the wait.
-        var earlierWidth: CGFloat?
-        var top: CGFloat = 0
-
-        /// The distance in points from the top of the card to the end of the markers beside it, or
-        /// 0 for a block without them.
-        var markerHeight: CGFloat = 0
-
-        /// The colors that the code highlighter gave the lines of a code block.
-        var codeColors = CodeColors()
-
-        /// Whether the block is a code block that a later block or the end of the document closed.
-        ///
-        /// It stays `true` until the block's records change.
-        var isClosed = false
-
-        /// The view that a renderer of the app draws for the block, or `nil` if the built-in block
-        /// draws it.
-        var custom: CustomBlock?
-
-        init(key: Key, version: UInt64, plan: TextElements) {
-            self.key = key
-            self.version = version
-            self.plan = plan
-        }
-
-        var blockVersion: BlockVersion { BlockVersion(key: key, version: version) }
-
-        /// The columns of the table that the block shows, or `nil` for another block and for a
-        /// table that waits for its first layout.
-        var columns: TableColumns? {
-            (fragments.first?.layout as? TableRowLayout)?.columns
-        }
-
-        /// What lies on the card that the fragments of the block draw on, or `nil` for a block
-        /// without a card.
-        var cardKind: CardKind? {
-            guard !key.isPlainText, !isCustom else {
-                return nil
-            }
-            if plan.rootKind == .code {
-                return .code
-            }
-            if columns != nil {
-                return .table
-            }
-            return wideFormula == nil ? nil : .displayFormula
-        }
-
-        /// The layout of the display formula that the block is, or `nil` for another block and for
-        /// a formula that fits the width.
-        var wideFormula: CoreBlockLayout? {
-            guard plan.rootKind == .math, let layout = fragments.first?.layout as? CoreBlockLayout,
-                layout.contentWidth > layout.width
-            else {
-                return nil
-            }
-            return layout
-        }
-
-        /// Names the card that the fragments of the block draw on, or `nil` for a block without a
-        /// card.
-        var card: CardID? {
-            cardKind.map { _ in CardID(block: key.id) }
-        }
-
-        /// Whether the block is placed in the style of its laid-out fragments, which a new style of
-        /// the document leaves as they are.
-        var keepsItsStyle: Bool {
-            !isCustom && !fragments.isEmpty && fragmentsStyle != nil
-        }
-
-        /// Whether the block is only the markers of the list items that start with the card in the
-        /// next block.
-        var isMarker: Bool {
-            plan.content == .marker
-        }
-
-        /// Whether a renderer's view shows the block in place of its laid-out fragments, which the
-        /// block then lacks.
-        var isCustom: Bool {
-            custom.map { $0.height != nil || $0.isLive } ?? false
-        }
-
-        /// Whether what shows the block takes the colors of the code highlighter, which every
-        /// view does except a renderer's view that receives no colors.
-        var showsCodeColors: Bool {
-            guard isCustom, let custom else {
-                return true
-            }
-            return custom.takesColors
-        }
-
-        var height: CGFloat {
-            if isCustom, let height = custom?.height {
-                return height
-            }
-            return fragmentsHeight
-        }
-
-        /// The height of the laid-out fragments and the estimated height of the fragments below
-        /// them.
-        var fragmentsHeight: CGFloat {
-            (fragments.last.map { $0.offset + $0.layout.height } ?? 0) + estimate
-        }
-
-        /// Returns whether the block's height can change once a layout job or a measurement of a
-        /// renderer's view reaches it.
-        ///
-        /// A block with a renderer's view takes the view's height once the view is measured at
-        /// the width. Until then it shows an estimate or its laid-out fragments.
-        func hasEstimatedHeight(atWidth width: CGFloat) -> Bool {
-            if let custom, custom.isReady {
-                return custom.heights[width] == nil
-            }
-            return estimate > 0
-        }
-
-        /// Sets ``contentWidth`` from the fragments that the block has now.
-        mutating func measureContentWidth() {
-            contentWidth = fragments.reduce(0) { max($0, $1.layout.contentWidth) }
-        }
-
-        /// Moves each fragment from a position on to just below the fragment before it, and further
-        /// down where the ink of the two would overlap.
-        mutating func stackFragments(from start: Int) {
-            guard start > 0, start < fragments.count else {
-                return
-            }
-            for position in start..<fragments.count {
-                let previous = fragments[position - 1]
-                fragments[position].offset =
-                    previous.offset
-                    + DocumentLayout.distance(from: previous.layout, to: fragments[position].layout)
-            }
-        }
-
-        /// Updates ``contentWidth`` after the block took new fragments.
-        ///
-        /// A block can have hundreds of fragments, so this looks at the others only if the widest
-        /// one is gone and no new fragment is as wide.
-        ///
-        /// - Parameters:
-        ///   - addedFragments: The new fragments.
-        ///   - removedLayouts: The layouts of the fragments that the new ones replace.
-        mutating func measureContentWidth(
-            adding addedFragments: some Sequence<Fragment>,
-            removing removedLayouts: [any LayoutFragment]
-        ) {
-            let widestAdded = addedFragments.reduce(0) { max($0, $1.layout.contentWidth) }
-            if widestAdded < contentWidth,
-                removedLayouts.contains(where: { $0.contentWidth >= contentWidth })
-            {
-                measureContentWidth()
-            } else {
-                contentWidth = max(contentWidth, widestAdded)
-            }
-        }
-
-        /// Replaces the elements from an index on, but not those at the end that stay, and discards
-        /// the estimated heights and the measures of table rows from there.
-        mutating func replacePlan(
-            from first: Int,
-            with elements: [TextElement],
-            keepingLast sameCount: Int
-        ) {
-            plan.replaceElements(from: first, with: elements, keepingLast: sameCount)
-            estimatedHeights.discard(from: first)
-            table?.discardRows(from: first)
-        }
-
-        /// Keeps the columns of a table whose rows the block now shows.
-        ///
-        /// - Parameters:
-        ///   - table: The columns with the measures of the rows.
-        ///   - style: The style that the rows are laid out in.
-        ///   - row: The first row that can have changed since they were measured, or `nil` when none
-        ///     has. A row changes while a job lays out its table.
-        mutating func keepTable(
-            _ table: MeasuredTable?,
-            style: StyleReference,
-            changedFrom row: Int? = nil
-        ) {
-            self.table = table
-            if let row {
-                self.table?.discardRows(from: row)
-            }
-            tableStyle = style
-        }
-
-        /// Sums the estimated heights of the elements that have no sum yet. ``fragmentTop(_:)``
-        /// reads these sums.
-        mutating func sumEstimatedHeights(
-            width: CGFloat,
-            estimator: HeightEstimator,
-            imageRenderer: ImageRenderer?
-        ) {
-            estimatedHeights.sum(
-                plan,
-                width: width,
-                estimator: estimator,
-                imageRenderer: imageRenderer
-            )
-        }
-
-        /// Discards the estimated heights from an element on, after the renderer of images changed.
-        mutating func discardEstimatedHeights(from element: Int) {
-            estimatedHeights.discard(from: element)
-        }
-
-        /// Returns the distance in points from the top of the block to the top of one of its
-        /// elements, or to the bottom of the last element for the number of elements.
-        ///
-        /// An element laid out from the block's current plan is at its exact place. The elements
-        /// above the first such element share the height above it in proportion to their estimated
-        /// heights, and the elements below the last one share the rest of the block's height in the
-        /// same way. If the block's fragments belong to an older plan, every place is estimated.
-        ///
-        /// The shares follow the block's height rather than the sum of the elements' estimates,
-        /// because a block that arrived from a parse off the main actor has an estimate scaled to
-        /// the height that the document kept meanwhile. Call
-        /// ``sumEstimatedHeights(width:estimator:imageRenderer:)`` first.
-        func fragmentTop(_ element: Int) -> CGFloat {
-            let count = plan.count
-            guard layoutRevision == revision, let first = fragments.first, let last = fragments.last
-            else {
-                let scale = max(0, height) / max(1, estimatedHeights[count])
-                return estimatedHeights[element] * scale
-            }
-            if element < firstFragmentIndex {
-                let scale = max(0, first.offset) / max(1, estimatedHeights[firstFragmentIndex])
-                return estimatedHeights[element] * scale
-            }
-            let end = firstFragmentIndex + fragments.count
-            if element < end {
-                return fragments[element - firstFragmentIndex].offset
-            }
-            let bottom = last.offset + last.layout.height
-            let scale =
-                max(0, height - bottom) / max(1, estimatedHeights[count] - estimatedHeights[end])
-            return bottom + (estimatedHeights[element] - estimatedHeights[end]) * scale
-        }
-    }
-
-    /// How far ink reaches past the boxes of fragments, in points.
-    ///
-    /// The reach below a fragment of the core counts ``drawingShift`` too.
-    private struct InkOverflow {
-        var above: CGFloat = 0
-        var below: CGFloat = 0
-
-        /// How far ink reaches below the advance of its fragment, which can be more than ``below``
-        /// where a fragment's box reaches past its advance.
-        var belowAdvance: CGFloat = 0
-
-        /// Widens the reach to the ink of a fragment.
-        mutating func include(_ layout: any LayoutFragment) {
-            guard let ink = layout.verticalInkExtent else {
-                return
-            }
-            let shift = layout.inkCanLeaveItsLine ? DocumentLayout.drawingShift : 0
-            above = max(above, -ink.lowerBound)
-            below = max(below, ink.upperBound + shift - layout.height)
-            belowAdvance = max(belowAdvance, ink.upperBound - layout.advance)
-        }
-    }
-
-    /// The highest or the lowest ink of a block at one of its edges.
-    private struct InkEdge {
-        /// The height of the ink, in points from the top of the document.
-        var y: CGFloat
-
-        /// Whether a fragment whose ink can leave its line draws the ink.
-        var isCore: Bool
-    }
-
-    private struct Fragment {
-        let serial: UInt64
-
-        /// The records and the source that the layout shows, which the block's plan can be ahead of.
-        let shown: TextElement
-        let layout: any LayoutFragment
-        let lineRuns: [Range<Int>]
-
-        /// The distance in points from the top of the block.
-        var offset: CGFloat = 0
-    }
-
-    /// The place of the anchor in or above a fragment that gets another layout at a new width.
-    ///
-    /// The reader reads on from the first line that starts at the anchor or below it, so that line
-    /// keeps its distance from the anchor. The lines above it break at new places and can move. A line
-    /// can also start less than a point above the anchor, because offsets are rounded to pixels.
-    private struct PlaceInFragment {
-        /// The distance of the anchor from the top of the fragment, or 0 if the anchor is not above
-        /// the fragment.
-        private let distanceAbove: CGFloat
-
-        /// The part of the fragment's height that is above the anchor, from 0 to 1.
-        private let part: CGFloat
-
-        /// The offset in the text where the line starts, or `nil` for the end of the fragment.
-        ///
-        /// The end takes the place of the line if every line started above the anchor when the
-        /// document looked for it.
-        let lineStart: Int?
-
-        /// The distance from the anchor down to the line or to the end of the fragment.
-        ///
-        /// It is `nil` if the fragment has no lines, as an image has none.
-        let distanceToText: CGFloat?
-
-        /// Notes the place of the anchor.
-        ///
-        /// - Parameters:
-        ///   - y: The distance of the anchor below the top of the fragment.
-        ///   - layout: The layout of the fragment at the earlier width.
-        ///   - line: The line at the width before that one, or `nil` to look for the line.
-        init(at y: CGFloat, in layout: any LayoutFragment, line: LineAtAnchor?) {
-            distanceAbove = max(0, -y)
-            part = layout.height > 0 ? min(max(y / layout.height, 0), 1) : 0
-            if let line {
-                lineStart = line.start
-            } else {
-                let first = layout.lines.firstIndex { $0.bounds.minY > y - 1 }
-                lineStart = first.map(layout.start(ofLine:))
-            }
-            distanceToText = Self.textTop(from: lineStart, in: layout).map { $0 - y }
-        }
-
-        /// Returns the distance of the text that the reader reads on from below the top of a
-        /// fragment, or `nil` if the fragment has no lines.
-        private static func textTop(
-            from lineStart: Int?,
-            in layout: any LayoutFragment
-        ) -> CGFloat? {
-            let lines = layout.lines
-            guard let lineStart, !lines.isEmpty else {
-                return lines.isEmpty ? nil : layout.height
-            }
-            let next = lines.indices.partitioningIndex { layout.start(ofLine: $0) > lineStart }
-            return lines[max(0, next - 1)].bounds.minY
-        }
-
-        /// Returns the distance of the anchor below the top of the fragment while only an estimate of
-        /// its height is known.
-        ///
-        /// The text moves within the fragment about as the height changes, so the anchor stays close
-        /// to its text.
-        func distance(atEstimatedHeight height: CGFloat) -> CGFloat {
-            part * height - distanceAbove
-        }
-
-        /// Returns the distance of the anchor below the top of the fragment in its new layout.
-        func distance(in layout: any LayoutFragment) -> CGFloat {
-            guard let distanceToText, let top = Self.textTop(from: lineStart, in: layout) else {
-                return distance(atEstimatedHeight: layout.height)
-            }
-            return top - distanceToText
-        }
-    }
-
-    /// The line that the reader reads on from at the anchor.
-    private struct LineAtAnchor {
-        /// The anchor when the document found the line, moved with it since.
-        ///
-        /// The reader has scrolled once the anchor is a point or more away from here, so small
-        /// moves between several new widths add up.
-        var anchor: CGFloat
-        let key: Key
-        let version: UInt64
-        let element: Int
-
-        /// The offset in the text of the element where the line starts, or `nil` for the end of the
-        /// element.
-        let start: Int?
-
-        /// The distance from the anchor down to the line or the end, or `nil` without lines.
-        let distance: CGFloat?
-
-        /// Returns whether two notes name the same line of the same element.
-        func isSameLine(as other: LineAtAnchor?) -> Bool {
-            (key, version, element) == (other?.key, other?.version, other?.element)
-                && start == other?.start
-        }
-    }
-
-    private enum AnchorLocation {
-        /// The anchor is inside a block, at a distance below the top of the block.
-        ///
-        /// If a laid-out fragment ends below the anchor, `element` is the index of the first such
-        /// fragment in the block's plan. A fragment also counts when the anchor lies in the ink
-        /// above or below its box and that ink holds it. The distance below the fragment's top is
-        /// then `distanceBelowFragment`, and it is negative if the anchor is above the fragment.
-        /// The anchor can also lie above the block, in blocks without laid-out fragments or in ink
-        /// that rises from the fragment, and both distances are then negative. `isInInk` tells
-        /// whether the anchor lies in the fragment's ink outside its box, which keeps the anchor
-        /// within the ink or the box of a fragment that replaces it.
-        case inside(
-            y: CGFloat,
-            key: Key,
-            version: UInt64,
-            element: Int?,
-            distanceBelowFragment: CGFloat,
-            distanceBelowBlock: CGFloat,
-            isInInk: Bool
-        )
-
-        /// The anchor is inside an element whose estimated height takes the place of its fragment, or
-        /// in the space above the first fragment of a block.
-        case beforeNewLayout(
-            y: CGFloat,
-            key: Key,
-            version: UInt64,
-            element: Int,
-            place: PlaceInFragment
-        )
-
-        /// The anchor is above the text of a block, at a distance below the top of the block's
-        /// padding.
-        ///
-        /// The distance is negative if the anchor is in the space above the padding. The anchor
-        /// then stays in place when the block's padding changes, as it does when a renderer's
-        /// view starts to show the block.
-        case aboveText(y: CGFloat, key: Key, version: UInt64, distanceBelowPadding: CGFloat)
-
-        /// The anchor is below the document, so it moves with the document's height.
-        case below(height: CGFloat)
-
-        /// Whether the anchor lies at text, which then moves by the distance that the anchor
-        /// moves.
-        var isInText: Bool {
-            switch self {
-            case .inside, .beforeNewLayout, .aboveText: true
-            case .below: false
-            }
-        }
-
-        /// The block whose place the anchor follows, or `nil` if the anchor is below the document.
-        var key: Key? {
-            switch self {
-            case let .inside(_, key, _, _, _, _, _), let .beforeNewLayout(_, key, _, _, _),
-                let .aboveText(_, key, _, _):
-                key
-            case .below: nil
-            }
-        }
-
-        /// Returns whether the anchor keeps its distance to the laid-out fragments of a block when
-        /// fragments above them change.
-        func followsFragments(of key: Key, version: UInt64) -> Bool {
-            guard case let .inside(_, anchorKey, anchorVersion, element, _, _, _) = self else {
-                return false
-            }
-            return anchorKey == key && anchorVersion == version && element != nil
-        }
-    }
-
     /// Starts each layout job on the main actor some time after the document asks for it.
     private let schedule: JobScheduler
 
+    /// Waits after each highlighter call before its block may call the highlighter again.
+    private let pause: HighlightPause
+
     /// The calls of ``codeHighlighter`` for the blocks.
-    private let codeHighlighting: CodeHighlighting
+    private var codeHighlighting: CodeHighlighting
 
     /// The views that ``codeBlockRenderers`` draw for the blocks.
-    private let customBlockViews: CustomBlockViews
+    private var customBlockViews: CustomBlockViews
 
     /// Runs work at the start of the next frame, such as the update of the views that show
     /// blocks while they stream.
@@ -1131,43 +499,67 @@ package final class DocumentLayout {
         pause: @escaping HighlightPause = { duration in try? await Task.sleep(for: duration) },
         nextFrame: @escaping FrameScheduler = { NextFrame.main.schedule($0) }
     ) {
-        self.width = max(0, width)
+        let width = max(0, width)
+        self.width = width
         self.style = style
-        styleReference = StyleReference(style)
+        callbacks = LayoutCallbacks()
+        core = CoreDocumentLayout(
+            width: width,
+            style: CoreDocumentStyle(style),
+            callbacks: callbacks
+        )
         self.schedule = schedule
+        self.pause = pause
         codeHighlighting = CodeHighlighting(schedule: schedule, pause: pause)
         customBlockViews = CustomBlockViews(schedule: schedule, nextFrame: nextFrame)
         self.nextFrame = nextFrame
+        callbacks.shouldContinue = { false }
+        callbacks.codeView = { [weak self] language in
+            MainActor.assumeIsolated { self?.codeView(in: language) ?? RMD_CODE_VIEW_NONE }
+        }
     }
 
     isolated deinit {
         job?.cancel()
-        let dropped = entries
-        entries = []
-        Self.release(consume dropped)
     }
 
-    /// Hands blocks that the document dropped to ``BackgroundRelease``.
-    private static func release(_ dropped: consuming [Entry]) {
-        BackgroundRelease.shared.release(consume dropped) { entry in
-            entry.fragments.reduce(entry.plan.retainedBytes) { $0 + $1.layout.retainedBytes }
+    /// Returns whether the core works on another change or an earlier one waits, and then puts a
+    /// change aside until its turn comes.
+    ///
+    /// The core asks the renderers of the app, such as for the size of an image. An app can change
+    /// the document from there. Until those changes are made, others that the app makes when it
+    /// hears of a new height come after them, so that the latest change wins.
+    private func putsAside(_ change: @escaping @MainActor (DocumentLayout) -> Void) -> Bool {
+        if isMakingWaitingChange {
+            isMakingWaitingChange = false
+            return false
         }
+        guard core.isBusy || !waitingChanges.isEmpty else {
+            return false
+        }
+        waitingChanges.append(change)
+        return true
     }
 
-    /// Hands laid-out fragments that the document dropped to ``BackgroundRelease``.
-    private static func release(_ dropped: consuming [Fragment]) {
-        BackgroundRelease.shared.release(consume dropped) { $0.layout.retainedBytes }
+    /// Starts a job if any block waits, and then applies the changes that were put aside.
+    private func endChange() {
+        startJob()
+        applyWaitingChanges()
     }
 
-    /// Hands layouts that the document dropped to ``BackgroundRelease``.
-    static func release(_ dropped: consuming [any LayoutFragment]) {
-        BackgroundRelease.shared.release(consume dropped) { $0.retainedBytes }
-    }
-
-    /// Hands the results of a layout job that the document does not show to ``BackgroundRelease``.
-    private static func release(_ results: consuming [BlockLayoutResult]) {
-        BackgroundRelease.shared.release(consume results) { result in
-            result.fragments.reduce(0) { $0 + $1.layout.retainedBytes }
+    /// Makes the changes that were put aside, unless the core still works on the one that they came
+    /// from.
+    private func applyWaitingChanges() {
+        guard !isApplyingWaitingChanges else {
+            return
+        }
+        isApplyingWaitingChanges = true
+        defer { isApplyingWaitingChanges = false }
+        while !core.isBusy, !waitingChanges.isEmpty {
+            let change = waitingChanges.removeFirst()
+            isMakingWaitingChange = true
+            change(self)
+            isMakingWaitingChange = false
         }
     }
 
@@ -1181,88 +573,59 @@ package final class DocumentLayout {
     ///   - isComplete: Whether the text after the change is final.
     package func apply(_ change: DocumentContentChange, startsOver: Bool, isComplete: Bool = false)
     {
-        let awaitedHeight = awaitedText.map { estimateHeight(of: $0) }
-        awaitedText = nil
-        let isEdit = awaitsEdit && !startsOver
-        awaitsEdit = false
+        guard
+            !putsAside({ $0.apply(change, startsOver: startsOver, isComplete: isComplete) })
+        else {
+            return
+        }
         let completes = isComplete && !self.isComplete
         self.isComplete = isComplete
-        if hasText, completes || !startsOver && !isEdit {
-            updateCount += 1
+        let lastBlock = codeHighlighter == nil ? nil : core.lastBlock?.blockVersion
+        if !change.removedParts.isEmpty {
+            let removed = Set(change.removedParts)
+            codeHighlighting.forget(blocksWithIDs: removed)
+            callbacks.codeColors = callbacks.codeColors.filter { !removed.contains($0.key.id) }
         }
-        hasText = true
-        let anchorLocation = locateAnchor()
-        let lastBlock = blockCount > 0 ? entries[blockCount - 1].key : nil
-        let earlierHeight = height
-        if startsOver {
-            forgetBlocks()
-            startLayoutGeneration()
-        }
-        var firstMoved = min(removeParts(change.removed), insertParts(of: change))
-        firstMoved = min(firstMoved, updateParts(of: change, isEdit: isEdit))
-        let changedParts = change.parts.map(\.id).filter { !PartID.isPlainText($0) }
-        firstMoved = min(
-            firstMoved,
-            updateCustomBlocks(
-                changed: changedParts,
-                lastBlock: lastBlock,
-                all: startsOver || completes
-            )
-        )
-        restack(from: firstMoved)
-        if height < earlierHeight, !startsOver {
-            estimateHeights(ofNewParts: change)
-        }
-        if let awaitedHeight {
-            keepHeight(awaitedHeight)
-            arrivedWithEstimates = !entries.isEmpty
-        }
-        report(anchorLocation)
+        report(core.apply(change, startsOver: startsOver, isComplete: isComplete))
         if codeHighlighter != nil {
-            if startsOver || completes {
-                for index in 0..<blockCount {
-                    let block = entries[index].blockVersion
-                    codeHighlighting.highlightIfNeeded(block, in: self)
-                    codeHighlighting.shareColorsIfFinished(block, in: self)
-                }
-            } else {
-                for id in changedParts {
-                    if let index = positions[Key(id: id)] {
-                        codeHighlighting.highlightIfNeeded(entries[index].blockVersion, in: self)
-                    }
-                }
-                if let index = lastBlock.flatMap({ positions[$0] }) {
-                    codeHighlighting.shareColorsIfFinished(entries[index].blockVersion, in: self)
-                }
-            }
+            highlight(change, after: lastBlock, all: startsOver || completes)
         }
-        if awaitedHeight != nil, arrivedWithEstimates,
-            startFirstScreenJob(in: anchor..<(anchor + visibleHeight))
-        {
-            firstScreenFollowsGeneration = layoutGeneration
-        }
-        startJob()
+        startFirstScreenJob()
+        endChange()
         resumeIdleWaiters()
     }
 
-    /// Gives new parts of the document estimated heights after a change made the document shorter.
+    /// Calls the code highlighter for the blocks that a change can have closed or altered.
     ///
-    /// Otherwise a new part has no height until a job lays it out. A part that takes the place of
-    /// text on the screen, as a table does once the line below its header row arrives, would then
-    /// leave a gap for a frame. With an estimate, the frame that shows the change lays the part
-    /// out.
-    private func estimateHeights(ofNewParts change: DocumentContentChange) {
-        let indexes = change.parts.filter { $0.change == .new || $0.change == .replaced }
-            .map(\.index)
-        for index in indexes where entries[index].fragments.isEmpty && !entries[index].isCustom {
-            entries[index].estimate = estimateHeight(
-                of: entries[index],
-                elements: 0..<entries[index].plan.count
-            )
+    /// - Parameters:
+    ///   - change: The change.
+    ///   - lastBlock: The last block before the change, which the change can have closed.
+    ///   - all: Whether every block can have closed or changed.
+    private func highlight(
+        _ change: DocumentContentChange,
+        after lastBlock: BlockVersion?,
+        all: Bool
+    ) {
+        guard !all else {
+            for block in codeBlocks {
+                codeHighlighting.highlightIfNeeded(block, in: self)
+                codeHighlighting.shareColorsIfFinished(block, in: self)
+            }
+            return
         }
-        if let first = indexes.first {
-            restack(from: first)
+        for id in change.changedParts where !PartID.isPlainText(id) {
+            if let block = core.block(id) {
+                codeHighlighting.highlightIfNeeded(block.blockVersion, in: self)
+            }
         }
+        if let lastBlock {
+            codeHighlighting.shareColorsIfFinished(lastBlock, in: self)
+        }
+    }
+
+    /// The code blocks of the document from top to bottom.
+    private var codeBlocks: [BlockVersion] {
+        core.allBlocks().filter { $0.recordKind == .code && !$0.isPlainText }.map(\.blockVersion)
     }
 
     /// Drops every block, and keeps a height estimated from the new text until its blocks arrive.
@@ -1275,13 +638,14 @@ package final class DocumentLayout {
     ///
     /// - Parameter text: The text whose blocks the document waits for.
     package func waitForBlocks(of text: String) {
-        let anchorLocation = locateAnchor()
-        forgetBlocks()
-        startLayoutGeneration()
-        awaitedText = TextCounts(of: text)
-        awaitsEdit = false
-        restack(from: 0)
-        report(anchorLocation)
+        guard !putsAside({ $0.waitForBlocks(of: text) }) else {
+            return
+        }
+        var text = text
+        var counts = RmdTextCounts()
+        _ = text.withUTF8 { rmd_text_counts($0.baseAddress, $0.count, &counts) }
+        report(core.change { rmd_document_layout_wait_for_blocks($0, counts, $1) })
+        endChange()
     }
 
     /// Announces that the next change comes from checked or unchecked task boxes and not from more
@@ -1291,36 +655,10 @@ package final class DocumentLayout {
     /// with those boxes, and counts the change in ``updateCount`` only if it ends the document.
     /// ``waitForLayout()`` waits for the change too, and the height counts as estimated until then.
     package func waitForEdit() {
-        awaitsEdit = true
-    }
-
-    /// Returns the height of a document estimated the way the height of its blocks is estimated, as
-    /// if each run of lines between blank lines were one block.
-    private func estimateHeight(of counts: TextCounts, width: CGFloat? = nil) -> CGFloat {
-        let metrics = TextMetrics(
-            pointSize: style.body.font.pointSize,
-            lineHeight: style.body.font.lineHeight,
-            paragraphSpacing: style.paragraphSpacing,
-            blockSpacing: style.blockSpacing
-        )
-        return counts.estimatedHeight(in: metrics, width: width ?? self.width)
-    }
-
-    /// Scales the estimated heights of the blocks so that the document's height becomes `target`.
-    ///
-    /// Heights of laid-out fragments, padding and spacing stay as they are, so a target that they
-    /// alone reach leaves every estimate alone. Markers beside a card take no room of their own.
-    private func keepHeight(_ target: CGFloat) {
-        let estimated = entries.reduce(0) { $1.isMarker ? $0 : $0 + $1.estimate }
-        let fixed = height - estimated
-        guard estimated > 0, target > fixed else {
+        guard !putsAside({ $0.waitForEdit() }) else {
             return
         }
-        let scale = (target - fixed) / estimated
-        for index in entries.indices where entries[index].estimate > 0 {
-            entries[index].estimate *= scale
-        }
-        restack(from: 0)
+        core.record(rmd_document_layout_wait_for_edit)
     }
 
     /// Returns once every change applied so far is laid out, with the colors of every
@@ -1353,21 +691,7 @@ package final class DocumentLayout {
     /// Call it once ``waitForLayout()`` has returned. A block with colors that have no runs goes
     /// without colors, as the view has none when it asks for the block.
     func finishedBlocks() -> RecentBlockLayouts.Blocks {
-        let blocks = entries.indices.compactMap { index -> RecentBlockLayouts.Block? in
-            let entry = entries[index]
-            guard !entry.isCustom, !entry.isPartial, entry.layoutRevision == entry.revision else {
-                return nil
-            }
-            return RecentBlockLayouts.Block(
-                fragments: entry.fragments.map { ($0.shown, $0.layout, $0.lineRuns) },
-                table: entry.table,
-                availableTableWidth: work(at: index, fromElement: 0, sharesElements: true).table?
-                    .availableWidth,
-                codeColors: entry.codeColors.hasRuns ? entry.codeColors : CodeColors(),
-                cardInsets: entry.fragmentsCardInsets
-            )
-        }
-        return RecentBlockLayouts.Blocks(blocks, under: layoutConditions)
+        RecentBlockLayouts.Blocks(under: layoutConditions) { core.share(with: $0) }
     }
 
     /// Tells ``recentBlockLayouts`` that the document is on screen, so that a layout made ahead
@@ -1384,18 +708,13 @@ package final class DocumentLayout {
     }
 
     private var layoutConditions: RecentBlockLayouts.Conditions {
-        RecentBlockLayouts.Conditions(
-            width: width,
-            style: style,
-            sourceFormulas: formulasShownAsSource,
-            imageRenderer: imageRenderer
-        )
+        RecentBlockLayouts.Conditions(width: width, style: style, imageRenderer: imageRenderer)
     }
 
     /// Whether no layout job, highlighter call or build for a renderer runs or waits.
     var isIdle: Bool {
-        !isPerformingLayout && pending.isEmpty && codeHighlighting.isIdle
-            && !customBlockViews.isBuilding && awaitedText == nil && !awaitsEdit
+        !isPerformingLayout && !state.has_waiting_blocks && codeHighlighting.isIdle
+            && !customBlockViews.isBuilding && !state.waits_for_text
             && firstScreenGeneration == nil
     }
 
@@ -1422,87 +741,17 @@ package final class DocumentLayout {
     /// width counts as 0.
     package func setWidth(_ width: CGFloat) {
         let width = max(0, width)
-        guard width != self.width else {
+        guard !putsAside({ $0.setWidth(width) }), width != self.width else {
             return
         }
-        let shown = blocksOnScreen(atNewWidth: width)
-        let estimates =
-            hasBeenDrawn && estimatesNewWidths
-            ? entries.indices.map { index in
-                shown?.contains(index) == false && !entries[index].isCustom
-                    ? entries[index].fragmentsHeight
-                    : estimateHeight(of: entries[index], atNewWidth: width)
-            } : nil
-        let widthsOffScreen: [CGFloat?] = entries.indices.map { index in
-            guard estimates != nil, shown?.contains(index) == false else {
-                return nil
-            }
-            let entry = entries[index]
-            return entry.isCustom
-                ? width : entry.earlierWidth ?? entry.fragmentsWidth ?? self.width
-        }
-        let dropsLayouts = !hasBeenDrawn || estimates != nil
-        let anchorLocation = estimates == nil ? locateAnchor() : locateAnchorBeforeNewLayout()
         self.width = width
-        var firstResized = entries.count
-        for index in entries.indices {
-            guard let custom = entries[index].custom else {
-                continue
-            }
-            if let measured = custom.heights[cardColumnWidth(of: entries[index])] {
-                guard measured != custom.height else {
-                    continue
-                }
-                let wasCustom = entries[index].isCustom
-                entries[index].custom?.height = measured
-                if !wasCustom {
-                    dropFragments(at: index)
-                }
-                firstResized = min(firstResized, index)
-            } else if forgetEmptyMeasurement(at: index) {
-                firstResized = min(firstResized, index)
-            }
-        }
-        if firstResized < entries.count {
-            restack(from: firstResized)
-        }
-        if dropsLayouts {
-            var dropped: [Fragment] = []
-            inkOverflow = InkOverflow()
-            for index in entries.indices where !entries[index].isCustom {
-                if estimates != nil, keepsFragmentsAtNewWidth(entries[index]) {
-                    measureFragments(at: index)
-                    entries[index].earlierWidth = widthsOffScreen[index]
-                    continue
-                }
-                dropped.append(contentsOf: entries[index].fragments)
-                entries[index].fragments = []
-                measureFragments(at: index)
-                entries[index].firstFragmentIndex = 0
-                entries[index].layoutRevision = nil
-                entries[index].fragmentsWidth = nil
-                entries[index].isPartial = false
-                entries[index].estimate =
-                    estimates?[index]
-                    ?? estimateHeight(of: entries[index], elements: 0..<entries[index].plan.count)
-                entries[index].earlierWidth = widthsOffScreen[index]
-            }
-            Self.release(consume dropped)
-            if !hasBeenDrawn {
-                hasLayout = false
-                hasFirstScreenLayout = false
-                leftBlocksForFirstScreen = false
-            }
-            restack(from: 0)
-        }
-        if firstResized < entries.count || dropsLayouts {
-            report(anchorLocation)
-        }
-        for index in entries.indices where !entries[index].isCustom {
-            entries[index].revision += 1
-        }
-        invalidateLayout()
-        reportHeightChange()
+        report(core.setWidth(width, keeping: keptFragments))
+        endChange()
+    }
+
+    /// Which elements keep their earlier layout at a new width of a document that a view has drawn.
+    private var keptFragments: RmdKeptFragments {
+        estimatesNewWidths ? RMD_KEPT_FRAGMENTS_SELECTED_OR_LONG : RMD_KEPT_FRAGMENTS_ALL
     }
 
     /// Returns the document's height at a width that a view's parent proposes.
@@ -1518,95 +767,18 @@ package final class DocumentLayout {
             setWidth(proposedWidth)
             layoutFromTop()
         } else if estimatesNewWidths {
-            return estimateHeight(atNewWidth: max(0, proposedWidth))
+            let height = core.ask(height) {
+                rmd_document_layout_height_at_width($0, proposedWidth, keptFragments, $1)
+            }
+            applyWaitingChanges()
+            return height
         }
         return height
     }
 
-    /// Estimates the height of the document at another width from its height at the current one.
-    private func estimateHeight(atNewWidth newWidth: CGFloat) -> CGFloat {
-        if entries.isEmpty, let awaitedText {
-            return estimateHeight(of: awaitedText, width: newWidth)
-        }
-        return entries[blocksOnScreen(atNewWidth: newWidth) ?? entries.indices]
-            .reduce(height) { $0 + growth(of: $1, atNewWidth: newWidth) }
-    }
-
-    /// Estimates the height of a block's fragments at another width.
-    ///
-    /// The estimate is off by about as much at one width as at another. The height that the block
-    /// has therefore scales it, so that the text moves little when its exact height arrives. That
-    /// height can belong to an earlier width or style than those of the document. A block that
-    /// ``keepsFragmentsAtNewWidth(_:)`` keeps its height with its fragments. A block that a
-    /// renderer's view shows gets the plain estimate, for when the view goes.
-    private func estimateHeight(of entry: Entry, atNewWidth newWidth: CGFloat) -> CGFloat {
-        guard !entry.isCustom else {
-            return estimateHeight(of: entry.plan, width: newWidth)
-        }
-        guard !keepsFragmentsAtNewWidth(entry) else {
-            return entry.fragmentsHeight
-        }
-        let estimate = estimateHeight(
-            of: entry,
-            elements: 0..<entry.plan.count,
-            width: entry.earlierWidth ?? entry.fragmentsWidth
-        )
-        guard estimate > 0 else {
-            return entry.fragmentsHeight
-        }
-        return entry.fragmentsHeight * estimateHeight(of: entry.plan, width: newWidth) / estimate
-    }
-
-    /// Estimates the height of a block in the latest style at a width of the document, as if it had
-    /// no fragments.
-    private func estimateHeight(of plan: TextElements, width: CGFloat) -> CGFloat {
-        let isTable = plan.rootKind == .table
-        let leading =
-            isTable ? cardInsets(of: plan, in: styleReference, atWidth: width).leading : 0
-        return styleReference.estimator(of: plan).height(
-            of: plan,
-            elements: 0..<plan.count,
-            width: width - leading,
-            imageRenderer: imageRenderer
-        )
-    }
-
-    /// Returns the height that a block gains at a new width, with the estimate for its fragments
-    /// there.
-    private func growth(of entry: Entry, atNewWidth newWidth: CGFloat) -> CGFloat {
-        entry.isCustom || entry.isMarker
-            ? 0 : estimateHeight(of: entry, atNewWidth: newWidth) - entry.fragmentsHeight
-    }
-
-    /// Returns the blocks in the visible area at a new width while the others keep their heights, or
-    /// `nil` if no block does.
-    ///
-    /// They include the blocks that come into the area because the text around them gets shorter.
-    /// The row of the document then takes almost its whole new height in one step. UIKit animates a
-    /// second step on another curve than the content of the row, so a large one would draw the text
-    /// over the row above (iOS 27.2 simulator, 2026-12-26). A document that begins in the visible
-    /// area can move up to its top, because the rows above it get shorter too.
-    private func blocksOnScreen(atNewWidth newWidth: CGFloat) -> Range<Int>? {
-        guard let earlierVisibleHeight else {
-            return nil
-        }
-        var first = entries.partitioningIndex { contentBottom(of: $0) >= anchor }
-        var end = first
-        var shrinkage: CGFloat = 0
-        let bottom = max(0, anchor) + max(visibleHeight, earlierVisibleHeight)
-        while end < entries.count, entries[end].top - shrinkage <= bottom {
-            shrinkage += max(0, -growth(of: entries[end], atNewWidth: newWidth))
-            end += 1
-        }
-        guard let scrollEndArea, anchor > scrollEndArea.lowerBound - 1 else {
-            return first..<end
-        }
-        while first > 0, contentBottom(of: entries[first - 1]) + shrinkage >= anchor {
-            first -= 1
-            shrinkage += max(0, -growth(of: entries[first], atNewWidth: newWidth))
-        }
-        return first..<end
-    }
+    /// Whether a view has drawn the document, after which a new width keeps the old layouts on
+    /// screen until the new ones are ready.
+    private var hasBeenDrawn = false
 
     /// Makes the blocks outside the visible area keep their heights at a new width until
     /// ``updateHeightsOffScreen()``.
@@ -1615,60 +787,31 @@ package final class DocumentLayout {
     /// once. The others wait for layout until then. Text that the visible area gets meanwhile and new
     /// blocks do not wait.
     package func keepHeightsOffScreen() {
-        earlierVisibleHeight = earlierVisibleHeight ?? visibleHeight
+        guard !putsAside({ $0.keepHeightsOffScreen() }) else {
+            return
+        }
+        core.record(rmd_document_layout_keep_heights_off_screen)
     }
 
     /// Gives the blocks that kept the height of an earlier width an estimate for the current one,
     /// and lays them out in layout jobs.
     package func updateHeightsOffScreen() {
-        guard keepsHeightsOffScreen else {
+        guard !putsAside({ $0.updateHeightsOffScreen() }), keepsHeightsOffScreen else {
             return
         }
-        earlierVisibleHeight = nil
-        let anchorLocation = locateAnchor()
-        var firstChange = entries.count
-        for index in entries.indices where entries[index].earlierWidth != nil {
-            if entries[index].fragments.isEmpty {
-                entries[index].estimate = estimateHeight(of: entries[index], atNewWidth: width)
-                firstChange = min(firstChange, index)
-            } else {
-                entries[index].earlierWidth = nil
-            }
-        }
-        if firstChange < entries.count {
-            restack(from: firstChange)
-            report(anchorLocation)
-        }
-        startJob()
-    }
-
-    /// Returns whether a drawn block keeps its fragments at a new width until a job has laid it
-    /// out.
-    ///
-    /// A block with a fragment too long for the main actor does, because nothing would show in its
-    /// place until the job ends. So does a selected block with fragments, because a copy reads
-    /// them.
-    private func keepsFragmentsAtNewWidth(_ entry: Entry) -> Bool {
-        !entry.fragments.isEmpty && isSelected(entry)
-            || entry.fragments.contains { $0.shown.sourceLength > Self.largestSynchronousElement }
-    }
-
-    /// Returns whether a block holds a part of the selection.
-    private func isSelected(_ entry: Entry) -> Bool {
-        guard let selectedFragments, let index = positions[entry.key],
-            let first = entryIndex(of: selectedFragments.first),
-            let last = entryIndex(of: selectedFragments.last)
-        else {
-            return false
-        }
-        return first <= index && index <= last
+        report(core.change { rmd_document_layout_update_heights_off_screen($0, $1) })
+        endChange()
     }
 
     /// Records that a view drew the document.
     ///
     /// From then on, a new width keeps the layouts on screen until the new ones are ready.
     package func didDraw() {
+        guard !hasBeenDrawn, !putsAside({ $0.didDraw() }) else {
+            return
+        }
         hasBeenDrawn = true
+        core.record(rmd_document_layout_did_draw)
     }
 
     /// Lays out the whole document again with new fonts, colors or spacing.
@@ -1683,25 +826,23 @@ package final class DocumentLayout {
     /// need a new measurement, and the lines of a streaming block are built again in the new code
     /// style.
     package func setStyle(_ style: LayoutStyle) {
-        let anchorLocation = locateAnchor()
+        guard !putsAside({ $0.setStyle(style) }) else {
+            return
+        }
         self.style = style
-        styleReference = StyleReference(style)
-        for index in entries.indices {
-            guard let custom = entries[index].custom else {
-                continue
-            }
-            entries[index].custom?.heights = [:]
-            entries[index].custom?.heightsAhead = [:]
-            forgetEmptyMeasurement(at: index)
-            customBlockViews.markLinesStale(of: custom.serial, from: 0, in: self)
+        let change = core.setWidth(
+            width,
+            style: CoreDocumentStyle(style),
+            keeping: RMD_KEPT_FRAGMENTS_ALL
+        )
+        for id in customBlocks.keys {
+            customBlocks[id]?.heightsAhead = [:]
         }
-        if let first = entries.firstIndex(where: { !$0.keepsItsStyle }) {
-            restack(from: first)
-        } else if entries.isEmpty {
-            restack(from: 0)
+        for block in customBlocks.values {
+            customBlockViews.markLinesStale(of: block.serial, from: 0, in: self)
         }
-        report(anchorLocation)
-        invalidateLayout()
+        report(change)
+        endChange()
     }
 
     /// Finds the laid-out fragments that overlap an area of the document.
@@ -1710,22 +851,7 @@ package final class DocumentLayout {
     /// - Returns: The fragments from top to bottom. Blocks that wait for their first layout have
     ///   none.
     package func fragments(in rect: CGRect) -> [PlacedFragment] {
-        var placed: [PlacedFragment] = []
-        var index = entries.partitioningIndex { contentBottom(of: $0) > rect.minY }
-        while index < entries.count, entries[index].top < rect.maxY {
-            let entry = entries[index]
-            var position = entry.fragments.partitioningIndex {
-                entry.top + $0.offset + $0.layout.height > rect.minY
-            }
-            while position < entry.fragments.count,
-                entry.top + entry.fragments[position].offset < rect.maxY
-            {
-                placed.append(place(position, of: entry))
-                position += 1
-            }
-            index += 1
-        }
-        return placed
+        core.fragments(in: rect.minY...rect.maxY)
     }
 
     /// Finds the fragments whose drawing overlaps an area of the document.
@@ -1736,19 +862,7 @@ package final class DocumentLayout {
     /// - Parameter rect: The area to look in, in points from the top of the document.
     /// - Returns: The fragments from top to bottom.
     package func fragments(drawingIn rect: CGRect) -> [PlacedFragment] {
-        guard inkOverflow.above > 0 || inkOverflow.below > 0 else {
-            return fragments(in: rect)
-        }
-        let searched = CGRect(
-            x: rect.minX,
-            y: rect.minY - inkOverflow.below,
-            width: rect.width,
-            height: rect.height + inkOverflow.below + inkOverflow.above
-        )
-        return fragments(in: searched).filter { fragment in
-            let extent = fragment.verticalExtent
-            return extent.upperBound > rect.minY && extent.lowerBound < rect.maxY
-        }
+        core.fragments(in: rect.minY...rect.maxY, draws: true)
     }
 
     /// Returns the images whose boxes overlap an area of the document, from top to bottom.
@@ -1774,44 +888,35 @@ package final class DocumentLayout {
     /// - Returns: The backgrounds from top to bottom.
     package func backgrounds(in rect: CGRect) -> [PlacedBackground] {
         var placed: [PlacedBackground] = []
-        var index = max(0, entries.partitioningIndex { bottom(of: $0) > rect.minY } - 1)
-        while index < entries.count {
-            let entry = entries[index]
-            let padding = padding(of: entry)
-            let top = entry.top - padding.top
-            let rules = quoteRules(besideCardAt: index)
-            placed += rules.filter { $0.frame.minY < rect.maxY && $0.frame.maxY > rect.minY }
-            guard bottom(of: entry) > rect.minY else {
-                index += 1
+        let blocks = core.blocks(in: rect.minY...rect.maxY, neighbors: Self.neighborsOfRules)
+        for (index, block) in blocks.enumerated() {
+            placed += quoteRules(besideCardAt: index, in: blocks).filter {
+                $0.frame.minY < rect.maxY && $0.frame.maxY > rect.minY
+            }
+            guard block.paddedBottom > rect.minY, block.paddedTop < rect.maxY, block.height > 0,
+                !block.isPlainText, block.recordKind != .code, block.card == RMD_CARD_NONE,
+                let background = block.coreStyle?.blockBackground.value(
+                    kind: block.recordKind,
+                    headingLevel: Int(block.heading_level)
+                )
+            else {
                 continue
             }
-            guard top < rect.maxY else {
-                break
-            }
-            if entry.height > 0, !entry.key.isPlainText, entry.plan.rootKind != .code,
-                entry.cardKind == nil,
-                let background = styleReference(of: entry).style.blockBackground.value(
-                    of: entry.plan
+            let frame = CGRect(x: 0, y: block.paddedTop, width: width, height: block.paddedHeight)
+            placed.append(
+                PlacedBackground(
+                    id: PlacedBackground.ID(block: block.id),
+                    frame: frame,
+                    background: background.limitingCornerRadius(to: frame.size)
                 )
-            {
-                let frame = CGRect(
-                    x: 0,
-                    y: top,
-                    width: width,
-                    height: padding.top + entry.height + padding.bottom
-                )
-                placed.append(
-                    PlacedBackground(
-                        id: PlacedBackground.ID(block: entry.key.id),
-                        frame: frame,
-                        background: background.limitingCornerRadius(to: frame.size)
-                    )
-                )
-            }
-            index += 1
+            )
         }
         return placed
     }
+
+    /// The number of blocks above and below an area that a rule in the area can need, which are a
+    /// card and the text beside it with the markers between the two.
+    private static let neighborsOfRules = 3
 
     /// Returns the rules of the quotes that hold a card, beside the card.
     ///
@@ -1820,45 +925,62 @@ package final class DocumentLayout {
     /// goes on to the text below. A card below draws the space between the two. Without such a
     /// block above, the rule starts at the markers beside the card if they are inside the quote and
     /// start higher than the card.
-    private func quoteRules(besideCardAt index: Int) -> [PlacedBackground] {
-        let entry = entries[index]
-        guard entry.height > 0, entry.plan.content == .card else {
+    private func quoteRules(
+        besideCardAt index: Int,
+        in blocks: [RmdPlacedBlock]
+    ) -> [PlacedBackground] {
+        let block = blocks[index]
+        guard block.height > 0, block.content == RMD_PART_CARD, let style = block.coreStyle else {
             return []
         }
-        let insets = shownCardInsets(of: entry)
-        let style = styleReference(of: entry).style
-        guard style.quoteRuleWidth > 0 else {
+        let ruleWidth = style.text.style.quoteRuleWidth
+        let (place, rules) = core.cardPlace(ofBlock: block.id)
+        guard ruleWidth > 0, !rules.isEmpty, let card = core.element(0, ofBlock: block.id) else {
             return []
         }
-        let width = entry.fragments.isEmpty ? width : entry.fragmentsWidth ?? width
-        let above = indexAbove(index).map { entries[$0] }
-        let below = entries[(index + 1)...].first { !$0.isMarker }
-        return insets.quoteRules.map { quote, distance in
-            var top = entry.top - padding(of: entry).top
-            if let above, PartID.areInSameBlock(above.key.id, entry.key.id),
-                quote < above.plan.recordEnd
-            {
-                top = bottom(of: above)
-            } else if index > 0, entries[index - 1].isMarker, entry.plan.holdsItem(inQuote: quote) {
-                top = min(top, entries[index - 1].top)
+        let documentWidth = block.fragments_width.isNaN ? width : block.fragments_width
+        let hasMarker = index > 0 && blocks[index - 1].isMarker
+        let above = blocks[safe: index - (hasMarker ? 2 : 1)]
+        let recordEnd = above.flatMap { above -> Int? in
+            guard PartID.areInSameBlock(above.id, block.id) else {
+                return nil
             }
-            var bottom = bottom(of: entry)
-            if let below, PartID.areInSameBlock(below.key.id, entry.key.id),
-                below.plan.content == .text,
-                below.plan[0].containers.contains(where: { $0.record == quote })
+            let last = core.element(above.element_count - 1, ofBlock: above.id)
+            return last.map { $0.firstRecord + $0.ownRecordCount }
+        }
+        let below = blocks[(index + 1)...].first { !$0.isMarker }
+        let textBelow = below.flatMap { below -> TextElement? in
+            guard PartID.areInSameBlock(below.id, block.id), below.content == RMD_PART_TEXT else {
+                return nil
+            }
+            return core.element(0, ofBlock: below.id)
+        }
+        return rules.map { rule in
+            var top = block.paddedTop
+            if let above, let recordEnd, rule.record < recordEnd {
+                top = above.paddedBottom
+            } else if hasMarker, card.holdsItem(inQuote: rule.record) {
+                top = min(top, blocks[index - 1].top)
+            }
+            var bottom = block.paddedBottom
+            if let below, let textBelow,
+                textBelow.containers.contains(where: { $0.record == rule.record })
             {
                 bottom = max(bottom, below.top)
             }
             return PlacedBackground(
-                id: PlacedBackground.ID(block: entry.key.id, quote: quote),
+                id: PlacedBackground.ID(block: block.id, quote: Int(rule.record)),
                 frame: CGRect(
-                    x: insets.isRightToLeft
-                        ? width - distance - style.quoteRuleWidth : distance,
+                    x: place.is_right_to_left
+                        ? documentWidth - rule.distance - ruleWidth : rule.distance,
                     y: top,
-                    width: style.quoteRuleWidth,
+                    width: ruleWidth,
                     height: bottom - top
                 ),
-                background: BlockBackground(color: style.quoteRuleColor, cornerRadius: 0)
+                background: BlockBackground(
+                    color: style.text.style.quoteRuleColor,
+                    cornerRadius: 0
+                )
             )
         }
     }
@@ -1875,77 +997,120 @@ package final class DocumentLayout {
     /// - Returns: The cards from top to bottom, the topmost `limit` of them.
     package func cards(in rect: CGRect, limit: Int = .max) -> [PlacedCard] {
         var placed: [PlacedCard] = []
-        var index = entries.partitioningIndex { bottom(of: $0) > rect.minY }
-        while index < entries.count, placed.count < limit {
-            let entry = entries[index]
-            let padding = padding(of: entry)
-            let top = entry.top - padding.top
-            guard top < rect.maxY else {
-                break
+        let blocks = core.blocks(in: rect.minY...rect.maxY)
+        let fragments = blocks.contains { $0.card == RMD_CARD_NONE } ? fragments(in: rect) : []
+        var next = fragments.startIndex
+        for block in blocks where placed.count < limit {
+            let own = fragments[next...].prefix { $0.id.block == block.id }
+            next = own.endIndex
+            guard block.height > 0, let kind = CardKind(block.card), let style = block.coreStyle
+            else {
+                placed += formulaCards(of: block, on: own, in: rect).prefix(limit - placed.count)
+                continue
             }
-            if entry.height > 0, let kind = entry.cardKind {
-                let columns = cardExtent(of: entry)
-                placed.append(
-                    PlacedCard(
-                        id: CardID(block: entry.key.id),
-                        kind: kind,
-                        frame: CGRect(
-                            x: columns.lowerBound,
-                            y: top,
-                            width: columns.upperBound - columns.lowerBound,
-                            height: padding.top + entry.height + padding.bottom
-                        ),
-                        content: content(of: entry),
-                        language: entry.plan.codeLanguage,
-                        hasCode: kind == .code && entry.firstFragmentIndex == 0
-                            && (entry.fragments.first?.shown.records.count ?? 0) > 1,
-                        style: styleReference(of: entry).style
-                    )
+            let card = card(of: block)
+            placed.append(
+                PlacedCard(
+                    id: CardID(block: block.id),
+                    kind: kind,
+                    frame: CGRect(
+                        x: card.extent.lowerBound,
+                        y: block.paddedTop,
+                        width: card.extent.upperBound - card.extent.lowerBound,
+                        height: block.paddedHeight
+                    ),
+                    content: card.content,
+                    language: card.language,
+                    hasCode: card.hasCode,
+                    style: style.text.style
                 )
-            } else {
-                placed += formulaCards(of: entry, in: rect).prefix(limit - placed.count)
-            }
-            index += 1
+            )
         }
         return placed
     }
 
     /// Finds the cards of the wide parts of formulas in a block that overlap an area of the
     /// document.
-    private func formulaCards(of entry: Entry, in rect: CGRect) -> [PlacedCard] {
-        let first = entry.fragments.partitioningIndex {
-            entry.top + $0.offset + $0.layout.height > rect.minY
+    private func formulaCards(
+        of block: RmdPlacedBlock,
+        on fragments: ArraySlice<PlacedFragment>,
+        in rect: CGRect
+    ) -> [PlacedCard] {
+        guard let style = block.coreStyle else {
+            return []
         }
-        var placed: [PlacedCard] = []
-        for fragment in entry.fragments[first...] {
-            let top = entry.top + fragment.offset
-            guard top < rect.maxY else {
-                break
+        return fragments.flatMap { fragment in
+            fragment.layout.formulaCards.lazy.filter { card in
+                fragment.top + card.frame.maxY > rect.minY
+                    && fragment.top + card.frame.minY < rect.maxY
             }
-            for card in fragment.layout.formulaCards
-            where top + card.frame.maxY > rect.minY && top + card.frame.minY < rect.maxY {
-                placed.append(
-                    PlacedCard(
-                        id: CardID(block: entry.key.id, formulaPiece: card.id),
-                        kind: .formulaPiece,
-                        frame: card.frame.offsetBy(dx: 0, dy: top),
-                        content: card.content,
-                        language: nil,
-                        hasCode: false,
-                        style: styleReference(of: entry).style
-                    )
+            .map { card in
+                PlacedCard(
+                    id: CardID(block: block.id, formulaPiece: card.id),
+                    kind: .formulaPiece,
+                    frame: card.frame.offsetBy(dx: 0, dy: fragment.top),
+                    content: card.content,
+                    language: nil,
+                    hasCode: false,
+                    style: style.text.style
                 )
             }
         }
-        return placed
     }
 
-    /// Returns where the content of a block with a card lies before the reader scrolls it, in
-    /// points from the left edge of the document.
-    private func content(of entry: Entry) -> Range<CGFloat> {
-        let columns = cardColumns(of: entry)
-        let left = entry.wideFormula?.drawingBounds.minX ?? columns.lowerBound
-        return entry.columns?.extent ?? left..<max(columns.upperBound, entry.contentWidth)
+    /// What the card of a block holds, which changes only with the layout.
+    private struct Card {
+        /// Where the content lies before the reader scrolls it, in points from the left edge of the
+        /// document.
+        let content: Range<CGFloat>
+
+        /// Where the card lies, in points from the left edge of the document.
+        let extent: Range<CGFloat>
+
+        /// The language of a code block.
+        let language: String?
+
+        /// Whether the card shows the first line of a code block.
+        let hasCode: Bool
+    }
+
+    /// The cards that a view asked for since the document last changed, by the ids of their blocks.
+    ///
+    /// A view reads the cards on the screen in every frame of a scroll. The widest line of a code
+    /// block can be in any of its fragments.
+    private var knownCards: [UInt64: Card] = [:]
+
+    private func card(of block: RmdPlacedBlock) -> Card {
+        if let card = knownCards[block.id] {
+            return card
+        }
+        let card = makeCard(of: block)
+        knownCards[block.id] = card
+        return card
+    }
+
+    private func makeCard(of block: RmdPlacedBlock) -> Card {
+        let columns = cardColumns(of: block)
+        let fragments = core.fragments(ofBlock: block.id)
+        let first = fragments.first?.layout
+        let formula = block.card == RMD_CARD_FORMULA ? first as? CoreBlockLayout : nil
+        let left = formula?.drawingBounds.minX ?? columns.lowerBound
+        let contentWidth = fragments.reduce(0) { max($0, $1.layout.contentWidth) }
+        let content =
+            (first as? TableRowLayout)?.columns.extent
+            ?? left..<max(columns.upperBound, contentWidth)
+        let showsInkBesideDocument =
+            formula != nil && block.coreStyle?.text.style.mathBlockBackground == nil
+        let edge = showsInkBesideDocument ? content.lowerBound : columns.lowerBound
+        let isCode = block.card == RMD_CARD_CODE
+        let firstElement = fragments.first.flatMap { core.laidOutElement($0.id)?.element }
+        return Card(
+            content: content,
+            extent: content.clamped(to: edge..<columns.upperBound),
+            language: isCode ? core.elements(of: block).codeLanguage : nil,
+            hasCode: isCode && block.first_fragment == 0
+                && (firstElement?.records.count ?? 0) > 1
+        )
     }
 
     /// Returns the part of the document's width that the card of a block can take, in points from
@@ -1953,62 +1118,9 @@ package final class DocumentLayout {
     ///
     /// It is the whole width at the root of the document. Inside lists and quotes, it goes from
     /// where their text starts to the opposite edge of the document.
-    private func cardColumns(of entry: Entry) -> Range<CGFloat> {
-        let insets = shownCardInsets(of: entry)
-        let width = cardWidth(of: entry)
-        let left = min(insets.left, width)
-        return left..<max(left, width - insets.right)
-    }
-
-    /// Returns the width in points of the part that ``cardColumns(of:)`` returns.
-    private func cardColumnWidth(of entry: Entry) -> CGFloat {
-        let columns = cardColumns(of: entry)
-        return columns.upperBound - columns.lowerBound
-    }
-
-    /// Returns where the card lies that a block's fragments were laid out for, or where the card of
-    /// a block without fragments will lie.
-    private func shownCardInsets(of entry: Entry) -> CardInsets {
-        entry.fragments.isEmpty
-            ? cardInsets(of: entry.plan, in: styleReference) : entry.fragmentsCardInsets
-    }
-
-    /// Returns where the card of a code block or a table lies in a style, which is across the whole
-    /// width for a block at the root of the document.
-    ///
-    /// - Parameters:
-    ///   - plan: The elements of the block.
-    ///   - reference: The style.
-    ///   - width: The width of the document in points, or `nil` for the one that it has.
-    /// - Returns: The insets of the card.
-    private func cardInsets(
-        of plan: TextElements,
-        in reference: StyleReference,
-        atWidth width: CGFloat? = nil
-    ) -> CardInsets {
-        plan.cardContainers.isEmpty
-            ? CardInsets()
-            : CardInsets(ofCardIn: plan[0], style: reference.core, width: width ?? self.width)
-    }
-
-    /// Returns the width that the card of a block fits.
-    ///
-    /// After the document gets another width, the card of a table or a formula keeps the width that
-    /// its fragments fit until a job lays them out again. A card of the new width around the
-    /// earlier fragments could lose how far the reader scrolled it, or leave some of a table out.
-    private func cardWidth(of entry: Entry) -> CGFloat {
-        entry.columns == nil && entry.wideFormula == nil ? width : entry.fragmentsWidth ?? width
-    }
-
-    /// Returns where the card of a block lies, in points from the left edge of the document.
-    private func cardExtent(of entry: Entry) -> Range<CGFloat> {
-        let content = content(of: entry)
-        let showsInkBesideDocument =
-            entry.wideFormula != nil
-            && styleReference(of: entry).style.mathBlockBackground == nil
-        let columns = cardColumns(of: entry)
-        let left = showsInkBesideDocument ? content.lowerBound : columns.lowerBound
-        return content.clamped(to: left..<columns.upperBound)
+    private func cardColumns(of block: RmdPlacedBlock) -> Range<CGFloat> {
+        let place = core.cardPlace(ofBlock: block.id).place
+        return place.left..<max(place.left, place.right)
     }
 
     /// Checks whether a horizontal place beside some markers belongs to the card there and not to
@@ -2019,9 +1131,11 @@ package final class DocumentLayout {
     ///   - x: The distance in points from the left edge of the document.
     /// - Returns: Whether the card spans `x`.
     func isOnCard(beside marker: PlacedFragment, at x: CGFloat) -> Bool {
-        guard marker.isMarker, let index = entryIndex(of: marker.id),
-            let card = entries[safe: index + 1]
-        else {
+        guard marker.isMarker, let markers = core.block(of: marker.id) else {
+            return false
+        }
+        let blocks = core.blocks(in: markers.top...markers.top, neighbors: 2)
+        guard let card = blocks.first(where: { $0.index == markers.index + 1 }) else {
             return false
         }
         return cardColumns(of: card).contains(x)
@@ -2036,45 +1150,36 @@ package final class DocumentLayout {
     /// - Parameter rect: The area to look in, in points from the top of the document.
     /// - Returns: The blocks from top to bottom.
     package func customBlocks(in rect: CGRect) -> [PlacedCustomBlock] {
-        var placed: [PlacedCustomBlock] = []
-        var index = entries.partitioningIndex { bottom(of: $0) > rect.minY }
-        while index < entries.count {
-            let entry = entries[index]
-            guard entry.top - padding(of: entry).top < rect.maxY else {
-                break
-            }
-            if let block = customBlock(of: entry) {
-                placed.append(block)
-            }
-            index += 1
+        guard !customBlocks.isEmpty else {
+            return []
         }
-        return placed
+        return core.blocks(in: rect.minY...rect.maxY).compactMap(customBlock)
     }
 
-    /// Returns the block of an entry with its frame, or `nil` if no renderer of the app draws it.
-    private func customBlock(of entry: Entry) -> PlacedCustomBlock? {
-        guard let custom = entry.custom,
+    /// Returns a block with the frame of its view, or `nil` if no renderer of the app draws it.
+    private func customBlock(of block: RmdPlacedBlock) -> PlacedCustomBlock? {
+        guard let custom = customBlocks[block.id],
             let content = customBlockViews.content(of: custom.serial)
         else {
             return nil
         }
-        let padding = padding(of: entry)
-        let columns = cardColumns(of: entry)
+        let place = core.cardPlace(ofBlock: block.id).place
+        let width = place.right - place.left
         return PlacedCustomBlock(
-            id: entry.key.id,
+            id: block.id,
             serial: custom.serial,
             frame: CGRect(
-                x: columns.lowerBound,
-                y: entry.top - padding.top,
-                width: columns.upperBound - columns.lowerBound,
-                height: padding.top + entry.height + padding.bottom
+                x: place.left,
+                y: block.paddedTop,
+                width: width,
+                height: block.paddedHeight
             ),
             content: content,
-            needsHeight: custom.heights[columns.upperBound - columns.lowerBound] == nil,
-            isShown: entry.isCustom,
+            needsHeight: place.needs_height,
+            isShown: block.is_in_view,
             isLive: custom.isLive,
             revision: customBlockViews.revision(of: custom.serial),
-            heightAhead: custom.heightsAhead[columns.upperBound - columns.lowerBound]
+            heightAhead: custom.heightsAhead[width]
         )
     }
 
@@ -2101,11 +1206,14 @@ package final class DocumentLayout {
     ///   - height: The height in points.
     ///   - id: The id of the block.
     package func setHeightAhead(_ height: CGFloat, ofCustomBlock id: UInt64) {
-        guard let index = positions[Key(id: id)], entries[index].custom != nil else {
+        guard !putsAside({ $0.setHeightAhead(height, ofCustomBlock: id) }),
+            customBlocks[id] != nil
+        else {
             return
         }
-        let width = cardColumnWidth(of: entries[index])
-        entries[index].custom?.heightsAhead[width] = height.isFinite ? max(0, height) : 0
+        let place = core.cardPlace(ofBlock: id).place
+        customBlocks[id]?.heightsAhead[place.right - place.left] =
+            height.isFinite ? max(0, height) : 0
     }
 
     /// Records the heights that renderers' views ask for at the width of their blocks, and shows
@@ -2117,33 +1225,23 @@ package final class DocumentLayout {
     ///
     /// - Parameter heights: The heights in points, by the ids of their blocks.
     package func setHeights(_ heights: [UInt64: CGFloat]) {
-        var anchorLocation: AnchorLocation?
-        var firstChange: Int?
-        for (id, height) in heights {
-            guard let index = positions[Key(id: id)], entries[index].custom != nil else {
-                continue
-            }
-            let height = height.isFinite ? max(0, height) : 0
-            let width = cardColumnWidth(of: entries[index])
-            entries[index].custom?.heights[width] = height
-            let wasCustom = entries[index].isCustom
-            guard !wasCustom || entries[index].custom?.height != height else {
-                continue
-            }
-            if firstChange == nil {
-                anchorLocation = locateAnchor()
-            }
-            entries[index].custom?.height = height
-            if !wasCustom {
-                dropFragments(at: index)
-            }
-            firstChange = min(firstChange ?? index, index)
-        }
-        guard let firstChange else {
+        guard !heights.isEmpty, !putsAside({ $0.setHeights(heights) }) else {
             return
         }
-        restack(from: firstChange)
-        report(anchorLocation)
+        let heights = heights.map { RmdViewHeight(block: $0.key, height: $0.value) }
+        report(
+            heights.withUnsafeBufferPointer { heights in
+                core.change {
+                    rmd_document_layout_set_view_heights(
+                        $0,
+                        heights.baseAddress,
+                        heights.count,
+                        $1
+                    )
+                }
+            }
+        )
+        endChange()
     }
 
     /// Returns the code of a code block after a place in it, as a renderer's view receives it.
@@ -2159,10 +1257,7 @@ package final class DocumentLayout {
     package func code(ofBlock id: UInt64, after location: CodeLocation) -> (
         text: String, end: CodeLocation
     )? {
-        guard let index = positions[Key(id: id)], entries[index].plan.rootKind == .code else {
-            return nil
-        }
-        return entries[index].plan.code(after: location)
+        codeElements(ofBlock: id)?.code(after: location)
     }
 
     /// Returns the code of a code block as a reader copies it, with its lines joined by line
@@ -2174,28 +1269,29 @@ package final class DocumentLayout {
     /// - Returns: Every line of the block that has arrived, or `nil` if the document has no code
     ///   block with the id.
     package func code(ofBlock id: UInt64) -> String? {
-        guard let index = positions[Key(id: id)], entries[index].plan.rootKind == .code else {
-            return nil
+        codeElements(ofBlock: id).map { elements in
+            elements.codeLines(0..<elements.codeLineCounts.all).joined(separator: "\n")
         }
-        let plan = entries[index].plan
-        return plan.codeLines(0..<plan.codeLineCounts.all).joined(separator: "\n")
+    }
+
+    /// Returns the elements of a code block, or `nil` for another block and without one.
+    private func codeElements(ofBlock id: UInt64) -> TextElements? {
+        core.block(id).flatMap { $0.recordKind == .code ? core.elements(of: $0) : nil }
     }
 
     /// Returns every laid-out fragment from top to bottom.
     package func allFragments() -> [PlacedFragment] {
-        entries.flatMap { entry in entry.fragments.indices.map { place($0, of: entry) } }
+        core.fragments(in: -.infinity ... .infinity)
     }
 
     /// The first laid-out fragment of the document.
     package var firstFragment: PlacedFragment? {
-        entries.firstIndex { !$0.fragments.isEmpty }.map { place(0, of: entries[$0]) }
+        core.fragment(after: nil)
     }
 
     /// The last laid-out fragment of the document.
     package var lastFragment: PlacedFragment? {
-        entries.lastIndex { !$0.fragments.isEmpty }.map {
-            place(entries[$0].fragments.count - 1, of: entries[$0])
-        }
+        core.fragment(before: nil)
     }
 
     /// Returns a laid-out fragment by its id.
@@ -2204,12 +1300,7 @@ package final class DocumentLayout {
     /// - Returns: The fragment's latest layout, or `nil` if the document removed or replaced its
     ///   block or the fragment is not laid out.
     package func fragment(_ id: LayoutFragmentID) -> PlacedFragment? {
-        guard let index = entryIndex(of: id) else {
-            return nil
-        }
-        let entry = entries[index]
-        let position = id.index - entry.firstFragmentIndex
-        return entry.fragments.indices.contains(position) ? place(position, of: entry) : nil
+        core.fragment { rmd_document_layout_fragment($0, RmdFragmentId(id), $1) }
     }
 
     /// Returns the records and the source that the layout of a fragment shows, with their style.
@@ -2220,15 +1311,12 @@ package final class DocumentLayout {
     /// - Returns: `nil` if the document removed or replaced the fragment's block or the fragment is
     ///   not laid out.
     func shownFragment(_ id: LayoutFragmentID) -> (element: TextElement, style: CoreLayoutStyle)? {
-        guard let index = entryIndex(of: id) else {
+        guard let element = core.laidOutElement(id)?.element,
+            let style = core.block(of: id)?.coreStyle
+        else {
             return nil
         }
-        let entry = entries[index]
-        let position = id.index - entry.firstFragmentIndex
-        guard entry.fragments.indices.contains(position) else {
-            return nil
-        }
-        return (entry.fragments[position].shown, (entry.fragmentsStyle ?? styleReference).core)
+        return (element, style.text)
     }
 
     /// Returns the first element of the part of a block that holds a fragment, whether it is laid
@@ -2239,11 +1327,14 @@ package final class DocumentLayout {
     /// - Parameter id: The fragment's id.
     /// - Returns: `nil` if the document removed or replaced the fragment's block.
     func firstElement(besides id: LayoutFragmentID) -> TextElement? {
-        guard let index = entryIndex(of: id) else {
+        guard let block = core.block(of: id) else {
             return nil
         }
-        let entry = entries[index]
-        return entry.firstFragmentIndex == 0 ? entry.fragments.first?.shown : entry.plan[0]
+        guard block.first_fragment == 0 else {
+            return core.element(0, ofBlock: block.id)
+        }
+        let first = LayoutFragmentID(block: block.id, version: block.version, index: 0)
+        return core.laidOutElement(first)?.element
     }
 
     /// Returns the text that the reader sees as one with a paragraph, which is the paragraph itself or
@@ -2257,32 +1348,37 @@ package final class DocumentLayout {
     /// - Returns: The text, or `nil` when the block is gone and while a block of code, math or HTML is
     ///   not laid out from its start to its end.
     func wholeText(around paragraph: Range<Int>, in id: LayoutFragmentID) -> DocumentTextRange? {
-        guard let index = entryIndex(of: id) else {
+        guard let block = core.block(of: id) else {
             return nil
         }
-        let entry = entries[index]
-        guard [.code, .math, .html].contains(entry.plan.rootKind) else {
+        guard let kind = block.recordKind, [.code, .math, .html].contains(kind) else {
             return (
                 DocumentTextPosition(fragment: id, offset: paragraph.lowerBound),
                 DocumentTextPosition(fragment: id, offset: paragraph.upperBound)
             )
         }
-        guard !entry.fragments.isEmpty, entry.firstFragmentIndex == 0,
-            entry.fragments.count >= entry.plan.count
+        let last = LayoutFragmentID(
+            block: block.id,
+            version: block.version,
+            index: block.fragment_count - 1
+        )
+        guard block.first_fragment == 0, block.fragment_count >= block.element_count,
+            let end = fragment(last)
         else {
             return nil
         }
-        let first = place(0, of: entry)
-        let last = place(entry.fragments.count - 1, of: entry)
         return (
-            DocumentTextPosition(fragment: first.id, offset: 0),
-            DocumentTextPosition(fragment: last.id, offset: last.layout.textLength)
+            DocumentTextPosition(
+                fragment: LayoutFragmentID(block: block.id, version: block.version, index: 0),
+                offset: 0
+            ),
+            DocumentTextPosition(fragment: last, offset: end.layout.textLength)
         )
     }
 
     /// The UTF-16 offset in the source where the last block ends.
     var sourceEnd: Int {
-        entries.last.map { sourceRange(of: $0).upperBound } ?? 0
+        core.lastBlock.map { sourceRange(of: $0).upperBound } ?? 0
     }
 
     /// Returns where the first block starts in the source whose latest text waits for its layout.
@@ -2293,15 +1389,12 @@ package final class DocumentLayout {
     /// - Parameter visible: The heights to look at, in points from the top of the document.
     /// - Returns: A UTF-16 offset in the source, or `nil` when every block shows its latest text.
     func firstWaitingOffset(in visible: Range<CGFloat>) -> Int? {
-        var index = entries.partitioningIndex { contentBottom(of: $0) > visible.lowerBound }
-        while index < entries.count, entries[index].top < visible.upperBound {
-            let entry = entries[index]
-            if !entry.isCustom, entry.layoutRevision != entry.revision || entry.isPartial {
-                return sourceRange(of: entry).lowerBound
-            }
-            index += 1
+        let blocks = core.blocks(in: visible.lowerBound...visible.upperBound)
+        let first = blocks.first { block in
+            !block.shows_latest_text && block.top < visible.upperBound
+                && block.top + block.height > visible.lowerBound
         }
-        return nil
+        return first.map { sourceRange(of: $0).lowerBound }
     }
 
     /// Returns the part of the source that a block covers.
@@ -2310,12 +1403,12 @@ package final class DocumentLayout {
     ///   a background.
     /// - Returns: UTF-16 offsets in the source, or `nil` if the document has no such block.
     func sourceRange(ofBlock id: UInt64) -> Range<Int>? {
-        positions[Key(id: id)].map { sourceRange(of: entries[$0]) }
+        core.block(id).map(sourceRange)
     }
 
-    private func sourceRange(of entry: Entry) -> Range<Int> {
-        guard let first = entry.plan[0].records.first,
-            let last = entry.plan[entry.plan.count - 1].records.first
+    private func sourceRange(of block: RmdPlacedBlock) -> Range<Int> {
+        guard let first = core.element(0, ofBlock: block.id)?.records.first,
+            let last = core.element(block.element_count - 1, ofBlock: block.id)?.records.first
         else {
             return 0..<0
         }
@@ -2328,14 +1421,7 @@ package final class DocumentLayout {
     /// - Returns: The next laid-out fragment, which can be in a later block, or `nil` if there is
     ///   none or the document removed or replaced the fragment's block.
     package func fragment(after id: LayoutFragmentID) -> PlacedFragment? {
-        guard let index = entryIndex(of: id) else {
-            return nil
-        }
-        let next = id.index - entries[index].firstFragmentIndex + 1
-        if next >= 0, next < entries[index].fragments.count {
-            return place(next, of: entries[index])
-        }
-        return entries[(index + 1)...].first { !$0.fragments.isEmpty }.map { place(0, of: $0) }
+        core.fragment(after: id)
     }
 
     /// Returns the laid-out fragment that comes before a fragment in the text.
@@ -2344,16 +1430,7 @@ package final class DocumentLayout {
     /// - Returns: The previous laid-out fragment, which can be in an earlier block, or `nil` if
     ///   there is none or the document removed or replaced the fragment's block.
     package func fragment(before id: LayoutFragmentID) -> PlacedFragment? {
-        guard let index = entryIndex(of: id) else {
-            return nil
-        }
-        let previous = id.index - entries[index].firstFragmentIndex - 1
-        if previous >= 0, previous < entries[index].fragments.count {
-            return place(previous, of: entries[index])
-        }
-        return entries[..<index].last { !$0.fragments.isEmpty }.map {
-            place($0.fragments.count - 1, of: $0)
-        }
+        core.fragment(before: id)
     }
 
     /// Returns the order of two fragments in the text.
@@ -2362,25 +1439,16 @@ package final class DocumentLayout {
     ///   fragment.
     package func compare(_ first: LayoutFragmentID, _ second: LayoutFragmentID) -> ComparisonResult?
     {
-        guard let firstIndex = entryIndex(of: first), let secondIndex = entryIndex(of: second)
+        guard let firstBlock = core.block(of: first), let secondBlock = core.block(of: second)
         else {
             return nil
         }
-        let order = (firstIndex, first.index)
-        let otherOrder = (secondIndex, second.index)
+        let order = (firstBlock.index, first.index)
+        let otherOrder = (secondBlock.index, second.index)
         if order < otherOrder {
             return .orderedAscending
         }
         return order > otherOrder ? .orderedDescending : .orderedSame
-    }
-
-    private func entryIndex(of id: LayoutFragmentID) -> Int? {
-        guard let index = positions[Key(id: id.block)],
-            entries[index].version == id.version
-        else {
-            return nil
-        }
-        return index
     }
 
     /// Finds the link at a point.
@@ -2472,507 +1540,12 @@ package final class DocumentLayout {
     /// - Returns: `true` if the parser found the task in the latest text, even if the task is not
     ///   laid out yet.
     func hasTask(markedAt markerStart: Int) -> Bool {
-        entries.contains { entry in
-            sourceRange(of: entry).contains(markerStart)
-                && entry.plan.elements(from: 0).contains { element in
+        core.allBlocks().contains { block in
+            sourceRange(of: block).contains(markerStart)
+                && core.elements(of: block).elements(from: 0).contains { element in
                     element.records.contains { $0.taskMarkerStart == markerStart }
                 }
         }
-    }
-
-    /// Returns a fragment and where it sits.
-    ///
-    /// - Parameters:
-    ///   - index: The fragment's index in the entry's ``Entry/fragments``.
-    ///   - entry: The entry that holds the fragment.
-    /// - Returns: The fragment with its id and its distance from the top of the document.
-    private func place(_ index: Int, of entry: Entry) -> PlacedFragment {
-        let fragment = entry.fragments[index]
-        return PlacedFragment(
-            serial: fragment.serial,
-            id: LayoutFragmentID(
-                block: entry.key.id,
-                version: entry.version,
-                index: entry.firstFragmentIndex + index
-            ),
-            layout: fragment.layout,
-            lineRuns: fragment.lineRuns,
-            top: entry.top + fragment.offset,
-            headingLevel: entry.plan.headingLevel,
-            isMarker: entry.isMarker,
-            card: entry.card
-        )
-    }
-
-    /// Removes parts and returns the first index that moved.
-    private func removeParts(_ ids: [UInt64]) -> Int {
-        let indexes = ids.compactMap { positions[Key(id: $0)] }.sorted(by: >)
-        for index in indexes {
-            let key = entries[index].key
-            positions[key] = nil
-            pending[key] = nil
-            codeHighlighting.forget(entries[index].blockVersion)
-            if let custom = entries[index].custom {
-                customBlockViews.removeViewOfRemovedBlock(custom.serial)
-            }
-            entries.remove(at: index)
-            blockCount -= key.isPlainText ? 0 : 1
-        }
-        guard let first = indexes.last else {
-            return entries.count
-        }
-        reindex(from: first)
-        return first
-    }
-
-    /// Inserts the new parts of a change and returns the first index that moved.
-    ///
-    /// A new part can go on with the text of a changed part above it in the same block, when a card
-    /// split that part.
-    private func insertParts(of change: DocumentContentChange) -> Int {
-        var firstMoved = entries.count
-        var above: (id: UInt64, index: Int)?
-        for part in change.parts {
-            if let last = above, last.index + 1 == part.index,
-                PartID.areInSameBlock(last.id, part.id)
-            {
-                above?.index = part.index
-            } else {
-                above = nil
-            }
-            switch part.change {
-            case .new:
-                let key = Key(id: part.id)
-                var entry = makeEntry(key: key, plan: TextElements(part.elements))
-                entry.partAbove = above.map { Key(id: $0.id) }
-                entries.insert(entry, at: part.index)
-                blockCount += key.isPlainText ? 0 : 1
-                pending[key] = 0
-                firstMoved = min(firstMoved, part.index)
-            case .replaced:
-                above = nil
-            case .elements:
-                above = (part.id, part.index)
-            }
-        }
-        reindex(from: firstMoved)
-        return firstMoved
-    }
-
-    /// Replaces the changed fragments of the parts that the document already had, and returns the
-    /// first index whose place can have changed.
-    ///
-    /// A piece that turns from text into the markers beside a card, or into a card, loses its
-    /// layout. Its earlier text would otherwise still show beside the new card for a frame.
-    ///
-    /// A renderer's view keeps the start of its code, because a stream changes code only at its
-    /// end. After an edit of the code, the block gets a new view. A block inside a list item whose
-    /// box was checked has the same code as before, so it keeps its view.
-    private func updateParts(of change: DocumentContentChange, isEdit: Bool) -> Int {
-        var firstMoved = entries.count
-        var shorterParts: Set<Int> = []
-        for part in change.parts {
-            let framedInk = framesInk(entries[part.index])
-            let customCode =
-                isEdit && entries[part.index].custom != nil
-                ? CodeExcerpt(of: entries[part.index].plan) : nil
-            switch part.change {
-            case .new:
-                if let above = entries[part.index].partAbove, let index = positions[above] {
-                    shorterParts.insert(index)
-                }
-                continue
-            case .replaced:
-                dropFragments(at: part.index)
-                firstMoved = min(firstMoved, part.index)
-                shorterParts.insert(part.index)
-                update(part, fromElement: 0, record: 0)
-            case let .elements(from: element, record: record):
-                update(part, fromElement: element, record: record)
-            }
-            if let customCode, !customCode.isAll(of: entries[part.index].plan) {
-                entries[part.index].isClosed = false
-                if dropCustomBlock(at: part.index) {
-                    firstMoved = min(firstMoved, part.index)
-                }
-            }
-            if framesInk(entries[part.index]) != framedInk {
-                firstMoved = min(firstMoved, part.index)
-            }
-        }
-        for index in shorterParts where entries[index].layoutRevision == nil {
-            entries[index].firstShownRevision = entries[index].revision
-        }
-        return firstMoved
-    }
-
-    private func update(_ part: DocumentContentChange.Part, fromElement element: Int, record: Int) {
-        let index = part.index
-        let highlighted = codeHighlighting.highlightedCode(
-            of: entries[index].blockVersion,
-            in: entries[index].plan,
-            from: record
-        )
-        let shownCode =
-            record <= entries[index].plan.rootRecord ? shownCode(of: entries[index]) : nil
-        entries[index].replacePlan(
-            from: element,
-            with: part.elements,
-            keepingLast: part.sameElementCount
-        )
-        entries[index].revision += 1
-        entries[index].changedElements =
-            part.sameElementCount == 0
-            ? nil
-            : Entry.ChangedElements(
-                revision: entries[index].revision,
-                range: element..<(element + part.elements.count)
-            )
-        let key = entries[index].key
-        if !entries[index].isCustom {
-            pending[key] = min(pending[key] ?? element, element)
-        }
-        if let highlighted, !highlighted.matches(entries[index].plan), dropCodeColors(at: index) {
-            colorsDidChange(at: index, fromLine: 0)
-        }
-        if entries[index].custom != nil, shownCode?.matches(entries[index].plan) != true {
-            customBlockDidChange(at: index, fromRecord: record)
-        }
-    }
-
-    /// Returns the code that a renderer's view shows for a closed block, or `nil` for another
-    /// block.
-    private func shownCode(of entry: Entry) -> CodeExcerpt? {
-        entry.custom.flatMap { custom in
-            custom.isLive ? nil : CodeExcerpt(of: entry.plan)
-        }
-    }
-
-    /// Forgets every block and its layout, so that the next blocks have estimated heights and lay
-    /// out their first screen again, as the blocks of a new document do.
-    ///
-    /// A view that already drew the document keeps it marked as drawn, so a measurement at another
-    /// width still leaves the layout alone.
-    private func forgetBlocks() {
-        resets += 1
-        lastResetRemovedTextAtAnchor = !entries.isEmpty && anchor >= 0 && anchor < height
-        pixelOrigin = 0
-        let dropped = entries
-        entries = []
-        customBlockViews.removeAllViews()
-        Self.release(consume dropped)
-        codeHighlighting.forgetAll()
-        inkOverflow = InkOverflow()
-        formulasShownAsSource = []
-        positions = [:]
-        pending = [:]
-        blockCount = 0
-        hasLayout = false
-        hasFirstScreenLayout = false
-        leftBlocksForFirstScreen = false
-        arrivedWithEstimates = false
-    }
-
-    /// Makes the entry of a new block, which has an estimated height until a view first shows the
-    /// document, and no height after that until it is laid out.
-    private func makeEntry(key: Key, plan: TextElements) -> Entry {
-        defer { nextVersion += 1 }
-        var entry = Entry(key: key, version: nextVersion, plan: plan)
-        if !hasLayout {
-            entry.estimate = estimateHeight(of: entry, elements: 0..<entry.plan.count)
-        }
-        return entry
-    }
-
-    private func reindex(from start: Int) {
-        for index in start..<entries.count {
-            positions[entries[index].key] = index
-        }
-    }
-
-    private func restack(from first: Int) {
-        let start = first > 0 && entries[safe: first - 1]?.isMarker == true ? first - 1 : first
-        for index in start..<max(start, entries.count) {
-            place(at: index)
-        }
-        if let last = entries.last {
-            height = bottom(of: last)
-            if let ink = lowestCoreInk(before: entries.count, reachingBelow: height) {
-                height += Self.clearance(overlap: ink + Self.drawingShift - height)
-            }
-        } else {
-            height = awaitedText.map { estimateHeight(of: $0) } ?? 0
-        }
-    }
-
-    /// Returns the lowest ink of the laid-out fragments whose ink can leave its line, in the blocks
-    /// before an index, if it can reach below a height, or `nil` when no such fragment reaches
-    /// below it.
-    ///
-    /// The fragments that it looks at are those whose boxes end within ``inkOverflow`` of the
-    /// height. A block that waits for its layout below such a fragment leaves the fragment's ink
-    /// where it lies, so the ink can reach past that block and past the bottom of the last block.
-    ///
-    /// The search stops at the nearest block that has height and ink at its top, such as a frame or
-    /// a first laid-out fragment with ink, because the document placed that block clear of every
-    /// ink above it. Placing every block of a document thus looks at each block a bounded number of
-    /// times.
-    private func lowestCoreInk(before end: Int, reachingBelow height: CGFloat) -> CGFloat? {
-        guard inkOverflow.below > 0 else {
-            return nil
-        }
-        var lowest: CGFloat?
-        for entry in entries[..<end].reversed() {
-            guard bottom(of: entry) + inkOverflow.below > height else {
-                break
-            }
-            for fragment in entry.fragments.reversed() {
-                let top = entry.top + fragment.offset
-                guard top + fragment.layout.height + inkOverflow.below > height else {
-                    break
-                }
-                if fragment.layout.inkCanLeaveItsLine, let ink = fragment.layout.verticalInkExtent {
-                    lowest = max(lowest ?? ink.upperBound + top, ink.upperBound + top)
-                }
-            }
-            if entry.height > 0, topInk(of: entry, at: entry.top) != nil {
-                break
-            }
-        }
-        return lowest
-    }
-
-    /// Sets a block's content width from its fragments, and widens ``inkOverflow`` to their ink.
-    private func measureFragments(at index: Int) {
-        entries[index].measureContentWidth()
-        for fragment in entries[index].fragments {
-            include(fragment.layout)
-        }
-    }
-
-    /// Updates a block's content width and widens ``inkOverflow`` after the block took new
-    /// fragments, in place of those with `removedLayouts`.
-    private func measureFragments(
-        at index: Int,
-        adding addedFragments: some Sequence<Fragment>,
-        removing removedLayouts: [any LayoutFragment] = []
-    ) {
-        entries[index].measureContentWidth(adding: addedFragments, removing: removedLayouts)
-        for fragment in addedFragments {
-            include(fragment.layout)
-        }
-    }
-
-    /// Widens ``inkOverflow`` to a fragment and records its open formulas that show their source.
-    private func include(_ layout: any LayoutFragment) {
-        inkOverflow.include(layout)
-        formulasShownAsSource.formUnion(layout.openFormulasShownAsSource)
-    }
-
-    /// Moves a block to follow the block above it in the style of its layout.
-    ///
-    /// Markers that are higher than the first line of their card start above the card.
-    private func place(at index: Int) {
-        entries[index].top = placedTop(at: index)
-        if entries[index].isMarker, !entries[index].fragments.isEmpty {
-            let offset = markerOffset(at: index)
-            entries[index].top += min(0, offset)
-            entries[index].fragments[0].offset = max(0, offset)
-        }
-        let hasMarker = index > 0 && entries[index - 1].isMarker
-        entries[index].markerHeight =
-            hasMarker ? entries[index - 1].height + min(0, markerOffset(at: index - 1)) : 0
-    }
-
-    /// Returns the index of the block below which a block goes, or `nil` for the first block.
-    ///
-    /// Markers beside a card take no room of their own, so the card goes below the block above
-    /// them.
-    private func indexAbove(_ index: Int) -> Int? {
-        let above = index > 0 && entries[index - 1].isMarker ? index - 2 : index - 1
-        return above >= 0 ? above : nil
-    }
-
-    /// Returns how far the markers beside a card lie below the top of the card, so that their
-    /// baseline is that of the card's first line.
-    ///
-    /// That line is the name of the language, or the first line of code when the card has no row
-    /// with the language. Beside a table, it is the first line of the header row. Beside a
-    /// renderer's view, the markers start at the top of the view.
-    private func markerOffset(at index: Int) -> CGFloat {
-        guard let marker = entries[index].fragments.first?.layout.lines.first,
-            let card = entries[safe: index + 1], !card.isCustom
-        else {
-            return 0
-        }
-        let style = styleReference(of: card).style
-        let baseline: CGFloat
-        if let header = style.codeHeader, card.plan.rootKind == .code {
-            baseline = header.baseline
-        } else if let line = card.fragments.first?.layout.lines.first {
-            baseline = padding(of: card).top + line.baseline
-        } else {
-            return 0
-        }
-        return (baseline - marker.baseline).rounded()
-    }
-
-    /// Returns the top of a block that follows the block above it in the style of its layout.
-    ///
-    /// The block moves down by whole points where ink would reach into the ink above it, as
-    /// ``inkClearance(above:at:)`` describes. Markers beside a card start at the top of the card.
-    /// If their baseline puts them above it, the card moves down to leave room for them.
-    private func placedTop(at index: Int) -> CGFloat {
-        if entries[index].isMarker, index + 1 < entries.count {
-            let card = entries[index + 1]
-            return placedTop(at: index + 1) - (card.height > 0 ? padding(of: card).top : 0)
-        }
-        var top = indexAbove(index).map { bottom(of: $0) } ?? 0
-        if entries[index].height > 0 {
-            if top > 0,
-                let above = entries[..<index].last(where: { $0.height > 0 && !$0.isMarker })
-            {
-                top += spacing(below: above, in: styleReference(of: entries[index]))
-            }
-            if index > 0, entries[index - 1].isMarker {
-                top += max(0, -markerOffset(at: index - 1))
-            }
-            top += padding(of: entries[index]).top
-            top += inkClearance(above: index, at: top)
-        }
-        return top
-    }
-
-    /// Returns the space below a block in a style, which for a block that a renderer's view shows
-    /// is the one between any two blocks.
-    private func spacing(below entry: Entry, in reference: StyleReference) -> CGFloat {
-        entry.isCustom || entry.key.isPlainText
-            ? reference.spacingBelow.other : reference.spacingBelow.value(of: entry.plan)
-    }
-
-    /// Returns the whole points that a block moves down by so that ink stays clear of the ink above
-    /// it, if the block were placed at a height.
-    ///
-    /// The ink of a block of text is the ink of its first or its last fragment, once that fragment
-    /// is laid out. A card, a renderer's view and a block with a background count as ink across
-    /// their frames, and so does a block above whose last fragment is not laid out yet. The ink of
-    /// a fragment in an earlier block counts too where it reaches past the blocks in between, as it
-    /// can while they wait for their layout. The top of the document counts as ink above the first
-    /// block. The block moves only when the ink of a fragment on one side can leave its line, as
-    /// ``distance(from:to:)`` keeps the fragments of a block apart.
-    private func inkClearance(above index: Int, at top: CGFloat) -> CGFloat {
-        guard let lower = topInk(of: entries[index], at: top) else {
-            return 0
-        }
-        let above = indexAbove(index)
-        var upper =
-            above.map { above in
-                bottomInk(of: entries[above]) ?? InkEdge(y: bottom(of: above), isCore: false)
-            } ?? InkEdge(y: 0, isCore: false)
-        if let ink = lowestCoreInk(before: above.map { $0 + 1 } ?? 0, reachingBelow: lower.y),
-            ink > upper.y
-        {
-            upper = InkEdge(y: ink, isCore: true)
-        }
-        guard upper.isCore || lower.isCore else {
-            return 0
-        }
-        return Self.clearance(overlap: upper.y - lower.y)
-    }
-
-    /// Returns the highest ink of a block if it were placed at a height, or `nil` when the block
-    /// has no laid-out fragment.
-    ///
-    /// The ink is that of the first laid-out fragment, also when fragments before it wait for their
-    /// layout, because ink from above can reach past the space that the document keeps for them.
-    private func topInk(of entry: Entry, at top: CGFloat) -> InkEdge? {
-        if framesInk(entry) {
-            return InkEdge(y: top - padding(of: entry).top, isCore: false)
-        }
-        return entry.fragments.first.flatMap { first in
-            first.layout.verticalInkExtent.map { ink in
-                InkEdge(
-                    y: top + first.offset + ink.lowerBound,
-                    isCore: first.layout.inkCanLeaveItsLine
-                )
-            }
-        }
-    }
-
-    /// Returns the lowest ink of a block, or `nil` when its last fragment is not laid out.
-    private func bottomInk(of entry: Entry) -> InkEdge? {
-        if framesInk(entry) {
-            return InkEdge(y: bottom(of: entry), isCore: false)
-        }
-        guard entry.firstFragmentIndex + entry.fragments.count == entry.plan.count,
-            let last = entry.fragments.last, let ink = last.layout.verticalInkExtent
-        else {
-            return nil
-        }
-        return InkEdge(
-            y: entry.top + last.offset + ink.upperBound,
-            isCore: last.layout.inkCanLeaveItsLine
-        )
-    }
-
-    /// Returns whether a block counts as ink across its frame, as a card, a renderer's view
-    /// and a block with a background do.
-    ///
-    /// A block that a change turns into one or out of one moves, so that its frame stays clear of
-    /// the ink above it.
-    private func framesInk(_ entry: Entry) -> Bool {
-        entry.isCustom || entry.cardKind != nil
-            || hasBackground(entry, in: styleReference(of: entry))
-    }
-
-    /// Returns whether a block draws a background behind its text and its padding in a style, as
-    /// ``backgrounds(in:)`` finds it.
-    private func hasBackground(_ entry: Entry, in reference: StyleReference) -> Bool {
-        !entry.isCustom && !entry.key.isPlainText && entry.plan.rootKind != .code
-            && reference.style.blockBackground.value(of: entry.plan) != nil
-    }
-
-    /// Returns the padding around a block's text, which a block that a renderer's view shows
-    /// does not have.
-    ///
-    /// The core draws ink such as a tall stack of accents past the box of its text. In a block with
-    /// a background and in a code block or a display formula on a card, the padding grows by whole
-    /// points at an edge where the ink does so. The background or the card then holds all of the
-    /// block's ink, and the style's padding stays between them. Ink that joins the lines around it,
-    /// which ``LayoutFragment/clearInkExtent`` leaves out, uses the style's padding instead. The
-    /// bottom padding is at least large enough for ink that drawing moves down by ``drawingShift``.
-    private func padding(of entry: Entry) -> BlockPadding {
-        guard !entry.isCustom else {
-            return .zero
-        }
-        let reference = styleReference(of: entry)
-        var padding = reference.blockPadding.value(of: entry.plan)
-        guard
-            hasBackground(entry, in: reference) || entry.cardKind == .code
-                || entry.wideFormula != nil
-        else {
-            return padding
-        }
-        if let first = entry.fragments.first, first.layout.inkCanLeaveItsLine,
-            let ink = first.layout.verticalInkExtent
-        {
-            let clearInk = first.layout.clearInkExtent?.lowerBound ?? .infinity
-            padding.top += max(
-                Self.clearance(overlap: -(first.offset + clearInk)),
-                Self.clearance(overlap: -(first.offset + ink.lowerBound) - padding.top)
-            )
-        }
-        if let last = entry.fragments.last, last.layout.inkCanLeaveItsLine,
-            let ink = last.layout.verticalInkExtent
-        {
-            let clearInk = last.layout.clearInkExtent?.upperBound ?? -.infinity
-            let overlap = last.offset + ink.upperBound - entry.height
-            padding.bottom += max(
-                Self.clearance(overlap: last.offset + clearInk - entry.height),
-                Self.clearance(overlap: overlap + Self.drawingShift - padding.bottom)
-            )
-        }
-        return padding
     }
 
     /// Returns the card that a part of a fragment lies on.
@@ -2990,14 +1563,13 @@ package final class DocumentLayout {
                 columns: max(0, formulaCard.frame.minX)..<formulaCard.frame.maxX
             )
         }
-        guard let id = fragment.card, let position = positions[Key(id: id.block)],
-            let kind = entries[position].cardKind
+        guard let id = fragment.card, let block = core.block(id.block),
+            let kind = CardKind(block.card), let style = block.coreStyle
         else {
             return nil
         }
-        let entry = entries[position]
-        let background = kind.background(in: styleReference(of: entry).style)
-        let card = cardExtent(of: entry)
+        let background = kind.background(in: style.text.style)
+        let card = card(of: block).extent
         let left = max(0, card.lowerBound + (background?.borderWidth(on: .left) ?? 0))
         let right = card.upperBound - (background?.borderWidth(on: .right) ?? 0)
         return CardInterior(id: id, columns: left..<max(left, right))
@@ -3009,7 +1581,7 @@ package final class DocumentLayout {
     /// - Returns: The number of elements with those that are not laid out yet, or 0 if the document
     ///   has no block with the id.
     func elementCount(ofBlock id: UInt64) -> Int {
-        positions[Key(id: id)].map { entries[$0].plan.count } ?? 0
+        core.block(id)?.element_count ?? 0
     }
 
     /// Returns what VoiceOver reads for a cell in the first row of a table, which may not be laid
@@ -3022,16 +1594,12 @@ package final class DocumentLayout {
     ///   removed or replaced the table.
     func headerText(ofColumn column: Int, inTableWithRow id: LayoutFragmentID) -> AccessibilityText?
     {
-        guard let index = entryIndex(of: id),
-            let header = entries[index].plan.sharedElements(from: 0, to: 1).first
+        guard let block = core.block(of: id), let style = block.coreStyle,
+            let header = core.element(0, ofBlock: block.id)
         else {
             return nil
         }
-        return AccessibilityText(
-            ofColumn: column,
-            in: header,
-            style: styleReference(of: entries[index]).core
-        )
+        return AccessibilityText(ofColumn: column, in: header, style: style.text)
     }
 
     /// Finds out how far the card of a code block or a table scrolls to show a rectangle of its
@@ -3051,13 +1619,13 @@ package final class DocumentLayout {
         on card: CardInterior,
         scrolledBy offset: CGFloat
     ) -> CGFloat {
-        guard let position = positions[Key(id: card.id.block)] else {
+        guard let block = core.block(card.id.block) else {
             return offset
         }
         let toLeftEdge = rect.minX - card.columns.lowerBound
         let toRightEdge = rect.maxX - card.columns.upperBound
-        let content = content(of: entries[position])
-        let extent = cardExtent(of: entries[position])
+        let shown = self.card(of: block)
+        let (content, extent) = (shown.content, shown.extent)
         let fits = toRightEdge <= toLeftEdge
         let isRightToLeft = content.lowerBound < extent.lowerBound
         let nearest =
@@ -3069,80 +1637,12 @@ package final class DocumentLayout {
         return min(max(nearest, first), last)
     }
 
-    /// Returns the style of a block's layout.
-    ///
-    /// A block that shows a renderer's view, and a block without fragments, take the latest
-    /// ``style``.
-    private func styleReference(of entry: Entry) -> StyleReference {
-        if entry.keepsItsStyle, let fragmentsStyle = entry.fragmentsStyle {
-            return fragmentsStyle
-        }
-        return styleReference
-    }
-
-    /// Returns the distance in points from the top of the document to the end of a block's padding.
-    ///
-    /// A block without height has no padding. The view of a renderer ends no higher than the
-    /// markers beside it, so that the block below never overlaps them.
-    private func bottom(of index: Int) -> CGFloat {
-        bottom(of: entries[index])
-    }
-
-    private func bottom(of entry: Entry) -> CGFloat {
-        let paddingBelow = entry.height > 0 ? padding(of: entry).bottom : 0
-        return max(entry.top + entry.height + paddingBelow, markerBottom(of: entry))
-    }
-
-    /// Returns the distance in points from the top of the document to the end of a block without
-    /// its padding, or of the markers beside it if they reach further down.
-    ///
-    /// It never falls from one block to the next, so a search for the first block in an area can
-    /// divide the blocks by it.
-    private func contentBottom(of entry: Entry) -> CGFloat {
-        max(entry.top + entry.height, markerBottom(of: entry))
-    }
-
-    /// Returns the distance in points from the top of the document to the end of the markers beside
-    /// a card or a renderer's view, or to the top of a block without them.
-    ///
-    /// A card that is not laid out yet takes no room, and neither do its markers.
-    private func markerBottom(of entry: Entry) -> CGFloat {
-        guard entry.markerHeight > 0, entry.isCustom || entry.height > 0 else {
-            return entry.top
-        }
-        return entry.top - (entry.height > 0 ? padding(of: entry).top : 0) + entry.markerHeight
-    }
-
-    /// Makes the results of the layout jobs that run now stale, and stops the job for the rest of
-    /// the document.
-    ///
-    /// The next job then takes the blocks near the visible area alone, and the jobs after it
-    /// size themselves by the text that waits from then on.
-    private func startLayoutGeneration() {
-        layoutGeneration += 1
-        job?.cancel()
-        mostPendingText = 0
-        lastJobTookNearBlocksAlone = false
-        dueFarKeys = []
-    }
-
-    /// Lays out every built-in block again in layout jobs, from its first fragment.
-    ///
-    /// Each block keeps its fragments until a job's results replace them.
-    private func invalidateLayout() {
-        startLayoutGeneration()
-        for index in entries.indices where !entries[index].isCustom {
-            pending[entries[index].key] = 0
-        }
-        startJob()
-    }
-
     /// Whether the document has blocks that a view should lay out before it first draws them.
     ///
     /// This is `true` until a view first lays out the document, while nothing of it is laid out or
     /// ``layoutFromTop()`` left blocks with estimated heights.
     package var needsFirstLayout: Bool {
-        !hasFirstScreenLayout && !entries.isEmpty && (!hasLayout || leftBlocksForFirstScreen)
+        state.needs_first_layout
     }
 
     /// Returns whether a view should lay out the visible area before it draws it.
@@ -3159,20 +1659,9 @@ package final class DocumentLayout {
     /// - Returns: `true` if the view should call ``ensureLayout(in:followsAnchor:)`` before it
     ///   draws.
     package func needsLayout(in visible: Range<CGFloat>) -> Bool {
-        if waitsForFirstScreen {
-            return false
-        }
-        if needsFirstLayout {
-            return true
-        }
-        var index = entries.partitioningIndex { contentBottom(of: $0) > visible.lowerBound }
-        while index < entries.count, entries[index].top < visible.upperBound {
-            if showsEstimate(entries[index], in: visible) {
-                return true
-            }
-            index += 1
-        }
-        return false
+        core.read(false) {
+            rmd_document_layout_needs_layout($0, visible.lowerBound, visible.upperBound, $1)
+        } || core.hasFailed
     }
 
     /// Returns whether every built-in block in an area shows fragments of its current revision in
@@ -3185,53 +1674,9 @@ package final class DocumentLayout {
     /// - Returns: `false` if a block in the area shows earlier fragments, fragments in an earlier
     ///   style, or an estimated height.
     package func hasCurrentLayout(in visible: Range<CGFloat>) -> Bool {
-        var index = entries.partitioningIndex { contentBottom(of: $0) > visible.lowerBound }
-        while index < entries.count, entries[index].top < visible.upperBound {
-            let entry = entries[index]
-            if !entry.isCustom,
-                entry.layoutRevision != entry.revision
-                    || styleReference(of: entry) !== styleReference
-                    || showsEstimate(entry, in: visible)
-            {
-                return false
-            }
-            index += 1
+        core.read(false) {
+            rmd_document_layout_has_current_layout($0, visible.lowerBound, visible.upperBound, $1)
         }
-        return true
-    }
-
-    /// Returns whether the visible area shows fragments of a block that are not laid out and so
-    /// have only an estimated height.
-    ///
-    /// A block that is not laid out at all counts only if its estimated height is more than zero. A
-    /// block that a change adds after the first layout has no height until a job lays it out, unless
-    /// it takes the place of text that showed.
-    private func showsEstimate(_ entry: Entry, in visible: Range<CGFloat>) -> Bool {
-        guard !entry.isCustom else {
-            return false
-        }
-        guard let first = entry.fragments.first, let last = entry.fragments.last else {
-            return entry.estimate > 0
-        }
-        let shownTop = max(visible.lowerBound, entry.top)
-        let shownBottom = min(visible.upperBound, entry.top + entry.height)
-        if entry.firstFragmentIndex > 0, shownTop < entry.top + first.offset {
-            return true
-        }
-        return entry.isPartial && shownBottom > entry.top + last.offset + last.layout.height
-    }
-
-    /// Returns whether a part that is not laid out can hold text that the part above it still shows.
-    ///
-    /// The part above shows its earlier text until a job lays it out again, and the job lays out
-    /// the new part too. A frame before that would show the text twice.
-    private func takesTextFromAbove(at index: Int) -> Bool {
-        guard entries[index].layoutRevision == nil, let above = entries[index].partAbove,
-            let source = positions[above].map({ entries[$0] })
-        else {
-            return false
-        }
-        return source.layoutRevision != nil && source.layoutRevision != source.revision
     }
 
     /// Lays out blocks from the top on the main actor while ``synchronousBudget`` lasts, before a
@@ -3248,86 +1693,28 @@ package final class DocumentLayout {
     /// parse off the main actor, whose estimated heights add up to the height that the document
     /// kept while it waited for them.
     package func layoutFromTop() {
-        guard needsFirstLayout, !arrivedWithEstimates else {
+        guard !putsAside({ $0.layoutFromTop() }), needsFirstLayout, state.goes_on_from_top else {
             return
         }
-        let anchorLocation = locateAnchor()
-        let clock = ContinuousClock()
-        let deadline = firstLayoutDeadline(from: clock.now)
         let recentBlocks = recentBlockLayouts?.blocks(under: layoutConditions)
-        for index in entries.indices
-        where pending[entries[index].key] != nil && entries[index].layoutRevision == nil
-            && !entries[index].isCustom
-        {
-            let work = work(at: index, fromElement: 0, sharesElements: true, measuring: .none)
-            guard
-                let result = Self.recentLayout(work, in: recentBlocks)
-                    ?? firstLayout(work, sharingWith: recentBlocks, while: { clock.now < deadline })
-            else {
-                break
-            }
-            pending[work.key] = nil
-            Self.release(install(consume result, at: index))
+        let earlierBytes = callbacks.byteCount
+        let change = whileTimeLasts(until: firstLayoutDeadline(from: ContinuousClock().now)) {
+            core.change { rmd_document_layout_layout_from_top($0, recentBlocks?.pointer, $1) }
         }
-        leftBlocksForFirstScreen = entries.contains {
-            !$0.isCustom && ($0.layoutRevision == nil || $0.isPartial)
-        }
-        restack(from: 0)
-        report(anchorLocation)
-        startJob()
+        recentBlocks?.didAdd(callbacks.byteCount - earlierBytes)
+        report(change)
+        endChange()
     }
 
-    /// Returns the layout that another view of the frame made for the same work, or `nil` without
-    /// one.
-    ///
-    /// The columns of a table can depend on its earlier rows, so a table that this document
-    /// measured before has none.
-    private static func recentLayout(
-        _ work: Work,
-        in blocks: RecentBlockLayouts.Blocks?
-    ) -> BlockLayoutResult? {
-        guard let blocks, work.table?.measured == nil else {
-            return nil
-        }
-        return blocks.block(
-            elements: work.elements,
-            codeColors: work.codeColors,
-            cardInsets: work.cardInsets,
-            availableTableWidth: work.table?.availableWidth
-        ).map { BlockLayoutResult(work, $0) }
-    }
-
-    /// Lays out a whole block for the first frame and keeps it for the other views of the frame.
-    ///
-    /// - Returns: The layout, or `nil` if the time ends before the last fragment or if a fragment
-    ///   is too long to lay out on the main actor.
-    private func firstLayout(
-        _ work: Work,
-        sharingWith blocks: RecentBlockLayouts.Blocks?,
-        while hasTime: () -> Bool
-    ) -> BlockLayoutResult? {
-        let result = Self.layout(
-            work,
-            at: Placement(isInFrame: true),
-            width: width,
-            style: styleReference.core,
-            while: hasTime
-        )
-        guard result.isComplete else {
-            return nil
-        }
-        if work.table?.measured == nil {
-            blocks?.keep(
-                RecentBlockLayouts.Block(
-                    fragments: result.fragments,
-                    table: result.table,
-                    availableTableWidth: work.table?.availableWidth,
-                    codeColors: work.codeColors,
-                    cardInsets: work.cardInsets
-                )
-            )
-        }
-        return result
+    /// Calls the core, which goes on with more blocks than the visible ones until a deadline.
+    private func whileTimeLasts<Result>(
+        until deadline: ContinuousClock.Instant,
+        _ body: () -> Result
+    ) -> Result {
+        let clock = ContinuousClock()
+        callbacks.shouldContinue = { clock.now < deadline }
+        defer { callbacks.shouldContinue = { false } }
+        return body()
     }
 
     /// Lays out the fragments in the visible area on the main actor.
@@ -3357,197 +1744,77 @@ package final class DocumentLayout {
     ///     at the top of the area or below it. Pass `true` only from a view that scrolls by the
     ///     distance that ``onChange`` reports. A fixed area keeps the default, `false`.
     package func ensureLayout(in visible: Range<CGFloat>, followsAnchor: Bool = false) {
-        if firstScreenFollowsGeneration == layoutGeneration, startFirstScreenJob(in: visible) {
+        guard !putsAside({ $0.ensureLayout(in: visible, followsAnchor: followsAnchor) }) else {
             return
         }
-        frameRowCounts = [:]
-        let isFirstScreen = !hasFirstScreenLayout
-        hasFirstScreenLayout = true
-        let anchorLocation =
-            followsAnchor ? locateAnchor(visibleBottom: visible.upperBound) : locateAnchor()
-        let followedAnchor = followsAnchor ? anchorLocation : nil
-        let requested = visible
-        let clock = ContinuousClock()
-        let deadline =
-            isFirstScreen && !arrivedWithEstimates
-            ? firstLayoutDeadline(from: clock.now) : clock.now
-        var firstChange: Int? = isFirstScreen ? 0 : nil
-        var visible = visible
-        let firstShown = entries.partitioningIndex { contentBottom(of: $0) > visible.lowerBound }
-        let anchored = followedAnchor?.key.flatMap { positions[$0] }
-        let start = max(firstShown, anchored ?? firstShown)
-        func layoutVisibleBlocks() {
-            var index = start
-            while index < entries.count {
-                if let firstChange, firstChange < index {
-                    place(at: index)
+        var options = RmdVisibleAreaOptions(
+            longest_element: Self.largestSynchronousElement,
+            follows_anchor: followsAnchor,
+            is_shared: showsInSeveralViews
+        )
+        let now = ContinuousClock().now
+        let deadline = state.goes_on_from_top ? firstLayoutDeadline(from: now) : now
+        report(
+            whileTimeLasts(until: deadline) {
+                core.change {
+                    rmd_document_layout_layout_visible(
+                        $0,
+                        visible.lowerBound,
+                        visible.upperBound,
+                        &options,
+                        $1
+                    )
                 }
-                guard entries[index].top < visible.upperBound else {
-                    break
-                }
-                if layoutVisibleElements(at: index, in: &visible, anchor: followedAnchor) {
-                    firstChange = firstChange ?? index
-                }
-                index += 1
             }
-        }
-        layoutVisibleBlocks()
-        var index = start - 1
-        var movesVisibleArea = false
-        while index >= 0, index + 1 < entries.count, hasLayoutOfTop(entries[index + 1]),
-            entries[index].top + entries[index].height > visible.lowerBound
-        {
-            let topBelow = entries[index + 1].top
-            if layoutElementsAboveAnchor(at: index, in: visible) {
-                place(at: index)
-                place(at: index + 1)
-                let shift = entries[index + 1].top - topBelow
-                visible = (visible.lowerBound + shift)..<(visible.upperBound + shift)
-                firstChange = min(firstChange ?? index, index)
-                movesVisibleArea = movesVisibleArea || shift != 0
-            }
-            index -= 1
-        }
-        if visible.lowerBound < requested.lowerBound,
-            let grown = growEstimatedSpace(
-                above: start,
-                in: visible,
-                by: requested.lowerBound - visible.lowerBound
-            )
-        {
-            visible = requested
-            firstChange = min(firstChange ?? grown, grown)
-            movesVisibleArea = true
-        }
-        if movesVisibleArea, let firstChange {
-            for index in (firstChange + 1)..<max(firstChange + 1, start) {
-                place(at: index)
-            }
-            layoutVisibleBlocks()
-        }
-        index = 0
-        while index < entries.count, clock.now < deadline {
-            if pending[entries[index].key] != nil, entries[index].earlierWidth == nil {
-                layoutNow(at: index) { clock.now < deadline }
-            }
-            index += 1
-        }
-        if let firstChange {
-            restack(from: firstChange)
-            report(anchorLocation)
-        }
-        startJob()
+        )
+        startFirstScreenJob()
+        endChange()
     }
 
-    /// Starts a job that lays out the blocks from a screen above the visible area to a screen below
-    /// it, ahead of the job for the rest of the document, and does the same around
-    /// ``scrollEndArea``.
+    /// Starts the job that lays out the visible blocks ahead of the job for the rest of the
+    /// document, if the document has one.
     ///
     /// The blocks of a parse off the main actor arrive with this job, because laying out a screen
     /// of text on the main actor and drawing it would take more than a frame together with their
     /// arrival. A view draws nothing of the document until the job ends, and the job's results wait
     /// for the next frame, so that the frame the blocks arrive in draws nothing.
-    ///
-    /// Each area reaches a screen beyond what the view shows on each side, because exact heights
-    /// move the text. A view that keeps showing the end of the document shows more of the text
-    /// above when they are smaller than the estimates.
-    ///
-    /// A block goes into the job only if its first fragment reaches into an area, because the job
-    /// lays out each block from its first fragment and stops at the end of the area. A block that
-    /// an area meets deeper inside keeps its estimated height, and the view lays out its visible
-    /// fragments on the main actor once the job ends. A block that the job for the rest of the
-    /// document lays out already goes into this job too, because that job can take much longer. If
-    /// that job has an earlier text of the block, the block does not take its layout, because
-    /// ``pending`` no longer holds what changed since.
-    ///
-    /// - Parameter visible: The visible heights, in points from the top of the document.
-    /// - Returns: Whether a job started, which it does not when no block needs one.
-    private func startFirstScreenJob(in visible: Range<CGFloat>) -> Bool {
-        var areas: [Range<CGFloat>] = []
-        let shown = [visible, scrollEndArea].compactMap { $0 }.filter { !$0.isEmpty }
-        for area in shown.sorted(by: { $0.lowerBound < $1.lowerBound }) {
-            let screen = area.upperBound - area.lowerBound
-            let lower = area.lowerBound - screen
-            let upper = area.upperBound + screen
-            if let last = areas.last, lower <= last.upperBound {
-                areas[areas.count - 1] = last.lowerBound..<max(last.upperBound, upper)
-            } else {
-                areas.append(lower..<upper)
-            }
+    private func startFirstScreenJob() {
+        guard let job = takeJob(isFirstScreen: true) else {
+            return
         }
-        var work: [(work: Work, height: CGFloat)] = []
-        var next = 0
-        for area in areas {
-            var index = max(
-                next,
-                entries.partitioningIndex { contentBottom(of: $0) > area.lowerBound }
-            )
-            while index < entries.count, entries[index].top < area.upperBound {
-                let key = entries[index].key
-                let top = entries[index].top
-                if !entries[index].isCustom, entries[index].layoutRevision == nil,
-                    pending[key, default: 0] == 0,
-                    top >= area.lowerBound || entries[index].plan.count < 2
-                        || top + fragmentTop(1, ofEntryAt: index) > area.lowerBound
-                {
-                    work.append(
-                        (
-                            self.work(
-                                at: index,
-                                fromElement: 0,
-                                preparesDrawing: true,
-                                measuring: .rows(height: area.upperBound - top)
-                            ),
-                            area.upperBound - top
-                        )
-                    )
-                    pending[key] = nil
-                    entries[index].firstShownRevision = entries[index].revision
-                }
-                index += 1
-            }
-            next = index
-        }
-        guard !work.isEmpty else {
-            return false
-        }
-        let generation = layoutGeneration
-        firstScreenGeneration = generation
-        let width = width
-        let style = styleReference.core
+        let core = core
+        firstScreenGeneration = job.generation
         schedule { [weak self] in
             Task {
-                let results = await BackgroundRelease.shared.pausing {
-                    await Self.layout(work, width: width, style: style)
-                }
-                if self?.layoutGeneration == generation {
-                    self?.readyFirstScreenGeneration = generation
+                await BackgroundRelease.shared.pausing { await job.run() }
+                if self?.core === core, self?.state.generation == job.generation {
+                    self?.readyFirstScreenGeneration = job.generation
                 }
                 self?.nextFrame { [weak self] in
-                    self?.finishFirstScreen(results, generation: generation)
+                    self?.finishFirstScreen(job, of: core)
                 }
             }
         }
-        return true
     }
 
-    private func finishFirstScreen(_ results: [BlockLayoutResult], generation: UInt64) {
-        if firstScreenGeneration == generation {
+    private func finishFirstScreen(_ job: CoreLayoutJob, of core: CoreDocumentLayout) {
+        guard core === self.core else {
+            return
+        }
+        if firstScreenGeneration == job.generation {
             firstScreenGeneration = nil
         }
-        if readyFirstScreenGeneration == generation {
+        if readyFirstScreenGeneration == job.generation {
             readyFirstScreenGeneration = nil
         }
-        install(results, generation: generation)
+        install(job)
         nextFrame { [weak self] in
-            guard let self, firstScreenGeneration != generation,
-                firstScreenFollowsGeneration == generation
-            else {
+            guard let self, core === self.core else {
                 return
             }
-            firstScreenFollowsGeneration = nil
+            core.record { rmd_document_layout_did_show_first_screen($0, job.generation) }
         }
-        startJob()
+        endChange()
         resumeIdleWaiters()
     }
 
@@ -3560,1401 +1827,91 @@ package final class DocumentLayout {
         return own
     }
 
-    /// Lays out the elements of a block that the visible area shows with estimated heights, from
-    /// where the visible area starts to where it ends.
-    ///
-    /// The new fragments take the style of the block's fragments, or the latest style if it has
-    /// none, so the block keeps its place and its padding until a job lays it out in the latest
-    /// style. The new fragments take the places that their elements have now, so the visible text
-    /// does not move. If the visible area starts in fragments that are laid out, the new fragments
-    /// follow them. The area also starts in a laid-out fragment whose ink reaches into it below the
-    /// fragment's box.
-    ///
-    /// If the visible area starts above the laid-out fragments and reaches them or the ink that
-    /// rises from the first of them, and the anchor that it follows lies in those fragments, the
-    /// new fragments go above them from the bottom up. They stop once they fill the visible space
-    /// above the laid-out fragments or reach an element too long to lay out on the main actor. The
-    /// laid-out fragments then follow the new ones, so the text in view stays in place, and the
-    /// visible area moves with the anchor. If it then ends below the laid-out fragments, more
-    /// fragments follow them to its end. An area that reaches only that ink does the same without
-    /// an anchor, and keeps its place, so the fragment that draws the ink stays laid out.
-    ///
-    /// Otherwise the new fragments replace the block's fragments, and the part of the block above
-    /// them keeps its height as an estimate, so a block that the visible area meets deep inside
-    /// does not lay out everything above on the main actor. The next job lays out the whole block.
-    ///
-    /// If several views in a window show the document, a block keeps the fragments of its current
-    /// revision, because another view can show them. The visible area then keeps its estimated
-    /// height until the job lays out the whole block.
-    ///
-    /// - Parameters:
-    ///   - index: The index of the block's entry.
-    ///   - visible: The visible heights, in points from the top of the document. If the anchor
-    ///     moves with the block's laid-out fragments, the heights move with it.
-    ///   - anchor: Where the anchor was before this layout, or `nil` if the visible area does
-    ///     not follow the anchor.
-    /// - Returns: Whether the block got new fragments.
-    private func layoutVisibleElements(
-        at index: Int,
-        in visible: inout Range<CGFloat>,
-        anchor: AnchorLocation?
-    ) -> Bool {
-        guard !entries[index].isCustom,
-            entries[index].layoutRevision == nil || showsEstimate(entries[index], in: visible),
-            !takesTextFromAbove(at: index)
-        else {
-            return false
-        }
-        let key = entries[index].key
-        let elementCount = entries[index].plan.count
-        let blockTop = entries[index].top
-        let fragmentsStyle = styleReference(of: entries[index])
-        let firstElement = entries[index].firstFragmentIndex
-        let fragmentRange = firstElement..<(firstElement + entries[index].fragments.count)
-        let hasCurrentFragments = entries[index].layoutRevision == entries[index].revision
-        let visibleTop = visible.lowerBound
-        func inkReachesVisibleArea(_ element: Int) -> Bool {
-            guard hasCurrentFragments, fragmentRange.contains(element) else {
-                return false
-            }
-            let placed = entries[index].fragments[element - firstElement]
-            let ink = placed.layout.verticalInkExtent?.upperBound ?? 0
-            return blockTop + placed.offset + ink > visibleTop
-        }
-        var startElement = (0..<max(0, elementCount - 1)).partitioningIndex {
-            blockTop + fragmentTop($0 + 1, ofEntryAt: index) > visibleTop
-        }
-        if hasCurrentFragments {
-            var element = min(startElement, fragmentRange.upperBound) - 1
-            while element >= firstElement {
-                let placed = entries[index].fragments[element - firstElement]
-                let reach = placed.offset + placed.layout.advance + inkOverflow.belowAdvance
-                guard blockTop + reach > visibleTop else {
-                    break
-                }
-                if inkReachesVisibleArea(element) {
-                    startElement = element
-                }
-                element -= 1
-            }
-        }
-        let extendsFragments = hasCurrentFragments && fragmentRange.contains(startElement)
-        if extendsFragments {
-            startElement = fragmentRange.upperBound
-        } else if hasCurrentFragments, showsInSeveralViews {
-            return false
-        }
-        let rise = min(0, entries[index].fragments.first?.layout.verticalInkExtent?.lowerBound ?? 0)
-        let firstTop = entries[index].fragments.first?.offset ?? 0
-        let reachesFragments =
-            hasCurrentFragments && !fragmentRange.isEmpty && startElement < firstElement
-            && blockTop + firstTop + rise < visible.upperBound
-        let followsFragments =
-            anchor?.followsFragments(of: key, version: entries[index].version) == true
-        if reachesFragments, followsFragments || blockTop + firstTop >= visible.upperBound {
-            let space = blockTop + firstTop - visible.lowerBound
-            let filled = layoutElementsUpward(at: index, before: firstElement, filling: space)
-            if filled, followsFragments {
-                let kept = entries[index].fragments[
-                    firstElement - entries[index].firstFragmentIndex
-                ]
-                let shift = kept.offset - firstTop
-                visible = (visible.lowerBound + shift)..<(visible.upperBound + shift)
-            }
-            let extended = layoutElementsBelow(at: index, in: visible, anchor: anchor)
-            return filled || extended
-        }
-        guard startElement < elementCount else {
-            return false
-        }
-        pending[key] = nil
-        let previous = extendsFragments ? entries[index].fragments.last : nil
-        let startTop = previous?.offset ?? fragmentTop(startElement, ofEntryAt: index)
-        let top = blockTop + startTop
-        let result = Self.layout(
-            work(
-                at: index,
-                fromElement: startElement,
-                sharesElements: true,
-                style: fragmentsStyle,
-                measuring: tableMeasuring(at: index, filling: visible.upperBound - top)
-            ),
-            at: Placement(
-                neighbor: previous?.layout,
-                start: top,
-                end: visible.upperBound,
-                frameRowCount: frameRowCounts[key] ?? 0,
-                isInFrame: true
-            ),
-            width: width,
-            style: fragmentsStyle.core
-        )
-        if result.table != nil {
-            frameRowCounts[key, default: 0] += result.fragments.count
-        }
-        guard !result.fragments.isEmpty else {
-            pending[key] = 0
-            return false
-        }
-        guard startElement > 0 || entries[index].layoutRevision != nil else {
-            Self.release(install(consume result, at: index))
-            return true
-        }
-        var fragments: [Fragment] = []
-        fragments.reserveCapacity(result.fragments.count)
-        var last = previous
-        for fragment in result.fragments {
-            let placed = Fragment(
-                serial: nextSerial,
-                shown: fragment.shown,
-                layout: fragment.layout,
-                lineRuns: fragment.lineRuns,
-                offset: last.map { $0.offset + Self.distance(from: $0.layout, to: fragment.layout) }
-                    ?? startTop
-            )
-            fragments.append(placed)
-            last = placed
-            nextSerial += 1
-        }
-        let end = result.firstElement + result.fragments.count
-        if extendsFragments {
-            entries[index].fragments.append(contentsOf: fragments)
-            measureFragments(at: index, adding: fragments)
-        } else {
-            let replaced = entries[index].fragments
-            entries[index].fragments = fragments
-            Self.release(consume replaced)
-            measureFragments(at: index)
-            entries[index].firstFragmentIndex = result.firstElement
-        }
-        entries[index].layoutRevision = result.revision
-        entries[index].keepTable(result.table, style: fragmentsStyle)
-        entries[index].fragmentsStyle = fragmentsStyle
-        entries[index].fragmentsWidth = width
-        entries[index].fragmentsCardInsets = result.cardInsets
-        entries[index].isPartial = true
-        entries[index].estimate = estimateHeight(of: entries[index], elements: end..<elementCount)
-        pending[key] = 0
-        hasLayout = true
-        return true
-    }
-
-    /// Returns whether a block shows laid-out content at its top.
-    ///
-    /// A block above it can then get its height without moving that content, and the view
-    /// lays out the visible part of that block from its bottom up. Above an estimated top, the
-    /// blocks keep their estimates, so the anchor keeps following the laid-out text below them.
-    private func hasLayoutOfTop(_ entry: Entry) -> Bool {
-        entry.isCustom || (!entry.fragments.isEmpty && entry.firstFragmentIndex == 0)
-    }
-
-    /// Adds height to the estimated space nearest above the laid-out text at the anchor, so that
-    /// this text stays in place.
-    ///
-    /// The search goes up from the anchored block while the blocks reach into the visible area. A
-    /// block without fragments has that space, and so has the estimated end of a block above the
-    /// anchored one and the estimated top of any of them. Fragments laid out for an earlier width
-    /// or style still show text, so they count as laid out.
-    ///
-    /// - Parameters:
-    ///   - start: The index of the anchored block.
-    ///   - visible: The visible heights, in points from the top of the document.
-    ///   - height: The height in points to add.
-    /// - Returns: The index of the block that got the height. It is `nil` if laid-out text fills
-    ///   the visible area above the anchor, or if the space is above fragments that another view
-    ///   shows.
-    private func growEstimatedSpace(
-        above start: Int,
-        in visible: Range<CGFloat>,
-        by height: CGFloat
-    ) -> Int? {
-        var index = start
-        while index >= 0, entries[index].top + entries[index].height > visible.lowerBound {
-            let entry = entries[index]
-            let hasEstimatedEnd =
-                entry.firstFragmentIndex + entry.fragments.count < entry.plan.count
-            if entry.isCustom || entry.isMarker {
-                index -= 1
-            } else if entry.fragments.isEmpty || (index < start && hasEstimatedEnd) {
-                entries[index].estimate += height
-                return index
-            } else if entry.firstFragmentIndex > 0 {
-                guard !showsInSeveralViews else {
-                    return nil
-                }
-                for position in entry.fragments.indices {
-                    entries[index].fragments[position].offset += height
-                }
-                return index
-            } else {
-                index -= 1
-            }
-        }
-        return nil
-    }
-
-    /// Lays out the visible part of a block above the anchor from its bottom up.
-    ///
-    /// The view keeps the text at the anchor in place, so the block grows or shrinks at its top. If
-    /// its laid-out fragments reach its end, the new fragments go above them. Otherwise the new
-    /// fragments replace them, from the last fragment of the block up.
-    ///
-    /// The fragments fill the space down to where the block must end for the block below it to stay
-    /// in place, with the padding and spacing of the latest style of both. A block keeps its place
-    /// from before a style change until the document places the blocks again.
-    ///
-    /// - Parameters:
-    ///   - index: The index of the block's entry.
-    ///   - visible: The visible heights, in points from the top of the document.
-    /// - Returns: Whether the block got new fragments.
-    private func layoutElementsAboveAnchor(at index: Int, in visible: Range<CGFloat>) -> Bool {
-        guard !entries[index].isCustom,
-            entries[index].layoutRevision == nil || showsEstimate(entries[index], in: visible)
-        else {
-            return false
-        }
-        let hasCurrentFragments =
-            entries[index].layoutRevision == entries[index].revision
-            && !entries[index].fragments.isEmpty
-        if hasCurrentFragments, showsInSeveralViews {
-            return false
-        }
-        let firstElement = entries[index].firstFragmentIndex
-        let elementCount = entries[index].plan.count
-        let reachesEnd =
-            hasCurrentFragments && firstElement + entries[index].fragments.count == elementCount
-        let height = entries[index].height
-        let gapBelow = placedTop(at: index + 1) - entries[index].top - height
-        let top = entries[index + 1].top - gapBelow - height
-        let space =
-            top + (reachesEnd ? entries[index].fragments[0].offset : height) - visible.lowerBound
-        guard space > 0 else {
-            return false
-        }
-        return layoutElementsUpward(
-            at: index,
-            before: reachesEnd ? firstElement : elementCount,
-            filling: space
-        )
-    }
-
-    /// Returns how a frame that waits for some rows of a table finds its columns.
-    ///
-    /// If the table shows rows of an earlier text, a long one leaves its new rows to the job. The
-    /// frame knows only estimated places in the new text, so it could replace the rows that the
-    /// reader sees with others. Its result would also be newer than that of a job that already
-    /// runs, and a fast stream could keep the rest of the table empty until its end.
-    private func tableMeasuring(at index: Int, filling height: CGFloat) -> TableMeasuring {
-        let entry = entries[index]
-        let showsEarlierText =
-            entry.layoutRevision != nil && entry.layoutRevision != entry.revision
-        return showsEarlierText ? .none : .rows(height: height)
-    }
-
-    /// Lays out the elements of a block above one of its elements, from the bottom up, until they
-    /// fill a height in points or reach an element too long to lay out on the main actor.
-    ///
-    /// If the block's laid-out fragments of its current plan start at that element, they stay and
-    /// follow the new fragments. Otherwise the new fragments replace them. The new fragments start
-    /// at the estimated place of the first of them.
-    ///
-    /// - Parameters:
-    ///   - index: The index of the block's entry.
-    ///   - end: The index of the element to lay out above, or the number of elements to lay out the
-    ///     block from its end.
-    ///   - space: The height in points that the new fragments should fill.
-    /// - Returns: Whether the block got new fragments.
-    private func layoutElementsUpward(
-        at index: Int,
-        before end: Int,
-        filling space: CGFloat
-    ) -> Bool {
-        let key = entries[index].key
-        let fragmentsStyle = styleReference(of: entries[index])
-        let keepsFragments =
-            entries[index].layoutRevision == entries[index].revision
-            && !entries[index].fragments.isEmpty && entries[index].firstFragmentIndex == end
-        pending[key] = nil
-        let result = Self.layout(
-            work(
-                at: index,
-                fromElement: 0,
-                toElement: end,
-                sharesElements: true,
-                style: fragmentsStyle,
-                measuring: tableMeasuring(at: index, filling: space)
-            ),
-            at: Placement(
-                goesUp: true,
-                neighbor: keepsFragments ? entries[index].fragments[0].layout : nil,
-                end: space,
-                frameRowCount: frameRowCounts[key] ?? 0,
-                isInFrame: true
-            ),
-            width: width,
-            style: fragmentsStyle.core
-        )
-        if result.table != nil {
-            frameRowCounts[key, default: 0] += result.fragments.count
-        }
-        pending[key] = 0
-        guard !result.fragments.isEmpty else {
-            return false
-        }
-        var fragments: [Fragment] = []
-        fragments.reserveCapacity(result.fragments.count)
-        var offset = fragmentTop(result.firstElement, ofEntryAt: index)
-        for fragment in result.fragments {
-            if let previous = fragments.last {
-                offset = previous.offset + Self.distance(from: previous.layout, to: fragment.layout)
-            }
-            fragments.append(
-                Fragment(
-                    serial: nextSerial,
-                    shown: fragment.shown,
-                    layout: fragment.layout,
-                    lineRuns: fragment.lineRuns,
-                    offset: offset
-                )
-            )
-            nextSerial += 1
-        }
-        if keepsFragments {
-            entries[index].fragments.insert(contentsOf: fragments, at: 0)
-            measureFragments(at: index, adding: fragments)
-            entries[index].stackFragments(from: fragments.count)
-        } else {
-            let replaced = entries[index].fragments
-            entries[index].fragments = fragments
-            Self.release(consume replaced)
-            measureFragments(at: index)
-        }
-        let elementCount = entries[index].fragments.count
-        entries[index].firstFragmentIndex = result.firstElement
-        entries[index].layoutRevision = result.revision
-        entries[index].keepTable(result.table, style: fragmentsStyle)
-        entries[index].fragmentsStyle = fragmentsStyle
-        entries[index].fragmentsWidth = width
-        entries[index].fragmentsCardInsets = result.cardInsets
-        entries[index].isPartial = true
-        entries[index].estimate = estimateHeight(
-            of: entries[index],
-            elements: (result.firstElement + elementCount)..<entries[index].plan.count
-        )
-        hasLayout = true
-        return true
-    }
-
-    /// Lays out more fragments of a block after its laid-out fragments, to the end of the visible
-    /// area.
-    ///
-    /// Nothing is laid out when the laid-out fragments start below the visible area, which only the
-    /// ink that rises from them then reaches.
-    ///
-    /// - Returns: Whether the block got new fragments.
-    private func layoutElementsBelow(
-        at index: Int,
-        in visible: Range<CGFloat>,
-        anchor: AnchorLocation?
-    ) -> Bool {
-        let firstTop = min(
-            entries[index].top + (entries[index].fragments.first?.offset ?? 0),
-            visible.upperBound
-        )
-        var below = max(visible.lowerBound, firstTop)..<visible.upperBound
-        guard !below.isEmpty else {
-            return false
-        }
-        return layoutVisibleElements(at: index, in: &below, anchor: anchor)
-    }
-
-    /// Returns the distance in points from the top of a block to the top of one of its elements, or
-    /// to the bottom of the last element for the number of elements.
-    ///
-    /// The first call after a change to the block's elements, its style or the width sums the
-    /// estimated heights of the elements from the first changed one. Later calls take the same time
-    /// for any number of elements. See ``Entry/fragmentTop(_:)`` for how the places follow the
-    /// laid-out fragments and the estimates.
-    private func fragmentTop(_ element: Int, ofEntryAt index: Int) -> CGFloat {
-        let estimator = styleReference(of: entries[index]).estimator(of: entries[index].plan)
-        entries[index].sumEstimatedHeights(
-            width: estimateWidth(of: entries[index], inWidth: width),
-            estimator: estimator,
-            imageRenderer: imageRenderer
-        )
-        return entries[index].fragmentTop(element)
-    }
-
-    /// Lays out a block that has no fragments yet, one fragment after another while
-    /// `shouldContinue` returns `true`.
-    private func layoutNow(at index: Int, while shouldContinue: () -> Bool) {
-        guard entries[index].layoutRevision == nil, !entries[index].isCustom,
-            !takesTextFromAbove(at: index)
-        else {
-            return
-        }
-        let result = Self.layout(
-            work(at: index, fromElement: 0, sharesElements: true, measuring: .none),
-            at: Placement(isInFrame: true),
-            width: width,
-            style: styleReference.core,
-            while: shouldContinue
-        )
-        guard !result.fragments.isEmpty else {
-            return
-        }
-        pending[entries[index].key] = nil
-        Self.release(install(consume result, at: index))
-    }
-
-    private func estimateHeight(
-        of entry: Entry,
-        elements: Range<Int>,
-        width: CGFloat? = nil
-    ) -> CGFloat {
-        styleReference(of: entry).estimator(of: entry.plan).height(
-            of: entry.plan,
-            elements: elements,
-            width: estimateWidth(of: entry, inWidth: width ?? self.width),
-            imageRenderer: imageRenderer
-        )
-    }
-
-    /// Returns the width in points that the text of a block wraps at in an estimate of its height,
-    /// for a document of a width.
-    ///
-    /// It is that of the document, or what lists and quotes leave of it to a table inside them.
-    private func estimateWidth(of entry: Entry, inWidth width: CGFloat) -> CGFloat {
-        entry.plan.rootKind == .table ? width - shownCardInsets(of: entry).leading : width
-    }
-
-    /// Returns what laying out the elements of a block from one of them needs.
-    ///
-    /// - Parameters:
-    ///   - index: The index of the block's entry.
-    ///   - element: The index of the first element to lay out.
-    ///   - end: The index of the element to stop before. Without it, the work goes to the end of
-    ///     the block.
-    ///   - keepsFragmentsAfter: Whether the block keeps the layouts of the elements from `end` on.
-    ///   - preparesDrawing: Whether the work also does what the first draw of each fragment would
-    ///     do on the main thread. Pass `true` for work that runs off the main actor.
-    ///   - sharesElements: Whether the work shares the storage of the block's elements instead of
-    ///     copying them. Pass `true` only for a layout that ends before the block can change,
-    ///     such as one on the main actor. Otherwise the next change to the block copies every
-    ///     element while the work lives.
-    ///   - reference: The style that the work lays out in, or `nil` for the latest one.
-    ///   - tableMeasuring: How much of a long table the work may measure.
-    /// - Returns: The work for ``layout(_:at:width:style:while:)``.
-    private func work(
-        at index: Int,
-        fromElement element: Int,
-        toElement end: Int = .max,
-        keepsFragmentsAfter: Bool = false,
-        preparesDrawing: Bool = false,
-        sharesElements: Bool = false,
-        style reference: StyleReference? = nil,
-        measuring tableMeasuring: TableMeasuring = .everyRow
-    ) -> Work {
-        let entry = entries[index]
-        let first = min(element, entry.plan.count)
-        let isTable = !entry.key.isPlainText && entry.plan.rootKind == .table
-        let style = reference ?? styleReference
-        let cardInsets = cardInsets(of: entry.plan, in: style)
-        return Work(
-            key: entry.key,
-            version: entry.version,
-            revision: entry.revision,
-            previousRevision: entry.layoutRevision,
-            elementCount: entry.plan.count,
-            firstElement: first,
-            elements: sharesElements
-                ? entry.plan.sharedElements(from: first, to: end)
-                : ArraySlice(entry.plan.elements(from: first, to: end)),
-            codeColors: entry.codeColors,
-            cardInsets: cardInsets,
-            preparesDrawing: preparesDrawing,
-            sourceFormulas: formulasShownAsSource,
-            imageRenderer: imageRenderer,
-            table: isTable
-                ? tableWork(
-                    of: entry,
-                    cardInsets: cardInsets,
-                    sharesElements: sharesElements,
-                    style: style
-                )
-                : nil,
-            tableMeasuring: tableMeasuring,
-            keepsFragmentsAfter: keepsFragmentsAfter
-        )
-    }
-
-    /// Returns the index after the last element that a layout job needs to lay out again, or `nil`
-    /// if it needs every element from the first one on.
-    ///
-    /// The elements after the last change stay only if the block shows the layout from right before
-    /// it, with every element in the style and at the width that the job uses. The columns of a
-    /// table depend on every row, so a table lays out all of its rows from the first one on.
-    private func endOfChangedElements(at index: Int, fromElement element: Int) -> Int? {
-        let entry = entries[index]
-        guard let changed = entry.changedElements, changed.revision == entry.revision,
-            changed.range.lowerBound == element, entry.layoutRevision == entry.revision - 1,
-            showsEveryElement(entry), entry.fragments.count == entry.plan.count,
-            entry.fragmentsWidth == width, entry.plan.rootKind != .table,
-            entry.fragmentsCardInsets == cardInsets(of: entry.plan, in: styleReference)
-        else {
-            return nil
-        }
-        return changed.range.upperBound
-    }
-
-    /// Whether a block shows all elements of the text it shows, in the latest style.
-    private func showsEveryElement(_ entry: Entry) -> Bool {
-        entry.firstFragmentIndex == 0 && !entry.isPartial && entry.fragmentsStyle === styleReference
-    }
-
-    /// Returns what laying out rows of a table needs besides the rows themselves.
-    ///
-    /// The rows keep their heights only while the table grows or moves to the other side of the
-    /// document. A new width or style, or text that replaces the document, lays them out as if they
-    /// had never been shown. Rows in estimated columns keep no height either, because they can be
-    /// too tall.
-    private func tableWork(
-        of entry: Entry,
-        cardInsets: CardInsets,
-        sharesElements: Bool,
-        style: StyleReference
-    ) -> TableWork {
-        let measured = entry.tableStyle === style ? entry.table : nil
-        let keepsHeights =
-            measured?.isEstimate == false && entry.fragmentsStyle === style
-            && entry.fragmentsWidth == width
-            && entry.fragmentsCardInsets.leading == cardInsets.leading
-        return TableWork(
-            rows: sharesElements
-                ? entry.plan.sharedElements(from: 0, to: .max)
-                : ArraySlice(entry.plan.elements(from: 0, to: .max)),
-            availableWidth: entry.plan.cardContainers.isEmpty
-                ? AvailableTableWidth(width: width)
-                : AvailableTableWidth(
-                    left: cardInsets.left,
-                    right: width - cardInsets.right,
-                    isFilledFromRight: cardInsets.isRightToLeft
-                ),
-            measured: measured,
-            shown: sharesElements ? nil : entry.table,
-            shownHeights: keepsHeights ? entry.fragments.map(\.layout.height) : [],
-            firstShownRow: entry.firstFragmentIndex
-        )
-    }
-
     /// Starts a layout job if a block waits for one, unless a job runs.
     func startJob() {
-        guard !isPerformingLayout, pending.keys.contains(where: { !waitsAtEarlierWidth($0) }) else {
+        guard !isPerformingLayout, state.needs_job else {
             return
         }
         isPerformingLayout = true
+        let core = core
         schedule { [weak self] in
-            self?.runJob()
+            self?.runJob(of: core)
         }
-    }
-
-    /// Returns whether a block waits for ``updateHeightsOffScreen()`` before a job lays it out.
-    private func waitsAtEarlierWidth(_ key: Key) -> Bool {
-        positions[key].map { entries[$0].earlierWidth != nil } ?? false
     }
 
     /// Takes the next blocks that wait for layout and lays them out off the main actor.
-    private func runJob() {
-        let work = takeNextBlocks().map { index, element in
-            let end = endOfChangedElements(at: index, fromElement: element)
-            return self.work(
-                at: index,
-                fromElement: element,
-                toElement: end ?? .max,
-                keepsFragmentsAfter: end != nil,
-                preparesDrawing: true
-            )
+    ///
+    /// If other calls have laid them all out since ``startJob()``, this reports a change without a
+    /// shift. A view takes the reader's place with the first change after it shows the document.
+    private func runJob(of core: CoreDocumentLayout) {
+        guard core === self.core else {
+            return
         }
-        isRunningJobWithWork = !work.isEmpty
-        let generation = layoutGeneration
-        let width = width
-        let style = styleReference.core
+        guard let layoutJob = takeJob(isFirstScreen: false) else {
+            if core === self.core {
+                isPerformingLayout = false
+                notifyChange(0)
+                resumeIdleWaiters()
+            }
+            return
+        }
+        isRunningJobWithWork = true
         job = Task { [weak self] in
-            let results = await BackgroundRelease.shared.pausing {
-                await Self.layout(work, width: width, style: style)
-            }
-            guard let self else {
-                Self.release(consume results)
-                return
-            }
-            finish(consume results, generation: generation)
+            await BackgroundRelease.shared.pausing { await layoutJob.run() }
+            self?.finish(layoutJob, of: core)
         }
     }
 
-    /// The least text in half ems that a layout job takes when it takes blocks away from the
-    /// visible area.
-    ///
-    /// On an iPhone 17 Pro simulator with iOS 27.2, a job of this size takes about 30 ms
-    /// (2026-12-21). A block that a scroll shows while a job runs waits about that long for the
-    /// next one.
-    private static let jobBudget = 32_768
-
-    /// The most jobs that lay out the text that waits away from the visible area.
-    ///
-    /// Such a job takes at least this share of the most text that waited, or all the text that
-    /// waits there, so that the work on the main actor to pick and install the blocks of all jobs
-    /// grows linearly with the document.
-    private static let maximumJobCount = 16
-
-    /// The most text in half ems that waited for layout since ``pending`` was last empty or a
-    /// generation started.
-    private var mostPendingText = 0
-
-    /// Whether the last layout job took only blocks near the visible area while other blocks
-    /// waited.
-    private var lastJobTookNearBlocksAlone = false
-
-    /// The blocks that waited away from the visible area when the current round of layout jobs
-    /// began and have not been in a job since.
-    private var dueFarKeys: Set<Key> = []
-
-    /// A block that waits for layout away from the visible area.
-    private struct FarBlock {
-        /// The distance in points between the block and the nearest area that counts as near.
-        var distance: CGFloat
-
-        /// The index of the block's entry.
-        var index: Int
-
-        /// The first element to lay out.
-        var element: Int
-
-        /// The text from that element to the block's end, in half ems.
-        var size: Int
+    /// Takes the next job, or starts over if the core failed to give one.
+    private func takeJob(isFirstScreen: Bool) -> CoreLayoutJob? {
+        let job = core.takeJob(isFirstScreen: isFirstScreen)
+        guard !core.hasFailed else {
+            replaceCore()
+            return nil
+        }
+        return job
     }
 
-    /// Takes the blocks for the next layout job out of ``pending``.
-    ///
-    /// The blocks within a screen of the visible area or of ``scrollEndArea`` count as near. If
-    /// near blocks and others wait, the job takes the near ones alone, unless the last job did.
-    /// Otherwise it takes the near blocks and then the others nearest to the visible area, until
-    /// their text reaches ``jobBudget`` or a ``maximumJobCount``th of the most text that waited,
-    /// whichever is more, or all of them if their text fits. The blocks that waited away from the
-    /// visible area when the current round of jobs began come first, until each of them was in a
-    /// job. A new round then begins with every block that waits. So blocks that keep changing or
-    /// keep arriving cannot hold the others back. A block counts as near if any part of its box or
-    /// of the ink that the document's fragments draw past their boxes lies near. If no view set a
-    /// visible area, every block counts as near. The visible area is the one that a view set last,
-    /// so a block that a scroll shows while a job runs goes into the next job. A block that waits
-    /// for ``updateHeightsOffScreen()`` stays in ``pending``.
-    ///
-    /// - Returns: The indices of the blocks' entries in no particular order, each with the first
-    ///   element to lay out.
-    private func takeNextBlocks() -> [(index: Int, element: Int)] {
-        let screen = visibleHeight
-        let areas = [anchor..<(anchor + screen), scrollEndArea].compactMap { area in
-            area.map { ($0.lowerBound - screen)..<($0.upperBound + screen) }
+    private func finish(_ layoutJob: CoreLayoutJob, of core: CoreDocumentLayout) {
+        guard core === self.core else {
+            return
         }
-        .filter { !$0.isEmpty }
-        var taken: [(index: Int, element: Int)] = []
-        var due: [FarBlock] = []
-        var others: [FarBlock] = []
-        var skipped: [Key] = []
-        var pendingText = 0
-        var farText = 0
-        for (key, element) in pending {
-            guard let index = positions[key], !entries[index].isCustom else {
-                skipped.append(key)
-                continue
-            }
-            guard entries[index].earlierWidth == nil else {
-                continue
-            }
-            let plan = entries[index].plan
-            let size = plan.textCounts(ofElements: element..<plan.count).halfEms
-            pendingText += size
-            let top = entries[index].top - inkOverflow.above
-            let bottom = entries[index].top + entries[index].height + inkOverflow.below
-            let distance =
-                areas.map { area in
-                    max(0, area.lowerBound - bottom, top - area.upperBound)
-                }.min() ?? 0
-            if distance == 0 {
-                taken.append((index, element))
-                continue
-            }
-            farText += size
-            let block = FarBlock(distance: distance, index: index, element: element, size: size)
-            if dueFarKeys.contains(key) {
-                due.append(block)
-            } else {
-                others.append(block)
-            }
-        }
-        for key in skipped {
-            pending[key] = nil
-        }
-        mostPendingText = max(mostPendingText, pendingText)
-        if due.isEmpty {
-            swap(&due, &others)
-            dueFarKeys = Set(due.map { entries[$0.index].key })
-        }
-        let waitsFar = !due.isEmpty
-        let takesNearBlocksAlone = !taken.isEmpty && waitsFar && !lastJobTookNearBlocksAlone
-        if !takesNearBlocksAlone, waitsFar {
-            let share = (mostPendingText + Self.maximumJobCount - 1) / Self.maximumJobCount
-            let budget = max(Self.jobBudget, share)
-            if farText <= budget {
-                taken += (due + others).map { ($0.index, $0.element) }
-            } else {
-                let first = Self.nearest(due, reaching: budget, step: screen)
-                taken += first.blocks
-                if first.text < budget {
-                    let rest = budget - first.text
-                    taken += Self.nearest(others, reaching: rest, step: screen).blocks
-                }
-            }
-        }
-        for block in taken {
-            let key = entries[block.index].key
-            pending[key] = nil
-            dueFarKeys.remove(key)
-        }
-        lastJobTookNearBlocksAlone = takesNearBlocksAlone
-        if pending.isEmpty {
-            pending = [:]
-            dueFarKeys = []
-            mostPendingText = 0
-        }
-        return taken
-    }
-
-    /// The most blocks in the group at the edge of a job's budget that the job sorts by their
-    /// distance.
-    ///
-    /// Blocks that a change adds after the first layout have no height until a job lays them
-    /// out, so a large addition puts them all at one distance.
-    private static let largestSortedGroup = 64
-
-    /// Returns the blocks nearest to the visible area until their text reaches a budget.
-    ///
-    /// The method groups the blocks by their distance in steps of a screen, or of a 1,024th of
-    /// the largest distance if that is more. It takes whole groups, nearest first, and then the
-    /// blocks of the next group by their distance, the earlier block first when two are as far,
-    /// until the text reaches the budget. If that group holds more than ``largestSortedGroup``
-    /// blocks, it takes the whole group instead. Its time thus grows linearly with the number of
-    /// blocks.
-    ///
-    /// - Parameters:
-    ///   - blocks: The blocks to choose from, in any order.
-    ///   - budget: The text in half ems that the blocks reach together. The block that reaches
-    ///     it is the last one taken.
-    ///   - step: The height of the visible area in points.
-    /// - Returns: The blocks taken, in no particular order, and their text in half ems.
-    private static func nearest(
-        _ blocks: [FarBlock],
-        reaching budget: Int,
-        step: CGFloat
-    ) -> (blocks: [(index: Int, element: Int)], text: Int) {
-        guard let farthest = blocks.map(\.distance).max() else {
-            return ([], 0)
-        }
-        let groupCount = 1_024
-        let height = max(step, farthest / CGFloat(groupCount), 1)
-        let group = { (block: FarBlock) in min(groupCount, Int(block.distance / height)) }
-        var groupTexts = [Int](repeating: 0, count: groupCount + 1)
-        for block in blocks {
-            groupTexts[group(block)] += block.size
-        }
-        var edge = 0
-        var text = 0
-        while edge < groupCount, text + groupTexts[edge] < budget {
-            text += groupTexts[edge]
-            edge += 1
-        }
-        var taken: [(index: Int, element: Int)] = []
-        var edgeBlocks: [FarBlock] = []
-        for block in blocks {
-            let blockGroup = group(block)
-            if blockGroup < edge {
-                taken.append((block.index, block.element))
-            } else if blockGroup == edge {
-                edgeBlocks.append(block)
-            }
-        }
-        guard edgeBlocks.count <= largestSortedGroup else {
-            taken += edgeBlocks.map { ($0.index, $0.element) }
-            return (taken, text + edgeBlocks.reduce(0) { $0 + $1.size })
-        }
-        edgeBlocks.sort { ($0.distance, $0.index) < ($1.distance, $1.index) }
-        for block in edgeBlocks {
-            guard text < budget else {
-                break
-            }
-            text += block.size
-            taken.append((block.index, block.element))
-        }
-        return (taken, text)
-    }
-
-    private func finish(_ results: consuming [BlockLayoutResult], generation: UInt64) {
         job = nil
         isPerformingLayout = false
         isRunningJobWithWork = false
-        install(consume results, generation: generation)
-        startJob()
+        install(layoutJob)
+        endChange()
         resumeIdleWaiters()
     }
 
     /// Puts the results of a job in place, unless the blocks changed generation since it started.
-    private func install(_ results: consuming [BlockLayoutResult], generation: UInt64) {
-        guard generation == layoutGeneration else {
-            Self.release(consume results)
+    private func install(_ job: CoreLayoutJob) {
+        guard !job.hasFailed else {
+            if job.generation == state.generation {
+                replaceCore()
+            }
             return
         }
-        let anchorLocation = locateAnchor()
-        var firstMoved = entries.count
-        var dropped: [any LayoutFragment] = []
-        for result in results {
-            guard let index = positions[result.key], entries[index].version == result.version
-            else {
-                dropped += result.fragments.map(\.layout)
-                continue
-            }
-            dropped += install(result, at: index)
-            firstMoved = min(firstMoved, index)
-        }
-        restack(from: firstMoved)
-        report(anchorLocation)
-        Self.release(consume dropped)
+        report(core.install(job))
     }
 
-    /// Puts a block's new fragments in place after the fragments it keeps, and before those that
-    /// did not change.
-    ///
-    /// The result is in the latest style. A result that the block already shows, or an older one,
-    /// changes nothing. Neither does one that stopped before the end of its fragments if the block
-    /// has fewer fragments now, as after an edit that turned a list into a paragraph. If the
-    /// fragments that the result builds on are gone, the block lays out again whole. If the block's
-    /// fragments are in an earlier style, the result replaces them all, even when a view laid them
-    /// out from the same revision while the job ran.
-    ///
-    /// - Returns: The layouts that the block no longer shows, and the layouts of the result that
-    ///   it does not show. The caller releases them with `release(_:)`.
-    private func install(_ result: consuming BlockLayoutResult, at index: Int)
-        -> [any LayoutFragment]
-    {
-        guard !entries[index].isCustom, result.revision >= entries[index].firstShownRevision,
-            result.isComplete
-                || result.firstElement + result.fragments.count <= entries[index].plan.count
-        else {
-            return result.fragments.map(\.layout)
-        }
-        if let shown = entries[index].layoutRevision,
-            result.revision < shown
-                || (result.revision == shown && !entries[index].isPartial
-                    && styleReference(of: entries[index]) === styleReference)
-        {
-            return result.fragments.map(\.layout)
-        }
-        guard let kept = keptFragmentCount(for: result, at: index) else {
-            pending[result.key] = 0
-            return result.fragments.map(\.layout)
-        }
-        let firstShown = kept - result.firstElement
-        let end =
-            result.keepsFragmentsAfter
-            ? kept + result.fragments.count : entries[index].fragments.count
-        let removed = entries[index].fragments[kept..<end].map(\.layout)
-        let dropped = removed + result.fragments.prefix(firstShown).map(\.layout)
-        let added = result.fragments.dropFirst(firstShown).map { fragment in
-            defer { nextSerial += 1 }
-            return Fragment(
-                serial: nextSerial,
-                shown: fragment.shown,
-                layout: fragment.layout,
-                lineRuns: fragment.lineRuns
-            )
-        }
-        entries[index].fragments.replaceSubrange(kept..<end, with: added)
-        entries[index].stackFragments(from: max(1, kept))
-        measureFragments(at: index, adding: added, removing: removed)
-        entries[index].firstFragmentIndex = 0
-        entries[index].layoutRevision = result.revision
-        entries[index].keepTable(
-            result.table,
-            style: styleReference,
-            changedFrom: result.revision == entries[index].revision ? nil : pending[result.key] ?? 0
-        )
-        entries[index].fragmentsStyle = styleReference
-        entries[index].fragmentsWidth = width
-        entries[index].fragmentsCardInsets = result.cardInsets
-        entries[index].isPartial = !result.isComplete
-        if result.isComplete {
-            entries[index].estimate = 0
-            if result.revision == entries[index].revision {
-                pending[result.key] = nil
-            }
-        } else {
-            let next = result.firstElement + result.fragments.count
-            entries[index].estimate = estimateHeight(
-                of: entries[index],
-                elements: next..<entries[index].plan.count
-            )
-            pending[result.key] = min(pending[result.key] ?? next, next)
-        }
-        hasLayout = true
-        return dropped
-    }
-
-    /// Returns how many of a block's fragments stay in front of a result's fragments, or `nil` when
-    /// the result does not fit after them.
-    ///
-    /// A result of the revision that the block shows only adds the fragments that the block lacks.
-    /// A block whose first fragments are missing, whose fragments are in an earlier style, or whose
-    /// table has other columns takes only a whole result. A result that keeps the fragments after
-    /// it fits only if it is complete and the block still shows the fragments that it was made for.
-    private func keptFragmentCount(for result: BlockLayoutResult, at index: Int) -> Int? {
-        let layoutRevision = entries[index].layoutRevision
-        let elementCount = entries[index].fragments.count
-        if result.keepsFragmentsAfter {
-            let fits =
-                result.isComplete && result.previousRevision == layoutRevision
-                && showsEveryElement(entries[index])
-            return fits ? result.firstElement : nil
-        }
-        guard entries[index].firstFragmentIndex == 0,
-            styleReference(of: entries[index]) === styleReference,
-            result.revision != layoutRevision
-                || result.table?.columns == entries[index].table?.columns
-        else {
-            return result.firstElement == 0 ? 0 : nil
-        }
-        let kept: Int
-        if result.revision == layoutRevision {
-            kept = elementCount
-        } else if result.previousRevision == layoutRevision || result.firstElement == 0 {
-            kept = result.firstElement
-        } else {
-            return nil
-        }
-        guard result.firstElement <= kept, kept <= elementCount else {
-            return nil
-        }
-        return kept
-    }
-
-    /// Returns a code block for the code highlighter, or `nil` if the document has another block or
-    /// none in its place.
-    func codeBlock(_ block: BlockVersion) -> CodeHighlighting.Block? {
-        guard let index = positions[block.key], entries[index].version == block.version,
-            entries[index].plan.rootKind == .code
-        else {
-            return nil
-        }
-        return CodeHighlighting.Block(
-            plan: entries[index].plan,
-            colors: entries[index].codeColors,
-            showsColors: entries[index].showsCodeColors,
-            isFinished: isFinished(at: index)
-        )
-    }
-
-    /// Gives a code block other colors, and shows them from the first line that they change.
-    ///
-    /// - Parameters:
-    ///   - colors: The colors of all lines of the block.
-    ///   - block: The block.
-    ///   - line: The first line whose colors change, or `nil` if none does.
-    func setCodeColors(_ colors: CodeColors, of block: BlockVersion, changedFrom line: Int?) {
-        guard let index = positions[block.key], entries[index].version == block.version else {
+    /// Brings the views of the app and the highlighter up to date after a call of the core, and
+    /// reports what changed.
+    private func report(_ change: CoreDocumentLayout.Change) {
+        guard !core.hasFailed else {
+            replaceCore()
             return
         }
-        entries[index].codeColors = colors
-        if let line {
-            colorsDidChange(at: index, fromLine: line)
+        knownCards = [:]
+        handleEvents()
+        core.releaseDroppedLayouts()
+        if knownLayout.generation != state.generation {
+            knownLayout.generation = state.generation
+            job?.cancel()
         }
-    }
-
-    /// Drops the colors of a block, so that the next highlighter call receives every line again.
-    ///
-    /// - Returns: Whether the block had colors to drop.
-    private func dropCodeColors(at index: Int) -> Bool {
-        codeHighlighting.didDropColors(of: entries[index].blockVersion)
-        guard entries[index].codeColors != CodeColors() else {
-            return false
+        if let shift = change.anchorShift {
+            notifyChange(shift)
         }
-        entries[index].codeColors = CodeColors()
-        return true
-    }
-
-    /// Returns whether a later block or the end of the document closed a block.
-    private func isFinished(at index: Int) -> Bool {
-        index < blockCount - 1 || isComplete
-    }
-
-    /// Invalidates a block's layout from one of its elements, after something other than its
-    /// records changed, such as its colors.
-    ///
-    /// The next job lays the block out again from that element or from an earlier one.
-    private func invalidateLayout(at index: Int, fromElement element: Int) {
-        let entry = entries[index]
-        guard !entry.isCustom else {
-            return
-        }
-        let first = entry.firstFragmentIndex == 0 ? min(element, entry.fragments.count) : 0
-        entries[index].revision += 1
-        pending[entry.key] = min(pending[entry.key] ?? first, first)
-    }
-
-    /// Returns where the anchor is, so that a change can keep the content there in place.
-    ///
-    /// If the anchor lies in estimated space, it follows the first laid-out text or renderer's
-    /// view below it that the visible area shows. That space is a block without laid-out fragments,
-    /// the estimated end of a block, or the space above a block whose top is estimated. Blocks
-    /// that get their heights above that text then grow or shrink at their top, so the text in
-    /// view does not move.
-    ///
-    /// - Parameter visibleBottom: The bottom of the visible area, in points from the top of the
-    ///   document. Without it, the visible area ends ``visibleHeight`` below the anchor.
-    /// - Returns: The place of the anchor, or `nil` if the anchor is at the top of the document or
-    ///   above it. If the reader has not scrolled since the latest new width, the place is by the
-    ///   paragraph with their line wherever the anchor is.
-    private func locateAnchor(visibleBottom: CGFloat? = nil) -> AnchorLocation? {
-        if let anchorBeforeNewLayout, let line = lineAtAnchor, abs(line.anchor - anchor) < 1,
-            awaitsFragment(of: anchorBeforeNewLayout)
-        {
-            return anchorBeforeNewLayout
-        }
-        if let location = locateAnchorFromReadersParagraph() {
-            return location
-        }
-        guard anchor > 0 else {
-            return nil
-        }
-        guard anchor < height else {
-            return .below(height: height)
-        }
-        if let location = locateAnchorInInkOutsideBox() {
-            return location
-        }
-        let index = entries.partitioningIndex { contentBottom(of: $0) > anchor }
-        guard index < entries.count else {
-            return .below(height: height)
-        }
-        let entry = entries[index]
-        let bottom = visibleBottom ?? anchor + visibleHeight
-        guard anchor >= entry.top else {
-            let hasEstimatedTop = entry.fragments.isEmpty || entry.firstFragmentIndex > 0
-            if !entry.isCustom, hasEstimatedTop,
-                let text = locateAnchor(aboveTextFrom: index, before: bottom)
-            {
-                return text
-            }
-            return .aboveText(
-                y: anchor,
-                key: entry.key,
-                version: entry.version,
-                distanceBelowPadding: anchor - entry.top + padding(of: entry).top
-            )
-        }
-        let position = entry.fragments.partitioningIndex {
-            entry.top + $0.offset + $0.layout.height > anchor
-        }
-        if !entry.isCustom, position == entry.fragments.count,
-            let text = locateAnchor(aboveTextFrom: index + 1, before: bottom)
-        {
-            return text
-        }
-        let fragmentTop = position < entry.fragments.count ? entry.fragments[position].offset : 0
-        return .inside(
-            y: anchor,
-            key: entry.key,
-            version: entry.version,
-            element: position < entry.fragments.count ? entry.firstFragmentIndex + position : nil,
-            distanceBelowFragment: anchor - entry.top - fragmentTop,
-            distanceBelowBlock: anchor - entry.top,
-            isInInk: false
-        )
-    }
-
-    /// Returns where the anchor is from the fragment with the line that the reader read on from
-    /// before the latest new width, or `nil` if they have scrolled since.
-    ///
-    /// The line can start below the anchor, while the paragraph above it holds the anchor and takes
-    /// its new height later.
-    private func locateAnchorFromReadersParagraph() -> AnchorLocation? {
-        guard let line = lineAtAnchor, abs(line.anchor - anchor) < 1,
-            let index = positions[line.key], entries[index].version == line.version
-        else {
-            return nil
-        }
-        let entry = entries[index]
-        guard let fragment = entry.fragments[safe: line.element - entry.firstFragmentIndex],
-            anchor < entry.top + fragment.offset + fragment.layout.height
-        else {
-            lineAtAnchor = nil
-            return nil
-        }
-        if line.element == 0, anchor < entry.top {
-            return .aboveText(
-                y: anchor,
-                key: entry.key,
-                version: entry.version,
-                distanceBelowPadding: anchor - entry.top + padding(of: entry).top
-            )
-        }
-        return .inside(
-            y: anchor,
-            key: entry.key,
-            version: entry.version,
-            element: line.element,
-            distanceBelowFragment: anchor - entry.top - fragment.offset,
-            distanceBelowBlock: anchor - entry.top,
-            isInInk: false
-        )
-    }
-
-    /// Returns where the anchor is in or above the fragment with the line that the reader reads on from.
-    ///
-    /// That is the line that they read on from before an earlier new width, if the anchor has stayed
-    /// there. Otherwise it is one in the fragment that holds the anchor or follows it.
-    ///
-    /// - Returns: The place that ``locateAnchor(visibleBottom:)`` gives if no laid-out fragment holds or
-    ///   follows the anchor or the latest records of the block have no such element.
-    private func locateAnchorBeforeNewLayout() -> AnchorLocation? {
-        if let line = lineAtAnchor, abs(line.anchor - anchor) < 1, let index = positions[line.key],
-            entries[index].version == line.version,
-            let location = anchorLocation(byElement: line.element, ofEntryAt: index, line: line),
-            case let .beforeNewLayout(_, _, _, _, place) = location,
-            let distance = line.distance, let newDistance = place.distanceToText,
-            abs(newDistance - distance) < 1
-        {
-            return location
-        }
-        let location = locateAnchor()
-        guard let key = location?.key, let index = positions[key] else {
-            return location
-        }
-        let entry = entries[index]
-        switch location {
-        case let .inside(_, _, _, element?, _, _, _):
-            return anchorLocation(byElement: element, ofEntryAt: index) ?? location
-        case .aboveText where entry.firstFragmentIndex == 0 && !entry.isCustom:
-            return anchorLocation(byElement: 0, ofEntryAt: index) ?? location
-        default:
-            return location
-        }
-    }
-
-    /// Returns the place of the anchor in or above the fragment of an element.
-    ///
-    /// - Parameters:
-    ///   - element: The index of the element in the block's plan.
-    ///   - index: The index of the block's entry.
-    ///   - line: The reader's line in the element, or `nil` to look for the first line at the
-    ///     anchor or below it.
-    /// - Returns: The place, or `nil` if the element has no layout or the latest records of its block
-    ///   don't have it.
-    private func anchorLocation(
-        byElement element: Int,
-        ofEntryAt index: Int,
-        line: LineAtAnchor? = nil
-    ) -> AnchorLocation? {
-        let entry = entries[index]
-        guard element < entry.plan.count,
-            let fragment = entry.fragments[safe: element - entry.firstFragmentIndex]
-        else {
-            return nil
-        }
-        return .beforeNewLayout(
-            y: anchor,
-            key: entry.key,
-            version: entry.version,
-            element: element,
-            place: PlaceInFragment(
-                at: anchor - entry.top - fragment.offset,
-                in: fragment.layout,
-                line: line
-            )
-        )
-    }
-
-    /// Returns whether an anchor in or above a fragment waits for the fragment's layout at the
-    /// document's width and in its style.
-    private func awaitsFragment(of location: AnchorLocation) -> Bool {
-        guard case let .beforeNewLayout(_, key, version, element, _) = location,
-            let index = positions[key], entries[index].version == version,
-            element < entries[index].plan.count
-        else {
-            return false
-        }
-        let entry = entries[index]
-        return entry.fragmentsWidth != width || styleReference(of: entry) !== styleReference
-            || !entry.fragments.indices.contains(element - entry.firstFragmentIndex)
-    }
-
-    /// Returns the place of the anchor in a laid-out fragment whose ink reaches above or below its
-    /// box to the anchor, if that ink holds the anchor.
-    ///
-    /// Of the fragments whose box or ink reaches the anchor, the anchor belongs to the one that
-    /// ``PlacedFragment/upperFragmentHolds(_:upper:lower:)`` gives it to, as a point there finds a
-    /// link of that fragment. When the anchor lies outside the box of that fragment, it lies in ink
-    /// that the core lets reach past the fragments and blocks around the fragment. The anchor then
-    /// keeps its distance to the fragment while they change, because the document places them clear
-    /// of the fragment's ink.
-    private func locateAnchorInInkOutsideBox() -> AnchorLocation? {
-        guard inkOverflow.above > 0 || inkOverflow.below > 0 else {
-            return nil
-        }
-        var owner: PlacedFragment?
-        for fragment in fragments(drawingIn: CGRect(x: 0, y: anchor, width: 0, height: 0)) {
-            if let upper = owner,
-                PlacedFragment.upperFragmentHolds(anchor, upper: upper, lower: fragment)
-            {
-                continue
-            }
-            owner = fragment
-        }
-        guard let owner, anchor < owner.top || anchor >= owner.top + owner.layout.height,
-            let index = entryIndex(of: owner.id)
-        else {
-            return nil
-        }
-        let entry = entries[index]
-        return .inside(
-            y: anchor,
-            key: entry.key,
-            version: entry.version,
-            element: owner.id.index,
-            distanceBelowFragment: anchor - owner.top,
-            distanceBelowBlock: anchor - entry.top,
-            isInInk: true
-        )
-    }
-
-    /// Returns the place of the anchor above the first laid-out text or renderer's view from a
-    /// block on, if that text's box or ink or the view starts above the bottom of the visible
-    /// area.
-    ///
-    /// The blocks before that text have no laid-out fragments. The ink of later fragments never
-    /// rises into such a block, because the document places those fragments clear of it.
-    private func locateAnchor(aboveTextFrom start: Int, before bottom: CGFloat) -> AnchorLocation? {
-        var index = start
-        while index < entries.count, entries[index].top - inkOverflow.above < bottom {
-            let entry = entries[index]
-            if let first = entry.fragments.first {
-                let rise = min(0, first.layout.verticalInkExtent?.lowerBound ?? 0)
-                guard entry.top + first.offset + rise < bottom else {
-                    return nil
-                }
-                return .inside(
-                    y: anchor,
-                    key: entry.key,
-                    version: entry.version,
-                    element: entry.firstFragmentIndex,
-                    distanceBelowFragment: anchor - entry.top - first.offset,
-                    distanceBelowBlock: anchor - entry.top,
-                    isInInk: false
-                )
-            }
-            guard entry.top < bottom else {
-                return nil
-            }
-            if entry.isCustom {
-                return .aboveText(
-                    y: anchor,
-                    key: entry.key,
-                    version: entry.version,
-                    distanceBelowPadding: anchor - entry.top + padding(of: entry).top
-                )
-            }
-            index += 1
-        }
-        return nil
-    }
-
-    private func report(_ location: AnchorLocation?) {
-        var shift: CGFloat = 0
-        switch location {
-        case nil:
-            break
-        case let .below(oldHeight):
-            shift = height - oldHeight
-        case let .aboveText(y, key, version, distanceBelowPadding):
-            guard let index = positions[key], entries[index].version == version else {
-                break
-            }
-            let entry = entries[index]
-            shift = entry.top - padding(of: entry).top + distanceBelowPadding - y
-        case let .beforeNewLayout(y, key, version, element, place):
-            guard let index = positions[key], entries[index].version == version,
-                element < entries[index].plan.count
-            else {
-                break
-            }
-            let entry = entries[index]
-            if let placed = entry.fragments[safe: element - entry.firstFragmentIndex] {
-                shift = entry.top + placed.offset + place.distance(in: placed.layout) - y
-            } else {
-                let top = fragmentTop(element, ofEntryAt: index)
-                let height = fragmentTop(element + 1, ofEntryAt: index) - top
-                shift = entry.top + top + place.distance(atEstimatedHeight: height) - y
-            }
-        case let .inside(
-            y,
-            key,
-            version,
-            element,
-            distanceBelowFragment,
-            distanceBelowBlock,
-            isInInk
-        ):
-            guard let index = positions[key], entries[index].version == version else {
-                break
-            }
-            let entry = entries[index]
-            if let element, entry.fragments.indices.contains(element - entry.firstFragmentIndex) {
-                let placed = entry.fragments[element - entry.firstFragmentIndex]
-                let ink = placed.layout.verticalInkExtent
-                let reach = max(placed.layout.height, ink?.upperBound ?? 0)
-                let rise = isInInk ? min(0, ink?.lowerBound ?? 0) : distanceBelowFragment
-                shift = entry.top + placed.offset + min(max(distanceBelowFragment, rise), reach) - y
-            } else {
-                shift = entry.top + min(distanceBelowBlock, entry.height) - y
-            }
-        }
-        if let line = lineAtAnchor {
-            lineAtAnchor = abs(line.anchor - anchor) < 1 ? line : nil
-            lineAtAnchor?.anchor += shift
-        }
-        anchor += shift
-        anchorBeforeNewLayout = nil
-        if case let .beforeNewLayout(y, key, version, element, place) = location {
-            let moved = AnchorLocation.beforeNewLayout(
-                y: y + shift,
-                key: key,
-                version: version,
-                element: element,
-                place: place
-            )
-            anchorBeforeNewLayout = awaitsFragment(of: moved) ? moved : nil
-            let line = LineAtAnchor(
-                anchor: y + shift,
-                key: key,
-                version: version,
-                element: element,
-                start: place.lineStart,
-                distance: place.distanceToText
-            )
-            if !line.isSameLine(as: lineAtAnchor) {
-                lineAtAnchor = line
-            }
-        }
-        if location?.isInText == true {
-            pixelOrigin += shift
-        }
-        notifyChange(shift)
         reportHeightChange()
     }
 
@@ -4968,231 +1925,245 @@ package final class DocumentLayout {
         reportedHeight = height
         onHeightChange?(oldHeight)
     }
+
+    /// Shows an empty document after the core failed to read its text.
+    func startOver() {
+        guard !putsAside({ $0.startOver() }) else {
+            return
+        }
+        replaceCore()
+        endChange()
+    }
+
+    /// Shows an empty document after the core failed, and asks the host for the text again.
+    ///
+    /// The core can have half of a change then, so nothing of its document goes on. The new one
+    /// numbers its blocks and views from the start, so work that ran for the earlier ones goes to
+    /// objects that nothing uses.
+    private func replaceCore() {
+        job?.cancel()
+        job = nil
+        isPerformingLayout = false
+        isRunningJobWithWork = false
+        firstScreenGeneration = nil
+        readyFirstScreenGeneration = nil
+        waitingChanges = []
+        forgetBlocks()
+        codeHighlighting = CodeHighlighting(schedule: schedule, pause: pause)
+        customBlockViews = CustomBlockViews(schedule: schedule, nextFrame: nextFrame)
+        earlierResets = resets + 1
+        core = CoreDocumentLayout(
+            width: width,
+            style: CoreDocumentStyle(style),
+            callbacks: callbacks
+        )
+        knownLayout = (0, 0)
+        if hasBeenDrawn {
+            core.record(rmd_document_layout_did_draw)
+        }
+        let hasViews = !codeBlockRenderers.isEmpty
+        core.change { rmd_document_layout_code_views_changed($0, hasViews, $1) }
+        notifyChange(0)
+        reportHeightChange()
+        onFailure?()
+        resumeIdleWaiters()
+    }
+
+    /// Forgets what the views of the app and the highlighter have for the blocks of the document.
+    private func forgetBlocks() {
+        customBlocks = [:]
+        customBlockViews.removeAllViews()
+        codeHighlighting.forgetAll()
+        callbacks.codeColors = [:]
+        knownCards = [:]
+    }
 }
 
 extension DocumentLayout {
-    /// Starts, keeps or drops the views of renderers for the code blocks that a change can
-    /// close or alter.
-    ///
-    /// Every block above the last one has already closed, unless its records changed. A change can
-    /// therefore close only the blocks it changed and the block that was last before it. If the
-    /// change replaced the blocks or completed the document, every block can close.
+    /// Returns a code block for the code highlighter, or `nil` if the document has another block or
+    /// none in its place.
+    func codeBlock(_ block: BlockVersion) -> CodeHighlighting.Block? {
+        guard let placed = core.block(block.id), placed.version == block.version,
+            placed.recordKind == .code
+        else {
+            return nil
+        }
+        return CodeHighlighting.Block(
+            elements: core.elements(of: placed),
+            colors: callbacks.codeColors[block] ?? CodeColors(),
+            showsColors: !placed.is_in_view || customBlocks[block.id]?.takesColors != false,
+            isFinished: placed.is_finished
+        )
+    }
+
+    /// Records how many lines of a code block the latest call of the highlighter received, so that
+    /// the block loses its colors when one of them changes.
+    func setHighlightedLineCount(_ count: Int, of block: BlockVersion) {
+        core.record { rmd_document_layout_set_highlighted_lines($0, block.id, true, count) }
+    }
+
+    /// Gives a code block other colors, and shows them from the first line that they change.
     ///
     /// - Parameters:
-    ///   - ids: The ids of the blocks whose records changed.
-    ///   - lastBlock: The key of the last block before the change, or `nil` if the document had
-    ///     none.
-    ///   - all: Whether every block can have closed or changed.
-    /// - Returns: The index of the first code block whose height can have changed, or the number
-    ///   of entries if none can.
-    private func updateCustomBlocks(
-        changed ids: some Collection<UInt64>,
-        lastBlock: Key?,
-        all: Bool
-    ) -> Int {
-        guard !codeBlockRenderers.isEmpty else {
-            return entries.count
+    ///   - colors: The colors of all lines of the block.
+    ///   - block: The block.
+    ///   - line: The first line whose colors change, or `nil` if none does.
+    func setCodeColors(_ colors: CodeColors, of block: BlockVersion, changedFrom line: Int?) {
+        guard core.block(block.id)?.version == block.version else {
+            return
         }
-        var indexes: Set<Int> = []
-        if all {
-            indexes = Set(0..<blockCount)
-        } else {
-            for key in ids.map({ Key(id: $0) }) + [lastBlock].compactMap(\.self) {
-                if let index = positions[key], index < blockCount {
-                    indexes.insert(index)
-                }
-            }
+        callbacks.codeColors[block] = colors.hasRuns ? colors : nil
+        if let line {
+            colorsDidChange(of: block, fromLine: line, hasColors: colors.hasRuns)
         }
-        var first = entries.count
-        for index in indexes {
-            updateCustomBlock(at: index)
-            if entries[index].plan.rootKind == .code {
-                first = min(first, index)
-            }
-        }
-        return first
     }
 
-    /// Starts, keeps or drops the view that a renderer of the app draws for a block.
-    ///
-    /// A block that a later block or the end of the document closed stays closed. The first
-    /// renderer that draws the block's language takes it, a closed renderer only once the block has
-    /// closed.
-    ///
-    /// - Returns: Whether the block's height can have changed.
-    @discardableResult
-    private func updateCustomBlock(at index: Int) -> Bool {
-        guard index < blockCount, entries[index].plan.rootKind == .code else {
-            return dropCustomBlock(at: index)
+    /// Shows other colors of a block from one of its lines.
+    private func colorsDidChange(of block: BlockVersion, fromLine line: Int, hasColors: Bool) {
+        markLinesStale(ofBlock: block.id, from: line)
+        core.record {
+            rmd_document_layout_code_colors_changed($0, block.id, line, hasColors)
         }
-        let wasClosed = entries[index].isClosed
-        if isFinished(at: index) {
-            entries[index].isClosed = true
+    }
+
+    /// Builds the lines of a block again if a view of the app shows it.
+    private func markLinesStale(ofBlock id: UInt64, from line: Int) {
+        if let custom = customBlocks[id], core.block(id)?.is_in_view == true {
+            customBlockViews.markLinesStale(of: custom.serial, from: line, in: self)
         }
-        let language = entries[index].plan.codeLanguage
-        var heightChanged = false
-        if let custom = entries[index].custom {
-            if custom.hasLanguage(language) {
-                if !wasClosed, entries[index].isClosed, custom.isLive {
-                    customBlockViews.blockDidClose(custom.serial, in: self)
-                }
-                return false
-            }
-            heightChanged = dropCustomBlock(at: index)
-        }
+    }
+
+    /// Returns when a renderer of the app shows the code blocks in a language, for the core.
+    private func codeView(in language: String?) -> RmdCodeViewKind {
         guard let renderer = codeBlockRenderers.first(where: { $0.drawsBlocks(in: language) })
         else {
-            return heightChanged
+            return RMD_CODE_VIEW_NONE
         }
-        let custom = CustomBlock(serial: nextSerial, language: language, kind: renderer.kind)
-        guard custom.isLive || entries[index].isClosed else {
-            return heightChanged
+        askedRenderers[Self.bytes(of: language)] = renderer
+        return renderer.kind == .closed ? RMD_CODE_VIEW_WHEN_CLOSED : RMD_CODE_VIEW_LIVE
+    }
+
+    /// Returns the UTF-8 code units of a language, because Swift counts texts of different
+    /// characters that look the same as equal.
+    private static func bytes(of language: String?) -> [UInt8]? {
+        language.map { Array($0.utf8) }
+    }
+
+    /// Gives the views of the app and the highlighter what the latest call of the core meant for
+    /// them.
+    private func handleEvents() {
+        if knownLayout.resets != state.reset_count {
+            knownLayout.resets = state.reset_count
+            forgetBlocks()
         }
-        nextSerial += 1
-        entries[index].custom = custom
-        if custom.isLive {
-            dropFragments(at: index)
+        let events = core.takeEvents()
+        for (index, event) in events.enumerated() {
+            switch event.kind {
+            case RMD_CODE_EVENT_VIEW_ADDED:
+                let next = events[safe: index + 1]
+                addView(
+                    event,
+                    isClosed: event.view == RMD_CODE_VIEW_WHEN_CLOSED
+                        || next?.kind == RMD_CODE_EVENT_CLOSED && next?.block == event.block
+                )
+            case RMD_CODE_EVENT_VIEW_REMOVED:
+                removeView(event)
+            case RMD_CODE_EVENT_CODE_CHANGED:
+                if let custom = customBlocks[event.block] {
+                    customBlockViews.codeDidChange(
+                        of: custom.serial,
+                        fromLine: event.line,
+                        in: self
+                    )
+                }
+            case RMD_CODE_EVENT_CLOSED:
+                let previous = events[safe: index - 1]
+                let isNew =
+                    previous?.kind == RMD_CODE_EVENT_VIEW_ADDED && previous?.block == event.block
+                if let custom = customBlocks[event.block], !isNew {
+                    customBlockViews.blockDidClose(custom.serial, in: self)
+                }
+            default:
+                dropColors(ofBlock: event.block)
+            }
         }
+        askedRenderers = [:]
+    }
+
+    /// Makes the view of a renderer for a code block.
+    private func addView(_ event: RmdCodeEvent, isClosed: Bool) {
+        guard let block = core.block(event.block) else {
+            return
+        }
+        let language = core.elements(of: block).codeLanguage
+        guard let renderer = askedRenderers[Self.bytes(of: language)] else {
+            return
+        }
+        customBlocks[event.block] = CustomBlock(serial: event.serial, kind: renderer.kind)
         customBlockViews.addView(
-            custom.serial,
+            event.serial,
             from: renderer,
             language: language,
-            isClosed: entries[index].isClosed,
-            for: entries[index].blockVersion,
+            isClosed: isClosed,
+            for: block.blockVersion,
             in: self
         )
-        return heightChanged || custom.isLive
     }
 
-    /// Drops the view that a renderer draws for a block, so that the built-in block draws the
-    /// block again.
-    ///
-    /// - Returns: Whether the block's height can have changed.
-    @discardableResult
-    private func dropCustomBlock(at index: Int) -> Bool {
-        guard let custom = entries[index].custom else {
-            return false
+    /// Lets go of the view of a code block.
+    private func removeView(_ event: RmdCodeEvent) {
+        if customBlocks[event.block]?.serial == event.serial {
+            customBlocks[event.block] = nil
         }
-        customBlockViews.removeView(custom.serial)
-        let wasCustom = entries[index].isCustom
-        entries[index].custom = nil
-        guard wasCustom else {
-            return false
-        }
-        entries[index].estimate = estimateHeight(
-            of: entries[index],
-            elements: 0..<entries[index].plan.count
-        )
-        invalidateLayout(at: index, fromElement: 0)
-        return true
-    }
-
-    /// Forgets a measurement of zero points once it no longer holds, so that the block shows
-    /// what it showed before its view was first measured.
-    ///
-    /// The surface finds the views to measure by their area, and a block without height has
-    /// none. A live block takes its estimated height and a closed block shows the built-in block
-    /// until the view is measured again.
-    ///
-    /// - Returns: Whether the block's height changed.
-    @discardableResult
-    private func forgetEmptyMeasurement(at index: Int) -> Bool {
-        guard let custom = entries[index].custom, custom.height == 0 else {
-            return false
-        }
-        entries[index].custom?.height = nil
-        entries[index].estimate = estimateHeight(
-            of: entries[index],
-            elements: 0..<entries[index].plan.count
-        )
-        invalidateLayout(at: index, fromElement: 0)
-        return true
-    }
-
-    /// Lets go of a block's laid-out fragments once a renderer's view shows the block in their
-    /// place, or before a part of a list or a quote turns from text into markers or a card, or
-    /// back.
-    ///
-    /// The block keeps its version, so that VoiceOver keeps its place in it.
-    private func dropFragments(at index: Int) {
-        pending[entries[index].key] = nil
-        let dropped = entries[index].fragments
-        entries[index].fragments = []
-        entries[index].fragmentsStyle = nil
-        Self.release(consume dropped)
-        measureFragments(at: index)
-        entries[index].firstFragmentIndex = 0
-        entries[index].layoutRevision = nil
-        entries[index].fragmentsWidth = nil
-        entries[index].isPartial = false
-        let isLive = entries[index].custom?.isLive ?? false
-        entries[index].estimate =
-            isLive ? estimateHeight(of: entries[index], elements: 0..<entries[index].plan.count) : 0
-    }
-
-    /// Brings a renderer's view up to date after a change to the records of its block.
-    ///
-    /// The records of a closed block do not change, so a change means that the block had not
-    /// closed, and its view goes until the block closes again.
-    private func customBlockDidChange(at index: Int, fromRecord record: Int) {
-        guard let custom = entries[index].custom else {
-            return
-        }
-        guard custom.isLive else {
-            dropCustomBlock(at: index)
-            entries[index].isClosed = false
-            return
-        }
-        let line = entries[index].plan.codeLine(holding: record)
-        customBlockViews.codeDidChange(of: custom.serial, fromLine: line, in: self)
-        entries[index].estimate = estimateHeight(
-            of: entries[index],
-            elements: 0..<entries[index].plan.count
-        )
-    }
-
-    /// Shows new highlighter colors of a block from one of its lines.
-    private func colorsDidChange(at index: Int, fromLine line: Int) {
-        if entries[index].isCustom, let custom = entries[index].custom {
-            customBlockViews.markLinesStale(of: custom.serial, from: line, in: self)
+        if core.block(event.block) == nil {
+            customBlockViews.removeViewOfRemovedBlock(event.serial)
         } else {
-            invalidateLayout(at: index, fromElement: line / TextElements.linesPerElement)
+            customBlockViews.removeView(event.serial)
+        }
+    }
+
+    /// Drops the colors of a block whose code changed, so that the next highlighter call receives
+    /// every line again.
+    private func dropColors(ofBlock id: UInt64) {
+        guard let block = core.block(id)?.blockVersion else {
+            return
+        }
+        codeHighlighting.didDropColors(of: block)
+        if callbacks.codeColors.removeValue(forKey: block) != nil {
+            markLinesStale(ofBlock: id, from: 0)
         }
     }
 
     /// Takes note that the view of a closed block is there, so that a view of the document measures
     /// it.
     func customBlockViewIsReady(for block: BlockVersion) {
-        guard let index = positions[block.key], entries[index].version == block.version else {
+        guard let custom = customBlocks[block.id], core.block(block.id)?.version == block.version
+        else {
             return
         }
-        entries[index].custom?.isReady = true
-        notifyChange(0)
-        reportHeightChange()
+        report(
+            core.change {
+                rmd_document_layout_view_is_ready($0, block.id, custom.serial, $1)
+            }
+        )
+        endChange()
     }
 
     /// Asks for the measurement of views that show blocks while they stream, after their code
     /// changed.
     func customBlockViewsDidChange(for blocks: [BlockVersion]) {
-        let anchorLocation = locateAnchor()
-        var firstResized = entries.count
-        for block in blocks {
-            guard let index = positions[block.key], entries[index].version == block.version else {
-                continue
-            }
-            entries[index].custom?.heights = [:]
-            entries[index].custom?.heightsAhead = [:]
-            if forgetEmptyMeasurement(at: index) {
-                firstResized = min(firstResized, index)
-            }
+        let ids = blocks.filter { core.block($0.id)?.version == $0.version }.map(\.id)
+        for id in ids {
+            customBlocks[id]?.heightsAhead = [:]
         }
-        if firstResized < entries.count {
-            restack(from: firstResized)
-            report(anchorLocation)
-        } else {
+        let change = core.change {
+            rmd_document_layout_measure_views_again($0, ids, ids.count, $1)
+        }
+        report(change)
+        if change.anchorShift == nil {
             notifyChange(0)
-            reportHeightChange()
         }
+        endChange()
     }
 }
 

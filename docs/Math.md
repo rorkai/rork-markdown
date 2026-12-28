@@ -314,7 +314,7 @@ The W3C's [`unicode.xml`](https://github.com/w3c/xml-entities/blob/0f766d761eebd
 
 ### Limits
 
-These limits bound the work of one formula, whatever its input. A formula past a limit lays out its rendered text as ordinary text, so its TeX shows without delimiters. The TeX of a display formula keeps its lines, takes the font of code and wraps at the edge. While the formula streams, it stays so for the rest of its parser's generation, so a reader never sees it flip between the two. Each display list names the formulas that show their source, and the platform marks each one that was still open, so the core shows its source in every later layout of that generation without reading it.
+These limits bound the work of one formula, whatever its input. A formula past a limit lays out its rendered text as ordinary text, so its TeX shows without delimiters. The TeX of a display formula keeps its lines, takes the font of code and wraps at the edge. While the formula streams, it stays so for the rest of its parser's generation, so a reader never sees it flip between the two. A document remembers each formula that showed its source while it was open, so the core shows its source in every later layout of that generation without reading it. A platform that lays out display lists itself gets these formulas from each list and marks the open ones.
 
 | Limit | Bound |
 | --- | ---: |

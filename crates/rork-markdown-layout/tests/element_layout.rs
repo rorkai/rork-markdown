@@ -381,9 +381,14 @@ fn lines_of_code_wrap_only_at_the_width_that_the_style_gives_them() -> Result {
 #[test]
 fn an_open_formula_that_shows_its_source_is_named_by_its_start() -> Result {
     let mut platform = Platform::new()?;
-    for (markdown, expected) in [("$$\na", &[0][..]), ("$$\na\n$$\n", &[])] {
-        let fragment = fragment(&mut platform, markdown)?;
-        assert_eq!(&*fragment.metrics.open_formulas, expected, "{markdown:?}");
+    for (markdown, expected) in [
+        ("$$\na", &[0][..]),
+        ("$$\na\n$$\n", &[]),
+        ("|\u{1f9ed}|T|\n|-|-|\n|$a$|\\(T", &[18]),
+    ] {
+        let fragments = fragments(&mut platform, markdown)?;
+        let last = fragments.last().ok_or("the document has no element")?;
+        assert_eq!(&*last.metrics.open_formulas, expected, "{markdown:?}");
     }
     Ok(())
 }

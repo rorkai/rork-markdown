@@ -36,9 +36,6 @@ package final class TableRowLayout: LayoutFragment {
     /// Always 0, because the padding of the cells sets the rows apart.
     package let leadingSpacing: CGFloat = 0
 
-    /// Always `false`, because the height of the row holds the ink of its cells.
-    package let inkCanLeaveItsLine = false
-
     package let thematicBreakParagraphs: Set<Int> = []
     package let tasks: [TaskBoxSpan] = []
     package let taskBoxes: [TaskBox] = []
@@ -50,9 +47,7 @@ package final class TableRowLayout: LayoutFragment {
     package var textLength: Int { block.textLength }
     package var lines: LineFragments { block.lines }
     package var formulas: [FormulaAttachment] { block.formulas }
-    package var openFormulasShownAsSource: [UInt32] { block.openFormulasShownAsSource }
     package var verticalInkExtent: ClosedRange<CGFloat>? { 0...height }
-    package var clearInkExtent: ClosedRange<CGFloat>? { verticalInkExtent }
     package var advance: CGFloat { height }
     package var contentWidth: CGFloat { columns.extent.upperBound }
     package var widestGlyphInk: CGFloat { block.widestGlyphInk }

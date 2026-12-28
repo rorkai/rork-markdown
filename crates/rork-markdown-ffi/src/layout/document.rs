@@ -791,7 +791,7 @@ pub unsafe extern "C" fn rmd_document_layout_take_job(
             })?;
             let style = Arc::clone(&job.blocks().first()?.style);
             let style = RmdDocumentStyle::find(&state.styles, &style)?.clone();
-            Some(RmdLayoutJob::of_document(job, style, is_first_screen))
+            Some(RmdLayoutJob::new(job, style, is_first_screen))
         });
         match job {
             Ok(job) => {
@@ -811,8 +811,7 @@ pub unsafe extern "C" fn rmd_document_layout_take_job(
 /// left after `RMD_OK`, and the host frees it. After `RMD_RECURSIVE_CALL`, the job still has them,
 /// and the host calls again once the other call has returned.
 ///
-/// The call returns the same statuses as `rmd_document_layout_apply`, and `RMD_INVALID_ARGUMENT`
-/// also for a job from `rmd_layout_job_create`.
+/// The call returns the same statuses as `rmd_document_layout_apply`.
 ///
 /// # Safety
 ///
@@ -830,18 +829,17 @@ pub unsafe extern "C" fn rmd_document_layout_install(
             return RMD_INVALID_ARGUMENT;
         };
         let change = layout.change(Function::DocumentLayoutInstall, |state| {
-            let (results, generation, is_first_screen) = job.take_results()?;
+            let (results, generation) = (job.take_results(), job.generation());
             let change = state.with_platform(|layout, platform| {
-                if is_first_screen {
+                if job.is_first_screen() {
                     layout.install_first_screen(results, generation, platform)
                 } else {
                     layout.install(results, generation, platform)
                 }
             });
             state.styles.retain(|style| !style.is_unused());
-            Some(change)
+            change
         });
-        let change = change.and_then(|change| change.ok_or(RMD_INVALID_ARGUMENT));
         write_change(change, out_change)
     })
 }
@@ -869,8 +867,9 @@ pub unsafe extern "C" fn rmd_document_layout_did_show_first_screen(
 ///
 /// On `RMD_OK`, `*out_dropped` holds what the caller owns and frees with
 /// `rmd_dropped_layouts_free`, or null when there is nothing. `*out_byte_count` is the sum of the
-/// bytes that `make_fragment` gave for the objects in it. The call returns the same statuses as
-/// `rmd_document_layout_state`, and any other status than `RMD_OK` leaves both outputs empty.
+/// bytes that `make_fragment` gave for the objects in it, and about how many bytes the elements
+/// that no fragment shows take. The call returns the same statuses as `rmd_document_layout_state`,
+/// and any other status than `RMD_OK` leaves both outputs empty.
 ///
 /// # Safety
 ///
@@ -898,7 +897,8 @@ pub unsafe extern "C" fn rmd_document_layout_take_dropped(
             Ok(dropped) => {
                 if !dropped.is_empty() {
                     let fragments = dropped.fragments();
-                    *out_byte_count = byte_count(fragments.map(|fragment| &fragment.value));
+                    let objects = byte_count(fragments.map(|fragment| &fragment.value));
+                    *out_byte_count = objects.saturating_add(dropped.text_byte_count());
                     *out_dropped = Box::into_raw(Box::new(RmdDroppedLayouts { dropped }));
                 }
                 RMD_OK

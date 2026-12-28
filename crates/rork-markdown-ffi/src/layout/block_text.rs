@@ -3,7 +3,6 @@
 //! A host copies its style into an `RmdLayoutStyle` once. A job then builds the text of each
 //! element that it lays out, and `rmd_attributed_text_create` builds a text without a layout, such
 //! as one to copy. `rmd_attributed_text_contents` gives what a text holds.
-//! `rmd_text_element_card_insets` finds where a card inside lists and quotes lies beside that text.
 
 use std::ffi::c_void;
 use std::mem::{self, MaybeUninit};
@@ -13,8 +12,8 @@ use std::ptr;
 use rork_markdown_layout::attributed_text::TextShape;
 use rork_markdown_layout::block_text::{
     Attachment, BlockText, BlockTextOptions, Bounds, Bullet, CodeColor, Formula, FormulaKind,
-    Heading, Host, ImageRequest, Link, ListItemStart, MAX_DEPTH, MeasuredLine, Quote, QuotedText,
-    TextMarker, TextMarkerKind, ThematicBreak, card_insets,
+    Heading, Host, ImageRequest, Link, ListItemStart, MeasuredLine, Quote, QuotedText, TextMarker,
+    TextMarkerKind, ThematicBreak,
 };
 use rork_markdown_layout::font_state::{FontState, FormulaFonts};
 use rork_markdown_layout::fragment::TextRun;
@@ -28,7 +27,7 @@ use super::fragment::pointer;
 use super::{
     RMD_NO_INDEX, RMD_TAB_ALIGNMENT_LEFT, RMD_TAB_ALIGNMENT_NATURAL, RmdCellText, RmdFontState,
     RmdFormulaFonts, RmdParagraphStyle, RmdStyledParagraphs, RmdTabStop, RmdTextAttachment,
-    RmdTextFormula, RmdTextRun, RmdTextShape, outputs, write,
+    RmdTextFormula, RmdTextRun, RmdTextShape,
 };
 use crate::content::RmdTextElement;
 use crate::{
@@ -62,12 +61,6 @@ pub const RMD_FONT_TRAIT_ITALIC: RmdFontTraits = 2_u32;
 
 /// The face whose digits all have one width, as the numbers of ordered lists take it.
 pub const RMD_FONT_TRAIT_MONOSPACED_DIGITS: RmdFontTraits = 4_u32;
-
-/// The depth from which a text shows records without their structure, counted from the root of the
-/// block as in `RmdRecord`. A card inside quotes and lists counts them too.
-pub const RMD_MAXIMUM_TEXT_DEPTH: u16 = 32_u16;
-
-const _: () = assert!(RMD_MAXIMUM_TEXT_DEPTH == MAX_DEPTH);
 
 /// The font, the color and the line height of some text.
 ///
@@ -803,81 +796,6 @@ pub unsafe extern "C" fn rmd_attributed_text_free(
             panic_if_selected(Function::AttributedTextFree);
             drop(text);
         }
-        RMD_OK
-    })
-}
-
-/// Finds where a card inside lists and quotes lies, and the rules of the quotes around it.
-///
-/// Each value is the distance in points from the edge of the document where the lines of the text
-/// start to the text in one of the element's `card_containers`, in their order. The card starts at
-/// the last of them. The rule of a quote lies at the one before its own, or at 0 when it comes
-/// first.
-///
-/// `options` are those of the text around the card, of which the call reads `width`, `context`,
-/// `font` and `bullet_bounds`. The call writes up to `capacity` values to `out_insets` and sets
-/// `*out_count` to the number of containers, which can exceed `capacity`. `out_insets` may be null
-/// when `capacity` is 0.
-///
-/// As `rmd_attributed_text_create`, the call may use the state's fallback provider and the sources
-/// of its fonts to find the width of a marker. It returns `RMD_LAYOUT_FAILED` when `font` finds no
-/// font or the core cannot lay out the marker of a list item. It returns `RMD_INVALID_ARGUMENT`
-/// when `element`, `state`, `style`, `options`, `out_count`, `font` or `bullet_bounds` is null, and
-/// when `out_insets` is null with a nonzero capacity. A panic leaves `*out_count` at 0.
-///
-/// # Safety
-///
-/// `element`, `state` and `style` are null or objects of this library that are not being freed.
-/// `options` is null or points to readable options whose callbacks keep the promises of their types
-/// with its `context`. The options stay unchanged until the call returns, also while callbacks run.
-/// `out_insets` points to `capacity` writable values unless `capacity` is 0, and they may be
-/// uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which may be
-/// uninitialized. The outputs do not overlap, and nothing else reads or writes them during the
-/// call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_text_element_card_insets(
-    element: Option<&RmdTextElement>,
-    state: Option<&RmdFontState>,
-    style: Option<&RmdLayoutStyle>,
-    options: Option<&RmdAttributedTextOptions>,
-    out_insets: *mut f64,
-    capacity: usize,
-    out_count: Option<&mut MaybeUninit<usize>>,
-) -> RmdStatus {
-    guarded(RMD_PANIC, || {
-        let out_count = clear(out_count, 0);
-        // SAFETY: The caller guarantees that `out_insets` points to `capacity` writable values that
-        // nothing else uses during the call, unless `capacity` is 0, and `outputs` checks the null
-        // pointer.
-        let out_insets = unsafe { outputs(out_insets, capacity) };
-        let (
-            Some(element),
-            Some(state),
-            Some(style),
-            Some(options),
-            Some(out_insets),
-            Some(out_count),
-        ) = (element, state, style, options, out_insets, out_count)
-        else {
-            return RMD_INVALID_ARGUMENT;
-        };
-        let Some(mut callbacks) = TextCallbacks::new(&state.state, options) else {
-            return RMD_INVALID_ARGUMENT;
-        };
-        panic_if_selected(Function::TextElementCardInsets);
-        let widths = state.state.marker_widths();
-        let element = element.element();
-        let insets = card_insets(
-            element,
-            &style.style,
-            options.width,
-            &widths,
-            &mut callbacks,
-        );
-        let Some(insets) = insets else {
-            return RMD_LAYOUT_FAILED;
-        };
-        *out_count = write(insets.into_iter(), out_insets);
         RMD_OK
     })
 }

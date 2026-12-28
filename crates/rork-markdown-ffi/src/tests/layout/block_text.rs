@@ -472,54 +472,6 @@ fn a_list_gives_its_markers_with_the_shapes_that_keep_room_for_them() {
 }
 
 #[test]
-fn a_card_gets_the_insets_of_the_lists_and_quotes_around_it() {
-    let _exclusive = exclusive();
-    let block = Block::of_part("- > a\n  >\n  > ```\n  > b\n  > ```\n", 1);
-    let state = block.fonts.state();
-    // SAFETY: Both objects are valid until `block` is dropped.
-    let (style, element) = unsafe { (block.style.as_ref(), block.element.as_ref()) };
-    let mut insets = [MaybeUninit::uninit(); 4];
-    let mut count = MaybeUninit::uninit();
-    // SAFETY: `insets` holds as many values as the capacity says.
-    let status = unsafe {
-        let insets = insets.as_mut_ptr().cast();
-        rmd_text_element_card_insets(
-            element,
-            state,
-            style,
-            Some(&OPTIONS),
-            insets,
-            4,
-            Some(&mut count),
-        )
-    };
-    // SAFETY: The call wrote the count and as many values.
-    let insets: Vec<f64> = unsafe {
-        let count = count.assume_init();
-        insets[..count]
-            .iter()
-            .map(|inset| inset.assume_init())
-            .collect()
-    };
-    assert_eq!((status, insets.len()), (RMD_OK, 3));
-    assert_eq!((insets[0], insets[2]), (0.0, insets[1] + 16.0));
-    // SAFETY: A null array may have no capacity only.
-    let status = unsafe {
-        let options = Some(&OPTIONS);
-        rmd_text_element_card_insets(
-            element,
-            state,
-            style,
-            options,
-            ptr::null_mut(),
-            1,
-            Some(&mut count),
-        )
-    };
-    assert_eq!(status, RMD_INVALID_ARGUMENT);
-}
-
-#[test]
 fn a_wrong_argument_gives_no_text() {
     let _exclusive = exclusive();
     let invalid = (RMD_INVALID_ARGUMENT, ptr::null_mut());
