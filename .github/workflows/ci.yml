@@ -197,9 +197,9 @@ jobs:
         uses: ./.github/actions/xcframework
         with:
           integration: ${{ matrix.suite == 'Integration' }}
-      - name: Build the documentation
+      - name: Build the documentation site
         if: matrix.suite == 'Integration'
-        run: make -o xcframework docs
+        run: make -o xcframework docs-site
       - name: Build the tests
         if: matrix.suite == 'Tests'
         run: make -o xcframework test-build CI_TESTS=1
