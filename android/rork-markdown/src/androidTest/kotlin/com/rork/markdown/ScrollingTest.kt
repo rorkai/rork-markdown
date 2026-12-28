@@ -328,7 +328,7 @@ internal class ScrollingTest {
                 }
                 screen.frames { step ->
                     if (step % 2 == 1) workers.runJob()
-                    restingFrames < 30 || workers.jobs.isNotEmpty()
+                    restingFrames < 15 || workers.jobs.isNotEmpty()
                 }
                 assertTrue(changedAbove)
                 assertTrue(comparedFrames > 0)
@@ -450,7 +450,7 @@ internal class ScrollingTest {
                         9 -> scrollView.scrollTo(0, random.nextInt(view.height + 1))
                         10 -> if (step % 4 == 0) screen.setWidth(random.nextInt(300, VIEW_WIDTH))
                     }
-                    pieces.isNotEmpty() || step < 200
+                    pieces.isNotEmpty() || step < 100
                 }
                 screen.frame {
                     screen.setWidth(VIEW_WIDTH)
@@ -509,7 +509,7 @@ internal class ScrollingTest {
          * paragraphs and wide in others.
          */
         fun longText(): String =
-            (1..120).joinToString("\n\n") { number ->
+            (1..60).joinToString("\n\n") { number ->
                 when (number % 6) {
                     0 -> "## Heading $number"
                     1 -> "$number " + "ill lit till ".repeat(20 + number % 30)

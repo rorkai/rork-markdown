@@ -101,6 +101,7 @@ android {
     }
 
     testOptions {
+        animationsDisabled = true
         managedDevices {
             for (level in emulatorLevels) {
                 localDevices.create("api$level") {

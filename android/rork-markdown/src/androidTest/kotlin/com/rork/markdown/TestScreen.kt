@@ -137,8 +137,29 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
     /** Returns after a frame in which the test asks for no drawing. */
     fun idleFrame() = run({ it == 0 }, {})
 
-    /** Returns after more frames than a view here needs to come to rest. */
-    fun rest() = repeat(20) { idleFrame() }
+    /**
+     * Returns once the window prepares no more frames.
+     *
+     * A text that is drawn away from its usual place waits some frames before it asks for the next
+     * one.
+     */
+    fun rest() {
+        var restingFrames = 0
+        var frames = 0
+        while (restingFrames < if (onScreen { isWaiting(content) }) 20 else 3) {
+            check(frames++ < MOST_FRAMES) { "The window never comes to rest." }
+            val before = onScreen { preparedFrames }
+            idleFrame()
+            restingFrames = if (onScreen { preparedFrames } == before) restingFrames + 1 else 0
+        }
+    }
+
+    private fun isWaiting(view: View): Boolean =
+        when (view) {
+            is MarkdownView -> view.textTop != view.paddingTop
+            is ViewGroup -> (0 until view.childCount).any { isWaiting(view.getChildAt(it)) }
+            else -> false
+        }
 
     private fun run(step: (Int) -> Boolean, draw: () -> Unit) {
         val end = CountDownLatch(1)
@@ -192,7 +213,7 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
         const val SCREEN_HEIGHT = 1000
 
         /** More frames than any test needs, so that a test which waits for nothing ends. */
-        private const val MOST_FRAMES = 5_000
+        private const val MOST_FRAMES = 2_000
     }
 }
 
