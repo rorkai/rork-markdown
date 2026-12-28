@@ -23,6 +23,7 @@ internal class DrawingPlayer(private val fonts: FontState, private val colors: D
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         }
+    private val uprightLinePaint = Paint()
 
     /** Draws everything from the position of the buffer to its end. */
     fun draw(drawing: ByteBuffer, canvas: Canvas) {
@@ -31,6 +32,7 @@ internal class DrawingPlayer(private val fonts: FontState, private val colors: D
                 GLYPHS -> drawGlyphs(drawing, canvas)
                 RECTANGLE -> drawRectangle(drawing, canvas)
                 LINE -> drawLine(drawing, canvas)
+                UPRIGHT_LINES -> drawUprightLines(drawing, canvas)
                 else -> error("The core drew something of the unknown kind $kind.")
             }
         }
@@ -74,9 +76,27 @@ internal class DrawingPlayer(private val fonts: FontState, private val colors: D
         canvas.drawPath(path, shapePaint)
     }
 
+    private fun drawUprightLines(drawing: ByteBuffer, canvas: Canvas) {
+        uprightLinePaint.color = colors[drawing.getInt()]
+        val count = drawing.getInt()
+        uprightLinePaint.strokeWidth = drawing.getFloat()
+        val top = drawing.getFloat()
+        val bottom = drawing.getFloat()
+        val ends = FloatArray(4 * count)
+        for (line in ends.indices step 4) {
+            val x = drawing.getFloat()
+            ends[line] = x
+            ends[line + 1] = top
+            ends[line + 2] = x
+            ends[line + 3] = bottom
+        }
+        canvas.drawLines(ends, uprightLinePaint)
+    }
+
     private companion object {
         const val GLYPHS = 0
         const val RECTANGLE = 1
         const val LINE = 2
+        const val UPRIGHT_LINES = 3
     }
 }

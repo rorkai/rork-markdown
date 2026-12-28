@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.core.checkMainThread
+import com.rork.markdown.drawing.CardOffsets
 import java.lang.ref.WeakReference
 
 /**
@@ -47,6 +48,9 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
      * the document at the new width.
      */
     internal var earlierStart: Int? = null
+
+    /** Where the reader scrolled the wide tables to, also for the next view of the document. */
+    internal val cardOffsets = CardOffsets()
 
     /** The first half of an emoji whose other half has not come yet, or an empty text. */
     private var firstHalf = ""
