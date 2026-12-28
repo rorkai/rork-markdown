@@ -8,8 +8,9 @@
 mod metrics;
 mod row;
 
+use std::any::Any;
 use std::fmt;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 
 use rork_markdown_core::RecordKind;
@@ -206,6 +207,20 @@ pub trait ElementHost {
     fn should_continue(&mut self) -> bool {
         true
     }
+
+    /// Returns whether a panic while the text of an element is built and laid out ends the whole
+    /// layout.
+    ///
+    /// After any other panic there, the element tries again and can take a simpler style. A platform
+    /// whose answers can fail raises such a panic to get out of the layout. It goes on in the
+    /// caller of [`ElementLayouts`], and the platform gets no further question.
+    fn ends_layout(panic: &(dyn Any + Send)) -> bool
+    where
+        Self: Sized,
+    {
+        let _ = panic;
+        false
+    }
 }
 
 /// Lays out elements for a job or for a call that a frame waits for.
@@ -288,8 +303,20 @@ impl<'a, H: ElementHost> ElementLayouts<'a, H> {
             Some((text, result.ok()?, simplification))
         };
         let mut attempts = Simplification::ALL.into_iter();
-        attempts.find_map(|style| catch_unwind(AssertUnwindSafe(|| attempt(style))).ok()?)
+        attempts.find_map(|style| catch_refusal::<H, _>(|| attempt(style)))
     }
+}
+
+/// Runs an attempt to lay out an element, and returns nothing when it panics.
+///
+/// A panic that ends the whole layout for the platform goes on.
+fn catch_refusal<H: ElementHost, T>(attempt: impl FnOnce() -> Option<T>) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(attempt)).unwrap_or_else(|panic| {
+        if H::ends_layout(&*panic) {
+            resume_unwind(panic);
+        }
+        None
+    })
 }
 
 /// Passes a text to a closure in the form that a font state takes.
@@ -432,8 +459,7 @@ impl<H: ElementHost> Host for ElementLayouts<'_, H> {
             block_text::card_insets(element, sources.style, width, &widths, sources.text)
         };
         let mut attempts = Simplification::ALL.into_iter();
-        let insets =
-            attempts.find_map(|style| catch_unwind(AssertUnwindSafe(|| attempt(style))).ok()?);
+        let insets = attempts.find_map(|style| catch_refusal::<H, _>(|| attempt(style)));
         insets.unwrap_or_default()
     }
 

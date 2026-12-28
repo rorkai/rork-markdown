@@ -1,10 +1,14 @@
 package com.rork.markdown
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Build
 import android.widget.ScrollView
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.junit.Assume.assumeTrue
 
 /** Lets jobs end at the wrong time for their document. */
 internal class LayoutJobTest {
@@ -77,9 +81,38 @@ internal class LayoutJobTest {
         assertEquals(wholeHeight(VIEW_WIDTH), view.layoutAt().height)
     }
 
+    /**
+     * The first rows of the table give its first column room for a narrow letter only. A frame leaves
+     * the rows from the wide one on to the job, but a picture shows every row.
+     */
+    @Test
+    fun aPictureShowsTheRowsThatWaitForAJob() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        val rows = (1..150).joinToString("\n") { "| ${if (it == 100) 'W' else 'i'} | Acme |" }
+        val table = "| i | Name |\n| - | - |\n$rows"
+        withJob(table) { view, _ ->
+            val whole = brightView()
+            whole.document = MarkdownDocument(table)
+            val height = whole.layoutAt(view.width).height
+            assertTrue(picture(whole, height).sameAs(picture(view, height)))
+        }
+    }
+
+    /** Returns a small picture of the first pixels of a view. */
+    private fun picture(view: MarkdownView, height: Int): Bitmap {
+        val scale = 0.25f
+        val size = listOf(view.width, height).map { (it * scale).toInt() }
+        val picture = Bitmap.createBitmap(size[0], size[1], Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(picture).apply { scale(scale, scale) })
+        return picture
+    }
+
     /** Runs a test on the main thread while the rest of a long text waits for its job. */
-    private fun withJob(test: (MarkdownView, TestScreen<ScrollView>) -> Unit) {
-        val view = viewOf(TEXT)
+    private fun withJob(
+        text: String = TEXT,
+        test: (MarkdownView, TestScreen<ScrollView>) -> Unit,
+    ) {
+        val view = viewOf(text)
         TestScreen(view).use { screen ->
             screen.onScreen {
                 assertEquals(1, workers.jobs.size)
