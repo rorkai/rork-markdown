@@ -290,7 +290,10 @@ private final class ListOfMessages {
     /// - Parameters:
     ///   - isAnimated: Whether UIKit animates the turn.
     ///   - change: Changes the list in the same turn.
-    func turn(isAnimated: Bool, change: (ListOfMessages) -> Void = { _ in }) async {
+    func turn(
+        isAnimated: Bool,
+        change: @escaping (ListOfMessages) -> Void = { _ in }
+    ) async {
         if isAnimated {
             await withCheckedContinuation { continuation in
                 UIView.animate(withDuration: 0.1) {
