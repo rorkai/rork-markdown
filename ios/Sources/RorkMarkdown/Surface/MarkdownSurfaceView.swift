@@ -4837,7 +4837,7 @@ private final class ScrollAnchor {
     /// The collection view tells of its new size before it moves its cells, so they still have their
     /// earlier frames at the first call. They come from the subviews, because `visibleCells` can lay out
     /// the rows. An offset can be up to a pixel above the top of the row that the app scrolled to, so a
-    /// point does not count.
+    /// point does not count. A row can also be empty, and no part of it is above the visible area then.
     private func lookForPlaceInRow(of scrollView: UIScrollView) {
         guard isAtOtherWidth(than: scrollView), !hasLookedForPlaceInRow,
             let list = scrollView as? UICollectionView
@@ -4859,7 +4859,7 @@ private final class ScrollAnchor {
         let row = list.subviews.lazy
             .compactMap { $0 as? UICollectionViewCell }
             .filter { cell in
-                !cell.isHidden && cell.frame.maxY > top + 1
+                !cell.isHidden && cell.frame.height > 0 && cell.frame.maxY > top + 1
                     && !views.contains { $0.enclosingCell === cell }
             }
             .min { $0.frame.minY < $1.frame.minY }

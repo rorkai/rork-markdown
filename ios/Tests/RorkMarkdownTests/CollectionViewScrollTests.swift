@@ -1195,6 +1195,31 @@ func rowStaysInPlaceIfTheListFirstMovesToItsEnd() async throws {
     #expect(abs(list.distanceFromTop(ofRow: 1)) < 1)
 }
 
+@MainActor
+@Test("A list whose top lies in the gap above an empty row stays there at a new width")
+func listStaysInTheGapAboveAnEmptyRow() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.separateRows(by: 20)
+    list.grow([1: -400, 3: 400])
+    list.scrollToTop(of: 1)
+    list.view.contentOffset.y -= 10
+    list.setSize(CGSize(width: 480, height: 320))
+    #expect(abs(list.distanceFromTop(ofRow: 1) - 10) < 1)
+}
+
+@MainActor
+@Test("A row without a document comes back to its place after it was empty in a turn")
+func rowComesBackToItsPlaceAfterItWasEmpty() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToTop(of: 1)
+    list.view.contentOffset.y += 200
+    list.setSize(CGSize(width: 480, height: 320))
+    list.grow([1: -400])
+    #expect(abs(list.distanceFromTop(ofRow: 1)) < 1)
+    list.grow([1: 300])
+    #expect(abs(list.distanceFromTop(ofRow: 1) + 150) < 1)
+}
+
 /// The bottom inset gets smaller in a turn, and an app that moves the offset by that is past the end.
 ///
 /// The list then also gets less tall, so the offset is above the end again.
@@ -1507,6 +1532,13 @@ private final class ListWithRowsAroundADocument {
     /// heights.
     func setWidth(_ width: CGFloat) {
         setSize(CGSize(width: width, height: view.frame.height))
+    }
+
+    /// Leaves a gap between the rows.
+    func separateRows(by spacing: CGFloat) {
+        layout.spacing = spacing
+        layout.invalidateLayout()
+        window.layoutIfNeeded()
     }
 
     /// Gives the collection view another size and the document its width, and leaves the rows at their
@@ -1889,6 +1921,9 @@ private final class RowLayout: UICollectionViewLayout {
     /// The height of the content below the rows.
     var heightBelow: CGFloat = 0
 
+    /// The height of the gap above every row but the first.
+    var spacing: CGFloat = 0
+
     override var collectionViewContentSize: CGSize {
         CGSize(width: 320, height: top(ofRow: heights.count) + heightBelow)
     }
@@ -1896,7 +1931,7 @@ private final class RowLayout: UICollectionViewLayout {
     /// Returns the distance from the top of the content to a row, or to its end for the number of
     /// rows.
     func top(ofRow row: Int) -> CGFloat {
-        heights[..<row].reduce(0, +)
+        heights[..<row].reduce(0, +) + CGFloat(row) * spacing
     }
 
     override func layoutAttributesForItem(
