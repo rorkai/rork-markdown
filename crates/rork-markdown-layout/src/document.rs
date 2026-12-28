@@ -518,11 +518,25 @@ impl<T> DocumentLayout<T> {
     /// The padding of a block counts as a part of it. The markers beside a card are a block of
     /// their own.
     pub fn blocks_in(&self, heights: Range<f64>) -> impl Iterator<Item = BlockPlace> + '_ {
+        self.blocks_around(heights, 0)
+    }
+
+    /// Returns the places of the blocks that [`blocks_in`](Self::blocks_in) returns, and of up to
+    /// some neighbors above and below them, from top to bottom.
+    ///
+    /// A view needs the neighbors for what it draws from one block to the next, such as the rule of
+    /// a quote beside a card. In a space between two blocks, they are the only ones.
+    pub fn blocks_around(
+        &self,
+        heights: Range<f64>,
+        neighbors: usize,
+    ) -> impl Iterator<Item = BlockPlace> + '_ {
         let first = self.first_block(|block| self.bottom(block) > heights.start);
-        let blocks = self.blocks[first..].iter();
-        blocks
-            .take_while(move |block| self.top_with_padding(block) < heights.end)
-            .map(|block| self.block_place(block))
+        let below = self.blocks[first..].iter();
+        let shown = below.take_while(|block| self.top_with_padding(block) < heights.end);
+        let end = (first + shown.count()).saturating_add(neighbors);
+        let blocks = &self.blocks[first.saturating_sub(neighbors)..end.min(self.blocks.len())];
+        blocks.iter().map(|block| self.block_place(block))
     }
 
     fn block_place(&self, block: &Block<T>) -> BlockPlace {
@@ -559,6 +573,18 @@ impl<T> DocumentLayout<T> {
                     .map(move |(index, placed)| place(block, first + index, placed))
                     .take_while(move |place| place.top < end)
             })
+    }
+
+    /// Returns the fragments of a block by its id from top to bottom.
+    ///
+    /// There are none when the block has only an estimated height, or when the document has no such
+    /// block.
+    pub fn fragments_of(&self, id: u64) -> impl DoubleEndedIterator<Item = FragmentPlace<'_, T>> {
+        let block = self.index(id).map(|index| &self.blocks[index]);
+        block.into_iter().flat_map(|block| {
+            let fragments = block.fragments.iter().enumerate();
+            fragments.map(move |(index, placed)| place(block, index, placed))
+        })
     }
 
     /// Returns the fragments whose boxes or ink overlap some heights of the document, from top to

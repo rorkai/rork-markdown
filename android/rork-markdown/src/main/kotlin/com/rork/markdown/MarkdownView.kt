@@ -4,7 +4,9 @@ import android.annotation.TargetApi
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Rect
+import android.graphics.RectF
 import android.os.Build
 import android.util.AttributeSet
 import android.view.View
@@ -13,11 +15,14 @@ import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.core.checkMainThread
 import com.rork.markdown.drawing.DocumentColors
 import com.rork.markdown.drawing.DocumentRenderer
+import com.rork.markdown.drawing.Heights
 import com.rork.markdown.frames.FirstLayoutTime
 import com.rork.markdown.frames.ScrollAnchor
 import com.rork.markdown.frames.SkippedFrames
 import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 
@@ -32,9 +37,13 @@ import kotlin.math.min
  * paragraph that is too long for one frame shows once they are done with it. Until then, the height
  * of the view is an estimate. When text above the screen gets another height, the view moves the
  * scrolling view around it by the same distance, so that the reader keeps their place. This works
- * in a `ScrollView`, a `NestedScrollView`, a `RecyclerView` and a `ListView`. The view never does
- * it for text that arrives at the end, nor for a reader at the very top, and an app that scrolls at
- * the same time wins.
+ * in a `ScrollView`, a `NestedScrollView`, a `RecyclerView` and a `ListView`. In a scrolling layout
+ * of Jetpack Compose it does not work yet, so the text can jump there. The view never does it for
+ * text that arrives at the end, nor for a reader at the very top, and an app that scrolls at the
+ * same time wins.
+ *
+ * In a window, the view draws only the text on the screen and near it. A picture of the whole text
+ * needs a canvas without hardware acceleration, such as that of a bitmap.
  *
  * The colors come from the Android theme of the view's context, in which `textColorPrimary` colors
  * the text, `textColorSecondary` quotes and the markers of lists, and `textColorLink` links. The
@@ -56,7 +65,8 @@ public class MarkdownView @JvmOverloads constructor(
     /** The settings of the reader that the style, the fonts and the colors come from. */
     private var settings = Configuration(resources.configuration)
     private var style = DocumentStyle(resources)
-    private var renderer: DocumentRenderer? = null
+    internal var renderer: DocumentRenderer? = null
+        private set
 
     /**
      * The fonts that the text is laid out in, which the renderer needs to find its glyphs.
@@ -81,6 +91,8 @@ public class MarkdownView @JvmOverloads constructor(
     private var shownTop = 0
 
     private val visible = Rect()
+    private val window = RectF()
+    private val toView = Matrix()
 
     /**
      * Where the text starts below the top of the view, in pixels.
@@ -184,21 +196,26 @@ public class MarkdownView @JvmOverloads constructor(
         if (!isShown) return true
         val fits = layoutVisibleText(core)
         drawChanges(core)
+        followWindow(core)
         core.startJob()
         return fits || !SkippedFrames.skip(this)
     }
 
     override fun onDraw(canvas: Canvas) {
         val core = document?.core ?: return
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || contentWidth(width) <= 0) return
-        if (!canvas.isHardwareAccelerated) {
-            layoutPicture(core, canvas)
-        } else if (!isMeasured) {
-            layoutVisibleText(core)
-        }
+        val width = contentWidth(width)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || width <= 0) return
+        val picture = if (canvas.isHardwareAccelerated) null else layoutPicture(core, canvas)
+        if (!isMeasured) layoutVisibleText(core)
+        val renderer = renderer()
         val save = canvas.save()
         canvas.translate(paddingLeft.toFloat(), textTop.toFloat())
-        renderer().draw(core, contentWidth(width), canvas)
+        if (picture != null) {
+            renderer.drawGlyphs(core, picture, canvas)
+        } else {
+            renderer.follow(windowHeights(), core.height)
+            if (renderer.draw(core, width, canvas)) postInvalidateOnAnimation()
+        }
         canvas.restoreToCount(save)
     }
 
@@ -210,10 +227,14 @@ public class MarkdownView @JvmOverloads constructor(
         if (resources.configuration.diff(settings) != 0) readSettings()
     }
 
-    /** Forgets an estimated height, because a view without a window has the height of its text. */
+    /**
+     * Forgets the drawing and an estimated height, because a view without a window has the height of
+     * its text.
+     */
     override fun onDetachedFromWindow() {
         viewTreeObserver.removeOnPreDrawListener(beforeDrawing)
         scrollAnchor.reset()
+        renderer = null
         isMeasured = false
         forceLayout()
         super.onDetachedFromWindow()
@@ -289,8 +310,11 @@ public class MarkdownView @JvmOverloads constructor(
         return visible.bottom < min(height, nextHeight) || !isLayoutRequested
     }
 
-    /** Lays out all of the text that a canvas without render nodes shows, such as a bitmap. */
-    private fun layoutPicture(core: CoreDocument, canvas: Canvas) {
+    /**
+     * Lays out all of the text that a canvas without render nodes shows, such as that of a bitmap,
+     * and returns the heights of this text.
+     */
+    private fun layoutPicture(core: CoreDocument, canvas: Canvas): Heights {
         measureNewDocument(core)
         canvas.getClipBounds(visible)
         do {
@@ -299,6 +323,7 @@ public class MarkdownView @JvmOverloads constructor(
             followHeight(core)
             val isWhole = !core.needsLayout(visible.top - textTop, visible.bottom - textTop)
         } while (!isWhole && core.revision != revision)
+        return Heights(visible.top - textTop, visible.bottom - textTop)
     }
 
     /** Measures a document that the view got after its layout and shows before the next one. */
@@ -323,12 +348,45 @@ public class MarkdownView @JvmOverloads constructor(
         invalidate()
     }
 
+    /** Draws the next part of the text if the window comes close to the end of the part before. */
+    private fun followWindow(core: CoreDocument) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !isHardwareAccelerated) return
+        if (renderer().follow(windowHeights(), core.height)) invalidate()
+    }
+
+    /**
+     * Returns the heights of the text that the window covers.
+     *
+     * The view can be scaled, turned or scrolled itself, so its place in the window alone does not
+     * tell them. For a view without a window, the outermost view around it counts as one.
+     */
+    private fun windowHeights(): Heights {
+        val root = rootView
+        toView.reset()
+        root.transformMatrixToGlobal(toView)
+        transformMatrixToLocal(toView)
+        window.set(0f, 0f, root.width.toFloat(), root.height.toFloat())
+        toView.mapRect(window)
+        val top = floor(window.top).toInt().coerceIn(-FARTHEST, FARTHEST)
+        val bottom = ceil(window.bottom).toInt().coerceIn(top, FARTHEST)
+        return Heights(top + scrollY - textTop, bottom + scrollY - textTop)
+    }
+
+    /** Returns what draws the text, which only a view in a window keeps for its next frames. */
     @TargetApi(Build.VERSION_CODES.S)
     private fun renderer(): DocumentRenderer =
-        renderer ?: DocumentRenderer(fonts(), DocumentColors(context)).also { renderer = it }
+        renderer
+            ?: DocumentRenderer(fonts(), DocumentColors(context)).also {
+                if (isAttachedToWindow) renderer = it
+            }
 
     private fun contentWidth(viewWidth: Int): Int = viewWidth - paddingLeft - paddingRight
 
     private fun fonts(): FontState =
         fonts ?: FontState.shared(settings.locales).also { fonts = it }
+
+    private companion object {
+        /** A distance in pixels beyond any text, which leaves room to add others to it. */
+        const val FARTHEST = 1 shl 28
+    }
 }

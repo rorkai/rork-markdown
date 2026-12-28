@@ -17,7 +17,9 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import androidx.test.platform.app.InstrumentationRegistry
+import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.core.LayoutWorkers
+import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.frames.FirstLayoutTime
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
@@ -135,6 +137,9 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
     /** Returns after a frame in which the test asks for no drawing. */
     fun idleFrame() = run({ it == 0 }, {})
 
+    /** Returns after more frames than a view here needs to come to rest. */
+    fun rest() = repeat(20) { idleFrame() }
+
     private fun run(step: (Int) -> Boolean, draw: () -> Unit) {
         val end = CountDownLatch(1)
         var result = Result.success(Unit)
@@ -191,6 +196,10 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
     }
 }
 
+/** Returns where the fragments of the whole text lie. */
+internal fun CoreDocument.allPlaces(): List<DocumentPlaces.Fragment> =
+    places(0, height + 1).fragments
+
 /** The part of a view that its scrolling view shows, or `null` when it shows none. */
 internal fun MarkdownView.visiblePart(): Rect? = Rect().takeIf(::getLocalVisibleRect)
 
@@ -210,8 +219,7 @@ internal fun MarkdownView.shownText(): Map<ByteBuffer, Int> {
     val place = IntArray(2)
     getLocationInWindow(place)
     val core = document!!.core
-    return core.places().fragments
-        .filter { it.top + textTop < visible.bottom && it.top + it.height + textTop > visible.top }
+    return core.places(visible.top - textTop, visible.bottom - textTop).fragments
         .groupBy(core::drawing) { place[1] + textTop + it.top }
         .filterValues { it.size == 1 }
         .mapValues { (_, tops) -> tops.single() }

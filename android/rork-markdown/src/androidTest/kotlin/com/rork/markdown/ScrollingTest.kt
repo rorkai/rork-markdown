@@ -390,7 +390,7 @@ internal class ScrollingTest {
                 assertTrue(screen.onScreen { view.visiblePart()!!.top - view.textTop >= 0 })
                 assertTrue(frames++ < 1_000)
             }
-            screen.onScreen { assertEquals(0, view.document!!.core.places().fragments.first().top) }
+            screen.onScreen { assertEquals(0, view.document!!.core.allPlaces().first().top) }
         }
     }
 
@@ -463,7 +463,7 @@ internal class ScrollingTest {
                     whole.document = MarkdownDocument(longText()).apply { finish() }
                     whole.layoutAt()
                     val places = { view: MarkdownView ->
-                        view.document!!.core.places().fragments.map { it.top to it.height }
+                        view.document!!.core.allPlaces().map { it.top to it.height }
                     }
                     assertEquals(places(whole), places(view), "Seed $seed")
                     assertEquals(whole.height, view.height, "Seed $seed")
@@ -490,7 +490,7 @@ internal class ScrollingTest {
     /** Returns the number of the fragment that the top of the screen cuts or touches. */
     private fun firstFragmentOnScreen(view: MarkdownView): Int {
         val top = view.visiblePart()!!.top - view.textTop
-        return view.document!!.core.places().fragments.indexOfFirst { it.top + it.height > top }
+        return view.document!!.core.allPlaces().indexOfFirst { it.top + it.height > top }
     }
 
     /** Runs every job and waits until the scroll view has caught up. */
@@ -498,8 +498,6 @@ internal class ScrollingTest {
         onScreen { while (workers.runJob()) Unit }
         rest()
     }
-
-    private fun TestScreen<*>.rest() = repeat(20) { idleFrame() }
 
     private companion object {
         /** Returns a text that gets longer than estimated, because its first letters are narrow. */

@@ -118,8 +118,9 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
     /** Returns how far the text at the top of the visible area moved down since the last call. */
     fun takeShift(): Int = call(CoreLibrary::documentTakeShift)
 
-    /** Returns where the fragments of the latest layout lie. */
-    fun places(): DocumentPlaces = DocumentPlaces(call(CoreLibrary::documentPlaces))
+    /** Returns where the fragments of the latest layout lie that draw something in some heights. */
+    fun places(top: Int, bottom: Int): DocumentPlaces =
+        DocumentPlaces(call { CoreLibrary.documentPlaces(it, top, bottom) })
 
     /** Returns what a fragment of the latest layout draws. */
     fun drawing(fragment: DocumentPlaces.Fragment): ByteBuffer =

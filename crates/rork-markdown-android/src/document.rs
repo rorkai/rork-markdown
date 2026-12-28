@@ -11,7 +11,7 @@ use rork_markdown_layout::content::{
     ChangedPart, DocumentContent, DocumentContentChange, PART_BLOCK_BITS, PartChange, PartContent,
 };
 use rork_markdown_layout::document::{
-    self, BlockPlace, CardKind, DocumentLayout, DocumentLayoutChange, FragmentPlace, KeptFragments,
+    self, BlockPlace, CardKind, DocumentLayout, DocumentLayoutChange, KeptFragments,
     VisibleAreaOptions,
 };
 
@@ -59,7 +59,7 @@ pub fn functions() -> [NativeMethod; 20] {
         NativeMethod::new(c"documentRevision", c"(J)J", revision as *const _),
         NativeMethod::new(c"documentTakeJob", c"(J)J", take_job as *const _),
         NativeMethod::new(c"documentInstall", c"(JJ)V", install as *const _),
-        NativeMethod::new(c"documentPlaces", c"(J)[B", places as *const _),
+        NativeMethod::new(c"documentPlaces", c"(JII)[B", places as *const _),
         NativeMethod::new(c"documentDrawing", c"(JJI)[B", drawing as *const _),
         NativeMethod::new(c"documentFree", c"(J)V", free_document as *const _),
     ]
@@ -350,29 +350,32 @@ impl Document {
         }
     }
 
-    /// Returns the places of the fragments, and what the document draws behind them.
+    /// Returns the places of the fragments that draw something in some heights, and what the document
+    /// draws behind them there.
     ///
     /// Every number starts with its highest byte. The number of fragments comes first with 32 bits.
     /// For each fragment follow its serial number with 64 bits, and then its top and its height in
     /// pixels with 32 bits each. The remaining bytes are a [`Drawing`] of the cards and of the quote
-    /// rules beside them.
+    /// rules beside them, which can reach out of the heights.
     ///
     /// A view asks for them when it draws, so the document counts as drawn from then on.
-    fn places(&mut self) -> Vec<u8> {
+    fn places(&mut self, heights: Range<f64>) -> Vec<u8> {
         let Some(shown) = &mut self.shown else {
             return 0_u32.to_be_bytes().to_vec();
         };
         shown.layout.did_draw();
         shown.was_drawn = true;
-        let fragments: Vec<_> = shown.layout.fragments(shown.all_heights()).collect();
-        let count = u32::try_from(fragments.len()).unwrap_or(0);
+        let fragments = shown.layout.fragments_drawing_in(heights.clone());
+        let mut count = 0_u32;
         let mut bytes = count.to_be_bytes().to_vec();
-        for fragment in &fragments {
+        for fragment in fragments {
+            count += 1;
             bytes.extend(fragment.serial.to_be_bytes());
             bytes.extend(whole(fragment.top).to_be_bytes());
             bytes.extend(whole(fragment.fragment.metrics.height).to_be_bytes());
         }
-        bytes.extend(shown.cards(&fragments).bytes());
+        bytes[..4].copy_from_slice(&count.to_be_bytes());
+        bytes.extend(shown.cards(heights).bytes());
         bytes
     }
 
@@ -398,26 +401,15 @@ impl Shown {
         top..top + self.visible_height
     }
 
-    fn all_heights(&self) -> Range<f64> {
-        0.0..self.layout.height() + 1.0
-    }
-
-    /// Draws the cards of code blocks, and the rules of the quotes beside the cards in them.
-    fn cards(&self, fragments: &[FragmentPlace<'_, Fragment>]) -> Drawing {
+    /// Draws the cards of code blocks in some heights, and the rules of the quotes beside the cards
+    /// in them.
+    ///
+    /// A rule can lie in these heights while its card does not. [`heights_of_rule`] looks past the
+    /// markers of a card at one more part on each side, so two neighbors are enough.
+    fn cards(&self, heights: Range<f64>) -> Drawing {
         let mut drawing = Drawing::default();
-        let mut fragments = fragments;
-        let mut parts = Vec::new();
-        for place in self.layout.blocks() {
-            let (own, others) = fragments.split_at(place.fragment_count.min(fragments.len()));
-            fragments = others;
-            if let ([first, ..], [.., last]) = (own, own) {
-                parts.push(Part {
-                    place,
-                    first: first.fragment,
-                    last: last.fragment,
-                });
-            }
-        }
+        let places = self.layout.blocks_around(heights, 2);
+        let parts: Vec<_> = places.filter_map(|place| self.part(place)).collect();
         let sizes = self.elements.sizes();
         for (index, part) in parts.iter().enumerate() {
             let insets = &part.first.value.card_insets;
@@ -451,6 +443,14 @@ impl Shown {
             }
         }
         drawing
+    }
+
+    /// Returns a part of the document by its place, or `None` when it has only an estimated height.
+    fn part(&self, place: BlockPlace) -> Option<Part<'_>> {
+        let mut fragments = self.layout.fragments_of(place.id);
+        let first = fragments.next()?.fragment;
+        let last = fragments.next_back().map_or(first, |last| last.fragment);
+        Some(Part { place, first, last })
     }
 }
 
@@ -892,12 +892,14 @@ unsafe extern "system" fn places(
     environment: *mut RawEnvironment,
     _library: Reference,
     document: i64,
+    top: i32,
+    bottom: i32,
 ) -> Reference {
     // SAFETY: As in `append`.
     unsafe {
         call(environment, |environment: &Environment| {
             with_document(document, |document| {
-                environment.byte_array(&document.places())
+                environment.byte_array(&document.places(top.into()..bottom.into()))
             })
         })
     }
