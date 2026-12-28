@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use rork_markdown_core::{MathDelimiters, Parser, only_checks_tasks};
-use rork_markdown_layout::content::DocumentContent;
+use rork_markdown_layout::content::{DocumentContent, PartChange};
 
 use super::{Document, with_document};
 use crate::jni::{Environment, RawEnvironment, Reference};
@@ -39,9 +39,9 @@ impl Document {
 
     /// Shows a whole text in place of the one so far.
     ///
-    /// If the text starts with an open one, the parser reads only what is new. If it only checks
-    /// tasks, the blocks that it does not change keep their layout, and a finished document stays
-    /// finished. The same text changes nothing.
+    /// If the text starts with the earlier one, it goes on as after [`append`](Self::append). If it
+    /// only checks tasks, the blocks that it does not change keep their layout, and a finished
+    /// document stays finished. The same text changes nothing.
     ///
     /// The call first frees what the document dropped before. A job does that while a view shows the
     /// document, but without a view every replaced text would stay in memory.
@@ -53,29 +53,41 @@ impl Document {
             drop(shown.layout.take_dropped());
         }
         let earlier = self.text();
-        if text == earlier {
+        if let Some(added) = text.strip_prefix(&*earlier) {
+            self.append(added);
             return false;
         }
-        if !self.parser.is_finished()
-            && let Some(added) = text.strip_prefix(&*earlier)
-        {
-            self.append(added);
-        } else if only_checks_tasks(text, &earlier) {
-            let is_finished = self.parser.is_finished();
-            self.parse(text);
+        if only_checks_tasks(text, &earlier) && self.check_tasks(text) {
+            return false;
+        }
+        self.replace_text(text);
+        true
+    }
+
+    /// Shows a text that differs only in the boxes of tasks, and returns whether all blocks kept
+    /// their ids.
+    ///
+    /// Such an edit can also turn `[ ]: /a` into the definition of a link, which is no block. The
+    /// blocks below then take the ids of those above them, and nothing shows until the document
+    /// starts over.
+    fn check_tasks(&mut self, text: &str) -> bool {
+        let is_finished = self.parser.is_finished();
+        self.parse(text);
+        if is_finished {
+            let _ = self.parser.finish();
+            self.holds_return = false;
+        }
+        let change = self.content.update(&mut self.parser);
+        let mut parts = change.parts.iter();
+        let keeps_ids = change.removed.is_empty()
+            && parts.all(|part| matches!(part.change, PartChange::Elements { .. }));
+        if keeps_ids {
             if let Some(shown) = &mut self.shown {
                 shown.layout.wait_for_edit();
             }
-            if is_finished {
-                self.finish();
-            } else {
-                self.follow_parser();
-            }
-        } else {
-            self.replace_text(text);
-            return true;
+            self.apply(&change, false);
         }
-        false
+        keeps_ids
     }
 
     /// Drops the document for the one of another text, and stops the job that runs.

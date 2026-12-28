@@ -180,17 +180,24 @@ internal class TableCardsTest {
         TestScreen(view).use { screen ->
             val document = screen.onScreen { view.document!! }
             screen.frame { text.chunked(7).forEach(document::append) }
-            screen.frame { document.finish() }
             screen.drag(-200f, 0f)
             screen.rest()
             val offset = screen.onScreen { view.offset() }
             assertTrue(offset > 0)
-            screen.frame { document.text = text.replace("[ ]", "[x]") }
-            assertEquals(offset, screen.onScreen { view.offset() })
-            screen.frame { document.append(" and leave") }
-            assertEquals(offset, screen.onScreen { view.offset() })
-            screen.frame { document.text += "\n\nText" }
-            assertEquals(offset, screen.onScreen { view.offset() })
+            val changes =
+                listOf<() -> Unit>(
+                    { document.text += " and leave" },
+                    { document.finish() },
+                    { document.text = document.text.replace("[ ]", "[x]") },
+                    { document.append(" soon") },
+                    { document.finish() },
+                    { document.text = document.text.replace("[x]", "[ ]") },
+                    { document.text += " or later" },
+                )
+            for (change in changes) {
+                screen.frame(change)
+                assertEquals(offset, screen.onScreen { view.offset() })
+            }
 
             screen.drag(-60f, 0f, steps = 3)
             val id = screen.onScreen { view.card().id }

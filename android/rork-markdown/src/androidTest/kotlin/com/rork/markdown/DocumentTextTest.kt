@@ -114,6 +114,28 @@ internal class DocumentTextTest {
         }
     }
 
+    /** A checked box turns the first line into the definition of a link, which does not show. */
+    @Test
+    fun aBoxThatIsNoTaskCanChangeTheBlocksBelowIt() = onMainThread {
+        val rows = listOf("| A |\n| - |\n| ${"long words ".repeat(20)} |", "| A |\n| - |\n| short |")
+        val open = "[ ]: /address\n\n" + rows.joinToString("\n\n")
+        val checked = open.replace("[ ]", "[x]")
+        val heights = listOf(open, checked).associateWith { text ->
+            val view = brightView()
+            view.document = MarkdownDocument(text).apply { finish() }
+            view.layoutAt().height
+        }
+        for ((earlier, text) in listOf(open to checked, checked to open)) {
+            val view = brightView()
+            val document = MarkdownDocument(earlier).apply { finish() }
+            view.document = document
+            view.layoutAt()
+            document.text = text
+            document.finish()
+            assertEquals(heights[text], view.layoutAt().height)
+        }
+    }
+
     @Test
     fun aCheckedTaskLeavesTheRestOfTheTextInItsPlace() {
         val paragraphs = (1..40).joinToString("\n\n") { "Paragraph $it with some words." }
