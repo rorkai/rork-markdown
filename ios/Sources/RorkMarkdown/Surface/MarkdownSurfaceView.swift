@@ -4345,6 +4345,10 @@ private final class ScrollAnchor {
     /// change that finds another offset takes the place from the scroll view.
     private var observedOffset: CGFloat?
 
+    /// The height of the scroll view at its latest offset, or before that if UIKit still moves the offset for
+    /// a new height.
+    private var observedHeight: CGFloat?
+
     /// The height of the scroll view's content before the current change of its size, or `nil` if
     /// the size is not changing.
     private var heightBeforeResize: CGFloat?
@@ -5260,9 +5264,10 @@ private final class ScrollAnchor {
             observedOffset = scrollView.contentOffset.y
             noteWhetherAtEnd(of: scrollView)
         }
+        let isMoveForHeight = movedWithNewHeight(of: scrollView)
         lookForPlaceInRow(of: scrollView)
         noteMoveToEarlyEnd(in: scrollView)
-        guard !isResizing, !isScrolling, !isAtOtherWidth(than: scrollView),
+        guard !isResizing, !isScrolling, !isAtOtherWidth(than: scrollView), !isMoveForHeight,
             !movedWithPlaceInRow(scrollView), !movedWithRowHeights(scrollView),
             !undidMove(scrollView, isReported: true)
         else {
@@ -5295,6 +5300,37 @@ private final class ScrollAnchor {
             lastEnd = offset
             returnToEnd()
         }
+    }
+
+    /// Returns whether UIKit has moved the offset for a new height of a collection view in a turn, and
+    /// returns to the place then.
+    ///
+    /// If the layout asks for another pass at a new size, UIKit moves the offset by half of the change, so
+    /// the middle of the visible area stays. If the list gets taller at its end, UIKit first moves the
+    /// offset to the new end (iOS 26.5 and 27.2 simulators, 2026-12-28). A keyboard that goes away in a
+    /// turn changes the height in every frame, also after the new width. A reader would lose the first line
+    /// then, and a reader at the end would leave it.
+    private func movedWithNewHeight(of scrollView: UIScrollView) -> Bool {
+        let height = scrollView.bounds.height
+        let growth = height - (observedHeight ?? height)
+        let end = Self.end(of: scrollView, growth: 0)
+        let earlierOffset = observedOffset ?? end
+        let distance = scrollView.contentOffset.y - min(earlierOffset, end)
+        let isMoveToNewEnd = growth > 0 && earlierOffset > end && distance == 0
+        if !isMoveToNewEnd {
+            observedHeight = height
+        }
+        guard isInTurn, !isScrolling, !isAtOtherWidth(than: scrollView), growth != 0,
+            scrollView is UICollectionView, !isTouched(scrollView), !scrollView.isDecelerating,
+            isMoveToNewEnd || abs(distance + growth / 2) < 1,
+            followsEnd || placeInRow != nil || viewWithText != nil
+        else {
+            return false
+        }
+        for view in views.allObjects {
+            view.returnToScrollAnchor()
+        }
+        return true
     }
 
     /// Returns whether a collection view or a table view that the reader does not hold has its offset
