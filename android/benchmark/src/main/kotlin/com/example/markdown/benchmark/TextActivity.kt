@@ -29,7 +29,7 @@ class TextActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         meter = FrameMeter(window)
         setContentView(content(this))
-        if (opened == null) Results.fail("The settings of the phone changed during a measurement.")
+        if (opened == null) Results.fail(Results.CHANGED_SETTINGS)
         opened.resumeLater(this)
         opened = null
     }
@@ -81,7 +81,7 @@ class TextActivity : Activity() {
                 }
         }
 
-    companion object {
+    internal companion object {
         /** The longest time in milliseconds that Android needs for a turn. */
         private const val LONGEST_TURN = 5_000L
 

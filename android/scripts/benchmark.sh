@@ -2,12 +2,18 @@
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+cd "$root"
 package=com.example.markdown.benchmark
-apk=$root/benchmark/build/outputs/apk/release/benchmark-release.apk
-sdk=$(sed -n 's/^sdk\.dir=//p' "$root/local.properties" 2> /dev/null || true)
+apk=benchmark/build/outputs/apk/release/benchmark-release.apk
+sdk=$(sed -n 's/^sdk\.dir=//p' local.properties 2> /dev/null || true)
 adb=${sdk:-${ANDROID_HOME-}}/platform-tools/adb
 if [ ! -x "$adb" ]; then
     echo "Name the folder of the Android SDK as sdk.dir in android/local.properties, or in ANDROID_HOME." >&2
+    exit 1
+fi
+
+if "$adb" shell pm path "$package" > /dev/null 2>&1; then
+    echo "The device already has the benchmark app. Remove it with \"adb uninstall $package\" and run this again." >&2
     exit 1
 fi
 

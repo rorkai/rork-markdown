@@ -7,6 +7,9 @@ import kotlin.math.roundToLong
 
 /** Writes the results to the log, from which `android/scripts/benchmark.sh` reads them. */
 internal object Results {
+    /** Why a run stops when Android makes a window again that nobody turned. */
+    const val CHANGED_SETTINGS = "The settings of the phone changed during a measurement."
+
     private const val TAG = "Benchmark"
 
     /** Writes a result of a group, with values that JSON knows. */

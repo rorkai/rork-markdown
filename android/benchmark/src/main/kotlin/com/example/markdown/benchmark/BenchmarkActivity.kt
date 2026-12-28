@@ -24,7 +24,10 @@ class BenchmarkActivity : Activity() {
         notice.setText(R.string.running)
         notice.gravity = Gravity.CENTER
         setContentView(notice)
-        if (savedInstanceState != null) return
+        if (savedInstanceState != null) {
+            Results.fail(Results.CHANGED_SETTINGS)
+            return
+        }
         val benchmark = Benchmark(this, Options(intent))
         benchmark::run.startCoroutine(
             Continuation(EmptyCoroutineContext) { result ->

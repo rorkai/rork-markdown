@@ -19,7 +19,7 @@ class MemoryReceiver : BroadcastReceiver() {
         continuation?.resume(Unit)
     }
 
-    companion object {
+    internal companion object {
         private var waiting: Continuation<Unit>? = null
 
         /** Asks the script for the memory, and returns once it answered. */
