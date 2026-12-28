@@ -213,13 +213,14 @@ final class CoreLayoutJob: TextRequests {
             fonts: fonts.state,
             style: style.pointer,
             code_colors: codeColors.baseAddress,
-            code_color_count: codeColors.count
+            code_color_count: codeColors.count,
+            shows_images: true
         )
     }
 
     /// Makes the fragment of an element that the core laid out.
     private func fragment(_ laidOut: RmdLaidOutElement) -> any LayoutFragment {
-        let work = items[laidOut.block].work
+        let work = items[Int(laidOut.request.block)].work
         guard let table = laidOut.table else {
             let layout = layout(of: laidOut, width: width - work.cardInsets.right)
             if work.preparesDrawing {
@@ -227,7 +228,7 @@ final class CoreLayoutJob: TextRequests {
             }
             return layout
         }
-        let row = row(laidOut, in: columns(of: table, inBlock: laidOut.block))
+        let row = row(laidOut, in: columns(of: table, inBlock: Int(laidOut.request.block)))
         if work.preparesDrawing {
             row.prepareForDrawing()
         }
@@ -250,7 +251,7 @@ final class CoreLayoutJob: TextRequests {
 
     /// Makes the layout of a table row in the columns of its table.
     private func row(_ laidOut: RmdLaidOutElement, in columns: TableColumns) -> TableRowLayout {
-        let records = items[laidOut.block].work.element(laidOut.element).records
+        let records = items[Int(laidOut.request.block)].work.element(laidOut.request.index).records
         return TableRowLayout(
             block: layout(
                 of: laidOut,
@@ -258,7 +259,7 @@ final class CoreLayoutJob: TextRequests {
                 columns: columns
             ),
             columns: columns,
-            style: styles[laidOut.block].style.table,
+            style: styles[Int(laidOut.request.block)].style.table,
             isHeader: records.first { $0.kind == .row }.map { $0.flags & 1 != 0 } ?? false,
             height: laidOut.metrics.height
         )
@@ -272,7 +273,7 @@ final class CoreLayoutJob: TextRequests {
     ) -> CoreBlockLayout {
         let simplification = Simplification(laidOut.simplification)
         let keepsStyle = simplification == .none
-        let blockStyle = styles[laidOut.block]
+        let blockStyle = styles[Int(laidOut.request.block)]
         let isRow = laidOut.table != nil
         let fragment = laidOut.fragment.flatMap { try? CoreLayoutFragment(taking: $0) }
         let text = laidOut.text.flatMap { text in
@@ -285,7 +286,7 @@ final class CoreLayoutJob: TextRequests {
         }
         guard let text, let fragment, columns?.widths.isEmpty != true,
             let style = keepsStyle ? blockStyle : style,
-            let fonts = keepsStyle ? block(at: laidOut.block).fonts : state
+            let fonts = keepsStyle ? block(at: Int(laidOut.request.block)).fonts : state
         else {
             return CoreBlockLayout(emptyWithWidth: width)
         }
@@ -298,7 +299,7 @@ final class CoreLayoutJob: TextRequests {
             fragment: fragment,
             metrics: laidOut.metrics,
             openFormulas: Array(openFormulas),
-            records: items[laidOut.block].work.element(laidOut.element).records,
+            records: items[Int(laidOut.request.block)].work.element(laidOut.request.index).records,
             style: style,
             width: width,
             fonts: fonts,
@@ -317,14 +318,13 @@ extension CoreLayoutJob {
     /// Starts the text of an element, or returns `false` when the text cannot become this simple.
     private static let sources: RmdTextSourcesCallback = {
         context,
-        block,
         element,
         simplification,
         out in
-        guard let job = context.map(job), let out,
+        guard let job = context.map(job), let element = element?.pointee, let out,
             let sources = job.start(
-                element,
-                ofBlock: block,
+                element.index,
+                ofBlock: Int(element.block),
                 simplification: Simplification(simplification)
             )
         else {
@@ -364,7 +364,7 @@ extension CoreLayoutJob {
     }
 
     /// Gives the core a fragment to keep, which holds no view of the app.
-    private static let makeFragment: RmdMakeFragmentCallback = { context, element in
+    private static let makeFragment: RmdMakeFragmentCallback = { context, element, _ in
         guard let job = context.map(job), let element else {
             return nil
         }

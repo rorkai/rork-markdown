@@ -52,11 +52,11 @@
 //! struct App;
 //!
 //! impl Host for App {
-//!     fn card_insets(&mut self, _: &TextElement, _: &Arc<DocumentStyle>, _: f64) -> Vec<f64> {
+//!     fn card_insets(&mut self, _: &Arc<TextElement>, _: &Arc<DocumentStyle>, _: f64) -> Vec<f64> {
 //!         Vec::new()
 //!     }
 //!
-//!     fn image_size(&mut self, _: &TextElement, _: &ImageRequest, _: u32) -> Option<(f64, f64)> {
+//!     fn image_size(&mut self, _: &Arc<TextElement>, _: &ImageRequest, _: u32) -> Option<(f64, f64)> {
 //!         None
 //!     }
 //! }
@@ -121,12 +121,13 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use rork_markdown_core::TextCounts;
+use rork_markdown_core::{RecordKind, TextCounts};
 
 use crate::block_text::ImageRequest;
-use crate::content::TextElement;
+use crate::content::{PartContent, TextElement};
 
 pub use block::{CardInsets, CardKind, Fragment, FragmentMetrics, MeasuredTable};
+pub use change::DocumentUpdate;
 pub use first::RecentLayouts;
 pub use install::BlockLayoutResult;
 pub use queue::LayoutJob;
@@ -156,7 +157,7 @@ pub trait Host {
     /// find a font.
     fn card_insets(
         &mut self,
-        element: &TextElement,
+        element: &Arc<TextElement>,
         style: &Arc<DocumentStyle>,
         width: f64,
     ) -> Vec<f64>;
@@ -167,7 +168,7 @@ pub trait Host {
     /// `text_size` is that of the [style](DocumentStyle::text_size) of the block.
     fn image_size(
         &mut self,
-        element: &TextElement,
+        element: &Arc<TextElement>,
         image: &ImageRequest,
         text_size: u32,
     ) -> Option<(f64, f64)>;
@@ -213,6 +214,8 @@ pub struct BlockPlace {
     pub id: u64,
     /// Tells the block apart from an earlier one with the same id.
     pub version: u64,
+    /// The number of blocks above this one.
+    pub index: usize,
     /// The distance in points from the top of the document to the content of the block, below its
     /// padding.
     pub top: f64,
@@ -236,6 +239,35 @@ pub struct BlockPlace {
     pub first_fragment: usize,
     /// The number of fragments.
     pub fragment_count: usize,
+    /// The number of elements of the latest text, also of those without a fragment.
+    pub element_count: usize,
+    /// The width of the document that the fragments were laid out at, or `None` without fragments.
+    pub fragments_width: Option<f64>,
+    /// The kind of the record at the root of the block, or that of its card for a card inside a list
+    /// or a quote.
+    pub kind: Option<RecordKind>,
+    /// The level of the heading that the block is, or 0 for another block.
+    pub heading_level: u32,
+    /// What the block holds of a list or a quote that a card divides.
+    pub content: PartContent,
+    /// Whether a view of the app shows the block in place of its fragments.
+    pub is_in_view: bool,
+    /// Whether the block shows its latest text and waits for no layout of the rest, as one that a
+    /// view of the app shows.
+    pub shows_latest_text: bool,
+    /// Whether a later block or the end of the document closed the block.
+    pub is_finished: bool,
+}
+
+/// Where a block with a card, or with a view of the app, lies between the edges of the document.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CardPlace {
+    /// Where the lists and the quotes around the block put it.
+    pub insets: CardInsets,
+    /// The part of the width that the card can take, in points from the left edge of the document.
+    pub columns: Range<f64>,
+    /// Whether the block has a view of the app that did not report its height at this width.
+    pub needs_height: bool,
 }
 
 /// The place of a fragment.
@@ -247,6 +279,12 @@ pub struct FragmentPlace<'a, T> {
     pub serial: u64,
     /// The distance in points from the top of the document.
     pub top: f64,
+    /// The level of the heading that the fragment shows, or 0 for another block.
+    pub heading_level: u32,
+    /// Whether the fragment is the markers beside the card in the next block.
+    pub is_marker: bool,
+    /// What lies on the card of the block, or `None` without a card.
+    pub card: Option<CardKind>,
     /// The fragment.
     pub fragment: &'a Fragment<T>,
 }
@@ -360,6 +398,37 @@ impl<T> Dropped<T> {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.fragments.is_empty() && self.blocks.is_empty() && self.results.is_empty()
+    }
+
+    /// Returns the fragments.
+    pub fn fragments(&self) -> impl Iterator<Item = &Fragment<T>> {
+        let of_blocks = self.blocks.iter().flat_map(|block| &block.fragments);
+        let of_results = self.results.iter().flat_map(|result| &result.fragments);
+        let of_blocks = of_blocks.map(|placed| &placed.fragment);
+        self.fragments.iter().chain(of_blocks).chain(of_results)
+    }
+
+    /// Takes a fragment, or frees a block without fragments and returns `None`.
+    ///
+    /// A host that frees a long document piece by piece calls it until nothing is
+    /// [left](Self::is_empty).
+    pub fn take_fragment(&mut self) -> Option<Fragment<T>> {
+        if let Some(fragment) = self.fragments.pop() {
+            return Some(fragment);
+        }
+        if let Some(block) = self.blocks.last_mut() {
+            if let Some(placed) = block.fragments.pop() {
+                return Some(placed.fragment);
+            }
+            self.blocks.pop();
+            return None;
+        }
+        let result = self.results.last_mut()?;
+        let fragment = result.fragments.pop();
+        if fragment.is_none() {
+            self.results.pop();
+        }
+        fragment
     }
 }
 
@@ -505,21 +574,22 @@ impl<T> DocumentLayout<T> {
 
     /// Returns the places of the blocks from top to bottom.
     pub fn blocks(&self) -> impl ExactSizeIterator<Item = BlockPlace> + '_ {
-        self.blocks.iter().map(|block| self.block_place(block))
+        (0..self.blocks.len()).map(|index| self.block_place(index))
     }
 
     /// Returns the place of a block by its id, or `None` when the document has no such block.
     #[must_use]
     pub fn block(&self, id: u64) -> Option<BlockPlace> {
         let index = self.index(id)?;
-        Some(self.block_place(&self.blocks[index]))
+        Some(self.block_place(index))
     }
 
     /// Returns the places of the blocks that overlap some heights of the document, from top to
     /// bottom.
     ///
-    /// The padding of a block counts as a part of it. The markers beside a card are a block of
-    /// their own.
+    /// The padding of a block counts as a part of it, also while the block has no height. A host
+    /// then finds a view of the app that needs a height as soon as its block arrives at the end of
+    /// the document. The markers beside a card are a block of their own.
     pub fn blocks_in(&self, heights: Range<f64>) -> impl Iterator<Item = BlockPlace> + '_ {
         self.blocks_around(heights, 0)
     }
@@ -536,17 +606,19 @@ impl<T> DocumentLayout<T> {
     ) -> impl Iterator<Item = BlockPlace> + '_ {
         let first = self.first_block(|block| self.bottom(block) > heights.start);
         let below = self.blocks[first..].iter();
-        let shown = below.take_while(|block| self.top_with_padding(block) < heights.end);
+        let shown = below.take_while(|block| block.top - self.padding(block).top < heights.end);
         let end = (first + shown.count()).saturating_add(neighbors);
-        let blocks = &self.blocks[first.saturating_sub(neighbors)..end.min(self.blocks.len())];
-        blocks.iter().map(|block| self.block_place(block))
+        let blocks = first.saturating_sub(neighbors)..end.min(self.blocks.len());
+        blocks.map(|index| self.block_place(index))
     }
 
-    fn block_place(&self, block: &Block<T>) -> BlockPlace {
+    fn block_place(&self, index: usize) -> BlockPlace {
+        let block = &self.blocks[index];
         let padding = self.padding(block);
         BlockPlace {
             id: block.id,
             version: block.version,
+            index,
             top: block.top,
             height: block.height(),
             estimate: block.estimate(),
@@ -556,7 +628,34 @@ impl<T> DocumentLayout<T> {
             card: block.card(),
             first_fragment: block.first_fragment,
             fragment_count: block.fragments.len(),
+            element_count: block.elements.len(),
+            fragments_width: block
+                .fragments_width
+                .filter(|_| !block.fragments.is_empty()),
+            kind: block.elements.kind(),
+            heading_level: block.elements.heading_level(),
+            content: block.elements.content(),
+            is_in_view: block.is_in_view(),
+            shows_latest_text: block.is_in_view() || block.is_current() && !block.is_partial,
+            is_finished: self.is_finished(index),
         }
+    }
+
+    /// Returns the elements of the latest text of a block, which can be ahead of its fragments, or
+    /// none when the document has no block with the id.
+    #[must_use]
+    pub fn elements_of(&self, id: u64) -> &[Arc<TextElement>] {
+        let block = self.index(id).map(|index| &self.blocks[index]);
+        block.map_or(&[], |block| block.elements.items())
+    }
+
+    /// Returns the style that places a block, which is that of its fragments.
+    ///
+    /// `place` is one that the document gave since its last change.
+    #[must_use]
+    pub fn style_of_block(&self, place: &BlockPlace) -> &Arc<DocumentStyle> {
+        let block = self.blocks.get(place.index);
+        block.map_or(&self.style, |block| self.style_of(block))
     }
 
     /// Returns the fragments whose boxes overlap some heights of the document, from top to bottom.
@@ -590,6 +689,62 @@ impl<T> DocumentLayout<T> {
         })
     }
 
+    /// Returns a fragment by its id, or `None` when it is not laid out or the document has no such
+    /// block any more.
+    #[must_use]
+    pub fn fragment(&self, id: FragmentId) -> Option<FragmentPlace<'_, T>> {
+        let block = &self.blocks[self.index_of_version(id.block, id.version)?];
+        let position = id.element.checked_sub(block.first_fragment)?;
+        let placed = block.fragments.get(position)?;
+        Some(place(block, position, placed))
+    }
+
+    /// Returns the next fragment below another one, or the first one of the document for `None`.
+    ///
+    /// The other one need not be laid out. The result is `None` after the last fragment, and when
+    /// the document no longer has the block of the other one.
+    #[must_use]
+    pub fn fragment_below(&self, id: Option<FragmentId>) -> Option<FragmentPlace<'_, T>> {
+        let mut first = 0;
+        if let Some(id) = id {
+            let index = self.index_of_version(id.block, id.version)?;
+            let block = &self.blocks[index];
+            let next = id.element.saturating_add(1);
+            let next = next.checked_sub(block.first_fragment);
+            let next = next.and_then(|next| Some((next, block.fragments.get(next)?)));
+            if let Some((next, placed)) = next {
+                return Some(place(block, next, placed));
+            }
+            first = index + 1;
+        }
+        let mut blocks = self.blocks[first..].iter();
+        blocks.find_map(|block| Some(place(block, 0, block.fragments.first()?)))
+    }
+
+    /// Returns the next fragment above another one, or the last one of the document for `None`.
+    ///
+    /// The other one need not be laid out. The result is `None` before the first fragment, and when
+    /// the document no longer has the block of the other one.
+    #[must_use]
+    pub fn fragment_above(&self, id: Option<FragmentId>) -> Option<FragmentPlace<'_, T>> {
+        let mut end = self.blocks.len();
+        if let Some(id) = id {
+            let index = self.index_of_version(id.block, id.version)?;
+            let block = &self.blocks[index];
+            let previous = id.element.checked_sub(block.first_fragment + 1);
+            let previous = previous.and_then(|last| Some((last, block.fragments.get(last)?)));
+            if let Some((previous, placed)) = previous {
+                return Some(place(block, previous, placed));
+            }
+            end = index;
+        }
+        let mut blocks = self.blocks[..end].iter().rev();
+        blocks.find_map(|block| {
+            let last = block.fragments.last()?;
+            Some(place(block, block.fragments.len() - 1, last))
+        })
+    }
+
     /// Returns the fragments whose boxes or ink overlap some heights of the document, from top to
     /// bottom.
     ///
@@ -612,6 +767,31 @@ impl<T> DocumentLayout<T> {
     #[must_use]
     pub fn take_events(&mut self) -> Vec<CodeEvent> {
         std::mem::take(&mut self.events)
+    }
+
+    /// Returns whether any block waits for a layout, also one that
+    /// [keeps the height of an earlier width](Self::keep_heights_off_screen).
+    #[must_use]
+    pub fn has_waiting_blocks(&self) -> bool {
+        !self.queue.is_empty()
+    }
+
+    /// Returns whether the document waits for its blocks or for an [edit](Self::wait_for_edit).
+    #[must_use]
+    pub const fn waits_for_text(&self) -> bool {
+        self.text.awaited.is_some() || self.text.awaits_edit
+    }
+
+    /// Returns whether the document has anything for [`take_events`](Self::take_events) to take.
+    #[must_use]
+    pub const fn has_events(&self) -> bool {
+        !self.events.is_empty()
+    }
+
+    /// Returns whether the document has anything for [`take_dropped`](Self::take_dropped) to take.
+    #[must_use]
+    pub fn has_dropped(&self) -> bool {
+        !self.dropped.is_empty()
     }
 
     /// Takes what the document no longer shows.
@@ -697,6 +877,9 @@ fn place<'a, T>(
         },
         serial: placed.serial,
         top: block.top + placed.offset,
+        heading_level: block.elements.heading_level(),
+        is_marker: block.is_marker(),
+        card: block.card(),
         fragment: &placed.fragment,
     }
 }

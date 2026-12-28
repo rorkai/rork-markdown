@@ -171,6 +171,30 @@ pub trait ElementHost {
         metrics: &FragmentMetrics,
     ) -> Self::Fragment;
 
+    /// Returns the size of the box of an image in an element that has only an estimated height, as
+    /// [`Host::image_size`] describes.
+    fn image_size(
+        &mut self,
+        element: &Arc<TextElement>,
+        image: &ImageRequest,
+        text_size: u32,
+    ) -> Option<(f64, f64)> {
+        let _ = (element, image, text_size);
+        None
+    }
+
+    /// Returns whether the app draws any code blocks with views of its own.
+    fn has_code_views(&self) -> bool {
+        false
+    }
+
+    /// Returns when a view of the app shows the code blocks in a language, as [`Host::code_view`]
+    /// describes.
+    fn code_view(&mut self, language: Option<&str>) -> Option<CodeViewKind> {
+        let _ = language;
+        None
+    }
+
     /// Returns a number for how the elements of a block look, as
     /// [`LayoutElements::appearance`] describes.
     fn appearance(&mut self, block: &BlockRequest<'_>) -> u64 {
@@ -390,19 +414,32 @@ impl<H: ElementHost> LayoutElements<H::Fragment> for ElementLayouts<'_, H> {
     }
 }
 
-impl<H: Host> Host for ElementLayouts<'_, H> {
+impl<H: ElementHost> Host for ElementLayouts<'_, H> {
+    /// Finds the fonts of the markers around the card in the sources of its element.
+    ///
+    /// The insets take a simpler style like the text itself, and are empty if every style fails.
     fn card_insets(
         &mut self,
-        element: &TextElement,
+        element: &Arc<TextElement>,
         style: &Arc<DocumentStyle>,
         width: f64,
     ) -> Vec<f64> {
-        self.host.card_insets(element, style, width)
+        let block = BlockRequest::of_element(element, style, width);
+        let request = block.element(0);
+        let mut attempt = |simplification| {
+            let sources = self.host.sources(&request, simplification)?;
+            let widths = sources.fonts.marker_widths();
+            block_text::card_insets(element, sources.style, width, &widths, sources.text)
+        };
+        let mut attempts = Simplification::ALL.into_iter();
+        let insets =
+            attempts.find_map(|style| catch_unwind(AssertUnwindSafe(|| attempt(style))).ok()?);
+        insets.unwrap_or_default()
     }
 
     fn image_size(
         &mut self,
-        element: &TextElement,
+        element: &Arc<TextElement>,
         image: &ImageRequest,
         text_size: u32,
     ) -> Option<(f64, f64)> {
