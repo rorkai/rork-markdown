@@ -12,7 +12,10 @@ if [ ! -x "$adb" ]; then
     exit 1
 fi
 
-if "$adb" shell pm path "$package" > /dev/null 2>&1; then
+ANDROID_SERIAL=$("$adb" get-serialno)
+export ANDROID_SERIAL
+present=$("$adb" shell pm list packages -u "$package")
+if [ -n "$present" ]; then
     echo "The device already has the benchmark app. Remove it with \"adb uninstall $package\" and run this again." >&2
     exit 1
 fi

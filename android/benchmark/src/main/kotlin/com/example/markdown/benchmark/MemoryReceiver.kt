@@ -13,6 +13,7 @@ import kotlin.coroutines.suspendCoroutine
  * Only a sender that may dump the state of the system reaches it, as the shell of adb does.
  */
 class MemoryReceiver : BroadcastReceiver() {
+    /** Resumes the measurement that waits for the script, if there is one. */
     override fun onReceive(context: Context, intent: Intent) {
         val continuation = waiting
         waiting = null

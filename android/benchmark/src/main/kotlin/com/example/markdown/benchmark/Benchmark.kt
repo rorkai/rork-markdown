@@ -4,9 +4,7 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
-import android.os.Handler
 import android.os.LocaleList
-import android.os.Looper
 import android.os.PowerManager
 import android.view.ContextThemeWrapper
 import android.view.View
@@ -17,6 +15,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownView
+import java.util.Timer
+import kotlin.concurrent.schedule
 import kotlin.math.roundToInt
 
 /** The groups of measurements, which run on the main thread like an app that uses the library. */
@@ -24,7 +24,9 @@ internal class Benchmark(private val activity: BenchmarkActivity, private val op
     private val texts = Texts(activity.assets)
     private val power = checkNotNull(activity.getSystemService(PowerManager::class.java))
     private val keyguard = checkNotNull(activity.getSystemService(KeyguardManager::class.java))
-    private val handler = Handler(Looper.getMainLooper())
+
+    /** Ends a run whose main thread hangs, because it has a thread of its own. */
+    private val timer = Timer(true)
     private val groups =
         mapOf<String, suspend () -> Unit>(
             "memory" to ::memory,
@@ -48,10 +50,10 @@ internal class Benchmark(private val activity: BenchmarkActivity, private val op
             val (_, waited) = timed { waitUntilCool() }
             check(power.isInteractive && !keyguard.isKeyguardLocked) { "The phone is locked." }
             val before = conditions()
-            val limit = Runnable { Results.fail("The group $name does not end.") }
-            handler.postDelayed(limit, options.longestGroup)
+            val limit =
+                timer.schedule(options.longestGroup) { Results.fail("The group $name does not end.") }
             val (_, seconds) = timed { group() }
-            handler.removeCallbacks(limit)
+            limit.cancel()
             val result = mapOf("waited" to waited, "seconds" to seconds)
             Results.add(name, result + mapOf("before" to before, "after" to conditions()))
         }
@@ -291,6 +293,7 @@ internal class Benchmark(private val activity: BenchmarkActivity, private val op
             now = nextFrame()
         }
         val frames = meter.framesBetween(start, end)
+        check(frames.isNotEmpty()) { "The window drew nothing during a measurement." }
         val results = frames.results() + ("rates" to rates.sorted().joinToString(" "))
         if (motion !is Jumps) return results
         val times = frames.timesUntilLastFrame(motion.times.filter { it >= start })
