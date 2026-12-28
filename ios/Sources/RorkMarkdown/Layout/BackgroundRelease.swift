@@ -110,7 +110,8 @@ package final class BackgroundRelease: Sendable {
         release(Parcel(consume elements, costs: costs), cost: total)
     }
 
-    /// Frees what a document of the core no longer shows on the queue, one element at a time.
+    /// Frees what a document of the core no longer shows on the queue, one block or replaced
+    /// fragment at a time.
     ///
     /// - Parameters:
     ///   - layouts: The layouts from `rmd_document_layout_take_dropped`, which the queue owns now.

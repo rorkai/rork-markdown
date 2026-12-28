@@ -420,27 +420,22 @@ impl<T> Dropped<T> {
         hidden.map(|(_, element)| element.byte_count()).sum()
     }
 
-    /// Takes a fragment, or frees a block without fragments and returns `None`.
+    /// Takes the next piece, which is a fragment, a block with its fragments or what a job made of
+    /// one.
     ///
     /// A host that frees a long document piece by piece calls it until nothing is
     /// [left](Self::is_empty).
-    pub fn take_fragment(&mut self) -> Option<Fragment<T>> {
+    #[must_use]
+    pub fn take_next(&mut self) -> Self {
+        let mut next = Self::default();
         if let Some(fragment) = self.fragments.pop() {
-            return Some(fragment);
+            next.fragments.push(fragment);
+        } else if let Some(block) = self.blocks.pop() {
+            next.blocks.push(block);
+        } else {
+            next.results.extend(self.results.pop());
         }
-        if let Some(block) = self.blocks.last_mut() {
-            if let Some(placed) = block.fragments.pop() {
-                return Some(placed.fragment);
-            }
-            self.blocks.pop();
-            return None;
-        }
-        let result = self.results.last_mut()?;
-        let fragment = result.fragments.pop();
-        if fragment.is_none() {
-            self.results.pop();
-        }
-        fragment
+        next
     }
 }
 

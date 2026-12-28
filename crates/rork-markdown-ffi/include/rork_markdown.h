@@ -5937,14 +5937,16 @@ RmdStatus rmd_document_layout_take_dropped(const RmdDocumentLayout *layout,
                                            size_t *out_byte_count);
 
 /**
- * Lets go of the next fragment or block that a document dropped.
+ * Lets go of the next piece of what a document dropped, which is a fragment, a block with its
+ * fragments or what a job made of a block.
  *
  * A host calls it until `*out_is_empty` is true, and can stop in between while other work needs
- * the processor. `*out_byte_count` is what `make_fragment` gave for the object of the fragment, or
- * 0. The call releases the object only if nothing else has it, such as a store, another document
- * or what that one dropped. A null argument returns `RMD_INVALID_ARGUMENT`. A panic returns
- * `RMD_PANIC` and can leave the object released. Every other status than `RMD_OK` leaves the
- * outputs at 0 and false. The call may run on any thread, and calls `release` there.
+ * the processor. `*out_byte_count` is the share of the piece in the byte count of
+ * `rmd_document_layout_take_dropped`. The call releases an object only if nothing else has it,
+ * such as a store, another document or what that one dropped. A null argument returns
+ * `RMD_INVALID_ARGUMENT`. A panic returns `RMD_PANIC` and can leave the objects released. Every
+ * other status than `RMD_OK` leaves the outputs at 0 and false. The call may run on any thread,
+ * and calls `release` there.
  *
  * # Safety
  *

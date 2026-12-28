@@ -549,69 +549,78 @@ fn documents_that_shared_a_style_release_it() {
     assert_eq!(counts, [0, 1]);
 }
 
-#[test]
-fn dropped_fragments_go_back_one_by_one() {
-    let _exclusive = exclusive();
-    let mut document = TestDocument::new("- a\n- b\n\nc\n");
-    assert_eq!(document.layout_visible(0.0..60.0).0, RMD_OK);
-    let take = |document: &TestDocument| {
-        let mut byte_count = MaybeUninit::uninit();
-        // SAFETY: The document is valid.
-        let dropped = value(|out| unsafe {
-            rmd_document_layout_take_dropped(document.get(), out, Some(&mut byte_count))
-        });
-        // SAFETY: The call writes its outputs before anything else.
-        (dropped, unsafe { byte_count.assume_init() })
-    };
-    assert_eq!(take(&document), (ptr::null_mut(), 0));
+/// Drops the blocks of a document, and takes them with the number of their bytes.
+fn drop_blocks(document: &TestDocument) -> (*mut RmdDroppedLayouts, usize) {
     // SAFETY: The document is valid.
     value(|change| unsafe {
         rmd_document_layout_wait_for_blocks(document.get(), RmdTextCounts::default(), change)
     });
     assert!(document.state().has_dropped);
-    let (mut dropped, byte_count) = take(&document);
-    assert_eq!(byte_count, 3 * OBJECT_BYTES);
+    let dropped = take_dropped(document);
     assert!(!document.state().has_dropped);
-    assert_eq!(document.free(), RMD_OK);
-    assert_eq!(document.released.load(Ordering::Relaxed), 0);
-    let mut byte_counts = 0;
-    let mut released = Vec::new();
+    dropped
+}
+
+fn take_dropped(document: &TestDocument) -> (*mut RmdDroppedLayouts, usize) {
+    let mut byte_count = MaybeUninit::uninit();
+    // SAFETY: The document is valid.
+    let dropped = value(|out| unsafe {
+        rmd_document_layout_take_dropped(document.get(), out, Some(&mut byte_count))
+    });
+    // SAFETY: The call writes its outputs before anything else.
+    (dropped, unsafe { byte_count.assume_init() })
+}
+
+/// Lets go of what a document dropped piece by piece, and returns the bytes of each piece.
+fn release_all(mut dropped: *mut RmdDroppedLayouts, mut after_each: impl FnMut()) -> Vec<usize> {
+    let mut byte_counts = Vec::new();
     let mut is_empty = MaybeUninit::new(false);
     // SAFETY: The call writes its outputs before anything else.
     while !unsafe { is_empty.assume_init() } {
         // SAFETY: Nothing else uses what the document dropped.
-        byte_counts += value(|count| unsafe {
+        byte_counts.push(value(|count| unsafe {
             rmd_dropped_layouts_release_next(dropped.as_mut(), count, Some(&mut is_empty))
-        });
-        released.push(document.released.load(Ordering::Relaxed));
+        }));
+        after_each();
     }
-    released.dedup();
-    assert_eq!((byte_counts, released), (3 * OBJECT_BYTES, vec![1, 2, 3]));
     // SAFETY: As above.
     let status = unsafe { rmd_dropped_layouts_free(Some(&mut dropped)) };
     assert_eq!((status, dropped), (RMD_OK, ptr::null_mut()));
+    byte_counts
+}
+
+#[test]
+fn dropped_blocks_go_back_one_by_one() {
+    let _exclusive = exclusive();
+    let mut document = TestDocument::new("- a\n- b\n\nc\n");
+    assert_eq!(document.layout_visible(0.0..60.0).0, RMD_OK);
+    assert_eq!(take_dropped(&document), (ptr::null_mut(), 0));
+    let (dropped, byte_count) = drop_blocks(&document);
+    assert_eq!(byte_count, 3 * OBJECT_BYTES);
+    assert_eq!(document.free(), RMD_OK);
+    assert_eq!(document.released.load(Ordering::Relaxed), 0);
+    let mut released = Vec::new();
+    let byte_counts = release_all(dropped, || {
+        released.push(document.released.load(Ordering::Relaxed));
+    });
+    assert_eq!(byte_counts, [OBJECT_BYTES, 2 * OBJECT_BYTES]);
+    assert_eq!(released, [1, 3]);
 }
 
 #[test]
 fn dropped_elements_without_a_fragment_count_their_text() {
     let _exclusive = exclusive();
-    let mut document = TestDocument::new("Some text\n\nMore text\n");
-    document.host().steps = 0;
-    assert_eq!(document.layout_visible(0.0..10.0).0, RMD_OK);
-    let mut byte_count = MaybeUninit::uninit();
-    // SAFETY: The document is valid, and nothing else uses what it dropped. The call that takes it
-    // writes its outputs before anything else.
-    let byte_count = unsafe {
-        let counts = RmdTextCounts::default();
-        value(|change| rmd_document_layout_wait_for_blocks(document.get(), counts, change));
-        let mut dropped = value(|out| {
-            rmd_document_layout_take_dropped(document.get(), out, Some(&mut byte_count))
-        });
-        assert_eq!(rmd_dropped_layouts_free(Some(&mut dropped)), RMD_OK);
-        byte_count.assume_init()
-    };
-    assert_eq!(document.released.load(Ordering::Relaxed), 1);
-    assert!(byte_count > OBJECT_BYTES + 2 * "More text".len());
+    let [short, long] = ["More", "More text"].map(|hidden| {
+        let mut document = TestDocument::new(&format!("Some text\n\n{hidden}\n"));
+        document.host().steps = 0;
+        assert_eq!(document.layout_visible(0.0..10.0).0, RMD_OK);
+        let (dropped, byte_count) = drop_blocks(&document);
+        let byte_counts = release_all(dropped, || {});
+        assert_eq!(byte_counts.iter().sum::<usize>(), byte_count);
+        assert_eq!(byte_counts.last(), Some(&OBJECT_BYTES));
+        byte_count
+    });
+    assert_eq!(long - short, 2 * " text".len());
 }
 
 #[test]

@@ -896,9 +896,7 @@ pub unsafe extern "C" fn rmd_document_layout_take_dropped(
         match dropped {
             Ok(dropped) => {
                 if !dropped.is_empty() {
-                    let fragments = dropped.fragments();
-                    let objects = byte_count(fragments.map(|fragment| &fragment.value));
-                    *out_byte_count = objects.saturating_add(dropped.text_byte_count());
+                    *out_byte_count = dropped_byte_count(&dropped);
                     *out_dropped = Box::into_raw(Box::new(RmdDroppedLayouts { dropped }));
                 }
                 RMD_OK
@@ -908,14 +906,16 @@ pub unsafe extern "C" fn rmd_document_layout_take_dropped(
     })
 }
 
-/// Lets go of the next fragment or block that a document dropped.
+/// Lets go of the next piece of what a document dropped, which is a fragment, a block with its
+/// fragments or what a job made of a block.
 ///
 /// A host calls it until `*out_is_empty` is true, and can stop in between while other work needs
-/// the processor. `*out_byte_count` is what `make_fragment` gave for the object of the fragment, or
-/// 0. The call releases the object only if nothing else has it, such as a store, another document
-/// or what that one dropped. A null argument returns `RMD_INVALID_ARGUMENT`. A panic returns
-/// `RMD_PANIC` and can leave the object released. Every other status than `RMD_OK` leaves the
-/// outputs at 0 and false. The call may run on any thread, and calls `release` there.
+/// the processor. `*out_byte_count` is the share of the piece in the byte count of
+/// `rmd_document_layout_take_dropped`. The call releases an object only if nothing else has it,
+/// such as a store, another document or what that one dropped. A null argument returns
+/// `RMD_INVALID_ARGUMENT`. A panic returns `RMD_PANIC` and can leave the objects released. Every
+/// other status than `RMD_OK` leaves the outputs at 0 and false. The call may run on any thread,
+/// and calls `release` there.
 ///
 /// # Safety
 ///
@@ -937,8 +937,10 @@ pub unsafe extern "C" fn rmd_dropped_layouts_release_next(
             return RMD_INVALID_ARGUMENT;
         };
         panic_if_selected(Function::DroppedLayoutsReleaseNext);
-        let fragment = dropped.dropped.take_fragment();
-        *out_byte_count = byte_count(fragment.iter().map(|fragment| &fragment.value));
+        let next = dropped.dropped.take_next();
+        let byte_count = dropped_byte_count(&next);
+        drop(next);
+        *out_byte_count = byte_count;
         *out_is_empty = dropped.dropped.is_empty();
         RMD_OK
     })
@@ -1206,6 +1208,12 @@ impl Drop for FreedStore {
         // SAFETY: As above, and every callback has returned.
         drop(unsafe { Box::from_raw(self.0) });
     }
+}
+
+/// Returns about how many bytes the objects and the other elements in `dropped` take.
+fn dropped_byte_count(dropped: &Dropped<Fragment>) -> usize {
+    let objects = byte_count(dropped.fragments().map(|fragment| &fragment.value));
+    objects.saturating_add(dropped.text_byte_count())
 }
 
 /// Returns the sum of the bytes that the host gave for the objects of some fragments.
