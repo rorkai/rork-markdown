@@ -2,6 +2,7 @@
 
 mod text;
 
+use std::borrow::Cow;
 use std::mem;
 use std::ops::Range;
 use std::sync::Arc;
@@ -18,13 +19,14 @@ use rork_markdown_layout::document::{
 };
 use rork_markdown_layout::element_layout::ElementLayouts;
 
-use crate::drawing::{Drawing, Frame};
+use crate::card::Card;
+use crate::drawing::{Drawing, Frame, whole};
 use crate::elements::{Elements, Fragment, Stop};
 use crate::font_state::FontState;
 use crate::jni::{Environment, NativeMethod, RawEnvironment, Reference};
 use crate::job::{Job, RunningJob};
 use crate::style::{Color, Sizes};
-use crate::table::{self, TableCard};
+use crate::table;
 use crate::{Failure, borrow, call, free, give, share};
 
 /// Returns the functions that `CoreLibrary` declares for a document.
@@ -71,7 +73,7 @@ pub fn functions() -> [NativeMethod; 23] {
         NativeMethod::new(c"documentTakeJob", c"(J)J", take_job as *const _),
         NativeMethod::new(c"documentInstall", c"(JJ)V", install as *const _),
         NativeMethod::new(c"documentPlaces", c"(JII)[B", places as *const _),
-        NativeMethod::new(c"documentDrawing", c"(JJI)[B", drawing as *const _),
+        NativeMethod::new(c"documentDrawing", c"(JJII)[B", drawing as *const _),
         NativeMethod::new(c"documentFree", c"(J)V", free_document as *const _),
     ]
 }
@@ -356,7 +358,7 @@ impl Document {
         if let Some(shown) = &mut self.shown {
             let results = mem::take(&mut job.results);
             let generation = job.blocks.generation();
-            shown.elements.share_columns_of(&job.elements);
+            shown.elements.share_findings_of(&job.elements);
             let mut elements = ElementLayouts::new(&mut shown.elements);
             let change = shown.layout.install(results, generation, &mut elements);
             shown.follow(change);
@@ -367,18 +369,22 @@ impl Document {
     /// Returns the places of the fragments that draw something in some heights, and what the document
     /// draws behind them there.
     ///
-    /// Every number starts with its highest byte and has 32 bits, except for the ids and the serial
-    /// numbers, which have 64. Distances are in whole pixels.
+    /// Every number starts with its highest byte and has 32 bits, except for the ids of blocks and
+    /// the serial numbers, which have 64. Distances are in whole pixels.
     ///
-    /// - The number of [cards](TableCard) comes first. These numbers follow for each card.
-    ///   1. Its id.
-    ///   2. The left, top, right and bottom edge of its frame.
-    ///   3. The radius of its corners.
-    ///   4. The smallest and the largest distance that its rows can move to the left.
-    /// - Then comes the number of fragments. These numbers follow for each fragment.
-    ///   1. Its serial number.
-    ///   2. Its top and its height.
-    ///   3. The index of its card, or -1 for text without one.
+    /// - The number of [cards](Card) comes first. These numbers follow for each card.
+    ///   1. The id of its block.
+    ///   2. The UTF-16 offset of the formula in the source text, or -1 for a table.
+    ///   3. The UTF-16 offset of the part on the card in the text of the formula, or 0 for a table.
+    ///   4. The left, top, right and bottom edge of its frame.
+    ///   5. The radius of its corners.
+    ///   6. The smallest and the largest distance that its content can move to the left.
+    /// - Then comes the number of drawings. A fragment has one for its text and one more for each of
+    ///   its wide formulas in these heights. These numbers follow for each drawing.
+    ///   1. The serial number of the fragment.
+    ///   2. The index of the line that holds the wide formula, or -1 for the text.
+    ///   3. The top and the height of the fragment.
+    ///   4. The index of the card, or -1 for text without one.
     /// - The remaining bytes are a [`Drawing`] of the cards and of the quote rules beside them, which
     ///   can reach out of the heights.
     ///
@@ -389,57 +395,74 @@ impl Document {
         };
         shown.layout.did_draw();
         shown.was_drawn = true;
-        let (cards, background) = shown.cards(heights.clone());
-        let mut bytes = count(cards.len()).to_be_bytes().to_vec();
-        for card in &cards {
-            let Frame {
-                left,
-                top,
-                right,
-                bottom,
-            } = card.frame;
-            let (start, end) = (card.offsets.start, card.offsets.end);
-            bytes.extend(card.id.to_be_bytes());
-            for distance in [left, top, right, bottom, card.radius, start, end] {
-                bytes.extend(whole(distance).to_be_bytes());
+        let (mut cards, background) = shown.cards(heights.clone());
+        let mut drawings = Vec::new();
+        let mut table = 0;
+        for place in shown.layout.fragments_drawing_in(heights.clone()) {
+            let block = place.id.block;
+            let fragment = &place.fragment.value;
+            let is_row = fragment.columns.is_some();
+            while is_row && cards.get(table).is_some_and(|card| card.id.block != block) {
+                table += 1;
+            }
+            let height = place.fragment.metrics.height;
+            let mut add = |line: Option<usize>, card: Option<usize>| {
+                drawings.push((place.serial, line, place.top, height, card));
+            };
+            add(None, is_row.then_some(table));
+            let first = fragment
+                .formulas
+                .partition_point(|formula| place.top + formula.frame.bottom <= heights.start);
+            for formula in &fragment.formulas[first..] {
+                let card = formula.card(block, place.top);
+                if card.frame.top >= heights.end {
+                    break;
+                }
+                add(Some(formula.line), Some(cards.len()));
+                cards.push(card);
             }
         }
-        let fragments: Vec<_> = shown.layout.fragments_drawing_in(heights).collect();
-        bytes.extend(count(fragments.len()).to_be_bytes());
-        let mut index = 0;
-        for fragment in fragments {
-            let block = fragment.id.block;
-            let is_row = fragment.fragment.value.columns.is_some();
-            while is_row && cards.get(index).is_some_and(|card| card.id != block) {
-                index += 1;
+        let mut bytes = count(cards.len()).to_be_bytes().to_vec();
+        for card in &cards {
+            card.write(&mut bytes);
+        }
+        bytes.extend(count(drawings.len()).to_be_bytes());
+        for (serial, line, top, height, card) in drawings {
+            bytes.extend(serial.to_be_bytes());
+            let index = |index: Option<usize>| index.map_or(-1, count);
+            for number in [index(line), whole(top), whole(height), index(card)] {
+                bytes.extend(number.to_be_bytes());
             }
-            bytes.extend(fragment.serial.to_be_bytes());
-            bytes.extend(whole(fragment.top).to_be_bytes());
-            bytes.extend(whole(fragment.fragment.metrics.height).to_be_bytes());
-            bytes.extend(if is_row { count(index) } else { -1 }.to_be_bytes());
         }
         bytes.extend(background.bytes());
         bytes
     }
 
-    /// Returns the drawing of the fragment that has a serial number and lies at a top, or `None`
-    /// when the document has no such fragment any more.
+    /// Returns a drawing of the fragment that has a serial number and lies at a top, or `None` when
+    /// the document has no such fragment any more.
     ///
-    /// The lines of a table row are made only here. A table can have many more columns than its
-    /// rows have cells, so lines that each row keeps could take far more memory than its text.
-    fn drawing(&self, serial: u64, top: f64) -> Option<Drawing> {
+    /// It is that of the wide formula on a line, or that of the text without a line. The lines of a
+    /// table row are made only here. A table can have many more columns than its rows have cells, so
+    /// lines that each row keeps could take far more memory than its text.
+    fn drawing(&self, serial: u64, line: Option<usize>, top: f64) -> Option<Cow<'_, Drawing>> {
         let shown = self.shown.as_ref()?;
         let mut fragments = shown.layout.fragments(top - 1.0..top + 1.0);
         let found = fragments.find(|fragment| fragment.serial == serial)?;
-        let mut drawing = Drawing::default();
         let document::Fragment { value, metrics, .. } = found.fragment;
-        if let Some(columns) = &value.columns {
-            let is_header = found.id.element == 0;
-            let sizes = shown.elements.sizes();
-            table::draw_row(&mut drawing, columns, metrics.height, is_header, sizes);
+        if let Some(line) = line {
+            let formulas = &value.formulas;
+            let found = formulas.binary_search_by_key(&line, |formula| formula.line);
+            return Some(Cow::Borrowed(&formulas[found.ok()?].drawing));
         }
+        let Some(columns) = &value.columns else {
+            return Some(Cow::Borrowed(&value.drawing));
+        };
+        let mut drawing = Drawing::default();
+        let is_header = found.id.element == 0;
+        let sizes = shown.elements.sizes();
+        table::draw_row(&mut drawing, columns, metrics.height, is_header, sizes);
         drawing.add(&value.drawing);
-        Some(drawing)
+        Some(Cow::Owned(drawing))
     }
 }
 
@@ -460,7 +483,7 @@ impl Shown {
     ///
     /// A rule can lie in these heights while its card does not. [`heights_of_rule`] looks past the
     /// markers of a card at one more part on each side, so two neighbors are enough.
-    fn cards(&self, heights: Range<f64>) -> (Vec<TableCard>, Drawing) {
+    fn cards(&self, heights: Range<f64>) -> (Vec<Card>, Drawing) {
         let mut cards = Vec::new();
         let mut drawing = Drawing::default();
         let places = self.layout.blocks_around(heights, 2);
@@ -484,7 +507,7 @@ impl Shown {
                 }
                 (Some(CardKind::Table), Some(columns)) => {
                     let id = part.place.id;
-                    cards.push(TableCard::new(&mut drawing, id, columns, card, sizes));
+                    cards.push(table::draw_card(&mut drawing, id, columns, card, sizes));
                 }
                 _ => {}
             }
@@ -614,15 +637,6 @@ fn all_parts(content: &DocumentContent) -> DocumentContentChange {
 /// Returns a number of things, or the largest one that fits.
 fn count(things: usize) -> i32 {
     things.try_into().unwrap_or(i32::MAX)
-}
-
-/// Returns a distance in whole pixels.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "The number stops at the largest one that fits."
-)]
-fn whole(distance: f64) -> i32 {
-    distance.round() as i32
 }
 
 /// Runs the work of a call on the document that Kotlin holds.
@@ -980,21 +994,23 @@ unsafe extern "system" fn places(
     }
 }
 
-/// Returns the drawing of a fragment as [`Drawing`] describes it, which is empty when the document
-/// has no such fragment.
+/// Returns one of the drawings of a fragment as [`Drawing`] describes it, which is empty when the
+/// document has no such fragment.
 unsafe extern "system" fn drawing(
     environment: *mut RawEnvironment,
     _library: Reference,
     document: i64,
     serial: i64,
+    line: i32,
     top: i32,
 ) -> Reference {
     // SAFETY: As in `append`.
     unsafe {
         call(environment, |environment: &Environment| {
             with_document(document, |document| {
-                let drawing = document.drawing(serial.cast_unsigned(), top.into());
-                environment.byte_array(drawing.as_ref().map_or(&[], Drawing::bytes))
+                let line = usize::try_from(line).ok();
+                let drawing = document.drawing(serial.cast_unsigned(), line, top.into());
+                environment.byte_array(drawing.as_deref().map_or(&[], Drawing::bytes))
             })
         })
     }

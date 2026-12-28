@@ -45,6 +45,30 @@ abstract class BuildCore @Inject constructor(
     }
 }
 
+@DisableCachingByDefault(because = "Make keeps the downloaded font.")
+abstract class BundleAssets @Inject constructor(
+    private val operations: ExecOperations,
+) : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val makefile: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val notice: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val assets: DirectoryProperty
+
+    @TaskAction
+    fun bundle() {
+        operations.exec {
+            workingDir(makefile.get().asFile.parentFile)
+            commandLine("make", "android-assets", "OUTPUT=${assets.get().asFile}/com.rork.markdown")
+        }
+    }
+}
+
 abstract class TestArguments : CommandLineArgumentProvider {
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -143,7 +167,13 @@ androidComponents {
             ndk = sdkComponents.ndkDirectory
             cargoBuild = layout.buildDirectory.dir("core/release")
         }
+    val bundleAssets =
+        tasks.register<BundleAssets>("bundleAssets") {
+            makefile = repository.file("Makefile")
+            notice = repository.file("NOTICE")
+        }
     onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(bundleAssets, BundleAssets::assets)
         variant.sources.jniLibs?.addGeneratedSourceDirectory(buildCore, BuildCore::libraries)
     }
 }

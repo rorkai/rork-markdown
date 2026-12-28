@@ -22,6 +22,7 @@ pub struct FontRequest<'a> {
 pub struct Callbacks {
     machine: *mut VirtualMachine,
     pick_font: StaticMethod,
+    math_font: StaticMethod,
     line_breaks: StaticMethod,
 }
 
@@ -42,6 +43,7 @@ impl Callbacks {
         let callbacks = Self {
             machine,
             pick_font: environment.static_method(class, c"pickFont", c"([BIZ[B[B)[B")?,
+            math_font: environment.static_method(class, c"mathFont", c"()Ljava/nio/ByteBuffer;")?,
             line_breaks: environment.static_method(class, c"lineBreaks", c"([B)[I")?,
         };
         CALLBACKS.get_or_init(|| callbacks);
@@ -64,6 +66,20 @@ pub fn pick_font(request: &FontRequest<'_>, text: &str) -> Option<Vec<u8>> {
         let font = unsafe { environment.call(&callbacks.pick_font, &arguments) }?;
         environment.all_bytes(font)
     })
+}
+
+/// Returns the file of the math font, or `None` when the app has it not or on a thread that the
+/// virtual machine does not know.
+pub fn math_font() -> Option<&'static [u8]> {
+    call(|callbacks, environment| {
+        // SAFETY: The function takes nothing. The Kotlin object `MathFont` keeps the buffer until the
+        // process ends, and nothing writes into it.
+        unsafe {
+            let buffer = environment.call(&callbacks.math_font, &[])?;
+            Ok(environment.buffer(buffer))
+        }
+    })
+    .flatten()
 }
 
 /// Returns the offsets in UTF-16 code units where a line can start in `text`, or `None` on a thread

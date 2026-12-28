@@ -161,7 +161,12 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
 
     /** Returns what a fragment of the latest layout draws. */
     fun drawing(fragment: DocumentPlaces.Fragment): ByteBuffer =
-        ByteBuffer.wrap(call { CoreLibrary.documentDrawing(it, fragment.serial, fragment.top) })
+        ByteBuffer.wrap(
+            call {
+                val (serial, line) = fragment.id
+                CoreLibrary.documentDrawing(it, serial, line, fragment.top)
+            },
+        )
 
     /**
      * Lets the workers lay out the next part of the text, unless they do so already or nothing

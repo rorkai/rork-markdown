@@ -132,7 +132,7 @@ BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 GEOMETRY ?= .build/document-geometry
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs docs-site header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link install-ndk check-android test-android check xcframework benchmark-build benchmark benchmark-android benchmark-core document-geometry demo-build demo demo-android fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font math-references notices check-notices release-archive check-release
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs docs-site header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link install-ndk check-android test-android check xcframework benchmark-build benchmark benchmark-android benchmark-core document-geometry demo-build demo demo-android fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font android-assets math-references notices check-notices release-archive check-release
 
 setup:
 	mise install
@@ -304,6 +304,9 @@ $(FALLBACK_FONT):
 	$(call download,https://raw.githubusercontent.com/notofonts/notofonts.github.io/$(NOTO_COMMIT)/fonts/NotoSansArmenian/unhinted/otf/NotoSansArmenian-Regular.otf,$(FALLBACK_FONT_SHA256))
 
 math-font: $(MATH_FONTS)
+
+android-assets: $(MATH_FONT)
+	mkdir -p "$(OUTPUT)" && cp $(MATH_FONT) NOTICE "$(OUTPUT)"
 
 math-references: $(MATH_FONTS)
 	PLAYWRIGHT_BROWSERS_PATH="$(PLAYWRIGHT_BROWSERS)" npx --yes playwright@$(PLAYWRIGHT_VERSION) install --only-shell webkit firefox chromium

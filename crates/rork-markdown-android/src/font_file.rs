@@ -1,4 +1,4 @@
-//! The font files of the system, which the layout reads in place.
+//! The font files of the system and the math font, which the layout reads in place.
 
 use std::fs::File;
 use std::ops::Range;
@@ -15,7 +15,10 @@ use crate::ndk;
 /// Returns the font at `index` in a file, or `None` when the file holds no such font.
 ///
 /// The font keeps the file in memory for as long as it lives.
-pub fn font(file: &Arc<MappedFile>, index: u32) -> Option<Font> {
+pub fn font<File>(file: &Arc<File>, index: u32) -> Option<Font>
+where
+    File: AsRef<[u8]> + Send + Sync + 'static,
+{
     let file = Arc::clone(file);
     let tables = tables((*file).as_ref(), index)?;
     let table = move |tag: [u8; 4]| {
@@ -42,12 +45,12 @@ fn tables(file: &[u8], index: u32) -> Option<Vec<([u8; 4], Range<usize>)>> {
 }
 
 /// One table of a file.
-struct Table {
-    file: Arc<MappedFile>,
+struct Table<File> {
+    file: Arc<File>,
     range: Range<usize>,
 }
 
-impl AsRef<[u8]> for Table {
+impl<File: AsRef<[u8]>> AsRef<[u8]> for Table<File> {
     fn as_ref(&self) -> &[u8] {
         (*self.file)
             .as_ref()

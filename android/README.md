@@ -13,10 +13,10 @@ This folder holds the Gradle project of the Android library. The Rust core that 
 Inside the library, the package `com.rork.markdown` holds only what an app uses. The packages below it are internal.
 
 - `core` calls the Rust core, which calls it back while it lays out text.
-- `text` finds the fonts and the line breaks of the system, and reads the text settings of the reader. It also has the sizes of a document's text.
+- `text` finds the fonts and the line breaks of the system, opens the font of formulas, and reads the text settings of the reader. It also has the sizes of a document's text.
 - `drawing` draws a document in the colors of the app's theme.
 - `frames` keeps the text of the reader in its place from one frame to the next.
-- `touch` scrolls wide tables under a finger.
+- `touch` scrolls wide tables and formulas under a finger.
 - `patches` reads the changes that the parser sends while a text grows.
 
 Run these commands from the root of the repository.

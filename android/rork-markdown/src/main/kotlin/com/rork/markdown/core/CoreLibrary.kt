@@ -141,7 +141,7 @@ internal object CoreLibrary {
     external fun documentPlaces(document: Long, top: Int, bottom: Int): ByteArray
 
     /** Returns what a fragment draws, as [DrawingPlayer] reads it. */
-    external fun documentDrawing(document: Long, serial: Long, top: Int): ByteArray
+    external fun documentDrawing(document: Long, serial: Long, line: Int, top: Int): ByteArray
 
     external fun documentFree(document: Long)
 

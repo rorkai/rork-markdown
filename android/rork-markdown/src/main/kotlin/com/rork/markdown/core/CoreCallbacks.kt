@@ -2,7 +2,9 @@ package com.rork.markdown.core
 
 import android.os.LocaleList
 import com.rork.markdown.text.LineBreaks
+import com.rork.markdown.text.MathFont
 import com.rork.markdown.text.SystemFont
+import java.nio.ByteBuffer
 import java.util.Locale
 
 /**
@@ -35,6 +37,10 @@ internal object CoreCallbacks {
             text.decodeToString(),
         ).toBytes()
     }
+
+    /** Returns the file of the math font, or `null` when the app does not have it. */
+    @JvmStatic
+    fun mathFont(): ByteBuffer? = MathFont.bytes
 
     /** Returns the offsets in UTF-16 code units where a line can start in a text. */
     @JvmStatic

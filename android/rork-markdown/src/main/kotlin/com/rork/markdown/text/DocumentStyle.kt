@@ -53,6 +53,9 @@ internal class DocumentStyle(resources: Resources) {
     /** The height of thematic breaks. */
     private val rule = line(1f)
     private val thematicBreakPadding = grown(12f)
+
+    /** The space above and below a display formula. */
+    private val formulaPadding = line(4f)
     private val cardRadius = line(16f)
     private val tableRadius = line(12f)
 
@@ -87,6 +90,7 @@ internal class DocumentStyle(resources: Resources) {
                 quoteRule,
                 rule,
                 thematicBreakPadding,
+                formulaPadding,
                 cardRadius,
                 tableRadius,
                 cardBorder,

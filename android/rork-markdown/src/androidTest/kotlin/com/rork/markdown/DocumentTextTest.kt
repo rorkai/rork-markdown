@@ -147,16 +147,16 @@ internal class DocumentTextTest {
             screen.rest()
             val shown = screen.onScreen(view::shownText)
             val scroll = screen.onScreen { screen.scrollView.scrollY }
-            val serials = screen.onScreen { document.core.allPlaces().map { it.serial } }
+            val ids = screen.onScreen { document.core.allPlaces().map { it.id } }
             assertNotEquals(0, scroll)
 
             screen.frame { document.text = text.replace("[ ] First", "[x] First") }
             screen.frames { workers.runJob() }
             screen.rest()
             screen.onScreen {
-                val current = document.core.allPlaces().map { it.serial }
-                assertEquals(serials.drop(1), current.drop(1))
-                assertNotEquals(serials.first(), current.first())
+                val current = document.core.allPlaces().map { it.id }
+                assertEquals(ids.drop(1), current.drop(1))
+                assertNotEquals(ids.first(), current.first())
                 assertEquals(shown, view.shownText())
                 assertEquals(scroll, screen.scrollView.scrollY)
             }

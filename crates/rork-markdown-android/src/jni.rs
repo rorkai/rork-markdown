@@ -8,7 +8,7 @@
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::{MaybeUninit, offset_of};
-use std::ptr;
+use std::{ptr, slice};
 
 use crate::Failure;
 
@@ -94,6 +94,10 @@ pub struct Functions {
         unsafe extern "system" fn(*mut RawEnvironment, Reference, *const NativeMethod, i32) -> i32,
     after_register_natives: [Unused; 12],
     exception_check: unsafe extern "system" fn(*mut RawEnvironment) -> u8,
+    after_exception_check: [Unused; 1],
+    get_direct_buffer_address:
+        unsafe extern "system" fn(*mut RawEnvironment, Reference) -> *const c_void,
+    get_direct_buffer_capacity: unsafe extern "system" fn(*mut RawEnvironment, Reference) -> i64,
 }
 
 /// The functions of a virtual machine.
@@ -121,6 +125,8 @@ const _: () = {
     assert!(offset_of!(Functions, set_byte_array_region) == 208 * place);
     assert!(offset_of!(Functions, register_natives) == 215 * place);
     assert!(offset_of!(Functions, exception_check) == 228 * place);
+    assert!(offset_of!(Functions, get_direct_buffer_address) == 230 * place);
+    assert!(offset_of!(Functions, get_direct_buffer_capacity) == 231 * place);
     assert!(offset_of!(MachineFunctions, get_environment) == 6 * place);
 };
 
@@ -330,6 +336,25 @@ impl Environment {
         // SAFETY: Kotlin declares the parameter as an array that is not null.
         let length = unsafe { (self.functions().get_array_length)(self.0, array) };
         self.bytes(array, 0, length)
+    }
+
+    /// Returns the bytes of a direct `ByteBuffer`, or `None` for any other buffer and for `null`.
+    ///
+    /// # Safety
+    ///
+    /// The bytes stay in memory and nothing changes them for as long as the process runs.
+    pub unsafe fn buffer(&self, buffer: Reference) -> Option<&'static [u8]> {
+        if buffer.is_null() {
+            return None;
+        }
+        // SAFETY: The caller passes a buffer. A direct one gives its address and its length, and the
+        // caller guarantees that the bytes there stay the same.
+        unsafe {
+            let address = (self.functions().get_direct_buffer_address)(self.0, buffer);
+            let capacity = (self.functions().get_direct_buffer_capacity)(self.0, buffer);
+            let length = usize::try_from(capacity).ok()?;
+            (!address.is_null()).then(|| slice::from_raw_parts(address.cast(), length))
+        }
     }
 
     /// Copies a whole array of integers.

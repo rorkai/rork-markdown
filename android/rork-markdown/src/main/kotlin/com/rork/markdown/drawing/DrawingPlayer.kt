@@ -45,8 +45,9 @@ internal class DrawingPlayer(private val fonts: FontState, private val colors: D
         val ids = IntArray(count) { drawing.getInt() }
         val places = FloatArray(2 * count) { drawing.getFloat() }
         glyphPaint.textSize = font.size
-        glyphPaint.isFakeBoldText = font.font.isMadeBolder
-        glyphPaint.textSkewX = if (font.font.isSlanted) SystemFont.SLANT else 0f
+        glyphPaint.hinting = if (font.font == null) Paint.HINTING_OFF else Paint.HINTING_ON
+        glyphPaint.isFakeBoldText = font.font?.isMadeBolder == true
+        glyphPaint.textSkewX = if (font.font?.isSlanted == true) SystemFont.SLANT else 0f
         canvas.drawGlyphs(ids, 0, places, 0, count, font.opened, glyphPaint)
     }
 
