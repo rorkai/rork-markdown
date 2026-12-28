@@ -903,6 +903,20 @@ mod tests {
                 "- [ ] \\~\\~\\~5~~\n- b",
             ),
             ("- one\n  - > 1. b", "- one\n  - > 1", "- one"),
+            ("See (*\\\nthis*)", "See (*\\\nthis*)", "See (*\\\nthis*)"),
+            ("See (*\\\nthis*)", "*\\\nthis*", "*this*"),
+            (
+                "See [\\\nthis](/a) now",
+                "See [\\\nthis](/a) now",
+                "See [\\\nthis](/a) now",
+            ),
+            (
+                "> See (*\\\n> this*)",
+                "See (*\\\n> this*)",
+                "See (*\\\nthis*)",
+            ),
+            ("See *\\\n[ this](/a)*", "See *\\\n[ ", "See"),
+            ("Go `\nrun it` now", "Go `\nrun", "Go `run`"),
         ];
         for (text, selected, expected) in cases {
             let selection = select(text, selected);

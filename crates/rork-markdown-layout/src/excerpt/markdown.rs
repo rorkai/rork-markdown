@@ -28,6 +28,8 @@ pub(super) struct MarkdownWriter<'a> {
     is_plain_text: bool,
     /// The kinds of the bold, italic and struck text around the record, with a bit for each.
     enclosing: u64,
+    /// Whether the selection holds text of the block before the record, other than white space.
+    follows_text: bool,
 }
 
 /// Returns the bit of a kind in the kinds around a record.
@@ -71,6 +73,7 @@ impl<'a> MarkdownWriter<'a> {
             range,
             is_plain_text,
             enclosing: 0,
+            follows_text: false,
         }
     }
 
@@ -450,6 +453,10 @@ impl MarkdownWriter<'_> {
     /// The Markdown can start or end with white space. The backslash before an escaped character
     /// stays, although no record holds it.
     ///
+    /// A hard line break at the start of an element stays if the selection holds text of the block
+    /// before it and text of the element after it. One at the end of an element goes away. In a
+    /// paragraph with the text of a table cell, a `<br>` tag goes away at both ends of an element.
+    ///
     /// Italic text inside italic text looks the same as the text around it, and so does struck text
     /// inside struck text. At the start or the end of that text its delimiters would join with
     /// those outside, so it is written without them. Bold text keeps its delimiters, because they
@@ -460,6 +467,7 @@ impl MarkdownWriter<'_> {
         let is_in_cut_link = parent.kind == RecordKind::Link && !self.holds_whole(index);
         let mut text = String::new();
         let mut line_break = String::new();
+        let mut has_text = false;
         let mut end = parent.start;
         let mut children = self.joined.children(index).peekable();
         while let Some(child) = children.next() {
@@ -471,9 +479,10 @@ impl MarkdownWriter<'_> {
             }
             if record.kind == RecordKind::Replaced && self.source(child) == "\n" {
                 line_break.clear();
-                if !text.is_empty() {
-                    let mark = above.max(self.range.start)..record.start;
-                    line_break = self.source_in(child, mark);
+                if !text.is_empty() || self.follows_text && !is_in_code {
+                    let before = self.source_in(child, above.max(self.range.start)..record.start);
+                    let marks = ["\\", "  "].into_iter();
+                    line_break.extend(marks.filter(|mark| before.ends_with(mark)));
                     line_break.push('\n');
                 }
                 continue;
@@ -485,8 +494,14 @@ impl MarkdownWriter<'_> {
                 }
                 continue;
             }
+            let inside = Self {
+                range: self.range.clone(),
+                follows_text: self.follows_text || has_text,
+                ..*self
+            };
             text.push_str(&line_break);
             line_break.clear();
+            let start = text.len();
             let is_escaped = record.start > above
                 && record.start >= self.range.start
                 && self.code_unit_before(record.start, child) == Some(BACKSLASH);
@@ -507,10 +522,14 @@ impl MarkdownWriter<'_> {
                 && self.enclosing & bit(record.kind) != 0
                 && (text.trim().is_empty() || self.is_blank(children.clone()))
             {
-                text.push_str(&self.inline(child, place));
+                text.push_str(&inside.inline(child, place));
             } else {
-                text.push_str(&self.element(child, is_in_code, place));
+                text.push_str(&inside.element(child, is_in_code, place));
             }
+            has_text |= !text[start..].trim().is_empty();
+        }
+        if !has_text && text.contains('\\') {
+            text.retain(|character| !matches!(character, '\\' | '\n'));
         }
         text
     }
