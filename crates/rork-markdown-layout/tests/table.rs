@@ -71,6 +71,16 @@ fn columns_grow_in_steps_of_8_points_in_any_unit() {
 }
 
 #[test]
+fn text_of_whole_steps_takes_no_other_step_in_a_unit_that_single_precision_rounds() {
+    let metrics = TableMetrics {
+        point_length: 1.8,
+        ..PHONE
+    };
+    let widths = column_widths(&cells(1, &[(72.0, 72.0)]), 1, &metrics);
+    assert_eq!(widths, Ok(vec![72.0]));
+}
+
+#[test]
 fn a_row_can_leave_out_cells() {
     let mut cells = cells(
         2,

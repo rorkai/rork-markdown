@@ -158,8 +158,8 @@ enum MathSize {
 
 /// A formula that [`MathFont::layout`] typeset.
 ///
-/// Its box lies on the baseline with its left edge at x 0, and every position counts points, with
-/// y growing downward from the baseline as in the display list.
+/// Its box lies on the baseline with its left edge at x 0. Every position is in the unit of the
+/// [`FormulaSize`], with y growing downward from the baseline as in the display list.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FormulaLayout {
     /// The advance of the box, which counts the formula's spacing and is negative for a formula

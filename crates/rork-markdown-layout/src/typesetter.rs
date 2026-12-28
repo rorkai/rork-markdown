@@ -405,6 +405,8 @@ const fn left_tab_stop(location: f64) -> TabStop {
 }
 
 /// How the lines of a paragraph fill its width and stack, as an `NSParagraphStyle` sets them.
+///
+/// Lengths are in points, or in another unit when [`point_length`](Self::point_length) is not 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParagraphStyle<'a> {
     /// The width in points that lines break to fit, or infinity for none. Lines then wrap only
@@ -468,7 +470,7 @@ pub struct ParagraphStyle<'a> {
     /// [`language`](crate::language) module describes.
     pub language: Option<&'a str>,
     /// The length of a point in the units of the widths and the font sizes, which is 1 when they
-    /// count points.
+    /// count points and always above 0.
     ///
     /// It scales two lengths that nothing else sets. One is the height of the empty line after a
     /// last paragraph that holds nothing but a line end. The other is the least size of a font that
@@ -635,7 +637,7 @@ pub enum Error {
     InvalidRuns,
     /// The width is negative or not a number, an indent or the location of a tab stop is not
     /// finite, or the default tab interval, the minimum line height or the line spacing is
-    /// negative or not finite.
+    /// negative or not finite, or the length of a point is not finite or not above 0.
     InvalidStyle,
     /// A font instance's point size is negative or not finite, or a position or an advance in
     /// the layout is not finite, which a large point size or a large value in the style can
@@ -672,8 +674,9 @@ impl fmt::Display for Error {
                  font"
             }
             Self::InvalidStyle => {
-                "the width is negative or not a number, an indent or tab stop is not finite, or \
-                 the tab interval, a line height or the spacing is negative or not finite"
+                "the width is negative or not a number, an indent or tab stop is not finite, the \
+                 tab interval, a line height or the spacing is negative or not finite, or a point \
+                 has no length"
             }
             Self::InvalidPointSize => {
                 "a point size is negative or not finite, or a position in the layout is not finite"

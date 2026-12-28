@@ -57,7 +57,7 @@ use icu_properties::CodePointMapData;
 use icu_properties::props::LineBreak;
 
 use crate::analysis::Analysis;
-use crate::shape::narrow;
+use crate::shape::{decimal, narrow};
 use crate::typesetter::is_tab_whitespace;
 
 pub use columns::{AvailableTableWidth, CellMetrics, ColumnPlace, TableColumns};
@@ -80,7 +80,9 @@ const SCROLLING_EMS: f64 = 16.0;
 /// and so tells the reader that the table goes on.
 const NEXT_COLUMN_EMS: f64 = 3.0;
 
-/// The column of a cell and the widths of its text in points, measured on lines that do not wrap.
+/// The column of a cell and the widths of its text on lines that do not wrap.
+///
+/// The widths are in points or in another unit of the host, as in the [`TableMetrics`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CellWidths {
     /// The index of the cell's column, from 0 for the first one of a row.
@@ -124,7 +126,9 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
-            Self::InvalidMeasure => "a measure of the table is negative or not finite",
+            Self::InvalidMeasure => {
+                "a measure of the table is negative or not finite, or a point has no length"
+            }
             Self::InvalidColumn => "a cell lies in a column that the table does not have",
         })
     }
@@ -418,7 +422,7 @@ impl Table {
             least_total: 0.0,
             widest_total: 0.0,
             text_total: 0.0,
-            step: STEP * f64::from(metrics.point_length),
+            step: STEP * decimal(metrics.point_length),
             always_scrolls: false,
         }
     }

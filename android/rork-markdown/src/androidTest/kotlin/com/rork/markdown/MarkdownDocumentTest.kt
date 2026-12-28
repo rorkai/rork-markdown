@@ -95,12 +95,15 @@ internal class MarkdownDocumentTest {
     fun aColumnGrowsInStepsOfTheSameSizeAtEveryDensity() = onMainThread {
         assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
         val padding = 2 * 12 * 3
-        for (name in listOf("Tea", "Milk", "Water", "Coffee", "Lemonade", "Orange juice")) {
+        val step = 8 * 3
+        val widths = (1..16).map { length ->
+            val name = "abcdefghijklmnop".take(length)
             val view = brightView(densityDpi = 3 * DisplayMetrics.DENSITY_DEFAULT)
             view.document = MarkdownDocument("| $name |\n| --- |\n| 1 |").apply { finish() }
-            val width = view.layoutAt().picture().ink().width()
-            assertEquals(0, (width - padding) % (8 * 3), "$name in $width pixels")
+            view.layoutAt().picture().ink().width()
         }
+        assertTrue(widths.all { it > padding && (it - padding) % step == 0 }, "$widths")
+        assertTrue(widths.zipWithNext().any { (width, next) -> next - width == step }, "$widths")
     }
 
     private companion object {
