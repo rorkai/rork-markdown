@@ -35,6 +35,6 @@ internal enum class Script(private val words: String, private val separator: Str
 internal class Texts(assets: AssetManager) {
     private val mixed = assets.open("mixed.md").bufferedReader().use { it.readText() }
 
-    /** Returns headings, paragraphs, lists, tables and code of a length in UTF-16 code units. */
+    /** Returns the start of `mixed.md`, or of its repetition, with a length in UTF-16 code units. */
     fun mixed(length: Int): String = mixed.repeat(length / mixed.length + 1).take(length)
 }

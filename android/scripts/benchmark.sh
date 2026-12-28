@@ -14,6 +14,7 @@ fi
 folder=$(mktemp -d)
 log=
 is_installed=
+result=0
 clean_up() {
     status=$?
     if [ -n "$log" ]; then
@@ -22,7 +23,7 @@ clean_up() {
     rm -r "$folder"
     if [ -n "$is_installed" ]; then
         if ! "$adb" uninstall "$package" > /dev/null; then
-            echo "The benchmark app is still on the device." >&2
+            echo "The device did not remove the benchmark app. Check that it is gone." >&2
             status=1
         fi
     fi
@@ -33,8 +34,8 @@ clean_up() {
 started=$(date +%s)
 trap clean_up EXIT
 trap 'exit 1' INT TERM
-"$adb" install "$apk" >&2
 is_installed=1
+"$adb" install "$apk" >&2
 mkfifo "$folder/log"
 "$adb" shell am start -n "$package/.BenchmarkActivity" "$@" >&2
 "$adb" shell "
@@ -67,17 +68,18 @@ while IFS= read -r line; do
             /Graphics:/ { graphics = $2 }
             /TOTAL PSS:/ { total = $3 }
             END {
-                if ((java native graphics total) !~ /^[0-9]+$/ || !total) exit 1
+                number = "^[0-9]+$"
+                if (java !~ number || native !~ number || graphics !~ number || total !~ number) exit 1
                 printf "BENCHMARK {\"group\":\"memory\",\"state\":\"%s\",\"javaKilobytes\":%d,", state, java
                 printf "\"nativeKilobytes\":%d,\"graphicsKilobytes\":%d,\"totalKilobytes\":%d}\n", native, graphics, total
             }'; then
-            echo "The device did not tell the memory of the app." >&2
-            exit 1
+            echo "The device did not tell the memory of the app in numbers that the script reads." >&2
+            result=1
         fi
         "$adb" shell am broadcast -n "$package/.MemoryReceiver" < /dev/null > /dev/null
         ;;
     FINISHED)
-        exit 0
+        exit "$result"
         ;;
     "FAILED "* | "Process: $package,"*)
         echo "The benchmark stopped. $line" >&2

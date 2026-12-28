@@ -27,7 +27,7 @@ internal class Fling(private val scrollView: ScrollView) : Motion {
     }
 }
 
-/** Jumps to a far place in the text twice a second. */
+/** Jumps to a far place twice a second, to the same share of the text in every view. */
 internal class Jumps(private val scrollView: ScrollView) : Motion {
     private val random = Random(1)
     private var next = 0L
@@ -40,7 +40,8 @@ internal class Jumps(private val scrollView: ScrollView) : Motion {
         next = time + 500_000_000
         times += time
         val content = (scrollView as ViewGroup).getChildAt(0)
-        scrollView.scrollTo(0, random.nextInt(maxOf(1, content.height - scrollView.height)))
+        val range = maxOf(0, content.height - scrollView.height)
+        scrollView.scrollTo(0, (random.nextDouble() * range).toInt())
     }
 }
 
