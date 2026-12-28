@@ -28,12 +28,17 @@ use crate::table::{self, TableCard};
 use crate::{Failure, borrow, call, free, give, share};
 
 /// Returns the functions that `CoreLibrary` declares for a document.
-pub fn functions() -> [NativeMethod; 22] {
+pub fn functions() -> [NativeMethod; 23] {
     [
         NativeMethod::new(c"documentCreate", c"()J", create as *const _),
         NativeMethod::new(c"documentAppend", c"(J[B)I", append as *const _),
         NativeMethod::new(c"documentText", c"(J)[B", text::text as *const _),
-        NativeMethod::new(c"documentSetText", c"(J[B)I", text::set_text as *const _),
+        NativeMethod::new(c"documentSetText", c"(J[B)Z", text::set_text as *const _),
+        NativeMethod::new(
+            c"documentHiddenStart",
+            c"(J)I",
+            text::hidden_start as *const _,
+        ),
         NativeMethod::new(c"documentFinish", c"(J)V", finish as *const _),
         NativeMethod::new(
             c"documentShowWaitingText",

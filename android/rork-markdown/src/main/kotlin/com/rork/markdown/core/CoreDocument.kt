@@ -42,8 +42,7 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
     /**
      * Reads more of the text.
      *
-     * @return Where the text at the end starts that the core hides because it can still become a
-     *   formula, in UTF-16 code units from the start of the whole text, or -1 when it hides none.
+     * @return The [hiddenStart] after it, which saves a stream another call for each piece.
      */
     fun append(text: String): Int =
         call { CoreLibrary.documentAppend(it, text.encodeToByteArray()) }
@@ -60,14 +59,21 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
      * below the document, and all that is added in the same frame would push them on. The document
      * therefore forgets their place until the next frame notes it again.
      *
-     * @return The same as [append].
+     * @return Whether the document starts over with blocks that take the ids of earlier ones.
      */
-    fun setText(text: String): Int {
+    fun setText(text: String): Boolean {
         val earlierHeight = height
-        val hiddenStart = call { CoreLibrary.documentSetText(it, text.encodeToByteArray()) }
+        val startsOver = call { CoreLibrary.documentSetText(it, text.encodeToByteArray()) }
         if (readerTop in height until earlierHeight) setVisibleArea(0, 0)
-        return hiddenStart
+        return startsOver
     }
+
+    /**
+     * Where the text at the end starts that the core hides because it can still become a formula, in
+     * UTF-16 code units from the start of the whole text, or -1 when it hides none.
+     */
+    val hiddenStart: Int
+        get() = call(CoreLibrary::documentHiddenStart)
 
     /** Ends the text. */
     fun finish() {

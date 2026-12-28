@@ -45,13 +45,16 @@ impl Document {
     ///
     /// The call first frees what the document dropped before. A job does that while a view shows the
     /// document, but without a view every replaced text would stay in memory.
-    fn set_text(&mut self, text: &str) {
+    ///
+    /// It returns whether the document starts over. The blocks of the new text then take ids that
+    /// those of the earlier one had.
+    fn set_text(&mut self, text: &str) -> bool {
         if let Some(shown) = &mut self.shown {
             drop(shown.layout.take_dropped());
         }
         let earlier = self.text();
         if text == earlier {
-            return;
+            return false;
         }
         if !self.parser.is_finished()
             && let Some(added) = text.strip_prefix(&*earlier)
@@ -70,7 +73,9 @@ impl Document {
             }
         } else {
             self.replace_text(text);
+            return true;
         }
+        false
     }
 
     /// Drops the document for the one of another text, and stops the job that runs.
@@ -125,21 +130,32 @@ pub(super) unsafe extern "system" fn text(
     }
 }
 
-/// Replaces the text and returns the offset that [`hidden_start`](Document::hidden_start) gives.
+/// Replaces the text and returns whether the document starts over.
 pub(super) unsafe extern "system" fn set_text(
     environment: *mut RawEnvironment,
     _library: Reference,
     document: i64,
     text: Reference,
-) -> i32 {
+) -> bool {
     // SAFETY: As in `text`.
     unsafe {
         call(environment, |environment| {
             let text = read(environment, text)?;
-            with_document(document, |document| {
-                document.set_text(&text);
-                Ok(document.hidden_start())
-            })
+            with_document(document, |document| Ok(document.set_text(&text)))
+        })
+    }
+}
+
+/// Returns the offset that [`Document::hidden_start`] describes.
+pub(super) unsafe extern "system" fn hidden_start(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+) -> i32 {
+    // SAFETY: As in `text`.
+    unsafe {
+        call(environment, |_| {
+            with_document(document, |document| Ok(document.hidden_start()))
         })
     }
 }

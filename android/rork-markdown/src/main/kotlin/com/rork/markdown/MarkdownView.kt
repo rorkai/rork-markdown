@@ -333,6 +333,9 @@ public class MarkdownView @JvmOverloads constructor(
     /** Returns how far the rows on a card moved to the left. */
     internal fun offset(card: DocumentPlaces.Card): Int = document?.cardOffsets?.get(card) ?: 0
 
+    /** Stops a table that a finger or a fling scrolls, because another text takes its place. */
+    internal fun stopCards() = cardScroll.stop()
+
     /** Moves the rows on a card in the next frame. */
     internal fun scroll(card: DocumentPlaces.Card, offset: Int) {
         document?.cardOffsets?.set(card, offset)

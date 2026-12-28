@@ -115,9 +115,14 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
             checkMainThread()
             core.requireOpen()
             isFinished = false
-            val hiddenStart = core.setText(takeWholeEmoji(value))
+            val startsOver = core.setText(takeWholeEmoji(value))
             wholeText = null
-            follow(hiddenStart)
+            if (startsOver) {
+                endWait()
+                cardOffsets.clear()
+                view.get()?.stopCards()
+            }
+            follow(core.hiddenStart)
         }
 
     /**
