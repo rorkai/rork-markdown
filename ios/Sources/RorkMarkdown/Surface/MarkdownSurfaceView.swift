@@ -5305,7 +5305,7 @@ private final class ScrollAnchor {
     /// returns to the place then.
     ///
     /// If the layout asks for another pass at a new size, UIKit moves the offset by half of the change, so
-    /// the middle of the visible area stays. If the list gets taller at its end, UIKit first moves the
+    /// the middle of the visible area stays, and rounds it to whole points. If the list gets taller at its end, UIKit first moves the
     /// offset to the new end (iOS 26.5 and 27.2 simulators, 2026-12-28). A keyboard that goes away in a
     /// turn changes the height in every frame, also after the new width. A reader would lose the first line
     /// then, and a reader at the end would leave it.
@@ -5316,12 +5316,14 @@ private final class ScrollAnchor {
         else {
             return false
         }
-        let pixel = 1 / scrollView.traitCollection.displayScale
         let end = Self.end(of: scrollView, growth: 0)
         let distance = scrollView.contentOffset.y - min(observedOffset, end)
-        let isMoveToNewEnd = growth > 0 && observedOffset > end && abs(distance) <= pixel
-        guard isMoveToNewEnd || abs(distance + growth / 2) <= pixel else {
+        let isMoveToNewEnd = growth > 0 && observedOffset > end && abs(distance) < 0.5
+        guard isMoveToNewEnd || distance * growth < 0 && abs(distance + growth / 2) < 1 else {
             return false
+        }
+        if !isMoveToNewEnd {
+            height = scrollView.bounds.height
         }
         for view in views.allObjects {
             view.returnToScrollAnchor()
