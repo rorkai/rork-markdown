@@ -212,20 +212,30 @@ internal class ScrollingTest {
         }
     }
 
+    /**
+     * Follows the first word of the first whole line on the screen, because the other words of that
+     * line can move to other lines. Two lines of its paragraph lie above it.
+     */
     @Test
-    fun aNewWidthKeepsTheParagraphAtTheTopOfTheScreen() {
-        val view = viewOf(longText())
+    fun aNewWidthKeepsTheLineAtTheTopOfTheScreen() {
+        val view = viewOf(numberedText())
         TestScreen(view).use { screen ->
             screen.frame { screen.setWidth(VIEW_WIDTH / 2) }
             screen.runJobs()
-            screen.frame { screen.scrollView.scrollTo(0, view.height * 3 / 4) }
-            val first = screen.onScreen { firstFragmentOnScreen(view) }
-            for (width in listOf(VIEW_WIDTH, VIEW_WIDTH / 2)) {
+            val lines = screen.onScreen { view.words().entries.groupBy({ it.value }, { it.key }) }
+            val baselines = lines.keys.sorted()
+            val lineHeight = baselines.zipWithNext { upper, lower -> lower - upper }.min()
+            val paragraphs = baselines.windowed(3).filter { it[2] - it[0] == 2 * lineHeight }
+            val baseline = paragraphs[paragraphs.size * 3 / 4].last()
+            val word = lines.getValue(baseline).first()
+            screen.frame { screen.scrollView.scrollTo(0, baseline - lineHeight) }
+            for (width in listOf(VIEW_WIDTH, VIEW_WIDTH / 2, VIEW_WIDTH / 3)) {
                 screen.frame { screen.setWidth(width) }
                 screen.runJobs()
                 screen.onScreen {
-                    assertEquals(first, firstFragmentOnScreen(view))
-                    assertEquals(wholeHeight(longText(), width), view.height)
+                    val top = view.visiblePart()!!.top - view.textTop
+                    assertEquals(lineHeight, view.words().getValue(word) - top, "Width $width")
+                    assertEquals(wholeHeight(numberedText(), width), view.height)
                 }
             }
         }
@@ -487,10 +497,38 @@ internal class ScrollingTest {
         return view.layoutAt(width).height
     }
 
-    /** Returns the number of the fragment that the top of the screen cuts or touches. */
-    private fun firstFragmentOnScreen(view: MarkdownView): Int {
-        val top = view.visiblePart()!!.top - view.textTop
-        return view.document!!.core.allPlaces().indexOfFirst { it.top + it.height > top }
+    /**
+     * Returns the baselines of the numbers in [numberedText], each by the glyphs of its digits.
+     *
+     * It leaves out the other words, because they repeat.
+     */
+    private fun MarkdownView.words(): Map<List<Int>, Int> {
+        val core = document!!.core
+        val words = mutableListOf<Pair<List<Int>, Int>>()
+        for (fragment in core.allPlaces()) {
+            for ((baseline, glyphs) in core.drawing(fragment).lines()) {
+                words += glyphs.chunked(6).map { it.take(5) to fragment.top + baseline }
+            }
+        }
+        return words
+            .groupBy({ it.first }, { it.second })
+            .filterValues { it.size == 1 }
+            .mapValues { it.value.single() }
+    }
+
+    /** Returns the glyphs of each line in a drawing that holds nothing else, by their baseline. */
+    private fun ByteBuffer.lines(): Map<Int, List<Int>> {
+        val lines = mutableMapOf<Int, List<Int>>()
+        while (hasRemaining()) {
+            assertEquals(GLYPHS, getInt())
+            repeat(2) { getInt() }
+            val ids = List(getInt()) { getInt() }
+            val baselines = ids.map { getFloat().let { getFloat().toInt() } }
+            for ((baseline, line) in baselines.zip(ids).groupBy({ it.first }, { it.second })) {
+                lines[baseline] = lines[baseline].orEmpty() + line
+            }
+        }
+        return lines
     }
 
     /** Runs every job and waits until the scroll view has caught up. */
@@ -500,9 +538,22 @@ internal class ScrollingTest {
     }
 
     private companion object {
+        /** The kind of a run of glyphs in a drawing, as `DrawingPlayer` reads it. */
+        const val GLYPHS = 0
+
         /** Returns a text that gets longer than estimated, because its first letters are narrow. */
         fun growingText(): String =
             "ill lit till ".repeat(80) + "\n\n" + "${"WWW MMM ".repeat(80)}\n\n".repeat(80)
+
+        /** Returns numbers of five digits, between paragraphs whose estimated heights are wrong. */
+        fun numberedText(): String =
+            (1..45).joinToString("\n\n") { number ->
+                when (number % 3) {
+                    0 -> "ill lit till ".repeat(40)
+                    1 -> "WWW MMM ".repeat(40)
+                    else -> (1..40).joinToString(" ") { "${10_000 + 100 * number + it}" }
+                }
+            }
 
         /**
          * Returns a text whose estimated heights are wrong, because its letters are narrow in some
