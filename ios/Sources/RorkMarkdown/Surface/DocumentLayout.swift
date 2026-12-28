@@ -291,10 +291,10 @@ package final class DocumentLayout {
                 return
             }
             for index in entries.indices where entries[index].plan.rootKind == .code {
-                if entries[index].dropCodeColors() {
+                if dropCodeColors(at: index) {
                     colorsDidChange(at: index, fromLine: 0)
                 }
-                highlightIfNeeded(at: index)
+                codeHighlighting.highlightIfNeeded(entries[index].blockVersion, in: self)
             }
             startJob()
         }
@@ -343,7 +343,7 @@ package final class DocumentLayout {
                 if updateCustomBlock(at: index) || dropped {
                     firstChange = min(firstChange, index)
                 }
-                highlightIfNeeded(at: index)
+                codeHighlighting.highlightIfNeeded(entries[index].blockVersion, in: self)
             }
             restack(from: firstChange)
             report(anchorLocation)
@@ -516,9 +516,6 @@ package final class DocumentLayout {
     private var idleWaiters: [(number: Int, continuation: CheckedContinuation<Void, Never>)] = []
     private var idleWaiterCount = 0
 
-    /// The number of highlighter calls that have not returned yet.
-    private var runningHighlights = 0
-
     /// The number of blocks whose code or lines are being built off the main actor for a
     /// renderer of the app.
     private var runningCustomBuilds = 0
@@ -541,6 +538,12 @@ package final class DocumentLayout {
 
         /// Whether the part holds text that the parser did not read.
         var isPlainText: Bool { PartID.isPlainText(id) }
+    }
+
+    /// Names a block, unless another one has taken its id since.
+    struct BlockVersion: Hashable {
+        let key: Key
+        let version: UInt64
     }
 
     private struct Entry {
@@ -648,24 +651,6 @@ package final class DocumentLayout {
         /// The colors that the code highlighter gave the lines of a code block.
         var codeColors = CodeColors()
 
-        /// The number of lines that the latest highlighter call received, or `nil` before the
-        /// first call.
-        var highlightedLines: Int?
-
-        /// The code that the latest highlighter call received, once ``codeColors`` holds its colors
-        /// and until the finished block shares them.
-        var coloredCode: RecentCodeColors.Code?
-
-        /// Whether a highlighter call for the block has not returned yet.
-        var isHighlighting = false
-
-        /// Whether lines of the block ended during that call, so that it needs another one.
-        var needsHighlight = false
-
-        /// Counts the times that the block dropped its colors, so that a highlighter call that
-        /// started before the latest drop colors nothing.
-        var colorGeneration: UInt64 = 0
-
         /// Whether the block is a code block that a later block or the end of the document closed.
         ///
         /// It stays `true` until the block's records change.
@@ -683,6 +668,8 @@ package final class DocumentLayout {
             self.version = version
             self.plan = plan
         }
+
+        var blockVersion: BlockVersion { BlockVersion(key: key, version: version) }
 
         /// The columns of the table that the block shows, or `nil` for another block and for a
         /// table that waits for its first layout.
@@ -775,43 +762,6 @@ package final class DocumentLayout {
                 return custom.heights[width] == nil
             }
             return estimate > 0
-        }
-
-        /// Returns the language of a code block and its lines from the one that holds a record to
-        /// the last one that the latest highlighter call received, or `nil` before the first call.
-        func highlightedCode(from record: Int) -> CodeExcerpt? {
-            guard let lines = highlightedLines else {
-                return nil
-            }
-            return CodeExcerpt(of: plan, lines: min(plan.codeLine(holding: record), lines)..<lines)
-        }
-
-        /// Drops the block's colors, so that the next highlighter call receives every line again
-        /// and a call that started before colors nothing.
-        ///
-        /// - Returns: Whether the block had colors to drop.
-        @discardableResult
-        mutating func dropCodeColors() -> Bool {
-            colorGeneration += 1
-            highlightedLines = nil
-            coloredCode = nil
-            guard codeColors != CodeColors() else {
-                return false
-            }
-            codeColors = CodeColors()
-            return true
-        }
-
-        /// Drops the block's colors unless it is still code with the language and the lines of
-        /// an excerpt taken before a change.
-        ///
-        /// - Returns: Whether the block had colors to drop.
-        @discardableResult
-        mutating func dropCodeColors(unlessMatching excerpt: CodeExcerpt?) -> Bool {
-            guard let excerpt, !excerpt.matches(plan) else {
-                return false
-            }
-            return dropCodeColors()
         }
 
         /// Sets ``contentWidth`` from the fragments that the block has now.
@@ -982,31 +932,6 @@ package final class DocumentLayout {
 
         /// The distance in points from the top of the block.
         var offset: CGFloat = 0
-    }
-
-    /// The lines of a code block that a highlighter call colors.
-    private struct HighlightRequest: Sendable {
-        /// Every element of the block.
-        let elements: [TextElement]
-
-        /// The number of lines from the top of the block to color.
-        let lineCount: Int
-        let language: String?
-
-        /// The colors that the block shows when the call starts.
-        let previous: CodeColors
-    }
-
-    private struct HighlightResult: Sendable {
-        /// The code that the highlighter colored, or `nil` if its colors are not shared.
-        let code: RecentCodeColors.Code?
-        let colors: CodeColors
-
-        /// The first line whose colors changed, or `nil` if none did.
-        let firstChange: Int?
-
-        /// The time that the call took, from joining the lines to comparing the colors.
-        let duration: Duration
     }
 
     /// The place of the anchor in or above a fragment that gets another layout at a new width.
@@ -1182,8 +1107,8 @@ package final class DocumentLayout {
     /// Starts each layout job on the main actor some time after the document asks for it.
     private let schedule: JobScheduler
 
-    /// Waits after each highlighter call before the block may call the highlighter again.
-    private let pause: HighlightPause
+    /// The calls of ``codeHighlighter`` for the blocks.
+    private let codeHighlighting: CodeHighlighting
 
     /// Runs work at the start of the next frame, such as the update of the views that show
     /// blocks while they stream.
@@ -1229,7 +1154,7 @@ package final class DocumentLayout {
         self.style = style
         styleReference = StyleReference(style)
         self.schedule = schedule
-        self.pause = pause
+        codeHighlighting = CodeHighlighting(schedule: schedule, pause: pause)
         self.nextFrame = nextFrame
     }
 
@@ -1320,17 +1245,18 @@ package final class DocumentLayout {
         if codeHighlighter != nil {
             if startsOver || completes {
                 for index in 0..<blockCount {
-                    highlightIfNeeded(at: index)
-                    shareColorsIfFinished(at: index)
+                    let block = entries[index].blockVersion
+                    codeHighlighting.highlightIfNeeded(block, in: self)
+                    codeHighlighting.shareColorsIfFinished(block, in: self)
                 }
             } else {
                 for id in changedParts {
                     if let index = positions[Key(id: id)] {
-                        highlightIfNeeded(at: index)
+                        codeHighlighting.highlightIfNeeded(entries[index].blockVersion, in: self)
                     }
                 }
                 if let index = lastBlock.flatMap({ positions[$0] }) {
-                    shareColorsIfFinished(at: index)
+                    codeHighlighting.shareColorsIfFinished(entries[index].blockVersion, in: self)
                 }
             }
         }
@@ -1492,11 +1418,12 @@ package final class DocumentLayout {
 
     /// Whether no layout job, highlighter call or build for a renderer runs or waits.
     private var isIdle: Bool {
-        !isPerformingLayout && pending.isEmpty && runningHighlights == 0 && runningCustomBuilds == 0
-            && awaitedText == nil && !awaitsEdit && firstScreenGeneration == nil
+        !isPerformingLayout && pending.isEmpty && codeHighlighting.isIdle
+            && runningCustomBuilds == 0 && awaitedText == nil && !awaitsEdit
+            && firstScreenGeneration == nil
     }
 
-    private func resumeIdleWaiters() {
+    func resumeIdleWaiters() {
         guard isIdle else {
             return
         }
@@ -2603,6 +2530,7 @@ package final class DocumentLayout {
             let key = entries[index].key
             positions[key] = nil
             pending[key] = nil
+            codeHighlighting.forget(entries[index].blockVersion)
             entries.remove(at: index)
             blockCount -= key.isPlainText ? 0 : 1
         }
@@ -2696,7 +2624,11 @@ package final class DocumentLayout {
 
     private func update(_ part: DocumentContentChange.Part, fromElement element: Int, record: Int) {
         let index = part.index
-        let highlighted = entries[index].highlightedCode(from: record)
+        let highlighted = codeHighlighting.highlightedCode(
+            of: entries[index].blockVersion,
+            in: entries[index].plan,
+            from: record
+        )
         let shownCode =
             record <= entries[index].plan.rootRecord ? shownCode(of: entries[index]) : nil
         entries[index].replacePlan(
@@ -2716,7 +2648,7 @@ package final class DocumentLayout {
         if !entries[index].isCustom {
             pending[key] = min(pending[key] ?? element, element)
         }
-        if entries[index].dropCodeColors(unlessMatching: highlighted) {
+        if let highlighted, !highlighted.matches(entries[index].plan), dropCodeColors(at: index) {
             colorsDidChange(at: index, fromLine: 0)
         }
         if entries[index].custom != nil, shownCode?.matches(entries[index].plan) != true {
@@ -2744,6 +2676,7 @@ package final class DocumentLayout {
         let dropped = entries
         entries = []
         Self.release(consume dropped)
+        codeHighlighting.forgetAll()
         inkOverflow = InkOverflow()
         formulasShownAsSource = []
         positions = [:]
@@ -4225,7 +4158,7 @@ package final class DocumentLayout {
     }
 
     /// Starts a layout job if a block waits for one, unless a job runs.
-    private func startJob() {
+    func startJob() {
         guard !isPerformingLayout, pending.keys.contains(where: { !waitsAtEarlierWidth($0) }) else {
             return
         }
@@ -4621,180 +4554,53 @@ package final class DocumentLayout {
         return kept
     }
 
-    /// Calls the code highlighter for a code block if lines of the block ended since the last
-    /// call, or marks the block for another call once the running one returns.
-    ///
-    /// A block whose colors another view shared takes those and needs no call.
-    private func highlightIfNeeded(at index: Int) {
-        guard let codeHighlighter, entries[index].plan.rootKind == .code,
-            entries[index].showsCodeColors,
-            highlightsLongCode
-                || entries[index].plan.codeSize.length <= RecentCodeColors.maximumCodeLength
+    /// Returns a code block for the code highlighter, or `nil` if the document has another block or
+    /// none in its place.
+    func codeBlock(_ block: BlockVersion) -> CodeHighlighting.Block? {
+        guard let index = positions[block.key], entries[index].version == block.version,
+            entries[index].plan.rootKind == .code
         else {
-            return
+            return nil
         }
-        let counts = entries[index].plan.codeLineCounts
-        let lines = isComplete ? counts.all : counts.ended
-        guard lines != entries[index].highlightedLines ?? 0,
-            !takeRecentColors(at: index, lineCount: lines, from: codeHighlighter)
-        else {
-            return
-        }
-        guard !entries[index].isHighlighting else {
-            entries[index].needsHighlight = true
-            return
-        }
-        entries[index].highlightedLines = lines
-        entries[index].coloredCode = nil
-        entries[index].isHighlighting = true
-        runningHighlights += 1
-        let entry = entries[index]
-        let request = HighlightRequest(
-            elements: lines > 0 ? entry.plan.elements(from: 0) : [],
-            lineCount: lines,
-            language: entry.plan.codeLanguage,
-            previous: entry.codeColors
+        return CodeHighlighting.Block(
+            plan: entries[index].plan,
+            colors: entries[index].codeColors,
+            showsColors: entries[index].showsCodeColors,
+            isFinished: isFinished(at: index)
         )
-        let key = entry.key
-        let version = entry.version
-        let generation = entry.colorGeneration
-        schedule { [weak self] in
-            guard let self else {
-                return
-            }
-            guard isCurrent(key: key, version: version, generation: generation) else {
-                skipHighlight(key: key, version: version)
-                return
-            }
-            Task { [weak self] in
-                let result = await Self.highlight(request, with: codeHighlighter)
-                self?.finishHighlight(result, key: key, version: version, generation: generation)
-            }
-        }
     }
 
-    /// Gives a finished block without colors those that another view shared for the same code.
+    /// Gives a code block other colors, and shows them from the first line that they change.
     ///
-    /// - Returns: Whether the block has the colors now.
-    private func takeRecentColors(
-        at index: Int,
-        lineCount: Int,
-        from highlighter: CodeHighlighter
-    ) -> Bool {
-        let plan = entries[index].plan
-        guard let recentCodeColors, isFinished(at: index), lineCount == plan.codeLineCounts.all,
-            entries[index].highlightedLines == nil
-        else {
-            return false
+    /// - Parameters:
+    ///   - colors: The colors of all lines of the block.
+    ///   - block: The block.
+    ///   - line: The first line whose colors change, or `nil` if none does.
+    func setCodeColors(_ colors: CodeColors, of block: BlockVersion, changedFrom line: Int?) {
+        guard let index = positions[block.key], entries[index].version == block.version else {
+            return
         }
-        let colors = recentCodeColors.colors(from: highlighter, size: plan.codeSize) {
-            MarkdownCode(
-                text: plan.codeLines(0..<lineCount).joined(separator: "\n"),
-                language: plan.codeLanguage
-            )
-        }
-        guard let colors else {
-            return false
-        }
-        entries[index].highlightedLines = lineCount
-        entries[index].needsHighlight = false
         entries[index].codeColors = colors
-        colorsDidChange(at: index, fromLine: 0)
-        return true
+        if let line {
+            colorsDidChange(at: index, fromLine: line)
+        }
     }
 
-    /// Shares the colors of a block with other views if its code is final and the highlighter
-    /// received all of it.
-    private func shareColorsIfFinished(at index: Int) {
-        let entry = entries[index]
-        guard let code = entry.coloredCode, isFinished(at: index),
-            entry.highlightedLines == entry.plan.codeLineCounts.all, let codeHighlighter
-        else {
-            return
+    /// Drops the colors of a block, so that the next highlighter call receives every line again.
+    ///
+    /// - Returns: Whether the block had colors to drop.
+    private func dropCodeColors(at index: Int) -> Bool {
+        codeHighlighting.didDropColors(of: entries[index].blockVersion)
+        guard entries[index].codeColors != CodeColors() else {
+            return false
         }
-        entries[index].coloredCode = nil
-        recentCodeColors?.keep(
-            entry.codeColors,
-            of: code,
-            size: entry.plan.codeSize,
-            from: codeHighlighter
-        )
+        entries[index].codeColors = CodeColors()
+        return true
     }
 
     /// Returns whether a later block or the end of the document closed a block.
     private func isFinished(at index: Int) -> Bool {
         index < blockCount - 1 || isComplete
-    }
-
-    /// Returns whether a block still holds the code and the highlighter of a call that has not
-    /// started yet.
-    ///
-    /// A view that sets another highlighter and then shows another document in the same update
-    /// would otherwise send the earlier document's code to the new highlighter.
-    private func isCurrent(key: Key, version: UInt64, generation: UInt64) -> Bool {
-        guard let index = positions[key], entries[index].version == version else {
-            return false
-        }
-        return entries[index].colorGeneration == generation
-    }
-
-    /// Ends a call that did not start because its block changed, and calls the highlighter again
-    /// for the block if it still needs a call.
-    private func skipHighlight(key: Key, version: UInt64) {
-        runningHighlights -= 1
-        defer { resumeIdleWaiters() }
-        guard let index = positions[key], entries[index].version == version else {
-            return
-        }
-        entries[index].isHighlighting = false
-        entries[index].needsHighlight = false
-        highlightIfNeeded(at: index)
-        startJob()
-    }
-
-    /// Shows the colors of a highlighter call, then waits as long as the call took before the
-    /// block may call the highlighter again.
-    private func finishHighlight(
-        _ result: HighlightResult,
-        key: Key,
-        version: UInt64,
-        generation: UInt64
-    ) {
-        guard let index = positions[key], entries[index].version == version else {
-            runningHighlights -= 1
-            resumeIdleWaiters()
-            return
-        }
-        if generation == entries[index].colorGeneration {
-            entries[index].codeColors = result.colors
-            entries[index].coloredCode = result.code
-            shareColorsIfFinished(at: index)
-            if let line = result.firstChange {
-                colorsDidChange(at: index, fromLine: line)
-                startJob()
-            }
-        }
-        let pause = pause
-        Task { [weak self] in
-            await pause(result.duration)
-            self?.finishPause(key: key, version: version)
-        }
-    }
-
-    /// Calls the highlighter again after the wait that follows a call, if more lines of the block
-    /// ended in the meantime or the block dropped its colors.
-    private func finishPause(key: Key, version: UInt64) {
-        runningHighlights -= 1
-        defer { resumeIdleWaiters() }
-        guard let index = positions[key], entries[index].version == version else {
-            return
-        }
-        entries[index].isHighlighting = false
-        if entries[index].needsHighlight {
-            entries[index].needsHighlight = false
-            highlightIfNeeded(at: index)
-            startJob()
-        }
     }
 
     /// Invalidates a block's layout from one of its elements, after something other than its
@@ -4809,38 +4615,6 @@ package final class DocumentLayout {
         let first = entry.firstFragmentIndex == 0 ? min(element, entry.fragments.count) : 0
         entries[index].revision += 1
         pending[entry.key] = min(pending[entry.key] ?? first, first)
-    }
-
-    /// Returns the colors of the first lines of a code block.
-    @concurrent
-    private nonisolated static func highlight(
-        _ request: HighlightRequest,
-        with highlighter: CodeHighlighter
-    ) async -> HighlightResult {
-        let clock = ContinuousClock()
-        let start = clock.now
-        var lines: [String] = []
-        for element in request.elements where lines.count < request.lineCount {
-            lines.append(contentsOf: element.codeLines())
-        }
-        if lines.count > request.lineCount {
-            lines.removeSubrange(request.lineCount...)
-        }
-        var code: RecentCodeColors.Code?
-        var colors = CodeColors()
-        if !lines.isEmpty {
-            let text = lines.joined(separator: "\n")
-            let received = MarkdownCode(text: text, language: request.language)
-            colors = CodeColors(highlighter.highlights(for: received), lines: lines, text: text)
-            code = RecentCodeColors.Code(received, colors: colors)
-        }
-        let firstChange = colors.firstDifference(from: request.previous)
-        return HighlightResult(
-            code: code,
-            colors: colors,
-            firstChange: firstChange,
-            duration: clock.now - start
-        )
     }
 
     /// Returns where the anchor is, so that a change can keep the content there in place.
