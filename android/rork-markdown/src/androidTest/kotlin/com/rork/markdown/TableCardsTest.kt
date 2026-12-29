@@ -154,15 +154,15 @@ internal class TableCardsTest {
         }
     }
 
-    /** The finger rests until the next frame, which would be a long press on a slow device. */
     @Test
     fun aTouchOnATableThatWentAwayScrollsThePage() {
         val text = TABLE + "\n\nText".repeat(60)
         val view = viewOf(text)
-        onMainThread { view.isTextSelectable = false }
         TestScreen(view).use { screen ->
-            screen.touch(MotionEvent.ACTION_DOWN, 360f, 240f)
-            screen.frame { view.document = MarkdownDocument(text) }
+            screen.frame {
+                screen.send(MotionEvent.ACTION_DOWN, 360f, 240f)
+                view.document = MarkdownDocument(text)
+            }
             for (y in listOf(160f, 80f, 10f)) screen.touch(MotionEvent.ACTION_MOVE, 360f, y)
             assertTrue(screen.onScreen { screen.scrollView.scrollY } > 0)
         }

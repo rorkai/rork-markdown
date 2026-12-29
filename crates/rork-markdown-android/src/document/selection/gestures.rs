@@ -12,8 +12,9 @@ type Text<'a> = DocumentText<'a, Fragment>;
 
 /// A handle under a finger.
 ///
-/// It jumps to the end of a word while the selection grows, once it is past half of the word. While
-/// the selection shrinks, it goes by characters.
+/// It jumps to the end of a word while the selection grows, once it comes to the middle of the word.
+/// In a word with an odd number of letters, it jumps one letter before the middle one ends, as in a
+/// `TextView`. While the selection shrinks, the handle goes by characters.
 #[derive(Clone, Copy)]
 pub struct Handle {
     /// Whether it is the one at the end of the selection.

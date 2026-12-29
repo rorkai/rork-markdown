@@ -191,6 +191,7 @@ public class MarkdownView @JvmOverloads constructor(
             if (isAttachedToWindow) field?.earlierStart = null
             cardScroll.stop()
             textTaps.leave()
+            textSelection.leave()
             textSelection.clear()
             field?.leave(this)
             field = value

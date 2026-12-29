@@ -32,6 +32,9 @@ internal class SelectionToolbar(private val view: View, private val selection: S
     var callback: ActionMode.Callback? = null
     private var mode: ActionMode? = null
 
+    /** Whether everything was selected when the toolbar got its commands. */
+    private var heldEverything = false
+
     fun show() {
         val mode = mode
         if (mode != null) {
@@ -48,9 +51,11 @@ internal class SelectionToolbar(private val view: View, private val selection: S
         mode?.hide(ActionMode.DEFAULT_HIDE_DURATION.toLong())
     }
 
-    /** Moves the toolbar with the text. */
+    /** Moves the toolbar with the text, and offers to select all when text arrived. */
     fun follow() {
-        mode?.invalidateContentRect()
+        val mode = mode ?: return
+        if (selection.holdsEverything != heldEverything) mode.invalidate()
+        mode.invalidateContentRect()
     }
 
     /** Closes the toolbar for a selection that ended by itself. */
@@ -74,7 +79,8 @@ internal class SelectionToolbar(private val view: View, private val selection: S
 
         override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
             val all = menu.findItem(android.R.id.selectAll)
-            val canSelectMore = !selection.holdsEverything
+            heldEverything = selection.holdsEverything
+            val canSelectMore = !heldEverything
             val changes = all != null && all.isVisible != canSelectMore
             all?.isVisible = canSelectMore
             return (custom?.onPrepareActionMode(mode, menu) ?: false) || changes

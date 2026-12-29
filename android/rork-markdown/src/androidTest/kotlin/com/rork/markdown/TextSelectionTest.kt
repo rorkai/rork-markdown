@@ -8,11 +8,13 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.SystemClock
 import android.view.ActionMode
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import com.rork.markdown.selection.SelectionUnit
 import com.rork.markdown.selection.copyText
@@ -139,6 +141,69 @@ internal class TextSelectionTest {
         assertEquals(1, drag(40f)?.length)
     }
 
+    /** At the place where it was pressed, the mouse selects nothing for the length of a frame. */
+    @Test
+    fun aMouseGoesOnPastThePlaceWhereItWasPressed() {
+        val view = viewInWindow("aaaaaaaa")
+        TestScreen(view).use { screen ->
+            val line = screen.onScreen { view.line(0) }
+            val (down, move) = MotionEvent.ACTION_DOWN to MotionEvent.ACTION_MOVE
+            val middle = line.centerX()
+            val steps = listOf(down to middle, move to line.right, move to middle, move to line.left)
+            val selected = steps.map { (action, x) ->
+                screen.frame { view.touch(action, x, line.centerY(), InputDevice.SOURCE_MOUSE) }
+                screen.onScreen(view::selectedText)
+            }
+            assertEquals(listOf(null, "aaaa", null, "aaaa"), selected)
+        }
+    }
+
+    /** What the test posts runs after the long press, because it waits as long and came later. */
+    @Test
+    fun aPressEndsWhenTheViewGetsAnotherDocumentOrIsDisabled() {
+        val changes =
+            listOf<(MarkdownView) -> Unit>(
+                { it.document = MarkdownDocument("Two") },
+                { it.isEnabled = false },
+            )
+        for (change in changes) {
+            val view = viewInWindow("One")
+            TestScreen(view).use { screen ->
+                val line = screen.onScreen { view.line(0) }
+                var isOver = false
+                screen.onScreen {
+                    view.touch(MotionEvent.ACTION_DOWN, line.centerX(), line.centerY())
+                    val time = ViewConfiguration.getLongPressTimeout().toLong()
+                    view.postDelayed({ isOver = true }, time)
+                    change(view)
+                }
+                screen.waitFor { isOver }
+                assertNull(screen.onScreen(view::selectedText))
+            }
+        }
+    }
+
+    /** The end of the text is laid out only when the test says so. */
+    @Test
+    fun aHandleWaitsForTheLayoutOfItsText() {
+        val view = viewInWindow("")
+        val workers = TestWorkers()
+        TestScreen(view).use { screen ->
+            screen.frame {
+                view.document = MarkdownDocument("Text\n\n".repeat(200)).withWorkers(workers)
+            }
+            fun handles() = screen.onScreen {
+                val core = view.document!!.core
+                core.select(0f, 0f, SelectionUnit.DOCUMENT, ByteArray(0))
+                val areas = core.selectionAreas(0, core.height, ByteArray(0))!!
+                areas.start.isShown to areas.end.isShown
+            }
+            assertEquals(true to false, handles())
+            screen.onScreen { while (workers.runJob()) Unit }
+            assertEquals(true to true, handles())
+        }
+    }
+
     @Test
     fun aSelectionStaysWhileTextArrivesAndEndsWithAnotherText() {
         val view = viewInWindow("One two")
@@ -204,6 +269,29 @@ internal class TextSelectionTest {
             }
             screen.frame { }
             assertEquals(1, callback.closings)
+        }
+    }
+
+    @Test
+    fun theToolbarOffersToSelectTheTextThatArrives() {
+        val view = viewInWindow("One two")
+        val callback = Commands()
+        view.onMain { setCustomSelectionActionModeCallback(callback) }
+        TestScreen(view).use { screen ->
+            val line = screen.onScreen { view.line(0) }
+            screen.onScreen { repeat(2) { view.tap(line.right - 4, line.centerY()) } }
+            screen.waitFor { callback.mode != null }
+            val changes =
+                listOf(
+                    { callback.click(android.R.id.selectAll) },
+                    { view.document!!.append(" three") },
+                )
+            val offers = changes.map { change ->
+                screen.frame { change() }
+                screen.rest()
+                screen.onScreen { callback.mode!!.menu.findItem(android.R.id.selectAll).isVisible }
+            }
+            assertEquals(listOf(false, true), offers)
         }
     }
 
@@ -302,11 +390,24 @@ internal class TextSelectionTest {
     }
 
     /** Sends a touch at a point of the view, whose place on the screen the event has too. */
-    private fun MarkdownView.touch(action: Int, x: Int, y: Int): Boolean {
+    private fun MarkdownView.touch(
+        action: Int,
+        x: Int,
+        y: Int,
+        source: Int = InputDevice.SOURCE_TOUCHSCREEN,
+    ): Boolean {
         val time = SystemClock.uptimeMillis()
         val (left, top) = IntArray(2).also(::getLocationOnScreen)
-        val (screenX, screenY) = (x + left).toFloat() to (y + top).toFloat()
-        val event = MotionEvent.obtain(time, time, action, screenX, screenY, 0)
+        val pointer = arrayOf(MotionEvent.PointerProperties())
+        val place = MotionEvent.PointerCoords()
+        place.x = (x + left).toFloat()
+        place.y = (y + top).toFloat()
+        val button = if (source == InputDevice.SOURCE_MOUSE) MotionEvent.BUTTON_PRIMARY else 0
+        val places = arrayOf(place)
+        val event =
+            MotionEvent.obtain(
+                time, time, action, 1, pointer, places, 0, button, 1f, 1f, 0, 0, source, 0,
+            )
         event.offsetLocation(-left.toFloat(), -top.toFloat())
         return dispatchTouchEvent(event).also { event.recycle() }
     }

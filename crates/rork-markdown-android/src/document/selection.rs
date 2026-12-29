@@ -224,7 +224,8 @@ impl Document {
     /// first, then the left, top, right and bottom edge of each in whole pixels. After them come the
     /// handles at the start and at the end of the selection with these numbers.
     ///
-    /// 1. Whether the document shows the handle, which is 0 or 1. A card can hide it.
+    /// 1. Whether the document shows the handle, which is 0 or 1. A card can hide it, and it can
+    ///    lie in text that is not laid out yet.
     /// 2. Where the handle lies, as the distance from the left, the top and the bottom of its line.
     /// 3. Whether the selected text lies to the right of the handle, which is 0 or 1.
     fn selection_areas(&mut self, heights: Range<f64>, cards: &ScrolledCards) -> Vec<u8> {
@@ -251,6 +252,7 @@ impl Document {
         }
         for (place, is_end) in [(selection.start, false), (selection.end, true)] {
             let frame = place.and_then(|place| text.caret_frame(caret(place, is_end)));
+            let is_laid_out = frame.is_some();
             let frame = frame.unwrap_or_default();
             let columns = place.and_then(|place| columns(&placed, place, frame.top));
             let is_shown = columns.is_none_or(|columns| {
@@ -268,7 +270,7 @@ impl Document {
                 (frame.left - area.left).abs() < (area.right - frame.left).abs()
             });
             let numbers = [
-                i32::from(is_shown && place.is_some()),
+                i32::from(is_shown && is_laid_out),
                 whole(frame.left),
                 whole(frame.top),
                 whole(frame.bottom),

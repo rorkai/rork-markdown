@@ -122,7 +122,10 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
      *   double tap.
      */
     fun onTouchEvent(event: MotionEvent, canBeTap: Boolean, isOnTarget: Boolean): Boolean {
-        if (!canSelect) return false
+        if (!canSelect) {
+            leave()
+            return false
+        }
         if (!canBeTap && !hasTouch) leave()
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> press(event, isOnTarget)
@@ -169,13 +172,14 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     }
 
     /** Ends a touch that is no tap, so that the next one starts to count anew. */
-    private fun leave() {
+    fun leave() {
         forgetTouch()
         tapCount = 0
     }
 
-    /** Ends the selection. */
+    /** Ends the selection, also when a finger is still changing it. */
     fun clear() {
+        forgetTouch()
         view.document?.core?.clearSelection()
         follow(null)
     }
@@ -213,7 +217,8 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
      * Shows the selection as it is in the next frame.
      *
      * Text that arrives can end it, and the handles move with the text and with the views around
-     * it.
+     * it. A mouse that comes back to where it was pressed selects nothing for a moment, which does
+     * not end the selection until the mouse lets go.
      *
      * @param heights The part of the text that the frame draws, or `null` when the view shows no
      *   text.
@@ -227,7 +232,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
             } else {
                 null
             }
-        if (isSelected != isShown) {
+        if (isSelected != isShown && (isSelected || !isSelecting)) {
             isShown = isSelected
             view.setHasTransientState(isSelected)
             view.invalidate()
@@ -244,8 +249,6 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     }
 
     private fun end() {
-        edgeScroll.stop()
-        isSelecting = false
         handles.forEach(SelectionHandle::hide)
         toolbar.close()
         followBack(false)
@@ -326,7 +329,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     }
 
     private fun startLongPress() {
-        if (!isPressed || hasTouch) return
+        if (!isPressed || hasTouch || !canSelect) return
         if (!wasOffered && view.isLongClickable && view.performLongClick()) {
             view.takeTouch()
             isUsed = true
