@@ -455,7 +455,7 @@ public import UIKit
         }
     }
 
-    /// Frees most of the memory that the layout takes, unless a view in a window shows the document.
+    /// Frees the laid-out lines of the document, unless a view in a window shows it.
     ///
     /// Call it for the rows of a long list that are some screens away. The document keeps its text and
     /// its ``height``, so the list does not move. A cell that just left the screen can still be in the
@@ -465,8 +465,8 @@ public import UIKit
     /// main thread. Call ``prepareForDisplay(width:configuration:compatibleWith:)`` before the row
     /// comes back to do that work away from the main thread.
     ///
-    /// A paragraph too long to lay out in one frame keeps its layout, and so does the text that the
-    /// reader selected. A document without a layout stays as it is.
+    /// A paragraph or a table too large to lay out in one frame keeps its lines, and so does the text
+    /// that the reader selected. A document without a layout stays as it is.
     public func discardContentIfPossible() {
         guard frontView == nil else {
             return
