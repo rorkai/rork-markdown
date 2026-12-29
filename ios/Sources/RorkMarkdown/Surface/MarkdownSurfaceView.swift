@@ -4364,6 +4364,7 @@ private final class ScrollAnchor {
         let isTextBelowBar: Bool
         let anchor: CGFloat
         let rowCount: Int
+        let followedRow: IndexPath?
         let placeInRow: PlaceInRow?
 
         /// Whether the latest move went past the end, and not by the growth of rows above the reader.
@@ -4521,7 +4522,8 @@ private final class ScrollAnchor {
     /// its own exact height, which moves the message.
     ///
     /// The place moves with the text until the reader or the app scrolls, the app adds or removes
-    /// rows, or the document gets more text and does not end. That text arrives below the reader,
+    /// rows, the views have followed its row off the screen and its cell then shows another one, or
+    /// the document gets more text and does not end. That text arrives below the reader,
     /// and the cell centers the taller document until it takes the height. A place that still moved
     /// with the text would go up and back in every update. The update that ends the document does
     /// not count, because an app can add a row of buttons with it. The cell centers them too, and
@@ -4582,6 +4584,10 @@ private final class ScrollAnchor {
 
     /// The number of rows in the collection view when the place started to move with its text.
     private var rowCount = 0
+
+    /// The row with the text of the place if the views followed it off the screen, or `nil` if they have
+    /// not done so since the place started to move with the text.
+    private var followedRow: IndexPath?
 
     /// A place in a row without a Markdown view.
     private struct PlaceInRow {
@@ -4808,6 +4814,7 @@ private final class ScrollAnchor {
             viewWithText = followsEnd ? nil : nearest.view
             isTextBelowBar = viewWithText != nil && scrollView is UICollectionView
             rowCount = Self.rowCount(of: scrollView)
+            followedRow = nil
             nearest.view.returnToScrollAnchor()
         } else if followsEnd {
             offset = scrollView.contentOffset.y
@@ -5172,6 +5179,7 @@ private final class ScrollAnchor {
         viewWithText = view
         isTextBelowBar = false
         rowCount = Self.rowCount(of: scrollView)
+        followedRow = nil
         view.setAnchor(toOffset: offsetBeforeGrowth, in: scrollView)
     }
 
@@ -5217,10 +5225,21 @@ private final class ScrollAnchor {
         }
     }
 
-    /// Makes the place an offset again if another view that shows the same document has set the
-    /// anchor since, because the anchor then no longer tells the text at the place.
-    private func stopMovingWithTextOfOtherView() {
-        if let viewWithText, !viewWithText.ownsAnchor {
+    /// Makes the place an offset again if its view no longer tells where the text is.
+    ///
+    /// Another view that shows the same document can have set the anchor since. After the views followed
+    /// a row off the screen, its cell can also show another row. UIKit gives the cell away in the same
+    /// layout pass, and hosted content still shows the document of the earlier row then (iOS 26.5 and
+    /// 27.2 simulators, 2026-12-29). If the place followed the view to the other row, UIKit would give the
+    /// cell back to the earlier one, and the pass would never end.
+    private func stopMovingWithTextOfOtherView(in scrollView: UIScrollView) {
+        guard let viewWithText else {
+            return
+        }
+        let cell = viewWithText.enclosingCell as? UICollectionViewCell
+        let row = cell.flatMap { (scrollView as? UICollectionView)?.indexPath(for: $0) }
+        let isInOtherRow = followedRow != nil && row != nil && row != followedRow
+        if !viewWithText.ownsAnchor || isInOtherRow {
             self.viewWithText = nil
         }
     }
@@ -5232,7 +5251,7 @@ private final class ScrollAnchor {
     /// some cells never take it. The place therefore follows the text where it is now, not where it
     /// should end up.
     func moveWithText(of view: MarkdownSurfaceView, in scrollView: UIScrollView) {
-        stopMovingWithTextOfOtherView()
+        stopMovingWithTextOfOtherView(in: scrollView)
         guard viewWithText === view, !view.isInCellWithoutRow else {
             return
         }
@@ -5378,6 +5397,7 @@ private final class ScrollAnchor {
     /// The collection view hides the row's cell in the same layout pass, so the view in it cannot
     /// scroll there later.
     private func followRowOffScreen(in list: UICollectionView) {
+        stopMovingWithTextOfOtherView(in: list)
         guard let view = viewWithText, let cell = view.enclosingCell as? UICollectionViewCell,
             !cell.isHidden, let indexPath = list.indexPath(for: cell),
             let row = list.collectionViewLayout.layoutAttributesForItem(at: indexPath)?.frame,
@@ -5385,6 +5405,7 @@ private final class ScrollAnchor {
         else {
             return
         }
+        followedRow = indexPath
         let earlierOffset = offset
         offset =
             offset(ofTextIn: view, in: list) + view.moveWithCellHeight + row.minY
@@ -5426,7 +5447,7 @@ private final class ScrollAnchor {
             earlier.wentPastEnd = wentPastEnd
             return earlier
         }
-        stopMovingWithTextOfOtherView()
+        stopMovingWithTextOfOtherView(in: scrollView)
         let isAtEnd = followsEnd || wasAtEnd == true
         let view = viewWithText ?? (isAtEnd ? nil : viewInFirstVisibleRow(in: scrollView))
         guard followsEnd || takesNextChange || view != nil || placeInRow != nil else {
@@ -5441,6 +5462,7 @@ private final class ScrollAnchor {
             isTextBelowBar: isTextBelowBar,
             anchor: view?.layout?.anchor ?? 0,
             rowCount: viewWithText == nil ? Self.rowCount(of: scrollView) : rowCount,
+            followedRow: viewWithText == nil ? nil : followedRow,
             placeInRow: placeInRow,
             wentPastEnd: wentPastEnd
         )
@@ -5591,6 +5613,7 @@ private final class ScrollAnchor {
                 isTextBelowBar = earlier.isTextBelowBar
                 viewWithText?.layout?.anchor = earlier.anchor
                 rowCount = earlier.rowCount
+                followedRow = earlier.followedRow
             } else if isScrollOfApp && isAtEnd {
                 if takesNextChange {
                     take(from: list)
