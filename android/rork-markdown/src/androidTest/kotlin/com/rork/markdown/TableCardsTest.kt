@@ -446,7 +446,6 @@ internal class TableCardsTest {
         }
     }
 
-    /** Creates a turn of a wheel over the first row of the table. */
     /** Runs a test with the animations that a stretch needs, although Gradle turns them off. */
     private fun withAnimations(test: () -> Unit) {
         val setScale = ValueAnimator::class.java.getMethod("setDurationScale", Float::class.java)
@@ -459,6 +458,7 @@ internal class TableCardsTest {
         }
     }
 
+    /** Creates a turn of a wheel over the first row of the table. */
     private fun wheelEvent(steps: Float, axis: Int, keys: Int): MotionEvent {
         val pointer = MotionEvent.PointerProperties().apply { toolType = MotionEvent.TOOL_TYPE_MOUSE }
         val place = MotionEvent.PointerCoords().apply {
