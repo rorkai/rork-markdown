@@ -141,6 +141,10 @@ struct AddedFonts {
     /// Each font at the index that it has in the state.
     fonts: Vec<AddedFont>,
     indices: HashMap<AddedFont, u16>,
+    /// The fonts at their places on their axes, by their descriptions.
+    ///
+    /// All sizes of a font share one, because it keeps what the layout reads from its tables.
+    opened: HashMap<Arc<[u8]>, Font>,
     files: HashMap<PathBuf, FontFile>,
 }
 
@@ -200,7 +204,7 @@ impl SystemFonts {
         }
         let opened = match math {
             Some(math) => math?,
-            None => added.open(&Description::read(&font.description)?)?,
+            None => added.open(&font.description)?,
         };
         let size = f32::from_bits(font.style.size);
         let digits = FeatureSetting {
@@ -239,7 +243,11 @@ impl AddedFonts {
     ///
     /// Each file is mapped only once, because the file of the Chinese, Japanese and Korean fonts
     /// holds a font for each language and takes 20 MB of addresses.
-    fn open(&mut self, description: &Description<'_>) -> Option<Font> {
+    fn open(&mut self, bytes: &Arc<[u8]>) -> Option<Font> {
+        if let Some(font) = self.opened.get(bytes) {
+            return Some(font.clone());
+        }
+        let description = Description::read(bytes)?;
         if !self.files.contains_key(description.file) {
             let file = FontFile {
                 file: Arc::new(MappedFile::open(description.file)?),
@@ -252,7 +260,9 @@ impl AddedFonts {
             Entry::Occupied(font) => font.into_mut(),
             Entry::Vacant(place) => place.insert(font_file::font(file, description.index)?),
         };
-        Some(font.with_variation(&description.axes))
+        let font = font.with_variation(&description.axes);
+        self.opened.insert(Arc::clone(bytes), font.clone());
+        Some(font)
     }
 }
 
