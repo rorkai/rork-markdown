@@ -431,7 +431,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
         self.source_formulas = Arc::default();
         self.indexes.clear();
         self.queue.clear();
-        self.samples = Samples::new(self.width);
+        self.samples = Samples::default();
         self.block_count = 0;
         self.first_layout.forget_fragments();
         self.first_layout.arrived_with_estimates = false;

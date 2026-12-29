@@ -3,12 +3,13 @@
 use std::sync::Arc;
 
 use super::block::Block;
-use super::samples::Samples;
+use super::estimate::EstimateMetrics;
 use super::{
     DocumentLayout, DocumentLayoutChange, DocumentStyle, Host, InkOverflow, LARGEST_FRAME_ELEMENT,
     TextPosition,
 };
 use crate::fragment::FragmentLines;
+use crate::script_sample::LineFill;
 
 /// The fragments that a document keeps at a new width or in a new style until the new ones are
 /// there.
@@ -34,8 +35,6 @@ pub(super) struct NextLayout<'a> {
     pub(super) width: f64,
     pub(super) style: &'a Arc<DocumentStyle>,
     pub(super) kept: KeptFragments,
-    /// The samples of the document for that width, which the estimates in its latest style use.
-    pub(super) samples: &'a Samples,
 }
 
 /// The height that a block takes at a new width or in a new style until it is laid out again.
@@ -99,12 +98,10 @@ impl<T: FragmentLines> DocumentLayout<T> {
         }
         let has_been_drawn = self.first_layout.has_been_drawn;
         let drops_fragments = kept != KeptFragments::All || is_new_width && !has_been_drawn;
-        let samples = self.samples.at_width(width);
         let next = NextLayout {
             width,
             style: &style,
             kept,
-            samples: &samples,
         };
         let estimates =
             (drops_fragments && has_been_drawn).then(|| self.next_estimates(&next, host));
@@ -115,13 +112,9 @@ impl<T: FragmentLines> DocumentLayout<T> {
         };
         self.width = width;
         self.style = style;
-        self.samples = if is_new_style {
-            self.samples.in_new_style(width)
-        } else {
-            samples
-        };
         let mut first_moved = self.blocks.len();
         if is_new_style {
+            self.samples = self.samples.in_new_style();
             first_moved = self.restyle_views(host);
         }
         if is_new_width {
@@ -245,12 +238,10 @@ impl<T: FragmentLines> DocumentLayout<T> {
         {
             return self.awaited_height(&text, width);
         }
-        let samples = self.samples.at_width(width);
         let next = NextLayout {
             width,
             style: &self.style,
             kept,
-            samples: &samples,
         };
         let blocks = self.blocks_on_screen(&next, host);
         blocks
@@ -317,25 +308,44 @@ impl<T: FragmentLines> DocumentLayout<T> {
     ) -> f64 {
         let block = &self.blocks[index];
         if block.is_in_view() {
-            return self.estimate_in_style(index, next.style, next.width, None, host);
+            return self.estimate_in_style(index, next.style, next.width, host);
         }
         let height = block.fragments_height();
         if height <= 0.0 || self.keeps_fragments(block, next.kept) {
             return height;
         }
         let width = self.width_of_height(block);
-        let script = block.elements.script();
-        let script = script.filter(|_| Arc::ptr_eq(self.style_of(block), next.style));
-        let fill = script.and_then(|_| self.fill(block, width));
-        let elements = 0..block.elements.len();
-        let estimate = self.estimate_with(index, elements, width, fill, host);
+        let (estimate, next_estimate) = if let Some((fill, next_fill)) = self.fills(block, next) {
+            let elements = &block.elements;
+            let metrics = EstimateMetrics::new(next.style, elements, Some(fill));
+            let next_metrics = metrics.with_fill(next_fill);
+            let all = 0..elements.len();
+            (
+                metrics.height(elements, all.clone(), width, host),
+                next_metrics.height(elements, all, next.width, host),
+            )
+        } else {
+            let elements = 0..block.elements.len();
+            (
+                self.estimate_with(index, elements, width, None, host),
+                self.estimate_in_style(index, next.style, next.width, host),
+            )
+        };
         if estimate <= 0.0 {
             return height;
         }
-        let fill = fill.and(script);
-        let fill = fill.and_then(|script| next.samples.fill(script, next.width));
-        let next_estimate = self.estimate_in_style(index, next.style, next.width, fill, host);
         (height * next_estimate / estimate).round().max(1.0)
+    }
+
+    /// Returns how the text of a block fills its lines at the width of its height and in the next
+    /// layout, or `None` unless the samples hold for both.
+    fn fills(&self, block: &Block<T>, next: &NextLayout<'_>) -> Option<(LineFill, LineFill)> {
+        let has_samples = !self.samples.is_empty()
+            && Arc::ptr_eq(next.style, &self.style)
+            && Arc::ptr_eq(next.style, self.style_of(block));
+        let script = has_samples.then(|| block.elements.script()).flatten()?;
+        let fill = self.samples.fill(script, self.width_of_height(block))?;
+        Some((fill, self.samples.fill(script, next.width)?))
     }
 
     /// Returns the width that the height of a block's fragments belongs to.

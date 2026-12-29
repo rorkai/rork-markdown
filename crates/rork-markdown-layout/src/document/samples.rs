@@ -1,5 +1,6 @@
 //! How the text of a document fills its lines, by the scripts that the document has laid out.
 
+use std::cell::Cell;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -16,8 +17,6 @@ use crate::script_sample::{LineFill, SampledScript, ScriptSample};
 /// half an em.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Samples {
-    /// The width that the lines of `known` fill.
-    width: f64,
     known: [Option<Known>; SampledScript::COUNT],
     known_count: usize,
     /// The scripts that a frame asked the host for, also those without an answer.
@@ -34,7 +33,12 @@ pub(super) struct Samples {
 #[derive(Clone, Debug)]
 struct Known {
     sample: Arc<ScriptSample>,
-    fill: LineFill,
+    /// How the text fills its lines at the last two widths that a block asked for, the later one
+    /// first.
+    ///
+    /// Finding it compares all parts of the sentence with each other. After a new width, each block
+    /// that waits for its layout needs it at that width and at the earlier one.
+    fills: Cell<[Option<(f64, LineFill)>; 2]>,
 }
 
 /// Some scripts, with one bit for each.
@@ -63,51 +67,44 @@ impl ScriptSet {
     }
 }
 
-impl Samples {
-    /// Creates an empty value for a width.
-    pub(super) fn new(width: f64) -> Self {
-        Self {
-            width,
-            ..Self::default()
+impl Known {
+    /// Returns how text of the script fills its lines at a width.
+    fn fill(&self, width: f64) -> LineFill {
+        let is_same = |known: f64| known.total_cmp(&width).is_eq();
+        match self.fills.get() {
+            [Some((known, fill)), _] | [_, Some((known, fill))] if is_same(known) => fill,
+            [latest, _] => {
+                let fill = self.sample.fill(width);
+                self.fills.set([Some((width, fill)), latest]);
+                fill
+            }
         }
     }
+}
 
-    /// Returns an empty value for a width in another style, in which the document still has the
-    /// estimates of the earlier one.
-    pub(super) fn in_new_style(&self, width: f64) -> Self {
+impl Samples {
+    /// Returns an empty value for another style, in which the document still has the estimates of
+    /// the earlier one.
+    pub(super) fn in_new_style(&self) -> Self {
         Self {
             has_unlearned: self.has_unlearned,
-            ..Self::new(width)
+            ..Self::default()
         }
-    }
-
-    /// Returns the samples for another width.
-    pub(super) fn at_width(&self, width: f64) -> Self {
-        let mut samples = self.clone();
-        samples.width = width;
-        for known in samples.known.iter_mut().flatten() {
-            known.fill = known.sample.fill(width);
-        }
-        samples
     }
 
     /// Returns how text of a script fills its lines at a width, or `None` until the document learned
     /// the script.
     pub(super) fn fill(&self, script: SampledScript, width: f64) -> Option<LineFill> {
         let known = self.known[script as usize].as_ref()?;
-        Some(if width.total_cmp(&self.width).is_eq() {
-            known.fill
-        } else {
-            known.sample.fill(width)
-        })
+        Some(known.fill(width))
     }
 
     fn learn(&mut self, script: SampledScript, sample: Arc<ScriptSample>) {
         self.asked.insert(script);
         self.has_earlier_estimates = true;
         let known = self.known[script as usize].replace(Known {
-            fill: sample.fill(self.width),
             sample,
+            fills: Cell::default(),
         });
         self.known_count += usize::from(known.is_none());
     }

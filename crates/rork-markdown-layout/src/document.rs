@@ -490,7 +490,7 @@ impl<T> DocumentLayout<T> {
             source_formulas: Arc::default(),
             text: TextProgress::default(),
             queue: Queue::default(),
-            samples: Samples::new(width.max(0.0)),
+            samples: Samples::default(),
             discards_lines: false,
             first_layout: FirstLayout::default(),
             first_screen: FirstScreen::default(),

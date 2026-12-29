@@ -52,6 +52,14 @@ impl EstimateMetrics {
         }
     }
 
+    /// Returns the same distances for text that fills its lines in another way.
+    pub(super) const fn with_fill(self, fill: LineFill) -> Self {
+        Self {
+            fill: Some(fill),
+            ..self
+        }
+    }
+
     /// Estimates the height of some elements of a block in whole points, which is 0 for none.
     ///
     /// An image that shares its line with no text counts with the height of its box.

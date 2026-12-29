@@ -541,15 +541,12 @@ impl<T> DocumentLayout<T> {
     }
 
     /// Estimates the height of every element of a block in a style and at a width of the document,
-    /// as if the block had no fragments.
-    ///
-    /// `fill` tells how its text fills the lines at that width.
+    /// as if the block had no fragments and the document had learned no script.
     pub(super) fn estimate_in_style(
         &self,
         index: usize,
         style: &Arc<DocumentStyle>,
         width: f64,
-        fill: Option<LineFill>,
         host: &mut dyn Host,
     ) -> f64 {
         let block = &self.blocks[index];
@@ -559,7 +556,7 @@ impl<T> DocumentLayout<T> {
         } else {
             0.0
         };
-        let metrics = EstimateMetrics::new(style, elements, fill);
+        let metrics = EstimateMetrics::new(style, elements, None);
         metrics.height(elements, 0..elements.len(), width - leading, host)
     }
 
