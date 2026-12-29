@@ -264,6 +264,28 @@ impl<'a, T> DocumentText<'a, T> {
         Some(edge(range.start, false)?..edge(range.end, true)?)
     }
 
+    /// Returns a selection after the text changed, or `None` when it ended with the change.
+    ///
+    /// `earlier` holds the texts that the elements at its start and at its end showed before. A
+    /// selection goes on while each of these elements still shows the same text before the end that it
+    /// holds. Text that arrives in a stream therefore leaves a selection alone, and so does the box of
+    /// a task that changes. When the new text joins the last selected character, such as an accent
+    /// after a letter, the selection holds all of it.
+    pub fn kept_range(
+        &mut self,
+        range: &Range<TextPosition>,
+        earlier: [&BlockText; 2],
+    ) -> Option<Range<TextPosition>> {
+        for (position, earlier) in [range.start, range.end].into_iter().zip(earlier) {
+            let element = self.texts.laid_out(position.fragment)?;
+            let end = position.offset as usize;
+            if element.text.text.get(..end)? != earlier.text.get(..end)? {
+                return None;
+            }
+        }
+        self.whole_characters(range)
+    }
+
     /// Returns all text of the document, or `None` when it shows none.
     pub fn whole_text(&mut self) -> Option<Range<TextPosition>> {
         let start = self.end_of_document(false)?;

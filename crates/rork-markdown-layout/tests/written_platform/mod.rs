@@ -233,7 +233,44 @@ pub fn document_style() -> Arc<DocumentStyle> {
     })
 }
 
-/// Lays out a document that is 100 points wide, with the cells of its tables at `cells`.
+/// A document that is 100 points wide and whose text arrives piece by piece.
+pub struct WrittenDocument {
+    platform: Platform,
+    parser: Parser,
+    content: DocumentContent,
+    pub layout: DocumentLayout<Shown>,
+}
+
+impl WrittenDocument {
+    /// Creates an empty document with the cells of its tables at `cells`.
+    pub fn new(cells: Option<&[CellPlacement]>) -> Result<Self> {
+        Ok(Self {
+            platform: Platform::new(cells)?,
+            parser: Parser::with_math(MathDelimiters::ALL),
+            content: DocumentContent::new(),
+            layout: DocumentLayout::new(100.0, document_style()),
+        })
+    }
+
+    /// Adds text and lays out all that changed. The text can go on unless it is finished.
+    pub fn push(&mut self, markdown: &str, is_finished: bool) {
+        let _ = self.parser.push(markdown.as_bytes());
+        if is_finished {
+            let _ = self.parser.finish();
+        }
+        let change = self.content.update(&mut self.parser);
+        let mut elements = ElementLayouts::new(&mut self.platform);
+        self.layout
+            .apply(&self.content, &change, false, true, &mut elements);
+        while let Some(job) = self.layout.take_job(&mut elements) {
+            let generation = job.generation();
+            let results = job.run(&mut elements);
+            self.layout.install(results, generation, &mut elements);
+        }
+    }
+}
+
+/// Lays out a whole document with the cells of its tables at `cells`.
 ///
 /// The text of an unfinished document can go on, as after a formula without its closing delimiter.
 /// Each formula shows its source, because the font has no `MATH` table.
@@ -242,20 +279,7 @@ pub fn lay_out(
     is_finished: bool,
     cells: Option<&[CellPlacement]>,
 ) -> Result<DocumentLayout<Shown>> {
-    let mut platform = Platform::new(cells)?;
-    let mut parser = Parser::with_math(MathDelimiters::ALL);
-    let _ = parser.push(markdown.as_bytes());
-    if is_finished {
-        let _ = parser.finish();
-    }
-    let mut content = DocumentContent::new();
-    let change = content.update(&mut parser);
-    let mut layout = DocumentLayout::new(100.0, document_style());
-    let mut elements = ElementLayouts::new(&mut platform);
-    layout.apply(&content, &change, false, true, &mut elements);
-    while let Some(job) = layout.take_job(&mut elements) {
-        let generation = job.generation();
-        layout.install(job.run(&mut elements), generation, &mut elements);
-    }
-    Ok(layout)
+    let mut document = WrittenDocument::new(cells)?;
+    document.push(markdown, is_finished);
+    Ok(document.layout)
 }

@@ -15,7 +15,7 @@ use rork_markdown_layout::geometry::Affinity;
 
 use kept_text::KeptText;
 use written_font::Result;
-use written_platform::{Shown, lay_out};
+use written_platform::{Shown, WrittenDocument, lay_out};
 
 /// Returns the number of an element from the top of the document and an offset in its text.
 fn numbered(layout: &DocumentLayout<Shown>, position: TextPosition) -> (usize, u32) {
@@ -235,5 +235,108 @@ fn a_selection_on_a_card_moves_with_it_and_ends_at_its_edges() -> Result {
         .map(|area| (area.frame.left, area.frame.right))
         .collect();
     assert_eq!(edges, [(15.0, 35.0)]);
+    Ok(())
+}
+
+/// The accent joins the last selected letter, and `&am` turns into `&` once its end arrives.
+#[test]
+fn a_selection_stays_while_the_text_before_its_ends_does() -> Result {
+    for (text, piece, kept) in [
+        ("aaaa\n\nbbbb", " ccc\n\ndd", Some(4)),
+        ("aaaa\n\nbbbb", "\u{301} cc", Some(5)),
+        ("aaaa\n\n- [ ] b", "\n- c", Some(2)),
+        ("aaaa\n\nb&am", "p; c", None),
+    ] {
+        let mut document = WrittenDocument::new(None)?;
+        document.push(text, false);
+        let mut shown = KeptText(&document.layout);
+        let mut selected = DocumentText::new(&document.layout, &[], &mut shown);
+        let mut range = selected.whole_text().ok_or("no text")?;
+        range.start.offset = 1;
+        let texts = [range.start, range.end].map(|position| {
+            let place = document.layout.fragment(position.fragment);
+            place.and_then(|place| place.fragment.value.0.clone())
+        });
+        let [Some(first), Some(last)] = texts else {
+            return Err("no text".into());
+        };
+        document.push(piece, false);
+        let mut shown = KeptText(&document.layout);
+        let mut selected = DocumentText::new(&document.layout, &[], &mut shown);
+        let found = selected.kept_range(&range, [&first.text, &last.text]);
+        let found = found.map(|range| (range.start.offset, range.end.offset));
+        assert_eq!(found, kept.map(|end| (1, end)), "{piece:?}");
+    }
+    Ok(())
+}
+
+/// Each letter is 5 points wide, and the text runs from 100 points to the left. The Latin word lies
+/// between 55 and 75 points and runs to the right.
+#[test]
+fn an_arabic_text_moves_and_selects_from_right_to_left() -> Result {
+    let text = "أهلا Rust بك\n\nسلام";
+    let words = stops(text, TextUnit::Word, true)?;
+    assert_eq!(words, [(0, 4), (0, 9), (0, 12), (1, 4)]);
+    let words = stops(text, TextUnit::Word, false)?;
+    assert_eq!(words, [(1, 0), (0, 10), (0, 5), (0, 0)]);
+
+    let layout = lay_out(text, true, None)?;
+    let mut kept = KeptText(&layout);
+    let mut text = DocumentText::new(&layout, &[], &mut kept);
+    for (x, offset, word) in [
+        (97.0, 1, 0..4),
+        (72.0, 8, 5..9),
+        (57.0, 5, 5..9),
+        (47.0, 11, 10..12),
+        (3.0, 12, 10..12),
+    ] {
+        let found = text.caret_at(x, 5.0).ok_or("no caret")?;
+        assert_eq!(found.position.offset, offset, "{x}");
+        let found = text.range_at(x, 5.0, TextUnit::Word).ok_or("no word")?;
+        assert_eq!(found.start.offset..found.end.offset, word, "{x}");
+    }
+    let start = caret(&layout, 0, 0)?;
+    let edge = text.caret_frame(start).ok_or("no caret")?.left;
+    assert_eq!(edge, 100.0);
+    assert_eq!(text.caret_below(start, edge), Some(caret(&layout, 1, 0)?));
+
+    let range = caret(&layout, 0, 2)?.position..caret(&layout, 0, 7)?.position;
+    let areas = text.selection_areas(&range, 0.0..100.0);
+    let areas: Vec<_> = areas
+        .iter()
+        .map(|area| {
+            (
+                area.frame.left,
+                area.frame.right,
+                area.contains_start,
+                area.contains_end,
+            )
+        })
+        .collect();
+    assert_eq!(
+        areas,
+        [(55.0, 65.0, false, true), (75.0, 90.0, true, false)]
+    );
+    Ok(())
+}
+
+/// The first column lies right of the second one.
+#[test]
+fn an_arabic_table_goes_on_in_the_column_to_the_left() -> Result {
+    let place = |left| CellPlacement {
+        left,
+        width: 40.0,
+        text_width: f64::INFINITY,
+    };
+    let table = "| أهلا | بك |\n| - | - |\n| نعم | لا |";
+    let layout = lay_out(table, true, Some(&[place(60.0), place(10.0)]))?;
+    let mut kept = KeptText(&layout);
+    let mut text = DocumentText::new(&layout, &[], &mut kept);
+    let second = text.caret_at(12.0, 8.0).ok_or("no caret")?;
+    assert_eq!(numbered(&layout, second.position), (0, 7));
+    let below = text.caret_below(second, 12.0).ok_or("no row below")?;
+    assert_eq!(numbered(&layout, below.position), (1, 6));
+    let above = text.caret_above(below, 12.0);
+    assert_eq!(above, Some(second));
     Ok(())
 }
