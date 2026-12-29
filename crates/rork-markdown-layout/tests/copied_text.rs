@@ -57,6 +57,11 @@ fn a_copy_keeps_markers_and_puts_an_empty_line_between_blocks() -> Result {
         ("---\n\n***", ""),
         ("> ---\n> ***", ""),
         ("A ![red *cat*](/a) sleeps", "A red cat sleeps"),
+        ("a\u{200B}b $x\u{200B}y$", "a\u{200B}b $x\u{200B}y$"),
+        (
+            "```\na\u{200B}b\n\nc\n```\n\n- d\n-",
+            "a\u{200B}b\n\nc\n\n•\td\n•\t",
+        ),
     ] {
         assert_eq!(
             copied(&lay_out(markdown, true, None)?, 0, None)?,

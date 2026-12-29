@@ -44,11 +44,11 @@ pub struct SelectedText<'a> {
 /// document, which `goes_on` tells, the cell is one line like every other row.
 #[must_use]
 pub fn plain_text(selection: &[SelectedText<'_>], goes_on: bool) -> String {
-    let mut parts: Vec<(&SelectedText<'_>, Vec<u16>)> = selection
+    let mut parts: Vec<(&SelectedText<'_>, Vec<Shown>)> = selection
         .iter()
         .filter_map(|selected| Some((selected, selected.shown_text()?)))
         .collect();
-    let held = |(_, text): &(&SelectedText<'_>, Vec<u16>)| !text.is_empty();
+    let held = |(_, text): &(&SelectedText<'_>, Vec<Shown>)| !text.is_empty();
     parts.truncate(parts.iter().rposition(held).map_or(0, |last| last + 1));
     parts.drain(..parts.iter().position(held).unwrap_or(0));
     let is_alone = parts.len() == 1 && !goes_on;
@@ -57,16 +57,18 @@ pub fn plain_text(selection: &[SelectedText<'_>], goes_on: bool) -> String {
     for (selected, text) in parts {
         copy.extend(above.map_or(&[][..], |above| selected.separator(above)));
         let is_line = selected.is_row() && !(is_alone && selected.is_in_one_cell());
-        copy.extend(text.into_iter().filter_map(|unit| match unit {
-            ZERO_WIDTH_SPACE => None,
-            LINE_SEPARATOR if is_line => Some(u16::from(b' ')),
-            LINE_SEPARATOR => Some(LINE_FEED),
-            unit => Some(unit),
+        copy.extend(text.into_iter().flatten().map(|unit| match unit {
+            LINE_SEPARATOR if is_line => u16::from(b' '),
+            LINE_SEPARATOR => LINE_FEED,
+            unit => unit,
         }));
         above = Some(selected);
     }
     String::from_utf16_lossy(&copy)
 }
+
+/// A code unit of a copy, or `None` for a zero-width space that only holds a place.
+type Shown = Option<u16>;
 
 impl SelectedText<'_> {
     fn is_row(&self) -> bool {
@@ -101,7 +103,7 @@ impl SelectedText<'_> {
     /// Returns the selected text without its thematic breaks, or `None` when it holds nothing else.
     ///
     /// A thematic break is a paragraph of one character. The line feed after it goes too.
-    fn shown_text(&self) -> Option<Vec<u16>> {
+    fn shown_text(&self) -> Option<Vec<Shown>> {
         let text = &self.text.text;
         let end = self.range.end.min(length(text));
         let mut start = self.range.start.min(end);
@@ -114,7 +116,7 @@ impl SelectedText<'_> {
                 .binary_search_by_key(&offset, |found| found.offset)
                 .is_ok()
         };
-        let mut shown: Option<Vec<u16>> = None;
+        let mut shown: Option<Vec<Shown>> = None;
         loop {
             let rest = &text[index(start)..index(end)];
             let line = rest.iter().position(|&unit| unit == LINE_FEED);
@@ -124,7 +126,7 @@ impl SelectedText<'_> {
                 let part = self.described(start..line_end);
                 match &mut shown {
                     Some(shown) => {
-                        shown.push(LINE_FEED);
+                        shown.push(Some(LINE_FEED));
                         shown.extend(part);
                     }
                     None => shown = Some(part),
@@ -138,7 +140,7 @@ impl SelectedText<'_> {
     }
 
     /// Returns a stretch of the text in which boxes, formulas and images show what a reader copies.
-    fn described(&self, range: Range<u32>) -> Vec<u16> {
+    fn described(&self, range: Range<u32>) -> Vec<Shown> {
         let boxes = self.text.markers.iter().filter_map(|marker| {
             let TextMarkerKind::TaskBox { is_checked, .. } = marker.kind else {
                 return None;
@@ -165,13 +167,33 @@ impl SelectedText<'_> {
         let text = &self.text.text;
         let mut described = Vec::with_capacity(index(range.end - range.start));
         let mut start = range.start;
+        let drawn = |range: Range<u32>| {
+            range.map(|offset| {
+                let unit = text[index(offset)];
+                (unit != ZERO_WIDTH_SPACE || !self.is_placeholder(offset)).then_some(unit)
+            })
+        };
         for (replaced, replacement) in replaced {
-            described.extend(&text[index(start)..index(replaced.start.max(start))]);
-            described.extend(replacement);
+            described.extend(drawn(start..replaced.start.max(start)));
+            described.extend(replacement.into_iter().map(Some));
             start = replaced.end.max(start);
         }
-        described.extend(&text[index(start)..index(range.end.max(start))]);
+        described.extend(drawn(start..range.end.max(start)));
         described
+    }
+
+    /// Returns whether a zero-width space stands alone in its cell or on its line, where the layout
+    /// puts one so that a cell, an item or a line of code without text has a height.
+    fn is_placeholder(&self, offset: u32) -> bool {
+        let text = &self.text.text;
+        let cells = &self.text.cells;
+        let next = cells.partition_point(|cell| cell.range.start <= offset);
+        let cell = next.checked_sub(1).map(|cell| &cells[cell].range);
+        let starts = |range: &Range<u32>| range.start == offset;
+        let ends = |range: &Range<u32>| range.end == offset + 1;
+        let is_line_feed = |offset: usize| text.get(offset).is_none_or(|&unit| unit == LINE_FEED);
+        (cell.is_some_and(starts) || index(offset).checked_sub(1).is_none_or(is_line_feed))
+            && (cell.is_some_and(ends) || is_line_feed(index(offset) + 1))
     }
 
     /// Returns a formula with its delimiters and with a line feed at each of its line breaks.
