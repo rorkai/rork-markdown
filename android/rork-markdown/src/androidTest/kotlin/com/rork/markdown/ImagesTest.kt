@@ -176,6 +176,28 @@ internal class ImagesTest {
         }
     }
 
+    /** A bitmap of the whole text needs the text above the window, whose heights were estimates. */
+    @Test
+    fun aBitmapOfTheTextHasThePicturesInTheirBoxes() {
+        loader.onLoad = { it.target.drawable = picture(Color.RED) }
+        val text = (0 until 100).joinToString("\n\n") { "${"Wide words ".repeat(20)}\n\n![]($it)" }
+        for (index in 0 until 100) loader.sizes["$index"] = Size(30, 20)
+        val view = viewInWindow(text)
+        onMainThread { view.document!!.withWorkers(IdleWorkers) }
+        TestScreen(view).use { screen ->
+            screen.frame { screen.scrollView.scrollTo(0, view.height / 2) }
+            screen.onScreen {
+                val bitmap = view.picture()
+                val loaded = view.boxes().filter { it.image.source in loader.open }
+                assertTrue(loaded.isNotEmpty())
+                for (box in loaded.map { it.frame }) {
+                    val y = view.textTop + box.centerY()
+                    assertEquals(Color.RED, bitmap.getPixel(box.centerX(), y))
+                }
+            }
+        }
+    }
+
     @Test
     fun aPictureThatIsMuchWiderThanItsBoxStaysVisible() {
         loader.sizes["image"] = Size(20, 20)
@@ -498,6 +520,13 @@ internal class ImagesTest {
             }
         }
         return area
+    }
+
+    /** Lays out nothing outside the window. */
+    private object IdleWorkers : LayoutWorkers {
+        override fun run(work: () -> Unit) = Unit
+
+        override fun run(work: () -> Unit, followUp: () -> Unit) = Unit
     }
 
     /** Lays out text on a new thread for which the main thread waits, so that no test has to. */

@@ -68,9 +68,21 @@ internal class DocumentImages(
         }
     }
 
-    /** Draws the pictures, on a canvas that starts at the top left corner of the text. */
-    fun draw(canvas: Canvas) {
-        for (image in images.values) image.draw(canvas)
+    /**
+     * Draws the pictures, on a canvas that starts at the top left corner of the text.
+     *
+     * A bitmap of the view can need text that no frame laid out before. The pictures then move to
+     * their boxes in that layout, and those of another size show with the next frame.
+     */
+    fun draw(core: CoreDocument, canvas: Canvas) {
+        if (images.isEmpty()) return
+        if (core.revision == revision) {
+            for (image in images.values) image.draw(canvas)
+            return
+        }
+        for (place in core.images(0, core.height)) {
+            images[place.id]?.takeIf { it.moveTo(place) }?.draw(canvas)
+        }
     }
 
     /** Lets the images load again that failed, although they still have their boxes. */

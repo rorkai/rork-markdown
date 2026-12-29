@@ -431,7 +431,7 @@ public class MarkdownView @JvmOverloads constructor(
             if (isUnfinished) postInvalidateOnAnimation()
             cardScroll.drawBar(offsets, core.height, canvas)
         }
-        images.draw(canvas)
+        images.draw(core, canvas)
         canvas.restoreToCount(save)
     }
 
