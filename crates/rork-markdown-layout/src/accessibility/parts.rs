@@ -60,6 +60,9 @@ pub struct AccessibilityPart {
     /// outside of lists and in a table.
     pub item: Option<u32>,
     /// Whether the part is the first one of that item.
+    ///
+    /// An item that begins with a list has no such part, because the first item of the inner list
+    /// starts there.
     pub starts_item: bool,
     /// The task that the part starts, or `None` for any other part.
     pub task: Option<AccessibilityTask>,

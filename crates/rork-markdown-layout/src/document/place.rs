@@ -554,6 +554,7 @@ impl<T> DocumentLayout<T> {
 
     /// Lets go of the fragments of a block, which the document then shows nothing of.
     pub(super) fn clear_fragments(&mut self, index: usize) {
+        self.changed.add(index);
         let block = &mut self.blocks[index];
         let fragments = block.fragments.drain(..);
         self.dropped

@@ -152,6 +152,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
         block.lacking_count -= 1;
         if has_moved {
             let serial = self.take_serial();
+            self.changed.add(index);
             let block = &mut self.blocks[index];
             block.fragments[position].serial = serial;
             block.stack_fragments(position);

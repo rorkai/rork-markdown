@@ -9,6 +9,7 @@ use rork_markdown_core::RecordKind;
 
 use super::anchor::{upper_holds, vertical_extent};
 use super::block::Block;
+use super::change::are_in_same_block;
 use super::{
     CardContent, DocumentLayout, ElementRequest, Fragment, FragmentId, FragmentPlace, Frame,
     FrameHost, PlacedCard,
@@ -750,6 +751,32 @@ impl<T> DocumentLayout<T> {
             metrics,
             value: Some(value),
         })
+    }
+
+    /// Returns the number of changes so far that a reader of the document's texts has to follow.
+    pub(crate) const fn change_count(&self) -> u64 {
+        self.changed.count()
+    }
+
+    /// Returns how many blocks from the top are as they were after the first `count` changes.
+    ///
+    /// A card splits its list or quote into several blocks, which are among them all or not at all.
+    pub(crate) fn unchanged_block_count(&self, count: u64) -> usize {
+        let Some(mut index) = self.changed.since(count) else {
+            return self.blocks.len();
+        };
+        while let Some(above) = index.checked_sub(1)
+            && let Some(block) = self.blocks.get(index)
+            && are_in_same_block(self.blocks[above].id, block.id)
+        {
+            index = above;
+        }
+        index
+    }
+
+    /// Returns whether the document has a block among its first `count` ones.
+    pub(crate) fn is_among_first(&self, block: u64, count: usize) -> bool {
+        self.index(block).is_some_and(|index| index < count)
     }
 
     /// Returns whether the document has the text of an element.

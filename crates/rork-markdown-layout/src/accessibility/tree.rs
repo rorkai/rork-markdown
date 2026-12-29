@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rork_markdown_core::{Block as CoreBlock, Record, RecordKind};
 
 use super::marks::images_in;
-use super::parts::{AccessibilityKind, AccessibilityPart, characters, parts, slice};
+use super::parts::{AccessibilityKind, AccessibilityPart, parts, slice};
 use super::words::{FormulaLanguage, WordCounts};
 use crate::block_text::BlockText;
 use crate::content::{PART_BLOCK_BITS, PartContent, TextElement};
@@ -86,6 +86,8 @@ pub struct AccessibilityTree {
     containers: Vec<AccessibilityContainer>,
     /// The number of the next part or container.
     next: u32,
+    /// How many changes of the document the tree has followed.
+    change_count: u64,
 }
 
 /// An element of the document.
@@ -99,6 +101,9 @@ struct Fragment {
     words: WordCounts,
     is_row: bool,
     part_count: usize,
+    /// How many containers come with the element, which is the first one of a table or of a block with
+    /// lists.
+    container_count: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -170,11 +175,12 @@ impl AccessibilityTree {
     /// Follows the text of a document, and returns the number of the part that has the focus after
     /// the change.
     ///
-    /// `blocks` are those that the parser found, and `texts` gives the text of each element. Only
-    /// the elements that changed are read again. `focused` is the number of the part that had the
-    /// focus. If the document no longer has it, the result is the part in its place, which is the
-    /// first one after the closest earlier part that is still there, or the last part of the
-    /// document. The result is `None` without a focus and in a document without parts.
+    /// `blocks` are those that the parser found, and `texts` gives the text of each element. The
+    /// update leaves the blocks above the first change alone, and below it reads only the elements
+    /// that changed. `focused` is the number of the part of the tree that has the focus. If the
+    /// document no longer has it, the result is the part in its place, which is the first one after
+    /// the closest earlier part that is still there, or the last part of the document. The result is
+    /// `None` without a focus and in a document without parts.
     pub fn update<T>(
         &mut self,
         layout: &DocumentLayout<T>,
@@ -182,11 +188,26 @@ impl AccessibilityTree {
         texts: &mut dyn LaidOutText,
         focused: Option<u32>,
     ) -> Option<u32> {
-        let order: Vec<u32> = self.elements().map(|element| element.number).collect();
-        let mut earlier = std::mem::take(&mut self.fragments).into_iter().peekable();
-        let mut parts = std::mem::take(&mut self.parts).into_iter();
+        let unchanged = layout.unchanged_block_count(self.change_count);
+        self.change_count = layout.change_count();
+        let mut above = self.fragments.iter();
+        let above = above.rposition(|held| layout.is_among_first(held.id.block, unchanged));
+        let above = above.map_or(0, |last| last + 1);
+        let earlier = self.fragments.split_off(above);
+        let count = earlier.iter().map(|held| held.part_count).sum::<usize>();
+        let first_part = self.parts.len() - count;
+        let parts = self.parts.split_off(first_part);
+        let count = earlier
+            .iter()
+            .map(|held| held.container_count)
+            .sum::<usize>();
+        let containers = self.containers.split_off(self.containers.len() - count);
+        let order: Vec<u32> = parts.iter().map(|part| part.element.number).collect();
+        let mut earlier = earlier.into_iter().peekable();
+        let mut parts = parts.into_iter();
         let mut gone = Vec::new();
-        let mut next = layout.element_beside(None, true);
+        let last = self.fragments.last().map(|held| held.id);
+        let mut next = layout.element_beside(last, true);
         while let Some(id) = next {
             next = layout.element_beside(Some(id), true);
             while let Some(left) = earlier.next_if(|held| !layout.has_text_element(held.id)) {
@@ -217,10 +238,16 @@ impl AccessibilityTree {
             }
         }
         gone.extend(parts);
-        self.find_moved_parts(&gone);
-        self.place_in_containers(blocks, &|block| layout.elements_of(block).len());
-        self.number_new_parts();
-        self.follow_focus(focused?, &order)
+        find_moved_parts(&gone, &mut self.parts[first_part..]);
+        let row_count = |block| layout.elements_of(block).len();
+        self.place_in_containers(above, first_part, containers, blocks, &row_count);
+        for part in &mut self.parts[first_part..] {
+            if part.element.number == UNNUMBERED {
+                part.element.number = self.next;
+                self.next += 1;
+            }
+        }
+        self.follow_focus(focused?, &order, first_part)
     }
 
     /// Adds an element with its parts, which take the numbers of the earlier ones with the same
@@ -242,6 +269,7 @@ impl AccessibilityTree {
             words: words_beside_formulas(element, text),
             is_row: !text.cells.is_empty(),
             part_count: parts.len(),
+            container_count: 0,
         });
         let known = Places::new(gone[first..].iter().map(|part| part.name).collect());
         let whole = SelectedText::whole(element, text);
@@ -269,70 +297,33 @@ impl AccessibilityTree {
         gone.extend(left.filter(|part| part.element.number != UNNUMBERED));
     }
 
-    /// Gives the parts without a number those of earlier parts with the same text.
+    /// Finds the lists and the tables of the elements from an index on, and the place of each part
+    /// in them.
     ///
-    /// The parts at both ends of the change match first, and then those whose text comes only once
-    /// before and only once now. From each of these, the match goes on to the parts beside it. A text
-    /// that comes more often and has no match beside it gets a new number, because nobody can tell
-    /// which of the parts it was.
-    fn find_moved_parts(&mut self, gone: &[NumberedPart]) {
-        let new = self.parts.iter_mut();
-        let mut new: Vec<&mut NumberedPart> = new
-            .filter(|part| part.element.number == UNNUMBERED)
-            .collect();
-        if new.is_empty() || gone.is_empty() {
-            return;
-        }
-        let before: Vec<u64> = gone.iter().map(|part| part.text_hash).collect();
-        let now: Vec<u64> = new.iter().map(|part| part.text_hash).collect();
-        let is_same = |(before, now): &(&u64, &u64)| before == now;
-        let pairs = before.iter().rev().zip(now.iter().rev());
-        let end = pairs.take_while(is_same).count();
-        let (before, now) = (
-            Places::new(before[..before.len() - end].to_vec()),
-            Places::new(now[..now.len() - end].to_vec()),
-        );
-        let mut take = |new_place: usize, known: usize| {
-            new[new_place].element.number = gone[known].element.number;
-        };
-        for from_end in 1..=end {
-            take(now.values.len() + end - from_end, gone.len() - from_end);
-        }
-        let mut next = (0, 0);
-        for (place, &hash) in now.values.iter().enumerate() {
-            let goes_on = place == next.0 && before.values.get(next.1) == Some(&hash);
-            let only = before.only(hash).filter(|_| now.only(hash).is_some());
-            let found = if goes_on { Some(next.1) } else { only };
-            let Some(found) = found.filter(|&found| found >= next.1) else {
-                continue;
-            };
-            take(place, found);
-            let above = now.values[next.0..place].iter().rev();
-            let pairs = above.zip(before.values[next.1..found].iter().rev());
-            for back in 1..=pairs.take_while(is_same).count() {
-                take(place - back, found - back);
-            }
-            next = (place + 1, found + 1);
-        }
-    }
-
-    /// Finds the lists and the tables, and the place of each part in them.
-    ///
-    /// `row_count` returns the number of rows of the table in a block.
-    fn place_in_containers(&mut self, blocks: &[CoreBlock], row_count: &dyn Fn(u64) -> usize) {
-        let earlier = std::mem::take(&mut self.containers);
+    /// `first_part` is the index of the first part of these elements, `earlier` the containers that
+    /// they had, and `row_count` returns the number of rows of the table in a block.
+    fn place_in_containers(
+        &mut self,
+        first: usize,
+        first_part: usize,
+        earlier: Vec<AccessibilityContainer>,
+        blocks: &[CoreBlock],
+        row_count: &dyn Fn(u64) -> usize,
+    ) {
         let mut containers = Containers {
             places: Places::new(earlier.iter().map(|container| container.place).collect()),
             earlier,
-            all: Vec::new(),
+            all: std::mem::take(&mut self.containers),
             next: self.next,
         };
         let mut table = None;
         let mut items = Vec::new();
         let mut block = None;
-        let mut blocks = blocks.iter();
-        let mut rest = &mut self.parts[..];
-        for fragment in &self.fragments {
+        let mut found: Option<usize> = None;
+        let mut rest = &mut self.parts[first_part..];
+        for fragment in &mut self.fragments[first..] {
+            let count = containers.all.len();
+            fragment.container_count = 0;
             let (parts, below) = rest.split_at_mut(fragment.part_count);
             rest = below;
             let FragmentId {
@@ -349,6 +340,7 @@ impl AccessibilityTree {
                     };
                     let place = hash(TABLE, &[], &[id, version]);
                     table = Some((id, containers.add(kind, None, place)));
+                    fragment.container_count = 1;
                 }
                 for part in parts {
                     part.element.container = table.map(|(_, number)| number);
@@ -361,9 +353,17 @@ impl AccessibilityTree {
             let id = id & ((1 << PART_BLOCK_BITS) - 1);
             if block != Some(id) {
                 block = Some(id);
-                let found = blocks.find(|block| block.id == id);
-                let records = found.map_or(&[][..], |block| &block.records);
+                let has_id = |block: &CoreBlock| block.id == id;
+                found = match found {
+                    Some(above) => {
+                        let below = blocks[above..].iter().position(has_id);
+                        below.map(|distance| above + distance)
+                    }
+                    None => blocks.iter().rposition(has_id),
+                };
+                let records = found.map_or(&[][..], |index| &blocks[index].records);
                 items = containers.add_lists(records, id, version);
+                fragment.container_count = containers.all.len() - count;
             }
             for NumberedPart { element, .. } in parts {
                 let item = element.part.item.and_then(|item| {
@@ -379,27 +379,69 @@ impl AccessibilityTree {
         self.next = containers.next;
     }
 
-    fn number_new_parts(&mut self) {
-        for part in &mut self.parts {
-            if part.element.number == UNNUMBERED {
-                part.element.number = self.next;
-                self.next += 1;
-            }
-        }
-    }
-
-    /// Returns the part that takes the focus, given the numbers of all earlier parts in their order.
-    fn follow_focus(&self, focused: u32, earlier: &[u32]) -> Option<u32> {
-        if self.element(focused).is_some() {
+    /// Returns the part that takes the focus. `earlier` has the numbers that the parts from the
+    /// index `first` on had before the change, in their order.
+    fn follow_focus(&self, focused: u32, earlier: &[u32], first: usize) -> Option<u32> {
+        let Some(place) = earlier.iter().position(|&number| number == focused) else {
+            return Some(focused);
+        };
+        let now = self.parts[first..].iter();
+        let places = Places::new(now.map(|part| part.element.number.into()).collect());
+        if places.find(focused.into(), 0).is_some() {
             return Some(focused);
         }
-        let place = earlier.iter().position(|&number| number == focused)?;
-        let places = Places::new(self.elements().map(|part| part.number.into()).collect());
         let mut above = earlier[..place].iter().rev();
         let above = above.find_map(|&number| places.find(number.into(), 0));
-        let next = above.map_or(0, |above| above + 1);
+        let next = first + above.map_or(0, |above| above + 1);
         let taking = self.parts.get(next).or(self.parts.last())?;
         Some(taking.element.number)
+    }
+}
+
+/// Gives the parts without a number those of the parts in `gone` with the same text.
+///
+/// The parts at both ends of the change match first, and then those whose text comes only once
+/// before and only once now. From each of these, the match goes on to the parts beside it. A text
+/// that comes more often and has no match beside it gets a new number, because nobody can tell
+/// which of the parts it was.
+fn find_moved_parts(gone: &[NumberedPart], parts: &mut [NumberedPart]) {
+    let new = parts.iter_mut();
+    let mut new: Vec<&mut NumberedPart> = new
+        .filter(|part| part.element.number == UNNUMBERED)
+        .collect();
+    if new.is_empty() || gone.is_empty() {
+        return;
+    }
+    let before: Vec<u64> = gone.iter().map(|part| part.text_hash).collect();
+    let now: Vec<u64> = new.iter().map(|part| part.text_hash).collect();
+    let is_same = |(before, now): &(&u64, &u64)| before == now;
+    let pairs = before.iter().rev().zip(now.iter().rev());
+    let end = pairs.take_while(is_same).count();
+    let (before, now) = (
+        Places::new(before[..before.len() - end].to_vec()),
+        Places::new(now[..now.len() - end].to_vec()),
+    );
+    let mut take = |new_place: usize, known: usize| {
+        new[new_place].element.number = gone[known].element.number;
+    };
+    for from_end in 1..=end {
+        take(now.values.len() + end - from_end, gone.len() - from_end);
+    }
+    let mut next = (0, 0);
+    for (place, &hash) in now.values.iter().enumerate() {
+        let goes_on = place == next.0 && before.values.get(next.1) == Some(&hash);
+        let only = before.only(hash).filter(|_| now.only(hash).is_some());
+        let found = if goes_on { Some(next.1) } else { only };
+        let Some(found) = found.filter(|&found| found >= next.1) else {
+            continue;
+        };
+        take(place, found);
+        let above = now.values[next.0..place].iter().rev();
+        let pairs = above.zip(before.values[next.1..found].iter().rev());
+        for back in 1..=pairs.take_while(is_same).count() {
+            take(place - back, found - back);
+        }
+        next = (place + 1, found + 1);
     }
 }
 
@@ -592,15 +634,16 @@ fn text_hash(part: &AccessibilityPart, whole: &SelectedText<'_>) -> u64 {
             (CELL, destination)
         }
     };
-    let mut words = String::from_utf16_lossy(units);
+    let mut images = 0;
     for image in &whole.text.attachments[images_in(whole.text, &part.range)] {
-        words.extend(characters(&whole.alternative_text(image)));
+        let words = String::from_utf16_lossy(&whole.alternative_text(image));
+        images = hash(IMAGE, words.as_bytes(), &[images]);
     }
     let address = address_of(whole.element, destination);
     hash(
         kind,
-        words.as_bytes(),
-        &[column.into(), hash(kind, address, &[])],
+        String::from_utf16_lossy(units).as_bytes(),
+        &[column.into(), images, hash(kind, address, &[])],
     )
 }
 

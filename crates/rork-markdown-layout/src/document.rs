@@ -107,6 +107,7 @@
 mod anchor;
 mod block;
 mod change;
+mod changed;
 mod copy;
 mod elements;
 mod estimate;
@@ -154,6 +155,7 @@ pub use visible::VisibleAreaOptions;
 
 use anchor::{DiscardedText, PlaceInElement, vertical_extent};
 use block::{Block, PlacedFragment};
+use changed::ChangedBlocks;
 use first::{FirstLayout, FirstScreen};
 use queue::Queue;
 
@@ -358,6 +360,7 @@ pub struct DocumentLayout<T> {
     first_screen: FirstScreen,
     /// Tells the results of jobs apart that started before a new width, style or document.
     generation: u64,
+    changed: ChangedBlocks,
     next_serial: u64,
     next_version: u64,
     revision: u64,
@@ -488,6 +491,7 @@ impl<T> DocumentLayout<T> {
             first_layout: FirstLayout::default(),
             first_screen: FirstScreen::default(),
             generation: 0,
+            changed: ChangedBlocks::default(),
             next_serial: 1,
             next_version: 1,
             revision: 0,

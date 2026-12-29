@@ -601,6 +601,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
         host: &mut dyn FrameHost<T>,
     ) {
         let count = result.fragments.len();
+        self.changed.add(index);
         let mut placed: Vec<PlacedFragment<T>> = Vec::with_capacity(count);
         for fragment in result.fragments {
             let serial = self.take_serial();

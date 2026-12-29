@@ -10,7 +10,7 @@ use crate::text_units::TextUnits;
 /// has no more on that side.
 ///
 /// The offset is where the last step ended. From the middle of a word, the step takes the rest of
-/// the word on that side. A step by paragraphs skips the empty ones. Lines are those that a line
+/// the word on that side, and from inside a character it takes all of that character. A step by paragraphs skips the empty ones. Lines are those that a line
 /// feed ends, because the text has no layout, and a step by [`TextUnit::Document`] takes all the
 /// rest.
 ///
@@ -35,10 +35,18 @@ pub fn text_beside(
 ) -> Option<Range<u32>> {
     let units = TextUnits::of_text(text, break_iterator);
     let length = u32::try_from(text.len()).unwrap_or(u32::MAX);
-    let offset = offset.min(length);
+    let character = if is_forward {
+        units.character_with(offset)?
+    } else {
+        units.character_with(offset.min(length).checked_sub(1)?)?
+    };
+    let offset = if is_forward {
+        character.start
+    } else {
+        character.end
+    };
     match (unit, is_forward) {
-        (TextUnit::Character, true) => units.character_with(offset),
-        (TextUnit::Character, false) => units.character_with(offset.checked_sub(1)?),
+        (TextUnit::Character, _) => Some(character),
         (TextUnit::Word, true) => {
             let end = units.word_end_after(offset)?;
             let word = units.word_at(end.checked_sub(1)?)?;
@@ -70,7 +78,7 @@ pub fn text_beside(
                 end = paragraph.start.checked_sub(1)?;
             }
         }
-        (TextUnit::Document, true) => (offset < length).then_some(offset..length),
-        (TextUnit::Document, false) => (offset > 0).then_some(0..offset),
+        (TextUnit::Document, true) => Some(offset..length),
+        (TextUnit::Document, false) => Some(0..offset),
     }
 }

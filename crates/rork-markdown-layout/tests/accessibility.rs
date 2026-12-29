@@ -387,6 +387,17 @@ fn a_text_whose_image_says_something_else_gets_another_number() -> Result {
     Ok(())
 }
 
+/// Both texts have the same images in the same places, and their alternative texts make the same words
+/// when they stand together.
+#[test]
+fn the_images_of_a_text_count_one_by_one() -> Result {
+    let mut read = Read::new("See ![a](/1) and ![bc](/2)", true)?;
+    let before = read.numbers();
+    read.replace("See ![ab](/1) and ![c](/2)");
+    assert_eq!(kept(&before, &read.numbers()), []);
+    Ok(())
+}
+
 /// Two parts can read the same, and a number then goes to neither unless the parts beside it tell
 /// which one it is.
 #[test]
@@ -720,4 +731,7 @@ fn a_reader_steps_through_the_letters_the_words_and_the_paragraphs_of_a_stop() {
     let from_the_middle = |is_forward| text_beside(&text, 2, TextUnit::Word, is_forward, None);
     assert_eq!(from_the_middle(true), Some(2..5));
     assert_eq!(from_the_middle(false), Some(0..2));
+    let from_inside = |is_forward| text_beside(&text, 4, TextUnit::Word, is_forward, None);
+    assert_eq!(from_inside(true), Some(3..5));
+    assert_eq!(from_inside(false), Some(0..5));
 }
