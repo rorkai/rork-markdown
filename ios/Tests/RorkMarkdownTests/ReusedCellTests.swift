@@ -22,11 +22,23 @@ func layoutEndsAfterAnotherRowGetsTheCell(appMovesRow: Bool) async throws {
     #expect(abs(list.distanceOfDocumentRowFromTop + 20) <= 1)
 }
 
+@MainActor
+@Test("The reader stays in their row when the app moves it after it nearly left the screen")
+func readerStaysInRowThatMovesLater() async throws {
+    let list = try await ListOfTallRows(prefetchesCells: true)
+    list.setWidth(480)
+    list.shortenDocumentRow(by: 700)
+    try #require(abs(list.distanceOfDocumentRowFromTop + 20) <= 1)
+    await Task.yield()
+    await list.replaceFirstRowByNewLastRow()
+    #expect(abs(list.distanceOfDocumentRowFromTop + 20) <= 1)
+}
+
 /// A collection view with a document in one of its rows, each taller than the screen.
 ///
-/// It does not prefetch cells. UIKit then gives a cell that leaves the screen to the next row that comes
-/// on screen, in the same layout pass. The document stays in its cell, as hosted content does until
-/// SwiftUI updates it.
+/// If it does not prefetch cells, UIKit gives a cell that leaves the screen to the next row that comes on
+/// screen, in the same layout pass. The document stays in its cell, as hosted content does until SwiftUI
+/// updates it.
 @MainActor
 private final class ListOfTallRows {
     private static let documentRow = 4
@@ -38,14 +50,14 @@ private final class ListOfTallRows {
     private let source: UICollectionViewDiffableDataSource<Int, Int>
 
     /// Creates a collection view on screen that begins 20 points below the top of the document's row.
-    init() async throws {
+    init(prefetchesCells: Bool = false) async throws {
         window = try makeWindow()
         view = UICollectionView(
             frame: CGRect(x: 0, y: 0, width: 320, height: 480),
             collectionViewLayout: layout
         )
         view.contentInsetAdjustmentBehavior = .never
-        view.isPrefetchingEnabled = false
+        view.isPrefetchingEnabled = prefetchesCells
         surface.keepsVisibleContentInPlace = true
         surface.layout = document.layout
         let cell = UICollectionView.CellRegistration<TallCell, Int> { [surface] cell, _, row in

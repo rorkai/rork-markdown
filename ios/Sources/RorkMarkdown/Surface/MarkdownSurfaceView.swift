@@ -4364,7 +4364,7 @@ private final class ScrollAnchor {
         let isTextBelowBar: Bool
         let anchor: CGFloat
         let rowCount: Int
-        let followedRow: IndexPath?
+        var followedRow: IndexPath?
         let placeInRow: PlaceInRow?
 
         /// Whether the latest move went past the end, and not by the growth of rows above the reader.
@@ -4522,12 +4522,12 @@ private final class ScrollAnchor {
     /// its own exact height, which moves the message.
     ///
     /// The place moves with the text until the reader or the app scrolls, the app adds or removes
-    /// rows, the views have followed its row off the screen and its cell then shows another one, or
-    /// the document gets more text and does not end. That text arrives below the reader,
-    /// and the cell centers the taller document until it takes the height. A place that still moved
-    /// with the text would go up and back in every update. The update that ends the document does
-    /// not count, because an app can add a row of buttons with it. The cell centers them too, and
-    /// an offset taken then would be wrong once the cell has its height.
+    /// rows, UIKit gives the cell to another row as the views follow its row off the screen, or the
+    /// document gets more text and does not end. That text arrives below the reader, and the cell
+    /// centers the taller document until it takes the height. A place that still moved with the text
+    /// would go up and back in every update. The update that ends the document does not count,
+    /// because an app can add a row of buttons with it. The cell centers them too, and an offset
+    /// taken then would be wrong once the cell has its height.
     private weak var viewWithText: MarkdownSurfaceView? {
         didSet {
             if viewWithText == nil {
@@ -4585,8 +4585,8 @@ private final class ScrollAnchor {
     /// The number of rows in the collection view when the place started to move with its text.
     private var rowCount = 0
 
-    /// The row with the text of the place if the views followed it off the screen, or `nil` if they have
-    /// not done so since the place started to move with the text.
+    /// The row with the text of the place if the views followed it off the screen in the current work of
+    /// the main actor, or `nil` if they have not done so since the place started to move with the text.
     private var followedRow: IndexPath?
 
     /// A place in a row without a Markdown view.
@@ -5231,7 +5231,8 @@ private final class ScrollAnchor {
     /// a row off the screen, its cell can also show another row. UIKit gives the cell away in the same
     /// layout pass, and hosted content still shows the document of the earlier row then (iOS 26.5 and
     /// 27.2 simulators, 2026-12-29). If the place followed the view to the other row, UIKit would give the
-    /// cell back to the earlier one, and the pass would never end.
+    /// cell back to the earlier one, and the pass would never end. If the cell has another index path in a
+    /// later pass, the app has moved the row, and the place moves with it.
     private func stopMovingWithTextOfOtherView(in scrollView: UIScrollView) {
         guard let viewWithText else {
             return
@@ -5406,6 +5407,10 @@ private final class ScrollAnchor {
             return
         }
         followedRow = indexPath
+        Task { [weak self] in
+            self?.followedRow = nil
+            self?.anchorBeforeMove?.followedRow = nil
+        }
         let earlierOffset = offset
         offset =
             offset(ofTextIn: view, in: list) + view.moveWithCellHeight + row.minY
