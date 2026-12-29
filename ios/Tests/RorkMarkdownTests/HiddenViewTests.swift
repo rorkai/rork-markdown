@@ -93,6 +93,7 @@ struct HiddenViewTests {
         #expect(list.state(of: surface) == selected)
         #expect(!elements.isEmpty)
         #expect(list.elements(of: surface).elementsEqual(elements, by: ===))
+        #expect(menu.belongs(to: surface))
         #expect(menu.preview()?.target.center == preview.target.center)
     }
 }
@@ -116,6 +117,11 @@ private struct HeldLink {
         configuration = try #require(
             menu.contextMenuInteraction(interaction, configurationForMenuAtLocation: point)
         )
+    }
+
+    /// Returns whether a view still opens this menu.
+    func belongs(to surface: MarkdownSurfaceView) -> Bool {
+        interaction.view === surface && interaction.delegate === menu
     }
 
     /// Returns the preview that the menu goes back to when it closes.
