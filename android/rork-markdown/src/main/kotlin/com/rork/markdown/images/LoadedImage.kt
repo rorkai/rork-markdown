@@ -189,12 +189,18 @@ internal class LoadedImage(
         }
     }
 
-    /** Drops a picture that the canvas does not draw, and fails after the view has drawn the rest. */
+    /**
+     * Drops a picture that the canvas does not draw, and fails after the view has drawn the rest.
+     *
+     * The log gets only the start of the address, without its query. The address can hold a whole
+     * picture, and the query can hold a key that lets anybody load it.
+     */
     private fun refuse(drawable: Drawable, reason: RuntimeException) {
         val (width, height) = drawable.intrinsicWidth to drawable.intrinsicHeight
+        val address = image.source.substringBefore('?').take(LOGGED_LENGTH)
         Log.w(
             "RorkMarkdown",
-            "The window cannot draw the image ${image.source} with $width x $height pixels. " +
+            "The window cannot draw the image $address with $width x $height pixels. " +
                 "It needs at most $maxWidth x $maxHeight pixels.",
             reason,
         )
@@ -237,5 +243,10 @@ internal class LoadedImage(
         if (drawable is Animatable) drawable.stop()
         drawable.callback = null
         handler.removeCallbacksAndMessages(drawable)
+    }
+
+    private companion object {
+        /** How many characters of an address a message in the log shows at most. */
+        const val LOGGED_LENGTH = 100
     }
 }
