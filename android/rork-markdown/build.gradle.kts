@@ -129,8 +129,10 @@ android {
     }
 }
 
-for ((earlier, later) in emulatorLevels.zipWithNext()) {
-    tasks.named { it == "api${later}Setup" }.configureEach { mustRunAfter("api${earlier}Setup") }
+for ((index, level) in emulatorLevels.withIndex()) {
+    val earlierTasks =
+        emulatorLevels.take(index).flatMap { listOf("api${it}Setup", "api${it}DebugAndroidTest") }
+    tasks.named { it == "api${level}Setup" }.configureEach { mustRunAfter(earlierTasks) }
 }
 
 androidComponents {

@@ -396,6 +396,6 @@ benchmark-android: install-ndk
 
 test-android:
 	mise exec -- android/scripts/install-sdk-packages.sh ndk emulator
-	$(GRADLE) emulatorsGroupDebugAndroidTest
+	$(GRADLE) emulatorsGroupDebugAndroidTest --continue
 
 check: lint check-rust test-layout-release check-header-import check-panics check-android test-android test-check-swift test check-abi check-link docs-site
