@@ -177,11 +177,17 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
         wholeText = null
     }
 
-    /** Takes the document away from the view that shows it, and gives it to another one. */
+    /**
+     * Takes the document away from the view that shows it, and gives it to another one.
+     *
+     * The earlier view stops its animated pictures, which can run code of the app. That code can
+     * give this view another loader or close the document.
+     */
     internal fun moveTo(next: MarkdownView) {
         val earlier = view.get()
         view = WeakReference(next)
         earlier?.document = null
+        if (next.document === this) core.setImageLoader(next.imageLoader)
     }
 
     /** Notes that a view shows the document no longer, unless another one does already. */

@@ -3,7 +3,11 @@
 use std::panic;
 use std::sync::OnceLock;
 
+use rork_markdown_layout::block_text::ImageRequest;
+use rork_markdown_layout::images::ImageSize;
+
 use crate::Failure;
+use crate::drawing::whole;
 use crate::jni::{Environment, StaticMethod, VirtualMachine};
 
 /// The functions, which [`Callbacks::register`] finds while the library loads.
@@ -25,6 +29,7 @@ pub struct Callbacks {
     math_font: StaticMethod,
     line_breaks: StaticMethod,
     word_breaks: StaticMethod,
+    image_size: StaticMethod,
 }
 
 // SAFETY: JNI allows the virtual machine on every thread, and it lives as long as the process.
@@ -47,6 +52,7 @@ impl Callbacks {
             math_font: environment.static_method(class, c"mathFont", c"()Ljava/nio/ByteBuffer;")?,
             line_breaks: environment.static_method(class, c"lineBreaks", c"([B)[I")?,
             word_breaks: environment.static_method(class, c"wordBreaks", c"([B)[I")?,
+            image_size: environment.static_method(class, c"imageSize", c"([BII)[I")?,
         };
         CALLBACKS.get_or_init(|| callbacks);
         Some(())
@@ -104,6 +110,27 @@ fn breaks(text: &str, method: impl FnOnce(&Callbacks) -> &StaticMethod) -> Optio
         let breaks = unsafe { environment.call(method(callbacks), &arguments) }?;
         environment.integers(breaks)
     })
+}
+
+/// Returns what the app knows about the size of an image in pixels.
+///
+/// `image` is what the Kotlin class `ImageReader` reads. The size is also unknown on a thread that the
+/// virtual machine does not know.
+pub fn image_size(image: &[u8], request: &ImageRequest) -> ImageSize {
+    let size = call(|callbacks, environment| {
+        let arguments = [
+            environment.byte_array(image)?.into(),
+            whole(request.maximum_width.floor()).into(),
+            whole(request.line_height).into(),
+        ];
+        // SAFETY: The signature names the same types in the same order.
+        let size = unsafe { environment.call(&callbacks.image_size, &arguments) }?;
+        environment.integers(size)
+    });
+    match size.as_deref() {
+        Some(&[width, height]) => ImageSize::Known(width.into(), height.into()),
+        _ => ImageSize::Unknown,
+    }
 }
 
 /// Calls Kotlin on the thread of the layout.

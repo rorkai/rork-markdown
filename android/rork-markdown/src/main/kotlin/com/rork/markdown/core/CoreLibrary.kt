@@ -2,6 +2,7 @@ package com.rork.markdown.core
 
 import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.drawing.DrawingPlayer
+import com.rork.markdown.images.ImageReader
 import com.rork.markdown.selection.CopyFormat
 import com.rork.markdown.selection.SelectedPart
 import com.rork.markdown.selection.SelectionAreas
@@ -252,6 +253,21 @@ internal object CoreLibrary {
 
     /** Returns what a fragment draws, as [DrawingPlayer] reads it. */
     external fun documentDrawing(document: Long, serial: Long, line: Int, top: Int): ByteArray
+
+    /**
+     * Gives the images boxes, whose sizes [CoreCallbacks.imageSize] knows, or shows their alternative
+     * texts. The text changes with its next layout. The document forgets which images failed.
+     */
+    external fun documentShowImages(document: Long, showsImages: Boolean)
+
+    /** Shows the alternative texts of the images with an address in UTF-8 from the next layout on. */
+    external fun documentImageFailed(document: Long, source: ByteArray)
+
+    /** Gives the images that failed their boxes again. */
+    external fun documentRetryImages(document: Long)
+
+    /** Returns the images with a box in some heights, as [ImageReader] reads them. */
+    external fun documentImages(document: Long, top: Int, bottom: Int): ByteArray
 
     external fun documentFree(document: Long)
 

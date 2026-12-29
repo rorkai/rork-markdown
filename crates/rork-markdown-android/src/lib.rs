@@ -27,6 +27,8 @@ mod font_file;
 mod font_state;
 #[cfg(target_os = "android")]
 mod formula;
+#[cfg(target_os = "android")]
+mod images;
 #[cfg_attr(
     not(target_os = "android"),
     expect(dead_code, reason = "only the fonts of Android need all of it")
@@ -74,6 +76,7 @@ unsafe extern "system" fn JNI_OnLoad(machine: *mut VirtualMachine, _reserved: *m
             environment.register(CORE_LIBRARY, &system_font::functions())?;
             environment.register(CORE_LIBRARY, &font_state::functions())?;
             environment.register(CORE_LIBRARY, &document::functions())?;
+            environment.register(CORE_LIBRARY, &document::images::functions())?;
             environment.register(CORE_LIBRARY, &document::selection::functions())?;
             environment.register(CORE_LIBRARY, &job::functions())?;
             // SAFETY: The environment belongs to `machine`.

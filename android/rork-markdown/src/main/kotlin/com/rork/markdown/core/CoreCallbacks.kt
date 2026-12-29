@@ -1,6 +1,7 @@
 package com.rork.markdown.core
 
 import android.os.LocaleList
+import com.rork.markdown.images.ImageSizes
 import com.rork.markdown.text.MathFont
 import com.rork.markdown.text.SystemFont
 import com.rork.markdown.text.TextBreaks
@@ -49,4 +50,9 @@ internal object CoreCallbacks {
     /** Returns the offsets in UTF-16 code units where a word or the text between two words ends. */
     @JvmStatic
     fun wordBreaks(text: ByteArray): IntArray = TextBreaks.WORDS.find(text.decodeToString())
+
+    /** Returns the width and the height of an image in pixels, as [ImageSizes.find] does. */
+    @JvmStatic
+    fun imageSize(image: ByteArray, maxWidth: Int, lineHeight: Int): IntArray =
+        ImageSizes.find(image, maxWidth, lineHeight)
 }

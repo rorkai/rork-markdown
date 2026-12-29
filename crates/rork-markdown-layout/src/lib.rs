@@ -21,8 +21,9 @@
 //! the platform that every layout shares, and lays out a paragraph, the text of an element or a
 //! table row with them. The [`mod@element_layout`] module puts these together for the elements of a
 //! document. The [`element_geometry`] module finds the carets and the selection of a laid-out
-//! element. The [`math`] module typesets the formulas that the math crate reads, by TeX's rules and
-//! the math font's `MATH` table.
+//! element. The [`mod@images`] module finds the images in the text of an element and sets the sizes
+//! of their boxes. The [`math`] module typesets the formulas that the math crate reads, by TeX's
+//! rules and the math font's `MATH` table.
 //!
 //! # Examples
 //!
@@ -56,6 +57,7 @@ pub mod font;
 pub mod font_state;
 pub mod fragment;
 pub mod geometry;
+pub mod images;
 pub mod language;
 pub mod math;
 pub mod shape;
