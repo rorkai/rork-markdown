@@ -150,10 +150,10 @@ impl PlacedImage {
 fn bytes(image: &Image) -> Vec<u8> {
     let mut bytes = vec![image.is_alone.into()];
     let texts = [
-        Some(&image.source),
-        image.title.as_ref(),
-        Some(&image.alternative_text),
-        image.link_destination.as_ref(),
+        Some(&*image.source),
+        image.title.as_deref(),
+        Some(&*image.alternative_text),
+        image.link_destination.as_deref(),
     ];
     for text in texts {
         let length = text.map_or(-1, |text| i32::try_from(text.len()).unwrap_or(0));

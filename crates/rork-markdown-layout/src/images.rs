@@ -34,7 +34,9 @@ pub struct Image {
     /// The text that describes the image, without the marks of its formatting.
     pub alternative_text: String,
     /// The destination of the link around the image, or `None` without one.
-    pub link_destination: Option<String>,
+    ///
+    /// The images in one link share it.
+    pub link_destination: Option<Arc<str>>,
     /// Whether the image shares its line of the paragraph with no text.
     ///
     /// The line can hold other images. In a list, the marker of the item does not count as text.
@@ -50,7 +52,7 @@ impl Image {
     pub fn all_in(element: &TextElement) -> Vec<Self> {
         let mut images = Vec::new();
         let mut alone = images_without_text(element).into_iter().peekable();
-        let mut link = None;
+        let mut link: Option<(Arc<str>, usize)> = None;
         let mut index = 0;
         while let Some(record) = element.records.get(index) {
             let next = index + size(record);
@@ -58,7 +60,7 @@ impl Image {
                 RecordKind::Image => {
                     let is_alone = alone.next_if_eq(&index).is_some();
                     if !waits_for_address(element, record) {
-                        let around = link.filter(|&(_, end)| index < end);
+                        let around = link.as_ref().filter(|(_, end)| index < *end);
                         images.push(Self {
                             record: index,
                             offset: record.start,
@@ -66,14 +68,16 @@ impl Image {
                             title: string(element, record, 1).map(str::to_owned),
                             alternative_text: alternative_text(element, index),
                             link_destination: around
-                                .map(|(destination, _): (&str, _)| destination.to_owned()),
+                                .map(|(destination, _)| Arc::clone(destination)),
                             is_alone,
                         });
                     }
                     index = next;
                     continue;
                 }
-                RecordKind::Link => link = string(element, record, 0).zip(Some(next)),
+                RecordKind::Link => {
+                    link = string(element, record, 0).map(|address| (address.into(), next));
+                }
                 _ => {}
             }
             index += 1;

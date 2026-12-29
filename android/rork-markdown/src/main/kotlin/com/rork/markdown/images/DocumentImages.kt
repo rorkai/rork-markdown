@@ -9,9 +9,8 @@ import com.rork.markdown.drawing.Heights
 /**
  * The images of a document near the window, which load and draw.
  *
- * Only images in the window and up to half a window above and below it have a picture. The boxes do
- * not overlap, so if the app loads at the size of the target, all of them together take no more
- * memory than two screens.
+ * Only images in the window and up to half a window above and below it have a picture, so the memory
+ * for them does not grow with the text.
  *
  * @param onChanged Runs when the view has to draw a picture.
  * @param onFailed Runs once an image has to show its alternative text.

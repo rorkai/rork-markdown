@@ -13,11 +13,10 @@ public interface MarkdownImageTarget {
     /**
      * The largest width in pixels that the picture can show at.
      *
-     * Load the picture at no more than this width and [maxHeight], and it takes no more memory than
-     * the part of the screen that it covers. Android refuses to draw a very large bitmap in a
-     * window. The limit depends on the device and is at least 100 MB, while a photo of 12,000 by
-     * 9,000 pixels takes 432 MB. The view drops such a picture, writes a warning into the log and
-     * shows the alternative text.
+     * Load the picture at no more than this width and [maxHeight], because more pixels only take
+     * memory. Android refuses to draw a very large bitmap in a window. The limit depends on the
+     * device and is at least 100 MB, while a photo of 12,000 by 9,000 pixels takes 432 MB. The view
+     * drops such a picture, writes a warning into the log and shows the alternative text.
      */
     public val maxWidth: Int
 

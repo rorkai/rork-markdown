@@ -280,6 +280,26 @@ internal class ImagesTest {
         assertEquals(listOf(Uri.parse("https://example.com/trip")), uris)
     }
 
+    /** A picture that fades in asks for its next frame while it draws. */
+    @Test
+    fun aPictureCanChangeWhileItDraws() {
+        val fading =
+            object : ColorDrawable(Color.RED) {
+                var drawings = 0
+
+                override fun draw(canvas: Canvas) {
+                    super.draw(canvas)
+                    if (++drawings < 3) invalidateSelf()
+                }
+            }
+        val view = viewInWindow("![](image)")
+        TestScreen(view).use { screen ->
+            screen.frame { loader.loads.single().target.drawable = fading }
+            screen.rest()
+            assertEquals(3, screen.onScreen { fading.drawings })
+        }
+    }
+
     @Test
     fun anAnimationRunsWhileTheReaderCanSeeTheView() {
         val animation =
@@ -340,6 +360,24 @@ internal class ImagesTest {
             val loaded = screen.onScreen { other.loads.map { it.image.source.toInt() } }
             assertTrue(loaded.isNotEmpty())
             assertEquals(emptyList(), loaded.filter { it % 2 == 0 })
+        }
+    }
+
+    @Test
+    fun aFailureStaysWithItsLoaderWhenTheAppSetsAnother() {
+        lateinit var view: MarkdownView
+        lateinit var target: MarkdownImageTarget
+        val other = TestLoader("other")
+        val first = MarkdownImageLoader { _, place ->
+            target = place
+            AutoCloseable { view.imageLoader = other }
+        }
+        view = viewInWindow("![Words](image)", first)
+        TestScreen(view).use { screen ->
+            screen.rest()
+            screen.frame { target.showAlternativeText() }
+            screen.rest()
+            assertEquals(listOf("image"), screen.onScreen { other.open })
         }
     }
 

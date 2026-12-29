@@ -134,13 +134,17 @@ internal class LoadedImage(
 
     override fun showAlternativeText() {
         checkMainThread()
-        if (isClosed) return
+        if (isClosed || hasFailed) return
         hasFailed = true
-        close()
         onFailed(image)
+        close()
     }
 
-    /** Lets go of the picture and ends the work of the app for it. A second call does nothing. */
+    /**
+     * Lets go of the picture and ends the work of the app for it. A second call does nothing.
+     *
+     * The app can give the view another document or loader while this runs.
+     */
     override fun close() {
         if (isClosed) return
         drawable = null
@@ -165,12 +169,13 @@ internal class LoadedImage(
         }
     }
 
+    /** Records the picture, which can ask for its next change while it draws, as a fade does. */
     private fun record(drawable: Drawable) {
         node.setPosition(0, 0, frame.width(), frame.height())
         val canvas = node.beginRecording()
+        isRecorded = true
         try {
             drawable.draw(canvas)
-            isRecorded = true
         } finally {
             node.endRecording()
         }
