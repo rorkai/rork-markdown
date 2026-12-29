@@ -3,6 +3,7 @@ package com.rork.markdown.touch
 import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.net.Uri
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
@@ -195,16 +196,31 @@ internal class TextTaps(private val view: MarkdownView) {
         return link?.takeIf { it.destination.isNotEmpty() }
     }
 
+    /** Returns the image whose box has a point of the view, if the app wants taps on images. */
+    private fun imageAt(x: Float, y: Float): PlacedImage? {
+        val (textX, textY) = floor(view.textX(x)).toInt() to floor(view.textY(y)).toInt()
+        return findImage { it.contains(textX, textY) }
+    }
+
     /**
-     * Returns the image whose box has a point of the view, if the app wants taps on images.
+     * Returns the image that has a frame of the view to itself, if the app wants taps on images.
+     *
+     * The frame is as high as the line of the image, which another image can make much higher.
+     */
+    fun imageIn(frame: Rect): PlacedImage? {
+        val place = Rect(frame).apply { offset(-view.viewX(0), -view.viewY(0)) }
+        return findImage { it.contains(place.centerX(), it.top) && Rect.intersects(it, place) }
+    }
+
+    /**
+     * Finds an image by its box.
      *
      * The box has whole pixels and a link does not, so a point at the edge of an image can miss the
      * link around it. That image does not count.
      */
-    fun imageAt(x: Float, y: Float): PlacedImage? {
+    private fun findImage(matches: (Rect) -> Boolean): PlacedImage? {
         if (imageListener == null || !view.drawsText) return null
-        val (textX, textY) = floor(view.textX(x)).toInt() to floor(view.textY(y)).toInt()
-        val image = view.images.find { it.frame.contains(textX, textY) }
+        val image = view.images.find { matches(it.frame) }
         return image?.takeIf { it.image.linkDestination == null }
     }
 

@@ -178,9 +178,10 @@ internal class TextNodesTest {
 
     @Test
     fun aClickDoesWhatATapDoes() {
-        val view = viewInWindow("- [ ] Milk\n\n![A bridge](bridge.png)") { imageLoader = SmallImages }
+        val text = "- [ ] Milk\n\n![A bridge](bridge.png) ![A tower](tall.png)"
+        val view = viewInWindow(text) { imageLoader = SmallImages }
         TestScreen(view).use { screen ->
-            assertEquals(listOf(false, false), screen.stops().map { it.isClickable })
+            assertEquals(List(3) { false }, screen.stops().map { it.isClickable })
             val images = mutableListOf<String>()
             screen.onScreen {
                 view.setOnTaskClickListener { _, task ->
@@ -222,6 +223,16 @@ internal class TextNodesTest {
             val text = link.text as Spanned
             text.getSpans(0, text.length, ClickableSpan::class.java).single().onClick(view)
             assertEquals(listOf("/photo", "/photo"), screen.onScreen { addresses.toList() })
+        }
+    }
+
+    @Test
+    fun aListEndsWithTheTextOfItsLastItemAndNotWithTheLinkInIt() {
+        val view = viewInWindow("- One\n- [Two](/two) ${"goes on over some lines ".repeat(20)}")
+        TestScreen(view).use { screen ->
+            val item = screen.stops()[1]
+            val places = listOf(item, item.parent).map { Rect().also(it::getBoundsInScreen) }
+            assertEquals(places[0].bottom, places[1].bottom)
         }
     }
 
@@ -385,9 +396,10 @@ internal class TextNodesTest {
         return "$kind\t$written\t${places.joinToString()}"
     }
 
-    /** Gives every image a small box, in which nothing loads. */
+    /** Gives images small boxes, in which nothing loads. */
     private object SmallImages : MarkdownImageLoader {
-        override fun size(image: MarkdownImage, maxWidth: Int, lineHeight: Int): Size = Size(10, 10)
+        override fun size(image: MarkdownImage, maxWidth: Int, lineHeight: Int): Size =
+            Size(10, if (image.source == "tall.png") 300 else 10)
 
         override fun load(image: MarkdownImage, target: MarkdownImageTarget) = AutoCloseable {}
     }

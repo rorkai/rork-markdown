@@ -88,6 +88,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         firstId += lastNumber + 1
         lastNumber = -1
         links.clear()
+        hovered = null
         forgetFocus()
         onChanged()
     }
@@ -97,6 +98,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         view.removeCallbacks(waitingReport)
         isReportWaiting = false
         stops = null
+        hovered = null
         forgetFocus()
     }
 
@@ -205,7 +207,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
 
     private fun report() {
         isReportWaiting = false
-        stops()
+        if (focused != null) stops()
         val focused = focused
         val isChecked = focused?.let(::stop)?.isChecked
         if (focused != null && focused != reportedFocus) {
@@ -226,7 +228,6 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         focused = null
         reportedFocus = null
         reportedCheck = null
-        hovered = null
         cursor = null
     }
 
@@ -247,16 +248,30 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             }
             is DocumentStops.Section -> className = SECTION
         }
-        fun end(group: DocumentStops.Group, isLast: Boolean): Place? {
-            val number = if (isLast) group.children.last() else group.children.first()
-            return stops.group(number)?.let { end(it, isLast) } ?: place(number)
+        fun end(group: DocumentStops.Group, child: (List<Int>) -> Int): Int {
+            val number = child(group.children)
+            return stops.group(number)?.let { end(it, child) } ?: number
         }
-        val first = end(group, isLast = false) ?: return false
-        val last = end(group, isLast = true) ?: return false
-        val left = view.viewX(0)
-        val right = view.width - view.paddingRight
-        setPlace(Rect(left, first.frame.top, right, max(first.frame.bottom, last.frame.bottom)))
+        val first = place(end(group, List<Int>::first)) ?: return false
+        val top = first.frame.top
+        val bottom = bottomOf(end(group, List<Int>::last), stops)
+        setPlace(Rect(view.viewX(0), top, view.width - view.paddingRight, max(top, bottom)))
         return true
+    }
+
+    /**
+     * Returns where the text ends that has a stop.
+     *
+     * The links and the images of a paragraph come after it, and its text can end below them.
+     */
+    private fun bottomOf(number: Int, stops: DocumentStops): Int {
+        var bottom = Int.MIN_VALUE
+        for (index in (stops.index(number) ?: return bottom) downTo 0) {
+            bottom = max(bottom, place(stops.number(index))?.frame?.bottom ?: bottom)
+            val kind = core?.stop(index)?.kind
+            if (kind != TextStop.Kind.LINK && kind != TextStop.Kind.IMAGE) break
+        }
+        return bottom
     }
 
     private fun AccessibilityNodeInfo.describe(number: Int, stops: DocumentStops): Boolean {
@@ -338,7 +353,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             .setColumnIndex(column)
             .setColumnSpan(1)
             .setHeading(isHeading)
-            .setColumnTitle(header?.words?.toString())
+            .setColumnTitle(header?.words?.trimToParcel()?.toString())
             .build()
     }
 
@@ -432,8 +447,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         }
         if (stop.destination != null) return { taps.openLink(stop.destination) }
         if (stop.kind != TextStop.Kind.IMAGE) return null
-        val image = taps.imageAt(place.frame.exactCenterX(), place.frame.exactCenterY())
-        return image?.let { { taps.openImage(it) } }
+        return taps.imageIn(place.frame)?.let { { taps.openImage(it) } }
     }
 
     private fun click(number: Int): Boolean {
