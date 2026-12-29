@@ -300,6 +300,17 @@ package final class DocumentStorage {
         }
     }
 
+    /// Reads the first text of the document off the main actor, also if it is short.
+    ///
+    /// ``DocumentLayout/waitForLayout()`` returns after the text is read and laid out.
+    ///
+    /// - Parameters:
+    ///   - text: The whole text so far, which is not empty.
+    ///   - isComplete: Whether the text is final.
+    func readOffMainActor(_ text: String, isComplete: Bool) {
+        parseOffMainActor(text, isComplete: isComplete, editing: nil)
+    }
+
     /// Shows finished text that ``prepare(_:mathDelimiters:in:style:)`` parsed and laid out.
     ///
     /// If the text only checks or unchecks task boxes of the text on screen, the document keeps its

@@ -253,6 +253,9 @@ struct Scenario {
     /// host that only resizes its rows.
     var keepsReadingPlace = true
 
+    /// What the rows of the collection view show.
+    var rows = RowKind.surface
+
     /// Returns the path of the folder that `document-geometry` writes its files to, which `-output`
     /// names, or `nil` without one.
     static func outputFolder(_ arguments: [String]) -> String? {
@@ -343,7 +346,8 @@ struct Scenario {
     /// rows of `scroll-up-transcript` move the text at the top of the screen. The SwiftUI
     /// transcript always draws the built-in block and holds no selection, so its runs have neither.
     ///
-    /// `-table-columns 8` sets the number of columns of the table of 1,000 rows.
+    /// `-table-columns 8` sets the number of columns of the table of 1,000 rows, and `-rows view`
+    /// shows the messages in the rows that ``RowKind`` names.
     static func parse(_ arguments: [String]) -> [Scenario] {
         var seconds = 30.0
         var highlightsCode = false
@@ -354,6 +358,7 @@ struct Scenario {
         var selectsLastMessage = false
         var typesetsMath = true
         var keepsReadingPlace = true
+        var rows = RowKind.surface
         var kinds = Kind.allCases
         var index = arguments.startIndex
         while index + 1 < arguments.endIndex {
@@ -377,6 +382,8 @@ struct Scenario {
                 typesetsMath = arguments[index + 1] != "0"
             case "-keep-place":
                 keepsReadingPlace = arguments[index + 1] != "0"
+            case "-rows":
+                rows = RowKind(rawValue: arguments[index + 1]) ?? rows
             case "-scenario":
                 kinds = arguments[index + 1].split(separator: ",").compactMap {
                     Kind(rawValue: String($0))
@@ -397,7 +404,8 @@ struct Scenario {
                 renderer: $0.showsSwiftUI ? nil : renderer,
                 selectsLastMessage: !$0.showsSwiftUI && selectsLastMessage,
                 typesetsMath: typesetsMath,
-                keepsReadingPlace: keepsReadingPlace
+                keepsReadingPlace: keepsReadingPlace,
+                rows: rows
             )
         }
     }

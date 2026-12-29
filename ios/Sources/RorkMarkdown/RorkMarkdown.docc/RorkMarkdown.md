@@ -1,6 +1,6 @@
 # ``RorkMarkdown``
 
-Show Markdown in SwiftUI, whether the text is finished or still being written.
+Show Markdown in SwiftUI and UIKit, whether the text is finished or still being written.
 
 ## Overview
 
@@ -48,6 +48,9 @@ struct StreamingDocumentView: View {
 Call `receive(_:)` with the stream of your language model where your app sends the question. If the
 stream fails, the function throws, and the text that arrived stays on the screen. A chat of several
 messages is in [Showing a Conversation](doc:ShowingAConversation).
+
+In a UIKit interface, a ``MarkdownView`` shows the same text without SwiftUI.
+[Showing Markdown in UIKit](doc:ShowingMarkdownInUIKit) puts it into the cells of a list.
 
 ### What the view shows
 
@@ -161,6 +164,13 @@ change.
 - <doc:ShowingAConversationInACollectionView>
 - ``SwiftUICore/View/markdownScrollAdjustment(_:)``
 - ``MarkdownScrollAdjustment``
+
+### Showing Markdown in UIKit
+
+- <doc:ShowingMarkdownInUIKit>
+- ``MarkdownView``
+- ``MarkdownDocument``
+- ``MarkdownLayoutChange``
 
 ### Selecting Text
 

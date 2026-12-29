@@ -1,32 +1,27 @@
-public import CoreGraphics
-import UIKit
+public import UIKit
 
-/// One Markdown text and its layout, which an app keeps for a row of a list.
+/// One Markdown text and its layout, which an app keeps for a ``MarkdownView``.
 ///
 /// A document outlives the views that show it, so a row that scrolls away and back does not lay
-/// the text out again. A ``Markdown`` view created with ``Markdown/init(_:)`` shows it.
-///
-/// The view gives the document its width and its look. The text wraps at the width of the view, and
-/// the fonts, colors and renderers are those of the view's environment. A document has one of each,
-/// so one view at a time shows it. If several views in a window have the document, the one that got
-/// it last shows it. The others keep their height and turn empty until that view leaves the window. A
-/// row under a page is therefore empty while the page slides in or the reader swipes it back, so an
-/// app that shows both at once gives each view a document of its own.
-///
-/// A document that no view has shown holds only its text. It has no height, and appending to it
-/// parses nothing. If a host needs the height before the view exists, it calls
-/// ``prepareLayout(width:theme:imageRenderer:)``.
-///
-/// The document calls ``layoutChangeHandler`` in the run-loop turn that changes its height. A host
-/// that resizes the row in that call never shows the row at a height other than its text's.
+/// the text out again. Keep one for each row next to your own data, and give it to the view of the
+/// cell that shows the row.
 ///
 /// ```swift
-/// let document = MarkdownDocument(message.text, isComplete: message.isComplete)
-/// document.layoutChangeHandler = { [weak self] _ in
-///     self?.resizeRow(of: message)
-/// }
+/// let document = MarkdownDocument("The answer is", isComplete: false)
+/// markdownView.document = document
+/// document.append(" **42**.")
+/// document.finish()
 /// ```
-@_spi(TextEngine) @MainActor public final class MarkdownDocument {
+///
+/// The view gives the document its width and its look. The text wraps at the width of the view, and
+/// the fonts, colors and renderers are those of its configuration. A document has one of each, so
+/// one view at a time shows it, as ``MarkdownView/document`` describes. A document that no view
+/// has shown holds only its text. It has no height, and appending to it parses nothing. To lay it out
+/// before a view needs it, call ``prepareForDisplay(width:configuration:compatibleWith:)``.
+///
+/// A list that sets the heights of its rows itself reads ``height`` and learns from
+/// ``layoutChangeHandler`` when it changes.
+@MainActor public final class MarkdownDocument {
     /// The parsed text and the layout that shows it, or `nil` until a view gives the document its
     /// look.
     package private(set) var storage: DocumentStorage?
@@ -45,6 +40,15 @@ import UIKit
     /// The view that shows the document, or one outside a window that prepares it for its first
     /// frame.
     private weak var shownView: MarkdownSurfaceView?
+
+    /// The copy of the text that ``height(measuredAtWidth:in:)`` lays out, one at a time.
+    private var measurement: Measurement?
+
+    /// The heights that earlier copies found, until the text or the look changes.
+    private var measuredHeights: [MeasuredHeight] = []
+
+    /// Whether the views measure again once the copy in ``measurement`` has its layout.
+    private var isWaitingForCopy = false
 
     /// The text until ``storage`` holds it.
     private var textBeforeLayout: String
@@ -65,7 +69,14 @@ import UIKit
     ///
     /// A change of the text, a new width or look from a view, and layout work that finishes off the
     /// main thread, all report here. The document does not call it for a change that leaves the
-    /// height as it was.
+    /// height as it was. A list that resizes the row in that call never shows the row at a height
+    /// other than its text's.
+    ///
+    /// ```swift
+    /// document.layoutChangeHandler = { [weak collectionView] _ in
+    ///     collectionView?.collectionViewLayout.invalidateLayout()
+    /// }
+    /// ```
     public var layoutChangeHandler: ((MarkdownLayoutChange) -> Void)? {
         didSet {
             observeHeight()
@@ -128,6 +139,8 @@ import UIKit
             return
         }
         hasEnded = false
+        measuredHeights = []
+        measurement = measurement?.waitingForText(isComplete: false)
         if let storage {
             storage.append(text)
         } else {
@@ -147,6 +160,8 @@ import UIKit
     ///   - isComplete: Whether the text is final.
     package func update(text: String, isComplete: Bool) {
         hasEnded = isComplete
+        measuredHeights = []
+        measurement = measurement?.waitingForText(isComplete: isComplete)
         if let storage {
             storage.update(text: text, isComplete: isComplete)
         } else {
@@ -163,8 +178,25 @@ import UIKit
     /// - Returns: The parsed text and its layout.
     @discardableResult
     package func setAppearance(_ appearance: DocumentAppearance) -> DocumentStorage {
+        setAppearance(appearance, parsesOffMainActor: false)
+    }
+
+    /// Gives the document a look, and chooses where to parse the text if it has not been parsed yet.
+    ///
+    /// - Parameters:
+    ///   - appearance: The look.
+    ///   - parsesOffMainActor: Whether a text of any length parses off the main actor. Otherwise only
+    ///     a long one does.
+    /// - Returns: The text and its layout.
+    @discardableResult
+    private func setAppearance(
+        _ appearance: DocumentAppearance,
+        parsesOffMainActor: Bool
+    ) -> DocumentStorage {
         let previousStyle = self.appearance?.style
         self.appearance = appearance
+        measuredHeights = []
+        measurement = nil
         if let storage {
             if appearance.style !== previousStyle {
                 storage.layout.setStyle(appearance.style.style)
@@ -182,7 +214,11 @@ import UIKit
         apply(appearance, to: storage.layout)
         self.storage = storage
         observeHeight()
-        storage.update(text: textBeforeLayout, isComplete: isComplete)
+        if parsesOffMainActor, !textBeforeLayout.isEmpty {
+            storage.readOffMainActor(textBeforeLayout, isComplete: isComplete)
+        } else {
+            storage.update(text: textBeforeLayout, isComplete: isComplete)
+        }
         textBeforeLayout = ""
         return storage
     }
@@ -243,6 +279,51 @@ import UIKit
         }
     }
 
+    /// Parses the text and lays it out away from the main thread, before a view shows the document.
+    ///
+    /// Call it for the documents that come on screen next, such as for the first page of a list. The
+    /// call returns once ``height`` is exact and code blocks have their colors. The view then draws the
+    /// text in its first frame at that height. A code block of more than 16,384 UTF-16 code units
+    /// gets its colors only after a view shows it.
+    ///
+    /// ```swift
+    /// await document.prepareForDisplay(
+    ///     width: collectionView.bounds.width,
+    ///     configuration: configuration,
+    ///     compatibleWith: collectionView.traitCollection
+    /// )
+    /// ```
+    ///
+    /// Pass the width, the configuration and the traits that the view will have. A view that
+    /// differs lays the document out again. If a view in a window has already laid the document out,
+    /// the document keeps the width and the look of that view.
+    ///
+    /// The layout stays in the document as long as the app keeps the document. If the task is
+    /// canceled, the call returns early, and the document goes on with the work that it has started.
+    ///
+    /// The call can also prepare a document whose text still grows. Text after a single `$` can then
+    /// show a moment after the call returns, as ``isHeightEstimated`` describes. A code block that a
+    /// renderer of the configuration draws keeps the height of the built-in block until a view
+    /// measures it, and ``isHeightEstimated`` stays `true` until then.
+    ///
+    /// - Parameters:
+    ///   - width: The width in points that the view will have.
+    ///   - configuration: The configuration that the view will have.
+    ///   - traitCollection: The traits that the view will have, which give the text size, the Bold
+    ///     Text setting and the layout direction.
+    public func prepareForDisplay(
+        width: CGFloat,
+        configuration: MarkdownView.Configuration,
+        compatibleWith traitCollection: UITraitCollection
+    ) async {
+        if frontView == nil || storage == nil {
+            self.width = width
+            let appearance = configuration.appearance(compatibleWith: traitCollection)
+            setAppearance(appearance, parsesOffMainActor: true)
+        }
+        await storage?.layout.waitForLayout()
+    }
+
     /// Gives the document the width and the theme that its view will have.
     ///
     /// A host that sizes a row before its view exists calls it, and the document then has a height.
@@ -252,13 +333,15 @@ import UIKit
     /// The call takes no renderers of code blocks. The document keeps those that a view gave it, and
     /// before the first view it has none. A block that a renderer draws has the height of the built-in
     /// block until a view measures it, so the height of the document can change when it first shows.
+    /// ``prepareForDisplay(width:configuration:compatibleWith:)`` takes the renderers with the
+    /// configuration, and ``isHeightEstimated`` then tells that the height can change.
     ///
     /// - Parameters:
     ///   - width: The width in points that the text wraps at.
     ///   - theme: The fonts, colors and spacing.
     ///   - imageRenderer: The renderer that draws the images, whose sizes are part of the layout, or
     ///     `nil` to show their alternative text.
-    public func prepareLayout(
+    @_spi(TextEngine) public func prepareLayout(
         width: CGFloat,
         theme: MarkdownTheme,
         imageRenderer: (any MarkdownImageRenderer)? = nil
@@ -286,13 +369,98 @@ import UIKit
         }
     }
 
+    /// Returns the height that the text needs at a width in a look, and leaves the layout that a view
+    /// shows as it is.
+    ///
+    /// A document has one width and one look, so the call lays out a copy of the text for others, for
+    /// as long as the first layout of a document can take on the main actor. While the text grows, the
+    /// copy reads only what is new. Text that needs more time counts with an estimated height at first.
+    /// The copy then finishes its layout off the main actor, and the views invalidate their size if
+    /// its height changes. A code block that a renderer draws always counts with an estimate.
+    ///
+    /// A view around this one can measure several widths in each layout pass. Only one copy lays out
+    /// at a time, and it keeps its height once it is ready. The other widths get an estimate until
+    /// then, and the views invalidate their size for the next one. Each copy therefore brings the
+    /// passes closer to their end. If every width got a new copy at once, none would be ready before
+    /// the next pass.
+    ///
+    /// - Parameters:
+    ///   - width: The width in points.
+    ///   - appearance: The look.
+    /// - Returns: The height in points.
+    func height(measuredAtWidth width: CGFloat, in appearance: DocumentAppearance) -> CGFloat {
+        if let measurement, measurement.width == width, measurement.style === appearance.style {
+            return height(of: measurement)
+        }
+        let known = measuredHeights.first { $0.width == width && $0.style === appearance.style }
+        if let known {
+            return known.height
+        }
+        if let measurement, !measurement.lacksText {
+            guard measurement.isReady else {
+                measureAgain(after: measurement)
+                return storage?.layout.estimatedHeight(atWidth: width) ?? 0
+            }
+            measuredHeights.append(MeasuredHeight(measurement))
+        }
+        let copy = MarkdownDocument(text, isComplete: isComplete, mathDelimiters: mathDelimiters)
+        copy.width = width
+        copy.setAppearance(appearance)
+        return height(of: Measurement(width: width, style: appearance.style, copy: copy))
+    }
+
+    /// Returns the height of a copy, which gets the text that it lacks first.
+    private func height(of measurement: Measurement) -> CGFloat {
+        let copy = measurement.copy
+        copy.layoutChangeHandler = nil
+        if measurement.lacksText {
+            copy.update(text: text, isComplete: isComplete)
+        }
+        let height = copy.storage?.layout.height(forProposedWidth: measurement.width) ?? 0
+        if isComplete, measurement.isReady {
+            measuredHeights.append(MeasuredHeight(measurement))
+            self.measurement = nil
+        } else {
+            self.measurement = measurement
+            self.measurement?.lacksText = false
+            copy.layoutChangeHandler = { [weak self] _ in
+                self?.invalidateSizesOfViews()
+            }
+        }
+        return height
+    }
+
+    /// Invalidates the size of the views once a copy has its layout, for a width that waits for it.
+    ///
+    /// The copy stays until then, also if the document drops it for a new look. If it went away while
+    /// its text is read off the main actor, its layout would wait for that text for good.
+    private func measureAgain(after measurement: Measurement) {
+        guard !isWaitingForCopy else {
+            return
+        }
+        isWaitingForCopy = true
+        Task { [weak self, copy = measurement.copy] in
+            await copy.storage?.layout.waitForLayout()
+            withExtendedLifetime(copy) {}
+            self?.isWaitingForCopy = false
+            self?.invalidateSizesOfViews()
+        }
+    }
+
+    private func invalidateSizesOfViews() {
+        for view in views {
+            view.surface?.onSizeInvalidation?()
+        }
+    }
+
     /// The height of the laid-out text in points, with estimates for blocks that are not laid out.
     ///
-    /// It is 0 until a view shows the document or ``prepareLayout(width:theme:imageRenderer:)`` lays
-    /// it out.
+    /// It is 0 until a view shows or measures the document, or until
+    /// ``prepareForDisplay(width:configuration:compatibleWith:)`` starts to lay it out. The empty
+    /// document has the height 0 too.
     ///
-    /// Round it up to whole pixels of the display before you give it to a row, as a ``Markdown``
-    /// view rounds its own height.
+    /// Round it up to whole pixels of the display before you give it to a row, as
+    /// ``MarkdownView/sizeThatFits(_:)`` does.
     public var height: CGFloat {
         storage?.layout.height ?? 0
     }
@@ -339,7 +507,7 @@ import UIKit
     /// that result.
     ///
     /// - Parameter visibleRect: The rectangle in the document's coordinates that a row shows.
-    public func layoutIfNeeded(for visibleRect: CGRect) {
+    @_spi(TextEngine) public func layoutIfNeeded(for visibleRect: CGRect) {
         let visible = visibleRect.minY..<max(visibleRect.minY, visibleRect.maxY)
         if let layout = storage?.layout, layout.needsLayout(in: visible) {
             layout.ensureLayout(in: visible)
@@ -364,7 +532,13 @@ import UIKit
 /// The height of a document before and after a change of its layout.
 ///
 /// ``MarkdownDocument/layoutChangeHandler`` receives one for each change of the height.
-@_spi(TextEngine) public struct MarkdownLayoutChange: Sendable, Equatable {
+///
+/// ```swift
+/// document.layoutChangeHandler = { change in
+///     scrollView.contentSize.height += change.newHeight - change.oldHeight
+/// }
+/// ```
+public struct MarkdownLayoutChange: Sendable, Equatable {
     /// The height in points before the change.
     public var oldHeight: CGFloat
 
@@ -379,5 +553,65 @@ import UIKit
     public init(oldHeight: CGFloat, newHeight: CGFloat) {
         self.oldHeight = oldHeight
         self.newHeight = newHeight
+    }
+}
+
+/// A copy of a document's text, at a width or in a look that the document does not have.
+@MainActor
+private struct Measurement {
+    /// The width in points.
+    let width: CGFloat
+
+    /// The fonts, colors and spacing.
+    let style: SharedLayoutStyle
+
+    /// The document that has the width and the look.
+    let copy: MarkdownDocument
+
+    /// Whether the text has changed since the copy got it.
+    var lacksText = false
+
+    /// Whether the height of the copy stays as it is until the text changes.
+    ///
+    /// A code block that a renderer draws has an estimated height for good, because no view measures
+    /// it for a copy.
+    var isReady: Bool {
+        !copy.isHeightEstimated || copy.storage?.layout.isIdle == true
+    }
+
+    /// Returns the copy for a document whose text has changed since.
+    ///
+    /// The copy gets the new text only when a view asks for a height again. If no view has asked for
+    /// one since an earlier change and the text ends, the copy is of no more use.
+    ///
+    /// - Parameter isComplete: Whether the new text is final.
+    /// - Returns: The copy, or `nil` if the next measurement starts over.
+    func waitingForText(isComplete: Bool) -> Measurement? {
+        guard !(lacksText && isComplete) else {
+            return nil
+        }
+        var measurement = self
+        measurement.lacksText = true
+        return measurement
+    }
+}
+
+/// The height of a document's text at a width or in a look that the document does not have.
+private struct MeasuredHeight {
+    /// The width in points.
+    let width: CGFloat
+
+    /// The fonts, colors and spacing.
+    let style: SharedLayoutStyle
+
+    /// The height in points.
+    let height: CGFloat
+
+    /// Takes the height of a copy that has its layout.
+    @MainActor
+    init(_ measurement: Measurement) {
+        width = measurement.width
+        style = measurement.style
+        height = measurement.copy.height
     }
 }

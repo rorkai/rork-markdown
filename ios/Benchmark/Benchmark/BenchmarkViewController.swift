@@ -137,9 +137,16 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
     private static let inset: CGFloat = 16
 
+    /// What the rows show, which stays the same for all runs.
+    private let rows: RowKind
+
     init(scenarios: [Scenario]) {
         self.scenarios = scenarios
-        collectionView = TranscriptView(frame: .zero, collectionViewLayout: Self.makeLayout())
+        rows = scenarios.first?.rows ?? .surface
+        collectionView = TranscriptView(
+            frame: .zero,
+            collectionViewLayout: rows.layout(inset: Self.inset)
+        )
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -152,9 +159,12 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
         collectionView.backgroundColor = .systemBackground
-        collectionView.register(MessageCell.self, forCellWithReuseIdentifier: "message")
+        collectionView.register(rows.cellClass, forCellWithReuseIdentifier: "message")
         collectionView.dataSource = self
         collectionView.prefetchDataSource = self
+        if rows.hasKnownHeights {
+            collectionView.selfSizingInvalidation = .disabled
+        }
         collectionView.delegate = self
         collectionView.frame = view.bounds
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -175,29 +185,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
     }
 
-    /// Returns a flow layout that sizes each row from its message's document.
-    ///
-    /// A row never measures its cell, so a layout pass costs the same whether a cell enters or
-    /// not.
-    private static func makeLayout() -> UICollectionViewLayout {
-        let layout = UICollectionViewFlowLayout()
-        layout.minimumLineSpacing = inset
-        layout.sectionInset = UIEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
-        return layout
-    }
-
     private var documentWidth: CGFloat {
         collectionView.bounds.width - 2 * Self.inset - narrowing
-    }
-
-    /// Returns the theme that a ``Markdown`` view has in a trait collection.
-    private static func theme(for traits: UITraitCollection) -> MarkdownTheme {
-        var environment = EnvironmentValues()
-        if let size = DynamicTypeSize(traits.preferredContentSizeCategory) {
-            environment.dynamicTypeSize = size
-        }
-        environment.legibilityWeight = LegibilityWeight(traits.legibilityWeight)
-        return MarkdownTheme(environment: environment)
     }
 
     /// Returns the document of a message, and creates it with a change handler that resizes the
@@ -241,6 +230,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             rowHeights.largestHeightChangePoints,
             heightChange
         )
+        guard rows.hasKnownHeights else {
+            return
+        }
         let context = UICollectionViewFlowLayoutInvalidationContext()
         context.invalidateFlowLayoutDelegateMetrics = true
         collectionView.collectionViewLayout.invalidateLayout(with: context)
@@ -305,8 +297,12 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             withReuseIdentifier: "message",
             for: indexPath
         )
-        if let cell = cell as? MessageCell {
-            let document = document(of: messages[indexPath.item], at: indexPath.item)
+        let document = document(of: messages[indexPath.item], at: indexPath.item)
+        if let cell = cell as? MarkdownViewCell {
+            cell.markdownView.document = document
+        } else if let cell = cell as? HostingCell {
+            cell.show(document)
+        } else if let cell = cell as? MessageCell {
             cell.surface.layout = document.storage?.layout
             let item = indexPath.item
             cell.surface.onAnchorShift =
@@ -333,7 +329,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             exit(0)
         }
         let scenario = scenarios[current]
-        theme = Self.theme(for: traitCollection)
+        theme = rows.theme(for: traitCollection)
         layoutMilliseconds = nil
         imageViews = nil
         narrowing = 0

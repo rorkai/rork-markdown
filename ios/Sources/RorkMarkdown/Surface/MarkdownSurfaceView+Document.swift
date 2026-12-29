@@ -54,6 +54,7 @@ extension MarkdownSurfaceView {
     /// view.
     func letGoOfDocument() {
         sizeWithoutDocument = layout.map { CGSize(width: $0.width, height: $0.height) }
+        isAppearanceApplied = false
         layout = nil
     }
 
@@ -62,12 +63,32 @@ extension MarkdownSurfaceView {
     ///
     /// A view that turned empty returns the height that it had, and the document's at other widths.
     ///
-    /// - Parameter width: The proposed width in points.
+    /// - Parameters:
+    ///   - width: The proposed width in points.
+    ///   - measuresCopy: Whether to measure a copy of a document that another view shows with other
+    ///     fonts or spacing, or that has been drawn at another width outside a list. Otherwise the
+    ///     result is the height that the document has, as
+    ///     ``DocumentLayout/height(forProposedWidth:)`` returns it.
     /// - Returns: The height in points.
-    package func height(forProposedWidth width: CGFloat) -> CGFloat? {
+    package func height(
+        forProposedWidth width: CGFloat,
+        measuresCopy: Bool = false
+    ) -> CGFloat? {
         if let sizeWithoutDocument, sizeWithoutDocument.width == width {
             return sizeWithoutDocument.height
         }
-        return (layout ?? document?.storage?.layout)?.height(forProposedWidth: width)
+        guard let layout = layout ?? document?.storage?.layout else {
+            return nil
+        }
+        guard measuresCopy, let document, let appearance else {
+            return layout.height(forProposedWidth: width)
+        }
+        if document.appearance?.style === appearance.style {
+            let height = layout.height(forProposedWidth: width)
+            if layout.width == width || layout.estimatesNewWidths {
+                return height
+            }
+        }
+        return document.height(measuredAtWidth: width, in: appearance)
     }
 }

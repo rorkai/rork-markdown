@@ -785,12 +785,27 @@ package final class DocumentLayout {
             setWidth(proposedWidth)
             layoutFromTop()
         } else if estimatesNewWidths {
-            let height = core.ask(height) {
-                rmd_document_layout_height_at_width($0, proposedWidth, keptFragments, $1)
-            }
-            applyWaitingChanges()
-            return height
+            return estimatedHeight(atWidth: proposedWidth)
         }
+        return height
+    }
+
+    /// Returns an estimate of the height at another width, and leaves the layout as it is.
+    ///
+    /// The document would have that height right after ``setWidth(_:)`` if it is in a list.
+    ///
+    /// - Parameter width: The width in points.
+    /// - Returns: The height in points.
+    func estimatedHeight(atWidth width: CGFloat) -> CGFloat {
+        let height = core.ask(height) {
+            rmd_document_layout_height_at_width(
+                $0,
+                width,
+                RMD_KEPT_FRAGMENTS_SELECTED_OR_LONG,
+                $1
+            )
+        }
+        applyWaitingChanges()
         return height
     }
 
