@@ -42,6 +42,16 @@ final class TextKitLayout {
     private let style: LayoutStyle
     private let contentStorage = NSTextContentStorage()
     private let layoutManager = NSTextLayoutManager()
+
+    /// The text in the fonts that it asks for, of which only the strikethroughs show, or `nil`
+    /// without one.
+    ///
+    /// The lines take their fonts from `fixAttributes(in:)`, which puts the font that draws each
+    /// character into the text. TextKit 2 then strikes through each character at the height of that
+    /// font. A `UILabel` and a `UITextView` keep the fonts that the text asks for, and strike through
+    /// all of a text at one height (iOS 26.5 and 27.2 simulators, 2026-12-29).
+    private var strikethroughs: (storage: NSTextContentStorage, layoutManager: NSTextLayoutManager)?
+
     private var lineStarts: [LineStart] = []
     private var shapes = BlockShapes()
 
@@ -69,7 +79,10 @@ final class TextKitLayout {
         let string = elementString.string
         text = string.string
         Self.breakKoreanBetweenWords(in: string)
-        string.fixAttributes(in: NSRange(location: 0, length: string.length))
+        let struck = Self.strikethroughs(of: string)
+        let whole = NSRange(location: 0, length: string.length)
+        string.removeAttribute(.strikethroughStyle, range: whole)
+        string.fixAttributes(in: whole)
         let isCode = element.records.first?.kind == .code
         let container = NSTextContainer(
             size: CGSize(
@@ -83,6 +96,19 @@ final class TextKitLayout {
         contentStorage.attributedString = string
         if directRightToLeftParagraphs(of: elementString) {
             contentStorage.attributedString = string
+        }
+        if let struck {
+            string.enumerateAttribute(.paragraphStyle, in: whole) { style, range, _ in
+                struck.addAttribute(.paragraphStyle, value: style as Any, range: range)
+            }
+            let struckContainer = NSTextContainer(size: container.size)
+            struckContainer.lineFragmentPadding = 0
+            let struckLines = NSTextLayoutManager()
+            struckLines.textContainer = struckContainer
+            let storage = NSTextContentStorage()
+            storage.addTextLayoutManager(struckLines)
+            storage.attributedString = struck
+            strikethroughs = (storage, struckLines)
         }
         measure()
         if isCode {
@@ -168,6 +194,7 @@ final class TextKitLayout {
                 fragment.draw(at: fragment.layoutFragmentFrame.origin, in: context)
                 return true
             }
+            drawStrikethroughs(in: context)
         }
         for rule in shapes.rules {
             context.setFillColor(rule.color.resolvedColor(with: traits).cgColor)
@@ -180,6 +207,51 @@ final class TextKitLayout {
                 context: context
             )
         }
+    }
+
+    /// Draws ``strikethroughs`` on the baselines of ``lines``.
+    ///
+    /// Without the fonts of its other scripts, a line can be less tall, so its baseline moves.
+    private func drawStrikethroughs(in context: CGContext) {
+        guard let layoutManager = strikethroughs?.layoutManager else {
+            return
+        }
+        var baselines = lines.map(\.baseline)[...]
+        layoutManager.enumerateTextLayoutFragments(
+            from: layoutManager.documentRange.location,
+            options: [.ensuresLayout]
+        ) { fragment in
+            for line in fragment.textLineFragments {
+                guard let baseline = baselines.popFirst() else {
+                    return false
+                }
+                let left = fragment.layoutFragmentFrame.minX + line.typographicBounds.minX
+                line.draw(at: CGPoint(x: left, y: baseline - line.glyphOrigin.y), in: context)
+            }
+            return true
+        }
+    }
+
+    /// Returns a text with only the strikethroughs of another one, or `nil` when it has none.
+    private static func strikethroughs(
+        of string: NSAttributedString
+    ) -> NSMutableAttributedString? {
+        let whole = NSRange(location: 0, length: string.length)
+        let struck = NSMutableAttributedString(attributedString: string)
+        var isStruck = false
+        string.enumerateAttributes(in: whole) { attributes, range, _ in
+            isStruck = isStruck || attributes[.strikethroughStyle] != nil
+            struck.addAttributes(
+                [
+                    .strikethroughColor: attributes[.foregroundColor] ?? UIColor.black,
+                    .foregroundColor: UIColor.clear,
+                ],
+                range: range
+            )
+        }
+        struck.removeAttribute(.backgroundColor, range: whole)
+        struck.removeAttribute(.underlineStyle, range: whole)
+        return isStruck ? struck : nil
     }
 
     /// Returns the UTF-16 offset of the first character of a line, or the length of the text past
