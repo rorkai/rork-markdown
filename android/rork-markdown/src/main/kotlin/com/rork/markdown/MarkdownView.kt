@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.ActionMode
+import android.view.ContextMenu
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PointerIcon
@@ -129,7 +130,7 @@ public class MarkdownView @JvmOverloads constructor(
     private val scrollAnchor = ScrollAnchor(this)
     private val cardScroll = CardScroll(this)
     private val textTaps = TextTaps(this)
-    private val textSelection = TextSelection(this)
+    internal val textSelection = TextSelection(this)
     private val afterLayout = ViewTreeObserver.OnGlobalLayoutListener(::finishLayout)
     private val beforeDrawing = ViewTreeObserver.OnPreDrawListener(::prepareFrame)
 
@@ -279,6 +280,10 @@ public class MarkdownView @JvmOverloads constructor(
      * `android.R.id.copy` and "Select all" with `android.R.id.selectAll` when the callback gets it.
      * If the callback handles an item, the view does nothing for it. Finishing the mode ends the
      * selection.
+     *
+     * A selection with a mouse has no toolbar on Android 14 and later. A right click opens a menu
+     * instead, to which an [OnCreateContextMenuListener][setOnCreateContextMenuListener] can add
+     * commands.
      *
      * ```kotlin
      * markdownView.setCustomSelectionActionModeCallback(object : ActionMode.Callback {
@@ -467,7 +472,9 @@ public class MarkdownView @JvmOverloads constructor(
         val save = canvas.save()
         canvas.translate(paddingLeft.toFloat(), textTop.toFloat())
         val stretch = if (picture == null && cardScroll.hasMoved) cardScroll.stretch else null
-        textSelection.draw(canvas, stretch?.let { cards.find(it::holds) }?.frame)
+        val isStretched = stretch?.isFinished == false && textSelection.hasText
+        val card = if (isStretched) cards.find(stretch::holds) else null
+        textSelection.draw(canvas, card?.frame)
         textTaps.draw(canvas)
         if (picture != null) {
             renderer.drawGlyphs(core, document.cardOffsets, picture, canvas)
@@ -566,7 +573,21 @@ public class MarkdownView @JvmOverloads constructor(
         if (!isFocused) textSelection.clear()
     }
 
-    /** Ends the selection with the back key, before the app sees it. */
+    /** Adds "Copy" and "Select all" to the menu of a right click on the text. */
+    override fun onCreateContextMenu(menu: ContextMenu) {
+        super.onCreateContextMenu(menu)
+        textSelection.onCreateContextMenu(menu)
+    }
+
+    /** Copies the selected text with the Copy key of a keyboard. */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
+        textSelection.onKeyDown(keyCode, event) || super.onKeyDown(keyCode, event)
+
+    /** Copies the selected text with Ctrl+C, and selects all of it with Ctrl+A. */
+    override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean =
+        textSelection.onKeyShortcut(keyCode, event) || super.onKeyShortcut(keyCode, event)
+
+    /** Ends the selection with the back key or Escape, before the app sees it. */
     override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean =
         textSelection.onKeyPreIme(keyCode, event) || super.onKeyPreIme(keyCode, event)
 

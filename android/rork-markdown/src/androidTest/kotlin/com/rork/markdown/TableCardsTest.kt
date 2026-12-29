@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
 import android.os.SystemClock
+import android.view.ContextMenu
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -345,6 +346,37 @@ internal class TableCardsTest {
         }
     }
 
+    /** The click comes while the table springs back, and its menu takes the rest of the touch. */
+    @Test
+    fun aRightClickLetsAStretchedTableGo() = withAnimations {
+        val view = viewOf(TABLE)
+        var menu: ContextMenu? = null
+        onMainThread {
+            view.setOnCreateContextMenuListener { opened, _, _ ->
+                opened.add("Open")
+                menu = opened
+            }
+        }
+        TestScreen(view).use { screen ->
+            fun picture() =
+                screen.pictureOf(screen.scrollView).let { Bitmap.createBitmap(it, 0, 0, it.width, 200) }
+            repeat(4) { screen.drag(-700f, 0f) }
+            screen.rest()
+            val unstretched = picture()
+            screen.frame {
+                screen.send(MotionEvent.ACTION_DOWN, 360f, 40f)
+                for (x in listOf(260f, 160f)) screen.send(MotionEvent.ACTION_MOVE, x, 40f)
+                screen.send(MotionEvent.ACTION_UP, 160f, 40f)
+                val click = rightClick(160f, 40f)
+                view.dispatchTouchEvent(click)
+                click.recycle()
+            }
+            screen.onScreen { menu!!.close() }
+            screen.rest()
+            assertTrue(unstretched.sameAs(picture()))
+        }
+    }
+
     /**
      * The highlight is higher than the letters, so each column that it covers shows its color. The
      * word is in a row without a color of its own.
@@ -519,6 +551,22 @@ internal class TableCardsTest {
         } finally {
             if (!wereEnabled) onMainThread { setScale.invoke(null, 0f) }
         }
+    }
+
+    private fun rightClick(left: Float, top: Float): MotionEvent {
+        val pointer = MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = MotionEvent.TOOL_TYPE_MOUSE
+        }
+        val place = MotionEvent.PointerCoords().apply {
+            x = left
+            y = top
+        }
+        val now = SystemClock.uptimeMillis()
+        return MotionEvent.obtain(
+            now, now, MotionEvent.ACTION_DOWN, 1, arrayOf(pointer), arrayOf(place), 0,
+            MotionEvent.BUTTON_SECONDARY, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0,
+        )
     }
 
     private fun wheelEvent(steps: Float, axis: Int, keys: Int): MotionEvent {

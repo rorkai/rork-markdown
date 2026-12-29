@@ -2,6 +2,7 @@ package com.rork.markdown.selection
 
 import android.annotation.SuppressLint
 import android.graphics.Canvas
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.view.Gravity
 import android.view.MotionEvent
@@ -47,6 +48,9 @@ internal class SelectionHandle(
     private val shortestSide = (SHORTEST_SIDE * resources.displayMetrics.density).roundToInt()
     private val location = IntArray(2)
 
+    /** What the handle covers in the window. */
+    private val frame = Rect()
+
     /** Whether the handle hangs to the left of the selection. */
     private var isAtLeft = true
 
@@ -85,6 +89,7 @@ internal class SelectionHandle(
         val place = textView.placeInWindow(x.toFloat(), y.toFloat())
         val left = place.x.roundToInt() - hotspot
         val top = place.y.roundToInt()
+        frame.set(left, top, left + measuredWidth, top + measuredHeight)
         if (popup.isShowing) {
             popup.update(left, top, -1, -1)
         } else {
@@ -95,6 +100,12 @@ internal class SelectionHandle(
     fun hide() {
         isHeld = false
         if (popup.isShowing) popup.dismiss()
+    }
+
+    /** Stops to draw the handle where it covers the magnifier, while a finger can still move it. */
+    fun makeRoomFor(magnifier: Rect?) {
+        val isCovering = magnifier != null && Rect.intersects(frame, magnifier)
+        visibility = if (isCovering) INVISIBLE else VISIBLE
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
