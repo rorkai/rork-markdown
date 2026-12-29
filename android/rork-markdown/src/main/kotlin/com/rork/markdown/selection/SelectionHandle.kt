@@ -18,12 +18,15 @@ import kotlin.math.roundToInt
  * It can therefore reach out of the view, and a touch on it does not reach the views around the
  * text.
  *
+ * @param canBeHeld Returns whether a finger can take the handle, which it cannot while another finger
+ *   holds the other one.
  * @param onDrag Runs when a finger takes the handle, moves it or lifts, with the place on the
  *   screen that the handle then points at.
  */
 @SuppressLint("ViewConstructor")
 internal class SelectionHandle(
     private val textView: View,
+    private val canBeHeld: () -> Boolean,
     private val onDrag: (action: Int, x: Float, y: Float) -> Unit,
 ) : View(textView.context) {
     private val popup =
@@ -87,6 +90,7 @@ internal class SelectionHandle(
     }
 
     fun hide() {
+        isHeld = false
         if (popup.isShowing) popup.dismiss()
     }
 
@@ -120,6 +124,7 @@ internal class SelectionHandle(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (!canBeHeld()) return false
                 isHeld = true
                 getLocationOnScreen(location)
                 touchX = event.rawX - location[0] - hotspot

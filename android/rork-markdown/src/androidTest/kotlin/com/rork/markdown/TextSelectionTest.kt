@@ -320,6 +320,24 @@ internal class TextSelectionTest {
         }
     }
 
+    /** The first tap takes most of the time that Android allows for the pause after it. */
+    @Test
+    fun aDoubleTapCountsFromTheEndOfTheFirstTap() = onMainThread {
+        val view = viewOf("One two")
+        val line = view.line(0)
+        val pause = ViewConfiguration.getDoubleTapTimeout().toLong()
+        var time = SystemClock.uptimeMillis()
+        val (down, up) = MotionEvent.ACTION_DOWN to MotionEvent.ACTION_UP
+        for (action in listOf(down, up, down)) {
+            val (x, y) = line.right - 4f to line.exactCenterY()
+            val event = MotionEvent.obtain(time, time, action, x, y, 0)
+            view.dispatchTouchEvent(event)
+            event.recycle()
+            time += pause - 100
+        }
+        assertEquals("two", view.selectedText)
+    }
+
     /** The finger that selects lifts first, and the other one then moves away. */
     @Test
     fun anotherFingerDoesNotTakeOverTheSelection() {

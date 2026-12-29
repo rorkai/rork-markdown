@@ -48,7 +48,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     private val visible = Rect()
 
     /** The handles at the start and at the end, which are made for the first selection. */
-    private val handles by
+    private val handles: List<SelectionHandle> by
         lazy(LazyThreadSafetyMode.NONE) { listOf(false, true).map(::handle) }
 
     /** Whether anything is selected, as far as the view shows it. */
@@ -83,10 +83,12 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     /** Whether the latest press came from a mouse. */
     private var isMousePress = false
 
-    /** The place and the time of the latest press on the screen. */
+    /** The place of the latest press on the screen. */
     private var pressX = 0f
     private var pressY = 0f
-    private var pressTime = 0L
+
+    /** When the latest touch ended, from which the pause before the next tap counts. */
+    private var releaseTime = 0L
 
     /** The place on the screen that the finger last moved an end of the selection to. */
     private var dragX = 0f
@@ -149,6 +151,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
             MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> {
                 val (hadTouch, wasSelecting) = hasTouch to isSelecting
                 val isTap = isPressed && event.actionMasked == MotionEvent.ACTION_UP
+                releaseTime = event.eventTime
                 if (isTap) forgetTouch() else leave()
                 if (wasSelecting) showControls() else if (isTap) clear()
                 if (wasSelecting && isTap && tapCount > 1 && view.isClickable) view.performClick()
@@ -325,12 +328,11 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         val isMouse = event.isFromSource(InputDevice.SOURCE_MOUSE)
         if (isMouse && event.buttonState and MotionEvent.BUTTON_PRIMARY == 0) return
         val isNear = hypot(event.rawX - pressX, event.rawY - pressY) <= doubleTapSlop
-        val isSoon = event.eventTime - pressTime <= ViewConfiguration.getDoubleTapTimeout()
+        val isSoon = event.eventTime - releaseTime <= ViewConfiguration.getDoubleTapTimeout()
         tapCount = if (isOnTarget) 0 else if (isNear && isSoon) tapCount + 1 else 1
         pointer = event.getPointerId(0)
         pressX = event.rawX
         pressY = event.rawY
-        pressTime = event.eventTime
         isPressed = true
         isMousePress = isMouse
         if (isMouse) view.parent?.requestDisallowInterceptTouchEvent(true)
@@ -371,6 +373,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
             isUsed = true
             return
         }
+        tapCount = 0
         start(SelectionUnit.WORD, isMouse = false)
         if (isSelecting) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
@@ -422,8 +425,8 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         view.invalidate()
     }
 
-    private fun handle(isEnd: Boolean) =
-        SelectionHandle(view) { action, x, y ->
+    private fun handle(isEnd: Boolean): SelectionHandle =
+        SelectionHandle(view, { handles.none(SelectionHandle::isHeld) }) { action, x, y ->
             when (action) {
                 MotionEvent.ACTION_DOWN -> core?.grabHandle(isEnd)
                 MotionEvent.ACTION_MOVE -> drag(x, y)
