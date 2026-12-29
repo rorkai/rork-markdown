@@ -136,6 +136,8 @@ struct Document {
     has_formula: bool,
     /// What the document knows about its images, or `None` when they show their alternative texts.
     images: Option<ImageSizes>,
+    /// The number of the app's loader of images, which grows with each new one.
+    image_loader: u32,
 }
 
 /// The layout of a document at one width and in one style.
@@ -163,6 +165,7 @@ impl Document {
             pressed_task: None,
             has_formula: false,
             images: None,
+            image_loader: 0,
         }
     }
 
@@ -285,7 +288,7 @@ impl Document {
 
     /// Drops the layout for one in a style, which the first layout of the document does at a width.
     fn start_over(&mut self, fonts: &FontState, sizes: &Sizes, width: f64) -> Result<(), Failure> {
-        let elements = Elements::new(fonts, sizes, self.images.clone()).ok_or_else(|| {
+        let elements = Elements::new(fonts, sizes, self.images_to_size()).ok_or_else(|| {
             Failure::IllegalState("The core cannot read the fonts of the system.".to_owned())
         })?;
         if let Some(shown) = &mut self.shown {

@@ -16,7 +16,6 @@ use rork_markdown_layout::element_layout::{
 };
 use rork_markdown_layout::font_state::{ElementText, FormulaFonts};
 use rork_markdown_layout::fragment::{FragmentLines, LineStart, RowMetrics, TextRun};
-use rork_markdown_layout::images::ImageSizes;
 use rork_markdown_layout::math::TextFonts;
 use rork_markdown_layout::style::{FontTraits, LayoutStyle, StyleFont};
 use rork_markdown_layout::table::{TableColumns, TableMeasures};
@@ -106,7 +105,7 @@ impl Elements {
     /// Returns `None` when the core cannot read a font of the style.
     ///
     /// Without `images`, every image shows its alternative text.
-    pub fn new(fonts: &FontState, sizes: &Sizes, images: Option<ImageSizes>) -> Option<Self> {
+    pub fn new(fonts: &FontState, sizes: &Sizes, images: Option<Images>) -> Option<Self> {
         let mut found = Vec::new();
         let mut font = |number: u32| {
             let font = style_font(fonts, sizes, number, FontTraits::default())?;
@@ -133,7 +132,7 @@ impl Elements {
                 sizes: sizes.clone(),
                 found,
                 formula_fonts: Vec::new(),
-                images: images.map(Images::new),
+                images,
             },
             columns: None,
             stop: Stop::Never,
@@ -146,8 +145,8 @@ impl Elements {
     }
 
     /// Lays out the images from now on with what the document knows about them.
-    pub fn set_images(&mut self, images: Option<ImageSizes>) {
-        self.style_fonts.images = images.map(Images::new);
+    pub fn set_images(&mut self, images: Option<Images>) {
+        self.style_fonts.images = images;
     }
 
     /// Returns whether the elements lay out in the fonts of a state and in some sizes.
@@ -417,12 +416,9 @@ impl ElementHost for Elements {
             let groups = drawing::line_groups(&layout);
             if table.is_none() {
                 formulas = WideFormula::all_in(&layout, &groups);
-                let known = self
-                    .style_fonts
-                    .images
-                    .as_ref()
-                    .map_or(&[][..], Images::all);
-                images = PlacedImage::all_in(known, &layout, &groups);
+                if let Some(known) = &self.style_fonts.images {
+                    images = PlacedImage::all_in(known, &layout, &groups);
+                }
             }
             drawing::draw_text(
                 &mut drawing,

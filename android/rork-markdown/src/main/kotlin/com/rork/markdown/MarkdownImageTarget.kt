@@ -5,9 +5,9 @@ import android.graphics.drawable.Drawable
 /**
  * The place of an image in a [MarkdownView], to which a [MarkdownImageLoader] gives the picture.
  *
- * All of its members belong on the main thread, and a call on another thread throws an
- * [IllegalStateException]. Once the view closed what [MarkdownImageLoader.load] returned, the target
- * ignores what it gets.
+ * The [drawable] and [showAlternativeText] belong on the main thread, and a call on another thread
+ * throws an [IllegalStateException]. The size can be read on any thread. Once the view closed what
+ * [MarkdownImageLoader.load] returned, the target ignores what it gets.
  */
 public interface MarkdownImageTarget {
     /**
@@ -27,8 +27,8 @@ public interface MarkdownImageTarget {
     /**
      * The picture, or `null` for an empty box.
      *
-     * The app can set a placeholder first and replace it later, and it can set its own picture for a
-     * failure. The view draws the picture as large as it fits into the box, and starts and stops an
+     * The app can set a placeholder first and replace it later, and it can set its own picture for
+     * a failure. The view draws the picture as large as it fits into the box, and starts and stops an
      * animated one.
      *
      * A `Drawable` has room for one place at a time, so each target needs one of its own. The

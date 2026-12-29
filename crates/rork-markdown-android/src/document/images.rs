@@ -8,6 +8,7 @@ use rork_markdown_layout::images::ImageSizes;
 use super::{Document, count, text, with_document};
 use crate::call;
 use crate::drawing::whole;
+use crate::images::Images;
 use crate::jni::{NativeMethod, RawEnvironment, Reference};
 
 /// Returns the functions that `CoreLibrary` declares for the images of a document.
@@ -21,10 +22,12 @@ pub fn functions() -> [NativeMethod; 4] {
 }
 
 impl Document {
-    /// Gives every image a box, or shows the alternative texts of all of them.
+    /// Gives every image a box in the size of another loader, or shows the alternative texts of all
+    /// of them.
     ///
-    /// The app then sizes its images in another way, so the document forgets which ones failed.
+    /// The document forgets which images failed.
     fn show_images(&mut self, shows_images: bool) {
+        self.image_loader = self.image_loader.wrapping_add(1);
         self.images = shows_images.then(ImageSizes::default);
         self.follow_images();
     }
@@ -48,10 +51,17 @@ impl Document {
         }
     }
 
+    /// Returns what a layout knows about the images, or `None` when they show their alternative
+    /// texts.
+    pub(super) fn images_to_size(&self) -> Option<Images> {
+        Some(Images::new(self.images.clone()?, self.image_loader))
+    }
+
     /// Lets the paragraphs with images wait for another layout.
     fn follow_images(&mut self) {
+        let images = self.images_to_size();
         if let Some(shown) = &mut self.shown {
-            shown.elements.set_images(self.images.clone());
+            shown.elements.set_images(images);
             let mut elements = ElementLayouts::new(&mut shown.elements);
             let change = shown.layout.images_changed(&mut elements);
             shown.follow(change);
@@ -59,6 +69,9 @@ impl Document {
     }
 
     /// Returns the images whose boxes overlap some heights, from top to bottom.
+    ///
+    /// A paragraph keeps its boxes until it has another layout. Those that an earlier loader sized
+    /// are left out, because the current one may not want to load their images.
     ///
     /// Their number comes first in 32 bits, with its highest byte first. Then follow the bytes of
     /// each [`PlacedImage`](crate::images::PlacedImage).
@@ -68,7 +81,8 @@ impl Document {
         if let Some(shown) = &self.shown {
             for place in shown.layout.fragments(heights.clone()) {
                 let top = f64::from(whole(place.top));
-                for image in &place.fragment.value.images {
+                let images_there = place.fragment.value.images.iter();
+                for image in images_there.filter(|image| image.loader == self.image_loader) {
                     let frame = image.frame;
                     if top + frame.top < heights.end && top + frame.bottom > heights.start {
                         image.write(place.id.block, place.top, &mut images);

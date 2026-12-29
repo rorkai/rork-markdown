@@ -88,12 +88,12 @@ internal class LoadedImage(
 
     /**
      * Moves the image to a box of another layout, and returns whether its picture is large enough
-     * for that and has the same address.
+     * for that and still the one that the app would load.
      */
     fun moveTo(place: PlacedImage): Boolean {
         val next = place.frame
-        val isSame = place.image.source == image.source
-        if (!isSame || next.width() > maxWidth || next.height() > maxHeight) return false
+        if (next.width() > maxWidth || next.height() > maxHeight) return false
+        if (!place.image.hasSamePictureAs(image)) return false
         val hasNewSize = next.width() != frame.width() || next.height() != frame.height()
         frame = next
         if (hasNewSize) {
@@ -112,9 +112,10 @@ internal class LoadedImage(
     /**
      * Draws the picture in the box, on a canvas that starts at the top left corner of the text.
      *
-     * The canvas of a window throws for a bitmap that takes too much memory, and it does so with a
-     * plain [RuntimeException]. The image then fails. Any other exception is a mistake in the
-     * drawable of the app and goes on.
+     * The canvas of a window throws a plain [RuntimeException] for a bitmap that takes too much
+     * memory. The image then fails. It also fails for a bitmap that the app recycled, because
+     * Android throws the same there and only the words of the exception differ. An exception of
+     * another type is a mistake in the drawable of the app and goes on.
      */
     fun draw(canvas: Canvas) {
         val drawable = drawable ?: return
@@ -122,14 +123,10 @@ internal class LoadedImage(
         canvas.translate(frame.left.toFloat(), frame.top.toFloat())
         try {
             if (canvas.isHardwareAccelerated) {
-                if (!isRecorded || !node.hasDisplayList()) record(drawable)
-                canvas.drawRenderNode(node)
+                drawInWindow(canvas, drawable)
             } else {
                 drawable.draw(canvas)
             }
-        } catch (exception: RuntimeException) {
-            if (exception.javaClass != RuntimeException::class.java) throw exception
-            refuse(drawable, exception)
         } finally {
             canvas.restoreToCount(save)
         }
@@ -143,7 +140,7 @@ internal class LoadedImage(
         onFailed(image)
     }
 
-    /** Lets go of the picture and ends the work of the app for it. Closing it again does nothing. */
+    /** Lets go of the picture and ends the work of the app for it. A second call does nothing. */
     override fun close() {
         if (isClosed) return
         drawable = null
@@ -158,6 +155,16 @@ internal class LoadedImage(
         onChanged()
     }
 
+    private fun drawInWindow(canvas: Canvas, drawable: Drawable) {
+        try {
+            if (!isRecorded || !node.hasDisplayList()) record(drawable)
+            canvas.drawRenderNode(node)
+        } catch (exception: RuntimeException) {
+            if (exception.javaClass != RuntimeException::class.java) throw exception
+            refuse(drawable, exception)
+        }
+    }
+
     private fun record(drawable: Drawable) {
         node.setPosition(0, 0, frame.width(), frame.height())
         val canvas = node.beginRecording()
@@ -169,13 +176,13 @@ internal class LoadedImage(
         }
     }
 
-    /** Drops a picture that the canvas does not draw, and fails once the view has drawn the rest. */
+    /** Drops a picture that the canvas does not draw, and fails after the view has drawn the rest. */
     private fun refuse(drawable: Drawable, reason: RuntimeException) {
         val (width, height) = drawable.intrinsicWidth to drawable.intrinsicHeight
         Log.w(
             "RorkMarkdown",
-            "Android cannot draw the image ${image.source} with $width x $height pixels. " +
-                "Load it with at most $maxWidth x $maxHeight pixels.",
+            "The window cannot draw the image ${image.source} with $width x $height pixels. " +
+                "It needs at most $maxWidth x $maxHeight pixels.",
             reason,
         )
         this.drawable = null
@@ -196,6 +203,17 @@ internal class LoadedImage(
         val top = (frame.height() - fittedHeight) / 2
         drawable.setBounds(left, top, left + fittedWidth, top + fittedHeight)
     }
+
+    /**
+     * Returns whether the app would load the same picture for two images.
+     *
+     * The link around an image can arrive after the image and does not change the picture.
+     */
+    private fun MarkdownImage.hasSamePictureAs(other: MarkdownImage): Boolean =
+        source == other.source &&
+            alternativeText == other.alternativeText &&
+            title == other.title &&
+            isAlone == other.isAlone
 
     private fun play(drawable: Drawable) {
         drawable.setVisible(isVisible, false)

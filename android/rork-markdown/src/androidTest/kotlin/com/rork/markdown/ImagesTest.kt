@@ -327,6 +327,41 @@ internal class ImagesTest {
         }
     }
 
+    /** The text keeps the boxes of the loader before until it has another layout. */
+    @Test
+    fun aLoaderGetsOnlyImagesThatItSized() {
+        val view = viewInWindow((0 until 60).joinToString("\n\n") { "Text $it\n\n![Words]($it)" })
+        TestScreen(view).use { screen ->
+            screen.rest()
+            val other = TestLoader("other")
+            for (hidden in 0 until 60 step 2) other.sizes["$hidden"] = Size(0, 0)
+            screen.frame { view.imageLoader = other }
+            screen.rest()
+            val loaded = screen.onScreen { other.loads.map { it.image.source.toInt() } }
+            assertTrue(loaded.isNotEmpty())
+            assertEquals(emptyList(), loaded.filter { it % 2 == 0 })
+        }
+    }
+
+    /** The app can choose another picture for an image between words than for one on its own. */
+    @Test
+    fun anImageLoadsAgainWhenTextFollowsIt() {
+        val view = viewInWindow("[![](linked)")
+        TestScreen(view).use { screen ->
+            screen.rest()
+            screen.frame { view.document!!.append("](https://example.com)\n\n![](image)") }
+            screen.rest()
+            assertEquals(2, screen.onScreen { loader.loads.size })
+            screen.frame { view.document!!.append(" and words") }
+            screen.rest()
+            assertEquals(listOf("linked", "image"), screen.onScreen { loader.open })
+            assertEquals(
+                listOf(true, true, false),
+                screen.onScreen { loader.loads.map { it.image.isAlone } },
+            )
+        }
+    }
+
     @Test
     fun aWorkerAsksTheLoaderForSizes() {
         val threads = mutableSetOf<Thread>()

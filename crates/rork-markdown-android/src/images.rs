@@ -15,13 +15,20 @@ use crate::drawing::{self, Frame, whole};
 #[derive(Clone, Default)]
 pub struct Images {
     sizes: ImageSizes,
+    /// The number of the loader that gives the sizes.
+    loader: u32,
     /// The element whose images were read last.
     read: Option<(Arc<TextElement>, Arc<[Image]>)>,
 }
 
 impl Images {
-    pub fn new(sizes: ImageSizes) -> Self {
-        Self { sizes, read: None }
+    /// `loader` is the number that the document gave the loader of the app.
+    pub fn new(sizes: ImageSizes, loader: u32) -> Self {
+        Self {
+            sizes,
+            loader,
+            read: None,
+        }
     }
 
     /// Reads the images of an element, for which [`box_of`](Self::box_of) then answers.
@@ -61,19 +68,23 @@ impl Images {
 #[derive(Clone)]
 pub struct PlacedImage {
     pub image: Image,
+    /// The number of the loader that sized the image, and that no other loader has.
+    pub loader: u32,
     /// The box in whole pixels from the top left corner of the element.
     pub frame: Frame,
 }
 
 impl PlacedImage {
-    /// Returns those of some images that have a box in the layout of their element.
+    /// Returns those of the images read last that have a box in the layout of their element.
     ///
     /// `groups` are the line groups of the element's paragraphs.
     pub fn all_in(
-        images: &[Image],
+        images: &Images,
         layout: &ElementLayout,
         groups: &[CheckedLineGroups<'_>],
     ) -> Box<[Self]> {
+        let loader = images.loader;
+        let images = images.all();
         let mut placed = Vec::new();
         if images.is_empty() {
             return Box::default();
@@ -99,6 +110,7 @@ impl PlacedImage {
                     let height = f64::from(inline_box.height + inline_box.depth);
                     placed.push(Self {
                         image: images[index].clone(),
+                        loader,
                         frame: Frame {
                             left,
                             top,
