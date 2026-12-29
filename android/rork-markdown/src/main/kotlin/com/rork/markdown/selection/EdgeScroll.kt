@@ -19,7 +19,11 @@ import kotlin.math.roundToInt
  */
 internal class EdgeScroll(private val view: MarkdownView, private val onScroll: () -> Unit) {
     private val step = Runnable(::scroll)
+
+    /** The part of the view that shows, in the places of its content, which the app can scroll. */
     private val visible = Rect()
+    private val bottom: Int
+        get() = view.scrollY + view.height
     private val density = view.resources.displayMetrics.density
 
     /** The height on the screen that the finger points at. */
@@ -69,15 +73,15 @@ internal class EdgeScroll(private val view: MarkdownView, private val onScroll: 
     private fun show(pixels: Int) {
         val list = view.scrollingParent() as? AbsListView
         if (list != null) {
-            val (above, below) = visible.top to view.height - visible.bottom
+            val (above, below) = visible.top - view.scrollY to bottom - visible.bottom
             return list.scrollListBy(pixels.coerceIn(-above, below))
         }
         if (pixels > 0) {
-            val end = min(visible.bottom + pixels, view.height)
+            val end = min(visible.bottom + pixels, bottom)
             visible.top = end - 1
             visible.bottom = end
         } else {
-            visible.top = max(visible.top + pixels, 0)
+            visible.top = max(visible.top + pixels, view.scrollY)
             visible.bottom = visible.top + 1
         }
         view.requestRectangleOnScreen(visible, true)
@@ -89,13 +93,13 @@ internal class EdgeScroll(private val view: MarkdownView, private val onScroll: 
      */
     private fun speed(): Float {
         if (!view.getLocalVisibleRect(visible)) return 0f
-        val y = view.placeFromScreen(0f, screenY).y
+        val y = view.placeFromScreen(0f, screenY).y + view.scrollY
         val edge = min(EDGE * density, visible.height() / 4f)
         val above = ((visible.top + edge - y) / edge).coerceIn(0f, 1f)
         val below = ((y - visible.bottom + edge) / edge).coerceIn(0f, 1f)
         return when {
-            above > 0 && visible.top > 0 -> -above * HIGHEST_SPEED * density
-            below > 0 && visible.bottom < view.height -> below * HIGHEST_SPEED * density
+            above > 0 && visible.top > view.scrollY -> -above * HIGHEST_SPEED * density
+            below > 0 && visible.bottom < bottom -> below * HIGHEST_SPEED * density
             else -> 0f
         }
     }

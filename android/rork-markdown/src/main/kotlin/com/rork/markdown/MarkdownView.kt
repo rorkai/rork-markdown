@@ -466,7 +466,8 @@ public class MarkdownView @JvmOverloads constructor(
         val renderer = renderer()
         val save = canvas.save()
         canvas.translate(paddingLeft.toFloat(), textTop.toFloat())
-        textSelection.draw(canvas)
+        val stretch = if (picture == null && cardScroll.hasMoved) cardScroll.stretch else null
+        textSelection.draw(canvas, stretch?.let { cards.find(it::holds) }?.frame)
         textTaps.draw(canvas)
         if (picture != null) {
             renderer.drawGlyphs(core, document.cardOffsets, picture, canvas)
@@ -474,8 +475,8 @@ public class MarkdownView @JvmOverloads constructor(
         } else {
             renderer.follow(windowHeights(), core.height)
             val offsets = document.cardOffsets
-            val stretch = if (cardScroll.hasMoved) cardScroll.stretch else null
-            val isUnfinished = renderer.draw(core, offsets, stretch, width, canvas)
+            val isUnfinished =
+                renderer.draw(core, offsets, stretch, width, canvas) { textSelection.draw(it) }
             if (isUnfinished) postInvalidateOnAnimation()
             cardScroll.drawBar(offsets, core.height, canvas)
         }

@@ -345,6 +345,42 @@ internal class TableCardsTest {
         }
     }
 
+    /**
+     * The highlight is higher than the letters, so each column that it covers shows its color. The
+     * word is in a row without a color of its own.
+     */
+    @Test
+    fun theHighlightStretchesWithTheTable() = withAnimations {
+        val view = viewOf(TABLE)
+        TestScreen(view).use { screen ->
+            fun highlight(): List<Int> {
+                val picture = screen.pictureOf(screen.scrollView)
+                val rows = 0 until min(picture.height, 400)
+                return (0 until picture.width).filter { x ->
+                    rows.any { y -> picture.getPixel(x, y) == Color.YELLOW }
+                }
+            }
+            repeat(4) { screen.drag(-700f, 0f) }
+            screen.rest()
+            val row = 75 * view.resources.displayMetrics.density
+            repeat(2) {
+                screen.frame {
+                    screen.send(MotionEvent.ACTION_DOWN, 600f, row)
+                    screen.send(MotionEvent.ACTION_UP, 600f, row)
+                }
+            }
+            screen.rest()
+            val unstretched = highlight()
+            assertTrue(unstretched.isNotEmpty())
+            screen.frame {
+                screen.send(MotionEvent.ACTION_DOWN, 360f, 40f)
+                for (x in listOf(260f, 160f)) screen.send(MotionEvent.ACTION_MOVE, x, 40f)
+            }
+            screen.rest()
+            assertNotEquals(unstretched, highlight())
+        }
+    }
+
     /** A software layer cannot stretch, and a stretch that never ends would take every later tap. */
     @Test
     fun aDragPastTheEndLeavesTapsToAViewWithASoftwareLayer() = withAnimations {

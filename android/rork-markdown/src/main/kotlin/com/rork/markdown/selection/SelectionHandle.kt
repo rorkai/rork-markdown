@@ -54,6 +54,9 @@ internal class SelectionHandle(
     private var touchX = 0f
     private var touchY = 0f
 
+    /** The finger that holds the handle, while others can touch it too. */
+    private var pointer = 0
+
     /** Whether a finger holds the handle. */
     var isHeld = false
         private set
@@ -126,14 +129,28 @@ internal class SelectionHandle(
             MotionEvent.ACTION_DOWN -> {
                 if (!canBeHeld()) return false
                 isHeld = true
+                pointer = event.getPointerId(0)
                 getLocationOnScreen(location)
                 touchX = event.rawX - location[0] - hotspot
                 touchY = event.rawY - location[1] + LIFT * resources.displayMetrics.density
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> isHeld = false
+            MotionEvent.ACTION_POINTER_UP ->
+                if (event.getPointerId(event.actionIndex) == pointer) letGo()
+            MotionEvent.ACTION_CANCEL -> letGo()
         }
-        onDrag(event.actionMasked, event.rawX - touchX, event.rawY - touchY)
+        if (!isHeld) return true
+        if (event.actionMasked == MotionEvent.ACTION_UP) isHeld = false
+        val index = event.findPointerIndex(pointer)
+        if (index < 0) return true
+        onDrag(event.actionMasked, event.getRawX(index) - touchX, event.getRawY(index) - touchY)
         return true
+    }
+
+    /** Ends the drag without another place, because a canceled touch can come without its finger. */
+    private fun letGo() {
+        if (!isHeld) return
+        isHeld = false
+        onDrag(MotionEvent.ACTION_UP, 0f, 0f)
     }
 
     private fun drawable(attribute: Int): Drawable? {

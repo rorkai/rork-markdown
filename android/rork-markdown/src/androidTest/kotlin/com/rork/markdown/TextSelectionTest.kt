@@ -17,12 +17,14 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.inspector.WindowInspector
 import android.widget.ArrayAdapter
 import android.widget.FrameLayout
 import android.widget.ListView
 import android.widget.ScrollView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import com.rork.markdown.selection.SelectionHandle
 import com.rork.markdown.selection.SelectionUnit
 import com.rork.markdown.selection.copyText
 import kotlin.test.Test
@@ -322,6 +324,75 @@ internal class TextSelectionTest {
         }
     }
 
+    /** The finger that holds the handle lifts first, and the other one then moves away. */
+    @Test
+    fun aHandleStaysWithItsFinger() = onMainThread {
+        val actions = mutableListOf<Int>()
+        val handle = SelectionHandle(viewOf("One"), { true }) { action, _, _ -> actions += action }
+        val places = listOf(20 to 20, 40 to 40)
+        val second = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+        val touches =
+            listOf(
+                MotionEvent.ACTION_DOWN to listOf(0),
+                MotionEvent.ACTION_POINTER_DOWN or second to listOf(0, 1),
+                MotionEvent.ACTION_POINTER_UP to listOf(0, 1),
+                MotionEvent.ACTION_MOVE to listOf(1),
+                MotionEvent.ACTION_UP to listOf(1),
+            )
+        for ((action, fingers) in touches) {
+            val touched = fingers.map(places::get)
+            val event = event(action, fingers, touched, InputDevice.SOURCE_TOUCHSCREEN)
+            handle.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        assertEquals(1, actions.count { it == MotionEvent.ACTION_UP })
+        assertEquals(MotionEvent.ACTION_UP, actions.last())
+        assertFalse(MotionEvent.ACTION_MOVE in actions)
+    }
+
+    /** Android cancels a touch with an event about the first finger, also when another one is down. */
+    @Test
+    fun aHandleLetsGoWhenItsTouchIsCanceled() = onMainThread {
+        val actions = mutableListOf<Int>()
+        val handle = SelectionHandle(viewOf("One"), { true }) { action, _, _ -> actions += action }
+        for ((action, finger) in listOf(MotionEvent.ACTION_DOWN to 1, MotionEvent.ACTION_CANCEL to 0)) {
+            val place = listOf(20 to 20)
+            val event = event(action, listOf(finger), place, InputDevice.SOURCE_TOUCHSCREEN)
+            handle.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP), actions)
+    }
+
+    /** The app scrolls the view itself, by less than what lies above the word. */
+    @Test
+    fun aHandleShowsInAViewThatIsScrolledItself() {
+        val view = viewInWindow("Text\n\n".repeat(10))
+        TestScreen(view).use { screen ->
+            val line = screen.onScreen { view.line(6) }
+            screen.frame { view.scrollTo(0, line.top - 100) }
+            screen.onScreen { repeat(2) { view.tap(line.centerX(), 100 + line.height() / 2) } }
+            screen.rest()
+            assertEquals("Text", screen.onScreen(view::selectedText))
+            val handles = screen.onScreen {
+                WindowInspector.getGlobalWindowViews()
+                    .filterIsInstance<ViewGroup>()
+                    .count { window -> window.children().any { it is SelectionHandle } }
+            }
+            assertEquals(2, handles)
+        }
+    }
+
+    @Test
+    fun aMouseThatIsLetGoSelectsUpToThere() = onMainThread {
+        val view = viewOf("aaaaaaaa")
+        val line = view.line(0)
+        val mouse = InputDevice.SOURCE_MOUSE
+        view.touch(MotionEvent.ACTION_DOWN, line.left, line.centerY(), mouse)
+        view.touch(MotionEvent.ACTION_UP, line.right, line.centerY(), mouse)
+        assertEquals("aaaaaaaa", view.selectedText)
+    }
+
     @Test
     fun anAppCanCloseTheDocumentWhenItsSelectionEnds() {
         val view = viewInWindow("One two")
@@ -430,6 +501,12 @@ internal class TextSelectionTest {
                 { it.document = MarkdownDocument("Two") },
                 { it.document!!.text = "Two" },
                 { it.isEnabled = false },
+                { view ->
+                    view.setOnLongClickListener {
+                        view.isTextSelectable = false
+                        false
+                    }
+                },
             )
         for (change in changes) {
             val view = viewInWindow("One")
@@ -623,6 +700,8 @@ internal class TextSelectionTest {
                 }
             }
     }
+
+    private fun ViewGroup.children(): List<View> = List(childCount, ::getChildAt)
 
     /** Commands that an app adds to the toolbar. */
     private class Commands : ActionMode.Callback {

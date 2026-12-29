@@ -149,6 +149,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
             MotionEvent.ACTION_POINTER_DOWN -> if (!hasTouch) leave()
             MotionEvent.ACTION_POINTER_UP -> liftFinger(event)
             MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> {
+                if (event.actionMasked == MotionEvent.ACTION_UP) move(event)
                 val (hadTouch, wasSelecting) = hasTouch to isSelecting
                 val isTap = isPressed && event.actionMasked == MotionEvent.ACTION_UP
                 releaseTime = event.eventTime
@@ -263,9 +264,17 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         toolbar.follow()
     }
 
-    /** Colors the selected text, on a canvas that starts at the top left corner of the text. */
-    fun draw(canvas: Canvas) {
-        for (frame in areas?.frames ?: return) canvas.drawRect(frame, paint)
+    /**
+     * Colors the selected text, on a canvas that starts at the top left corner of the text.
+     *
+     * @param card The frame of a card that draws its part itself because it is stretched, or `null`.
+     */
+    fun draw(canvas: Canvas, card: RectF? = null) {
+        val frames = areas?.frames ?: return
+        val untouched = canvas.save()
+        if (card != null) canvas.clipOutRect(card)
+        for (frame in frames) canvas.drawRect(frame, paint)
+        canvas.restoreToCount(untouched)
     }
 
     private fun end() {
@@ -373,6 +382,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
             isUsed = true
             return
         }
+        if (!isPressed || !canSelect) return
         tapCount = 0
         start(SelectionUnit.WORD, isMouse = false)
         if (isSelecting) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -430,7 +440,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
             when (action) {
                 MotionEvent.ACTION_DOWN -> core?.grabHandle(isEnd)
                 MotionEvent.ACTION_MOVE -> drag(x, y)
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> showControls()
+                MotionEvent.ACTION_UP -> showControls()
             }
         }
 
@@ -438,6 +448,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     private fun moveHandles() {
         val areas = areas
         val isVisible = view.getLocalVisibleRect(visible)
+        visible.offset(-view.scrollX, -view.scrollY)
         visible.inset(-1, -1)
         for ((handle, end) in handles zip listOf(areas?.start, areas?.end)) {
             val x = view.viewX(end?.x ?: 0)
