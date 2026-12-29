@@ -1,19 +1,24 @@
 package com.rork.markdown
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
 import android.os.SystemClock
+import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
+import android.widget.FrameLayout
 import android.widget.ListView
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rork.markdown.drawing.DocumentPlaces.Card
 import kotlin.math.abs
+import kotlin.math.min
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -229,6 +234,38 @@ internal class TableCardsTest {
         }
     }
 
+    /** The page moves by more than a finger can during a tap, as when text follows below. */
+    @Test
+    fun aFingerThatStaysTapsAndDragsAlsoWhenThePageMoves() {
+        for (scale in listOf(1f, 0.5f)) {
+            var clicks = 0
+            val view = viewOf(TABLE + "\n\nText".repeat(60))
+            onMainThread {
+                view.setOnClickListener { clicks++ }
+                view.pivotX = 0f
+                view.pivotY = 0f
+                view.scaleX = scale
+                view.scaleY = scale
+            }
+            TestScreen(view).use { screen ->
+                fun scrollPage() = screen.frame { screen.scrollView.scrollBy(0, 40) }
+                fun touch(action: Int, x: Float, y: Float) = screen.touch(action, x * scale, y * scale)
+
+                touch(MotionEvent.ACTION_DOWN, 360f, 150f)
+                scrollPage()
+                touch(MotionEvent.ACTION_MOVE, 360f, 150f)
+                touch(MotionEvent.ACTION_UP, 360f, 150f)
+                screen.rest()
+                assertEquals(1, clicks, "$scale")
+
+                touch(MotionEvent.ACTION_DOWN, 360f, 100f)
+                scrollPage()
+                for (x in listOf(340f, 300f, 260f)) touch(MotionEvent.ACTION_MOVE, x, 100f)
+                assertTrue(screen.onScreen { view.offset() } > 0, "$scale")
+            }
+        }
+    }
+
     @Test
     fun theNextViewOfADocumentShowsTheTableAtItsPlace() {
         val view = viewOf(TABLE)
@@ -240,6 +277,150 @@ internal class TableCardsTest {
             screen.onScreen { next.document = view.document }
             screen.show(width = 500) { it.scrollViewOf(next) }
             assertEquals(offset, screen.onScreen { next.offset() })
+        }
+    }
+
+    /**
+     * The scroll bar lies on the last pixels of the card, so the pictures leave these out. The long
+     * table is higher than the largest bitmap that a device can stretch. The window has to come to
+     * rest while the finger holds the stretch, and after a finger that took its stretch back.
+     */
+    @Test
+    fun aDragPastTheEndStretchesTheTableUntilTheFingerLetsGo() = withAnimations {
+        val longTable = TABLE.trimEnd() + "\n| Local | 7 | 19:10 | 20:02 | 21 | Yes |".repeat(400)
+        for ((table, direction) in listOf(TABLE to 1, ARABIC_TABLE to -1, longTable to 1)) {
+            val view = viewOf(table)
+            TestScreen(view).use { screen ->
+                screen.rest()
+                val height = min(screen.onScreen { view.card() }.frame.bottom.toInt() - 60, 900)
+                fun picture() =
+                    screen.pictureOf(screen.scrollView).let {
+                        Bitmap.createBitmap(it, 0, 0, it.width, height)
+                    }
+                repeat(4) { screen.drag(-700f * direction, 0f) }
+                screen.rest()
+                val end = screen.onScreen { view.offset() }
+                val unstretched = picture()
+
+                screen.touch(MotionEvent.ACTION_DOWN, 360f, 40f)
+                for (x in listOf(260f, 160f)) {
+                    screen.touch(MotionEvent.ACTION_MOVE, 360f + (x - 360f) * direction, 40f)
+                }
+                screen.rest()
+                assertFalse(unstretched.sameAs(picture()))
+                assertEquals(end, screen.onScreen { view.offset() })
+                screen.touch(MotionEvent.ACTION_UP, 160f, 40f)
+                screen.rest()
+                assertTrue(unstretched.sameAs(picture()))
+
+                screen.touch(MotionEvent.ACTION_DOWN, 360f, 40f)
+                for (x in listOf(260f, 460f)) {
+                    screen.touch(MotionEvent.ACTION_MOVE, 360f + (x - 360f) * direction, 40f)
+                }
+                screen.touch(MotionEvent.ACTION_UP, 460f, 40f)
+                screen.rest()
+                assertNotEquals(end, screen.onScreen { view.offset() })
+            }
+        }
+    }
+
+    /** A software layer cannot stretch, and a stretch that never ends would take every later tap. */
+    @Test
+    fun aDragPastTheEndLeavesTapsToAViewWithASoftwareLayer() = withAnimations {
+        var clicks = 0
+        val view = viewOf(TABLE)
+        onMainThread {
+            view.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+            view.setOnClickListener { clicks++ }
+        }
+        TestScreen(view).use { screen ->
+            repeat(5) { screen.drag(-700f, 0f) }
+            screen.rest()
+            screen.drag(0f, 0f)
+            screen.rest()
+            assertEquals(1, clicks)
+        }
+    }
+
+    @Test
+    fun aViewAroundTheTextCanTakeADragPastTheEnd() {
+        val slop = ViewConfiguration.get(context).scaledTouchSlop
+        for (direction in listOf(1, -1)) {
+            val view = viewOf(TABLE)
+            var isTaken = false
+            val screen =
+                TestScreen<ViewGroup> {
+                    object : FrameLayout(it) {
+                        private var start = 0f
+
+                        override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+                            if (event.actionMasked == MotionEvent.ACTION_DOWN) start = event.x
+                            isTaken = abs(event.x - start) > slop
+                            return isTaken
+                        }
+                    }.apply { addView(it.scrollViewOf(view)) }
+                }
+            screen.use {
+                screen.touch(MotionEvent.ACTION_DOWN, 360f, 40f)
+                for (step in 1..3) {
+                    screen.touch(MotionEvent.ACTION_MOVE, 360f + 2f * step * slop * direction, 40f)
+                }
+                assertEquals(direction == 1, isTaken)
+                assertEquals(direction == 1, screen.onScreen { view.offset() } == 0)
+            }
+        }
+    }
+
+    /** The bar lies at the bottom of a table, and below a formula where the text leaves the room. */
+    @Test
+    fun aCardThatMovesShowsAScrollBarForAMoment() {
+        val sum = "x + ".repeat(60)
+        val texts = listOf(TABLE to false, "$$\n$sum\n$$" to true, "A \$\\sqrt{$sum}\$" to true)
+        for ((text, isBelow) in texts) {
+            val view = viewOf(text)
+            onMainThread { view.scrollBarDefaultDelayBeforeFade = 600_000 }
+            TestScreen(view).use { screen ->
+                screen.rest()
+                val frame = screen.onScreen { view.card() }.frame
+                screen.touch(MotionEvent.ACTION_DOWN, 500f, frame.centerY())
+                screen.touch(MotionEvent.ACTION_MOVE, 300f, frame.centerY())
+                val withBar = screen.pictureOf(view)
+                screen.frame {
+                    view.scrollBarDefaultDelayBeforeFade = 0
+                    view.scrollBarFadeDuration = 0
+                    view.invalidate()
+                }
+                screen.rest()
+                val withoutBar = screen.pictureOf(view)
+                val changed = (0 until view.height).filter { y ->
+                    (0 until view.width).any { withBar.getPixel(it, y) != withoutBar.getPixel(it, y) }
+                }
+                val size = view.scrollBarSize
+                val bottom = frame.bottom.toInt() + if (isBelow) size else 0
+                val end = min(bottom, view.height)
+                assertEquals((end - size until end).toList(), changed, text)
+            }
+        }
+    }
+
+    @Test
+    fun aWheelScrollsTheTableUntilItsEnd() {
+        val view = viewOf(TABLE)
+        TestScreen(view).use { screen ->
+            fun turn(steps: Float, axis: Int, keys: Int = 0): Boolean {
+                val event = wheelEvent(steps, axis, keys)
+                return screen.onScreen { view.dispatchGenericMotionEvent(event) }
+            }
+            assertFalse(turn(-1f, MotionEvent.AXIS_HSCROLL))
+            assertFalse(turn(-1f, MotionEvent.AXIS_VSCROLL))
+            assertTrue(turn(1f, MotionEvent.AXIS_HSCROLL))
+            val offset = screen.onScreen { view.offset() }
+            assertTrue(offset > 0)
+            assertTrue(turn(-1f, MotionEvent.AXIS_VSCROLL, KeyEvent.META_SHIFT_ON))
+            assertEquals(2 * offset, screen.onScreen { view.offset() })
+            assertTrue(turn(100f, MotionEvent.AXIS_HSCROLL, KeyEvent.META_SHIFT_ON))
+            assertFalse(turn(1f, MotionEvent.AXIS_HSCROLL))
+            screen.onScreen { assertEquals(view.card().offsets.last, view.offset()) }
         }
     }
 
@@ -263,6 +444,34 @@ internal class TableCardsTest {
             assertNotEquals(Color.WHITE, border)
             assertEquals(border, colors.minBy(Color::red))
         }
+    }
+
+    /** Creates a turn of a wheel over the first row of the table. */
+    /** Runs a test with the animations that a stretch needs, although Gradle turns them off. */
+    private fun withAnimations(test: () -> Unit) {
+        val setScale = ValueAnimator::class.java.getMethod("setDurationScale", Float::class.java)
+        val wereEnabled = ValueAnimator.areAnimatorsEnabled()
+        if (!wereEnabled) onMainThread { setScale.invoke(null, 1f) }
+        try {
+            test()
+        } finally {
+            if (!wereEnabled) onMainThread { setScale.invoke(null, 0f) }
+        }
+    }
+
+    private fun wheelEvent(steps: Float, axis: Int, keys: Int): MotionEvent {
+        val pointer = MotionEvent.PointerProperties().apply { toolType = MotionEvent.TOOL_TYPE_MOUSE }
+        val place = MotionEvent.PointerCoords().apply {
+            x = 300f
+            y = 40f
+            setAxisValue(axis, steps)
+        }
+        val now = SystemClock.uptimeMillis()
+        val (pointers, places) = arrayOf(pointer) to arrayOf(place)
+        return MotionEvent.obtain(
+            now, now, MotionEvent.ACTION_SCROLL, 1, pointers, places, keys, 0, 1f, 1f, 0, 0,
+            InputDevice.SOURCE_MOUSE, 0,
+        )
     }
 
     private fun viewOf(text: String): MarkdownView {
