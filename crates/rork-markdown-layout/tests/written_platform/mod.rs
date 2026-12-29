@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use rork_markdown_core::{MathDelimiters, Parser, TextMetrics};
 use rork_markdown_layout::block_text::{self, Bounds, ImageRequest, MeasuredLine};
-use rork_markdown_layout::content::DocumentContent;
+use rork_markdown_layout::content::{DocumentContent, DocumentContentChange};
 use rork_markdown_layout::document::{
     BlockValues, DocumentLayout, DocumentStyle, ElementRequest, FragmentMetrics,
 };
@@ -237,7 +237,7 @@ pub fn document_style() -> Arc<DocumentStyle> {
 pub struct WrittenDocument {
     platform: Platform,
     parser: Parser,
-    content: DocumentContent,
+    pub content: DocumentContent,
     pub layout: DocumentLayout<Shown>,
 }
 
@@ -270,9 +270,14 @@ impl WrittenDocument {
             let _ = self.parser.finish();
         }
         let change = self.content.update(&mut self.parser);
+        self.apply(&change);
+    }
+
+    /// Gives the layout what changed in the content.
+    pub fn apply(&mut self, change: &DocumentContentChange) {
         let mut elements = ElementLayouts::new(&mut self.platform);
         self.layout
-            .apply(&self.content, &change, false, true, &mut elements);
+            .apply(&self.content, change, false, true, &mut elements);
     }
 }
 

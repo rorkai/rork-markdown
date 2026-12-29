@@ -193,7 +193,7 @@ fn a_dictionary_cuts_no_character() {
 
 #[test]
 fn a_character_is_a_grapheme_cluster_or_a_formula() {
-    let block = block("e\u{301}\r\n👍🏽$a + b$\u{301}c");
+    let block = block("e\u{301}\n👍🏽$a + b$\u{301}c");
     let units = TextUnits::new(&block, None);
     let mut characters = Vec::new();
     let mut next = 0;
@@ -205,7 +205,7 @@ fn a_character_is_a_grapheme_cluster_or_a_formula() {
         next = character.end;
         characters.push(character);
     }
-    assert_eq!(characters, [0..2, 2..4, 4..8, 8..15, 15..16, 16..17]);
+    assert_eq!(characters, [0..2, 2..3, 3..7, 7..14, 14..15, 15..16]);
 }
 
 #[test]

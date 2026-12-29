@@ -31,7 +31,8 @@ use markdown::MarkdownWriter;
 
 /// Writes a selection as Markdown.
 ///
-/// Blocks have an empty line between them, and none follows the last one. A selection inside a
+/// Blocks have an empty line between them, and none follows the last one. Text that shows as its
+/// source keeps the line breaks that it has. A selection inside a
 /// single block leaves out the lists, quotes and tables around it, except a list whose marker it
 /// holds. A part of a heading alone is only its text, and a part of code within one line is a code
 /// span, so that both paste into a line. Several cells keep the header row of their table, because
@@ -57,8 +58,16 @@ pub fn markdown(elements: &[&TextElement], range: &Range<u32>, goes_on: bool) ->
     if let ([writer], false) = (&writers[..], goes_on) {
         return writer.innermost_markdown();
     }
-    let blocks: Vec<String> = writers.iter().map(|writer| writer.markdown(0)).collect();
-    blocks.join("\n\n")
+    let mut markdown = String::new();
+    let mut above: Option<&MarkdownWriter<'_>> = None;
+    for writer in &writers {
+        if above.is_some_and(|above| !above.is_plain_text || !writer.is_plain_text) {
+            markdown.push_str("\n\n");
+        }
+        markdown.push_str(&writer.markdown(0));
+        above = Some(writer);
+    }
+    markdown
 }
 
 /// Writes a selection as HTML, for apps that paste text with its formatting.

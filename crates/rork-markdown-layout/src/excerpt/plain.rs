@@ -86,12 +86,19 @@ impl SelectedText<'_> {
 
     /// Returns what stands between the text of the element above and this one.
     ///
+    /// Text that shows as its source comes in parts of whole lines, which end with their own line
+    /// break, so nothing stands between two of these.
+    ///
     /// Nothing stands between the marker of a list item and the card beside it, because the marker
     /// ends with a tab.
     fn separator(&self, above: &Self) -> &'static [u16] {
         const BLOCK: u64 = (1 << PART_BLOCK_BITS) - 1;
         let is_plain_text = (self.part | above.part) & PLAIN_TEXT_PART != 0;
-        if self.part != above.part && (is_plain_text || (self.part ^ above.part) & BLOCK != 0) {
+        if self.part & above.part & PLAIN_TEXT_PART != 0 {
+            &[]
+        } else if self.part != above.part
+            && (is_plain_text || (self.part ^ above.part) & BLOCK != 0)
+        {
             &[LINE_FEED, LINE_FEED]
         } else if above.is_marker && self.part == above.part + (1 << PART_BLOCK_BITS) {
             &[]
@@ -218,10 +225,13 @@ impl SelectedText<'_> {
 
     fn alternative_text(&self, image: &Attachment) -> Vec<u16> {
         let records: &[Record] = &self.element.records;
-        let found = records
+        let first = records.partition_point(|record| record.start < image.identity);
+        let found = records[first..]
             .iter()
-            .position(|record| record.kind == RecordKind::Image && record.start == image.identity);
+            .take_while(|record| record.start == image.identity)
+            .position(|record| record.kind == RecordKind::Image);
         found.map_or_else(Vec::new, |found| {
+            let found = first + found;
             let end = found.saturating_add(records[found].size as usize);
             segment_text(self.element, &records[found..end.min(records.len())])
         })

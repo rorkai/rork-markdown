@@ -98,7 +98,8 @@ impl<'a> TextUnits<'a> {
     /// Returns the paragraph around `offset` without the line feed that ends it, or the cell around
     /// it in a table row.
     ///
-    /// The range is empty when the paragraph or the cell has no text.
+    /// The range is empty when the paragraph or the cell has no text. Only a line feed ends a
+    /// paragraph, because the text of an element has no carriage return.
     #[must_use]
     pub fn paragraph_at(&self, offset: u32) -> Range<u32> {
         let offset = index(offset).min(self.text.len());

@@ -25,7 +25,7 @@ pub(super) struct MarkdownWriter<'a> {
     joined: &'a JoinedRecords<'a>,
     range: Range<u32>,
     /// Whether the document shows the source of the block as it is.
-    is_plain_text: bool,
+    pub(super) is_plain_text: bool,
     /// The kinds of the bold, italic and struck text around the record, with a bit for each.
     enclosing: u64,
     /// Whether the selection holds text of the block before the record, other than white space.

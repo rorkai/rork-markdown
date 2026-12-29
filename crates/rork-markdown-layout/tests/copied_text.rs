@@ -12,7 +12,7 @@ use rork_markdown_layout::document::{
 
 use kept_text::KeptText;
 use written_font::Result;
-use written_platform::{Shown, lay_out};
+use written_platform::{Shown, WrittenDocument, lay_out};
 
 /// Copies the text of a document from an offset in its first element to an offset in its last one.
 fn copied(layout: &DocumentLayout<Shown>, start: u32, end: Option<u32>) -> Result<String> {
@@ -222,6 +222,22 @@ fn a_copy_as_markdown_gives_the_selected_text_with_its_formatting() -> Result {
         let copied = copy_of(markdown, Some(selection), true)?;
         assert_eq!(copied.markdown(), copy, "{markdown:?}");
     }
+    Ok(())
+}
+
+/// The document holds such a text in parts of 32 lines.
+#[test]
+fn a_copy_of_text_that_shows_as_its_source_is_that_text() -> Result {
+    let text = "a\n".repeat(70);
+    let mut document = WrittenDocument::new(None)?;
+    let change = document.content.show_plain_text(&text);
+    document.apply(&change);
+    let mut kept = KeptText(&document.layout);
+    let mut shown = DocumentText::new(&document.layout, &[], &mut kept);
+    let whole = shown.whole_text().ok_or("no text")?;
+    let copied = shown.copied(&whole.into());
+    assert_eq!(copied.plain_text(), text);
+    assert_eq!(copied.markdown(), text);
     Ok(())
 }
 
