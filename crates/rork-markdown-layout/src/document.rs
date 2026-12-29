@@ -113,6 +113,7 @@ mod resize;
 mod style;
 #[cfg(test)]
 mod tests;
+mod text;
 mod touch;
 mod view;
 mod visible;
@@ -134,6 +135,7 @@ pub use queue::LayoutJob;
 pub use request::{BlockRequest, ElementRequest, FrameHost, LayoutElements};
 pub use resize::KeptFragments;
 pub use style::{BlockValues, DocumentStyle};
+pub use text::{Caret, DocumentText, LaidOutText, TextPosition, TextUnit};
 pub use touch::{
     CardContent, Frame, PlacedCard, TaskBox, TaskReach, TouchTargets, Touchable, TouchedLink,
     TouchedTaskBox,

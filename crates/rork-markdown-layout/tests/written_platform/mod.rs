@@ -138,7 +138,7 @@ struct Platform {
 }
 
 /// What the platform keeps for an element, which is all of its layout.
-pub struct Shown(pub Option<LaidOutElement>);
+pub struct Shown(pub Option<Arc<LaidOutElement>>);
 
 impl FragmentLines for Shown {
     fn line_starts(&self) -> impl Iterator<Item = LineStart> {
@@ -188,7 +188,7 @@ impl ElementHost for Platform {
         laid_out: Option<LaidOutElement>,
         _: &FragmentMetrics,
     ) -> Shown {
-        Shown(laid_out)
+        Shown(laid_out.map(Arc::new))
     }
 }
 

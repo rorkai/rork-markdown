@@ -177,6 +177,19 @@ impl<'a> ElementGeometry<'a> {
         self.line_with(self.kept_position(stack, position))
     }
 
+    /// Returns the text on the line that the caret of a position lies on, without the character that
+    /// ends the line, or `None` without lines.
+    #[must_use]
+    pub fn line_range(&self, position: Position) -> Option<Range<u32>> {
+        let line = self.line_of(position)?;
+        let stack = self.stack_with_line(line)?;
+        let start = self.lines()[line].text_start;
+        let next = Some(line + 1).filter(|next| stack.lines.contains(next));
+        let end = next.map_or(stack.text.end, |next| self.lines()[next].text_start);
+        let ends_line = end > start && self.ends_line(end - 1);
+        Some(start..if ends_line { end - 1 } else { end })
+    }
+
     /// Returns the line below another one, or above it, or `None` where the element or the cell of
     /// the table ends.
     #[must_use]
