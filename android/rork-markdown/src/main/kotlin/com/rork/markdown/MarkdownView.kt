@@ -66,6 +66,12 @@ import kotlin.math.min
  * padding there and `clipToPadding` is `false`. The reader reads from the lower edge of the padding,
  * so the first line below it is the one that keeps its place.
  *
+ * Some letters reach a little past the left or right edge of the text, such as an italic j at the
+ * start of a line. The view draws them whole in its padding. What reaches past the view itself is
+ * cut off by its parent, unless `clipChildren` is `false` there. If the text starts at the edge of
+ * the view, give the view some padding, such as 8 dp, and take as much from the margin around it.
+ * Then the text stays in its place.
+ *
  * In a window, the view draws only the text on the screen and near it. A picture of the whole text
  * needs a canvas without hardware acceleration, such as that of a bitmap.
  *
