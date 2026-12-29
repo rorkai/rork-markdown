@@ -70,7 +70,10 @@ internal class LoadedImage(
         set(value) {
             checkMainThread()
             if (isClosed) return
-            field?.let(::letGo)
+            val earlier = field
+            field = null
+            earlier?.let(::letGo)
+            if (isClosed) return
             field = value
             if (value != null) {
                 value.callback = callback

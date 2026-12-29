@@ -462,30 +462,17 @@ internal class ImagesTest {
 
     @Test
     fun anAnimationRunsWhileTheReaderCanSeeTheView() {
-        val animation =
-            object : ColorDrawable(Color.RED), Animatable {
-                var isOn = false
-
-                override fun start() {
-                    isOn = true
-                }
-
-                override fun stop() {
-                    isOn = false
-                }
-
-                override fun isRunning(): Boolean = isOn
-            }
+        val animation = Animation()
         loader.onLoad = { it.target.drawable = animation }
         val view = viewInWindow("![](image)")
         TestScreen(view).use { screen ->
-            assertTrue(screen.onScreen { animation.isOn })
+            assertTrue(screen.onScreen { animation.isRunning })
             screen.frame { screen.scrollView.visibility = View.INVISIBLE }
-            assertFalse(screen.onScreen { animation.isOn })
+            assertFalse(screen.onScreen { animation.isRunning })
             screen.frame { screen.scrollView.visibility = View.VISIBLE }
-            assertTrue(screen.onScreen { animation.isOn })
+            assertTrue(screen.onScreen { animation.isRunning })
             screen.frame { screen.removeViews() }
-            assertFalse(screen.onScreen { animation.isOn })
+            assertFalse(screen.onScreen { animation.isRunning })
         }
     }
 
@@ -504,6 +491,45 @@ internal class ImagesTest {
             assertEquals(200 to 100, screen.onScreen { view.boxes().single().frame.size })
             assertEquals(emptyList(), screen.onScreen { loader.open })
             assertEquals(listOf("image"), screen.onScreen { other.open })
+        }
+    }
+
+    /** An animation can tell the app that it ends, while the document changes its view. */
+    @Test
+    fun anAnimationThatEndsLeavesTheNextViewItsLoader() {
+        val earlier = viewInWindow("![](image)")
+        val animation = Animation { earlier.imageLoader = TestLoader("late") }
+        loader.onLoad = { it.target.drawable = animation }
+        TestScreen(earlier).use { screen ->
+            screen.rest()
+            screen.onScreen {
+                assertTrue(animation.isRunning)
+                val document = earlier.document!!
+                val next = brightView()
+                next.imageLoader = TestLoader("next")
+                next.document = document
+                assertFalse(animation.isRunning)
+                assertEquals<Any?>(TestLoader("late"), earlier.imageLoader)
+                assertEquals<Any?>(TestLoader("next"), document.core.imageLoader)
+            }
+        }
+    }
+
+    /** The animation that a picture replaces can also be what makes the app close the document. */
+    @Test
+    fun aPictureStaysAwayWhenTheOneBeforeClosesTheDocument() {
+        val view = viewInWindow("![](image)")
+        TestScreen(view).use { screen ->
+            screen.rest()
+            screen.frame {
+                val target = loader.loads.single().target
+                target.drawable = Animation { view.document!!.close() }
+                val next = Animation()
+                target.drawable = next
+                assertNull(target.drawable)
+                assertFalse(next.isRunning)
+            }
+            screen.rest()
         }
     }
 
@@ -668,6 +694,24 @@ internal class ImagesTest {
             thread(block = work).join()
             Handler(Looper.getMainLooper()).post(followUp)
         }
+    }
+}
+
+/** A red picture that tells when its animation stops. */
+private class Animation(private val onStop: () -> Unit = {}) :
+    ColorDrawable(Color.RED), Animatable {
+    private var runs = false
+
+    override fun isRunning(): Boolean = runs
+
+    override fun start() {
+        runs = true
+    }
+
+    override fun stop() {
+        if (!runs) return
+        runs = false
+        onStop()
     }
 }
 
