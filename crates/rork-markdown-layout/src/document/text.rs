@@ -481,12 +481,19 @@ impl<'a, T> DocumentText<'a, T> {
     /// Returns the caret on the next line that a caret can move to.
     ///
     /// A formula that wraps has carets only at its two ends, so a line in the middle of it can give
-    /// one on the line that the caret came from. The search then goes on to the line after it.
+    /// one on the line that the caret came from. The search then goes on to the line after it. So it
+    /// does from the marker of a list item beside a card, whose first line is at the same height.
     fn on_next_line(&mut self, from: Caret, x: f64, is_below: bool) -> Option<Caret> {
         let fragment = from.position.fragment;
         let element = self.texts.laid_out(fragment)?;
         let geometry = self.geometry(fragment, &element);
         let start = geometry.line_of(position(from))?;
+        let is_marker = self.document.is_marker(fragment);
+        let beside = is_marker.then(|| {
+            let frame = geometry.caret_frame(position(from))?;
+            Some(frame.moved(0.0, self.document.fragment(fragment)?.top))
+        });
+        let beside = beside.flatten();
         let mut next = geometry.line_beside(start, is_below);
         while let Some(line) = next {
             let found = geometry.position_on_line(line, self.moved_x(fragment, Some(line), x));
@@ -510,10 +517,24 @@ impl<'a, T> DocumentText<'a, T> {
                 continue;
             };
             let geometry = self.geometry(fragment, &element);
-            let entered = geometry.line_entered(is_below, self.moved_x(fragment, None, x));
-            if let Some(line) = entered {
+            let mut entered = geometry.line_entered(is_below, self.moved_x(fragment, None, x));
+            while let Some(line) = entered {
                 let found = geometry.position_on_line(line, self.moved_x(fragment, entered, x));
-                return Some(caret(fragment, found));
+                let is_beside =
+                    beside
+                        .zip(geometry.caret_frame(found))
+                        .is_some_and(|(marker, caret)| {
+                            let top = self
+                                .document
+                                .fragment(fragment)
+                                .map_or(0.0, |place| place.top);
+                            let middle = top + f64::midpoint(caret.top, caret.bottom);
+                            marker.top <= middle && middle < marker.bottom
+                        });
+                if !is_beside {
+                    return Some(caret(fragment, found));
+                }
+                entered = geometry.line_beside(line, is_below);
             }
         }
         None

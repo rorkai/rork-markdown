@@ -559,14 +559,14 @@ impl<'a> ElementGeometry<'a> {
         let start = paragraph.range.start;
         let selected = range.start.max(start)..range.end.min(paragraph.range.end);
         let lines = self.lines();
-        let shown: Vec<usize> = shown
-            .clone()
-            .filter(|&line| lines[line].paragraph == index)
-            .collect();
+        let above = |paragraph| {
+            let lines = &lines[shown.clone()];
+            shown.start + lines.partition_point(|line| line.paragraph < paragraph)
+        };
+        let shown = above(index)..above(index + 1);
         let groups = CheckedLineGroups::new(&paragraph.display_list);
         let rows: Vec<(usize, f32, f32)> = shown
-            .iter()
-            .filter_map(|&index| {
+            .filter_map(|index| {
                 let line = &lines[index];
                 let row = groups.group(line.line_group)?.line(line.line)?;
                 Some((index, row.top, row.top + row.height))

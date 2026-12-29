@@ -445,6 +445,29 @@ fn a_caret_passes_a_formula_that_wraps() -> Result {
     Ok(())
 }
 
+/// The marker of an item lies beside the first line of a card, so the line below it is the second.
+#[test]
+fn a_caret_moves_from_a_marker_to_the_line_below_the_one_beside_it() -> Result {
+    let cell = CellPlacement {
+        left: 20.0,
+        width: 40.0,
+        text_width: f64::INFINITY,
+    };
+    for (markdown, element, offset) in [
+        ("- ```\n  aa\n  bb\n  ```", 1, 3),
+        ("- | a |\n  | - |\n  | b |", 2, 0),
+        ("- | a |\n  | - |\n\nbb", 2, 0),
+    ] {
+        let layout = lay_out(markdown, true, Some(&[cell]))?;
+        let mut kept = KeptText(&layout);
+        let mut text = DocumentText::new(&layout, &[], &mut kept);
+        let below = text.caret_below(caret(&layout, 0, 0)?, 0.0);
+        let below = below.ok_or("no line")?.position;
+        assert_eq!(numbered(&layout, below), (element, offset), "{markdown:?}");
+    }
+    Ok(())
+}
+
 /// A search that never ends would hang the app.
 #[test]
 fn a_point_that_is_not_finite_finds_nothing() -> Result {
