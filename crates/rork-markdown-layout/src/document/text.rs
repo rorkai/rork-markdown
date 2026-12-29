@@ -155,7 +155,9 @@ impl<'a, T> DocumentText<'a, T> {
         }
     }
 
-    /// Returns the caret that lies closest to a point, or `None` in a document that shows no text.
+    /// Returns the caret that lies closest to a point.
+    ///
+    /// The result is `None` in a document that shows no text and for a point that is not finite.
     pub fn caret_at(&mut self, x: f64, y: f64) -> Option<Caret> {
         let place = self.closest_fragment(x, y)?;
         let element = self.texts.laid_out(place.id)?;
@@ -166,7 +168,8 @@ impl<'a, T> DocumentText<'a, T> {
     }
 
     /// Returns the unit of text under a point, or the closest one on the line that the height of the
-    /// point finds. The result is `None` when the closest element has no text.
+    /// point finds. The result is `None` when the closest element has no text and for a point that is
+    /// not finite.
     ///
     /// For a word, a point on a space finds the word at the closer end of the space. A point on
     /// other text without a word finds only the character there.
@@ -478,10 +481,14 @@ impl<'a, T> DocumentText<'a, T> {
         None
     }
 
-    /// Returns the fragment whose box or ink holds a height, or the closest one.
+    /// Returns the fragment whose box or ink holds a height, or the closest one, and `None` for a
+    /// point that is not finite, whose search would never end.
     ///
     /// The markers beside a card count only for a point beside the card.
     fn closest_fragment(&self, x: f64, y: f64) -> Option<FragmentPlace<'a, T>> {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
         let distance = |place: &FragmentPlace<'_, T>| {
             let (top, bottom) = vertical_extent(place.top, &place.fragment.metrics);
             (top - y).max(y - bottom).max(0.0)
@@ -566,6 +573,9 @@ impl<'a, T> DocumentText<'a, T> {
         let steps = ((shown.end - shown.start) / STEP_BESIDE_CARD)
             .ceil()
             .max(0.0);
+        if !steps.is_finite() {
+            return edge;
+        }
         let mut step = 0.0;
         while step <= steps {
             let distance = (step * STEP_BESIDE_CARD).min(shown.end - shown.start);

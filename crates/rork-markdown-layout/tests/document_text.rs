@@ -414,6 +414,41 @@ fn a_selection_that_goes_on_in_the_next_document_holds_the_text_that_arrives() -
     Ok(())
 }
 
+/// A search that never ends would hang the app.
+#[test]
+fn a_point_that_is_not_finite_finds_nothing() -> Result {
+    let numbers = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+    for markdown in ["aaaa\n\naaaa", "---", ""] {
+        let layout = lay_out(markdown, true, None)?;
+        let mut kept = KeptText(&layout);
+        let mut text = DocumentText::new(&layout, &[], &mut kept);
+        for number in numbers {
+            for (x, y) in [(number, 5.0), (5.0, number), (number, number)] {
+                assert_eq!(text.caret_at(x, y), None);
+                assert_eq!(text.range_at(x, y, TextUnit::Word), None);
+            }
+        }
+    }
+    let layout = lay_out("aaaa\n\naaaa", true, None)?;
+    let first = caret(&layout, 0, 0)?;
+    let card = PlacedCard {
+        columns: 0.0..f64::INFINITY,
+        ..card(CardContent::Block(first.position.fragment.block), 1000.0)
+    };
+    let cards = [card];
+    let mut kept = KeptText(&layout);
+    let mut text = DocumentText::new(&layout, &cards, &mut kept);
+    let hidden = text.caret_at(-5.0, 5.0).ok_or("no caret")?;
+    assert_eq!(hidden.position.offset, 4);
+    let whole = text.whole_text().ok_or("no text")?.into();
+    for number in numbers {
+        let below = text.caret_below(first, number).ok_or("no line")?;
+        assert_eq!(text.caret_above(below, -1000.0), Some(first));
+        assert_eq!(text.selection_areas(&whole, number..number), []);
+    }
+    Ok(())
+}
+
 /// Each line of the fixture has a document, a unit and where a caret stops that moves by it, forward
 /// from the start of the text and back from its end. A stop is the number of an element and an offset
 /// in its text.
