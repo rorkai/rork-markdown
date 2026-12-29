@@ -162,9 +162,7 @@ internal class TextNodesTest {
                 val card = screen.onScreen { view.cards.single() }
                 assertEquals(0, screen.onScreen { view.offset(card) })
                 val cells = screen.stops()
-                for (cell in listOf(cells[5], cells[6], cells.last())) {
-                    assertTrue(cell.isVisibleToUser)
-                    cell.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+                fun assertShows(cell: AccessibilityNodeInfo) {
                     assertTrue(cell.refresh())
                     val place = Rect().also(cell::getBoundsInScreen)
                     val (left, right) =
@@ -172,6 +170,15 @@ internal class TextNodesTest {
                     assertTrue(place.width() > 40, "$place")
                     assertTrue(place.left >= left && place.right <= right, "$place")
                 }
+                for (cell in listOf(cells[5], cells[6], cells.last())) {
+                    assertTrue(cell.isVisibleToUser)
+                    cell.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+                    assertShows(cell)
+                }
+                screen.onScreen { view.document!!.text = "New\n\n${view.document!!.text}" }
+                assertEquals(0, screen.onScreen { view.offset(view.cards.single()) })
+                screen.waitUntil { screen.onScreen { view.offset(view.cards.single()) } != 0 }
+                assertShows(cells.last())
             }
         }
     }

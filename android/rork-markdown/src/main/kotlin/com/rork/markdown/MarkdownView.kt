@@ -773,6 +773,7 @@ public class MarkdownView @JvmOverloads constructor(
     internal fun startOver() {
         cardScroll.reset()
         textSelection.leave()
+        textNodes?.startOver()
         documentImages.startOver()
     }
 

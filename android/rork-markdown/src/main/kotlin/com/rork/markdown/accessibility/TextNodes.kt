@@ -63,6 +63,9 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     /** The number of the stop that the screen reader knows to have the focus. */
     private var reportedFocus: Int? = null
 
+    /** Whether the tables are back at their starts, so that the cell with the focus can be hidden. */
+    private var hasTablesAtStart = false
+
     /** The number of the stop under the finger of a reader who explores the screen. */
     private var hovered: Int? = null
 
@@ -100,6 +103,11 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         stops = null
         hovered = null
         forgetFocus()
+    }
+
+    /** Notes that another text takes the place of this one, with its tables at their starts. */
+    fun startOver() {
+        hasTablesAtStart = true
     }
 
     /**
@@ -166,8 +174,8 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     private fun numberOf(id: Int): Int = if (id < 0) id else id - firstId
 
     override fun findFocus(focus: Int): AccessibilityNodeInfo? {
-        val number = focused.takeIf { focus == AccessibilityNodeInfo.FOCUS_ACCESSIBILITY }
-        return number?.let { createAccessibilityNodeInfo(idOf(it)) }
+        if (focus != AccessibilityNodeInfo.FOCUS_ACCESSIBILITY || stops() == null) return null
+        return focused?.let { createAccessibilityNodeInfo(idOf(it)) }
     }
 
     override fun performAction(id: Int, action: Int, arguments: Bundle?): Boolean {
@@ -210,6 +218,8 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         if (focused != null) stops()
         val focused = focused
         val isChecked = focused?.let(::stop)?.isChecked
+        if (focused != null && (focused != reportedFocus || hasTablesAtStart)) scrollTable(focused)
+        hasTablesAtStart = false
         if (focused != null && focused != reportedFocus) {
             send(focused, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
         } else if (focused != null && isChecked != reportedCheck) {
@@ -454,8 +464,9 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         val stop = stop(number) ?: return false
         val place = place(number) ?: return false
         val click = clickOn(stop, place) ?: return false
+        val document = view.document
         click()
-        send(number, AccessibilityEvent.TYPE_VIEW_CLICKED)
+        if (view.document === document) send(number, AccessibilityEvent.TYPE_VIEW_CLICKED)
         return true
     }
 
