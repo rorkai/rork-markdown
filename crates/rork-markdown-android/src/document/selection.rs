@@ -97,6 +97,7 @@ impl Document {
             text.range_at(x, y, unit)
         });
         let Some(range) = found.flatten() else {
+            self.end_selection();
             return false;
         };
         let origin = range.clone();
@@ -138,6 +139,14 @@ impl Document {
     fn grab_handle(&mut self, is_end: bool) {
         if let Some(selected) = &mut self.selected {
             selected.handle = Some(Handle::new(is_end));
+        }
+    }
+
+    /// Ends the selection, and lets go of the texts and lines that only it needed.
+    pub(super) fn end_selection(&mut self) {
+        self.selected = None;
+        if let Some(shown) = &mut self.shown {
+            shown.kept = KeptTexts::default();
         }
     }
 
@@ -184,16 +193,15 @@ impl Document {
         let selection = TextSelection::from(selected.range.clone());
         let kept = self.ask(&ScrolledCards(Vec::new()), None, |text| {
             let kept = text.kept_selection(&selection, earlier)?;
-            let has_origin = text.word_at(selected.origin.start).is_some();
-            Some((kept.start?..kept.end?, has_origin))
+            let range = kept.start?..kept.end?;
+            let origin = text.whole_characters(&selected.origin.clone().into());
+            let origin = origin.and_then(|origin| Some(origin.start?..origin.end?));
+            Some((origin.unwrap_or_else(|| range.clone()), range))
         });
-        if let Some((range, has_origin)) = kept.flatten() {
-            let origin = if has_origin {
-                selected.origin
-            } else {
-                range.clone()
-            };
+        if let Some((origin, range)) = kept.flatten() {
             self.keep(range, origin, selected.unit, selected.handle);
+        } else {
+            self.end_selection();
         }
     }
 
@@ -413,7 +421,7 @@ pub(super) unsafe extern "system" fn clear(
     unsafe {
         call(environment, |_| {
             with_document(document, |document| {
-                document.selected = None;
+                document.end_selection();
                 Ok(())
             })
         });

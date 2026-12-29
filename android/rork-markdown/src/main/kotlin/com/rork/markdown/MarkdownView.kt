@@ -254,7 +254,10 @@ public class MarkdownView @JvmOverloads constructor(
         }
 
     /** Returns whether the reader has selected text. */
-    public fun hasSelection(): Boolean = selectedText != null
+    public fun hasSelection(): Boolean {
+        checkMainThread()
+        return textSelection.hasText
+    }
 
     /** Ends the selection, or does nothing without one. */
     public fun clearSelection() {
@@ -281,7 +284,7 @@ public class MarkdownView @JvmOverloads constructor(
      *
      *     override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
      *         if (item.itemId != R.id.quote) return false
-     *         reply.quote(markdownView.selectedMarkdown ?: return false)
+     *         notes.quote(markdownView.selectedMarkdown ?: return false)
      *         mode.finish()
      *         return true
      *     }
@@ -473,11 +476,13 @@ public class MarkdownView @JvmOverloads constructor(
      *
      * A touch that moves on a card or stops one is no tap, so it ends for the app. So does a tap on
      * a link or a task, and a touch that moves away from one. A long press there still reaches the
-     * app. A touch that selects text goes to nobody else.
+     * app. A touch that selects text goes to nobody else, apart from the clicks of a double tap.
      */
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val isSelecting = textSelection.hasTouch
-        val isOnCard = !isSelecting && cardScroll.onTouchEvent(event)
+        val isMouseDrag =
+            textSelection.waitsForMouse && event.actionMasked == MotionEvent.ACTION_MOVE
+        val isOnCard = !isSelecting && !isMouseDrag && cardScroll.onTouchEvent(event)
         val isTextTap = !isSelecting && textTaps.onTouchEvent(event, cardScroll.canBeTap)
         val isOnTarget = textTaps.isPressed
         if (textSelection.onTouchEvent(event, cardScroll.canBeTap, isOnTarget)) return true

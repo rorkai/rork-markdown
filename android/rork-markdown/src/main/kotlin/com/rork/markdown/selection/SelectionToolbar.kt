@@ -17,7 +17,10 @@ internal class SelectionToolbar(private val view: View, private val selection: S
         /** Whether all of the text is selected, so that there is nothing more to select. */
         val holdsEverything: Boolean
 
-        /** Puts where the selection and its handles show in the view into [frame]. */
+        /**
+         * Puts where the selection and its handles show in the view into [frame], which is a place
+         * outside the view when none of the selection shows.
+         */
         fun frame(frame: Rect)
 
         fun copy()

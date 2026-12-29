@@ -76,9 +76,9 @@ internal class SelectionHandle(
             invalidate()
         }
         measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED)
-        textView.getLocationInWindow(location)
-        val left = location[0] + x - hotspot
-        val top = location[1] + y
+        val place = textView.placeInWindow(x.toFloat(), y.toFloat())
+        val left = place.x.roundToInt() - hotspot
+        val top = place.y.roundToInt()
         if (popup.isShowing) {
             popup.update(left, top, -1, -1)
         } else {

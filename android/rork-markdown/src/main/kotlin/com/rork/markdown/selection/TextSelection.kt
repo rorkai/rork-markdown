@@ -46,7 +46,6 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     private val edgeScroll = EdgeScroll(view) { moveEnd() }
     private val paint = Paint()
     private val visible = Rect()
-    private val location = IntArray(2)
 
     /** The handles at the start and at the end, which are made for the first selection. */
     private val handles by
@@ -70,12 +69,16 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
 
     /** Whether the view could take the focus before the selection needed it. */
     private var earlierFocusable = View.FOCUSABLE_AUTO
+    private var wasFocusableInTouchMode = false
 
-    /** What ends the selection with the back gesture, on Android 13 and later. */
-    private var backCallback: Any? = null
+    /** Gives the back gesture of Android 13 and later back to the app. */
+    private var releaseBack: (() -> Unit)? = null
 
     /** Whether a mouse made the selection, which then has no handles. */
     private var isFromMouse = false
+
+    /** Whether the latest press came from a mouse. */
+    private var isMousePress = false
 
     /** The place and the time of the latest press on the screen. */
     private var pressX = 0f
@@ -104,18 +107,26 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     val waitsForTouch: Boolean
         get() = isPressed
 
+    /** Whether a mouse is pressed, which selects text when it moves and scrolls no card. */
+    val waitsForMouse: Boolean
+        get() = isPressed && isMousePress
+
+    /** Whether any text is selected. */
+    val hasText: Boolean
+        get() = view.document?.core?.let { it.selectedPart != SelectedPart.NOTHING } ?: false
+
     override val holdsEverything: Boolean
         get() = core?.selectedPart == SelectedPart.EVERYTHING
 
     /** Returns the selected text in a format, or `null` without a selection. */
     fun text(format: CopyFormat): String? {
-        val core = view.document?.core ?: return null
-        if (core.selectedPart == SelectedPart.NOTHING) return null
-        return core.selectedText(format)
+        return if (hasText) view.document?.core?.selectedText(format) else null
     }
 
     /**
      * Follows a touch, and returns whether it selects text, so that nobody else gets it.
+     *
+     * A double tap still clicks the view twice, as it does in a `TextView`.
      *
      * @param canBeTap Whether the touch moves no card.
      * @param isOnTarget Whether a tap would open a link or check a task, so that it is no part of a
@@ -206,8 +217,10 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     override fun onToolbarClosed() = clear()
 
     override fun frame(frame: Rect) {
+        val shown = areas?.frames.orEmpty()
+        if (shown.isEmpty()) return frame.set(0, -1, 0, -1)
         val bounds = RectF()
-        for (area in areas?.frames.orEmpty()) bounds.union(area)
+        for (area in shown) bounds.union(area)
         bounds.roundOut(frame)
         frame.offset(view.viewX(0), view.viewY(0))
         if (!isFromMouse) frame.bottom += handles.maxOf(SelectionHandle::drawnHeight)
@@ -238,7 +251,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
             view.invalidate()
             if (isSelected) takeFocus() else end()
         }
-        if (!isShown) return
+        if (!isShown) return toolbar.close()
         moveHandles()
         toolbar.follow()
     }
@@ -253,6 +266,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         toolbar.close()
         followBack(false)
         view.clearFocus()
+        view.isFocusableInTouchMode = wasFocusableInTouchMode
         view.focusable = earlierFocusable
     }
 
@@ -270,6 +284,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     private fun takeFocus() {
         followBack(true)
         earlierFocusable = view.focusable
+        wasFocusableInTouchMode = view.isFocusableInTouchMode
         view.isFocusableInTouchMode = true
         val reveals = view.revealOnFocusHint
         view.revealOnFocusHint = false
@@ -281,20 +296,23 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         cancellation.recycle()
     }
 
-    /** Ends the selection with the back gesture of Android 13 and later, or no longer. */
+    /**
+     * Ends the selection with the back gesture of Android 13 and later, or no longer.
+     *
+     * A list can take the view out before it leaves the window, and the view then no longer finds
+     * where the callback is.
+     */
     private fun followBack(isShown: Boolean) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        releaseBack?.invoke()
+        releaseBack = null
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !isShown) return
         val dispatcher = view.findOnBackInvokedDispatcher() ?: return
-        val earlier = backCallback as OnBackInvokedCallback?
-        if (earlier != null) dispatcher.unregisterOnBackInvokedCallback(earlier)
-        backCallback = null
-        if (!isShown) return
         val callback = OnBackInvokedCallback(::clear)
         dispatcher.registerOnBackInvokedCallback(
             OnBackInvokedDispatcher.PRIORITY_DEFAULT,
             callback,
         )
-        backCallback = callback
+        releaseBack = { dispatcher.unregisterOnBackInvokedCallback(callback) }
     }
 
     private fun press(event: MotionEvent, isOnTarget: Boolean) {
@@ -309,6 +327,8 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         pressY = event.rawY
         pressTime = event.eventTime
         isPressed = true
+        isMousePress = isMouse
+        if (isMouse) view.parent?.requestDisallowInterceptTouchEvent(true)
         when {
             isMouse && tapCount > 2 -> start(SelectionUnit.PARAGRAPH, isMouse)
             tapCount == 2 -> start(SelectionUnit.WORD, isMouse)
@@ -358,8 +378,8 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
 
     /** Returns the place in the text of a place on the screen. */
     private fun textPoint(screenX: Float, screenY: Float): Pair<Float, Float> {
-        view.getLocationOnScreen(location)
-        return view.textX(screenX - location[0]) to view.textY(screenY - location[1])
+        val place = view.placeFromScreen(screenX, screenY)
+        return view.textX(place.x) to view.textY(place.y)
     }
 
     /** Moves an end of the selection to a place on the screen, and the text if that is at an edge. */

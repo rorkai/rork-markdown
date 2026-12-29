@@ -65,11 +65,12 @@ internal fun Context.scrollViewOf(vararg views: View): ScrollView {
     return ScrollView(this).apply { addView(content) }
 }
 
-/** Creates a [ListView] with a view as its only row. */
-internal fun Context.listViewOf(view: View): ListView {
+/** Creates a [ListView] with some views as its rows, which its [ArrayAdapter] can remove. */
+internal fun Context.listViewOf(vararg views: View): ListView {
     val rows =
-        object : ArrayAdapter<View>(this, 0, listOf(view)) {
-            override fun getView(position: Int, row: View?, parent: ViewGroup): View = view
+        object : ArrayAdapter<View>(this, 0, views.toMutableList()) {
+            override fun getView(position: Int, row: View?, parent: ViewGroup): View =
+                getItem(position)!!
         }
     return ListView(this).apply { adapter = rows }
 }

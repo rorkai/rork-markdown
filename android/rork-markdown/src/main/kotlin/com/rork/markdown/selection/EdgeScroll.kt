@@ -20,7 +20,6 @@ import kotlin.math.roundToInt
 internal class EdgeScroll(private val view: MarkdownView, private val onScroll: () -> Unit) {
     private val step = Runnable(::scroll)
     private val visible = Rect()
-    private val location = IntArray(2)
     private val density = view.resources.displayMetrics.density
 
     /** The height on the screen that the finger points at. */
@@ -90,8 +89,7 @@ internal class EdgeScroll(private val view: MarkdownView, private val onScroll: 
      */
     private fun speed(): Float {
         if (!view.getLocalVisibleRect(visible)) return 0f
-        view.getLocationOnScreen(location)
-        val y = screenY - location[1]
+        val y = view.placeFromScreen(0f, screenY).y
         val edge = min(EDGE * density, visible.height() / 4f)
         val above = ((visible.top + edge - y) / edge).coerceIn(0f, 1f)
         val below = ((y - visible.bottom + edge) / edge).coerceIn(0f, 1f)

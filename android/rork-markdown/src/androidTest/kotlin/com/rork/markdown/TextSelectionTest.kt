@@ -1,5 +1,6 @@
 package com.rork.markdown
 
+import android.annotation.TargetApi
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
@@ -16,6 +17,12 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
+import android.widget.FrameLayout
+import android.widget.ListView
+import android.widget.ScrollView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import com.rork.markdown.selection.SelectionUnit
 import com.rork.markdown.selection.copyText
 import kotlin.test.Test
@@ -155,6 +162,161 @@ internal class TextSelectionTest {
                 screen.onScreen(view::selectedText)
             }
             assertEquals(listOf(null, "aaaa", null, "aaaa"), selected)
+        }
+    }
+
+    /** The mouse starts before a mark that is no word, and comes back after more text arrived. */
+    @Test
+    fun aMouseTakesBackWhatItSelectedAlsoAfterTextArrived() {
+        val view = viewInWindow("!!!!aaaa")
+        TestScreen(view).use { screen ->
+            val line = screen.onScreen { view.line(0) }
+            fun move(action: Int, x: Int): String? {
+                screen.frame { view.touch(action, x, line.centerY(), InputDevice.SOURCE_MOUSE) }
+                return screen.onScreen(view::selectedText)
+            }
+            move(MotionEvent.ACTION_DOWN, line.left)
+            assertEquals("!!!!aaaa", move(MotionEvent.ACTION_MOVE, line.right))
+            screen.frame { view.document!!.append("\n\nMore") }
+            val part = move(MotionEvent.ACTION_MOVE, line.centerX())
+            assertTrue(part!!.length < 8, part)
+        }
+    }
+
+    /** The mouse moves down over a wide table, which neither the page nor the table follows. */
+    @Test
+    fun aMouseSelectsWhereAFingerScrolls() {
+        val cells = "| ${"wide ".repeat(8)}".repeat(4) + "|"
+        val rows = listOf(cells, "| - ".repeat(4) + "|") + List(20) { cells }
+        for ((right, down) in listOf(-400 to 0, 0 to 200)) {
+            val view = viewInWindow(rows.joinToString("\n"))
+            TestScreen(view).use { screen ->
+                screen.onScreen {
+                    val actions = listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE)
+                    for ((part, action) in actions.withIndex()) {
+                        val (x, y) = 600 + part * right to 200 + part * down
+                        val event = event(action, x, y, InputDevice.SOURCE_MOUSE)
+                        screen.scrollView.dispatchTouchEvent(event)
+                        event.recycle()
+                    }
+                }
+                assertTrue(screen.onScreen(view::hasSelection))
+                assertEquals(0, screen.onScreen { screen.scrollView.scrollY })
+                assertTrue(screen.onScreen { view.scrolledCards() }.isEmpty())
+            }
+        }
+    }
+
+    /**
+     * The toolbar opens with the second tap, and one of the selections ends before the next frame.
+     *
+     * A view that can take the focus from a touch would use the next tap for that alone.
+     */
+    @Test
+    fun aSelectionLeavesNothingBehind() {
+        for (hasFrame in listOf(false, true)) {
+            val view = viewInWindow("One two")
+            val callback = Commands()
+            var clicks = 0
+            view.onMain {
+                setCustomSelectionActionModeCallback(callback)
+                setOnClickListener { clicks++ }
+            }
+            TestScreen(view).use { screen ->
+                val line = screen.onScreen { view.line(0) }
+                screen.onScreen {
+                    repeat(2) { view.tap(line.right - 4, line.centerY()) }
+                    if (!hasFrame) view.clearSelection()
+                }
+                screen.rest()
+                assertEquals(hasFrame, screen.onScreen(view::hasSelection))
+                screen.frame(view::clearSelection)
+                screen.rest()
+                assertEquals(1, callback.closings)
+
+                clicks = 0
+                screen.onScreen { view.tap(line.right - 4, line.centerY()) }
+                screen.rest()
+                assertEquals(1, clicks)
+            }
+        }
+    }
+
+    /** A list that drops a row cuts it off before the row leaves the window. */
+    @Test
+    fun aRowThatItsListDropsGivesTheBackGestureBack() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+        val view = viewInWindow("One")
+        val other = viewInWindow("Two")
+        lateinit var list: ListView
+        val create = { context: Context ->
+            list = context.listViewOf(view, other)
+            Surroundings(context).apply { addView(list) }
+        }
+        TestScreen(create).use { screen ->
+            val line = screen.onScreen { view.line(0) }
+            screen.onScreen { repeat(2) { view.tap(line.centerX(), line.centerY()) } }
+            screen.rest()
+            assertEquals(1, screen.onScreen { screen.scrollView.backCallbacks.size })
+            screen.frame {
+                @Suppress("UNCHECKED_CAST")
+                (list.adapter as ArrayAdapter<View>).remove(view)
+            }
+            screen.rest()
+            assertFalse(screen.onScreen(view::isAttachedToWindow))
+            assertEquals(0, screen.onScreen { screen.scrollView.backCallbacks.size })
+        }
+    }
+
+    @Test
+    fun theToolbarStaysAwayWhileNoneOfTheSelectionShows() {
+        val view = viewInWindow("Text\n\n".repeat(200))
+        lateinit var page: ScrollView
+        val create = { context: Context ->
+            page = context.scrollViewOf(view)
+            Surroundings(context).apply { addView(page) }
+        }
+        TestScreen(create).use { screen ->
+            fun showsToolbarAt(top: Int): Boolean {
+                screen.frame { page.scrollTo(0, top) }
+                screen.rest()
+                return screen.onScreen {
+                    val (frame, part) = screen.scrollView.toolbarFrame() to view.visiblePart()!!
+                    frame.top <= part.bottom && part.top <= frame.bottom
+                }
+            }
+            screen.frame { page.scrollTo(0, 10_000) }
+            screen.rest()
+            screen.onScreen { repeat(2) { view.tap(80, view.visiblePart()!!.centerY()) } }
+            assertTrue(showsToolbarAt(10_100))
+            assertFalse(showsToolbarAt(0))
+        }
+    }
+
+    /** Twice as far from the corner of the view lies another word. */
+    @Test
+    fun aPressFindsItsWordInAViewThatIsScaled() {
+        val view = viewInWindow("One two three")
+        view.onMain {
+            pivotX = 0f
+            pivotY = 0f
+            scaleX = 2f
+            scaleY = 2f
+        }
+        TestScreen(view).use { screen ->
+            val line = screen.onScreen { view.line(0) }
+            screen.onScreen {
+                val (left, top) = IntArray(2).also(view::getLocationOnScreen)
+                val (x, y) = left + 2 * (line.left + 20) to top + 2 * line.centerY()
+                val taps = List(2) { listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP) }
+                for (action in taps.flatten()) {
+                    val event = event(action, x, y, InputDevice.SOURCE_TOUCHSCREEN)
+                    event.offsetLocation(-left.toFloat(), -top.toFloat())
+                    screen.scrollView.dispatchTouchEvent(event)
+                    event.recycle()
+                }
+            }
+            assertEquals("One", screen.onScreen(view::selectedText))
         }
     }
 
@@ -321,6 +483,42 @@ internal class TextSelectionTest {
         assertFalse(view.touch(MotionEvent.ACTION_DOWN, line.centerX(), line.centerY()))
     }
 
+    /** A view around the others that notes what a selection asks of the window. */
+    private class Surroundings(context: Context) : FrameLayout(context) {
+        val backCallbacks = mutableListOf<Any>()
+        private var toolbar: Pair<ActionMode, ActionMode.Callback2>? = null
+
+        fun toolbarFrame(): Rect {
+            val (mode, callback) = toolbar!!
+            return Rect().also { callback.onGetContentRect(mode, this, it) }
+        }
+
+        override fun startActionModeForChild(
+            originalView: View,
+            callback: ActionMode.Callback,
+            type: Int,
+        ): ActionMode? {
+            val mode = super.startActionModeForChild(originalView, callback, type)
+            toolbar = mode!! to callback as ActionMode.Callback2
+            return mode
+        }
+
+        @TargetApi(Build.VERSION_CODES.TIRAMISU)
+        override fun findOnBackInvokedDispatcherForChild(child: View, requester: View) =
+            object : OnBackInvokedDispatcher {
+                override fun registerOnBackInvokedCallback(
+                    priority: Int,
+                    callback: OnBackInvokedCallback,
+                ) {
+                    backCallbacks += callback
+                }
+
+                override fun unregisterOnBackInvokedCallback(callback: OnBackInvokedCallback) {
+                    backCallbacks -= callback
+                }
+            }
+    }
+
     /** Commands that an app adds to the toolbar. */
     private class Commands : ActionMode.Callback {
         var mode: ActionMode? = null
@@ -396,20 +594,24 @@ internal class TextSelectionTest {
         y: Int,
         source: Int = InputDevice.SOURCE_TOUCHSCREEN,
     ): Boolean {
-        val time = SystemClock.uptimeMillis()
         val (left, top) = IntArray(2).also(::getLocationOnScreen)
-        val pointer = arrayOf(MotionEvent.PointerProperties())
-        val place = MotionEvent.PointerCoords()
-        place.x = (x + left).toFloat()
-        place.y = (y + top).toFloat()
-        val button = if (source == InputDevice.SOURCE_MOUSE) MotionEvent.BUTTON_PRIMARY else 0
-        val places = arrayOf(place)
-        val event =
-            MotionEvent.obtain(
-                time, time, action, 1, pointer, places, 0, button, 1f, 1f, 0, 0, source, 0,
-            )
+        val event = event(action, x + left, y + top, source)
         event.offsetLocation(-left.toFloat(), -top.toFloat())
         return dispatchTouchEvent(event).also { event.recycle() }
+    }
+
+    /** Creates a touch or a movement with the main button of a mouse. */
+    private fun event(action: Int, x: Int, y: Int, source: Int): MotionEvent {
+        val time = SystemClock.uptimeMillis()
+        val pointers = arrayOf(MotionEvent.PointerProperties().apply { id = 0 })
+        val place = MotionEvent.PointerCoords()
+        place.x = x.toFloat()
+        place.y = y.toFloat()
+        val button = if (source == InputDevice.SOURCE_MOUSE) MotionEvent.BUTTON_PRIMARY else 0
+        val places = arrayOf(place)
+        return MotionEvent.obtain(
+            time, time, action, 1, pointers, places, 0, button, 1f, 1f, 0, 0, source, 0,
+        )
     }
 
     /** Steps through frames until the main thread finds a condition true. */
