@@ -9,9 +9,13 @@ import UIKit
 /// The view gives the document its width and its look. The text wraps at the width of the view, and
 /// the fonts, colors and renderers are those of the view's environment. A document has one of each,
 /// so one view at a time shows it. If several views in a window have the document, the one that got
-/// it last shows it. The others keep their height and turn empty until that view goes away. A
-/// document that no view has shown holds only its text. It has no height, and appending to it parses nothing. If a host
-/// needs the height before the view exists, it calls ``prepareLayout(width:theme:imageRenderer:)``.
+/// it last shows it. The others keep their height and turn empty until that view leaves the window. A
+/// row under a page is therefore empty while the page slides in or the reader swipes it back, so an
+/// app that shows both at once gives each view a document of its own.
+///
+/// A document that no view has shown holds only its text. It has no height, and appending to it
+/// parses nothing. If a host needs the height before the view exists, it calls
+/// ``prepareLayout(width:theme:imageRenderer:)``.
 ///
 /// The document calls ``layoutChangeHandler`` in the run-loop turn that changes its height. A host
 /// that resizes the row in that call never shows the row at a height other than its text's.
