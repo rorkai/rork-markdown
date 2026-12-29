@@ -10,6 +10,7 @@ use super::estimate::EstimatedHeights;
 use super::view::CodeView;
 use super::{DocumentStyle, INK_TOLERANCE, TextElement};
 use crate::content::PLAIN_TEXT_PART;
+use crate::script_sample::SampledScript;
 use crate::table::{TableColumns, TableMeasures};
 
 /// The sizes of a laid-out element that decide where it and its neighbors go, in points.
@@ -145,6 +146,16 @@ pub(super) struct ChangedElements {
     pub(super) range: Range<usize>,
 }
 
+/// The estimated height of the text of a block that has no fragment.
+#[derive(Clone, Copy, Debug, Default)]
+struct TextEstimate {
+    height: f64,
+    /// Whether the document had not learned the script of the text yet.
+    ///
+    /// It says nothing about a height of zero.
+    is_early: bool,
+}
+
 /// A block of a document, or one part of a list or a quote that a card divides.
 #[derive(Debug)]
 pub(super) struct Block<T> {
@@ -187,7 +198,7 @@ pub(super) struct Block<T> {
     pub(super) lacking_count: usize,
     /// The estimated height of the elements below the fragments, or of the whole block before it
     /// has any.
-    estimate: f64,
+    estimate: TextEstimate,
     /// The width of the document that the height of the block belongs to while the block waits for
     /// [`update_heights_off_screen`](super::DocumentLayout::update_heights_off_screen), or `None`
     /// if it does not wait.
@@ -228,7 +239,7 @@ impl<T> Block<T> {
             first_fragment: 0,
             is_partial: false,
             lacking_count: 0,
-            estimate: 0.0,
+            estimate: TextEstimate::default(),
             earlier_width: None,
             top: 0.0,
             marker_height: 0.0,
@@ -334,13 +345,25 @@ impl<T> Block<T> {
     /// Returns the estimated height of the elements below the fragments, or of the whole block before
     /// it has any.
     pub(super) const fn estimate(&self) -> f64 {
-        self.estimate
+        self.estimate.height
+    }
+
+    /// Returns the script of the text below the fragments if the document had not learned it yet when
+    /// it estimated the height of that text.
+    pub(super) fn unlearned_script(&self) -> Option<SampledScript> {
+        let is_early = self.estimate.is_early && self.estimate.height > 0.0;
+        is_early.then(|| self.elements.script())?
+    }
+
+    /// Records whether the document estimated the height of the text before it learned the script.
+    pub(super) const fn set_early_estimate(&mut self, is_early: bool) {
+        self.estimate.is_early = is_early;
     }
 
     /// Gives the elements below the fragments another estimated height, after which the block no
     /// longer keeps the height of an earlier width.
     pub(super) const fn set_estimate(&mut self, estimate: f64) {
-        self.estimate = estimate;
+        self.estimate.height = estimate;
         self.earlier_width = None;
     }
 
@@ -351,7 +374,7 @@ impl<T> Block<T> {
 
     /// Returns the height of the fragments and the estimated height of the elements below them.
     pub(super) fn fragments_height(&self) -> f64 {
-        self.fragments.last().map_or(0.0, PlacedFragment::bottom) + self.estimate
+        self.fragments.last().map_or(0.0, PlacedFragment::bottom) + self.estimate.height
     }
 
     /// Returns the index of the element after the last one that has a fragment.

@@ -238,8 +238,12 @@ impl<T: FragmentLines> DocumentLayout<T> {
         if let Some(first) = pass.first_change {
             self.restack(first);
         }
+        let estimated = self.learn_shown_scripts(shown.end, host);
+        if let Some(first) = estimated {
+            self.restack(first);
+        }
         let has_restored = self.restore_visible_lines(&visible, followed, host);
-        if pass.first_change.is_some() || has_restored {
+        if pass.first_change.is_some() || estimated.is_some() || has_restored {
             self.report(anchor, host);
         }
         self.take_change()
@@ -634,11 +638,12 @@ impl<T: FragmentLines> DocumentLayout<T> {
         block.fragments_width = Some(self.width);
         block.fragments_insets = result.card_insets;
         block.is_partial = true;
-        let rest = block.fragments_end()..block.elements.len();
+        let rest = block.fragments_end();
+        let shown = block.first_fragment + first_new;
         self.queue.set(block.id, 0);
         self.include_fragments(index, first_new..first_new + count);
-        let estimate = self.estimate(index, rest, self.width, host);
-        self.blocks[index].set_estimate(estimate);
+        self.estimate_from(index, rest, host);
+        self.show_script(index, shown..shown + count);
         self.first_layout.has_fragments = true;
     }
 

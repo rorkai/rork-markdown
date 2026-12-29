@@ -3,13 +3,14 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use rork_markdown_core::RecordKind;
+use rork_markdown_core::{RecordKind, TextCounts, TextMetrics};
 
 use super::block::{Block, clearance};
 use super::estimate::EstimateMetrics;
 use super::{
     CardInsets, CardPlace, DocumentLayout, DocumentStyle, FragmentMetrics, Host, InkOverflow,
 };
+use crate::script_sample::LineFill;
 use crate::style::Padding;
 
 /// The highest or the lowest ink of a block at one of its edges.
@@ -46,9 +47,8 @@ impl<T> DocumentLayout<T> {
             self.place(index);
         }
         let Some(last) = self.blocks.last() else {
-            self.height = self.text.awaited.map_or(0.0, |text| {
-                text.estimated_height(&self.style.body, self.width, 0.0)
-            });
+            let awaited = self.text.awaited.as_ref();
+            self.height = awaited.map_or(0.0, |text| self.awaited_height(text, self.width));
             return;
         };
         let height = self.bottom(last);
@@ -494,19 +494,62 @@ impl<T> DocumentLayout<T> {
         width: f64,
         host: &mut dyn Host,
     ) -> f64 {
+        let fill = self.fill(&self.blocks[index], width);
+        self.estimate_with(index, elements, width, fill, host)
+    }
+
+    /// Estimates the height of some elements of a block at a width of the document.
+    ///
+    /// `fill` tells how their text fills the lines at that width.
+    pub(super) fn estimate_with(
+        &self,
+        index: usize,
+        elements: Range<usize>,
+        width: f64,
+        fill: Option<LineFill>,
+        host: &mut dyn Host,
+    ) -> f64 {
         let block = &self.blocks[index];
-        let metrics = EstimateMetrics::new(self.style_of(block), &block.elements);
+        let metrics = EstimateMetrics::new(self.style_of(block), &block.elements, fill);
         let width = self.estimate_width(block, width, host);
         metrics.height(&block.elements, elements, width, host)
     }
 
+    /// Returns how the text of a block fills its lines at a width of the document, or `None` until
+    /// the document learned its script.
+    ///
+    /// A block whose fragments have an earlier style has none, because the samples belong to the
+    /// latest one.
+    pub(super) fn fill(&self, block: &Block<T>, width: f64) -> Option<LineFill> {
+        if self.samples.is_empty() {
+            return None;
+        }
+        let script = block.elements.script()?;
+        let is_latest = Arc::ptr_eq(self.style_of(block), &self.style);
+        self.samples.fill(script, width).filter(|_| is_latest)
+    }
+
+    /// Estimates the height of a text whose blocks the document waits for.
+    ///
+    /// Each of its paragraphs counts as a block, so only the space between blocks separates them.
+    pub(super) fn awaited_height(&self, text: &TextCounts, width: f64) -> f64 {
+        let metrics = TextMetrics {
+            paragraph_spacing: 0.0,
+            ..self.style.body
+        };
+        text.estimated_height(&metrics, width, 0.0)
+    }
+
     /// Estimates the height of every element of a block in a style and at a width of the document,
     /// as if the block had no fragments.
+    ///
+    /// `fill` tells how its text fills the lines at that width.
     pub(super) fn estimate_in_style(
         &self,
         index: usize,
         style: &Arc<DocumentStyle>,
         width: f64,
+        fill: Option<LineFill>,
         host: &mut dyn Host,
     ) -> f64 {
         let block = &self.blocks[index];
@@ -516,15 +559,26 @@ impl<T> DocumentLayout<T> {
         } else {
             0.0
         };
-        let metrics = EstimateMetrics::new(style, elements);
+        let metrics = EstimateMetrics::new(style, elements, fill);
         metrics.height(elements, 0..elements.len(), width - leading, host)
     }
 
     /// Estimates the height of every element of a block, and gives it to the block.
     pub(super) fn estimate_whole_block(&mut self, index: usize, host: &mut dyn Host) {
-        let elements = 0..self.blocks[index].elements.len();
-        let estimate = self.estimate(index, elements, self.width, host);
-        self.blocks[index].set_estimate(estimate);
+        self.estimate_from(index, 0, host);
+    }
+
+    /// Estimates the height of the elements of a block from one on, and gives it to the block.
+    pub(super) fn estimate_from(&mut self, index: usize, first: usize, host: &mut dyn Host) {
+        let count = self.blocks[index].elements.len();
+        let estimate = self.estimate(index, first.min(count)..count, self.width, host);
+        let block = &self.blocks[index];
+        let is_early =
+            block.elements.wraps_like_paragraphs() && self.fill(block, self.width).is_none();
+        self.samples.has_unlearned |= is_early;
+        let block = &mut self.blocks[index];
+        block.set_estimate(estimate);
+        block.set_early_estimate(is_early);
     }
 
     /// Returns the width that the text of a block wraps at in an estimate, for a width of the
@@ -543,7 +597,8 @@ impl<T> DocumentLayout<T> {
     /// The first call after a change sums the estimated heights from the first changed element on.
     pub(super) fn element_top(&mut self, index: usize, element: usize, host: &mut dyn Host) -> f64 {
         let block = &self.blocks[index];
-        let metrics = EstimateMetrics::new(self.style_of(block), &block.elements);
+        let fill = self.fill(block, self.width);
+        let metrics = EstimateMetrics::new(self.style_of(block), &block.elements, fill);
         let width = self.estimate_width(block, self.width, host);
         let block = &mut self.blocks[index];
         block

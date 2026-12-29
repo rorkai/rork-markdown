@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use rork_markdown_core::{RecordKind, TextCounts, TextMetrics};
 
-use super::elements::Elements;
+use super::elements::{ElementCounts, Elements};
 use super::{Host, TextElement};
 use crate::block_text::{ImageRequest, box_size};
 use crate::document::DocumentStyle;
 use crate::images::images_without_text;
+use crate::script_sample::LineFill;
 
 /// The distances of a style that the estimates of a block read.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,13 +22,15 @@ pub(super) struct EstimateMetrics {
     thematic_break_height: f64,
     text_size: u32,
     point_length: f64,
+    /// How the text fills its lines, or `None` until the document learned its script.
+    fill: Option<LineFill>,
 }
 
 impl EstimateMetrics {
     /// Returns the distances for a block, whose rows take the font of the quote around them.
     ///
     /// The parts of one block have no space between blocks.
-    pub(super) fn new(style: &DocumentStyle, elements: &Elements) -> Self {
+    pub(super) fn new(style: &DocumentStyle, elements: &Elements, fill: Option<LineFill>) -> Self {
         let in_block = |metrics| TextMetrics {
             block_spacing: 0.0,
             ..metrics
@@ -45,6 +48,7 @@ impl EstimateMetrics {
             thematic_break_height: style.thematic_break_height,
             text_size: style.text_size,
             point_length: style.point_length,
+            fill,
         }
     }
 
@@ -75,8 +79,12 @@ impl EstimateMetrics {
             return counts.estimated_height(&self.code, f64::INFINITY, 0.0);
         }
         let mut images = 0.0;
-        for element in elements.with_images(range) {
+        for element in elements.with_images(range.clone()) {
             images = self.add_images(images, element, width, host);
+        }
+        if elements.wraps_like_paragraphs() {
+            let follows_text = range.start > 0;
+            return self.text_height(elements, &counts, follows_text, width, images);
         }
         let metrics = if kind == Some(RecordKind::Table) {
             &self.table
@@ -89,6 +97,42 @@ impl EstimateMetrics {
             paragraphs: counts.paragraphs,
         };
         counts.estimated_height(metrics, width, images)
+    }
+
+    /// Estimates the height of paragraphs in the size of the body.
+    ///
+    /// The space of a paragraph separates it from the one before it, so the first paragraph of a
+    /// block has none, and neither have the items of a list without space between them.
+    fn text_height(
+        &self,
+        elements: &Elements,
+        counts: &ElementCounts,
+        follows_text: bool,
+        width: f64,
+        images: f64,
+    ) -> f64 {
+        let spacing = if elements.is_tight_list() {
+            0.0
+        } else {
+            self.body.paragraph_spacing
+        };
+        let mut metrics = TextMetrics {
+            paragraph_spacing: 0.0,
+            block_spacing: spacing,
+            ..self.body
+        };
+        let mut width = width;
+        if let Some(fill) = self.fill {
+            metrics.point_size = fill.half_em * 2.0;
+            metrics.line_height = fill.line_height;
+            width = fill.text_per_line;
+        }
+        let counts = TextCounts {
+            half_ems: counts.half_ems,
+            lines: (counts.paragraphs + counts.line_breaks).max(1),
+            paragraphs: counts.paragraphs + usize::from(follows_text),
+        };
+        counts.estimated_height(&metrics, width, images)
     }
 
     /// Adds to a height how much higher than a line of text those images of an element are that

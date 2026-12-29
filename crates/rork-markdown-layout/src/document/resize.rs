@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use super::block::Block;
+use super::samples::Samples;
 use super::{
     DocumentLayout, DocumentLayoutChange, DocumentStyle, Host, InkOverflow, LARGEST_FRAME_ELEMENT,
     TextPosition,
@@ -33,6 +34,8 @@ pub(super) struct NextLayout<'a> {
     pub(super) width: f64,
     pub(super) style: &'a Arc<DocumentStyle>,
     pub(super) kept: KeptFragments,
+    /// The samples of the document for that width, which the estimates in its latest style use.
+    pub(super) samples: &'a Samples,
 }
 
 /// The height that a block takes at a new width or in a new style until it is laid out again.
@@ -96,10 +99,12 @@ impl<T: FragmentLines> DocumentLayout<T> {
         }
         let has_been_drawn = self.first_layout.has_been_drawn;
         let drops_fragments = kept != KeptFragments::All || is_new_width && !has_been_drawn;
+        let samples = self.samples.at_width(width);
         let next = NextLayout {
             width,
             style: &style,
             kept,
+            samples: &samples,
         };
         let estimates =
             (drops_fragments && has_been_drawn).then(|| self.next_estimates(&next, host));
@@ -110,6 +115,11 @@ impl<T: FragmentLines> DocumentLayout<T> {
         };
         self.width = width;
         self.style = style;
+        self.samples = if is_new_style {
+            self.samples.in_new_style(width)
+        } else {
+            samples
+        };
         let mut first_moved = self.blocks.len();
         if is_new_style {
             first_moved = self.restyle_views(host);
@@ -200,6 +210,9 @@ impl<T: FragmentLines> DocumentLayout<T> {
                 self.blocks[index].earlier_width = estimate.and_then(|new| new.width_off_screen);
                 continue;
             }
+            if !self.blocks[index].fragments.is_empty() {
+                self.blocks[index].set_early_estimate(false);
+            }
             self.clear_fragments(index);
             if let Some(estimate) = estimate {
                 self.blocks[index].set_estimate(estimate.height);
@@ -230,12 +243,14 @@ impl<T: FragmentLines> DocumentLayout<T> {
         if self.blocks.is_empty()
             && let Some(text) = self.text.awaited
         {
-            return text.estimated_height(&self.style.body, width, 0.0);
+            return self.awaited_height(&text, width);
         }
+        let samples = self.samples.at_width(width);
         let next = NextLayout {
             width,
             style: &self.style,
             kept,
+            samples: &samples,
         };
         let blocks = self.blocks_on_screen(&next, host);
         blocks
@@ -291,6 +306,9 @@ impl<T: FragmentLines> DocumentLayout<T> {
     /// An estimate is off by about as much at one width as at another. The height that the block has
     /// therefore scales it, so that the text moves little when its exact height arrives. A block
     /// that a view shows has no such height, and gets the estimate for when the view goes.
+    ///
+    /// The two estimates have the same error only if both or neither follow a sample. A new style has
+    /// no samples yet, so neither does then.
     pub(super) fn next_estimate(
         &self,
         index: usize,
@@ -299,18 +317,24 @@ impl<T: FragmentLines> DocumentLayout<T> {
     ) -> f64 {
         let block = &self.blocks[index];
         if block.is_in_view() {
-            return self.estimate_in_style(index, next.style, next.width, host);
+            return self.estimate_in_style(index, next.style, next.width, None, host);
         }
         let height = block.fragments_height();
         if height <= 0.0 || self.keeps_fragments(block, next.kept) {
             return height;
         }
+        let width = self.width_of_height(block);
+        let script = block.elements.script();
+        let script = script.filter(|_| Arc::ptr_eq(self.style_of(block), next.style));
+        let fill = script.and_then(|_| self.fill(block, width));
         let elements = 0..block.elements.len();
-        let estimate = self.estimate(index, elements, self.width_of_height(block), host);
+        let estimate = self.estimate_with(index, elements, width, fill, host);
         if estimate <= 0.0 {
             return height;
         }
-        let next_estimate = self.estimate_in_style(index, next.style, next.width, host);
+        let fill = fill.and(script);
+        let fill = fill.and_then(|script| next.samples.fill(script, next.width));
+        let next_estimate = self.estimate_in_style(index, next.style, next.width, fill, host);
         (height * next_estimate / estimate).round().max(1.0)
     }
 
@@ -368,10 +392,8 @@ impl<T: FragmentLines> DocumentLayout<T> {
             };
             block.estimated_heights.discard(first);
             if block.estimate() > 0.0 {
-                let count = block.elements.len();
-                let elements = block.fragments_end().min(count)..count;
-                let estimate = self.estimate(index, elements, self.width, host);
-                self.blocks[index].set_estimate(estimate);
+                let first = block.fragments_end();
+                self.estimate_from(index, first, host);
                 first_changed = first_changed.min(index);
             }
             self.invalidate(index, first);

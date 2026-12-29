@@ -28,6 +28,7 @@ use crate::font_state::{
     self, CellPlacement, ElementLayout, ElementText, Error, FontState, FormulaFonts, TextFormula,
 };
 use crate::fragment::RowMetrics;
+use crate::script_sample::{SampledScript, ScriptSample};
 use crate::style::{FontTraits, LayoutStyle, StyleFont};
 use crate::table::{CellWidths, RowWidths, TableMeasures};
 
@@ -472,6 +473,27 @@ impl<H: ElementHost> LayoutElements<H::Fragment> for ElementLayouts<'_, H> {
 
     fn appearance(&mut self, block: &BlockRequest<'_>) -> u64 {
         self.host.appearance(block)
+    }
+
+    /// Finds the font of the body in the sources of the element.
+    ///
+    /// The sentence takes a simpler style like the text itself.
+    fn sample(
+        &mut self,
+        script: SampledScript,
+        element: &Arc<TextElement>,
+        style: &Arc<DocumentStyle>,
+    ) -> Option<Arc<ScriptSample>> {
+        let block = BlockRequest::of_element(element, style, 0.0);
+        let request = block.element(0);
+        let mut attempt = |simplification| {
+            let sources = self.host.sources(&request, simplification)?;
+            let body = &sources.style.body;
+            let font = sources.text.font(body.font, FontTraits::default())?;
+            sources.fonts.script_sample(script, body, &font)
+        };
+        let mut attempts = Simplification::ALL.into_iter();
+        attempts.find_map(|style| catch_refusal::<H, _>(|| attempt(style)))
     }
 
     fn should_continue(&mut self) -> bool {

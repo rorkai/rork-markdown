@@ -40,10 +40,12 @@ impl<T: FragmentLines> DocumentLayout<T> {
         }
         let anchor = self.locate_anchor(None);
         let style = Arc::clone(&self.style);
+        let samples = self.samples.clone();
         let next = NextLayout {
             width: self.width,
             style: &style,
             kept: KeptFragments::None,
+            samples: &samples,
         };
         let mut first_changed = None;
         for index in 0..self.blocks.len() {

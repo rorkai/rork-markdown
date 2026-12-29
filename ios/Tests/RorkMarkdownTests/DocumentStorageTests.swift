@@ -444,11 +444,11 @@ func longCodeBlockLaysOutItsVisibleEnd() async throws {
     )
     let code = (0..<2_000).map { "let value\($0) = \($0)" }.joined(separator: "\n")
     document.update(text: "```\n\(code)\n```", isComplete: true)
-    document.layout.visibleHeight = 400
-    document.layout.anchor = document.layout.height - 400
+    document.layout.visibleHeight = 500
+    document.layout.anchor = document.layout.height - 500
     await jobs.held()
     let end = document.layout.height
-    let visible = (end - 400)..<end
+    let visible = (end - 500)..<end
     document.layout.ensureLayout(in: visible)
     let first = try #require(document.layout.allFragments().first)
     #expect(first.top <= visible.lowerBound)

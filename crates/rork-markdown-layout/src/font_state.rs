@@ -46,6 +46,7 @@ mod row;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -57,12 +58,14 @@ pub use self::row::{CellPlacement, MeasuredRow, RowPlacement};
 
 use self::fonts::{LayoutFonts, SharedFallback};
 use self::formulas::MathState;
-use crate::analysis::BreakIterator;
+use crate::analysis::{Analysis, BreakIterator};
 use crate::block_text::{MarkerWidths, MeasuredLine};
 use crate::display_list as line_group;
 use crate::fallback::BaseCoverage;
 use crate::fragment::GlyphInkCache;
+use crate::script_sample::{SampledScript, ScriptSample};
 use crate::shape::FontInstance;
+use crate::style::{StyleFont, TextStyle};
 use crate::typesetter::{self, ParagraphStyle, StyleRun, Typesetter};
 
 /// The longest paragraph, in bytes of UTF-8, whose typesetter goes back to the pool.
@@ -72,6 +75,10 @@ use crate::typesetter::{self, ParagraphStyle, StyleRun, Typesetter};
 /// keeps about 330 KB at most. Most paragraphs of the benchmark documents are shorter, and a longer
 /// one lays out about 2% slower or less with a fresh typesetter.
 const POOLED_TEXT_LIMIT: usize = 1024;
+
+/// The most samples of scripts that a font state keeps, which is more than the scripts of a document
+/// need in a few text sizes.
+const SAMPLE_LIMIT: usize = 64;
 
 /// The most typesetters that a font state's pool keeps.
 ///
@@ -203,6 +210,7 @@ pub struct FontState {
     math: MathState,
     glyph_ink: Mutex<GlyphInkCache>,
     marker_widths: Mutex<Arc<MarkerWidths>>,
+    samples: Mutex<Samples>,
 }
 
 impl fmt::Debug for FontState {
@@ -214,6 +222,12 @@ impl fmt::Debug for FontState {
             .finish_non_exhaustive()
     }
 }
+
+/// The samples of scripts by the font and the line height of their text.
+///
+/// A new fallback or break iterator starts another map, so a call that measures with the earlier one
+/// never writes into the new map.
+type Samples = Arc<Mutex<HashMap<(SampledScript, u16, [u64; 2]), Arc<ScriptSample>>>>;
 
 /// Locks what a state holds, also after a layout panicked while it held the lock.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -256,6 +270,7 @@ impl FontState {
         let earlier = std::mem::replace(&mut *lock(&self.fallback), fallback);
         self.math.clear_boxes();
         *lock(&self.marker_widths) = Arc::default();
+        *lock(&self.samples) = Arc::default();
         drop(earlier);
     }
 
@@ -265,6 +280,7 @@ impl FontState {
     /// rest of its text. The earlier one goes away with the last layout that uses it.
     pub fn set_break_iterator(&self, break_iterator: Option<Arc<dyn BreakIterator>>) {
         let earlier = std::mem::replace(&mut *lock(&self.break_iterator), break_iterator);
+        *lock(&self.samples) = Arc::default();
         drop(earlier);
     }
 
@@ -275,6 +291,68 @@ impl FontState {
     #[must_use]
     pub fn marker_widths(&self) -> Arc<MarkerWidths> {
         Arc::clone(&lock(&self.marker_widths))
+    }
+
+    /// Returns how the sentence of a script lays out in a style of text in `font`, or `None` when the
+    /// typesetter refuses it.
+    ///
+    /// The state lays the sentence out once and keeps the result for every document. It keeps at most
+    /// 64 results, and starts again with none when it needs another one. The first call for a script
+    /// can load the font that the platform falls back to, so a frame calls this only for a script
+    /// whose text it just laid out.
+    #[must_use]
+    pub fn script_sample(
+        &self,
+        script: SampledScript,
+        text: &TextStyle,
+        font: &StyleFont,
+    ) -> Option<Arc<ScriptSample>> {
+        let mut style = ParagraphStyle {
+            width: text.point_size * ScriptSample::WIDTH,
+            ..ParagraphStyle::default()
+        };
+        text.set_line_height(font, &mut style);
+        let heights = [style.minimum_line_height, style.line_spacing].map(f64::to_bits);
+        let key = (script, font.index(), heights);
+        let known = Arc::clone(&lock(&self.samples));
+        if let Some(sample) = lock(&known).get(&key) {
+            return Some(Arc::clone(sample));
+        }
+        let sample = Arc::new(self.measure_sample(script, font.index(), &style)?);
+        let mut samples = lock(&known);
+        if samples.len() >= SAMPLE_LIMIT {
+            samples.clear();
+        }
+        samples.insert(key, Arc::clone(&sample));
+        Some(sample)
+    }
+
+    fn measure_sample(
+        &self,
+        script: SampledScript,
+        font: u16,
+        style: &ParagraphStyle<'_>,
+    ) -> Option<ScriptSample> {
+        let text = script.sentence();
+        let runs = [StyleRun {
+            range: 0..u32::try_from(text.len()).ok()?,
+            font,
+            style: 0,
+        }];
+        let paragraph = ParagraphText {
+            text,
+            runs: &runs,
+            ..ParagraphText::default()
+        };
+        let fallback = self.fallback();
+        let mut fonts = self.layout_fonts(fallback.as_deref());
+        let read = |analysis: &Analysis| -> Vec<usize> {
+            let breaks = analysis.break_opportunities().iter();
+            breaks.map(|place| place.offset as usize).collect()
+        };
+        let lines = self.line_groups_reading(&mut fonts, &paragraph, &[], style, read);
+        let (lines, breaks) = lines.ok()?;
+        ScriptSample::new(script, &lines, &breaks, style.line_spacing)
     }
 
     /// Lays out a text on one line in the font at `font`, or returns `None` when the typesetter

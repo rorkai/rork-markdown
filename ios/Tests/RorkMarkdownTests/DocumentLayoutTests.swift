@@ -1324,12 +1324,12 @@ func textInViewStaysWhenTheAreaMovesUpWhileAStyleJobWaits() throws {
     ])
     let layout = makePendingLayout(document, style: taller, jobs: HeldJobs())
     layout.synchronousBudget = .zero
-    layout.ensureLayout(in: 627..<877)
+    layout.ensureLayout(in: 1_413..<1_663)
     let shown = layout.allFragments().map(\.layout.text)
     try #require(shown.count == 4)
-    layout.anchor = 617
+    layout.anchor = 1_403
     layout.setStyle(TextSize.standard.style)
-    layout.ensureLayout(in: 617..<867)
+    layout.ensureLayout(in: 1_403..<1_653)
 
     #expect(Set(shown).isSubset(of: Set(layout.allFragments().map(\.layout.text))))
 }
@@ -1362,7 +1362,7 @@ func blockLaidOutWhileAStyleJobWaitsKeepsTheHeight() throws {
 func textInViewStaysWhenTheAreaMovesUpIntoATallFragment() throws {
     let layout = makePendingLayout(listWithATallItem(), width: 340, jobs: HeldJobs())
     layout.synchronousBudget = .zero
-    layout.ensureLayout(in: 272..<457)
+    layout.ensureLayout(in: 215..<400)
     let shown = layout.allFragments().map(\.id.index)
     let first = try #require(layout.allFragments().first)
     ensureLayoutAsAView(layout, in: (first.top - 1)..<(first.top + 184))
@@ -1434,14 +1434,14 @@ func textInViewStaysWhenAFragmentAboveIsTooLong() throws {
         .list(
             TestList(
                 items: (0..<40).map { item in
-                    (nil, [.paragraph(item == 5 ? longLink() : [.text("Item \(item)")])])
+                    (nil, [.paragraph(item == 5 ? longLink() : narrow("Item \(item)"))])
                 }
             )
         )
     ])
     let layout = makePendingLayout(document, width: 340, jobs: HeldJobs())
     layout.synchronousBudget = .zero
-    layout.ensureLayout(in: 236..<421)
+    layout.ensureLayout(in: 331..<516)
     let shown = layout.allFragments().map(\.id.index)
     let first = try #require(layout.allFragments().first)
     try #require(first.id.index == 8)
@@ -1455,7 +1455,7 @@ func textInViewStaysWhenAFragmentAboveIsTooLong() throws {
 func visibleAreaThatGrowsAroundLaidOutFragmentsIsLaidOut() throws {
     let layout = makePendingLayout(listWithATallItem(), width: 340, jobs: HeldJobs())
     layout.synchronousBudget = .zero
-    layout.ensureLayout(in: 272..<457)
+    layout.ensureLayout(in: 215..<400)
     let first = try #require(layout.allFragments().first)
     ensureLayoutAsAView(layout, in: (first.top - 1)..<(first.top + 349))
 
@@ -1488,7 +1488,7 @@ func textInViewStaysWhenTheFragmentsAboveEndFirst(opensWithALongLink: Bool) asyn
     let document = paragraphAboveItems(endingInALongLink: opensWithALongLink)
     let layout = makePendingLayout(document, width: 340, jobs: jobs)
     layout.synchronousBudget = .zero
-    layout.ensureLayout(in: 626..<1226)
+    layout.ensureLayout(in: 501..<1_101)
     let distance = try distanceAfterScrollingUp(layout, to: "Item 20", by: 470)
     jobs.isHolding = false
     jobs.startNext()
@@ -1503,8 +1503,8 @@ func textInViewStaysWhenTheFragmentsAboveEndFirst(opensWithALongLink: Bool) asyn
 func textBelowABlockWithoutLayoutStays() throws {
     let layout = makePendingLayout(paragraphAboveItems(), width: 340, jobs: HeldJobs())
     layout.synchronousBudget = .zero
-    layout.ensureLayout(in: 220..<540)
-    ensureLayoutAsAView(layout, in: 70..<390)
+    layout.ensureLayout(in: 185..<505)
+    ensureLayoutAsAView(layout, in: 67..<387)
     #expect(layout.needsLayout(in: layout.anchor..<(layout.anchor + 320)) == false)
     let item = try #require(layout.allFragments().first { $0.layout.text.hasSuffix("Item 4") })
     let distance = item.top - layout.anchor
@@ -1519,17 +1519,17 @@ func textBelowABlockWithoutLayoutStays() throws {
 func textInViewStaysWhenTheBlockAboveEndsInALongFragment() async throws {
     let steps = TestList(
         isOrdered: true,
-        items: (0..<12).map { (nil, [.paragraph($0 == 11 ? longLink() : [.text("Step \($0)")])]) }
+        items: (0..<12).map { (nil, [.paragraph($0 == 11 ? longLink() : narrow("Step \($0)"))]) }
     )
     let document = TestDocument([
         .list(steps),
-        .list(TestList(items: (0..<120).map { (nil, [.paragraph([.text("Item \($0)")])]) })),
+        .list(TestList(items: (0..<120).map { (nil, [.paragraph(narrow("Item \($0)"))]) })),
     ])
     let jobs = HeldJobs()
     let layout = makePendingLayout(document, width: 340, jobs: jobs)
     layout.synchronousBudget = .zero
     layout.ensureLayout(in: 0..<120)
-    layout.ensureLayout(in: 700..<1300)
+    layout.ensureLayout(in: 961..<1_561)
     let distance = try distanceAfterScrollingUp(layout, to: "Item 20", by: 470)
     jobs.isHolding = false
     jobs.startNext()
@@ -1548,7 +1548,7 @@ func textInViewStaysWhenTwoBlocksAboveItGetTheirHeights() throws {
         jobs: HeldJobs()
     )
     layout.synchronousBudget = .zero
-    ensureLayoutAsAView(layout, in: 130..<310)
+    ensureLayoutAsAView(layout, in: 116..<296)
     let item = try #require(layout.allFragments().first { $0.layout.text.hasSuffix("Item 0") })
     let distance = item.top - 10
     ensureLayoutAsAView(layout, in: 10..<190)
@@ -1597,7 +1597,7 @@ func anchorStaysOnTheTextUntilTheHostResizes() async throws {
     let jobs = HeldJobs()
     let layout = makePendingLayout(TestDocument([.list(items)]), jobs: jobs)
     layout.synchronousBudget = .zero
-    layout.ensureLayout(in: (layout.height - 1_400)..<(layout.height - 1_399))
+    layout.ensureLayout(in: (layout.height - 1_015)..<(layout.height - 1_014))
     for _ in items.items.indices {
         guard let first = layout.firstFragment, !first.layout.text.hasSuffix("Item 51") else {
             break
@@ -1687,7 +1687,7 @@ func textInViewStaysWhenShorterFragmentsAboveItStopAtALongFragment() async throw
     let layout = makePendingLayout(document, width: 340, jobs: jobs)
     layout.synchronousBudget = .zero
     ensureLayoutAsAView(layout, in: 0..<600)
-    ensureLayoutAsAView(layout, in: 800..<1400)
+    ensureLayoutAsAView(layout, in: 727..<1_327)
     ensureLayoutAsAView(layout, in: 452..<1052)
     let item = try #require(layout.allFragments().first { $0.layout.text.hasSuffix("Item 12") })
     let distance = item.top - layout.anchor
@@ -1703,13 +1703,13 @@ func textInViewStaysWhenShorterFragmentsAboveItStopAtALongFragment() async throw
 @Test("Text in view stays in place when the first fragment of its block is too long to lay out")
 func textInViewStaysWhenTheFirstFragmentIsTooLong() async throws {
     let items = TestList(
-        items: (0..<120).map { (nil, [.paragraph($0 == 0 ? longLink() : [.text("Item \($0)")])]) }
+        items: (0..<120).map { (nil, [.paragraph($0 == 0 ? longLink() : narrow("Item \($0)"))]) }
     )
     let document = TestDocument([.paragraph([.text("Opening")]), .list(items)])
     let jobs = HeldJobs()
     let layout = makePendingLayout(document, width: 340, jobs: jobs)
     layout.synchronousBudget = .zero
-    layout.ensureLayout(in: 629..<1229)
+    layout.ensureLayout(in: 890..<1_490)
     let distance = try distanceAfterScrollingUp(layout, to: "Item 20", by: 470)
     jobs.isHolding = false
     jobs.startNext()
@@ -1734,8 +1734,8 @@ func textInViewStaysWhenFragmentsAboveItReachABlockTooLongToLayOut() async throw
     let layout = makePendingLayout(document, jobs: jobs)
     layout.synchronousBudget = .zero
     layout.ensureLayout(in: 0..<120)
-    ensureLayoutAsAView(layout, in: 850..<1450)
-    ensureLayoutAsAView(layout, in: 410..<1010)
+    ensureLayoutAsAView(layout, in: 717..<1_317)
+    ensureLayoutAsAView(layout, in: 362..<962)
     let item = try #require(layout.allFragments().first { $0.layout.text.contains("number 16 ") })
     let distance = item.top - layout.anchor
     jobs.isHolding = false
@@ -1765,9 +1765,9 @@ func textInViewStaysWhenFragmentsAboveItReachABlockWithAnEstimatedEnd() async th
     let layout = makePendingLayout(TestDocument([.list(firstList), .list(items)]), jobs: jobs)
     layout.synchronousBudget = .zero
     layout.ensureLayout(in: 0..<120)
-    layout.ensureLayout(in: 850..<1450)
-    let item = try #require(layout.allFragments().first { $0.top > 790 })
-    ensureLayoutAsAView(layout, in: 400..<1000)
+    layout.ensureLayout(in: 720..<1_320)
+    let item = try #require(layout.allFragments().first { $0.top > 660 })
+    ensureLayoutAsAView(layout, in: 355..<955)
     let shown = try #require(layout.allFragments().first { $0.id == item.id })
     let distance = shown.top - layout.anchor
     jobs.isHolding = false
@@ -2475,12 +2475,10 @@ private func notesAboveRows(
 
 /// Returns a laid-out document of short notes.
 @MainActor
-private func notes(_ count: Int, hasLayout: Bool = true) -> DocumentLayout {
+private func notes(_ count: Int) -> DocumentLayout {
     let list = TestList(items: (0..<count).map { (nil, [.paragraph([.text("Note \($0)")])]) })
     let layout = makePendingLayout(TestDocument([.list(list)]), jobs: HeldJobs())
-    if hasLayout {
-        layout.ensureLayout(in: 0..<1_000)
-    }
+    layout.ensureLayout(in: 0..<1_000)
     return layout
 }
 
@@ -2513,7 +2511,8 @@ private func rowDistance(
 func replacementMeasuredBeforeTheResizeMovesTheOffsetByTheShownHeight() throws {
     let (host, view, rows) = try notesAboveRows()
     let (row, distance) = try rowDistance(in: host, view: view, rows: rows)
-    let replacement = notes(14, hasLayout: false)
+    let list = TestList(items: (0..<14).map { (nil, [.paragraph(narrow("Note \($0)"))]) })
+    let replacement = makePendingLayout(TestDocument([.list(list)]), jobs: HeldJobs())
     let estimate = replacement.height
     host.surface.layout = replacement
     replacement.ensureLayout(in: 0..<1_000)
@@ -3198,6 +3197,11 @@ private func paragraphAboveItems(
 /// Returns a link whose destination is too long to lay out on the main actor.
 private func longLink() -> [TestInline] {
     [.link("https://example.com/" + String(repeating: "a", count: 2_100), [.text("Link")])]
+}
+
+/// Returns a text whose narrow letters fit on one line, although its estimated height is that of two.
+private func narrow(_ text: String) -> [TestInline] {
+    [.text(String(repeating: "i", count: 50) + " " + text)]
 }
 
 /// Lays out a document for a visible area as a view does, which sets the anchor to the top of the

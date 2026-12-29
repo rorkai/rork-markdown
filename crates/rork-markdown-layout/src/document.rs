@@ -119,6 +119,7 @@ mod place;
 mod queue;
 mod request;
 mod resize;
+mod samples;
 mod style;
 #[cfg(test)]
 mod tests;
@@ -158,6 +159,7 @@ use block::{Block, PlacedFragment};
 use changed::ChangedBlocks;
 use first::{FirstLayout, FirstScreen};
 use queue::Queue;
+use samples::Samples;
 
 /// How deep in points the ink of two neighbors may overlap before one of them moves.
 const INK_TOLERANCE: f64 = crate::fragment::INK_TOLERANCE;
@@ -354,6 +356,7 @@ pub struct DocumentLayout<T> {
     source_formulas: Arc<Vec<u32>>,
     text: TextProgress,
     queue: Queue,
+    samples: Samples,
     /// Whether the document lets go of lines as soon as it has them, because no view shows it.
     discards_lines: bool,
     first_layout: FirstLayout,
@@ -487,6 +490,7 @@ impl<T> DocumentLayout<T> {
             source_formulas: Arc::default(),
             text: TextProgress::default(),
             queue: Queue::default(),
+            samples: Samples::new(width.max(0.0)),
             discards_lines: false,
             first_layout: FirstLayout::default(),
             first_screen: FirstScreen::default(),
