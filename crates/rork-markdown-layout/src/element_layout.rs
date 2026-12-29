@@ -256,6 +256,34 @@ impl<'a, H: ElementHost> ElementLayouts<'a, H> {
         }
     }
 
+    /// Builds the text of an element once more without its lines, with
+    /// [what each record shows](BlockText::record_ranges), or returns `None` when the platform
+    /// refuses it.
+    ///
+    /// The text is that of a layout of the element at the same width that gave up as much of the
+    /// style. A copy takes the texts of all selected elements from here, because the platform keeps
+    /// none of those that lie off the screen.
+    pub fn text(
+        &mut self,
+        element: &Arc<TextElement>,
+        style: &Arc<DocumentStyle>,
+        width: f64,
+        simplification: Simplification,
+    ) -> Option<BlockText> {
+        let block = BlockRequest::of_element(element, style, width);
+        let request = block.element(0);
+        let area = TextArea {
+            cell: None,
+            width,
+            line_width: if width > 0.0 { width } else { f64::INFINITY },
+            inset: 0.0,
+        };
+        catch_refusal::<H, _>(|| {
+            let sources = &mut self.host.sources(&request, simplification)?;
+            build(sources, &request, area, simplification, true)
+        })
+    }
+
     /// Builds the text of an element or of a table cell and passes it to `lay_out`, first in its
     /// style and then in simpler ones while the state refuses it.
     ///
@@ -267,37 +295,14 @@ impl<'a, H: ElementHost> ElementLayouts<'a, H> {
         area: impl Fn(&LayoutStyle) -> TextArea,
         lay_out: impl Fn(&TextSources<'_>, &BlockText, &ElementText<'_>) -> Result<T, Error>,
     ) -> Option<(BlockText, T, Simplification)> {
-        let is_row =
-            request.element.records.first().map(|root| root.kind) == Some(RecordKind::Table);
         let mut attempt = |simplification| {
-            let sources = self.host.sources(request, simplification)?;
+            let mut sources = self.host.sources(request, simplification)?;
             let area = area(sources.style);
-            let is_plain_text = simplification == Simplification::PlainText;
-            let keeps_style = simplification == Simplification::None;
-            let marker_widths = sources.fonts.marker_widths();
-            let options = BlockTextOptions {
-                cell: area.cell,
-                width: area.width,
-                wrapping_width: area.line_width,
-                inset: area.inset,
-                code_colors: sources.code_colors,
-                source_formulas: &request.block.source_formulas,
-                shows_images: sources.shows_images && keeps_style && !is_row,
-                is_plain_text,
-                locates_records: false,
-                marker_widths: &marker_widths,
-            };
-            let mut without_formulas = WithoutFormulaFonts(&mut *sources.text);
-            let host: &mut dyn block_text::Host = if keeps_style {
-                &mut *without_formulas.0
-            } else {
-                &mut without_formulas
-            };
-            let text = BlockText::new(request.element, sources.style, &options, host)?;
+            let text = build(&mut sources, request, area, simplification, false)?;
             let result = with_element_text(
                 &text,
                 sources.style.thematic_break_height,
-                is_plain_text,
+                simplification == Simplification::PlainText,
                 |input| lay_out(&sources, &text, input),
             );
             Some((text, result.ok()?, simplification))
@@ -305,6 +310,39 @@ impl<'a, H: ElementHost> ElementLayouts<'a, H> {
         let mut attempts = Simplification::ALL.into_iter();
         attempts.find_map(|style| catch_refusal::<H, _>(|| attempt(style)))
     }
+}
+
+/// Builds the text of an element or of a table cell from the sources of a style.
+fn build(
+    sources: &mut TextSources<'_>,
+    request: &ElementRequest<'_>,
+    area: TextArea,
+    simplification: Simplification,
+    locates_records: bool,
+) -> Option<BlockText> {
+    let root = request.element.records.first().map(|root| root.kind);
+    let is_row = root == Some(RecordKind::Table);
+    let keeps_style = simplification == Simplification::None;
+    let marker_widths = sources.fonts.marker_widths();
+    let options = BlockTextOptions {
+        cell: area.cell,
+        width: area.width,
+        wrapping_width: area.line_width,
+        inset: area.inset,
+        code_colors: sources.code_colors,
+        source_formulas: &request.block.source_formulas,
+        shows_images: sources.shows_images && keeps_style && !is_row,
+        is_plain_text: simplification == Simplification::PlainText,
+        locates_records,
+        marker_widths: &marker_widths,
+    };
+    let mut without_formulas = WithoutFormulaFonts(&mut *sources.text);
+    let host: &mut dyn block_text::Host = if keeps_style {
+        &mut *without_formulas.0
+    } else {
+        &mut without_formulas
+    };
+    BlockText::new(request.element, sources.style, &options, host)
 }
 
 /// Runs an attempt to lay out an element, and returns nothing when it panics.

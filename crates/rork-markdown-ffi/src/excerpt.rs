@@ -78,9 +78,11 @@ pub unsafe extern "C" fn rmd_text_elements_export(
             return RMD_INVALID_ARGUMENT;
         };
         let write = match format {
-            RMD_EXPORT_MARKDOWN => excerpt::markdown,
+            RMD_EXPORT_MARKDOWN => {
+                |elements: &[&TextElement], range: &_| excerpt::markdown(elements, range, false)
+            }
             RMD_EXPORT_HTML => |elements: &[&TextElement], range: &_| {
-                excerpt::html(elements, range).unwrap_or_default()
+                excerpt::html(elements, range, false).unwrap_or_default()
             },
             _ => return RMD_INVALID_ARGUMENT,
         };

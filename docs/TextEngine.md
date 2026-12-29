@@ -434,6 +434,20 @@ A `MarkdownView` draws single glyphs, which the `Canvas` of Android can do from 
 
 The Android crate turns the lines of a [fragment](#text-elements-and-layout-fragments) into a list of glyphs, rectangles and lines, and Kotlin draws that list into a `RenderNode`. The system keeps what is in a node, so when the text grows, the view draws only the fragments that are new or changed.
 
+The nodes do not clip, so the view draws the ink of letters that reach past the text in its padding. The parent of the view cuts off what reaches past the view, unless the app sets `clipChildren` to `false` there. The table shows how far such letters reach at a text size of 16 sp and 440 dpi (emulators with Android 14 and 16, 2026-12-29).
+
+| Letter | Edge | Pixels past the edge |
+| --- | --- | --: |
+| j at the start of a line | Left | 2 |
+| Bold italic j at the start of a line | Left | 6 |
+| Italic j at the start of a large heading | Left | 9 |
+| Italic f at the end of a line | Right | 3 |
+| Italic f at the end of a large heading | Right | 5 |
+| Italic Hebrew at the start of a line | Right | 3 |
+| Arabic and Urdu | Both | 0 |
+
+Nothing reached above the first line or below the last one, because the core makes a line higher for tall ink. The view does not move the text for these letters, because its lines would then start elsewhere than those of the views above and below it. A `TextView` cuts the same letters off, even in its own padding.
+
 The fragments in the window and up to one window above and below it have a node each. A scroll draws nothing until less than half a window is left on the side that it moves to, and then the view draws the next part. When nothing on the screen has a node yet, as in the first frame or after a jump, the frame draws only the screen, and the next one adds the text around it. The canvas of a bitmap cannot draw render nodes, so it gets the glyphs directly.
 
 A node for a paragraph of about 500 characters takes 6 KB, and three screens of text take 18 to 53 KB. Android itself emptied the nodes of a window that no longer showed, within 250 ms, so the view does not listen for `onTrimMemory`. All of this was measured on emulators with Android 14 and 16, and not on a phone yet (2026-12-28).
@@ -469,6 +483,12 @@ The view does not do everything yet. In a scrolling layout of Jetpack Compose, t
 The surface conforms to `UITextInput` and uses the system's selection interaction, so the reader gets the same handles, loupe and edit menu. It gives UIKit its bounds as `unobscuredContentRect`, so a finger can also take a handle by the round end that lies above the first line or below the last one. Positions, caret rectangles and selection rectangles come from the core's queries. Word, sentence and paragraph boundaries for the selection gestures still come from the platform's tokenizer over the rendered text, apart from the words that [Math](#math) makes of formulas.
 
 The core also finds the link at a point and the box of a task that a touch means, with `link_at` and `task_box_at` of `DocumentLayout`. A point where the ink of one element reaches into the box of another belongs to the ink, so marks that rise into a link above them do not open it. The box of a task takes touches beside itself, but never on text, on a link or on a card. The platform passes the cards on the screen, because it knows how far the reader scrolled each of them, and the size of the area that its guidelines ask for. The iOS package still has these rules in Swift.
+
+A selection has rules of its own in the core too, so that it covers and copies the same text on each platform. `DocumentText` finds the caret and the word at a point, moves a caret by characters, words, lines and paragraphs, and tells which areas a selection covers. A word follows the rules of UAX #29 and has a letter or a digit. A formula is one character and one word, whatever stands beside it. Thai, Lao, Khmer, Burmese, Chinese and Japanese have no spaces between words, and their dictionaries would take more room than the library has, so the core asks the platform for the words of these languages. The end of a wrapped line and the start of the next one are the same offset, and a caret says which of the two it means. A copy comes as plain text, as HTML and as Markdown. The iOS package still finds selections and writes plain text in Swift.
+
+A selection can go on in the document above or below, as it can in a chat. It then has no end on that side, and it covers all text up to the edge of the document, also the text that arrives there later. The copy of such a document keeps the marks of its blocks even when it has only one. `> Later` between two other documents is copied as `> Later`, while the same block selected alone gives `Later`, which pastes into a line.
+
+A platform need not keep the lines of a document for this. `DocumentText` asks for the lines of an element only when a selection or a caret reaches it, so a platform can lay the element out again at that moment. A copy of a whole document takes only the texts of its elements, without a line of any of them.
 
 VoiceOver reads a document through elements that the document owns and keeps. An element's identity follows the block and the paragraph it reads, so it survives appends and new layouts. The document updates an element's text and frame in place, and VoiceOver keeps its place while text streams in. The elements follow the rules of [Engineering.md](Engineering.md#accessibility).
 

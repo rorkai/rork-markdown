@@ -421,7 +421,7 @@ impl<T> DocumentLayout<T> {
 
     /// Returns where the card lies that the fragments of a block were laid out for, or where the card
     /// of a block without fragments will lie.
-    fn shown_insets(&self, block: &Block<T>, host: &mut dyn Host) -> CardInsets {
+    pub(super) fn shown_insets(&self, block: &Block<T>, host: &mut dyn Host) -> CardInsets {
         if block.fragments.is_empty() {
             Self::insets(block, &self.style, self.width, host)
         } else {

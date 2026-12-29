@@ -1,23 +1,29 @@
-//! A selected part of a document, written as Markdown or as HTML.
+//! A selected part of a document, written as Markdown, as HTML or as plain text.
 //!
-//! Both show the same text with the same formatting as the document. They are written from the
-//! records of the elements and not cut out of the source, because the source of a selection can
-//! start inside bold text or below the header row of its table, and would then mean something else.
+//! Markdown and HTML show the same text with the same formatting as the document. They are written
+//! from the records of the elements and not cut out of the source, because the source of a selection
+//! can start inside bold text or below the header row of its table, and would then mean something
+//! else. Plain text is written from the text that the elements show.
 //!
-//! A selection is the elements that it touches, in the order of the document, with a range of
-//! UTF-16 offsets in the source. The first element of a table or a code block always comes with the
-//! others of its block, because only that element holds the header row or the language. The range
-//! holds the marker of a list item if it holds the start of the item. The work grows with the
-//! length of the elements and with the depth of their lists and quotes.
+//! For Markdown and HTML, a selection is the elements that it touches, in the order of the
+//! document, with a range of UTF-16 offsets in the source. The first element of a table or a code
+//! block always comes with the others of its block, because only that element holds the header row
+//! or the language. The range holds the marker of a list item if it holds the start of the item.
+//! The work grows with the length of the elements and with the depth of their lists and quotes.
 
 mod escape;
 mod html;
 mod joined;
 mod markdown;
+mod plain;
+mod source;
 
 use std::ops::Range;
 
 use crate::content::{PLAIN_TEXT_PART, TextElement};
+
+pub use plain::{SelectedText, plain_text};
+pub use source::source_range;
 
 use html::HtmlWriter;
 use joined::JoinedRecords;
@@ -25,17 +31,21 @@ use markdown::MarkdownWriter;
 
 /// Writes a selection as Markdown.
 ///
-/// Blocks have an empty line between them, and none follows the last one. A selection inside a
+/// Blocks have an empty line between them, and none follows the last one. Text that shows as its
+/// source keeps the line breaks that it has. A selection inside a
 /// single block leaves out the lists, quotes and tables around it, except a list whose marker it
 /// holds. A part of a heading alone is only its text, and a part of code within one line is a code
 /// span, so that both paste into a line. Several cells keep the header row of their table, because
 /// Markdown has no table without one. A formula comes whole, and a link holds its destination
 /// itself.
 ///
+/// `goes_on` tells that the selection goes on in another document. A single block then keeps the
+/// lists, quotes and marks around it, as each of several blocks does.
+///
 /// The Markdown is empty when the range is empty or holds only white space of one block, apart from
 /// a block that the document shows as its source.
 #[must_use]
-pub fn markdown(elements: &[&TextElement], range: &Range<u32>) -> String {
+pub fn markdown(elements: &[&TextElement], range: &Range<u32>, goes_on: bool) -> String {
     if range.is_empty() {
         return String::new();
     }
@@ -45,11 +55,19 @@ pub fn markdown(elements: &[&TextElement], range: &Range<u32>) -> String {
         .map(|(block, is_plain_text)| MarkdownWriter::new(block, range.clone(), *is_plain_text))
         .filter(|writer| writer.holds_part(0))
         .collect();
-    if let [writer] = &writers[..] {
+    if let ([writer], false) = (&writers[..], goes_on) {
         return writer.innermost_markdown();
     }
-    let blocks: Vec<String> = writers.iter().map(|writer| writer.markdown(0)).collect();
-    blocks.join("\n\n")
+    let mut markdown = String::new();
+    let mut above: Option<&MarkdownWriter<'_>> = None;
+    for writer in &writers {
+        if above.is_some_and(|above| !above.is_plain_text || !writer.is_plain_text) {
+            markdown.push_str("\n\n");
+        }
+        markdown.push_str(&writer.markdown(0));
+        above = Some(writer);
+    }
+    markdown
 }
 
 /// Writes a selection as HTML, for apps that paste text with its formatting.
@@ -60,10 +78,13 @@ pub fn markdown(elements: &[&TextElement], range: &Range<u32>) -> String {
 /// cell gives only the text with its inline tags, so that it pastes into a line. The lists, quotes
 /// and tables around a selection are left out when it lies in a single block or cell inside them.
 ///
+/// `goes_on` tells that the selection goes on in another document. A single block then has its own
+/// tag and those around it, as each of several blocks does.
+///
 /// Returns `None` when the selection has no formatting. Text without a `<` in its HTML pastes the
 /// same as plain text.
 #[must_use]
-pub fn html(elements: &[&TextElement], range: &Range<u32>) -> Option<String> {
+pub fn html(elements: &[&TextElement], range: &Range<u32>, goes_on: bool) -> Option<String> {
     if range.is_empty() {
         return None;
     }
@@ -74,7 +95,7 @@ pub fn html(elements: &[&TextElement], range: &Range<u32>) -> Option<String> {
         .filter(|writer| writer.is_selected(0))
         .collect();
     let mut html = String::new();
-    if let [writer] = &writers[..] {
+    if let ([writer], false) = (&writers[..], goes_on) {
         writer.add_innermost(0, &mut html);
     } else {
         for writer in &writers {

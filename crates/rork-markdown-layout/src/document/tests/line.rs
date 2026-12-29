@@ -3,8 +3,8 @@
 use std::fmt::Write;
 
 use super::next::SCREEN;
-use super::{LINE_HEIGHT, Lines, Page, assert_near};
-use crate::document::{CodeViewKind, FragmentId, FragmentPlace, KeptFragments};
+use super::{LINE_HEIGHT, Lines, Page, assert_near, selection_of};
+use crate::document::{CodeViewKind, FragmentId, FragmentPlace, KeptFragments, VisibleAreaOptions};
 use crate::fragment::{FragmentLines, LineStart};
 
 const WIDE: f64 = 300.0;
@@ -108,6 +108,38 @@ fn a_new_width_keeps_the_first_line_below_the_anchor() {
 }
 
 #[test]
+fn a_new_width_right_after_a_scroll_leaves_a_reader_at_the_start_of_a_list_there() {
+    let item = format!("- {}\n", LINES.repeat(2));
+    let mut page = Page::of(&item.repeat(200));
+    page.show(page.layout.height() / 2.0);
+    page.layout.did_draw();
+    page.layout.set_visible_area(10.0, SCREEN);
+    page.turn(NARROW);
+    assert_near(page.layout.anchor(), 10.0);
+}
+
+#[test]
+fn a_scroll_in_an_area_without_a_height_keeps_the_items_below_the_anchor() {
+    let mut page = Page::of(&"- Item\n".repeat(400));
+    page.show(page.layout.height() / 2.0);
+    let first = page.fragments().next().map(|place| (place.id, place.top));
+    let Some((first, top)) = first else {
+        panic!("The list has no layout.");
+    };
+    page.layout.set_visible_area(top - 5.0, 0.0);
+    let area = top - 5.0..top + SCREEN;
+    let options = VisibleAreaOptions::default();
+    let change = page.layout.layout_visible(area, options, &mut page.app);
+    let shift = change.anchor_shift.unwrap_or(0.0);
+    let moved = page
+        .layout
+        .fragment(first)
+        .map_or(f64::NAN, |place| place.top);
+    assert_near(moved - shift, top);
+    assert_near(page.layout.anchor(), moved - 5.0);
+}
+
+#[test]
 fn a_new_width_keeps_the_end_of_a_paragraph_below_its_last_line() {
     let mut page = Page::of_paragraphs(3);
     let height = page.blocks()[1].height;
@@ -122,8 +154,7 @@ fn text_that_a_document_keeps_at_a_new_width_stays_until_its_new_layout_is_there
     let mut page = Page::of_paragraphs(3);
     page.scroll(1, 125.0);
     let (line, expected) = page.first_line();
-    page.layout
-        .set_selection(Some((line.fragment, line.fragment)));
+    page.layout.set_selection(Some(selection_of(line.fragment)));
     let earlier = page.blocks()[1].height;
     page.set_width(NARROW, KeptFragments::SelectedOrLong);
     assert_near(page.blocks()[1].height, earlier);
@@ -161,7 +192,7 @@ fn a_reader_above_a_paragraph_follows_it_and_not_selected_text_below() {
     let mut page = Page::of_paragraphs(3);
     page.scroll(1, -4.0);
     let (line, expected) = page.first_line();
-    let selected = page.fragments().nth(2).map(|place| (place.id, place.id));
+    let selected = page.fragments().nth(2).map(|place| selection_of(place.id));
     page.layout.set_selection(selected);
     page.set_width(230.0, KeptFragments::SelectedOrLong);
     assert_eq!(page.blocks()[2].fragment_count, 1);
@@ -315,7 +346,7 @@ fn a_paragraph_above_the_line_can_take_its_new_height_later() {
     let mut page = Page::of_paragraphs(3);
     page.scroll(1, 1.0);
     let (line, expected) = page.first_line();
-    let selected = page.fragments().next().map(|place| (place.id, place.id));
+    let selected = page.fragments().next().map(|place| selection_of(place.id));
     page.layout.set_selection(selected);
     let height = page.blocks()[0].height;
     page.set_width(2.0 * WIDE, KeptFragments::SelectedOrLong);

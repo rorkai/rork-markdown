@@ -22,7 +22,7 @@ use std::sync::Arc;
 use rork_markdown_core::TextCounts;
 use rork_markdown_layout::document::{
     CodeEvent, DocumentLayout, DocumentLayoutChange, Dropped, FragmentId, KeptFragments,
-    RecentLayouts, VisibleAreaOptions,
+    RecentLayouts, TextPosition, VisibleAreaOptions,
 };
 use rork_markdown_layout::element_layout::ElementLayouts;
 
@@ -589,8 +589,11 @@ pub unsafe extern "C" fn rmd_document_layout_set_visible_area(
         let has_end = area.scroll_end_start <= area.scroll_end_end;
         let end = has_end.then_some(area.scroll_end_start..area.scroll_end_end);
         let selection = area.has_selection.then(|| {
-            let ids = (area.first_selected, area.last_selected);
-            (FragmentId::from(ids.0), FragmentId::from(ids.1))
+            let place = |fragment: RmdFragmentId| TextPosition {
+                fragment: fragment.into(),
+                offset: 0,
+            };
+            (place(area.first_selected)..place(area.last_selected)).into()
         });
         state.layout.set_visible_area(area.anchor, area.height);
         state.layout.set_scroll_end_area(end);

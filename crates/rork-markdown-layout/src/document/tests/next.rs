@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use rork_markdown_core::{RecordKind, TextCounts};
 
-use super::{App, LINE_HEIGHT, Lines, Page, assert_near, height};
+use super::{App, LINE_HEIGHT, Lines, Page, assert_near, height, selection_of};
 use crate::document::{
     CodeViewKind, DocumentLayoutChange, ElementRequest, FragmentId, FragmentMetrics, KeptFragments,
-    LayoutElements, LayoutJob, RecentLayouts, VisibleAreaOptions,
+    LayoutElements, LayoutJob, RecentLayouts, TextSelection, VisibleAreaOptions,
 };
 use crate::table::{CellWidths, RowWidths, TableMeasures};
 
@@ -258,12 +258,16 @@ fn a_document_shares_no_layout_in_an_earlier_style() {
 
 #[test]
 fn a_new_style_drops_the_fragments_that_the_host_does_not_keep() {
-    let kept_blocks = |kept| {
+    let kept_blocks = |kept, has_ends: [bool; 2]| {
         let mut page = Page::drawn(&paragraphs(4));
         page.finish_every_job();
         let second = page.layout.fragments(0.0..f64::INFINITY).nth(1);
-        let second = second.map(|place| (place.id, place.id));
-        page.layout.set_selection(second);
+        let second = second.map(|place| selection_of(place.id));
+        page.layout
+            .set_selection(second.map(|second| TextSelection {
+                start: second.start.filter(|_| has_ends[0]),
+                end: second.end.filter(|_| has_ends[1]),
+            }));
         let earlier_height = page.blocks()[0].height;
         page.change_style(kept, |style| style.body.line_height *= 2.0);
         let blocks = page.blocks().into_iter().enumerate();
@@ -275,9 +279,13 @@ fn a_new_style_drops_the_fragments_that_the_host_does_not_keep() {
         });
         kept.map(|(index, _)| index).collect::<Vec<_>>()
     };
-    assert_eq!(kept_blocks(KeptFragments::All), [0, 1, 2, 3]);
-    assert_eq!(kept_blocks(KeptFragments::SelectedOrLong), [1]);
-    assert_eq!(kept_blocks(KeptFragments::None), [0; 0]);
+    let selected = KeptFragments::SelectedOrLong;
+    assert_eq!(kept_blocks(KeptFragments::All, [true, true]), [0, 1, 2, 3]);
+    assert_eq!(kept_blocks(selected, [true, true]), [1]);
+    assert_eq!(kept_blocks(selected, [false, true]), [0, 1]);
+    assert_eq!(kept_blocks(selected, [true, false]), [1, 2, 3]);
+    assert_eq!(kept_blocks(selected, [false, false]), [0, 1, 2, 3]);
+    assert_eq!(kept_blocks(KeptFragments::None, [false, false]), [0; 0]);
 }
 
 #[test]

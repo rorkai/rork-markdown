@@ -10,8 +10,8 @@ use super::anchor::whole_shift;
 use super::block::whole_share;
 use super::{
     BlockLayoutResult, BlockPlace, BlockValues, CardInsets, CodeEvent, CodeViewKind,
-    DocumentLayout, DocumentLayoutChange, DocumentStyle, Fragment, FragmentMetrics, Host,
-    KeptFragments, TextElement,
+    DocumentLayout, DocumentLayoutChange, DocumentStyle, Fragment, FragmentId, FragmentMetrics,
+    Host, KeptFragments, TextElement, TextPosition, TextSelection,
 };
 use crate::block_text::ImageRequest;
 use crate::content::{DocumentContent, DocumentContentChange};
@@ -20,6 +20,15 @@ use crate::table::TableColumns;
 
 const LINE_HEIGHT: f64 = 20.0;
 const SPACING: f64 = 10.0;
+
+/// Selects text of one fragment.
+fn selection_of(fragment: FragmentId) -> TextSelection {
+    let place = TextPosition {
+        fragment,
+        offset: 0,
+    };
+    (place..place).into()
+}
 
 /// The lines of a fragment.
 #[derive(Clone, Debug, Default)]

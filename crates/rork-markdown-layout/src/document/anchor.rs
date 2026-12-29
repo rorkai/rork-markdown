@@ -178,11 +178,14 @@ impl<T: FragmentLines> DocumentLayout<T> {
     /// Returns where the anchor is, or `None` when it is at the top of the document or above it.
     ///
     /// If the anchor lies in estimated space, it follows the first fragment or view below it in the
-    /// visible area. That space is a block without fragments, the estimated end of a block, or the
-    /// space above a block whose top is estimated. Blocks that get their heights above that text then
-    /// grow or shrink at their top, so the text in view does not move.
+    /// visible area. That space is a block without fragments, the estimated start or end of a block,
+    /// or the space above a block whose top is estimated. Blocks that get their heights above that
+    /// text then grow or shrink at their top, so the text in view does not move. Without such text,
+    /// the anchor keeps its distance to the top of its block.
     ///
-    /// The visible area ends at `visible_bottom`, or at the height that the view set.
+    /// The visible area ends at `visible_bottom`, or at the height that the view set. If that height
+    /// is 0, nothing tells which text is in view. The anchor then follows the next fragment of its
+    /// block, however far below it lies.
     pub(super) fn locate_anchor(&self, visible_bottom: Option<f64>) -> Option<AnchorPlace> {
         let anchor = self.anchor;
         if let Some(place) = self.anchor_in_element
@@ -222,13 +225,18 @@ impl<T: FragmentLines> DocumentLayout<T> {
             return Some(text.unwrap_or_else(|| self.above_text(block)));
         }
         let position = block.first_fragment_below(anchor);
-        let placed = block.fragments.get(position);
-        if placed.is_none()
+        let next = block.fragments.get(position);
+        let starts_estimated = position == 0 && block.first_fragment > 0 && bottom > anchor;
+        let is_in_estimated_space =
+            next.is_none_or(|placed| starts_estimated && anchor < block.top + placed.offset);
+        if is_in_estimated_space
             && !block.is_in_view()
-            && let Some(text) = self.locate_anchor_above_text(index + 1, bottom)
+            && let Some(text) =
+                self.locate_anchor_above_text(index + usize::from(next.is_none()), bottom)
         {
             return Some(text);
         }
+        let placed = next.filter(|_| !is_in_estimated_space);
         Some(AnchorPlace::Inside(AnchorInBlock {
             block: BlockVersion::new(block),
             below_block: anchor - block.top,
