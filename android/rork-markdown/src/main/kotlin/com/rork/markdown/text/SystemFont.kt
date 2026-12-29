@@ -34,15 +34,17 @@ internal class SystemFont private constructor(
     val isSlanted: Boolean,
 ) {
     /**
-     * Opens the font to draw glyphs with it.
+     * The font to draw glyphs with in every size.
      *
-     * @throws java.io.IOException when Android cannot read the file.
+     * Android takes memory for each font that is opened, also when the file is the same. The first
+     * call throws a [java.io.IOException] when Android cannot read the file.
      */
-    fun open(): Font =
+    val opened: Font by lazy {
         Font.Builder(file)
             .setTtcIndex(collectionIndex)
             .setFontVariationSettings(axes.toTypedArray())
             .build()
+    }
 
     /**
      * Writes the font for the core, which gives it back to [read].
