@@ -155,7 +155,7 @@ internal enum class Sample(val text: String) {
 
         - A hut sells tea ![cup of tea](demo:🍵) on weekends.
 
-        A tap on the map opens it in the browser.
+        A tap on the map opens it in the browser. A tap on any other picture shows its words.
 
         [![Map of the valley](demo:valley?2x1)](https://example.com/map)
 

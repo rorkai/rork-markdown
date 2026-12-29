@@ -9,6 +9,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownView
 
@@ -45,6 +46,9 @@ class DemoActivity : Activity() {
         view.setOnTaskClickListener { _, task ->
             document.text = task.toggleIn(document.text)
             if (rest.isEmpty()) document.finish()
+        }
+        view.setOnImageClickListener { _, image ->
+            Toast.makeText(this, image.alternativeText, Toast.LENGTH_SHORT).show()
         }
         val content = LinearLayout(this)
         content.orientation = LinearLayout.VERTICAL
