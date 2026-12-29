@@ -113,8 +113,8 @@ struct NumberedPart {
     ///
     /// That is its kind and its place in the source, which no text behind it can move. The place in
     /// the shown text can move, because the definition of a link makes the text of the link shorter.
-    /// The first part of a paragraph has the place of the paragraph, whose marks can still turn into
-    /// formatting. A cell has its column, and a link also has its address.
+    /// A text that starts its paragraph has the place of the paragraph, whose marks can still turn
+    /// into formatting. A cell has its column, and a link also has its address.
     name: u64,
     /// A hash of the text and the kind, which finds the part after a text that starts over.
     text_hash: u64,
@@ -582,7 +582,8 @@ fn name(
     let kind = match part.kind {
         AccessibilityKind::Text | AccessibilityKind::Formula => {
             let start = part.copied.as_ref().map_or(0, |copied| copied.start);
-            if paragraph.replace(start) != Some(start) {
+            let starts_paragraph = paragraph.replace(start) != Some(start);
+            if starts_paragraph && part.kind == AccessibilityKind::Text {
                 let before = start.checked_sub(1).map(|before| source_at(before) + 1);
                 place = before.unwrap_or_else(|| element.text_start.into());
             }
@@ -618,8 +619,8 @@ fn address_of(element: &TextElement, destination: Option<u32>) -> &[u8] {
 
 /// Returns a hash of what the part reads and of its kind.
 ///
-/// It leaves out the number of a list item, which changes when an item above it goes, and the column
-/// of a cell, which changes when an edit adds one before it.
+/// It leaves out the number of a list item, which changes when an item above it goes, the column of
+/// a cell, which changes when an edit adds one before it, and whether a task is done.
 fn text_hash(part: &AccessibilityPart, whole: &SelectedText<'_>) -> u64 {
     let mut units = slice(whole.text, &part.range);
     let (kind, destination) = match part.kind {
@@ -644,7 +645,14 @@ fn text_hash(part: &AccessibilityPart, whole: &SelectedText<'_>) -> u64 {
     hash(
         kind,
         String::from_utf16_lossy(units).as_bytes(),
-        &[part.starts_item.into(), images, hash(kind, address, &[])],
+        &[
+            part.starts_item.into(),
+            part.starts_quote.into(),
+            part.heading_level.is_some().into(),
+            part.task.is_some().into(),
+            images,
+            hash(kind, address, &[]),
+        ],
     )
 }
 

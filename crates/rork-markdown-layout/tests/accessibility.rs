@@ -549,19 +549,24 @@ fn an_edited_text_keeps_the_numbers_of_the_parts_that_read_the_same() -> Result 
         );
         assert_eq!(read.focused == number, keeps, "{edited:?}");
     }
-    for (text, edited, focused) in [
+    for (text, edited, focused, place) in [
         (
             "| a | b |\n| - | - |\n| c | d |",
             "| n | a | b |\n| - | - | - |\n| m | c | d |",
             "c",
+            4,
         ),
-        ("1. Water", "1. Water\n\nWater", "1. Water"),
+        ("1. Water", "1. Water\n\nWater", "1. Water", 0),
+        ("# Water", "# Water\n\nWater", "Water", 0),
+        ("> Water", "> Water\n\nWater", "Water", 0),
+        ("- [ ] Water", "- [ ] Water\n- Water", "Water", 0),
     ] {
         let mut read = Read::new(text, true)?;
         read.focus(focused)?;
         let number = read.focused;
         read.replace(edited);
-        assert_eq!(read.focused_words().as_deref(), Some(focused), "{edited:?}");
+        let mut numbers = read.tree.elements().map(|element| Some(element.number));
+        assert_eq!(numbers.nth(place), Some(number), "{edited:?}");
         assert_eq!(read.focused, number, "{edited:?}");
     }
     let mut read = Read::new(text, true)?;
@@ -613,6 +618,24 @@ fn an_image_that_the_app_starts_to_show_is_a_stop_before_a_layout() -> Result {
     read.document.layout.images_changed(&mut elements);
     read.update();
     assert_eq!(words(&read), ["One", "See a boat", "a boat"]);
+    Ok(())
+}
+
+/// The alternative text goes with its formula once the image shows, and the formula after it then
+/// comes first.
+#[test]
+fn a_formula_keeps_its_number_when_an_image_hides_the_one_before_it() -> Result {
+    let mut read = Read::new("", false)?;
+    read.platform.get_mut().fonts.image_size = None;
+    read.document.add("![$x$](/a) $y$", true);
+    read.update();
+    let before = read.numbers();
+    read.platform.get_mut().fonts.image_size = Some((10.0, 10.0));
+    let mut elements = ElementLayouts::new(read.platform.get_mut());
+    read.document.layout.images_changed(&mut elements);
+    read.update();
+    let kept = kept(&before, &read.numbers());
+    assert_eq!(kept, [("{y}".to_owned(), "{y}".to_owned())]);
     Ok(())
 }
 
