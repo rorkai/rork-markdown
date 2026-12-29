@@ -2,6 +2,7 @@ package com.rork.markdown.selection
 
 import android.annotation.SuppressLint
 import android.graphics.Canvas
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.view.Gravity
 import android.view.MotionEvent
@@ -47,12 +48,18 @@ internal class SelectionHandle(
     private val shortestSide = (SHORTEST_SIDE * resources.displayMetrics.density).roundToInt()
     private val location = IntArray(2)
 
+    /** What the handle covers in the window. */
+    private val frame = Rect()
+
     /** Whether the handle hangs to the left of the selection. */
     private var isAtLeft = true
 
     /** How far the finger is from the place that the handle points at. */
     private var touchX = 0f
     private var touchY = 0f
+
+    /** The finger that holds the handle, while others can touch it too. */
+    private var pointer = 0
 
     /** Whether a finger holds the handle. */
     var isHeld = false
@@ -82,6 +89,7 @@ internal class SelectionHandle(
         val place = textView.placeInWindow(x.toFloat(), y.toFloat())
         val left = place.x.roundToInt() - hotspot
         val top = place.y.roundToInt()
+        frame.set(left, top, left + measuredWidth, top + measuredHeight)
         if (popup.isShowing) {
             popup.update(left, top, -1, -1)
         } else {
@@ -92,6 +100,12 @@ internal class SelectionHandle(
     fun hide() {
         isHeld = false
         if (popup.isShowing) popup.dismiss()
+    }
+
+    /** Stops to draw the handle where it covers the magnifier, while a finger can still move it. */
+    fun makeRoomFor(magnifier: Rect?) {
+        val isCovering = magnifier != null && Rect.intersects(frame, magnifier)
+        visibility = if (isCovering) INVISIBLE else VISIBLE
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -126,14 +140,28 @@ internal class SelectionHandle(
             MotionEvent.ACTION_DOWN -> {
                 if (!canBeHeld()) return false
                 isHeld = true
+                pointer = event.getPointerId(0)
                 getLocationOnScreen(location)
                 touchX = event.rawX - location[0] - hotspot
                 touchY = event.rawY - location[1] + LIFT * resources.displayMetrics.density
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> isHeld = false
+            MotionEvent.ACTION_POINTER_UP ->
+                if (event.getPointerId(event.actionIndex) == pointer) letGo()
+            MotionEvent.ACTION_CANCEL -> letGo()
         }
-        onDrag(event.actionMasked, event.rawX - touchX, event.rawY - touchY)
+        if (!isHeld) return true
+        if (event.actionMasked == MotionEvent.ACTION_UP) isHeld = false
+        val index = event.findPointerIndex(pointer)
+        if (index < 0) return true
+        onDrag(event.actionMasked, event.getRawX(index) - touchX, event.getRawY(index) - touchY)
         return true
+    }
+
+    /** Ends the drag without another place, because a canceled touch can come without its finger. */
+    private fun letGo() {
+        if (!isHeld) return
+        isHeld = false
+        onDrag(MotionEvent.ACTION_UP, 0f, 0f)
     }
 
     private fun drawable(attribute: Int): Drawable? {

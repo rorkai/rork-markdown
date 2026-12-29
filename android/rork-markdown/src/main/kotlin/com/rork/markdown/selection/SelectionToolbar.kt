@@ -35,6 +35,10 @@ internal class SelectionToolbar(private val view: View, private val selection: S
     var callback: ActionMode.Callback? = null
     private var mode: ActionMode? = null
 
+    /** Whether it is there, also while a finger that moves hides it. */
+    val isOpen: Boolean
+        get() = mode != null
+
     /** Whether everything was selected when the toolbar got its commands. */
     private var heldEverything = false
 

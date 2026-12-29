@@ -9,6 +9,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.SystemClock
 import android.view.ActionMode
+import android.view.ContextMenu
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.Menu
@@ -17,12 +18,14 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.inspector.WindowInspector
 import android.widget.ArrayAdapter
 import android.widget.FrameLayout
 import android.widget.ListView
 import android.widget.ScrollView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import com.rork.markdown.selection.SelectionHandle
 import com.rork.markdown.selection.SelectionUnit
 import com.rork.markdown.selection.copyText
 import kotlin.test.Test
@@ -322,6 +325,70 @@ internal class TextSelectionTest {
         }
     }
 
+    /** The finger that holds the handle lifts first, and the other one then moves away. */
+    @Test
+    fun aHandleStaysWithItsFinger() = onMainThread {
+        val actions = mutableListOf<Int>()
+        val handle = SelectionHandle(viewOf("One"), { true }) { action, _, _ -> actions += action }
+        val places = listOf(20 to 20, 40 to 40)
+        val second = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+        val touches =
+            listOf(
+                MotionEvent.ACTION_DOWN to listOf(0),
+                MotionEvent.ACTION_POINTER_DOWN or second to listOf(0, 1),
+                MotionEvent.ACTION_POINTER_UP to listOf(0, 1),
+                MotionEvent.ACTION_MOVE to listOf(1),
+                MotionEvent.ACTION_UP to listOf(1),
+            )
+        for ((action, fingers) in touches) {
+            val touched = fingers.map(places::get)
+            val event = event(action, fingers, touched, InputDevice.SOURCE_TOUCHSCREEN)
+            handle.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        assertEquals(1, actions.count { it == MotionEvent.ACTION_UP })
+        assertEquals(MotionEvent.ACTION_UP, actions.last())
+        assertFalse(MotionEvent.ACTION_MOVE in actions)
+    }
+
+    /** Android cancels a touch with an event about the first finger, also when another one is down. */
+    @Test
+    fun aHandleLetsGoWhenItsTouchIsCanceled() = onMainThread {
+        val actions = mutableListOf<Int>()
+        val handle = SelectionHandle(viewOf("One"), { true }) { action, _, _ -> actions += action }
+        for ((action, finger) in listOf(MotionEvent.ACTION_DOWN to 1, MotionEvent.ACTION_CANCEL to 0)) {
+            val place = listOf(20 to 20)
+            val event = event(action, listOf(finger), place, InputDevice.SOURCE_TOUCHSCREEN)
+            handle.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP), actions)
+    }
+
+    /** The app scrolls the view itself, by less than what lies above the word. */
+    @Test
+    fun aHandleShowsInAViewThatIsScrolledItself() {
+        val view = viewInWindow("Text\n\n".repeat(10))
+        TestScreen(view).use { screen ->
+            val line = screen.onScreen { view.line(6) }
+            screen.frame { view.scrollTo(0, line.top - 100) }
+            screen.onScreen { repeat(2) { view.tap(line.centerX(), 100 + line.height() / 2) } }
+            screen.rest()
+            assertEquals("Text", screen.onScreen(view::selectedText))
+            assertEquals(2, screen.onScreen(::shownHandles).size)
+        }
+    }
+
+    @Test
+    fun aMouseThatIsLetGoSelectsUpToThere() = onMainThread {
+        val view = viewOf("aaaaaaaa")
+        val line = view.line(0)
+        val mouse = InputDevice.SOURCE_MOUSE
+        view.touch(MotionEvent.ACTION_DOWN, line.left, line.centerY(), mouse)
+        view.touch(MotionEvent.ACTION_UP, line.right, line.centerY(), mouse)
+        assertEquals("aaaaaaaa", view.selectedText)
+    }
+
     @Test
     fun anAppCanCloseTheDocumentWhenItsSelectionEnds() {
         val view = viewInWindow("One two")
@@ -430,6 +497,12 @@ internal class TextSelectionTest {
                 { it.document = MarkdownDocument("Two") },
                 { it.document!!.text = "Two" },
                 { it.isEnabled = false },
+                { view ->
+                    view.setOnLongClickListener {
+                        view.isTextSelectable = false
+                        false
+                    }
+                },
             )
         for (change in changes) {
             val view = viewInWindow("One")
@@ -561,6 +634,237 @@ internal class TextSelectionTest {
         }
     }
 
+    @Test
+    fun aKeyboardSelectsAllCopiesAndEndsTheSelection() {
+        val view = viewInWindow("One two")
+        TestScreen(view).use { screen ->
+            val line = screen.onScreen { view.line(0) }
+            fun press(key: Int, keys: Int = 0): Boolean = screen.onScreen {
+                val down = KeyEvent(0, 0, KeyEvent.ACTION_DOWN, key, 0, keys)
+                val up = KeyEvent.changeAction(down, KeyEvent.ACTION_UP)
+                listOf(down, up).map {
+                    view.dispatchKeyEventPreIme(it) || view.dispatchKeyEvent(it) ||
+                        view.dispatchKeyShortcutEvent(it)
+                }.first()
+            }
+            val control = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+            assertFalse(press(KeyEvent.KEYCODE_A, control))
+            for (copy in listOf(KeyEvent.KEYCODE_C to control, KeyEvent.KEYCODE_COPY to 0)) {
+                screen.onScreen { repeat(2) { view.tap(line.right - 4, line.centerY()) } }
+                screen.rest()
+                assertTrue(press(KeyEvent.KEYCODE_A, control))
+                assertEquals("One two", screen.onScreen(view::selectedText))
+                screen.onScreen { view.context.copyText("Before", null) }
+                assertTrue(press(copy.first, copy.second))
+                assertEquals("One two", screen.copiedText())
+                screen.rest()
+            }
+            screen.onScreen { repeat(2) { view.tap(line.right - 4, line.centerY()) } }
+            screen.rest()
+            assertTrue(press(KeyEvent.KEYCODE_ESCAPE))
+            assertFalse(screen.onScreen(view::hasSelection))
+        }
+    }
+
+    /** A click beside the selection ends it, and a menu that a long press opens gets no commands. */
+    @Test
+    fun aRightClickOpensAMenuWithTheCommands() {
+        val view = viewInWindow("One two")
+        var menu: ContextMenu? = null
+        view.onMain { setOnCreateContextMenuListener { opened, _, _ -> menu = opened } }
+        val (copy, all) = android.R.id.copy to android.R.id.selectAll
+        TestScreen(view).use { screen ->
+            val line = screen.onScreen { view.line(0) }
+            fun click(x: Int): List<Int> {
+                screen.onScreen {
+                    val event = event(MotionEvent.ACTION_DOWN, x, line.centerY(), SECONDARY)
+                    view.dispatchTouchEvent(event)
+                    event.recycle()
+                }
+                return screen.onScreen { menu!!.let { List(it.size()) { item -> it.getItem(item).itemId } } }
+            }
+            screen.onScreen {
+                val (down, up) = MotionEvent.ACTION_DOWN to MotionEvent.ACTION_UP
+                for (action in listOf(down, up, down, up)) {
+                    view.touch(action, line.right - 4, line.centerY(), InputDevice.SOURCE_MOUSE)
+                }
+            }
+            screen.rest()
+            assertEquals(listOf(copy, all), click(line.right - 4))
+            screen.onScreen { menu!!.performIdentifierAction(copy, 0) }
+            screen.onScreen { menu!!.close() }
+            assertEquals("two", screen.copiedText())
+            screen.rest()
+            assertEquals(listOf(all), click(line.left + 4))
+            assertFalse(screen.onScreen(view::hasSelection))
+            screen.onScreen { menu!!.performIdentifierAction(all, 0) }
+            assertEquals("One two", screen.onScreen(view::selectedText))
+            screen.onScreen { menu!!.close() }
+            screen.rest()
+            screen.onScreen { view.showContextMenu(1f, 1f) }
+            assertEquals(0, screen.onScreen { menu!!.size() })
+            screen.onScreen { menu!!.close() }
+            screen.onScreen(view::clearSelection)
+            screen.rest()
+            assertEquals(listOf(all), click(line.left + 4))
+            screen.onScreen {
+                view.isTextSelectable = false
+                menu!!.performIdentifierAction(all, 0)
+            }
+            assertFalse(screen.onScreen(view::hasSelection))
+            screen.onScreen { menu!!.close() }
+        }
+    }
+
+    /** Android 14 and later show no toolbar for a mouse. */
+    @Test
+    fun aMouseTakesTheToolbarOfAFingerAway() {
+        val view = viewInWindow("One two")
+        val callback = Commands()
+        view.onMain { setCustomSelectionActionModeCallback(callback) }
+        TestScreen(view).use { screen ->
+            val line = screen.onScreen { view.line(0) }
+            screen.onScreen { repeat(2) { view.tap(line.right - 4, line.centerY()) } }
+            screen.waitFor { callback.mode != null }
+            screen.onScreen {
+                val drag = listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP)
+                for ((action, x) in drag zip listOf(line.left, line.right + 4, line.right + 4)) {
+                    view.touch(action, x, line.centerY(), InputDevice.SOURCE_MOUSE)
+                }
+            }
+            screen.rest()
+            assertEquals("One two", screen.onScreen(view::selectedText))
+            val hasToolbar = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            assertEquals(if (hasToolbar) 0 else 1, callback.closings)
+        }
+    }
+
+    /**
+     * It shows only once the finger moves, and never for a mouse. The end of a long word is far from
+     * a finger in its middle.
+     */
+    @Test
+    fun aMagnifierShowsWhileAFingerMovesTheSelection() {
+        for (source in listOf(InputDevice.SOURCE_TOUCHSCREEN, InputDevice.SOURCE_MOUSE)) {
+            val view = viewInWindow("Text\n\n".repeat(8) + "One ${"long".repeat(9)}")
+            TestScreen(view).use { screen ->
+                val line = screen.onScreen { view.line(8) }
+                val middle = line.left + line.width() * 2 / 3
+                val shown = listOf(
+                    MotionEvent.ACTION_DOWN to line.left + 4,
+                    MotionEvent.ACTION_UP to line.left + 4,
+                    MotionEvent.ACTION_DOWN to line.left + 4,
+                    MotionEvent.ACTION_MOVE to middle,
+                    MotionEvent.ACTION_UP to middle,
+                ).map { (action, x) ->
+                    screen.frame { view.touch(action, x, line.centerY(), source) }
+                    screen.onScreen { view.textSelection.magnifier.frame != null }
+                }
+                val isTouch = source == InputDevice.SOURCE_TOUCHSCREEN
+                assertEquals(listOf(false, false, false, isTouch, false), shown)
+            }
+        }
+    }
+
+    @Test
+    fun aMagnifierStaysAtTheTextWhenTheFingerGoesPastItsEnd() {
+        val view = viewInWindow("Text\n\n".repeat(8) + "One two three")
+        TestScreen(view).use { screen ->
+            val line = screen.onScreen { view.line(8) }
+            fun middleWithFingerAt(action: Int, x: Int): Int? {
+                screen.frame { view.touch(action, x, line.centerY(), InputDevice.SOURCE_TOUCHSCREEN) }
+                return screen.onScreen { view.textSelection.magnifier.frame?.centerX() }
+            }
+            screen.onScreen { view.tap(line.left + 4, line.centerY()) }
+            middleWithFingerAt(MotionEvent.ACTION_DOWN, line.left + 4)
+            val middle = middleWithFingerAt(MotionEvent.ACTION_MOVE, line.right + 20)
+            assertNotNull(middle)
+            assertEquals(middle, middleWithFingerAt(MotionEvent.ACTION_MOVE, line.right + 40))
+        }
+    }
+
+    /** The start of the selection is then closer to the finger than the end of the long word. */
+    @Test
+    fun aMagnifierShowsTheLineOfTheFingerAtTheStartOfALongWord() {
+        val view = viewInWindow("Text\n\n".repeat(7) + "One\n\n" + "long".repeat(6))
+        TestScreen(view).use { screen ->
+            val (line, below) = screen.onScreen { view.line(7) to view.line(8) }
+            fun middleWithFingerAt(action: Int, x: Int, y: Int): Int? {
+                screen.frame { view.touch(action, x, y, InputDevice.SOURCE_TOUCHSCREEN) }
+                return screen.onScreen { view.textSelection.magnifier.frame?.centerY() }
+            }
+            screen.onScreen { view.tap(line.left + 4, line.centerY()) }
+            middleWithFingerAt(MotionEvent.ACTION_DOWN, line.left + 4, line.centerY())
+            val middle = middleWithFingerAt(MotionEvent.ACTION_MOVE, line.right, line.centerY())
+            val x = below.left + below.width() * 5 / 8
+            val far = middleWithFingerAt(MotionEvent.ACTION_MOVE, x, below.centerY())
+            val near = middleWithFingerAt(MotionEvent.ACTION_MOVE, below.left + 8, below.centerY())
+            assertTrue(assertNotNull(far) > assertNotNull(middle))
+            assertEquals(far, near)
+        }
+    }
+
+    /** The view around the text takes the touch for itself and cancels it here. */
+    @Test
+    fun aFingerThatScrollsGivesTheSelectionOfAMouseNoHandles() {
+        val view = viewInWindow("One two")
+        TestScreen(view).use { screen ->
+            val line = screen.onScreen { view.line(0) }
+            fun touch(source: Int, vararg actions: Int) = screen.onScreen {
+                for (action in actions) view.touch(action, line.right - 4, line.centerY(), source)
+            }
+            val (down, up) = MotionEvent.ACTION_DOWN to MotionEvent.ACTION_UP
+            touch(InputDevice.SOURCE_MOUSE, down, up, down, up)
+            screen.rest()
+            touch(InputDevice.SOURCE_TOUCHSCREEN, down, MotionEvent.ACTION_CANCEL)
+            screen.frame { }
+            assertEquals("two", screen.onScreen(view::selectedText))
+            assertEquals(emptyList(), screen.onScreen(::shownHandles))
+        }
+    }
+
+    /** Another app can come to the front while the finger is down. */
+    @Test
+    fun aMagnifierGoesAwayWithItsWindow() {
+        val view = viewInWindow("Text\n\n".repeat(8) + "One two three")
+        TestScreen(view).use { screen ->
+            val line = screen.onScreen { view.line(8) }
+            fun isShownAfter(action: Int, x: Int, visibility: Int = View.VISIBLE): Boolean {
+                screen.frame {
+                    view.rootView.visibility = visibility
+                    view.touch(action, x, line.centerY(), InputDevice.SOURCE_TOUCHSCREEN)
+                }
+                return screen.onScreen { view.textSelection.magnifier.frame != null }
+            }
+            screen.onScreen { view.tap(line.left + 4, line.centerY()) }
+            isShownAfter(MotionEvent.ACTION_DOWN, line.left + 4)
+            assertTrue(isShownAfter(MotionEvent.ACTION_MOVE, line.centerX()))
+            assertFalse(isShownAfter(MotionEvent.ACTION_MOVE, line.right, View.INVISIBLE))
+        }
+    }
+
+    @Test
+    fun aHandleMakesRoomForTheMagnifier() {
+        val view = viewInWindow("Text\n\n".repeat(10))
+        TestScreen(view).use { screen ->
+            val (line, below) = screen.onScreen { view.line(7) to view.line(8) }
+            screen.onScreen { repeat(2) { view.tap(line.centerX(), line.centerY()) } }
+            screen.rest()
+            val (start, end) = screen.onScreen(::shownHandles)
+            fun isStartVisibleAfter(action: Int, y: Int): Boolean {
+                screen.frame {
+                    val event = event(action, line.right, y, InputDevice.SOURCE_TOUCHSCREEN)
+                    end.dispatchTouchEvent(event)
+                    event.recycle()
+                }
+                return screen.onScreen(start::isShown)
+            }
+            assertTrue(isStartVisibleAfter(MotionEvent.ACTION_DOWN, line.bottom))
+            assertFalse(isStartVisibleAfter(MotionEvent.ACTION_MOVE, below.bottom))
+            assertTrue(isStartVisibleAfter(MotionEvent.ACTION_UP, below.bottom))
+        }
+    }
+
     /** Android refuses to pass on that much text, with and without its formatting. */
     @Test
     fun aTextThatIsTooLongLeavesTheClipboardAlone() {
@@ -623,6 +927,23 @@ internal class TextSelectionTest {
                 }
             }
     }
+
+    private fun TestScreen<*>.copiedText(): CharSequence? {
+        waitForFocus()
+        return onScreen {
+            val clipboard = scrollView.context.getSystemService(ClipboardManager::class.java)
+            clipboard.primaryClip?.getItemAt(0)?.text
+        }
+    }
+
+    /** Returns the handles that have a window, the one at the start of the selection first. */
+    private fun shownHandles(): List<SelectionHandle> =
+        WindowInspector.getGlobalWindowViews()
+            .filterIsInstance<ViewGroup>()
+            .flatMap { it.children() }
+            .filterIsInstance<SelectionHandle>()
+
+    private fun ViewGroup.children(): List<View> = List(childCount, ::getChildAt)
 
     /** Commands that an app adds to the toolbar. */
     private class Commands : ActionMode.Callback {
@@ -725,10 +1046,16 @@ internal class TextSelectionTest {
                 y = top.toFloat()
             }
         }
-        val button = if (source == InputDevice.SOURCE_MOUSE) MotionEvent.BUTTON_PRIMARY else 0
+        val button =
+            when (source) {
+                InputDevice.SOURCE_MOUSE -> MotionEvent.BUTTON_PRIMARY
+                SECONDARY -> MotionEvent.BUTTON_SECONDARY
+                else -> 0
+            }
+        val device = if (source == SECONDARY) InputDevice.SOURCE_MOUSE else source
         return MotionEvent.obtain(
             time, time, action, fingers.size, pointers.toTypedArray(), points.toTypedArray(), 0,
-            button, 1f, 1f, 0, 0, source, 0,
+            button, 1f, 1f, 0, 0, device, 0,
         )
     }
 
@@ -737,6 +1064,9 @@ internal class TextSelectionTest {
 
     private companion object {
         const val QUOTE = 1
+
+        /** The source of an event that comes from the second button of a mouse. */
+        const val SECONDARY = -1
 
         /** The least room in pixels between two paragraphs. */
         const val LINE_GAP = 12

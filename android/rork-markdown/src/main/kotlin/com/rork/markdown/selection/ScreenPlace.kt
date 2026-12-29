@@ -19,6 +19,17 @@ internal fun View.placeInWindow(x: Float, y: Float): PointF {
     return place
 }
 
+/**
+ * Returns how much larger the screen shows a distance in this view, across and down, or `null` when
+ * the view is turned or mirrored.
+ */
+internal fun View.scale(): PointF? {
+    val values = FloatArray(9).also(Matrix().also(::transformMatrixToGlobal)::getValues)
+    val isTurned = values[Matrix.MSKEW_X] != 0f || values[Matrix.MSKEW_Y] != 0f
+    val scale = PointF(values[Matrix.MSCALE_X], values[Matrix.MSCALE_Y])
+    return scale.takeIf { !isTurned && it.x > 0 && it.y > 0 }
+}
+
 private fun Matrix.map(x: Float, y: Float): PointF {
     val place = floatArrayOf(x, y).also(::mapPoints)
     return PointF(place[0], place[1])

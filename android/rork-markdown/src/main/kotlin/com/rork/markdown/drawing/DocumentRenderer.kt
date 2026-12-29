@@ -62,6 +62,8 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
      * When nothing on the screen has a node yet, such as in the first frame, this records only what
      * the screen shows, so that the frame is not late.
      *
+     * @param drawHighlight Draws what lies behind the glyphs of a stretched card, so that it is
+     *   stretched with them, on a canvas that starts at the top left corner of the text.
      * @return Whether the next frame has to draw what this one left out.
      */
     fun draw(
@@ -70,6 +72,7 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
         stretch: CardStretch?,
         width: Int,
         canvas: Canvas,
+        drawHighlight: (Canvas) -> Unit,
     ): Boolean {
         val places = document.places(recorded.top, recorded.bottom)
         val fragments = places.fragments
@@ -85,7 +88,7 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
             }
         stretchedWindow = null
         val isMoving =
-            draw(places, drawn, offsets, stretch, canvas) { fragment, target ->
+            draw(places, drawn, offsets, stretch, canvas, drawHighlight) { fragment, target ->
                 val node = nodes.getOrPut(fragment.id) { record(fragment, document, width) }
                 target.drawRenderNode(node)
             }
@@ -103,7 +106,7 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
         canvas: Canvas,
     ) {
         val places = document.places(heights.top, heights.bottom)
-        draw(places, places.fragments, offsets, null, canvas) { fragment, target ->
+        draw(places, places.fragments, offsets, null, canvas, {}) { fragment, target ->
             player.draw(document.drawing(fragment), target)
         }
     }
@@ -121,6 +124,7 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
         offsets: CardOffsets,
         stretch: CardStretch?,
         canvas: Canvas,
+        drawHighlight: (Canvas) -> Unit,
         drawFragment: (DocumentPlaces.Fragment, Canvas) -> Unit,
     ): Boolean {
         fun draw(group: List<DocumentPlaces.Fragment>, target: Canvas) {
@@ -139,7 +143,12 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
             if (card != null) canvas.clipPath(card.outline)
             if (card != null && stretch?.holds(card) == true) {
                 val offset = offsets[card].toFloat()
-                if (drawStretched(card, offset, stretch, canvas) { draw(group, it) }) isMoving = true
+                val drawContent = { target: Canvas ->
+                    drawHighlight(target)
+                    target.translate(-offset, 0f)
+                    draw(group, target)
+                }
+                if (drawStretched(card, stretch, canvas, drawContent)) isMoving = true
             } else {
                 if (card != null) canvas.translate(-offsets[card].toFloat(), 0f)
                 draw(group, canvas)
@@ -158,7 +167,6 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
      */
     private fun drawStretched(
         card: DocumentPlaces.Card,
-        offset: Float,
         stretch: CardStretch,
         canvas: Canvas,
         drawContent: (Canvas) -> Unit,
@@ -172,7 +180,7 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
         val isMoving =
             try {
                 val untouched = recording.save()
-                recording.translate(-frame.left - offset, -frame.top.toFloat())
+                recording.translate(-frame.left.toFloat(), -frame.top.toFloat())
                 drawContent(recording)
                 recording.restoreToCount(untouched)
                 stretch.draw(recording)

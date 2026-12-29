@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.Menu
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -20,7 +21,10 @@ import com.rork.markdown.R
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.drawing.Heights
 import com.rork.markdown.drawing.highlightColor
+import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * The text that the reader selects in a view, with its handles and its toolbar.
@@ -44,6 +48,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     private val doubleTapSlop = ViewConfiguration.get(view.context).scaledDoubleTapSlop
     private val longPress = Runnable(::startLongPress)
     private val edgeScroll = EdgeScroll(view) { moveEnd() }
+    val magnifier = SelectionMagnifier(view)
     private val paint = Paint()
     private val visible = Rect()
 
@@ -74,14 +79,14 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     /** Gives the back gesture of Android 13 and later back to the app. */
     private var releaseBack: (() -> Unit)? = null
 
-    /** Whether a mouse made the selection, which then has no handles. */
-    private var isFromMouse = false
-
     /** The finger of the latest press, while others can touch the view too. */
     private var pointer = 0
 
-    /** Whether the latest press came from a mouse. */
+    /** Whether the latest press came from a mouse, also when it selects nothing. */
     private var isMousePress = false
+
+    /** Whether the selection came from a mouse, which needs no handles. */
+    private var isFromMouse = false
 
     /** The place of the latest press on the screen. */
     private var pressX = 0f
@@ -89,6 +94,9 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
 
     /** When the latest touch ended, from which the pause before the next tap counts. */
     private var releaseTime = 0L
+
+    /** Whether the menu that opens belongs to a right click on the text. */
+    private var isMenuOfClick = false
 
     /** The place on the screen that the finger last moved an end of the selection to. */
     private var dragX = 0f
@@ -149,6 +157,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
             MotionEvent.ACTION_POINTER_DOWN -> if (!hasTouch) leave()
             MotionEvent.ACTION_POINTER_UP -> liftFinger(event)
             MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> {
+                if (event.actionMasked == MotionEvent.ACTION_UP) move(event)
                 val (hadTouch, wasSelecting) = hasTouch to isSelecting
                 val isTap = isPressed && event.actionMasked == MotionEvent.ACTION_UP
                 releaseTime = event.eventTime
@@ -167,9 +176,10 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         if (isUsed) forgetTouch()
     }
 
-    /** Ends the selection when the back key comes up, and keeps that key from the app. */
+    /** Ends the selection when the back key or Escape comes up, and keeps it from the app. */
     fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode != KeyEvent.KEYCODE_BACK || !isShown) return false
+        val isBack = keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE
+        if (!isBack || !isShown) return false
         val state = view.keyDispatcherState ?: return false
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             state.startTracking(event, view)
@@ -178,6 +188,46 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
             if (event.isTracking && !event.isCanceled) clear()
         }
         return true
+    }
+
+    /** Copies the text with the key of a keyboard that is made for it. */
+    fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val isCopy = keyCode == KeyEvent.KEYCODE_COPY && event.hasNoModifiers()
+        if (!isCopy || !hasText) return false
+        copy()
+        return true
+    }
+
+    /** Selects all of the text with Ctrl+A, and copies the selection with Ctrl+C. */
+    fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean {
+        if (!event.hasModifiers(KeyEvent.META_CTRL_ON) || !canSelect || !hasText) return false
+        when (keyCode) {
+            KeyEvent.KEYCODE_A -> selectAll()
+            KeyEvent.KEYCODE_C -> copy()
+            else -> return false
+        }
+        return true
+    }
+
+    /**
+     * Adds the commands for the text to the menu of a right click.
+     *
+     * A long press can open a menu of the app, which gets none of them.
+     */
+    fun onCreateContextMenu(menu: Menu) {
+        if (!isMenuOfClick) return
+        if (hasText) menu.addCommand(android.R.id.copy, android.R.string.copy, 'c', ::copy)
+        if (holdsEverything) return
+        menu.addCommand(android.R.id.selectAll, android.R.string.selectAll, 'a', ::selectAll)
+    }
+
+    private fun Menu.addCommand(id: Int, title: Int, key: Char, command: () -> Unit) {
+        val item = add(Menu.NONE, id, Menu.NONE, title)
+        item.setAlphabeticShortcut(key)
+        item.setOnMenuItemClickListener {
+            if (canSelect) command()
+            true
+        }
     }
 
     /** Ends what the finger does without a change to the selection. */
@@ -209,12 +259,17 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         showControls()
     }
 
-    /** Copies the text and ends the selection, or tells the reader that the text is too long. */
+    /**
+     * Copies the text, or tells the reader that it is too long.
+     *
+     * The selection ends with its toolbar. Without one, it stays for the next command of a mouse or
+     * a keyboard.
+     */
     override fun copy() {
         val text = text(CopyFormat.PLAIN_TEXT) ?: return
         val html = text(CopyFormat.HTML)?.takeIf(String::isNotEmpty)
         if (view.context.copyText(text, html)) {
-            clear()
+            if (toolbar.isOpen) clear()
         } else {
             Toast.makeText(view.context, R.string.markdown_text_too_long_to_copy, Toast.LENGTH_SHORT)
                 .show()
@@ -260,15 +315,26 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         }
         if (!isShown) return toolbar.close()
         moveHandles()
+        moveMagnifier()
+        for (handle in handles) handle.makeRoomFor(magnifier.frame)
         toolbar.follow()
     }
 
-    /** Colors the selected text, on a canvas that starts at the top left corner of the text. */
-    fun draw(canvas: Canvas) {
-        for (frame in areas?.frames ?: return) canvas.drawRect(frame, paint)
+    /**
+     * Colors the selected text, on a canvas that starts at the top left corner of the text.
+     *
+     * @param card The frame of a card that draws its part itself because it is stretched, or `null`.
+     */
+    fun draw(canvas: Canvas, card: RectF? = null) {
+        val frames = areas?.frames ?: return
+        val untouched = canvas.save()
+        if (card != null) canvas.clipOutRect(card)
+        for (frame in frames) canvas.drawRect(frame, paint)
+        canvas.restoreToCount(untouched)
     }
 
     private fun end() {
+        magnifier.hide()
         handles.forEach(SelectionHandle::hide)
         toolbar.close()
         followBack(false)
@@ -326,7 +392,10 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         forgetTouch()
         wasOffered = false
         val isMouse = event.isFromSource(InputDevice.SOURCE_MOUSE)
-        if (isMouse && event.buttonState and MotionEvent.BUTTON_PRIMARY == 0) return
+        if (isMouse && event.buttonState and MotionEvent.BUTTON_PRIMARY == 0) {
+            if (event.buttonState and MotionEvent.BUTTON_SECONDARY != 0) openMenu(event)
+            return
+        }
         val isNear = hypot(event.rawX - pressX, event.rawY - pressY) <= doubleTapSlop
         val isSoon = event.eventTime - releaseTime <= ViewConfiguration.getDoubleTapTimeout()
         tapCount = if (isOnTarget) 0 else if (isNear && isSoon) tapCount + 1 else 1
@@ -342,6 +411,24 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
             !isMouse ->
                 view.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
         }
+    }
+
+    /**
+     * Opens the menu of a right click, which gets the commands for the text.
+     *
+     * A click beside the selection ends it, as in a `TextView`.
+     */
+    private fun openMenu(event: MotionEvent) {
+        val (x, y) = view.textX(event.x) to view.textY(event.y)
+        val isOnSelection = areas?.frames.orEmpty().any { it.contains(x, y) }
+        if (!isOnSelection) clear()
+        isFromMouse = true
+        isMenuOfClick = true
+        isUsed = view.showContextMenu(event.x, event.y)
+        isMenuOfClick = false
+        if (!isUsed) return
+        view.takeTouch()
+        toolbar.close()
     }
 
     private fun move(event: MotionEvent) {
@@ -373,6 +460,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
             isUsed = true
             return
         }
+        if (!isPressed || !canSelect) return
         tapCount = 0
         start(SelectionUnit.WORD, isMouse = false)
         if (isSelecting) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -421,16 +509,25 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     private fun showControls() {
         edgeScroll.stop()
         if (core?.selectedPart == SelectedPart.NOTHING) return clear()
-        toolbar.show()
+        if (!isFromMouse || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            toolbar.show()
+        } else {
+            toolbar.close()
+        }
         view.invalidate()
     }
 
     private fun handle(isEnd: Boolean): SelectionHandle =
         SelectionHandle(view, { handles.none(SelectionHandle::isHeld) }) { action, x, y ->
             when (action) {
-                MotionEvent.ACTION_DOWN -> core?.grabHandle(isEnd)
+                MotionEvent.ACTION_DOWN -> {
+                    core?.grabHandle(isEnd)
+                    dragX = x
+                    dragY = y
+                    view.invalidate()
+                }
                 MotionEvent.ACTION_MOVE -> drag(x, y)
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> showControls()
+                MotionEvent.ACTION_UP -> showControls()
             }
         }
 
@@ -438,6 +535,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     private fun moveHandles() {
         val areas = areas
         val isVisible = view.getLocalVisibleRect(visible)
+        visible.offset(-view.scrollX, -view.scrollY)
         visible.inset(-1, -1)
         for ((handle, end) in handles zip listOf(areas?.start, areas?.end)) {
             val x = view.viewX(end?.x ?: 0)
@@ -449,5 +547,38 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
                 else -> handle.hide()
             }
         }
+    }
+
+    /**
+     * Moves the magnifier to the end of the selection under the finger, or hides it.
+     *
+     * After a long press, the finger moves the end in its own line. The other end can still be
+     * closer to it, for example when the selection ends with a long word.
+     */
+    private fun moveMagnifier() {
+        val (start, end) = handles
+        val areas = areas
+        val finger = view.placeFromScreen(dragX, dragY)
+        val moved =
+            when {
+                areas == null -> null
+                start.isHeld -> areas.start
+                end.isHeld -> areas.end
+                isFromMouse || !isSelecting || isPressed -> null
+                else ->
+                    listOf(areas.start, areas.end).minBy {
+                        abs(view.viewY((it.top + it.bottom) / 2) - finger.y)
+                    }
+            }
+        if (areas == null || moved?.isShown != true) return magnifier.hide()
+        val x = moved.x.toFloat()
+        val line = RectF(x, moved.top.toFloat(), x, moved.bottom.toFloat())
+        for (frame in areas.frames) {
+            if (line.centerY() !in frame.top..frame.bottom) continue
+            line.left = min(line.left, frame.left)
+            line.right = max(line.right, frame.right)
+        }
+        line.offset(view.viewX(0).toFloat(), view.viewY(0).toFloat())
+        magnifier.follow(finger.x, line)
     }
 }
