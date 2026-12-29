@@ -39,11 +39,12 @@ static KEPT_IN_FALLBACK_FONT: LazyLock<Vec<char>> = LazyLock::new(|| {
 static MATH_FONT: OnceLock<Font> = OnceLock::new();
 
 /// Returns the functions that `CoreLibrary` declares for a font state.
-pub fn functions() -> [NativeMethod; 5] {
+pub fn functions() -> [NativeMethod; 6] {
     [
         NativeMethod::new(c"fontStateCreate", c"([B)J", create as *const _),
         NativeMethod::new(c"fontStateAddFont", c"(J[BIZF)I", add_font as *const _),
         NativeMethod::new(c"fontStateFont", c"(JI)[B", font as *const _),
+        NativeMethod::new(c"fontStateFontCount", c"(J)I", font_count as *const _),
         NativeMethod::new(c"fontStateLayout", c"(J[B[ID[B)[B", layout as *const _),
         NativeMethod::new(c"fontStateFree", c"(J)V", free_state as *const _),
     ]
@@ -141,10 +142,11 @@ struct AddedFonts {
     /// Each font at the index that it has in the state.
     fonts: Vec<AddedFont>,
     indices: HashMap<AddedFont, u16>,
-    /// The fonts at their places on their axes, by their descriptions.
+    /// The fonts at their places on their axes, each with its description.
     ///
-    /// All sizes of a font share one, because it keeps what the layout reads from its tables.
-    opened: HashMap<Arc<[u8]>, Font>,
+    /// All sizes of a font share one, because it keeps what the layout reads from its tables. A
+    /// text has few fonts, so a search through all of them takes less code than a map.
+    opened: Vec<(Arc<[u8]>, Font)>,
     files: HashMap<PathBuf, FontFile>,
 }
 
@@ -227,6 +229,12 @@ impl SystemFonts {
         let added = self.added.lock().unwrap_or_else(PoisonError::into_inner);
         added.fonts.get(usize::from(index)).cloned()
     }
+
+    /// Returns the number of fonts, where each size of a font counts on its own.
+    fn count(&self) -> usize {
+        let added = self.added.lock().unwrap_or_else(PoisonError::into_inner);
+        added.fonts.len()
+    }
 }
 
 /// Returns the math font, or `None` when the app does not have it.
@@ -244,7 +252,7 @@ impl AddedFonts {
     /// Each file is mapped only once, because the file of the Chinese, Japanese and Korean fonts
     /// holds a font for each language and takes 20 MB of addresses.
     fn open(&mut self, bytes: &Arc<[u8]>) -> Option<Font> {
-        if let Some(font) = self.opened.get(bytes) {
+        if let Some((_, font)) = self.opened.iter().find(|(known, _)| known == bytes) {
             return Some(font.clone());
         }
         let description = Description::read(bytes)?;
@@ -261,7 +269,7 @@ impl AddedFonts {
             Entry::Vacant(place) => place.insert(font_file::font(file, description.index)?),
         };
         let font = font.with_variation(&description.axes);
-        self.opened.insert(Arc::clone(bytes), font.clone());
+        self.opened.push((Arc::clone(bytes), font.clone()));
         Some(font)
     }
 }
@@ -451,6 +459,20 @@ unsafe extern "system" fn font(
                 .ok_or_else(|| Failure::IllegalArgument(format!("There is no font {index}.")))?;
             let size = font.style.size.to_be_bytes();
             environment.byte_array(&[&size, &*font.description].concat())
+        })
+    }
+}
+
+unsafe extern "system" fn font_count(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    state: i64,
+) -> i32 {
+    // SAFETY: As in `add_font`.
+    unsafe {
+        call(environment, |_| {
+            let count = share::<FontState>(state).fonts.count();
+            Ok(i32::try_from(count).unwrap_or(i32::MAX))
         })
     }
 }

@@ -6,7 +6,9 @@ use crate::card::{Card, CardId};
 use crate::drawing::{Drawing, Frame};
 use crate::style::{Color, Sizes};
 
-/// Draws the border of a table and returns the card inside it.
+/// Draws the background and the border of a table and returns the card inside it.
+///
+/// The color of the header row goes over the smooth edge of the border at the round corners.
 ///
 /// The card is as wide as the columns, and at most as wide as `room`, which is the part of the
 /// document that the table can take. The rows of a wider table reach out of it.
@@ -23,8 +25,11 @@ pub fn draw_card(
         ..room
     }
     .on_pixels();
-    let (radius, border) = (sizes.table_radius, sizes.card_border);
-    drawing.outline(Color::CardBorder.number(), radius, border, outside);
+    let (radius, border) = (sizes.table_radius, sizes.table_border);
+    drawing.in_background(|drawing| {
+        drawing.fill(Color::TableBackground.number(), radius, outside);
+        drawing.outline(Color::TableBorder.number(), radius, border, outside);
+    });
     Card {
         id: CardId {
             block,
@@ -48,7 +53,7 @@ pub fn draw_row(
     is_header: bool,
     sizes: &Sizes,
 ) {
-    let line = sizes.card_border;
+    let line = sizes.table_border;
     let row = Frame {
         left: columns.left,
         top: 0.0,
@@ -57,16 +62,22 @@ pub fn draw_row(
     }
     .on_pixels();
     if is_header {
-        drawing.fill(Color::Card.number(), 0.0, row);
+        let color = Color::TableHeaderBackground.number();
+        drawing.in_background(|drawing| drawing.fill(color, 0.0, row));
     } else {
         let above = Frame {
             bottom: line,
             ..row
         };
-        drawing.fill(Color::CardBorder.number(), 0.0, above);
+        drawing.fill(Color::TableBorder.number(), 0.0, above);
     }
     let columns = columns.columns.iter();
-    let edges = columns.map(|column| (column.left - sizes.cell_padding.left).round());
+    let edges = columns.map(|column| (column.left - sizes.table_block.padding.left).round());
     let between: Vec<_> = edges.filter(|left| *left >= row.left + line).collect();
-    drawing.upright_lines(Color::CardBorder.number(), line, line..row.bottom, &between);
+    drawing.upright_lines(
+        Color::TableBorder.number(),
+        line,
+        line..row.bottom,
+        &between,
+    );
 }

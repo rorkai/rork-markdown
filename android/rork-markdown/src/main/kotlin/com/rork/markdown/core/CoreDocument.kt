@@ -4,6 +4,7 @@ import android.util.Size
 import com.rork.markdown.MarkdownImage
 import com.rork.markdown.MarkdownImageLoader
 import com.rork.markdown.drawing.DocumentPlaces
+import com.rork.markdown.drawing.Drawing
 import com.rork.markdown.images.ImageReader
 import com.rork.markdown.images.ImageSizes
 import com.rork.markdown.images.PlacedImage
@@ -253,13 +254,11 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
         DocumentPlaces(call { CoreLibrary.documentPlaces(it, top, bottom) })
 
     /** Returns what a fragment of the latest layout draws. */
-    fun drawing(fragment: DocumentPlaces.Fragment): ByteBuffer =
-        ByteBuffer.wrap(
-            call {
-                val (serial, line) = fragment.id
-                CoreLibrary.documentDrawing(it, serial, line, fragment.top)
-            },
-        )
+    fun drawing(fragment: DocumentPlaces.Fragment): Drawing {
+        val (serial, line) = fragment.id
+        val bytes = call { CoreLibrary.documentDrawing(it, serial, line, fragment.top) }
+        return Drawing(ByteBuffer.wrap(bytes))
+    }
 
     /**
      * Returns the link at a point of the text, or `null` without one.

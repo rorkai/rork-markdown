@@ -24,6 +24,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.core.LayoutWorkers
 import com.rork.markdown.drawing.DocumentPlaces
+import com.rork.markdown.drawing.Drawing.Layer
 import com.rork.markdown.frames.FirstLayoutTime
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
@@ -319,7 +320,7 @@ internal fun MarkdownView.shownText(): Map<ByteBuffer, Int> {
     getLocationInWindow(place)
     val core = document!!.core
     return core.places(visible.top - textTop, visible.bottom - textTop).fragments
-        .groupBy(core::drawing) { place[1] + textTop + it.top }
+        .groupBy({ core.drawing(it)[Layer.CONTENT] }) { place[1] + textTop + it.top }
         .filterValues { it.size == 1 }
         .mapValues { (_, tops) -> tops.single() }
 }

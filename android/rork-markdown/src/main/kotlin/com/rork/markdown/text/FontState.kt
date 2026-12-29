@@ -97,6 +97,14 @@ internal class FontState(languages: LocaleList) {
         }
     }
 
+    /**
+     * Whether the state has so many fonts that the next text should get a new one.
+     *
+     * Each size of a font counts on its own, and the state never drops one.
+     */
+    val isFull: Boolean
+        get() = call(CoreLibrary::fontStateFontCount) >= MOST_FONTS
+
     /** Calls the core with the address of the state, which it keeps until the call returns. */
     inline fun <T> call(work: (Long) -> T): T =
         try {
@@ -106,12 +114,27 @@ internal class FontState(languages: LocaleList) {
         }
 
     companion object {
+        /**
+         * The number of fonts that make a state full.
+         *
+         * A text in many scripts takes about 50 fonts in one size, and each of them about 1 KB. The
+         * core has no room for more than 65,536, which an app can reach that changes the size in
+         * every frame.
+         */
+        private const val MOST_FONTS = 1_000
+
         private var latest: Pair<LocaleList, FontState>? = null
 
-        /** Returns the state that all views share, which a new list of languages replaces. */
+        /**
+         * Returns the state that all views share.
+         *
+         * A new list of languages replaces it, and so does the first text after it is full.
+         */
         @Synchronized
         fun shared(languages: LocaleList): FontState {
-            latest?.let { (known, state) -> if (known == languages) return state }
+            latest?.let { (known, state) ->
+                if (known == languages && !state.isFull) return state
+            }
             return FontState(languages).also { latest = languages to it }
         }
     }

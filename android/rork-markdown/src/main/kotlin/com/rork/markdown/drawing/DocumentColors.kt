@@ -2,6 +2,7 @@ package com.rork.markdown.drawing
 
 import android.content.Context
 import android.graphics.Color
+import com.rork.markdown.MarkdownStyle
 import kotlin.math.roundToInt
 
 /**
@@ -12,10 +13,19 @@ import kotlin.math.roundToInt
  */
 internal enum class ColorRole {
     TEXT,
+    HEADING_1,
+    HEADING_2,
+    HEADING_3,
+    HEADING_4,
+    HEADING_5,
+    HEADING_6,
     QUOTED_TEXT,
     CODE,
-    LINK,
+    CODE_BACKGROUND,
+    CODE_BORDER,
+    CODE_SPAN,
     CODE_SPAN_BACKGROUND,
+    LINK,
 
     /** The numbers and the bullets of lists, and the outline of an open task. */
     MARKER,
@@ -27,12 +37,23 @@ internal enum class ColorRole {
 
     /** Thematic breaks. */
     RULE,
+    TABLE,
+    TABLE_HEADER,
 
-    /** The background of code blocks and of the header rows of tables. */
-    CARD,
+    /** The text of tables in quotes. */
+    QUOTED_TABLE,
+    QUOTED_TABLE_HEADER,
+    TABLE_BACKGROUND,
+    TABLE_HEADER_BACKGROUND,
 
-    /** The border of code blocks and tables, and the lines in a table. */
-    CARD_BORDER,
+    /** The border of tables and the lines in them. */
+    TABLE_BORDER,
+
+    /** Formulas that stand alone. */
+    FORMULA,
+
+    /** Formulas between words. */
+    INLINE_FORMULA,
 }
 
 /** Returns the color behind selected text and a pressed link, which is that of a `TextView`. */
@@ -47,36 +68,55 @@ private fun Context.themeColor(attribute: Int): Int {
 }
 
 /**
- * The colors of a document, which come from the Android theme of an app.
+ * The colors of a document, which come from the style that the app set and from its Android theme.
  *
  * Cards and lines take the color of the text and let the background through, so they fit a light
  * theme and a dark one.
  */
-internal class DocumentColors(context: Context) {
-    private val colors: List<Int>
+internal class DocumentColors(context: Context, style: MarkdownStyle) {
+    private val colors = IntArray(ColorRole.entries.size)
 
     init {
-        val text = color(context, android.R.attr.textColorPrimary, Color.BLACK)
+        val parts = style.parts
+        val text =
+            parts.text.color ?: color(context, android.R.attr.textColorPrimary, Color.BLACK)
         val secondary = color(context, android.R.attr.textColorSecondary, text)
-        val link = color(context, android.R.attr.textColorLink, text)
-        val background = color(context, android.R.attr.colorBackground, Color.WHITE)
-        colors =
-            ColorRole.entries.map { role ->
-                when (role) {
-                    ColorRole.TEXT, ColorRole.CODE, ColorRole.TASK_BOX -> text
-                    ColorRole.QUOTED_TEXT, ColorRole.MARKER -> secondary
-                    ColorRole.LINK -> link
-                    ColorRole.CHECK_MARK -> background
-                    ColorRole.CODE_SPAN_BACKGROUND -> faded(text, 0.08f)
-                    ColorRole.QUOTE_RULE, ColorRole.RULE -> faded(text, 0.2f)
-                    ColorRole.CARD -> faded(text, 0.04f)
-                    ColorRole.CARD_BORDER -> faded(text, 0.12f)
-                }
-            }
+        val quoted = parts.quote.color ?: secondary
+        val rule = faded(text, 0.2f)
+        set(ColorRole.TEXT, text)
+        for (level in 1..6) {
+            colors[ColorRole.HEADING_1.ordinal + level - 1] = parts.heading(level).color ?: text
+        }
+        set(ColorRole.QUOTED_TEXT, quoted)
+        set(ColorRole.CODE, parts.codeBlock.color ?: text)
+        set(ColorRole.CODE_BACKGROUND, parts.codeBlock.backgroundColor ?: faded(text, 0.04f))
+        set(ColorRole.CODE_BORDER, parts.codeBlock.borderColor ?: faded(text, 0.12f))
+        set(ColorRole.CODE_SPAN, parts.codeSpan.color ?: text)
+        set(ColorRole.CODE_SPAN_BACKGROUND, parts.codeSpan.backgroundColor ?: faded(text, 0.08f))
+        set(ColorRole.LINK, parts.link.color ?: color(context, android.R.attr.textColorLink, text))
+        set(ColorRole.MARKER, parts.list.markerColor ?: secondary)
+        set(ColorRole.TASK_BOX, parts.list.tint ?: text)
+        set(ColorRole.CHECK_MARK, color(context, android.R.attr.colorBackground, Color.WHITE))
+        set(ColorRole.QUOTE_RULE, parts.quote.borderColor ?: rule)
+        set(ColorRole.RULE, parts.thematicBreak.color ?: rule)
+        val table = parts.table
+        set(ColorRole.TABLE, table.color ?: text)
+        set(ColorRole.TABLE_HEADER, table.headerColor ?: table.color ?: text)
+        set(ColorRole.QUOTED_TABLE, table.color ?: quoted)
+        set(ColorRole.QUOTED_TABLE_HEADER, table.headerColor ?: table.color ?: quoted)
+        set(ColorRole.TABLE_BACKGROUND, table.backgroundColor ?: Color.TRANSPARENT)
+        set(ColorRole.TABLE_HEADER_BACKGROUND, table.headerBackgroundColor ?: faded(text, 0.04f))
+        set(ColorRole.TABLE_BORDER, table.borderColor ?: faded(text, 0.12f))
+        set(ColorRole.FORMULA, parts.mathBlock.color ?: text)
+        set(ColorRole.INLINE_FORMULA, parts.inlineMath.color ?: text)
     }
 
     /** Returns the color that the core names by a number. */
     operator fun get(role: Int): Int = colors[role]
+
+    private fun set(role: ColorRole, color: Int) {
+        colors[role.ordinal] = color
+    }
 
     private fun color(context: Context, attribute: Int, otherwise: Int): Int {
         val values = context.obtainStyledAttributes(intArrayOf(attribute))

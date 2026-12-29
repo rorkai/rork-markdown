@@ -1,6 +1,7 @@
 //! What a part of a document draws, as numbers that the Kotlin class `DrawingPlayer` reads.
 
 use std::iter;
+use std::mem;
 use std::ops::Range;
 
 use rork_markdown_layout::block_text::{BlockText, Bullet, DrawnShape, TextMarker, TextMarkerKind};
@@ -76,7 +77,8 @@ pub fn whole(distance: f64) -> i32 {
 
 /// What a part of a document draws, from the bottom to the top.
 ///
-/// Every number has 32 bits and starts with its highest byte. Each thing starts with a number for
+/// [`to_bytes`](Self::to_bytes) writes the length of the background in bytes, then the background
+/// and then the rest. Every number has 32 bits and starts with its highest byte. Each thing starts with a number for
 /// its kind, which these numbers follow. Those marked with a star are floating-point numbers, and
 /// distances are in pixels from the top left corner of the part.
 ///
@@ -94,21 +96,37 @@ pub fn whole(distance: f64) -> i32 {
 ///
 /// A color is the number of a [`Color`].
 #[derive(Clone, Default)]
-pub struct Drawing(Vec<u8>);
+pub struct Drawing {
+    /// What lies behind the highlight of selected text.
+    ///
+    /// An app can give code and tables a color that hides everything behind it.
+    background: Vec<u8>,
+    content: Vec<u8>,
+}
 
 impl Drawing {
-    pub fn bytes(&self) -> &[u8] {
-        &self.0
+    /// Returns what the Kotlin class `Drawing` reads.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let length = u32::try_from(self.background.len()).unwrap_or(0);
+        [&length.to_be_bytes(), &*self.background, &*self.content].concat()
     }
 
     /// Adds everything that another drawing draws.
     pub fn add(&mut self, other: &Self) {
-        self.0.extend(&other.0);
+        self.background.extend(&other.background);
+        self.content.extend(&other.content);
+    }
+
+    /// Adds everything that `draw` draws to the background.
+    pub fn in_background(&mut self, draw: impl FnOnce(&mut Self)) {
+        mem::swap(&mut self.background, &mut self.content);
+        draw(self);
+        mem::swap(&mut self.background, &mut self.content);
     }
 
     fn numbers(&mut self, numbers: &[u32]) {
         for number in numbers {
-            self.0.extend(number.to_be_bytes());
+            self.content.extend(number.to_be_bytes());
         }
     }
 
@@ -118,7 +136,7 @@ impl Drawing {
     )]
     fn distances(&mut self, distances: &[f64]) {
         for distance in distances {
-            self.0.extend((*distance as f32).to_be_bytes());
+            self.content.extend((*distance as f32).to_be_bytes());
         }
     }
 
@@ -127,9 +145,12 @@ impl Drawing {
         self.rectangle(color, radius, 0.0, frame);
     }
 
-    /// Adds the outline of a rectangle, which lies inside it.
+    /// Adds the outline of a rectangle, which lies inside it, or nothing without a width.
     pub fn outline(&mut self, color: u32, radius: f64, width: f64, frame: Frame) {
-        self.rectangle(color, radius - width / 2.0, width, frame.inset(width / 2.0));
+        if width > 0.0 {
+            let radius = (radius - width / 2.0).max(0.0);
+            self.rectangle(color, radius, width, frame.inset(width / 2.0));
+        }
     }
 
     fn rectangle(&mut self, color: u32, radius: f64, width: f64, frame: Frame) {
@@ -152,8 +173,13 @@ impl Drawing {
         }
     }
 
-    /// Adds lines from the top to the bottom, by their left edges.
+    /// Adds lines from the top to the bottom, by their left edges, or nothing without a width.
+    ///
+    /// Android draws a line of no width one pixel wide.
     pub fn upright_lines(&mut self, color: u32, width: f64, heights: Range<f64>, lefts: &[f64]) {
+        if width <= 0.0 {
+            return;
+        }
         let count = u32::try_from(lefts.len()).unwrap_or(0);
         self.numbers(&[UPRIGHT_LINES, color, count]);
         self.distances(&[width, heights.start, heights.end]);
@@ -208,7 +234,8 @@ pub fn draw_text(
 ) {
     let lines = &layout.fragment.lines;
     for rectangle in &layout.fragment.backgrounds {
-        add_rectangle(drawing, rectangle, lines);
+        let frame = frame_of(rectangle, lines);
+        drawing.in_background(|drawing| drawing.fill(rectangle.color, 0.0, frame));
     }
     add_quote_rules(drawing, text, layout, sizes, width);
     for (index, line) in lines.iter().enumerate() {
@@ -219,7 +246,7 @@ pub fn draw_text(
     }
     for rectangle in layout.fragment.decorations(0..lines.len(), 1.0) {
         let drawing = formula::drawing_of(rectangle.line, drawing, formulas);
-        add_rectangle(drawing, &rectangle, lines);
+        drawing.fill(rectangle.color, 0.0, frame_of(&rectangle, lines));
     }
     for rule in &layout.fragment.formula_rules {
         let drawing = formula::drawing_of(rule.line, drawing, formulas);
@@ -258,10 +285,10 @@ pub fn draw_text(
     }
 }
 
-/// Adds what a line of text draws besides its glyphs.
+/// Returns where a line of text draws a rectangle besides its glyphs.
 ///
 /// Glyphs lie on whole pixels, so the rectangle moves with the baseline of its line.
-fn add_rectangle(drawing: &mut Drawing, rectangle: &Rectangle, lines: &[Line]) {
+fn frame_of(rectangle: &Rectangle, lines: &[Line]) -> Frame {
     let baseline = lines.get(rectangle.line).map_or(0.0, |line| line.baseline);
     let top = rectangle.y + baseline.round() - baseline;
     let frame = Frame {
@@ -270,7 +297,7 @@ fn add_rectangle(drawing: &mut Drawing, rectangle: &Rectangle, lines: &[Line]) {
         right: rectangle.x + rectangle.width,
         bottom: top + rectangle.height,
     };
-    drawing.fill(rectangle.color, 0.0, frame.on_pixels());
+    frame.on_pixels()
 }
 
 /// Returns the parts of a line in its display list, each by the index of its line group and by its

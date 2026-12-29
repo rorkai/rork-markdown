@@ -489,6 +489,41 @@ internal class TextSelectionTest {
         }
     }
 
+    /** The app gives every word a color behind it that hides all that lies below. */
+    @Test
+    fun theHighlightLiesOnTheBackgroundsOfTheApp() {
+        val view = viewInWindow("`one`\n\n```\ntwo\n```\n\n| three |\n| --- |\n| four |")
+        val callback = Commands()
+        view.onMain {
+            setCustomSelectionActionModeCallback(callback)
+            style = MarkdownStyle {
+                codeSpan.backgroundColor = Color.MAGENTA
+                codeBlock.backgroundColor = Color.MAGENTA
+                table.backgroundColor = Color.MAGENTA
+                table.headerBackgroundColor = Color.CYAN
+            }
+        }
+        TestScreen(view).use { screen ->
+            val word = screen.onScreen { view.line(0) }
+            screen.onScreen { repeat(2) { view.tap(word.left + 4, word.centerY()) } }
+            screen.onScreen { callback.click(android.R.id.selectAll) }
+            screen.rest()
+            val frames =
+                screen.onScreen {
+                    val core = view.document!!.core
+                    core.selectionAreas(0, core.height, ByteArray(0))!!.frames
+                }
+            assertEquals(4, frames.size)
+            for (picture in listOf(screen.pictureOf(view), screen.onScreen { view.picture() })) {
+                for (frame in frames) {
+                    val x = view.paddingLeft + frame.centerX().toInt()
+                    val y = view.textTop + frame.top.toInt() + 1
+                    assertEquals(Color.YELLOW, picture.getPixel(x, y))
+                }
+            }
+        }
+    }
+
     /** What the test posts runs after the long press, because it waits as long and came later. */
     @Test
     fun aPressEndsWhenItsTextGoesAwayOrTheViewIsDisabled() {
