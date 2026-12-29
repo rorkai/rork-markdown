@@ -120,18 +120,26 @@ internal class TableCardsTest {
         }
     }
 
+    /** One slow frame can end a fling, so what follows the lift of the finger shares its frame. */
     @Test
     fun aFlingGoesOnAndATouchStopsIt() {
         val view = viewOf(TABLE)
         TestScreen(view).use { screen ->
-            screen.drag(-60f, 0f, steps = 3)
-            val lifted = screen.onScreen { view.offset() }
+            var lifted = 0
+            screen.frame {
+                screen.sendDrag(-60f, 0f, steps = 3)
+                lifted = view.offset()
+            }
+            screen.rest()
+            assertTrue(screen.onScreen { view.offset() } > lifted)
+
+            screen.frame {
+                screen.sendDrag(-60f, 0f, steps = 3)
+                screen.send(MotionEvent.ACTION_DOWN, 300f, 40f)
+                lifted = view.offset()
+            }
             screen.frames { it < 5 }
-            screen.touch(MotionEvent.ACTION_DOWN, 300f, 40f)
-            val stopped = screen.onScreen { view.offset() }
-            assertTrue(stopped > lifted)
-            screen.frames { it < 5 }
-            assertEquals(stopped, screen.onScreen { view.offset() })
+            assertEquals(lifted, screen.onScreen { view.offset() })
             screen.touch(MotionEvent.ACTION_UP, 300f, 40f)
 
             repeat(10) { screen.drag(-400f, 0f, steps = 3) }
@@ -179,8 +187,10 @@ internal class TableCardsTest {
     fun aFlingEndsWithItsDocument() {
         val view = viewOf(TABLE)
         TestScreen(view).use { screen ->
-            screen.drag(-60f, 0f, steps = 3)
-            screen.frame { view.document = MarkdownDocument(TABLE) }
+            screen.frame {
+                screen.sendDrag(-60f, 0f, steps = 3)
+                view.document = MarkdownDocument(TABLE)
+            }
             screen.frames { it < 5 }
             assertEquals(0, screen.onScreen { view.offset() })
         }
@@ -213,9 +223,11 @@ internal class TableCardsTest {
                 assertEquals(offset, screen.onScreen { view.offset() })
             }
 
-            screen.drag(-60f, 0f, steps = 3)
             val id = screen.onScreen { view.card().id }
-            screen.frame { document.text = TABLE.replace("Rapid", "Night") }
+            screen.frame {
+                screen.sendDrag(-60f, 0f, steps = 3)
+                document.text = TABLE.replace("Rapid", "Night")
+            }
             screen.frames { it < 5 }
             assertEquals(id to 0, screen.onScreen { view.card().id to view.offset() })
         }
