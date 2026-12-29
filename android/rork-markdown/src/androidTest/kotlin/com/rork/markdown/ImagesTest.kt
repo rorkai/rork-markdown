@@ -25,6 +25,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -173,6 +174,17 @@ internal class ImagesTest {
             val expected = Rect(box.left + 100, box.top, box.left + 200, box.bottom)
             assertEquals(expected, screen.pictureOf(view).areaOf(Color.RED))
             assertEquals(expected, screen.onScreen { view.picture() }.areaOf(Color.RED))
+        }
+    }
+
+    @Test
+    fun aPictureThatIsMuchWiderThanItsBoxStaysVisible() {
+        loader.sizes["image"] = Size(20, 20)
+        val view = viewInWindow("Text ![](image)")
+        TestScreen(view).use { screen ->
+            screen.onScreen { loader.loads.single().target.drawable = picture(Color.RED, 1_000, 5) }
+            screen.rest()
+            assertEquals(20 to 1, screen.pictureOf(view).areaOf(Color.RED).size)
         }
     }
 
@@ -394,6 +406,27 @@ internal class ImagesTest {
             screen.frame { view.imageLoader = second }
             screen.rest()
             assertEquals(0, screen.onScreen { second.loads.size + third.loads.size })
+        }
+    }
+
+    /** The first view closes its requests when the second one takes the document. */
+    @Test
+    fun aDocumentCanMoveOnWhileAViewTakesIt() {
+        lateinit var last: MarkdownView
+        lateinit var document: MarkdownDocument
+        val refusing = TestLoader("refusing").apply { sizes["image"] = Size(0, 0) }
+        val first = MarkdownImageLoader { _, _ -> AutoCloseable { last.document = document } }
+        val view = viewInWindow("![Words](image)", first)
+        TestScreen(view).use { screen ->
+            screen.rest()
+            screen.onScreen {
+                document = view.document!!
+                last = viewWith("", refusing)
+                val second = viewWith("")
+                second.document = document
+                assertNull(second.document)
+                assertEquals(emptyList(), last.layoutAt().boxes())
+            }
         }
     }
 

@@ -202,8 +202,8 @@ internal class LoadedImage(
             return
         }
         val scale = min(frame.width().toDouble() / width, frame.height().toDouble() / height)
-        val fittedWidth = (width * scale).roundToInt()
-        val fittedHeight = (height * scale).roundToInt()
+        val fittedWidth = (width * scale).roundToInt().coerceAtLeast(1)
+        val fittedHeight = (height * scale).roundToInt().coerceAtLeast(1)
         val left = (frame.width() - fittedWidth) / 2
         val top = (frame.height() - fittedHeight) / 2
         drawable.setBounds(left, top, left + fittedWidth, top + fittedHeight)

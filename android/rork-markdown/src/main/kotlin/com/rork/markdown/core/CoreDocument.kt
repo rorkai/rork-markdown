@@ -33,7 +33,11 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
      *
      * The core calls it while it lays out text. Without it, no size is known.
      */
-    private var imageLoader = WeakReference<MarkdownImageLoader>(null)
+    private var sizingLoader = WeakReference<MarkdownImageLoader>(null)
+
+    /** The loader that gave the images their sizes, and that may load them, or `null` without one. */
+    val imageLoader: MarkdownImageLoader?
+        get() = sizingLoader.get()
 
     /** Whether images have boxes and not their alternative texts. */
     private var showsImages = false
@@ -119,8 +123,8 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
      */
     fun setImageLoader(loader: MarkdownImageLoader?): Boolean {
         val isSame =
-            if (loader == null) !showsImages else showsImages && loader == imageLoader.get()
-        imageLoader = WeakReference(loader)
+            if (loader == null) !showsImages else showsImages && loader == imageLoader
+        sizingLoader = WeakReference(loader)
         if (isSame) return false
         showsImages = loader != null
         call { CoreLibrary.documentShowImages(it, showsImages) }
@@ -283,7 +287,7 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
         val job = LayoutJob(address)
         val document = WeakReference(this)
         val workers = workers
-        val loader = imageLoader.get()
+        val loader = imageLoader
         workers.run({ ImageSizes.use(loader, job::run) }) {
             try {
                 document.get()?.install(job)
@@ -309,7 +313,7 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
         checkMainThread()
         try {
             val address = document.requireAddress()
-            return ImageSizes.use(imageLoader.get()) { work(address) }
+            return ImageSizes.use(imageLoader) { work(address) }
         } finally {
             Reference.reachabilityFence(this)
         }

@@ -2,7 +2,6 @@ package com.rork.markdown.images
 
 import android.graphics.Canvas
 import com.rork.markdown.MarkdownImage
-import com.rork.markdown.MarkdownImageLoader
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.drawing.Heights
 
@@ -44,7 +43,8 @@ internal class DocumentImages(
      *
      * The app can close the document or give the view another one while this runs.
      */
-    fun follow(core: CoreDocument, loader: MarkdownImageLoader, window: Heights) {
+    fun follow(core: CoreDocument, window: Heights) {
+        val loader = core.imageLoader ?: return
         val hasSameLayout = core.revision == revision
         if (hasSameLayout && window == this.window) return
         this.window = window

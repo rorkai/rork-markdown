@@ -394,8 +394,7 @@ public class MarkdownView @JvmOverloads constructor(
         drawChanges(core)
         followWindow(core)
         core.startJob()
-        val loader = imageLoader
-        if (loader != null && drawsText) images.follow(core, loader, windowHeights())
+        if (drawsText) images.follow(core, windowHeights())
         return fits || !SkippedFrames.skip(this)
     }
 
