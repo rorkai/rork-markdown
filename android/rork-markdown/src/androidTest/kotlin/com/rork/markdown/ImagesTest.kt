@@ -264,12 +264,12 @@ internal class ImagesTest {
         }
     }
 
-    /** Android throws for a bitmap of this size, which takes 432 MB, when a window draws it. */
+    /** Android throws for a bitmap of this size, which takes 205 MB, when a window draws it. */
     @Test
     fun aBitmapThatIsTooLargeShowsTheWords() {
         val view = viewInWindow("![Words](large)\n\n![](small)")
         TestScreen(view).use { screen ->
-            val bitmap = Bitmap.createBitmap(12_000, 9_000, Bitmap.Config.ARGB_8888)
+            val bitmap = Bitmap.createBitmap(8_000, 6_400, Bitmap.Config.ARGB_8888)
             screen.frame {
                 val (large, small) = loader.loads
                 large.target.drawable = BitmapDrawable(view.resources, bitmap)
