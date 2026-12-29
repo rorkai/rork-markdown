@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="markdown_text_too_long_to_copy">이 텍스트는 너무 길어서 복사할 수 없습니다.</string>
+</resources>

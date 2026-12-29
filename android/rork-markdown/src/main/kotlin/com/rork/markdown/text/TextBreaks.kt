@@ -4,17 +4,23 @@ import android.icu.text.BreakIterator
 import android.icu.util.ULocale
 
 /**
- * Finds where a line can start in a text of a script without spaces between its words, such as
- * Thai, Lao, Khmer and Burmese.
+ * Finds where a line can start or a word ends in a text of a script without spaces between its
+ * words, such as Thai, Lao, Khmer and Burmese.
  *
- * Android has the dictionaries that this takes, and `TextView` breaks its lines with them too.
+ * Android has the dictionaries that this takes, and `TextView` uses them too.
  */
-internal object LineBreaks {
-    private val iterators =
-        ThreadLocal.withInitial { BreakIterator.getLineInstance(ULocale.ROOT) }
+internal enum class TextBreaks(create: (ULocale) -> BreakIterator) {
+    /** Where a line can start. */
+    LINES(BreakIterator::getLineInstance),
+
+    /** Where a word ends, or the text between two words. */
+    WORDS(BreakIterator::getWordInstance),
+    ;
+
+    private val iterators = ThreadLocal.withInitial { create(ULocale.ROOT) }
 
     /**
-     * Returns the offsets in UTF-16 code units where a line can start, in increasing order.
+     * Returns the offsets of the breaks in UTF-16 code units, in increasing order.
      *
      * The end of the text is the last one, unless the text is empty. The function may run on any
      * thread, and keeps nothing of the text.

@@ -8,7 +8,7 @@ import kotlin.math.ceil
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-internal class LineBreaksTest {
+internal class TextBreaksTest {
     @Test
     fun aLineEndsWhereATextViewEndsIt() {
         val texts =
@@ -21,7 +21,7 @@ internal class LineBreaksTest {
         for ((first, rest) in texts) {
             val text = first + rest
             val paint = TextPaint().apply { textSize = 100f }
-            val breaks = LineBreaks.find(text)
+            val breaks = TextBreaks.LINES.find(text)
             assertEquals(breaks.toList(), firstLineEnds(text, first.length, paint), text)
         }
     }

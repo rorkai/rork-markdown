@@ -1,0 +1,411 @@
+package com.rork.markdown.selection
+
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.os.Build
+import android.os.SystemClock
+import android.view.HapticFeedbackConstants
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.widget.Toast
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import com.rork.markdown.MarkdownView
+import com.rork.markdown.R
+import com.rork.markdown.core.CoreDocument
+import com.rork.markdown.drawing.Heights
+import com.rork.markdown.drawing.highlightColor
+import kotlin.math.hypot
+
+/**
+ * The text that the reader selects in a view, with its handles and its toolbar.
+ *
+ * It behaves like the selection of a `TextView`. The core decides what is selected, and this class
+ * passes it the touches and shows the result.
+ */
+internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.Selection {
+    /** Whether the reader can select text. */
+    var isEnabled = true
+        set(value) {
+            field = value
+            if (!value) {
+                forgetTouch()
+                clear()
+            }
+        }
+
+    val toolbar = SelectionToolbar(view, this)
+    private val touchSlop = ViewConfiguration.get(view.context).scaledTouchSlop
+    private val doubleTapSlop = ViewConfiguration.get(view.context).scaledDoubleTapSlop
+    private val longPress = Runnable(::startLongPress)
+    private val edgeScroll = EdgeScroll(view) { moveEnd() }
+    private val paint = Paint()
+    private val visible = Rect()
+    private val location = IntArray(2)
+
+    /** The handles at the start and at the end, which are made for the first selection. */
+    private val handles by
+        lazy(LazyThreadSafetyMode.NONE) { listOf(false, true).map(::handle) }
+
+    /** Whether anything is selected, as far as the view shows it. */
+    private var isShown = false
+    private var areas: SelectionAreas? = null
+
+    /** Whether the latest touch is still where it began, so that it can be a tap or a long press. */
+    private var isPressed = false
+
+    /** Whether a finger or a mouse selects text until it lifts. */
+    private var isSelecting = false
+
+    /** Whether the app used a long press, so that the rest of the touch does nothing. */
+    private var isUsed = false
+
+    /** Whether the app already got the long press of this touch and left it to the view. */
+    private var wasOffered = false
+
+    /** Whether the view could take the focus before the selection needed it. */
+    private var earlierFocusable = View.FOCUSABLE_AUTO
+
+    /** What ends the selection with the back gesture, on Android 13 and later. */
+    private var backCallback: Any? = null
+
+    /** Whether a mouse made the selection, which then has no handles. */
+    private var isFromMouse = false
+
+    /** The place and the time of the latest press on the screen. */
+    private var pressX = 0f
+    private var pressY = 0f
+    private var pressTime = 0L
+
+    /** The place on the screen that the finger last moved an end of the selection to. */
+    private var dragX = 0f
+    private var dragY = 0f
+
+    /** How many taps came to this place one after the other, with the press as the last of them. */
+    private var tapCount = 0
+
+    private val core: CoreDocument?
+        get() = view.document?.core?.takeIf { view.drawsText }
+
+    /** Whether the view shows text that the reader can select. */
+    val canSelect: Boolean
+        get() = isEnabled && view.isEnabled && core != null
+
+    /** Whether nobody else gets the touch. */
+    val hasTouch: Boolean
+        get() = isSelecting || isUsed
+
+    /** Whether the touch can still become a selection, for which the view has to get all of it. */
+    val waitsForTouch: Boolean
+        get() = isPressed
+
+    override val holdsEverything: Boolean
+        get() = core?.selectedPart == SelectedPart.EVERYTHING
+
+    /** Returns the selected text in a format, or `null` without a selection. */
+    fun text(format: CopyFormat): String? {
+        val core = view.document?.core ?: return null
+        if (core.selectedPart == SelectedPart.NOTHING) return null
+        return core.selectedText(format)
+    }
+
+    /**
+     * Follows a touch, and returns whether it selects text, so that nobody else gets it.
+     *
+     * @param canBeTap Whether the touch moves no card.
+     * @param isOnTarget Whether a tap would open a link or check a task, so that it is no part of a
+     *   double tap.
+     */
+    fun onTouchEvent(event: MotionEvent, canBeTap: Boolean, isOnTarget: Boolean): Boolean {
+        if (!canSelect) return false
+        if (!canBeTap && !hasTouch) leave()
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> press(event, isOnTarget)
+            MotionEvent.ACTION_MOVE -> move(event)
+            MotionEvent.ACTION_POINTER_DOWN -> if (!hasTouch) leave()
+            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> {
+                val (hadTouch, wasSelecting) = hasTouch to isSelecting
+                val isTap = isPressed && event.actionMasked == MotionEvent.ACTION_UP
+                if (isTap) forgetTouch() else leave()
+                if (wasSelecting) showControls() else if (isTap) clear()
+                if (wasSelecting && isTap && tapCount > 1 && view.isClickable) view.performClick()
+                return hadTouch
+            }
+        }
+        return hasTouch
+    }
+
+    /** Notes that the app got a long press, and whether it did something. */
+    fun onLongClick(isUsed: Boolean) {
+        wasOffered = true
+        if (isUsed) forgetTouch()
+    }
+
+    /** Ends the selection when the back key comes up, and keeps that key from the app. */
+    fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode != KeyEvent.KEYCODE_BACK || !isShown) return false
+        val state = view.keyDispatcherState ?: return false
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            state.startTracking(event, view)
+        } else if (event.action == KeyEvent.ACTION_UP) {
+            state.handleUpEvent(event)
+            if (event.isTracking && !event.isCanceled) clear()
+        }
+        return true
+    }
+
+    /** Ends what the finger does without a change to the selection. */
+    fun forgetTouch() {
+        view.removeCallbacks(longPress)
+        edgeScroll.stop()
+        isPressed = false
+        isSelecting = false
+        isUsed = false
+    }
+
+    /** Ends a touch that is no tap, so that the next one starts to count anew. */
+    private fun leave() {
+        forgetTouch()
+        tapCount = 0
+    }
+
+    /** Ends the selection. */
+    fun clear() {
+        view.document?.core?.clearSelection()
+        follow(null)
+    }
+
+    override fun selectAll() {
+        val core = core ?: return
+        if (!core.select(0f, 0f, SelectionUnit.DOCUMENT, view.scrolledCards())) return
+        begin()
+        showControls()
+    }
+
+    /** Copies the text and ends the selection, or tells the reader that the text is too long. */
+    override fun copy() {
+        val text = text(CopyFormat.PLAIN_TEXT) ?: return
+        val html = text(CopyFormat.HTML)?.takeIf(String::isNotEmpty)
+        if (view.context.copyText(text, html)) {
+            clear()
+        } else {
+            Toast.makeText(view.context, R.string.markdown_text_too_long_to_copy, Toast.LENGTH_SHORT)
+                .show()
+        }
+    }
+
+    override fun onToolbarClosed() = clear()
+
+    override fun frame(frame: Rect) {
+        val bounds = RectF()
+        for (area in areas?.frames.orEmpty()) bounds.union(area)
+        bounds.roundOut(frame)
+        frame.offset(view.viewX(0), view.viewY(0))
+        if (!isFromMouse) frame.bottom += handles.maxOf(SelectionHandle::drawnHeight)
+    }
+
+    /**
+     * Shows the selection as it is in the next frame.
+     *
+     * Text that arrives can end it, and the handles move with the text and with the views around
+     * it.
+     *
+     * @param heights The part of the text that the frame draws, or `null` when the view shows no
+     *   text.
+     */
+    fun follow(heights: Heights?) {
+        val core = core
+        val isSelected = core != null && core.selectedPart != SelectedPart.NOTHING
+        areas =
+            if (isSelected && heights != null) {
+                core?.selectionAreas(heights.top, heights.bottom, view.scrolledCards())
+            } else {
+                null
+            }
+        if (isSelected != isShown) {
+            isShown = isSelected
+            view.setHasTransientState(isSelected)
+            view.invalidate()
+            if (isSelected) takeFocus() else end()
+        }
+        if (!isShown) return
+        moveHandles()
+        toolbar.follow()
+    }
+
+    /** Colors the selected text, on a canvas that starts at the top left corner of the text. */
+    fun draw(canvas: Canvas) {
+        for (frame in areas?.frames ?: return) canvas.drawRect(frame, paint)
+    }
+
+    private fun end() {
+        edgeScroll.stop()
+        isSelecting = false
+        handles.forEach(SelectionHandle::hide)
+        toolbar.close()
+        followBack(false)
+        view.clearFocus()
+        view.focusable = earlierFocusable
+    }
+
+    /**
+     * Gives the view the focus, so that it gets the back key and the selection ends once another
+     * view takes the focus.
+     *
+     * The view can take the focus only while it has a selection. Otherwise a list could scroll to it
+     * when a text field loses the focus.
+     *
+     * A scrolling view must not move now. A `ScrollView` respects the wish of the view, but a
+     * `RecyclerView` starts to scroll to the top of the row. It stops before its first frame when it
+     * hears that the touch was canceled, and it gets nothing more of this touch anyway.
+     */
+    private fun takeFocus() {
+        followBack(true)
+        earlierFocusable = view.focusable
+        view.isFocusableInTouchMode = true
+        val reveals = view.revealOnFocusHint
+        view.revealOnFocusHint = false
+        view.requestFocus()
+        view.revealOnFocusHint = reveals
+        val time = SystemClock.uptimeMillis()
+        val cancellation = MotionEvent.obtain(time, time, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+        view.scrollingParent()?.onInterceptTouchEvent(cancellation)
+        cancellation.recycle()
+    }
+
+    /** Ends the selection with the back gesture of Android 13 and later, or no longer. */
+    private fun followBack(isShown: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val dispatcher = view.findOnBackInvokedDispatcher() ?: return
+        val earlier = backCallback as OnBackInvokedCallback?
+        if (earlier != null) dispatcher.unregisterOnBackInvokedCallback(earlier)
+        backCallback = null
+        if (!isShown) return
+        val callback = OnBackInvokedCallback(::clear)
+        dispatcher.registerOnBackInvokedCallback(
+            OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+            callback,
+        )
+        backCallback = callback
+    }
+
+    private fun press(event: MotionEvent, isOnTarget: Boolean) {
+        forgetTouch()
+        wasOffered = false
+        val isMouse = event.isFromSource(InputDevice.SOURCE_MOUSE)
+        if (isMouse && event.buttonState and MotionEvent.BUTTON_PRIMARY == 0) return
+        val isNear = hypot(event.rawX - pressX, event.rawY - pressY) <= doubleTapSlop
+        val isSoon = event.eventTime - pressTime <= ViewConfiguration.getDoubleTapTimeout()
+        tapCount = if (isOnTarget) 0 else if (isNear && isSoon) tapCount + 1 else 1
+        pressX = event.rawX
+        pressY = event.rawY
+        pressTime = event.eventTime
+        isPressed = true
+        when {
+            isMouse && tapCount > 2 -> start(SelectionUnit.PARAGRAPH, isMouse)
+            tapCount == 2 -> start(SelectionUnit.WORD, isMouse)
+            !isMouse ->
+                view.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+        }
+    }
+
+    private fun move(event: MotionEvent) {
+        if (isPressed && hypot(event.rawX - pressX, event.rawY - pressY) > touchSlop) {
+            view.removeCallbacks(longPress)
+            isPressed = false
+            tapCount = 0
+            val isMouse = event.isFromSource(InputDevice.SOURCE_MOUSE)
+            if (isMouse && !isSelecting) start(SelectionUnit.CHARACTER, isMouse)
+        }
+        if (isSelecting && !isPressed) drag(event.rawX, event.rawY)
+    }
+
+    private fun startLongPress() {
+        if (!isPressed || hasTouch) return
+        if (!wasOffered && view.isLongClickable && view.performLongClick()) {
+            view.takeTouch()
+            isUsed = true
+            return
+        }
+        start(SelectionUnit.WORD, isMouse = false)
+        if (isSelecting) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    }
+
+    /** Selects a unit of the text under the press, from which the rest of the touch goes on. */
+    private fun start(unit: SelectionUnit, isMouse: Boolean) {
+        val core = core ?: return
+        val (x, y) = textPoint(pressX, pressY)
+        val hasText = core.select(x, y, unit, view.scrolledCards())
+        if (!hasText && unit != SelectionUnit.CHARACTER) return
+        isFromMouse = isMouse
+        isSelecting = true
+        view.takeTouch()
+        begin()
+    }
+
+    private fun begin() {
+        paint.color = view.context.highlightColor()
+        view.invalidate()
+    }
+
+    /** Returns the place in the text of a place on the screen. */
+    private fun textPoint(screenX: Float, screenY: Float): Pair<Float, Float> {
+        view.getLocationOnScreen(location)
+        return view.textX(screenX - location[0]) to view.textY(screenY - location[1])
+    }
+
+    /** Moves an end of the selection to a place on the screen, and the text if that is at an edge. */
+    private fun drag(screenX: Float, screenY: Float) {
+        dragX = screenX
+        dragY = screenY
+        moveEnd()
+        edgeScroll.follow(screenY)
+    }
+
+    private fun moveEnd() {
+        val core = core ?: return edgeScroll.stop()
+        val (x, y) = textPoint(dragX, dragY)
+        core.dragSelection(x, y, view.scrolledCards())
+        toolbar.hide()
+        view.invalidate()
+    }
+
+    /** Shows the handles and the toolbar after the finger lifted. */
+    private fun showControls() {
+        edgeScroll.stop()
+        if (core?.selectedPart == SelectedPart.NOTHING) return clear()
+        toolbar.show()
+        view.invalidate()
+    }
+
+    private fun handle(isEnd: Boolean) =
+        SelectionHandle(view) { action, x, y ->
+            when (action) {
+                MotionEvent.ACTION_DOWN -> core?.grabHandle(isEnd)
+                MotionEvent.ACTION_MOVE -> drag(x, y)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> showControls()
+            }
+        }
+
+    /** Moves the handles to the ends of the selection, or hides those that do not show. */
+    private fun moveHandles() {
+        val areas = areas
+        val isVisible = view.getLocalVisibleRect(visible)
+        visible.inset(-1, -1)
+        for ((handle, end) in handles zip listOf(areas?.start, areas?.end)) {
+            val x = view.viewX(end?.x ?: 0)
+            val y = view.viewY(end?.bottom ?: 0)
+            val isShown = isVisible && end?.isShown == true && visible.contains(x, y)
+            when {
+                handle.isHeld -> if (isShown) handle.show(x, y, end.isAtLeft)
+                isShown && !isSelecting && !isFromMouse -> handle.show(x, y, end.isAtLeft)
+                else -> handle.hide()
+            }
+        }
+    }
+}

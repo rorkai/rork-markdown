@@ -1,7 +1,6 @@
 package com.rork.markdown.touch
 
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.net.Uri
 import android.view.MotionEvent
@@ -9,6 +8,7 @@ import android.view.SoundEffectConstants
 import android.view.ViewConfiguration
 import com.rork.markdown.MarkdownTask
 import com.rork.markdown.MarkdownView
+import com.rork.markdown.drawing.highlightColor
 import kotlin.math.hypot
 
 /**
@@ -127,7 +127,7 @@ internal class TextTaps(private val view: MarkdownView) {
         link = linkAt(x, y)
         if (link != null) {
             linkRevision = core.revision
-            highlight.color = highlightColor()
+            highlight.color = view.context.highlightColor()
             view.invalidate()
             return
         }
@@ -155,12 +155,6 @@ internal class TextTaps(private val view: MarkdownView) {
         val card = view.cardAt(x, y)
         val offset = card?.let(view::offset) ?: 0
         return core.taskAt(view.textX(x), view.textY(y), reach, card, offset)
-    }
-
-    private fun highlightColor(): Int {
-        val attributes = intArrayOf(android.R.attr.textColorHighlight)
-        val values = view.context.obtainStyledAttributes(attributes)
-        return values.getColor(0, Color.TRANSPARENT).also { values.recycle() }
     }
 
     private companion object {

@@ -1,6 +1,11 @@
 package com.rork.markdown.core
 
 import com.rork.markdown.drawing.DocumentPlaces
+import com.rork.markdown.selection.CopyFormat
+import com.rork.markdown.selection.SelectedPart
+import com.rork.markdown.selection.SelectionAreas
+import com.rork.markdown.selection.SelectionUnit
+import com.rork.markdown.selection.scrolledCards
 import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
 import com.rork.markdown.touch.TouchedLink
@@ -213,6 +218,49 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
      * the task can be another one.
      */
     fun releaseTask(): Int? = call(CoreLibrary::documentReleaseTask).takeIf { it >= 0 }
+
+    /**
+     * Selects a unit of text at a point, and returns whether there is any.
+     *
+     * A character selects nothing yet, but [dragSelection] goes on from its place.
+     *
+     * @param cards The cards that are not at their start, as [scrolledCards] writes them.
+     */
+    fun select(x: Float, y: Float, unit: SelectionUnit, cards: ByteArray): Boolean =
+        call { CoreLibrary.documentSelect(it, x, y, unit.ordinal, cards) }
+
+    /**
+     * Moves the end of the selection that the reader holds to a point.
+     *
+     * It is that of the handle that [grabHandle] took. Without one, the selection grows from what
+     * [select] found by the same unit.
+     */
+    fun dragSelection(x: Float, y: Float, cards: ByteArray) {
+        call { CoreLibrary.documentDragSelection(it, x, y, cards) }
+    }
+
+    /** Lets the next [dragSelection] move the start or the end of the selection. */
+    fun grabHandle(isEnd: Boolean) {
+        call { CoreLibrary.documentGrabHandle(it, isEnd) }
+    }
+
+    fun clearSelection() {
+        call(CoreLibrary::documentClearSelection)
+    }
+
+    /** How much of the text is selected, which can end with a change of the text. */
+    val selectedPart: SelectedPart
+        get() = SelectedPart.entries[call(CoreLibrary::documentSelectedPart)]
+
+    /** Returns what the selection covers in some heights, or `null` without a selection. */
+    fun selectionAreas(top: Int, bottom: Int, cards: ByteArray): SelectionAreas? {
+        val bytes = call { CoreLibrary.documentSelectionAreas(it, top, bottom, cards) }
+        return if (bytes.isEmpty()) null else SelectionAreas(bytes)
+    }
+
+    /** Returns the selected text, which is empty as HTML when it has no formatting. */
+    fun selectedText(format: CopyFormat): String =
+        call { CoreLibrary.documentSelectedText(it, format.ordinal) }.decodeToString()
 
     /**
      * Lets the workers lay out the next part of the text, unless they do so already or nothing

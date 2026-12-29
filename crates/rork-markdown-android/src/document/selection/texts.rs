@@ -1,0 +1,140 @@
+//! The texts and lines that a selection needs, which the drawing of a document does not keep.
+
+use std::any::Any;
+use std::sync::Arc;
+
+use rork_markdown_layout::analysis::BreakIterator;
+use rork_markdown_layout::block_text::BlockText;
+use rork_markdown_layout::content::TextElement;
+use rork_markdown_layout::document::{
+    DocumentLayout, ElementRequest, FragmentId, FragmentMetrics, LaidOutText,
+};
+use rork_markdown_layout::element_layout::{
+    ElementHost, ElementLayouts, LaidOutElement, Simplification, TextSources,
+};
+use rork_markdown_layout::fragment::RowMetrics;
+use rork_markdown_layout::table::TableMeasures;
+
+use crate::elements::{Elements, Fragment};
+use crate::font_state::SystemBreaks;
+
+/// How many texts stay that no line was asked for, such as those of the ends of a selection that
+/// scrolled away.
+const MOST_TEXTS: usize = 4;
+
+/// What a selection asked for last, which a finger asks for again as it moves.
+#[derive(Default)]
+pub struct KeptTexts {
+    /// The elements with their lines by the serial numbers of their fragments, and the number of
+    /// the frame that needed each one last.
+    elements: Vec<(u64, u64, Arc<LaidOutElement>)>,
+    /// The texts of elements, from the one that was asked for last.
+    texts: Vec<(Arc<TextElement>, Arc<BlockText>)>,
+    frame: u64,
+}
+
+impl KeptTexts {
+    /// Lets go of the elements that the frame before this one did not need.
+    pub fn start_frame(&mut self) {
+        self.frame += 1;
+        let earliest = self.frame.saturating_sub(1);
+        self.elements.retain(|(_, frame, _)| *frame >= earliest);
+    }
+}
+
+/// The texts of a document for one question about a selection.
+pub struct SelectedTexts<'a> {
+    layout: &'a DocumentLayout<Fragment>,
+    elements: &'a mut Elements,
+    kept: &'a mut KeptTexts,
+}
+
+impl<'a> SelectedTexts<'a> {
+    pub fn new(
+        layout: &'a DocumentLayout<Fragment>,
+        elements: &'a mut Elements,
+        kept: &'a mut KeptTexts,
+    ) -> Self {
+        Self {
+            layout,
+            elements,
+            kept,
+        }
+    }
+}
+
+impl LaidOutText for SelectedTexts<'_> {
+    fn laid_out(&mut self, id: FragmentId) -> Option<Arc<LaidOutElement>> {
+        let serial = self.layout.fragment(id)?.serial;
+        let frame = self.kept.frame;
+        let mut kept = self.kept.elements.iter_mut();
+        if let Some((_, last_frame, element)) = kept.find(|(kept, ..)| *kept == serial) {
+            *last_frame = frame;
+            return Some(Arc::clone(element));
+        }
+        let mut lines = Lines(self.elements);
+        let mut layouts = ElementLayouts::new(&mut lines);
+        let element = Arc::new(self.layout.lay_out_again(id, &mut layouts)??);
+        self.kept
+            .elements
+            .push((serial, frame, Arc::clone(&element)));
+        Some(element)
+    }
+
+    fn text(&mut self, id: FragmentId) -> Option<Arc<BlockText>> {
+        let element = self.layout.element(id)?;
+        let kept = &mut self.kept.texts;
+        if let Some(index) = kept.iter().position(|(kept, _)| Arc::ptr_eq(kept, element)) {
+            kept[..=index].rotate_right(1);
+            return Some(Arc::clone(&kept[0].1));
+        }
+        let shown = self.layout.fragment(id);
+        let simplification = shown.map_or(Simplification::None, |place| {
+            place.fragment.value.simplification
+        });
+        let style = self.elements.document_style();
+        let mut layouts = ElementLayouts::new(self.elements);
+        let text = layouts.text(element, &style, self.layout.width(), simplification)?;
+        let text = Arc::new(text);
+        kept.truncate(MOST_TEXTS - 1);
+        kept.insert(0, (Arc::clone(element), Arc::clone(&text)));
+        Some(text)
+    }
+
+    fn break_iterator(&self) -> Option<Arc<dyn BreakIterator>> {
+        Some(Arc::new(SystemBreaks))
+    }
+}
+
+/// Lays out elements as a document does, and keeps their lines in place of a drawing.
+struct Lines<'a>(&'a mut Elements);
+
+impl ElementHost for Lines<'_> {
+    type Fragment = Option<LaidOutElement>;
+
+    fn sources(
+        &mut self,
+        element: &ElementRequest<'_>,
+        simplification: Simplification,
+    ) -> Option<TextSources<'_>> {
+        self.0.sources(element, simplification)
+    }
+
+    fn row_metrics(&self, row: &ElementRequest<'_>, table: &TableMeasures) -> RowMetrics {
+        self.0.row_metrics(row, table)
+    }
+
+    fn fragment(
+        &mut self,
+        _: &ElementRequest<'_>,
+        _: Option<&Arc<TableMeasures>>,
+        laid_out: Option<LaidOutElement>,
+        _: &FragmentMetrics,
+    ) -> Self::Fragment {
+        laid_out
+    }
+
+    fn ends_layout(panic: &(dyn Any + Send)) -> bool {
+        Elements::ends_layout(panic)
+    }
+}

@@ -1,5 +1,6 @@
 //! The functions behind the Kotlin class `MarkdownDocument`, and the layout of its text.
 
+mod selection;
 mod text;
 mod touch;
 
@@ -30,10 +31,11 @@ use crate::style::{Color, Sizes};
 use crate::table;
 use crate::{Failure, borrow, call, free, give, share};
 
+use selection::{KeptTexts, Selected};
 use touch::PressedTask;
 
 /// Returns the functions that `CoreLibrary` declares for a document.
-pub fn functions() -> [NativeMethod; 27] {
+pub fn functions() -> [NativeMethod; 34] {
     [
         NativeMethod::new(c"documentCreate", c"()J", create as *const _),
         NativeMethod::new(c"documentAppend", c"(J[B)I", append as *const _),
@@ -97,6 +99,41 @@ pub fn functions() -> [NativeMethod; 27] {
             c"(J)I",
             touch::release_task as *const _,
         ),
+        NativeMethod::new(
+            c"documentSelect",
+            c"(JFFI[B)Z",
+            selection::select as *const _,
+        ),
+        NativeMethod::new(
+            c"documentDragSelection",
+            c"(JFF[B)V",
+            selection::drag as *const _,
+        ),
+        NativeMethod::new(
+            c"documentGrabHandle",
+            c"(JZ)V",
+            selection::grab_handle as *const _,
+        ),
+        NativeMethod::new(
+            c"documentClearSelection",
+            c"(J)V",
+            selection::clear as *const _,
+        ),
+        NativeMethod::new(
+            c"documentSelectedPart",
+            c"(J)I",
+            selection::selected_part as *const _,
+        ),
+        NativeMethod::new(
+            c"documentSelectionAreas",
+            c"(JII[B)[B",
+            selection::areas as *const _,
+        ),
+        NativeMethod::new(
+            c"documentSelectedText",
+            c"(JI)[B",
+            selection::copy as *const _,
+        ),
         NativeMethod::new(c"documentFree", c"(J)V", free_document as *const _),
     ]
 }
@@ -129,6 +166,8 @@ struct Document {
     running: Option<RunningJob>,
     /// The task whose box a finger is on, or `None` without one.
     pressed_task: Option<PressedTask>,
+    /// The text that the reader selected, or `None` without a selection.
+    selected: Option<Selected>,
 }
 
 /// The layout of a document at one width and in one style.
@@ -143,6 +182,8 @@ struct Shown {
     shift: f64,
     /// Whether a view drew the text at any width.
     was_drawn: bool,
+    /// The texts and the lines that a selection asked for last.
+    kept: KeptTexts,
 }
 
 impl Document {
@@ -154,6 +195,7 @@ impl Document {
             shown: None,
             running: None,
             pressed_task: None,
+            selected: None,
         }
     }
 
@@ -272,6 +314,7 @@ impl Document {
                 anchor_in_view: 0.0,
                 shift: 0.0,
                 was_drawn: false,
+                kept: KeptTexts::default(),
             });
             self.apply(&all_parts(&self.content), true);
         }

@@ -1,0 +1,103 @@
+package com.rork.markdown.selection
+
+import android.graphics.Rect
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
+import android.view.View
+
+/**
+ * The floating toolbar beside a selection.
+ *
+ * An app can change it with the callback that it gives to the view, as in a `TextView`.
+ */
+internal class SelectionToolbar(private val view: View, private val selection: Selection) {
+    /** The selection as the toolbar needs it. */
+    interface Selection {
+        /** Whether all of the text is selected, so that there is nothing more to select. */
+        val holdsEverything: Boolean
+
+        /** Puts where the selection and its handles show in the view into [frame]. */
+        fun frame(frame: Rect)
+
+        fun copy()
+
+        fun selectAll()
+
+        /** Runs when the reader or the app closed the toolbar, which ends the selection. */
+        fun onToolbarClosed()
+    }
+
+    /** What the app wants to change, or `null` for the usual commands. */
+    var callback: ActionMode.Callback? = null
+    private var mode: ActionMode? = null
+
+    fun show() {
+        val mode = mode
+        if (mode != null) {
+            mode.hide(0)
+            mode.invalidate()
+            mode.invalidateContentRect()
+        } else {
+            this.mode = view.startActionMode(Actions(callback), ActionMode.TYPE_FLOATING)
+        }
+    }
+
+    /** Hides the toolbar while a finger changes the selection, for as long as Android allows. */
+    fun hide() {
+        mode?.hide(ActionMode.DEFAULT_HIDE_DURATION.toLong())
+    }
+
+    /** Moves the toolbar with the text. */
+    fun follow() {
+        mode?.invalidateContentRect()
+    }
+
+    /** Closes the toolbar for a selection that ended by itself. */
+    fun close() {
+        val closed = mode ?: return
+        mode = null
+        closed.finish()
+    }
+
+    private inner class Actions(private val custom: ActionMode.Callback?) : ActionMode.Callback2() {
+        override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+            mode.title = null
+            mode.subtitle = null
+            mode.titleOptionalHint = true
+            menu.add(Menu.NONE, android.R.id.copy, 0, android.R.string.copy)
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            menu.add(Menu.NONE, android.R.id.selectAll, 1, android.R.string.selectAll)
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+            return custom?.onCreateActionMode(mode, menu) ?: true
+        }
+
+        override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+            val all = menu.findItem(android.R.id.selectAll)
+            val canSelectMore = !selection.holdsEverything
+            val changes = all != null && all.isVisible != canSelectMore
+            all?.isVisible = canSelectMore
+            return (custom?.onPrepareActionMode(mode, menu) ?: false) || changes
+        }
+
+        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+            if (custom?.onActionItemClicked(mode, item) == true) return true
+            when (item.itemId) {
+                android.R.id.copy -> selection.copy()
+                android.R.id.selectAll -> selection.selectAll()
+                else -> return false
+            }
+            return true
+        }
+
+        override fun onDestroyActionMode(mode: ActionMode) {
+            custom?.onDestroyActionMode(mode)
+            if (this@SelectionToolbar.mode !== mode) return
+            this@SelectionToolbar.mode = null
+            selection.onToolbarClosed()
+        }
+
+        override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) =
+            selection.frame(outRect)
+    }
+}

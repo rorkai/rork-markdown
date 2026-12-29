@@ -21,7 +21,8 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
     private var window = Heights(0, 0)
 
     /** The heights whose fragments have nodes once the view drew. */
-    private var recorded = Heights(0, 0)
+    var recorded = Heights(0, 0)
+        private set
 
     /** The number of nodes, which hold most of the memory that the view needs for its drawing. */
     val nodeCount: Int

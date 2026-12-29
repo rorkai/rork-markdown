@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="markdown_text_too_long_to_copy">Acest text este prea lung pentru a fi copiat.</string>
+</resources>

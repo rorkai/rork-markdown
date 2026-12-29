@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="markdown_text_too_long_to_copy">ഈ ടെക്സ്റ്റ് പകർത്താൻ കഴിയാത്തത്ര ദൈർഘ്യമുള്ളതാണ്.</string>
+</resources>
