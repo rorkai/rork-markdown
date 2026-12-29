@@ -431,13 +431,17 @@ public import UIKit
     }
 
     /// Invalidates the size of the views once a copy has its layout, for a width that waits for it.
+    ///
+    /// The copy stays until then, also if the document drops it for a new look. If it went away while
+    /// its text is read off the main actor, its layout would wait for that text for good.
     private func measureAgain(after measurement: Measurement) {
-        guard !isWaitingForCopy, let layout = measurement.copy.storage?.layout else {
+        guard !isWaitingForCopy else {
             return
         }
         isWaitingForCopy = true
-        Task { [weak self] in
-            await layout.waitForLayout()
+        Task { [weak self, copy = measurement.copy] in
+            await copy.storage?.layout.waitForLayout()
+            withExtendedLifetime(copy) {}
             self?.isWaitingForCopy = false
             self?.invalidateSizesOfViews()
         }
