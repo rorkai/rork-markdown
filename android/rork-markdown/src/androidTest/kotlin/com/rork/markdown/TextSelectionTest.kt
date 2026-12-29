@@ -144,6 +144,8 @@ internal class TextSelectionTest {
         assertEquals("aaaa bbbbbbbb", drag(10f))
         assertEquals("aaaa bbbbb", drag(7f))
         assertEquals(1, drag(-20f)?.length)
+        assertEquals("aaaa ", drag(6f))
+        repeat(2) { assertEquals("aaaa bbbbbbbb", drag(12.7f)) }
         core.grabHandle(isEnd = false)
         assertEquals(1, drag(40f)?.length)
     }
@@ -317,6 +319,36 @@ internal class TextSelectionTest {
                 }
             }
             assertEquals("One", screen.onScreen(view::selectedText))
+        }
+    }
+
+    @Test
+    fun anAppCanCloseTheDocumentWhenItsSelectionEnds() {
+        val view = viewInWindow("One two")
+        val callback = Commands()
+        view.onMain { setCustomSelectionActionModeCallback(callback) }
+        TestScreen(view).use { screen ->
+            val line = screen.onScreen { view.line(0) }
+            val document = screen.onScreen { view.document!! }
+            screen.onScreen { repeat(2) { view.tap(line.right - 4, line.centerY()) } }
+            screen.rest()
+            callback.onClose = document::close
+            screen.frame { document.text = "Another text" }
+            screen.rest()
+            assertEquals(1, callback.closings)
+        }
+    }
+
+    @Test
+    fun clearingNoSelectionLeavesAPressAlone() {
+        val view = viewInWindow("One")
+        TestScreen(view).use { screen ->
+            val line = screen.onScreen { view.line(0) }
+            screen.onScreen {
+                view.touch(MotionEvent.ACTION_DOWN, line.centerX(), line.centerY())
+                view.clearSelection()
+            }
+            screen.waitFor(view::hasSelection)
         }
     }
 
@@ -595,6 +627,7 @@ internal class TextSelectionTest {
         var mode: ActionMode? = null
         var quotes = 0
         var closings = 0
+        var onClose: () -> Unit = {}
 
         fun click(item: Int): Boolean = mode!!.menu.performIdentifierAction(item, 0)
 
@@ -614,6 +647,7 @@ internal class TextSelectionTest {
 
         override fun onDestroyActionMode(mode: ActionMode) {
             closings++
+            onClose()
         }
     }
 

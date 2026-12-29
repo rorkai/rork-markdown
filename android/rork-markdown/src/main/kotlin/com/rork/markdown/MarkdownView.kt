@@ -269,7 +269,7 @@ public class MarkdownView @JvmOverloads constructor(
     /** Ends the selection, or does nothing without one. */
     public fun clearSelection() {
         checkMainThread()
-        textSelection.clear()
+        if (textSelection.hasText) textSelection.clear()
     }
 
     /**
@@ -416,7 +416,8 @@ public class MarkdownView @JvmOverloads constructor(
      * Prepares the text on the screen for the frame that is about to be drawn.
      *
      * A hidden view does nothing here, because its parent can leave out its layout. The scrolling
-     * views call listeners of the app, which can close the document.
+     * views call listeners of the app, which can close the document. So does the selection when it
+     * ends, and nothing uses the document after that.
      *
      * @return Whether the window draws the frame. It leaves out one frame when the end of the text
      *   shows and the view first needs another height for it.
@@ -438,8 +439,8 @@ public class MarkdownView @JvmOverloads constructor(
         val fits = layoutVisibleText(core)
         drawChanges(core)
         followWindow(core)
-        textSelection.follow(drawnHeights())
         core.startJob()
+        textSelection.follow(drawnHeights())
         return fits || !SkippedFrames.skip(this)
     }
 

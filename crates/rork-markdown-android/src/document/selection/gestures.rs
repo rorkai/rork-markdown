@@ -54,9 +54,11 @@ impl Handle {
         let touched = text.caret_at(x, y)?.position;
         let next = if self.goes_on(text, place, touched) {
             let next = self.grown(text, place, touched);
-            if next != touched {
-                self.ahead = x - x_of(text, next, self.is_end).unwrap_or(x);
-            }
+            self.ahead = if next == touched {
+                0.0
+            } else {
+                x - x_of(text, next, self.is_end).unwrap_or(x)
+            };
             next
         } else {
             let beside = text.caret_at(x - self.ahead, y)?.position;
