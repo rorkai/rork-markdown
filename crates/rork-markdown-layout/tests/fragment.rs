@@ -335,6 +335,46 @@ fn decorations_of_some_lines_leave_out_the_others() -> Result {
 }
 
 #[test]
+fn a_strikethrough_keeps_its_height_where_another_font_draws_a_letter() -> Result {
+    let mut other = font()?;
+    if let Some(metrics) = &mut other.metrics {
+        metrics.x_height += 6.0;
+        metrics.underline_thickness += 4.0;
+    }
+    let struck = |letter_font: u16| -> Result<Vec<Rectangle>> {
+        let text = "aaa";
+        let fonts = [font()?, other.clone()];
+        let style = ParagraphStyle::default();
+        let runs = [(0..1, 0), (1..2, letter_font), (2..3, 0)].map(|(range, font)| StyleRun {
+            range,
+            font,
+            style: 0,
+        });
+        let mut groups = Vec::new();
+        Typesetter::new().layout(text, &runs, &[], &fonts, &style, &mut groups)?;
+        let bytes = groups[0].to_bytes()?;
+        let input = LayoutInput {
+            paragraphs: &[Paragraph {
+                line_groups: &[LineGroup::new(&bytes)?][..],
+                text: &text.encode_utf16().collect::<Vec<_>>(),
+                style: &style,
+            }],
+            runs: &[TextRun {
+                is_struck: true,
+                ..plain(3)
+            }],
+            fonts: &fonts,
+            scrolls_formulas: false,
+        };
+        let fragment = layout(&input, &mut GlyphInkCache::default());
+        Ok(fragment.decorations(0..1, 1.0))
+    };
+    assert_eq!(struck(0)?.len(), 1);
+    assert_eq!(edges(&struck(1)?), edges(&struck(0)?));
+    Ok(())
+}
+
+#[test]
 fn a_strikethrough_narrower_than_its_thickness_draws() -> Result {
     let mut font = font()?;
     if let Some(metrics) = &mut font.metrics {

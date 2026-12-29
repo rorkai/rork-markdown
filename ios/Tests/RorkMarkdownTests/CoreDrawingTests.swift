@@ -344,6 +344,24 @@ func coreUnderlinesLinksLikeTextKit(text: String, size: TextSize) throws {
     #expect(pixelsDifferingFromTextKit(block, size: size) == 0)
 }
 
+@Test(
+    "The core strikes text through at one height where other fonts draw some of its letters, as TextKit 2 does",
+    arguments: ["القطار الليلي بعد اليوم", "Train القطار 列车 to Cairo 🚆"],
+    [TextSize.standard, .largest]
+)
+func coreStrikesFallbackFontsLikeTextKit(text: String, size: TextSize) throws {
+    let sample = LayoutSample(
+        name: "struck text",
+        document: TestDocument([.paragraph([.strikethrough([.text(text)])])])
+    )
+    let (matched, _) = try matchedBlocks([sample], style: size.style, fonts: CoreFontState())
+    let block = try #require(matched.first)
+    let lines = block.core.lines
+    let rectangles = block.core.rectangles(lines: lines.indices, scale: InkCanvas.scale)
+    #expect(rectangles.count { $0.kind == .strikethrough } == lines.count)
+    #expect(pixelsDifferingFromTextKit(block, size: size) == 0)
+}
+
 @Test("The core sizes the background of code by the fonts that draw it, as TextKit 2 does")
 func coreSizesFallbackBackgroundsLikeTextKit() throws {
     let size = TextSize.standard
