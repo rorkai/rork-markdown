@@ -194,6 +194,23 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
         }
     }
 
+    /**
+     * Returns once the window has the focus, without which Android lets no app read the clipboard.
+     *
+     * Another window can keep the focus, so the failure names the one that has it.
+     */
+    fun waitForFocus() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        var frames = 0
+        while (!onScreen(content::hasWindowFocus)) {
+            check(frames++ < MOST_FRAMES) {
+                "The window has no focus. ${automation.focusedWindow()}"
+            }
+            automation.pressWait()
+            idleFrame()
+        }
+    }
+
     private fun isWaiting(view: View): Boolean =
         when (view) {
             is MarkdownView -> view.textTop != view.paddingTop

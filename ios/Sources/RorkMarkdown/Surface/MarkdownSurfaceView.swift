@@ -78,6 +78,30 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
+    /// The document whose layout the view shows, or `nil` for a view whose host sets ``layout``.
+    ///
+    /// The view in a window that got the document last shows it. Every other view that has it is empty,
+    /// and shows it again once the views that got it later have left their windows.
+    package var document: MarkdownDocument? {
+        didSet {
+            documentDidSwitch(from: oldValue)
+        }
+    }
+
+    /// The look that the view gives ``document``, or `nil` until the host knows it.
+    package var appearance: DocumentAppearance? {
+        didSet {
+            isAppearanceApplied = false
+        }
+    }
+
+    /// Whether ``document`` has ``appearance``.
+    var isAppearanceApplied = false
+
+    /// The size that the document had here before another view showed it, or `nil` while this view
+    /// shows it.
+    var sizeWithoutDocument: CGSize?
+
     /// Called with a link's destination when the reader taps the link or activates it with
     /// VoiceOver.
     ///
@@ -644,7 +668,8 @@ package final class MarkdownSurfaceView: UIView {
     /// The document's height, rounded up to whole pixels.
     package override var intrinsicContentSize: CGSize {
         let scale = max(1, traitCollection.displayScale)
-        let height = ((layout?.height ?? 0) * scale).rounded(.up) / scale
+        let documentHeight = layout?.height ?? sizeWithoutDocument?.height ?? 0
+        let height = (documentHeight * scale).rounded(.up) / scale
         return CGSize(width: UIView.noIntrinsicMetric, height: height)
     }
 
@@ -671,7 +696,9 @@ package final class MarkdownSurfaceView: UIView {
         if window == nil {
             removeHiddenCards()
             layout?.updateHeightsOffScreen()
+            document?.viewDidLeaveWindow(self)
         } else {
+            takeDocument()
             setParentOfHostingControllers(pageController)
             heightAfterLatestPass = nil
         }

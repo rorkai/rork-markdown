@@ -1,38 +1,71 @@
 public import CoreGraphics
+import UIKit
 
-/// One Markdown text and its layout, which a host keeps for a row of its own scroll view.
+/// One Markdown text and its layout, which an app keeps for a row of a list.
 ///
-/// A document outlives the views that show it, so a host can size its row from the document's
-/// layout before the row appears, and a row that scrolls away and back does not lay the text out
-/// again. A ``Markdown`` view created with ``Markdown/init(_:)`` shows the document.
+/// A document outlives the views that show it, so a row that scrolls away and back does not lay
+/// the text out again. A ``Markdown`` view created with ``Markdown/init(_:)`` shows it.
 ///
-/// Give the document the width that its row shows it at. The document lays out on the main actor
-/// what ``layoutIfNeeded(for:)`` asks for and the rest off the main thread, and it calls
-/// ``layoutChangeHandler`` in the run-loop turn that changes its height. A host that resizes the
-/// row in that call never shows the row at a height other than its text's.
+/// The view gives the document its width and its look. The text wraps at the width of the view, and
+/// the fonts, colors and renderers are those of the view's environment. A document has one of each,
+/// so one view at a time shows it. If several views in a window have the document, the one that got
+/// it last shows it. The others keep their height and turn empty until that view leaves the window. A
+/// row under a page is therefore empty while the page slides in or the reader swipes it back, so an
+/// app that shows both at once gives each view a document of its own.
+///
+/// A document that no view has shown holds only its text. It has no height, and appending to it
+/// parses nothing. If a host needs the height before the view exists, it calls
+/// ``prepareLayout(width:theme:imageRenderer:)``.
+///
+/// The document calls ``layoutChangeHandler`` in the run-loop turn that changes its height. A host
+/// that resizes the row in that call never shows the row at a height other than its text's.
 ///
 /// ```swift
-/// let document = MarkdownDocument(theme: theme, width: rowWidth, text: message.text)
+/// let document = MarkdownDocument(message.text, isComplete: message.isComplete)
 /// document.layoutChangeHandler = { [weak self] _ in
 ///     self?.resizeRow(of: message)
 /// }
 /// ```
 @_spi(TextEngine) @MainActor public final class MarkdownDocument {
-    /// The parsed text and the layout that shows it.
-    package let storage: DocumentStorage
+    /// The parsed text and the layout that shows it, or `nil` until a view gives the document its
+    /// look.
+    package private(set) var storage: DocumentStorage?
 
-    /// The theme and the layout style that the document lays out with.
-    private var sharedStyle: SharedLayoutStyle
+    /// What the latest view gave the document, or `nil` before the first one.
+    package private(set) var appearance: DocumentAppearance?
 
-    /// Whether ``finish()`` ended the text.
-    public private(set) var isFinished = false
+    /// A view that has the document.
+    private struct View {
+        weak var surface: MarkdownSurfaceView?
+    }
+
+    /// The views in windows that have the document, in the order in which they got it.
+    private var views: [View] = []
+
+    /// The view that shows the document, or one outside a window that prepares it for its first
+    /// frame.
+    private weak var shownView: MarkdownSurfaceView?
+
+    /// The text until ``storage`` holds it.
+    private var textBeforeLayout: String
+
+    /// The value of ``isComplete``.
+    private var hasEnded: Bool
+
+    /// The width that the document starts with once it has a look.
+    private var widthBeforeLayout: CGFloat = 0
+
+    /// The TeX delimiters that the document reads as math.
+    ///
+    /// The parser keeps them for its whole life, so they stay as the initializer set them.
+    package let mathDelimiters: MarkdownMathDelimiters
 
     /// Called in the run-loop turn that changes ``height``, before the next frame can draw the
     /// new layout.
     ///
-    /// A change of the text, the theme or the width, and layout work that finishes off the main
-    /// thread, all report here. The document does not call it for a change that leaves the height
-    /// as it was.
+    /// A change of the text, a new width or look from a view, and layout work that finishes off the
+    /// main thread, all report here. The document does not call it for a change that leaves the
+    /// height as it was.
     public var layoutChangeHandler: ((MarkdownLayoutChange) -> Void)? {
         didSet {
             observeHeight()
@@ -41,117 +74,230 @@ public import CoreGraphics
 
     /// Creates a document.
     ///
-    /// The text stays open for ``append(_:)`` until you call ``finish()``.
-    ///
     /// - Parameters:
-    ///   - theme: The fonts, colors and spacing of the text.
-    ///   - width: The width in points that the text wraps at.
     ///   - text: The Markdown text so far.
+    ///   - isComplete: Whether the text is final, as ``Markdown/init(_:isComplete:)`` takes it.
     ///   - mathDelimiters: The TeX delimiters that the document reads as math, where an empty set
     ///     turns math off.
-    ///   - imageRenderer: The renderer that draws the images, or `nil` to show their alternative
-    ///     text.
     public init(
-        theme: MarkdownTheme,
-        width: CGFloat,
-        text: String = "",
-        mathDelimiters: MarkdownMathDelimiters = .all,
-        imageRenderer: (any MarkdownImageRenderer)? = nil
+        _ text: String = "",
+        isComplete: Bool = true,
+        mathDelimiters: MarkdownMathDelimiters = .all
     ) {
-        sharedStyle = SharedLayoutStyle.of(theme)
-        storage = DocumentStorage(
-            width: width,
-            style: sharedStyle.style,
-            mathDelimiters: mathDelimiters
-        )
-        self.imageRenderer = imageRenderer
-        storage.layout.setImageRenderer(imageRenderer.map { ImageRenderer($0) })
-        if !text.isEmpty {
-            storage.update(text: text, isComplete: false)
-        }
+        textBeforeLayout = text
+        hasEnded = isComplete
+        self.mathDelimiters = mathDelimiters
     }
 
     /// The Markdown text so far.
     ///
-    /// Setting it starts a new document, which stays open until ``finish()``. If the old one was
-    /// still open and the new text starts with it, the parser reads only what it adds. After
-    /// ``finish()``, the parser reads the whole new text.
+    /// Setting it leaves ``isComplete`` as it is. If the document is not complete and the new text
+    /// starts with the old one, the parser reads only what it adds. It reads any other text from the
+    /// start.
     ///
     /// If the new text only checks or unchecks tasks of the old one, the blocks that it does not
-    /// change keep their layouts. A finished document then keeps the end that ``finish()`` gave it
-    /// until more text arrives.
+    /// change keep their layouts.
     public var text: String {
-        get { storage.latestText }
+        get { storage?.latestText ?? textBeforeLayout }
+        set { update(text: newValue, isComplete: isComplete) }
+    }
+
+    /// Whether the text is final.
+    ///
+    /// While it is `false`, the parser can hold back the end of the text, where later text may
+    /// change what the syntax means. A complete document shows what a parse of the whole text gives.
+    /// It keeps that end when it opens again, until more text arrives.
+    public var isComplete: Bool {
+        get { hasEnded }
         set {
-            isFinished = false
-            storage.update(text: newValue, isComplete: false)
+            if newValue != hasEnded {
+                update(text: text, isComplete: newValue)
+            }
         }
     }
 
-    /// Adds text to the end of an open document, as a streamed one grows.
+    /// Adds text to the end of the document, as a streamed one grows.
     ///
     /// The parser reads only the added text, so an append costs time that grows with the added
-    /// text, not with the document.
+    /// text, not with the document. A complete document opens again, and the parser then reads its
+    /// whole text once more.
     ///
-    /// - Parameter text: The text to add. Calling this after ``finish()`` is a programming error.
+    /// - Parameter text: The text to add.
     public func append(_ text: String) {
-        precondition(!isFinished, "MarkdownDocument takes no text after finish().")
-        storage.append(text)
+        guard !text.isEmpty else {
+            return
+        }
+        hasEnded = false
+        if let storage {
+            storage.append(text)
+        } else {
+            textBeforeLayout += text
+        }
     }
 
-    /// Ends the text, so the document shows what a parse of the whole text gives.
-    ///
-    /// While the text is open, the parser can hold back its end, where later text may change what
-    /// the syntax means.
+    /// Ends the text, which sets ``isComplete`` to `true`.
     public func finish() {
-        isFinished = true
-        storage.update(text: storage.latestText, isComplete: true)
+        isComplete = true
     }
 
-    /// The fonts, colors and spacing of the text.
+    /// Shows new text, which can be final, in one step.
     ///
-    /// Setting a theme equal to the current one does nothing. Any other theme lays the whole text
-    /// out again, a change of color included.
-    public var theme: MarkdownTheme {
-        get { sharedStyle.theme }
-        set {
-            guard newValue != sharedStyle.theme else {
-                return
+    /// - Parameters:
+    ///   - text: The whole text so far.
+    ///   - isComplete: Whether the text is final.
+    package func update(text: String, isComplete: Bool) {
+        hasEnded = isComplete
+        if let storage {
+            storage.update(text: text, isComplete: isComplete)
+        } else {
+            textBeforeLayout = text
+        }
+    }
+
+    /// Gives the document the look of the view that shows it, and parses its text if it has none
+    /// yet.
+    ///
+    /// Another theme lays the whole text out again, a change of color included.
+    ///
+    /// - Parameter appearance: The look.
+    /// - Returns: The parsed text and its layout.
+    @discardableResult
+    package func setAppearance(_ appearance: DocumentAppearance) -> DocumentStorage {
+        let previousStyle = self.appearance?.style
+        self.appearance = appearance
+        if let storage {
+            if appearance.style !== previousStyle {
+                storage.layout.setStyle(appearance.style.style)
             }
-            sharedStyle = SharedLayoutStyle.of(newValue)
-            storage.layout.setStyle(sharedStyle.style)
+            apply(appearance, to: storage.layout)
+            return storage
+        }
+        let storage = DocumentStorage(
+            width: widthBeforeLayout,
+            style: appearance.style.style,
+            mathDelimiters: mathDelimiters
+        )
+        storage.layout.recentCodeColors = .shared
+        storage.layout.recentBlockLayouts = .shared
+        apply(appearance, to: storage.layout)
+        self.storage = storage
+        observeHeight()
+        storage.update(text: textBeforeLayout, isComplete: isComplete)
+        textBeforeLayout = ""
+        return storage
+    }
+
+    private func apply(_ appearance: DocumentAppearance, to layout: DocumentLayout) {
+        layout.codeHighlighter = appearance.codeHighlighter
+        layout.codeBlockRenderers = appearance.codeBlockRenderers
+        layout.setImageRenderer(appearance.imageRenderer)
+    }
+
+    /// Makes a view the one that shows the document, unless that is another one.
+    ///
+    /// In a window, only the view that got the document last can show it. Outside a window, a view can
+    /// do so while no other view has the document, to prepare it for its first frame.
+    ///
+    /// - Returns: Whether the view shows the document.
+    func startShowing(in view: MarkdownSurfaceView) -> Bool {
+        let isFree = frontView == nil && (shownView == nil || shownView === view)
+        guard view.window == nil ? isFree : frontView === view else {
+            return false
+        }
+        shownView = view
+        return true
+    }
+
+    /// The view in a window that got the document last.
+    private var frontView: MarkdownSurfaceView? {
+        views.last { $0.surface != nil }?.surface
+    }
+
+    /// Lets a view in a window show the document, and turns the view that showed it empty.
+    func bringToFront(_ view: MarkdownSurfaceView) {
+        views.removeAll { $0.surface == nil || $0.surface === view }
+        views.append(View(surface: view))
+        if let shownView, shownView !== view {
+            shownView.letGoOfDocument()
+        }
+        shownView = view
+    }
+
+    /// Lets the view that had the document before show it again after a view has left its window.
+    func viewDidLeaveWindow(_ view: MarkdownSurfaceView) {
+        views.removeAll { $0.surface == nil || $0.surface === view }
+        guard let frontView, shownView === view else {
+            return
+        }
+        view.letGoOfDocument()
+        shownView = frontView
+        frontView.showDocument()
+    }
+
+    /// Forgets a view that got another document or none.
+    func remove(_ view: MarkdownSurfaceView) {
+        views.removeAll { $0.surface == nil || $0.surface === view }
+        if shownView === view {
+            shownView = frontView
+            frontView?.showDocument()
         }
     }
 
-    /// The renderer that draws the images, or `nil` to show their alternative text.
+    /// Gives the document the width and the theme that its view will have.
     ///
-    /// Its ``MarkdownImageRenderer/size(of:in:)`` is part of the layout, so a view that shows the
-    /// document takes the renderer from here and not from its environment. Setting a renderer equal
-    /// to the current one does nothing. Any other renderer lays the blocks with images out again.
-    public var imageRenderer: (any MarkdownImageRenderer)? {
-        didSet {
-            storage.layout.setImageRenderer(imageRenderer.map { ImageRenderer($0) })
-        }
+    /// A host that sizes a row before its view exists calls it, and the document then has a height.
+    /// Call it again for every document when the rows change their width or the reader changes the
+    /// text size. A call with the values that the document has does nothing.
+    ///
+    /// The call takes no renderers of code blocks. The document keeps those that a view gave it, and
+    /// before the first view it has none. A block that a renderer draws has the height of the built-in
+    /// block until a view measures it, so the height of the document can change when it first shows.
+    ///
+    /// - Parameters:
+    ///   - width: The width in points that the text wraps at.
+    ///   - theme: The fonts, colors and spacing.
+    ///   - imageRenderer: The renderer that draws the images, whose sizes are part of the layout, or
+    ///     `nil` to show their alternative text.
+    public func prepareLayout(
+        width: CGFloat,
+        theme: MarkdownTheme,
+        imageRenderer: (any MarkdownImageRenderer)? = nil
+    ) {
+        self.width = width
+        setAppearance(
+            DocumentAppearance(
+                theme: theme,
+                codeHighlighter: appearance?.codeHighlighter,
+                codeBlockRenderers: appearance?.codeBlockRenderers ?? [],
+                imageRenderer: imageRenderer.map { ImageRenderer($0) }
+            )
+        )
     }
 
-    /// The width in points that the text wraps at.
-    ///
-    /// A new width lays the whole text out again, and the height reports the new layout through
-    /// ``layoutChangeHandler`` as it arrives.
-    public var width: CGFloat {
-        get { storage.layout.width }
-        set { storage.layout.setWidth(newValue) }
+    /// The width in points that the text wraps at, which is 0 until the document gets one.
+    package var width: CGFloat {
+        get { storage?.layout.width ?? widthBeforeLayout }
+        set {
+            if let storage {
+                storage.layout.setWidth(newValue)
+            } else {
+                widthBeforeLayout = newValue
+            }
+        }
     }
 
     /// The height of the laid-out text in points, with estimates for blocks that are not laid out.
     ///
+    /// It is 0 until a view shows the document or ``prepareLayout(width:theme:imageRenderer:)`` lays
+    /// it out.
+    ///
     /// Round it up to whole pixels of the display before you give it to a row, as a ``Markdown``
     /// view rounds its own height.
     public var height: CGFloat {
-        storage.layout.height
+        storage?.layout.height ?? 0
     }
 
-    /// Whether ``height`` can still change without a change to the text, the theme or the width.
+    /// Whether ``height`` can still change without a change to the text, the width or the look.
     ///
     /// The height is an estimate before the first layout and while blocks wait for layout work off
     /// the main thread. A long document that is parsed off the main thread also keeps an estimate
@@ -159,7 +305,7 @@ public import CoreGraphics
     /// hidden for at most 400 milliseconds, and the height leaves it out. Each change of the height
     /// reports through ``layoutChangeHandler``.
     public var isHeightEstimated: Bool {
-        storage.isHeightEstimated
+        storage?.isHeightEstimated ?? true
     }
 
     /// Lays out on the main actor the elements in a rectangle of the document that still need it.
@@ -195,18 +341,18 @@ public import CoreGraphics
     /// - Parameter visibleRect: The rectangle in the document's coordinates that a row shows.
     public func layoutIfNeeded(for visibleRect: CGRect) {
         let visible = visibleRect.minY..<max(visibleRect.minY, visibleRect.maxY)
-        if storage.layout.needsLayout(in: visible) {
-            storage.layout.ensureLayout(in: visible)
+        if let layout = storage?.layout, layout.needsLayout(in: visible) {
+            layout.ensureLayout(in: visible)
         }
     }
 
     /// Connects the layout's height changes to ``layoutChangeHandler``.
     private func observeHeight() {
         guard layoutChangeHandler != nil else {
-            storage.layout.onHeightChange = nil
+            storage?.layout.onHeightChange = nil
             return
         }
-        storage.layout.onHeightChange = { [weak self] oldHeight in
+        storage?.layout.onHeightChange = { [weak self] oldHeight in
             guard let self else {
                 return
             }
