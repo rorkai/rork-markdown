@@ -9,7 +9,10 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.util.AttributeSet
+import android.view.ActionMode
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PointerIcon
 import android.view.View
@@ -27,6 +30,9 @@ import com.rork.markdown.frames.ReaderPlace
 import com.rork.markdown.frames.ScrollAnchor
 import com.rork.markdown.frames.SkippedFrames
 import com.rork.markdown.images.DocumentImages
+import com.rork.markdown.selection.CopyFormat
+import com.rork.markdown.selection.TextSelection
+import com.rork.markdown.selection.scrolledCards
 import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
 import com.rork.markdown.text.MathFont
@@ -89,11 +95,14 @@ import kotlin.math.min
  * boxes of tasks such as `- [ ] Buy milk` react to a tap once the app sets a listener with
  * [setOnTaskClickListener].
  *
+ * A reader selects text with a long press or a double tap and copies it with its formatting, as in
+ * a `TextView`. An app turns that off with [isTextSelectable].
+ *
  * An image shows its alternative text unless the app sets an [imageLoader]. The view asks the loader
  * for a picture when the image comes near the window, and lets go of it when the image is far away
  * again.
  *
- * TalkBack cannot read the text yet, and a reader cannot select it.
+ * TalkBack cannot read the text yet.
  *
  * On Android 10 and 11 the view does not draw its text yet. It takes the room that the text needs
  * and stays empty there. The view draws single glyphs, which Android allows from version 12 on.
@@ -126,6 +135,7 @@ public class MarkdownView @JvmOverloads constructor(
     private val cardScroll = CardScroll(this)
     private val textTaps = TextTaps(this)
     private val images = DocumentImages({ invalidate() }, ::showAlternativeText)
+    private val textSelection = TextSelection(this)
     private val afterLayout = ViewTreeObserver.OnGlobalLayoutListener(::finishLayout)
     private val beforeDrawing = ViewTreeObserver.OnPreDrawListener(::prepareFrame)
 
@@ -195,6 +205,8 @@ public class MarkdownView @JvmOverloads constructor(
             cardScroll.reset()
             textTaps.leave()
             images.clear()
+            textSelection.leave()
+            textSelection.clear()
             field?.leave(this)
             field = value
             value?.moveTo(this)
@@ -260,6 +272,79 @@ public class MarkdownView @JvmOverloads constructor(
     public fun setOnTaskClickListener(listener: OnTaskClickListener?) {
         checkMainThread()
         textTaps.taskListener = listener
+    }
+
+    /**
+     * Whether the reader can select and copy the text, which is `true` at first.
+     *
+     * The view then takes every touch on the text to wait for a long press, so a click listener on
+     * a view around it does not run. With `false`, only touches on links and on the boxes of tasks
+     * stay in the view.
+     */
+    public var isTextSelectable: Boolean
+        get() = textSelection.isEnabled
+        set(value) {
+            checkMainThread()
+            textSelection.isEnabled = value
+        }
+
+    /** The selected text as Markdown, or `null` without a selection. */
+    public val selectedMarkdown: String?
+        get() {
+            checkMainThread()
+            return textSelection.text(CopyFormat.MARKDOWN)
+        }
+
+    /** The selected text as a copy without formatting has it, or `null` without a selection. */
+    public val selectedText: String?
+        get() {
+            checkMainThread()
+            return textSelection.text(CopyFormat.PLAIN_TEXT)
+        }
+
+    /** Returns whether the reader has selected text. */
+    public fun hasSelection(): Boolean {
+        checkMainThread()
+        return textSelection.hasText
+    }
+
+    /** Ends the selection, or does nothing without one. */
+    public fun clearSelection() {
+        checkMainThread()
+        if (textSelection.hasText) textSelection.clear()
+    }
+
+    /**
+     * Sets what changes the floating toolbar of a selection, or `null` for the usual commands.
+     *
+     * The callback works as that of a `TextView`. The menu holds "Copy" with the id
+     * `android.R.id.copy` and "Select all" with `android.R.id.selectAll` when the callback gets it.
+     * If the callback handles an item, the view does nothing for it. Finishing the mode ends the
+     * selection.
+     *
+     * ```kotlin
+     * markdownView.setCustomSelectionActionModeCallback(object : ActionMode.Callback {
+     *     override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+     *         menu.add(Menu.NONE, R.id.quote, Menu.NONE, R.string.quote)
+     *         return true
+     *     }
+     *
+     *     override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
+     *
+     *     override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+     *         if (item.itemId != R.id.quote) return false
+     *         notes.quote(markdownView.selectedMarkdown ?: return false)
+     *         mode.finish()
+     *         return true
+     *     }
+     *
+     *     override fun onDestroyActionMode(mode: ActionMode) {}
+     * })
+     * ```
+     */
+    public fun setCustomSelectionActionModeCallback(callback: ActionMode.Callback?) {
+        checkMainThread()
+        textSelection.toolbar.callback = callback
     }
 
     /** Handles the taps on the links of a [MarkdownView]. */
@@ -373,7 +458,8 @@ public class MarkdownView @JvmOverloads constructor(
      * Prepares the text on the screen for the frame that is about to be drawn.
      *
      * A hidden view does nothing here, because its parent can leave out its layout. The scrolling
-     * views call listeners of the app, which can close the document.
+     * views call listeners of the app, which can close the document. So do an image that starts to
+     * load and the selection when it ends, and nothing uses the document after that.
      *
      * @return Whether the window draws the frame. It leaves out one frame when the end of the text
      *   shows and the view first needs another height for it.
@@ -381,7 +467,10 @@ public class MarkdownView @JvmOverloads constructor(
     internal fun prepareFrame(): Boolean {
         val isLeftOut = skipsFrame
         skipsFrame = false
-        if (document == null || !isShown || contentWidth(width) <= 0) return true
+        if (document == null || !isShown || contentWidth(width) <= 0) {
+            textSelection.follow(null)
+            return true
+        }
         scrollAnchor.finishScroll()
         val document = document ?: return true
         if (!isShown) return true
@@ -394,6 +483,7 @@ public class MarkdownView @JvmOverloads constructor(
         followWindow(core)
         core.startJob()
         if (drawsText) images.follow(core, windowHeights())
+        if (this.document === document) textSelection.follow(drawnHeights())
         return fits || !SkippedFrames.skip(this)
     }
 
@@ -419,6 +509,7 @@ public class MarkdownView @JvmOverloads constructor(
         val renderer = renderer()
         val save = canvas.save()
         canvas.translate(paddingLeft.toFloat(), textTop.toFloat())
+        textSelection.draw(canvas)
         textTaps.draw(canvas)
         if (picture != null) {
             renderer.drawGlyphs(core, document.cardOffsets, picture, canvas)
@@ -441,13 +532,19 @@ public class MarkdownView @JvmOverloads constructor(
      *
      * A touch that moves on a card or stops one is no tap, so it ends for the app. So does a tap on
      * a link or a task, and a touch that moves away from one. A long press there still reaches the
-     * app.
+     * app. A touch that selects text goes to nobody else, apart from the clicks of a double tap.
      */
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        val isOnCard = cardScroll.onTouchEvent(event)
-        val isTextTap = textTaps.onTouchEvent(event, cardScroll.canBeTap)
+        val isSelecting = textSelection.hasTouch
+        val isMouseDrag =
+            textSelection.waitsForMouse && event.actionMasked == MotionEvent.ACTION_MOVE
+        val isOnCard = !isSelecting && !isMouseDrag && cardScroll.onTouchEvent(event)
+        val isTextTap = !isSelecting && textTaps.onTouchEvent(event, cardScroll.canBeTap)
+        val isOnTarget = textTaps.isPressed
+        if (textSelection.onTouchEvent(event, cardScroll.canBeTap, isOnTarget)) return true
         if (cardScroll.canBeTap && textTaps.canBeClick && !isTextTap) {
-            return super.onTouchEvent(event) || isOnCard || textTaps.isPressed
+            val isTaken = isOnCard || textTaps.isPressed || textSelection.waitsForTouch
+            return super.onTouchEvent(event) || isTaken
         }
         val cancellation = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
         super.onTouchEvent(cancellation)
@@ -456,9 +553,16 @@ public class MarkdownView @JvmOverloads constructor(
         return true
     }
 
-    /** Runs the long press of the app, after which lifting the finger is no tap on a link. */
+    /**
+     * Runs the long press of the app, after which lifting the finger is no tap on a link.
+     *
+     * The reader selects text only if the app does nothing.
+     */
     override fun performLongClick(): Boolean =
-        super.performLongClick().also { if (it) textTaps.cancel() }
+        super.performLongClick().also {
+            textSelection.onLongClick(it)
+            if (it) textTaps.cancel()
+        }
 
     /** Runs the right click of the app, which ends a touch on a link as a long press does. */
     override fun performContextClick(): Boolean =
@@ -468,15 +572,58 @@ public class MarkdownView @JvmOverloads constructor(
     override fun onCancelPendingInputEvents() {
         super.onCancelPendingInputEvents()
         textTaps.cancel()
+        textSelection.forgetTouch()
     }
 
-    /** Shows a hand while a mouse is over a link or a box that reacts. */
-    override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): PointerIcon? =
-        if (textTaps.reactsAt(event.getX(pointerIndex), event.getY(pointerIndex))) {
-            PointerIcon.getSystemIcon(context, PointerIcon.TYPE_HAND)
-        } else {
-            super.onResolvePointerIcon(event, pointerIndex)
-        }
+    /** Leaves the rest of a touch to the selection, and nothing of it to anybody else. */
+    internal fun takeTouch() {
+        cardScroll.stop()
+        textTaps.leave()
+        val time = SystemClock.uptimeMillis()
+        val cancellation = MotionEvent.obtain(time, time, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+        super.onTouchEvent(cancellation)
+        cancellation.recycle()
+        parent?.requestDisallowInterceptTouchEvent(true)
+    }
+
+    /** Returns the closest view around this one that scrolls it up and down. */
+    internal fun scrollingParent(): ViewGroup? = scrollAnchor.scrollingParent()
+
+    /**
+     * Ends the selection when another view gets the focus.
+     *
+     * A `ListView` takes the focus from its rows for a moment while it lays them out.
+     */
+    override fun onFocusChanged(
+        gainFocus: Boolean,
+        direction: Int,
+        previouslyFocusedRect: Rect?,
+    ) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        if (!gainFocus && !isTemporarilyDetached) textSelection.clear()
+    }
+
+    /** Ends the selection if a `ListView` did not give the focus back after its layout. */
+    override fun onFinishTemporaryDetach() {
+        super.onFinishTemporaryDetach()
+        if (!isFocused) textSelection.clear()
+    }
+
+    /** Ends the selection with the back key, before the app sees it. */
+    override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean =
+        textSelection.onKeyPreIme(keyCode, event) || super.onKeyPreIme(keyCode, event)
+
+    /** Shows a hand while a mouse is over a link or a box that reacts, and a bar over other text. */
+    override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): PointerIcon? {
+        val type =
+            when {
+                textTaps.reactsAt(event.getX(pointerIndex), event.getY(pointerIndex)) ->
+                    PointerIcon.TYPE_HAND
+                textSelection.canSelect -> PointerIcon.TYPE_TEXT
+                else -> return super.onResolvePointerIcon(event, pointerIndex)
+            }
+        return PointerIcon.getSystemIcon(context, type)
+    }
 
     /** Scrolls the card under the wheel of a mouse, and leaves other turns of it to the parents. */
     override fun onGenericMotionEvent(event: MotionEvent): Boolean =
@@ -515,11 +662,30 @@ public class MarkdownView @JvmOverloads constructor(
     /** Returns the distance of a place in the view from the top of the text. */
     internal fun textY(y: Float): Float = y + scrollY - textTop
 
+    /** Returns the place in the view of a distance from the left edge of the text. */
+    internal fun viewX(textX: Int): Int = textX - scrollX + paddingLeft
+
+    /** Returns the place in the view of a distance from the top of the text. */
+    internal fun viewY(textY: Int): Int = textY - scrollY + textTop
+
+    /** Returns the cards in some heights that are not at their start, as the core reads them. */
+    internal fun scrolledCards(heights: Heights): ByteArray {
+        val core = document?.core?.takeIf { drawsText } ?: return ByteArray(0)
+        val cards = core.places(heights.top, heights.bottom).cards
+        return scrolledCards(cards.map { it.id to offset(it) })
+    }
+
+    /** Returns the cards on the screen that are not at their start, as the core reads them. */
+    internal fun scrolledCards(): ByteArray = scrolledCards(windowHeights())
+
     /** Returns how far the content of a card moved to the left. */
     internal fun offset(card: DocumentPlaces.Card): Int = document?.cardOffsets?.get(card) ?: 0
 
-    /** Stops a card that a finger or a fling scrolls, because another text takes its place. */
-    internal fun stopCards() = cardScroll.reset()
+    /** Stops the cards and forgets what a finger pressed, because another text takes its place. */
+    internal fun startOver() {
+        cardScroll.reset()
+        textSelection.leave()
+    }
 
     /** Moves the content of a card in the next frame. */
     internal fun scroll(card: DocumentPlaces.Card, offset: Int) {
@@ -546,6 +712,7 @@ public class MarkdownView @JvmOverloads constructor(
         viewTreeObserver.removeOnGlobalLayoutListener(afterLayout)
         viewTreeObserver.removeOnPreDrawListener(beforeDrawing)
         textTaps.cancel()
+        textSelection.clear()
         document?.apply {
             earlierStart =
                 if (isActivityReplaced()) {
@@ -850,6 +1017,14 @@ public class MarkdownView @JvmOverloads constructor(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !isHardwareAccelerated) return
         if (renderer().follow(windowHeights(), core.height)) invalidate()
     }
+
+    /** Returns the heights of the text that the view draws, which reach past the window. */
+    private fun drawnHeights(): Heights =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isHardwareAccelerated) {
+            renderer().recorded
+        } else {
+            windowHeights()
+        }
 
     /**
      * Returns the heights of the text that the window covers.

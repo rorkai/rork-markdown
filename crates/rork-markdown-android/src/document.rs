@@ -1,6 +1,7 @@
 //! The functions behind the Kotlin class `MarkdownDocument`, and the layout of its text.
 
 pub mod images;
+pub mod selection;
 mod text;
 mod touch;
 
@@ -32,6 +33,7 @@ use crate::style::{Color, Sizes};
 use crate::table;
 use crate::{Failure, borrow, call, free, give, share};
 
+use selection::{KeptTexts, Selected};
 use touch::PressedTask;
 
 /// Returns the functions that `CoreLibrary` declares for a document.
@@ -132,6 +134,8 @@ struct Document {
     running: Option<RunningJob>,
     /// The task whose box a finger is on, or `None` without one.
     pressed_task: Option<PressedTask>,
+    /// The text that the reader selected, or `None` without a selection.
+    selected: Option<Selected>,
     /// Whether the text ever had a formula.
     has_formula: bool,
     /// What the document knows about its images, or `None` when they show their alternative texts.
@@ -152,6 +156,8 @@ struct Shown {
     shift: f64,
     /// Whether a view drew the text at any width.
     was_drawn: bool,
+    /// The texts and the lines that a selection asked for last.
+    kept: KeptTexts,
 }
 
 impl Document {
@@ -163,6 +169,7 @@ impl Document {
             shown: None,
             running: None,
             pressed_task: None,
+            selected: None,
             has_formula: false,
             images: None,
             image_loader: 0,
@@ -304,6 +311,7 @@ impl Document {
                 anchor_in_view: 0.0,
                 shift: 0.0,
                 was_drawn: false,
+                kept: KeptTexts::default(),
             });
             self.apply(&all_parts(&self.content), true);
         }

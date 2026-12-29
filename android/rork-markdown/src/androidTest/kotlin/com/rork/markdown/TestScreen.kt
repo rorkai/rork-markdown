@@ -15,8 +15,10 @@ import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.ViewTreeObserver
+import android.widget.ArrayAdapter
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.ScrollView
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rork.markdown.core.CoreDocument
@@ -63,6 +65,16 @@ internal fun Context.scrollViewOf(vararg views: View): ScrollView {
     content.orientation = LinearLayout.VERTICAL
     for (view in views) content.addView(view, MATCH_PARENT, WRAP_CONTENT)
     return ScrollView(this).apply { addView(content) }
+}
+
+/** Creates a [ListView] with some views as its rows, which its [ArrayAdapter] can remove. */
+internal fun Context.listViewOf(vararg views: View): ListView {
+    val rows =
+        object : ArrayAdapter<View>(this, 0, views.toMutableList()) {
+            override fun getView(position: Int, row: View?, parent: ViewGroup): View =
+                getItem(position)!!
+        }
+    return ListView(this).apply { adapter = rows }
 }
 
 /**

@@ -41,6 +41,8 @@ pub struct Fragment {
     pub images: Box<[PlacedImage]>,
     /// Where the card that holds the element lies.
     pub card_insets: CardInsets,
+    /// What the text gave up of its style, so that a selection finds the same text again.
+    pub simplification: Simplification,
     /// Where the lines of the element start, which takes 16 bytes for each line.
     line_starts: Box<[LineStart]>,
     /// The links and the boxes of tasks, for the touches on them.
@@ -410,7 +412,10 @@ impl ElementHost for Elements {
         let mut images = Box::default();
         let mut line_starts = Box::default();
         let mut targets = TouchTargets::default();
-        if let Some(LaidOutElement { text, layout, .. }) = laid_out {
+        let mut simplification = Simplification::None;
+        if let Some(laid_out) = laid_out {
+            simplification = laid_out.simplification;
+            let LaidOutElement { text, layout, .. } = laid_out;
             let insets = &element.block.card_insets;
             let width = element.block.width - insets.right();
             let groups = drawing::line_groups(&layout);
@@ -438,6 +443,7 @@ impl ElementHost for Elements {
             formulas,
             images,
             card_insets: element.block.card_insets.clone(),
+            simplification,
             line_starts,
             targets,
         }

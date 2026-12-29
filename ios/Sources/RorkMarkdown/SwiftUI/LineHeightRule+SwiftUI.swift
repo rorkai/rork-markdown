@@ -19,11 +19,11 @@ extension LineHeightRule {
             return
         }
         if let exact = interval.exact {
-            self = .exact(points: exact.points)
+            self = .exact(points: .styleLength(exact.points))
         } else if let multiple = interval.multiple {
-            self = .multiple(factor: multiple.factor)
+            self = .multiple(factor: .styleLength(multiple.factor))
         } else if let leading = interval.leading {
-            self = .leading(increase: leading.increase)
+            self = .leading(increase: min(leading.increase, .longestStyleLength))
         } else {
             self = .natural
         }

@@ -77,6 +77,7 @@ unsafe extern "system" fn JNI_OnLoad(machine: *mut VirtualMachine, _reserved: *m
             environment.register(CORE_LIBRARY, &font_state::functions())?;
             environment.register(CORE_LIBRARY, &document::functions())?;
             environment.register(CORE_LIBRARY, &document::images::functions())?;
+            environment.register(CORE_LIBRARY, &document::selection::functions())?;
             environment.register(CORE_LIBRARY, &job::functions())?;
             // SAFETY: The environment belongs to `machine`.
             unsafe { callbacks::Callbacks::register(machine, &environment) }?;

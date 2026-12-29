@@ -28,6 +28,7 @@ pub struct Callbacks {
     pick_font: StaticMethod,
     math_font: StaticMethod,
     line_breaks: StaticMethod,
+    word_breaks: StaticMethod,
     image_size: StaticMethod,
 }
 
@@ -50,6 +51,7 @@ impl Callbacks {
             pick_font: environment.static_method(class, c"pickFont", c"([BIZ[B[B)[B")?,
             math_font: environment.static_method(class, c"mathFont", c"()Ljava/nio/ByteBuffer;")?,
             line_breaks: environment.static_method(class, c"lineBreaks", c"([B)[I")?,
+            word_breaks: environment.static_method(class, c"wordBreaks", c"([B)[I")?,
             image_size: environment.static_method(class, c"imageSize", c"([BII)[I")?,
         };
         CALLBACKS.get_or_init(|| callbacks);
@@ -91,10 +93,21 @@ pub fn math_font() -> Option<&'static [u8]> {
 /// Returns the offsets in UTF-16 code units where a line can start in `text`, or `None` on a thread
 /// that the virtual machine does not know.
 pub fn line_breaks(text: &str) -> Option<Vec<i32>> {
+    breaks(text, |callbacks| &callbacks.line_breaks)
+}
+
+/// Returns the offsets in UTF-16 code units where a word or the text between two words ends in
+/// `text`, or `None` on a thread that the virtual machine does not know.
+pub fn word_breaks(text: &str) -> Option<Vec<i32>> {
+    breaks(text, |callbacks| &callbacks.word_breaks)
+}
+
+/// Calls a function that takes a text as UTF-8 and returns some offsets in it.
+fn breaks(text: &str, method: impl FnOnce(&Callbacks) -> &StaticMethod) -> Option<Vec<i32>> {
     call(|callbacks, environment| {
         let arguments = [environment.byte_array(text.as_bytes())?.into()];
-        // SAFETY: The function takes one byte array.
-        let breaks = unsafe { environment.call(&callbacks.line_breaks, &arguments) }?;
+        // SAFETY: Each of these functions takes one byte array.
+        let breaks = unsafe { environment.call(method(callbacks), &arguments) }?;
         environment.integers(breaks)
     })
 }

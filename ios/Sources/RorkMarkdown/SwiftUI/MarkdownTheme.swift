@@ -262,27 +262,27 @@ struct MarkdownStyleInputs: Equatable {
         style.headings = headings.map(textStyle)
         style.headingPadding = headings.map { $0.padding(in: layoutDirection) }
         style.headingBackgrounds = headings.map { $0.background(in: layoutDirection) }
-        style.headingSpacing = headings.map { $0.spacingBelow.map { max(0, $0) } }
+        style.headingSpacing = headings.map { $0.spacingBelow.map { .styleLength($0) } }
         style.code = textStyle(codeBlock.block)
         style.codeHeader = codeHeader(over: style.codeHeader)
         style.codeBlockPadding = codeBlock.block.padding(in: layoutDirection)
         style.codeBlockPadding.top += style.codeHeader?.height ?? 0
         style.codeBlockBackground = codeBlock.block.background(in: layoutDirection)
-        style.codeBlockSpacing = codeBlock.block.spacingBelow.map { max(0, $0) }
+        style.codeBlockSpacing = codeBlock.block.spacingBelow.map { .styleLength($0) }
         style.mathBlock = InlineStyle(
             font: mathBlock.font.map(uiFont),
             color: mathBlock.foregroundColor.map { UIColor($0) }
         )
         style.mathBlockPadding = mathBlock.padding(in: layoutDirection)
         style.mathBlockBackground = mathBlock.background(in: layoutDirection)
-        style.mathBlockSpacing = mathBlock.spacingBelow.map { max(0, $0) }
+        style.mathBlockSpacing = mathBlock.spacingBelow.map { .styleLength($0) }
         style.table = tableStyle()
         if let color = thematicBreak.foregroundColor {
             style.thematicBreakColor = UIColor(color)
         }
         style.thematicBreakPadding = thematicBreak.padding(in: layoutDirection)
         style.thematicBreakBackground = thematicBreak.background(in: layoutDirection)
-        style.thematicBreakSpacing = thematicBreak.spacingBelow.map { max(0, $0) }
+        style.thematicBreakSpacing = thematicBreak.spacingBelow.map { .styleLength($0) }
         for (index, (bulleted, ordered)) in zip(bulletedLists, orderedLists).enumerated() {
             bulleted.apply(to: &style.lists[level: index + 1, isOrdered: false])
             ordered.apply(to: &style.lists[level: index + 1, isOrdered: true])
@@ -292,7 +292,7 @@ struct MarkdownStyleInputs: Equatable {
         style.link = inlineStyle(.link, over: style.link)
         style.inlineMath = inlineStyle(.math, over: style.inlineMath)
         if let blockSpacing {
-            style.blockSpacing = max(0, blockSpacing)
+            style.blockSpacing = .styleLength(blockSpacing)
         }
         return style
     }
@@ -314,7 +314,10 @@ struct MarkdownStyleInputs: Equatable {
         if let border = codeBlock.headerBorder {
             header.border =
                 border.width > 0
-                ? CodeHeaderStyle.Border(color: UIColor(border.color), width: border.width) : nil
+                ? CodeHeaderStyle.Border(
+                    color: UIColor(border.color),
+                    width: .styleLength(border.width)
+                ) : nil
         }
         header.isRightToLeft = layoutDirection == .rightToLeft
         return header
@@ -327,27 +330,27 @@ struct MarkdownStyleInputs: Equatable {
     /// column starts at a whole point, so less padding could put a line over the text or two lines
     /// around an empty column in the same place.
     private func tableStyle() -> TableStyle {
-        let border = max(0, table.borderWidth)
+        let border = CGFloat.styleLength(table.borderWidth)
         let leastPadding = border.rounded(.up)
-        let leading = max(leastPadding, table.cellLeadingPadding)
-        let trailing = max(leastPadding, table.cellTrailingPadding)
+        let leading = CGFloat.styleLength(table.cellLeadingPadding, atLeast: leastPadding)
+        let trailing = CGFloat.styleLength(table.cellTrailingPadding, atLeast: leastPadding)
         let isLeftToRight = layoutDirection == .leftToRight
         var style = TableStyle(
             cellPadding: BlockPadding(
-                top: max(leastPadding, table.cellTopPadding),
+                top: .styleLength(table.cellTopPadding, atLeast: leastPadding),
                 left: isLeftToRight ? leading : trailing,
-                bottom: max(leastPadding, table.cellBottomPadding),
+                bottom: .styleLength(table.cellBottomPadding, atLeast: leastPadding),
                 right: isLeftToRight ? trailing : leading
             ),
             card: BlockBackground(
                 color: UIColor(table.backgroundColor),
-                cornerRadius: max(0, table.cornerRadius),
+                cornerRadius: .styleLength(table.cornerRadius),
                 borderColor: UIColor(table.borderColor),
                 borderWidth: border
             ),
             headerBackground: UIColor(table.headerBackgroundColor)
         )
-        style.spacingBelow = table.spacingBelow.map { max(0, $0) }
+        style.spacingBelow = table.spacingBelow.map { .styleLength($0) }
         style.font = table.font.map(uiFont)
         style.color = table.foregroundColor.map { UIColor($0) }
         style.lineHeight = table.lineHeight.map(LineHeightRule.init)
@@ -364,13 +367,13 @@ struct MarkdownStyleInputs: Equatable {
         }
         style.quoteLineHeight = quote.lineHeight.map(LineHeightRule.init)
         if let width = quote.indentationWidth {
-            style.quoteIndent = max(0, width)
+            style.quoteIndent = .styleLength(width)
         }
         if let border = quote.leadingBorder {
             style.quoteRuleColor = UIColor(border.color)
-            style.quoteRuleWidth = max(0, border.width)
+            style.quoteRuleWidth = .styleLength(border.width)
         }
-        style.quoteParagraphSpacing = quote.paragraphSpacing.map { max(0, $0) }
+        style.quoteParagraphSpacing = quote.paragraphSpacing.map { .styleLength($0) }
     }
 
     /// Returns the font that a SwiftUI font gives here, or the system font in place of one that
@@ -449,13 +452,13 @@ extension MarkdownBlock {
     /// Returns the padding with its leading and trailing space on the sides that a layout
     /// direction gives them.
     func padding(in direction: LayoutDirection) -> BlockPadding {
-        let leading = max(0, leadingPadding)
-        let trailing = max(0, trailingPadding)
+        let leading = CGFloat.styleLength(leadingPadding)
+        let trailing = CGFloat.styleLength(trailingPadding)
         let isLeftToRight = direction == .leftToRight
         return BlockPadding(
-            top: max(0, topPadding),
+            top: .styleLength(topPadding),
             left: isLeftToRight ? leading : trailing,
-            bottom: max(0, bottomPadding),
+            bottom: .styleLength(bottomPadding),
             right: isLeftToRight ? trailing : leading
         )
     }
@@ -471,9 +474,9 @@ extension MarkdownBlock {
         }
         return BlockBackground(
             color: backgroundColor.map { UIColor($0) } ?? .clear,
-            cornerRadius: max(0, cornerRadius),
+            cornerRadius: .styleLength(cornerRadius),
             borderColor: border ?? .clear,
-            borderWidth: border == nil ? 0 : borderWidth,
+            borderWidth: border == nil ? 0 : .styleLength(borderWidth),
             borderEdges: borderEdges(in: direction)
         )
     }

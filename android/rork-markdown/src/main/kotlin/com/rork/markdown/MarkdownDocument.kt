@@ -121,7 +121,7 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
             if (startsOver) {
                 endWait()
                 cardOffsets.clear()
-                view.get()?.stopCards()
+                view.get()?.startOver()
             }
             follow(core.hiddenStart)
         }

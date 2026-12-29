@@ -17,6 +17,7 @@ use crate::analysis::BreakIterator;
 use crate::block_text::BlockText;
 use crate::element_geometry::{ElementGeometry, SelectionArea};
 use crate::element_layout::LaidOutElement;
+use crate::fragment::TextRun;
 use crate::geometry::{Affinity, Position};
 use crate::text_units::TextUnits;
 
@@ -159,6 +160,12 @@ impl<'a, T> DocumentText<'a, T> {
         }
     }
 
+    /// Returns the document, which knows the order of two places.
+    #[must_use]
+    pub const fn document(&self) -> &'a DocumentLayout<T> {
+        self.document
+    }
+
     /// Returns the caret that lies closest to a point.
     ///
     /// The result is `None` in a document that shows no text and for a point that is not finite.
@@ -206,6 +213,34 @@ impl<'a, T> DocumentText<'a, T> {
             TextUnit::Paragraph => units.paragraph_at(character.start),
         };
         Some(positions(place.id, &range))
+    }
+
+    /// Returns the text of the link that holds the character after a place, or `None` without a link
+    /// there.
+    pub fn link_at(&mut self, position: TextPosition) -> Option<Range<TextPosition>> {
+        let text = self.texts.text(position.fragment)?;
+        let index = text.runs.partition_point(|run| run.end <= position.offset);
+        let link = text.runs.get(index)?.link?;
+        let is_in_link = |run: &&TextRun| run.link == Some(link);
+        let before = text.runs[..index]
+            .iter()
+            .rev()
+            .take_while(is_in_link)
+            .count();
+        let after = text.runs[index..].iter().take_while(is_in_link).count();
+        let first = index - before;
+        let start = first.checked_sub(1).map_or(0, |last| text.runs[last].end);
+        let end = text.runs[index + after - 1].end;
+        Some(positions(position.fragment, &(start..end)))
+    }
+
+    /// Returns the word that the character after a place belongs to, or else the word that ends at
+    /// the place, or `None` without a word there.
+    pub fn word_at(&mut self, position: TextPosition) -> Option<Range<TextPosition>> {
+        let text = self.texts.text(position.fragment)?;
+        let iterator = self.texts.break_iterator();
+        let word = TextUnits::new(&text, iterator.as_deref()).word_at(position.offset)?;
+        Some(positions(position.fragment, &word))
     }
 
     /// Returns the caret of a place as a frame without width, or `None` when its element is not laid

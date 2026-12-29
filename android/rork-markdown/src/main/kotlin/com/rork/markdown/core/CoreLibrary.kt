@@ -3,6 +3,11 @@ package com.rork.markdown.core
 import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.drawing.DrawingPlayer
 import com.rork.markdown.images.ImageReader
+import com.rork.markdown.selection.CopyFormat
+import com.rork.markdown.selection.SelectedPart
+import com.rork.markdown.selection.SelectionAreas
+import com.rork.markdown.selection.SelectionUnit
+import com.rork.markdown.selection.scrolledCards
 import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
 import com.rork.markdown.text.SystemFont
@@ -180,6 +185,60 @@ internal object CoreLibrary {
      * task can be another one by now.
      */
     external fun documentReleaseTask(document: Long): Int
+
+    /**
+     * Selects a unit of text at a point, and returns whether there is any.
+     *
+     * A [SelectionUnit.CHARACTER] selects nothing yet, but [documentDragSelection] goes on from its
+     * place.
+     *
+     * @param unit The place of a unit in [SelectionUnit].
+     * @param cards The cards that are not at their start, as [scrolledCards] writes them.
+     */
+    external fun documentSelect(
+        document: Long,
+        x: Float,
+        y: Float,
+        unit: Int,
+        cards: ByteArray,
+    ): Boolean
+
+    /**
+     * Moves an end of the selection to a point, which is that of the handle that the reader holds.
+     *
+     * Without a handle, the selection grows from what [documentSelect] found by the same unit.
+     */
+    external fun documentDragSelection(document: Long, x: Float, y: Float, cards: ByteArray)
+
+    /** Lets the next [documentDragSelection] move the start or the end of the selection. */
+    external fun documentGrabHandle(document: Long, isEnd: Boolean)
+
+    external fun documentClearSelection(document: Long)
+
+    /**
+     * Returns how much of the text is selected, as a place in [SelectedPart]. A change of the text
+     * can end the selection.
+     */
+    external fun documentSelectedPart(document: Long): Int
+
+    /**
+     * Returns what the selection covers in some heights, as [SelectionAreas] reads it, or nothing
+     * without a selection.
+     */
+    external fun documentSelectionAreas(
+        document: Long,
+        top: Int,
+        bottom: Int,
+        cards: ByteArray,
+    ): ByteArray
+
+    /**
+     * Returns the selected text as UTF-8, which is empty without a selection.
+     *
+     * @param format The place of a format in [CopyFormat]. HTML is empty for text without
+     *   formatting.
+     */
+    external fun documentSelectedText(document: Long, format: Int): ByteArray
 
     /** Returns the address of a job for [LayoutJob], or 0 when the document needs none now. */
     external fun documentTakeJob(document: Long): Long

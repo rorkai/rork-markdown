@@ -265,6 +265,7 @@ internal class TextTapsTest {
     fun aMouseShowsAHandOnlyWhereAClickDoesSomething() = onMainThread {
         val view = viewOf("Text [address](/address)\n\n- [ ] Milk")
         val hand = PointerIcon.getSystemIcon(view.context, PointerIcon.TYPE_HAND)
+        val bar = PointerIcon.getSystemIcon(view.context, PointerIcon.TYPE_TEXT)
         fun iconAt(x: Int, y: Int): PointerIcon? {
             val event = event(MotionEvent.ACTION_HOVER_MOVE, x, y)
             event.source = InputDevice.SOURCE_MOUSE
@@ -273,8 +274,10 @@ internal class TextTapsTest {
         val (link, box) = view.areaOf(Color.GREEN) to view.areaOf(Color.RED)
         assertEquals(hand, iconAt(link.centerX(), link.centerY()))
         assertEquals(hand, iconAt(box.centerX(), box.centerY()))
-        assertNull(iconAt(2, link.centerY()))
+        assertEquals(bar, iconAt(2, link.centerY()))
         view.setOnTaskClickListener(null)
+        assertEquals(bar, iconAt(box.centerX(), box.centerY()))
+        view.isTextSelectable = false
         assertNull(iconAt(box.centerX(), box.centerY()))
     }
 

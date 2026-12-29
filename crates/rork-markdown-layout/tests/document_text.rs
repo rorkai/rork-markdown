@@ -189,6 +189,35 @@ fn a_press_finds_the_word_under_it() -> Result {
     Ok(())
 }
 
+/// The formatting inside a link cuts it into pieces, and two links can stand side by side.
+#[test]
+fn a_place_in_a_link_finds_its_whole_text() -> Result {
+    let layout = lay_out("a[b*c*d](/x)[e](/y) f", true, None)?;
+    let mut kept = KeptText(&layout);
+    let mut text = DocumentText::new(&layout, &[], &mut kept);
+    let mut link_at = |offset| -> Result<Option<Range<u32>>> {
+        let link = text.link_at(caret(&layout, 0, offset)?.position);
+        Ok(link.map(|link| link.start.offset..link.end.offset))
+    };
+    let mut links = Vec::new();
+    for offset in 0..8 {
+        links.push(link_at(offset)?);
+    }
+    let (first, second) = (Some(1..4), Some(4..5));
+    let expected = [
+        None,
+        first.clone(),
+        first.clone(),
+        first,
+        second,
+        None,
+        None,
+        None,
+    ];
+    assert_eq!(links, expected);
+    Ok(())
+}
+
 #[test]
 fn a_selection_covers_only_the_shown_heights_and_marks_its_ends() -> Result {
     let layout = lay_out("aaaa\n\naaaa\n\naaaa", true, None)?;
