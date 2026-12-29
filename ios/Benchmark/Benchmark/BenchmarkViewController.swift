@@ -307,7 +307,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         )
         if let cell = cell as? MessageCell {
             let document = document(of: messages[indexPath.item], at: indexPath.item)
-            cell.surface.layout = document.storage.layout
+            cell.surface.layout = document.storage?.layout
             let item = indexPath.item
             cell.surface.onAnchorShift =
                 keepsReadingPlace
@@ -842,7 +842,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// makes the section that the run made longer short again.
     private func editSectionOnScreen() {
         guard let message = messages.first,
-            let layout = message.existingDocument?.storage.layout
+            let layout = message.existingDocument?.storage?.layout
         else {
             return
         }
@@ -888,10 +888,11 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// A switch to the width and text size that the document already has adds no sample.
     private func relayout(_ kind: Scenario.Kind, step: Int) {
         let documents = messages.compactMap(\.existingDocument)
-        let before = documents.map { ($0.width, $0.theme) }
+        let before = documents.map { ($0.width, $0.appearance?.theme) }
         let start = CACurrentMediaTime()
         restyle(kind, step: step)
-        guard zip(before, documents).contains(where: { $0 != ($1.width, $1.theme) }) else {
+        guard zip(before, documents).contains(where: { $0 != ($1.width, $1.appearance?.theme) })
+        else {
             return
         }
         relayouts.append(Relayout(start: start))
@@ -921,7 +922,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         let screen = collectionView.bounds
         let showsChange = collectionView.indexPathsForVisibleItems.allSatisfy { indexPath in
             guard indexPath.item < messages.count,
-                let layout = messages[indexPath.item].existingDocument?.storage.layout,
+                let layout = messages[indexPath.item].existingDocument?.storage?.layout,
                 let row = collectionView.layoutAttributesForItem(at: indexPath)?.frame
             else {
                 return true
@@ -960,7 +961,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         environment.dynamicTypeSize = step.isMultiple(of: 2) ? .large : .xLarge
         let theme = MarkdownTheme(environment: environment)
         for message in messages {
-            message.existingDocument?.theme = theme
+            message.setTheme(theme)
         }
     }
 
@@ -1068,7 +1069,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         let top = collectionView.bounds.minY
         for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
             guard indexPath.item < messages.count,
-                let layout = messages[indexPath.item].existingDocument?.storage.layout,
+                let layout = messages[indexPath.item].existingDocument?.storage?.layout,
                 let row = collectionView.layoutAttributesForItem(at: indexPath)?.frame,
                 row.maxY > top
             else {
@@ -1091,7 +1092,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// laid-out fragment.
     private func place(of fragment: LayoutFragmentID, in item: Int) -> ScreenPlace? {
         guard item < messages.count,
-            let layout = messages[item].existingDocument?.storage.layout,
+            let layout = messages[item].existingDocument?.storage?.layout,
             let row = collectionView.layoutAttributesForItem(at: IndexPath(item: item, section: 0)),
             let placed = layout.allFragments().first(where: { $0.id == fragment })
         else {

@@ -4,28 +4,35 @@ import SwiftUI
 import Testing
 
 @MainActor
-private func makeDocument(text: String) -> MarkdownDocument {
-    MarkdownDocument(
-        theme: MarkdownTheme(environment: EnvironmentValues()),
-        width: LayoutSample.width,
-        text: text
-    )
+private func makeDocument(text: String) -> (MarkdownDocument, DocumentLayout) {
+    let document = MarkdownDocument(text, isComplete: false)
+    let theme = MarkdownTheme(environment: EnvironmentValues())
+    document.width = LayoutSample.width
+    return (document, document.setAppearance(DocumentAppearance(theme: theme)).layout)
 }
 
 @MainActor
 @Test("A document reports each change of its height with the height before it")
 func documentReportsHeightChanges() async {
-    let document = makeDocument(text: "# Plan\n\nFirst step")
-    await document.storage.layout.waitForLayout()
+    let (document, layout) = makeDocument(text: "# Plan\n\nFirst step")
+    await layout.waitForLayout()
     let start = document.height
+    var hasEnded = false
     var changes: [MarkdownLayoutChange] = []
-    document.layoutChangeHandler = { changes.append($0) }
+    document.layoutChangeHandler = { [unowned document] change in
+        changes.append(change)
+        #expect(document.isComplete == hasEnded, "The document reported its end too late.")
+    }
 
     document.append("\n\nSecond step, which is long enough to wrap onto a second line of text")
+    hasEnded = true
     document.finish()
-    await document.storage.layout.waitForLayout()
+    await layout.waitForLayout()
     document.width = LayoutSample.width / 2
-    await document.storage.layout.waitForLayout()
+    await layout.waitForLayout()
+    hasEnded = false
+    document.append("\n\nThird step")
+    await layout.waitForLayout()
 
     #expect(changes.count >= 2)
     #expect(changes.first?.oldHeight == start)
@@ -35,42 +42,55 @@ func documentReportsHeightChanges() async {
 }
 
 @MainActor
-@Test("A Markdown view of a document is as tall as the document whatever the environment's font")
-func markdownViewTakesDocumentHeight() async {
-    let document = makeDocument(text: "# Plan\n\nFirst step")
-    await document.storage.layout.waitForLayout()
-    let host = UIHostingController(rootView: Markdown(document).font(.largeTitle))
-    let proposal = CGSize(width: LayoutSample.width, height: 10_000)
-    let first = host.sizeThatFits(in: proposal).height
-    #expect(first >= document.height && first < document.height + 1)
+@Test("A document takes its width and its look from the view that shows it")
+func documentTakesWidthAndLookFromItsView() async throws {
+    let document = MarkdownDocument("A first step that wraps when the view is narrow")
+    #expect(document.height == 0)
+    let window = try makeWindow()
+    window.isHidden = false
+    let host = UIHostingController(rootView: AnyView(Markdown(document)))
+    host.view.frame = CGRect(x: 0, y: 0, width: 300, height: 400)
+    window.addSubview(host.view)
 
-    document.append("\n\nSecond step")
-    document.finish()
-    await document.storage.layout.waitForLayout()
-    let grown = host.sizeThatFits(in: proposal).height
-    #expect(grown > first)
-    #expect(grown >= document.height && grown < document.height + 1)
+    host.view.layoutIfNeeded()
+    let wide = document.height
+    #expect(document.width == 300)
+    #expect(wide > 0)
+
+    host.view.frame.size.width = 120
+    host.view.layoutIfNeeded()
+    await document.storage?.layout.waitForLayout()
+    let narrow = document.height
+    #expect(document.width == 120)
+    #expect(narrow > wide)
+
+    host.rootView = AnyView(Markdown(document).font(.largeTitle))
+    host.view.layoutIfNeeded()
+    await document.storage?.layout.waitForLayout()
+    #expect(document.height > narrow)
 }
 
 @MainActor
-@Test(
-    "A Markdown view measured at another width leaves its document's width and height as they are"
-)
-func markdownViewMeasuresWithoutResizingTheDocument() async {
-    let document = makeDocument(text: "# Plan\n\nA first step that wraps when the view is narrow")
-    await document.storage.layout.waitForLayout()
-    let width = document.width
-    let height = document.height
-    var changes = 0
-    document.layoutChangeHandler = { _ in changes += 1 }
-    let host = UIHostingController(rootView: Markdown(document))
+@Test("A document that no view has shown keeps the text that arrives and whether it is final")
+func documentKeepsTextUntilAViewShowsIt() {
+    let document = MarkdownDocument("# Pl")
+    document.append("an")
+    #expect(document.text == "# Plan")
+    #expect(!document.isComplete, "A complete document did not open again for more text.")
 
-    let narrow = host.sizeThatFits(in: CGSize(width: 80, height: 10_000)).height
+    let theme = MarkdownTheme(environment: EnvironmentValues())
+    let storage = document.setAppearance(DocumentAppearance(theme: theme))
+    #expect(storage.text == "# Plan")
+    #expect(!storage.isComplete)
 
-    #expect(document.width == width)
-    #expect(document.height == height)
-    #expect(changes == 0)
-    #expect(narrow >= height && narrow < height + 1)
+    document.finish()
+    #expect(storage.isComplete)
+    document.text = "# Another plan"
+    #expect(storage.text == "# Another plan")
+    #expect(storage.isComplete, "New text opened a complete document.")
+    document.append("s")
+    #expect(storage.text == "# Another plans")
+    #expect(!storage.isComplete && !document.isComplete)
 }
 
 /// Returns the surfaces in a view's hierarchy, the view's own first.
@@ -83,30 +103,10 @@ func surfaces(in view: UIView) -> [MarkdownSurfaceView] {
 }
 
 @MainActor
-@Test("A Markdown view laid out at another width leaves its document's width to the host")
-func markdownViewLeavesDocumentWidthToTheHost() async throws {
-    let document = makeDocument(text: "# Plan\n\nA first step that wraps when the view is narrow")
-    await document.storage.layout.waitForLayout()
-    let width = document.width
-    let window = try makeWindow()
-    window.isHidden = false
-    let host = UIHostingController(rootView: Markdown(document))
-    host.view.frame = CGRect(x: 0, y: 0, width: width / 2, height: 400)
-    window.addSubview(host.view)
-
-    host.view.layoutIfNeeded()
-    let surface = try #require(surfaces(in: host.view).first)
-    surface.layoutIfNeeded()
-
-    #expect(surface.bounds.width < width)
-    #expect(document.width == width)
-}
-
-@MainActor
 @Test("A document's height is an estimate until its layout finishes")
 func documentHeightIsEstimatedUntilLaidOut() async {
-    let document = makeDocument(text: "# Plan\n\nFirst step\n\n- One\n- Two")
+    let (document, layout) = makeDocument(text: "# Plan\n\nFirst step\n\n- One\n- Two")
     #expect(document.isHeightEstimated)
-    await document.storage.layout.waitForLayout()
+    await layout.waitForLayout()
     #expect(!document.isHeightEstimated)
 }

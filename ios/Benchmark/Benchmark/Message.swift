@@ -158,24 +158,18 @@ final class Message {
         }
         if let markdown {
             let document = MarkdownDocument(
-                theme: theme,
-                width: width,
-                text: String(decoding: markdown.source[..<markdown.length], as: UTF16.self),
+                String(decoding: markdown.source[..<markdown.length], as: UTF16.self),
+                isComplete: markdown.isComplete,
                 mathDelimiters: markdown.mathDelimiters
             )
-            document.storage.layout.codeBlockRenderers = renderers
-            document.storage.layout.setImageRenderer(imageRenderer)
-            if markdown.isComplete {
-                document.finish()
-            }
+            document.width = width
+            document.setAppearance(appearance(with: theme))
             markdownDocument = document
             return document
         }
-        let document = MarkdownDocument(theme: theme, width: width)
-        let layout = document.storage.layout
-        layout.codeHighlighter = highlighter.map(CodeHighlighter.init)
-        layout.codeBlockRenderers = renderers
-        layout.setImageRenderer(imageRenderer)
+        let document = MarkdownDocument(isComplete: false)
+        document.width = width
+        let layout = document.setAppearance(appearance(with: theme)).layout
         if let stream {
             layout.apply(stream.wholeDocument(), startsOver: false, isComplete: isComplete)
         } else {
@@ -183,6 +177,21 @@ final class Message {
         }
         markdownDocument = document
         return document
+    }
+
+    /// Returns the look of the message's document.
+    private func appearance(with theme: MarkdownTheme) -> DocumentAppearance {
+        DocumentAppearance(
+            theme: theme,
+            codeHighlighter: highlighter.map(CodeHighlighter.init),
+            codeBlockRenderers: renderers,
+            imageRenderer: imageRenderer
+        )
+    }
+
+    /// Gives the message's document another theme, if it exists already.
+    func setTheme(_ theme: MarkdownTheme) {
+        markdownDocument?.setAppearance(appearance(with: theme))
     }
 
     /// Shows the next part of a streaming message.
@@ -201,7 +210,7 @@ final class Message {
             endedCodeLines += ended
             codeLineEnds.append((lines: endedCodeLines, time: ContinuousClock.now))
         }
-        markdownDocument?.storage.layout.apply(change, startsOver: false, isComplete: isComplete)
+        markdownDocument?.storage?.layout.apply(change, startsOver: false, isComplete: isComplete)
     }
 
     /// Adds the next part of the Markdown text to the message's document, and ends the document
@@ -228,11 +237,11 @@ final class Message {
     func replace(with document: TestDocument) {
         let change = document.change(since: self.document)
         self.document = document
-        markdownDocument?.storage.layout.apply(change, startsOver: false, isComplete: true)
+        markdownDocument?.storage?.layout.apply(change, startsOver: false, isComplete: true)
     }
 
     /// Waits until the message's layout and its highlighter calls have finished.
     func waitForLayout() async {
-        await markdownDocument?.storage.layout.waitForLayout()
+        await markdownDocument?.storage?.layout.waitForLayout()
     }
 }
