@@ -3,7 +3,7 @@
 use std::fmt::Write;
 
 use super::next::SCREEN;
-use super::{LINE_HEIGHT, Lines, Page, assert_near};
+use super::{LINE_HEIGHT, Lines, Page, assert_near, selection_of};
 use crate::document::{CodeViewKind, FragmentId, FragmentPlace, KeptFragments};
 use crate::fragment::{FragmentLines, LineStart};
 
@@ -122,8 +122,7 @@ fn text_that_a_document_keeps_at_a_new_width_stays_until_its_new_layout_is_there
     let mut page = Page::of_paragraphs(3);
     page.scroll(1, 125.0);
     let (line, expected) = page.first_line();
-    page.layout
-        .set_selection(Some((line.fragment, line.fragment)));
+    page.layout.set_selection(Some(selection_of(line.fragment)));
     let earlier = page.blocks()[1].height;
     page.set_width(NARROW, KeptFragments::SelectedOrLong);
     assert_near(page.blocks()[1].height, earlier);
@@ -161,7 +160,7 @@ fn a_reader_above_a_paragraph_follows_it_and_not_selected_text_below() {
     let mut page = Page::of_paragraphs(3);
     page.scroll(1, -4.0);
     let (line, expected) = page.first_line();
-    let selected = page.fragments().nth(2).map(|place| (place.id, place.id));
+    let selected = page.fragments().nth(2).map(|place| selection_of(place.id));
     page.layout.set_selection(selected);
     page.set_width(230.0, KeptFragments::SelectedOrLong);
     assert_eq!(page.blocks()[2].fragment_count, 1);
@@ -315,7 +314,7 @@ fn a_paragraph_above_the_line_can_take_its_new_height_later() {
     let mut page = Page::of_paragraphs(3);
     page.scroll(1, 1.0);
     let (line, expected) = page.first_line();
-    let selected = page.fragments().next().map(|place| (place.id, place.id));
+    let selected = page.fragments().next().map(|place| selection_of(place.id));
     page.layout.set_selection(selected);
     let height = page.blocks()[0].height;
     page.set_width(2.0 * WIDE, KeptFragments::SelectedOrLong);

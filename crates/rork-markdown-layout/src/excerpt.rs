@@ -38,10 +38,13 @@ use markdown::MarkdownWriter;
 /// Markdown has no table without one. A formula comes whole, and a link holds its destination
 /// itself.
 ///
+/// `goes_on` tells that the selection goes on in another document. A single block then keeps the
+/// lists, quotes and marks around it, as each of several blocks does.
+///
 /// The Markdown is empty when the range is empty or holds only white space of one block, apart from
 /// a block that the document shows as its source.
 #[must_use]
-pub fn markdown(elements: &[&TextElement], range: &Range<u32>) -> String {
+pub fn markdown(elements: &[&TextElement], range: &Range<u32>, goes_on: bool) -> String {
     if range.is_empty() {
         return String::new();
     }
@@ -51,7 +54,7 @@ pub fn markdown(elements: &[&TextElement], range: &Range<u32>) -> String {
         .map(|(block, is_plain_text)| MarkdownWriter::new(block, range.clone(), *is_plain_text))
         .filter(|writer| writer.holds_part(0))
         .collect();
-    if let [writer] = &writers[..] {
+    if let ([writer], false) = (&writers[..], goes_on) {
         return writer.innermost_markdown();
     }
     let blocks: Vec<String> = writers.iter().map(|writer| writer.markdown(0)).collect();
@@ -66,10 +69,13 @@ pub fn markdown(elements: &[&TextElement], range: &Range<u32>) -> String {
 /// cell gives only the text with its inline tags, so that it pastes into a line. The lists, quotes
 /// and tables around a selection are left out when it lies in a single block or cell inside them.
 ///
+/// `goes_on` tells that the selection goes on in another document. A single block then has its own
+/// tag and those around it, as each of several blocks does.
+///
 /// Returns `None` when the selection has no formatting. Text without a `<` in its HTML pastes the
 /// same as plain text.
 #[must_use]
-pub fn html(elements: &[&TextElement], range: &Range<u32>) -> Option<String> {
+pub fn html(elements: &[&TextElement], range: &Range<u32>, goes_on: bool) -> Option<String> {
     if range.is_empty() {
         return None;
     }
@@ -80,7 +86,7 @@ pub fn html(elements: &[&TextElement], range: &Range<u32>) -> Option<String> {
         .filter(|writer| writer.is_selected(0))
         .collect();
     let mut html = String::new();
-    if let [writer] = &writers[..] {
+    if let ([writer], false) = (&writers[..], goes_on) {
         writer.add_innermost(0, &mut html);
     } else {
         for writer in &writers {

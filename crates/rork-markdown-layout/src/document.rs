@@ -137,7 +137,7 @@ pub use queue::LayoutJob;
 pub use request::{BlockRequest, ElementRequest, FrameHost, LayoutElements};
 pub use resize::KeptFragments;
 pub use style::{BlockValues, DocumentStyle};
-pub use text::{Caret, DocumentText, LaidOutText, TextPosition, TextUnit};
+pub use text::{Caret, DocumentText, LaidOutText, TextPosition, TextSelection, TextUnit};
 pub use touch::{
     CardContent, Frame, PlacedCard, TaskBox, TaskReach, TouchTargets, Touchable, TouchedLink,
     TouchedTaskBox,
@@ -333,7 +333,7 @@ pub struct DocumentLayout<T> {
     /// width can hold the anchor and change its height later.
     reader_place: Option<PlaceInElement>,
     pixel_origin: f64,
-    selection: Option<(FragmentId, FragmentId)>,
+    selection: Option<TextSelection>,
     /// How far the ink of any fragment so far reaches past its box.
     ink_overflow: InkOverflow,
     /// The formulas that showed their source while they were open, by the offsets of their opening
@@ -537,12 +537,12 @@ impl<T> DocumentLayout<T> {
         self.pixel_origin
     }
 
-    /// Sets the first and the last fragment of the text that the reader selected.
+    /// Sets the text that the reader selected, of which only the blocks count.
     ///
     /// With [`KeptFragments::SelectedOrLong`], a document that a view [drew](Self::did_draw) keeps
     /// the fragments of their blocks and of those in between until the new ones are there. A copy
     /// meanwhile has all of its text.
-    pub const fn set_selection(&mut self, selection: Option<(FragmentId, FragmentId)>) {
+    pub const fn set_selection(&mut self, selection: Option<TextSelection>) {
         self.selection = selection;
     }
 

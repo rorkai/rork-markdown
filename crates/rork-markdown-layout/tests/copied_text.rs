@@ -6,7 +6,9 @@ mod written_platform;
 
 use std::ops::Range;
 
-use rork_markdown_layout::document::{CopiedText, DocumentLayout, DocumentText, TextPosition};
+use rork_markdown_layout::document::{
+    CopiedText, DocumentLayout, DocumentText, TextPosition, TextSelection,
+};
 
 use kept_text::KeptText;
 use written_font::Result;
@@ -19,7 +21,7 @@ fn copied(layout: &DocumentLayout<Shown>, start: u32, end: Option<u32>) -> Resul
     let mut range = text.whole_text().ok_or("no text")?;
     range.start.offset = start;
     range.end.offset = end.unwrap_or(range.end.offset);
-    Ok(text.copied(&range).plain_text())
+    Ok(text.copied(&range.into()).plain_text())
 }
 
 #[test]
@@ -160,7 +162,7 @@ fn copy_of(markdown: &str, selection: Option<&str>, is_finished: bool) -> Result
     };
     let mut kept = KeptText(&layout);
     let mut text = DocumentText::new(&layout, &[], &mut kept);
-    Ok(text.copied(&(shown[start].1..shown[start + length].1)))
+    Ok(text.copied(&(shown[start].1..shown[start + length].1).into()))
 }
 
 #[test]
@@ -214,6 +216,63 @@ fn a_copy_as_markdown_gives_the_selected_text_with_its_formatting() -> Result {
     ] {
         let copied = copy_of(markdown, Some(selection), true)?;
         assert_eq!(copied.markdown(), copy, "{markdown:?}");
+    }
+    Ok(())
+}
+
+/// A selection of one block that goes on in another document keeps what stands around the block.
+#[test]
+fn a_copy_that_goes_on_in_another_document_keeps_the_marks_of_a_block() -> Result {
+    let table = "| a<br>b |\n| - |";
+    for (markdown, start, copy, html, plain_text) in [
+        (
+            "> Later",
+            None,
+            "> Later",
+            Some("<blockquote><p>Later</p></blockquote>"),
+            "Later",
+        ),
+        ("## Plan", None, "## Plan", Some("<h2>Plan</h2>"), "Plan"),
+        (
+            "## A plan",
+            Some(2),
+            "## plan",
+            Some("<h2>plan</h2>"),
+            "plan",
+        ),
+        ("Text", None, "Text", Some("<p>Text</p>"), "Text"),
+        (
+            "- One",
+            None,
+            "- One",
+            Some("<ul><li>One</li></ul>"),
+            "•\tOne",
+        ),
+        (
+            "```\na\n```",
+            None,
+            "```\na\n```",
+            Some("<pre><code>a</code></pre>"),
+            "a",
+        ),
+        (
+            table,
+            None,
+            "| a<br>b |\n| --- |",
+            Some("<table><tr><th>a<br>b</th></tr></table>"),
+            "a b",
+        ),
+        ("---", None, "---", None, ""),
+    ] {
+        let layout = lay_out(markdown, true, None)?;
+        let mut kept = KeptText(&layout);
+        let mut text = DocumentText::new(&layout, &[], &mut kept);
+        let first = text.whole_text().ok_or("no text")?.start;
+        let start = start.map(|offset| TextPosition { offset, ..first });
+        let copied = text.copied(&TextSelection { start, end: None });
+        assert_eq!(copied.markdown(), copy, "{markdown:?}");
+        assert_eq!(copied.html().as_deref(), html, "{markdown:?}");
+        assert_eq!(copied.plain_text(), plain_text, "{markdown:?}");
     }
     Ok(())
 }

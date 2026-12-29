@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use rork_markdown_core::RecordKind;
 
-use super::{DocumentLayout, DocumentText, FragmentId, TextPosition};
+use super::{DocumentLayout, DocumentText, FragmentId, TextPosition, TextSelection};
 use crate::block_text::BlockText;
 use crate::content::TextElement;
 use crate::excerpt::{self, SelectedText};
@@ -17,6 +17,8 @@ use crate::excerpt::{self, SelectedText};
 #[derive(Clone, Debug, Default)]
 pub struct CopiedText {
     elements: Vec<CopiedElement>,
+    /// Whether the selection goes on in another document.
+    goes_on: bool,
 }
 
 /// An element that a selection reaches.
@@ -36,14 +38,14 @@ impl CopiedText {
     /// Returns the selection as [plain text](excerpt::plain_text).
     #[must_use]
     pub fn plain_text(&self) -> String {
-        excerpt::plain_text(&self.selection())
+        excerpt::plain_text(&self.selection(), self.goes_on)
     }
 
     /// Returns the selection as [Markdown](excerpt::markdown), which is empty without text.
     #[must_use]
     pub fn markdown(&self) -> String {
         excerpt::source_range(&self.selection()).map_or_else(String::new, |range| {
-            excerpt::markdown(&self.selected_elements(), &range)
+            excerpt::markdown(&self.selected_elements(), &range, self.goes_on)
         })
     }
 
@@ -51,7 +53,7 @@ impl CopiedText {
     #[must_use]
     pub fn html(&self) -> Option<String> {
         let range = excerpt::source_range(&self.selection())?;
-        excerpt::html(&self.selected_elements(), &range)
+        excerpt::html(&self.selected_elements(), &range, self.goes_on)
     }
 
     fn selection(&self) -> Vec<SelectedText<'_>> {
@@ -90,12 +92,22 @@ impl CopiedText {
 impl<T> DocumentText<'_, T> {
     /// Takes the text of a selection for the clipboard, which needs no lines.
     ///
-    /// The copy is empty when the document no longer has an end of the range.
-    pub fn copied(&mut self, range: &Range<TextPosition>) -> CopiedText {
+    /// A selection inside a single block pastes into a line, so it leaves out what stands around its
+    /// text, such as the marks of a heading or a quote. When the selection goes on in another
+    /// document, a single block keeps them, as each block of a selection of several blocks does. The
+    /// document `> Later` between two others is therefore copied as `> Later`, and `## Plan` has
+    /// HTML with a heading.
+    ///
+    /// The copy is empty when the document no longer has an end that lies inside it.
+    pub fn copied(&mut self, selection: &TextSelection) -> CopiedText {
         let mut elements = Vec::new();
-        if self.document.position_order(range.start, range.end) != Some(Ordering::Less) {
+        let order = |range: &Range<TextPosition>| {
+            let order = self.document.position_order(range.start, range.end);
+            order == Some(Ordering::Less)
+        };
+        let Some(range) = self.selected_range(selection).filter(order) else {
             return CopiedText::default();
-        }
+        };
         let mut next = Some(range.start.fragment);
         while let Some(id) = next {
             if let Some(text) = self.texts.text(id)
@@ -125,7 +137,10 @@ impl<T> DocumentText<'_, T> {
                 .filter(|&id| id != range.end.fragment)
                 .and_then(|id| self.document.element_beside(Some(id), true));
         }
-        CopiedText { elements }
+        CopiedText {
+            elements,
+            goes_on: selection.goes_on(),
+        }
     }
 }
 

@@ -10,7 +10,7 @@ use std::path::Path;
 
 use rork_markdown_layout::document::{
     CardContent, Caret, DocumentLayout, DocumentText, Frame, KeptFragments, PlacedCard,
-    TextPosition, TextUnit,
+    TextPosition, TextSelection, TextUnit,
 };
 use rork_markdown_layout::element_geometry::SelectionArea;
 use rork_markdown_layout::element_layout::ElementLayouts;
@@ -194,9 +194,10 @@ fn a_selection_covers_only_the_shown_heights_and_marks_its_ends() -> Result {
     let layout = lay_out("aaaa\n\naaaa\n\naaaa", true, None)?;
     let mut kept = KeptText(&layout);
     let mut text = DocumentText::new(&layout, &[], &mut kept);
-    let range = caret(&layout, 0, 1)?.position..caret(&layout, 2, 3)?.position;
-    let mut areas = |heights: Range<f64>| -> Vec<_> {
-        let areas = text.selection_areas(&range, heights);
+    let selection: TextSelection =
+        (caret(&layout, 0, 1)?.position..caret(&layout, 2, 3)?.position).into();
+    let mut areas = |selection: TextSelection, heights: Range<f64>| -> Vec<_> {
+        let areas = text.selection_areas(&selection, heights);
         let area = |area: &SelectionArea| {
             let frame = area.frame;
             let ends = (area.contains_start, area.contains_end);
@@ -207,10 +208,29 @@ fn a_selection_covers_only_the_shown_heights_and_marks_its_ends() -> Result {
     let first = (5.0, 0.0, 20.0, 10.0, (true, false));
     let second = (0.0, 10.0, 20.0, 20.0, (false, false));
     let last = (0.0, 20.0, 15.0, 30.0, (false, true));
-    assert_eq!(areas(0.0..100.0), [first, second, last]);
-    assert_eq!(areas(12.0..18.0), [second]);
-    let whole = text.whole_characters(&range);
-    assert_eq!(whole, Some(range));
+    assert_eq!(areas(selection, 0.0..100.0), [first, second, last]);
+    assert_eq!(areas(selection, 12.0..18.0), [second]);
+    let without_start = TextSelection {
+        start: None,
+        ..selection
+    };
+    let without_end = TextSelection {
+        end: None,
+        ..selection
+    };
+    let first_line = (0.0, 0.0, 20.0, 10.0, (false, false));
+    let last_line = (0.0, 20.0, 20.0, 30.0, (false, false));
+    let all = 0.0..100.0;
+    assert_eq!(
+        areas(without_start, all.clone()),
+        [first_line, second, last]
+    );
+    assert_eq!(areas(without_end, all.clone()), [first, second, last_line]);
+    let whole = areas(TextSelection::default(), all);
+    assert_eq!(whole, [first_line, second, last_line]);
+    for selection in [selection, without_start, without_end] {
+        assert_eq!(text.whole_characters(&selection), Some(selection));
+    }
     Ok(())
 }
 
@@ -248,7 +268,7 @@ fn a_selection_on_a_card_moves_with_it_and_ends_at_its_edges() -> Result {
         assert_eq!(found.position.offset, offset, "{x}");
     }
     let whole = text.whole_text().ok_or("no text")?;
-    let areas = text.selection_areas(&whole, 0.0..100.0);
+    let areas = text.selection_areas(&whole.into(), 0.0..100.0);
     assert_eq!(edges(&areas), [(15.0, 35.0)]);
     Ok(())
 }
@@ -284,9 +304,9 @@ fn a_selection_covers_code_that_lies_past_the_width_of_the_document() -> Result 
     let mut kept = KeptText(&layout);
     let mut text = DocumentText::new(&layout, &cards, &mut kept);
     let at = |offset| TextPosition { offset, ..first };
-    let areas = text.selection_areas(&(at(25)..at(30)), 0.0..100.0);
+    let areas = text.selection_areas(&(at(25)..at(30)).into(), 0.0..100.0);
     assert_eq!(edges(&areas), [(25.0, 50.0)]);
-    let areas = text.selection_areas(&(at(25)..at(41)), 0.0..100.0);
+    let areas = text.selection_areas(&(at(25)..at(41)).into(), 0.0..100.0);
     assert_eq!(edges(&areas), [(25.0, 100.0)]);
     let found = text.caret_at(52.0, 5.0).ok_or("no caret")?;
     assert_eq!(found.position, at(30));
@@ -307,9 +327,9 @@ fn a_line_on_a_card_moves_without_the_lines_around_it() -> Result {
     let mut kept = KeptText(&layout);
     let mut text = DocumentText::new(&layout, &cards, &mut kept);
     let at = |offset| TextPosition { offset, ..start };
-    let areas = text.selection_areas(&(at(6)..at(8)), 0.0..100.0);
+    let areas = text.selection_areas(&(at(6)..at(8)).into(), 0.0..100.0);
     assert_eq!(edges(&areas), [(10.0, 20.0)]);
-    let areas = text.selection_areas(&(at(13)..at(15)), 0.0..100.0);
+    let areas = text.selection_areas(&(at(13)..at(15)).into(), 0.0..100.0);
     assert_eq!(edges(&areas), [(10.0, 20.0)]);
     let above = text.caret_at(11.0, 5.0).ok_or("no caret")?;
     assert_eq!(above.position.offset, 6);
@@ -330,9 +350,9 @@ fn a_selection_ends_when_the_document_loses_an_end_of_it() -> Result {
     let mut kept = KeptText(&layout);
     let mut text = DocumentText::new(&layout, &[], &mut kept);
     assert_eq!(layout.position_order(start, lost), None);
-    assert_eq!(text.copied(&(start..lost)).plain_text(), "");
-    assert_eq!(text.selection_areas(&(start..lost), 0.0..100.0), []);
-    assert_eq!(text.whole_characters(&(start..lost)), None);
+    assert_eq!(text.copied(&(start..lost).into()).plain_text(), "");
+    assert_eq!(text.selection_areas(&(start..lost).into(), 0.0..100.0), []);
+    assert_eq!(text.whole_characters(&(start..lost).into()), None);
     Ok(())
 }
 
@@ -351,6 +371,7 @@ fn a_selection_stays_while_the_text_before_its_ends_does() -> Result {
         let mut selected = DocumentText::new(&document.layout, &[], &mut shown);
         let mut range = selected.whole_text().ok_or("no text")?;
         range.start.offset = 1;
+        let selection = range.clone().into();
         let texts = [range.start, range.end].map(|position| {
             let place = document.layout.fragment(position.fragment);
             place.and_then(|place| place.fragment.value.0.clone())
@@ -361,10 +382,35 @@ fn a_selection_stays_while_the_text_before_its_ends_does() -> Result {
         document.push(piece, false);
         let mut shown = KeptText(&document.layout);
         let mut selected = DocumentText::new(&document.layout, &[], &mut shown);
-        let found = selected.kept_range(&range, [&first.text, &last.text]);
-        let found = found.map(|range| (range.start.offset, range.end.offset));
+        let earlier = [Some(&first.text), Some(&last.text)];
+        let found = selected.kept_selection(&selection, earlier);
+        let found = found.and_then(|kept| kept.start.zip(kept.end));
+        let found = found.map(|(start, end)| (start.offset, end.offset));
         assert_eq!(found, kept.map(|end| (1, end)), "{piece:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_selection_that_goes_on_in_the_next_document_holds_the_text_that_arrives() -> Result {
+    let mut document = WrittenDocument::new(None)?;
+    document.push("aaaa\n\nb&am", false);
+    let selection = TextSelection {
+        start: Some(caret(&document.layout, 0, 1)?.position),
+        end: None,
+    };
+    let first = document.layout.fragments(0.0..10.0).next();
+    let first = first.and_then(|place| place.fragment.value.0.clone());
+    let first = first.ok_or("no text")?;
+    document.push("p; c\n\n- d", false);
+    let mut shown = KeptText(&document.layout);
+    let mut selected = DocumentText::new(&document.layout, &[], &mut shown);
+    let kept = selected.kept_selection(&selection, [Some(&first.text), None]);
+    assert_eq!(kept, Some(selection));
+    let copy = selected.copied(&selection);
+    assert_eq!(copy.plain_text(), "aaa\n\nb& c\n\n•\td");
+    let areas = selected.selection_areas(&selection, 0.0..100.0);
+    assert_eq!(areas.last().ok_or("no area")?.frame.top, 20.0);
     Ok(())
 }
 
@@ -426,7 +472,7 @@ fn an_arabic_text_selects_from_right_to_left() -> Result {
     assert_eq!(text.caret_below(start, edge), Some(caret(&layout, 1, 0)?));
 
     let range = caret(&layout, 0, 2)?.position..caret(&layout, 0, 7)?.position;
-    let areas = text.selection_areas(&range, 0.0..100.0);
+    let areas = text.selection_areas(&range.into(), 0.0..100.0);
     let areas: Vec<_> = areas
         .iter()
         .map(|area| {
@@ -525,7 +571,10 @@ fn everything_can_be_selected_before_it_is_laid_out() -> Result {
     let mut text = DocumentText::new(layout, &[], &mut kept);
     let whole = text.whole_text().ok_or("no text")?;
     assert_eq!((whole.start.offset, whole.end.offset), (0, 5));
-    assert_eq!(text.copied(&whole).plain_text(), "aa a\n\n•\ta\n•\taaa");
+    assert_eq!(
+        text.copied(&whole.clone().into()).plain_text(),
+        "aa a\n\n•\ta\n•\taaa"
+    );
     let mut platform = Platform::new(None)?;
     let mut elements = ElementLayouts::new(&mut platform);
     let last = layout.lay_out_again(whole.end.fragment, &mut elements);

@@ -42,6 +42,36 @@ pub struct TextPosition {
     pub offset: u32,
 }
 
+/// The selected part of a document.
+///
+/// A selection can go on in another document. The end on that side is then `None`, and the selection
+/// covers all text up to that edge of this document, also the text that arrives there later. A
+/// selection inside one document has both ends, as `(start..end).into()` gives them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextSelection {
+    /// Where the selection starts, or `None` when it starts above the document.
+    pub start: Option<TextPosition>,
+    /// Where the selection ends, or `None` when it ends below the document.
+    pub end: Option<TextPosition>,
+}
+
+impl TextSelection {
+    /// Returns whether the selection goes on above or below the document.
+    #[must_use]
+    pub const fn goes_on(&self) -> bool {
+        self.start.is_none() || self.end.is_none()
+    }
+}
+
+impl From<Range<TextPosition>> for TextSelection {
+    fn from(range: Range<TextPosition>) -> Self {
+        Self {
+            start: Some(range.start),
+            end: Some(range.end),
+        }
+    }
+}
+
 /// A place in the text with the line that its caret lies on.
 ///
 /// The end of a wrapped line and the start of the next line are the same place. The caret after the
@@ -219,36 +249,34 @@ impl<'a, T> DocumentText<'a, T> {
     /// Returns what a selection covers in some heights of the document, from top to bottom.
     ///
     /// The areas on a card end at its edges, and those that the card hides are left out. The space
-    /// between two elements has no area. The result is empty when the document no longer has an end of
-    /// the range.
+    /// between two elements has no area. No area holds an end of the selection that lies outside the
+    /// document. The result is empty when the document no longer has an end that lies inside it.
     pub fn selection_areas(
         &mut self,
-        range: &Range<TextPosition>,
+        selection: &TextSelection,
         heights: Range<f64>,
     ) -> Vec<SelectionArea> {
-        let (start, end) = (range.start, range.end);
         let mut areas = Vec::new();
-        if self.document.position_order(start, end).is_none() {
+        if !self.has_ends(selection) {
             return areas;
         }
         for place in self.document.fragments_drawing_in(heights.clone()) {
-            let at =
-                |position: TextPosition| self.document.fragment_order(place.id, position.fragment);
-            let (Some(after_start), Some(before_end)) = (at(start), at(end)) else {
-                return Vec::new();
+            let order = |position: Option<TextPosition>| {
+                let position = position?;
+                self.document.fragment_order(place.id, position.fragment)
             };
+            let after_start = order(selection.start).unwrap_or(Ordering::Greater);
+            let before_end = order(selection.end).unwrap_or(Ordering::Less);
             if after_start.is_lt() || before_end.is_gt() {
                 continue;
             }
             let Some(element) = self.texts.laid_out(place.id) else {
                 continue;
             };
-            let first = if after_start.is_eq() { start.offset } else { 0 };
-            let last = if before_end.is_eq() {
-                end.offset
-            } else {
-                u32::MAX
-            };
+            let start = selection.start.filter(|_| after_start.is_eq());
+            let end = selection.end.filter(|_| before_end.is_eq());
+            let first = start.map_or(0, |start| start.offset);
+            let last = end.map_or(u32::MAX, |end| end.offset);
             let geometry = self.geometry(place.id, &element);
             let shown = heights.start - place.top..heights.end - place.top;
             let is_row = !element.text.cells.is_empty();
@@ -262,8 +290,8 @@ impl<'a, T> DocumentText<'a, T> {
                 }
                 (frame.left <= frame.right).then_some(SelectionArea {
                     frame,
-                    contains_start: area.contains_start && after_start.is_eq(),
-                    contains_end: area.contains_end && before_end.is_eq(),
+                    contains_start: area.contains_start && start.is_some(),
+                    contains_end: area.contains_end && end.is_some(),
                     ..area
                 })
             }));
@@ -271,12 +299,14 @@ impl<'a, T> DocumentText<'a, T> {
         areas
     }
 
-    /// Returns a range that holds each character and each formula that it touches as a whole, or
-    /// `None` when the document no longer has one of its elements.
-    pub fn whole_characters(&mut self, range: &Range<TextPosition>) -> Option<Range<TextPosition>> {
+    /// Returns a selection that holds each character and each formula that it touches as a whole, or
+    /// `None` when the document no longer has an end that lies inside it.
+    pub fn whole_characters(&mut self, selection: &TextSelection) -> Option<TextSelection> {
+        if !self.has_ends(selection) {
+            return None;
+        }
         let mut edge = |position: TextPosition, is_end: bool| {
-            let has_element = self.document.has_text_element(position.fragment);
-            let text = has_element.then(|| self.texts.text(position.fragment))??;
+            let text = self.texts.text(position.fragment)?;
             let units = TextUnits::new(&text, None);
             let character = units.character_with(position.offset);
             let offset = character.map_or(length(&text), |character| {
@@ -290,7 +320,13 @@ impl<'a, T> DocumentText<'a, T> {
             });
             Some(TextPosition { offset, ..position })
         };
-        Some(edge(range.start, false)?..edge(range.end, true)?)
+        let mut moved = *selection;
+        for (end, is_end) in [(&mut moved.start, false), (&mut moved.end, true)] {
+            if let Some(position) = end {
+                *position = edge(*position, is_end)?;
+            }
+        }
+        Some(moved)
     }
 
     /// Returns a selection after the text changed, or `None` when it ended with the change.
@@ -300,19 +336,50 @@ impl<'a, T> DocumentText<'a, T> {
     /// holds. Text that arrives in a stream therefore leaves a selection alone, and so does the box of
     /// a task that changes. When the new text joins the last selected character, such as an accent
     /// after a letter, the selection holds all of it.
-    pub fn kept_range(
+    ///
+    /// An end outside the document has no element here. Its text in `earlier` is `None`, nothing in
+    /// this document can end the selection there, and the text that arrives at that edge is selected.
+    pub fn kept_selection(
         &mut self,
-        range: &Range<TextPosition>,
-        earlier: [&BlockText; 2],
-    ) -> Option<Range<TextPosition>> {
-        for (position, earlier) in [range.start, range.end].into_iter().zip(earlier) {
+        selection: &TextSelection,
+        earlier: [Option<&BlockText>; 2],
+    ) -> Option<TextSelection> {
+        for (position, earlier) in [selection.start, selection.end].into_iter().zip(earlier) {
+            let Some(position) = position else {
+                continue;
+            };
             let text = self.texts.text(position.fragment)?;
             let end = position.offset as usize;
-            if text.text.get(..end)? != earlier.text.get(..end)? {
+            if text.text.get(..end)? != earlier?.text.get(..end)? {
                 return None;
             }
         }
-        self.whole_characters(range)
+        self.whole_characters(selection)
+    }
+
+    /// Returns whether the document has the text of each end that lies inside it.
+    fn has_ends(&self, selection: &TextSelection) -> bool {
+        let ends = [selection.start, selection.end];
+        ends.into_iter()
+            .flatten()
+            .all(|end| self.document.has_text_element(end.fragment))
+    }
+
+    /// Returns the first and the last selected place in the document, or `None` when it shows no
+    /// text or no longer has an end that lies inside it.
+    pub(super) fn selected_range(
+        &mut self,
+        selection: &TextSelection,
+    ) -> Option<Range<TextPosition>> {
+        let start = match selection.start {
+            Some(start) => start,
+            None => self.end_of_document(false)?,
+        };
+        let end = match selection.end {
+            Some(end) => end,
+            None => self.end_of_document(true)?,
+        };
+        self.has_ends(selection).then_some(start..end)
     }
 
     /// Returns all text of the document, or `None` when it shows none.

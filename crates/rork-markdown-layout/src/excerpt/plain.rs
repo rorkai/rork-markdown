@@ -39,8 +39,11 @@ pub struct SelectedText<'a> {
 /// tabs between them, and each row is one line. A formula is its source with its delimiters, and an
 /// image is its alternative text. Thematic breaks are left out, so a selection of nothing else gives
 /// an empty text.
+///
+/// A table cell that is selected alone keeps its line breaks. When the selection goes on in another
+/// document, which `goes_on` tells, the cell is one line like every other row.
 #[must_use]
-pub fn plain_text(selection: &[SelectedText<'_>]) -> String {
+pub fn plain_text(selection: &[SelectedText<'_>], goes_on: bool) -> String {
     let mut parts: Vec<(&SelectedText<'_>, Vec<u16>)> = selection
         .iter()
         .filter_map(|selected| Some((selected, selected.shown_text()?)))
@@ -48,7 +51,7 @@ pub fn plain_text(selection: &[SelectedText<'_>]) -> String {
     let held = |(_, text): &(&SelectedText<'_>, Vec<u16>)| !text.is_empty();
     parts.truncate(parts.iter().rposition(held).map_or(0, |last| last + 1));
     parts.drain(..parts.iter().position(held).unwrap_or(0));
-    let is_alone = parts.len() == 1;
+    let is_alone = parts.len() == 1 && !goes_on;
     let mut copy = Vec::new();
     let mut above: Option<&SelectedText<'_>> = None;
     for (selected, text) in parts {
