@@ -1221,6 +1221,8 @@ func rowComesBackToItsPlaceAfterItWasEmpty() async throws {
 }
 
 /// The keyboard can change the height of the list in every frame of a turn.
+///
+/// An app can also set two heights before a view lays out.
 @MainActor
 @Test(
     "The first row on screen stays in place if a list also gets other heights in a turn",
@@ -1231,7 +1233,8 @@ func firstRowStaysInPlaceAtOtherHeightsInATurn(row: Int) async throws {
     list.movesOffsetWithHeight()
     list.grow([3: 400])
     list.scrollToTop(of: row)
-    for height in [320, 280, 200, 260] as [CGFloat] {
+    for height in [320, 283, 200, 261] as [CGFloat] {
+        list.view.frame.size = CGSize(width: 480, height: height + 25)
         list.setSize(CGSize(width: 480, height: height))
         #expect(abs(list.distanceFromTop(ofRow: row)) < 1)
     }
@@ -1246,7 +1249,8 @@ func listStaysAtItsEndAtOtherHeightsInATurn(hasDocumentBelow: Bool) async throws
     let list = try await ListWithRowsAroundADocument(hasDocumentBelow: hasDocumentBelow)
     list.movesOffsetWithHeight()
     list.scrollToEnd()
-    for height in [320, 280, 200, 260] as [CGFloat] {
+    for height in [320, 283, 200, 261] as [CGFloat] {
+        list.view.frame.size = CGSize(width: 480, height: height + 25)
         list.setSize(CGSize(width: 480, height: height))
         #expect(abs(list.view.contentOffset.y - list.end) < 1)
     }

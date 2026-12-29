@@ -5305,10 +5305,10 @@ private final class ScrollAnchor {
     /// returns to the place then.
     ///
     /// If the layout asks for another pass at a new size, UIKit moves the offset by half of the change, so
-    /// the middle of the visible area stays, and rounds it to whole points. If the list gets taller at its end, UIKit first moves the
-    /// offset to the new end (iOS 26.5 and 27.2 simulators, 2026-12-28). A keyboard that goes away in a
-    /// turn changes the height in every frame, also after the new width. A reader would lose the first line
-    /// then, and a reader at the end would leave it.
+    /// the middle of the visible area stays, and rounds it to whole points. If the list gets taller at its
+    /// end, UIKit first moves the offset to the new end (iOS 26.5 and 27.2 simulators, 2026-12-28). A
+    /// keyboard that goes away in a turn changes the height in every frame, also after the new width. A
+    /// reader would lose the first line then, and a reader at the end would leave it.
     private func movedWithNewHeight(of scrollView: UIScrollView) -> Bool {
         let growth = scrollView.bounds.height - height
         guard isInTurn, growth != 0, !takesNextChange, let observedOffset,
