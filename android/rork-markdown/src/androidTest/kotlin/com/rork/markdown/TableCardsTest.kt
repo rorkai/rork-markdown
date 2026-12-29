@@ -1,16 +1,12 @@
 package com.rork.markdown
 
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
 import android.os.SystemClock
 import android.view.MotionEvent
-import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
-import android.widget.ArrayAdapter
-import android.widget.ListView
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rork.markdown.drawing.DocumentPlaces.Card
 import kotlin.math.abs
@@ -66,9 +62,11 @@ internal class TableCardsTest {
         val slop = ViewConfiguration.get(context).scaledTouchSlop
         val view = viewOf(TABLE)
         TestScreen(view).use { screen ->
-            screen.touch(MotionEvent.ACTION_DOWN, 500f, 40f)
-            screen.touch(MotionEvent.ACTION_MOVE, 380f, 40f)
-            assertEquals(120 - slop, screen.onScreen { view.offset() })
+            screen.frame {
+                screen.send(MotionEvent.ACTION_DOWN, 500f, 40f)
+                screen.send(MotionEvent.ACTION_MOVE, 380f, 40f)
+                assertEquals(120 - slop, view.offset())
+            }
             screen.touch(MotionEvent.ACTION_MOVE, 370f, 40f)
             assertEquals(130 - slop, screen.onScreen { view.offset() })
         }
@@ -80,9 +78,12 @@ internal class TableCardsTest {
         val slop = ViewConfiguration.get(context).scaledTouchSlop
         val view = viewOf(TABLE)
         TestScreen(view).use { screen ->
-            screen.touch(MotionEvent.ACTION_DOWN, 500f, 100f)
-            for (step in 1..5) {
-                screen.touch(MotionEvent.ACTION_MOVE, 500f - step * 0.8f * slop, 100f - 0.9f * slop)
+            screen.frame {
+                screen.send(MotionEvent.ACTION_DOWN, 500f, 100f)
+                for (step in 1..5) {
+                    val x = 500f - step * 0.8f * slop
+                    screen.send(MotionEvent.ACTION_MOVE, x, 100f - 0.9f * slop)
+                }
             }
             assertEquals(0, screen.onScreen { view.offset() })
         }
@@ -138,21 +139,27 @@ internal class TableCardsTest {
         val view = viewOf(TABLE + "\n\nText".repeat(60))
         onMainThread { view.setOnClickListener { clicks++ } }
         TestScreen(view).use { screen ->
-            screen.drag(-60f, 0f, steps = 3)
-            screen.drag(0f, 0f)
+            screen.frame {
+                screen.sendDrag(-60f, 0f, steps = 3)
+                screen.sendDrag(0f, 0f)
+            }
             screen.rest()
             assertEquals(0, clicks)
 
-            screen.drag(-60f, 0f, steps = 3)
-            screen.drag(0f, -200f)
+            screen.frame {
+                screen.sendDrag(-60f, 0f, steps = 3)
+                screen.sendDrag(0f, -200f)
+            }
             assertTrue(screen.onScreen { screen.scrollView.scrollY } > 0)
         }
     }
 
+    /** The finger rests until the next frame, which would be a long press on a slow device. */
     @Test
     fun aTouchOnATableThatWentAwayScrollsThePage() {
         val text = TABLE + "\n\nText".repeat(60)
         val view = viewOf(text)
+        onMainThread { view.isTextSelectable = false }
         TestScreen(view).use { screen ->
             screen.touch(MotionEvent.ACTION_DOWN, 360f, 240f)
             screen.frame { view.document = MarkdownDocument(text) }
@@ -207,11 +214,15 @@ internal class TableCardsTest {
         }
     }
 
+    /** The finger rests until the view looks pressed, which would be a long press on a slow device. */
     @Test
     fun onlyATouchThatDoesNotScrollIsAClick() {
         var clicks = 0
         val view = viewOf(TABLE)
-        onMainThread { view.setOnClickListener { clicks++ } }
+        onMainThread {
+            view.isTextSelectable = false
+            view.setOnClickListener { clicks++ }
+        }
         TestScreen(view).use { screen ->
             screen.touch(MotionEvent.ACTION_DOWN, 500f, 40f)
             screen.frames { !view.isPressed }
@@ -279,27 +290,31 @@ internal class TableCardsTest {
     private fun Bitmap.rowsOf(card: Card): Bitmap =
         Bitmap.createBitmap(this, 0, 0, width, (card.frame.bottom - 60).toInt())
 
-    private fun Context.listViewOf(view: View): ListView {
-        val rows =
-            object : ArrayAdapter<View>(this, 0, listOf(view)) {
-                override fun getView(position: Int, row: View?, parent: ViewGroup): View = view
-            }
-        return ListView(this).apply { adapter = rows }
+    /**
+     * Moves a finger from the first row of the table by a distance, all of it before the next frame.
+     *
+     * A long press waits for the time on the clock, so a slow device could start one in a drag that
+     * takes several frames.
+     */
+    private fun TestScreen<*>.drag(right: Float, down: Float, steps: Int = 10) = frame {
+        sendDrag(right, down, steps)
     }
 
-    /** Moves a finger from the first row of the table by a distance, a step in each frame. */
-    private fun TestScreen<*>.drag(right: Float, down: Float, steps: Int = 10) {
+    private fun TestScreen<*>.sendDrag(right: Float, down: Float, steps: Int = 10) {
         val (left, top) = 360f - right / 2 to 40f + abs(down)
-        touch(MotionEvent.ACTION_DOWN, left, top)
+        send(MotionEvent.ACTION_DOWN, left, top)
         for (step in 1..steps) {
             val part = step.toFloat() / steps
-            touch(MotionEvent.ACTION_MOVE, left + right * part, top + down * part)
+            send(MotionEvent.ACTION_MOVE, left + right * part, top + down * part)
         }
-        touch(MotionEvent.ACTION_UP, left + right, top + down)
+        send(MotionEvent.ACTION_UP, left + right, top + down)
     }
 
-    /** Touches the screen 10 ms after the touch before, however long the frames of the test take. */
-    private fun TestScreen<*>.touch(action: Int, x: Float, y: Float) = frame {
+    /** Touches the screen, and returns after the frame that shows what changed. */
+    private fun TestScreen<*>.touch(action: Int, x: Float, y: Float) = frame { send(action, x, y) }
+
+    /** Sends a touch 10 ms after the touch before, however long the frames of the test take. */
+    private fun TestScreen<*>.send(action: Int, x: Float, y: Float) {
         time += 10
         if (action == MotionEvent.ACTION_DOWN) downTime = time
         val event = MotionEvent.obtain(downTime, time, action, x, y, 0)
