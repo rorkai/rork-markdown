@@ -213,8 +213,9 @@ pub struct RmdLayoutCallbacks {
 /// image in it. The lines of the paragraph are `maximum_width` points wide, and a line of letters is
 /// `line_height` points high. `text_size` is that of the style of the block. `out_width` and
 /// `out_height` point to numbers that are 0. The callback writes there the size in points and
-/// returns true, or returns false when the image shows its alternative text. The core asks only for
-/// images that share their lines with no text.
+/// returns true, or returns false when the image shows its alternative text. A size that is not
+/// positive and finite counts as false. The core asks only for images that share their lines with no
+/// text.
 pub type RmdEstimatedImageSizeCallback = Option<
     unsafe extern "C" fn(
         context: *mut c_void,

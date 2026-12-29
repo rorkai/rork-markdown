@@ -711,8 +711,11 @@ fn an_image_takes_a_box_that_reaches_as_low_as_the_letters_or_lies_between_them(
         (low.attachments[0].height, low.attachments[0].depth),
         (6.0, -1.0)
     );
-    let (_, without_size) = built(markdown, None)?;
-    assert_eq!(text(&without_size), "a b");
+    let sizes = [(f64::INFINITY, 20.0), (30.0, f64::NAN), (0.0, 20.0)];
+    for size in sizes.map(Some).into_iter().chain([None]) {
+        let (_, without_size) = built(markdown, size)?;
+        assert_eq!(text(&without_size), "a b");
+    }
     let (_, waiting) = built("a ![b](", Some((30.0, 20.0)))?;
     assert_eq!(text(&waiting), "a ");
     Ok(())

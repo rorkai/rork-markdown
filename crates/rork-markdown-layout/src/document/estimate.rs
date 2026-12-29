@@ -8,7 +8,7 @@ use rork_markdown_core::{Record, RecordKind, TextCounts, TextMetrics};
 use super::elements::Elements;
 use super::{Host, TextElement};
 use crate::block_text::{
-    ImageRequest, breaks_line, descendants, segment_text, size, waits_for_address,
+    ImageRequest, box_size, breaks_line, descendants, segment_text, size, waits_for_address,
 };
 use crate::document::DocumentStyle;
 
@@ -108,7 +108,7 @@ impl EstimateMetrics {
                 maximum_width: width.max(self.point_length),
                 line_height: self.letter_height,
             };
-            let image = host.image_size(element, &request, self.text_size);
+            let image = box_size(host.image_size(element, &request, self.text_size));
             let image_height = image.map_or(0.0, |(_, height)| height);
             height += (image_height - self.body.line_height).max(0.0);
         }

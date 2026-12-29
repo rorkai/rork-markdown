@@ -168,7 +168,8 @@ pub trait Host {
     /// Returns the width and the height of the box of an image, or `None` when it shows its
     /// alternative text.
     ///
-    /// `text_size` is that of the [style](DocumentStyle::text_size) of the block.
+    /// A size that is not positive and finite counts as `None`. `text_size` is that of the
+    /// [style](DocumentStyle::text_size) of the block.
     fn image_size(
         &mut self,
         element: &Arc<TextElement>,

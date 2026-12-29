@@ -75,6 +75,8 @@ pub trait Host {
 
     /// Returns the width and the height of the box of an image, or `None` to show its alternative
     /// text.
+    ///
+    /// A size that is not positive and finite counts as `None`.
     fn image_size(&mut self, image: &ImageRequest) -> Option<(f64, f64)>;
 
     /// Lays out a text on one line in a font of the font state, or returns `None` when the
@@ -94,6 +96,13 @@ pub struct ImageRequest {
     pub maximum_width: f64,
     /// The height of a line of letters around the image, in whole points.
     pub line_height: f64,
+}
+
+/// Returns the size of the box of an image, or `None` if the host gave one that is not positive and
+/// finite.
+pub(crate) fn box_size(size: Option<(f64, f64)>) -> Option<(f64, f64)> {
+    let is_length = |length: f64| length > 0.0 && length.is_finite();
+    size.filter(|&(width, height)| is_length(width) && is_length(height))
 }
 
 /// What an element's text depends on besides its records and the style.
