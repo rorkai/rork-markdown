@@ -1,6 +1,10 @@
 package com.rork.markdown.core
 
+import com.rork.markdown.MarkdownImageLoader
 import com.rork.markdown.drawing.DocumentPlaces
+import com.rork.markdown.images.ImageReader
+import com.rork.markdown.images.ImageSizes
+import com.rork.markdown.images.PlacedImage
 import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
 import com.rork.markdown.text.MathFont
@@ -23,6 +27,16 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
 
     /** The threads that lay out the text, which a test replaces to decide when they run. */
     var workers: LayoutWorkers = SharedLayoutWorkers
+
+    /**
+     * The loader that knows the sizes of the images, which a document in a `ViewModel` can outlive.
+     *
+     * The core calls it while it lays out text. Without it, no size is known.
+     */
+    private var imageLoader = WeakReference<MarkdownImageLoader>(null)
+
+    /** Whether images have boxes and not their alternative texts. */
+    private var showsImages = false
 
     /** The height of the text, with estimates for what is not laid out. */
     val height: Int
@@ -95,6 +109,37 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
     fun showWaitingText() {
         call(CoreLibrary::documentShowWaitingText)
     }
+
+    /**
+     * Takes the sizes of the images from a loader, or shows their alternative texts for `null`.
+     *
+     * The images keep their layout if the loader equals the one before.
+     *
+     * @return Whether the text with images needs another layout.
+     */
+    fun setImageLoader(loader: MarkdownImageLoader?): Boolean {
+        val isSame =
+            if (loader == null) !showsImages else showsImages && loader == imageLoader.get()
+        imageLoader = WeakReference(loader)
+        if (isSame) return false
+        showsImages = loader != null
+        call { CoreLibrary.documentShowImages(it, showsImages) }
+        return true
+    }
+
+    /** Shows the alternative texts of the images with an address from the next layout on. */
+    fun imageFailed(source: String) {
+        call { CoreLibrary.documentImageFailed(it, source.encodeToByteArray()) }
+    }
+
+    /** Gives the images that failed their boxes again with the next layout. */
+    fun retryImages() {
+        call(CoreLibrary::documentRetryImages)
+    }
+
+    /** Returns the images with a box in some heights of the latest layout, from top to bottom. */
+    fun images(top: Int, bottom: Int): List<PlacedImage> =
+        ImageReader(call { CoreLibrary.documentImages(it, top, bottom) }).placedImages()
 
     /** Lays out all of the text, and returns its height. */
     fun layout(fonts: FontState, style: DocumentStyle, width: Int): Int =
@@ -238,7 +283,8 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
         val job = LayoutJob(address)
         val document = WeakReference(this)
         val workers = workers
-        workers.run(job::run) {
+        val loader = imageLoader.get()
+        workers.run({ ImageSizes.use(loader, job::run) }) {
             try {
                 document.get()?.install(job)
             } finally {
@@ -262,7 +308,8 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
     private inline fun <T> call(work: (Long) -> T): T {
         checkMainThread()
         try {
-            return work(document.requireAddress())
+            val address = document.requireAddress()
+            return ImageSizes.use(imageLoader.get()) { work(address) }
         } finally {
             Reference.reachabilityFence(this)
         }

@@ -1,6 +1,7 @@
 package com.rork.markdown.core
 
 import android.os.LocaleList
+import com.rork.markdown.images.ImageSizes
 import com.rork.markdown.text.LineBreaks
 import com.rork.markdown.text.MathFont
 import com.rork.markdown.text.SystemFont
@@ -45,4 +46,9 @@ internal object CoreCallbacks {
     /** Returns the offsets in UTF-16 code units where a line can start in a text. */
     @JvmStatic
     fun lineBreaks(text: ByteArray): IntArray = LineBreaks.find(text.decodeToString())
+
+    /** Returns the width and the height of an image in pixels, as [ImageSizes.find] does. */
+    @JvmStatic
+    fun imageSize(image: ByteArray, maxWidth: Int, lineHeight: Int): IntArray =
+        ImageSizes.find(image, maxWidth, lineHeight)
 }

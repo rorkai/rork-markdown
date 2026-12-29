@@ -468,6 +468,12 @@ A drag or a fling past an end stretches what lies on the card, as in the scrolli
 
 The core finds the link or the box of a task under a finger, as [Selection, hit testing and accessibility](#selection-hit-testing-and-accessibility) describes. The view passes it the point and how far the card there is scrolled. The link that the finger landed on opens when the finger lifts, also when text that arrived has moved it. A task counts only while the text up to the end of its marker stays the same. If the app handles a long press or the finger moves away, nothing opens. Whoever writes the text also chooses the address of a link, so the view opens it only in an app that takes links from a web page.
 
+An app gives the view a loader for its images, and without one they show their alternative texts. The core asks the loader for the size of an image while it lays out the text, on the thread that does so. The answer can be that the app does not know the size. The `images` module of the layout crate then sets the box, so that a platform needs no rule of its own. An image that is alone gets the shape 3:2 over the width of its line, up to a height of 320 points. One between words gets a square as high as the letters. The module also remembers the addresses that failed, whose images show their words. The iOS package does not use these rules yet, because its renderer always gives a size or none.
+
+The app hands over each picture as a `Drawable`, as image libraries for Android do. The view fits it into the box and draws it with a render node of its own, so an animated picture draws no text again. A child view for each image was the alternative. The view would then have to place and recycle views of the app, which its text does not need. Only images in the window and up to half a window above and below it load, so all pictures of a long text take no more room than two screens. The view closes the request of an image that leaves this area, and a late answer to it changes nothing.
+
+The canvas of a window throws for a bitmap that takes more than 100 MB, or 150 MB from Android 15 on, unless the device allows more (sources of Android 10, 14, 15 and 16, 2026-12-29). The view then treats the picture as one that failed, so an app that loads a photo in its full size does not crash.
+
 Before each frame, the view lays out the text on the screen on the main thread. Two other threads lay out the rest and start near the screen. A job works on a copy of what it needs, so the document can change or close in the meantime. Results that come after a new width or a new style are dropped. Until a job reaches a text, its height is an estimate.
 
 When the text above the screen gets its exact height, the text on the screen must stay where it is. A `ScrollView` in a fling takes back a move of its position before it draws (Android 14 and 16, 2026-12-27). The view therefore moves its text inside itself at first. Once the text has rested for ten frames, the view takes its whole height, and the scrolling view moves by the same distance in that frame. When several texts in it do so in the same layout, it moves once by all of their distances together.
@@ -480,7 +486,7 @@ An app that draws behind the system bars gives its scrolling view padding at the
 
 A paragraph with more than 8,192 UTF-16 code units of source takes too long for one frame, so its place stays empty until its job is done. On emulators with Android 14 and 16, where jobs took 4 and 12 times as long as usual, no frame of a fling, a far jump or a turn had an empty place in a text with paragraphs of 2,500 or 5,000 characters. With paragraphs of 20,000 characters, a far jump left it empty for 16 frames or more (2026-12-27). The limit of 8,192 comes from these emulators too, and a slow phone can need a lower one.
 
-The view does not do everything yet. In a scrolling layout of Jetpack Compose, the text on the screen moves when text above it gets another height. An image shows its alternative text. TalkBack cannot read the text, and a reader cannot select it.
+The view does not do everything yet. In a scrolling layout of Jetpack Compose, the text on the screen moves when text above it gets another height. TalkBack cannot read the text, and a reader cannot select it.
 
 ## Selection, hit testing and accessibility
 

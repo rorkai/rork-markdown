@@ -1,5 +1,6 @@
 //! The functions behind the Kotlin class `MarkdownDocument`, and the layout of its text.
 
+pub mod images;
 mod text;
 mod touch;
 
@@ -19,6 +20,7 @@ use rork_markdown_layout::document::{
     VisibleAreaOptions,
 };
 use rork_markdown_layout::element_layout::ElementLayouts;
+use rork_markdown_layout::images::ImageSizes;
 
 use crate::card::Card;
 use crate::drawing::{Drawing, Frame, whole};
@@ -132,6 +134,8 @@ struct Document {
     pressed_task: Option<PressedTask>,
     /// Whether the text ever had a formula.
     has_formula: bool,
+    /// What the document knows about its images, or `None` when they show their alternative texts.
+    images: Option<ImageSizes>,
 }
 
 /// The layout of a document at one width and in one style.
@@ -158,6 +162,7 @@ impl Document {
             running: None,
             pressed_task: None,
             has_formula: false,
+            images: None,
         }
     }
 
@@ -280,7 +285,7 @@ impl Document {
 
     /// Drops the layout for one in a style, which the first layout of the document does at a width.
     fn start_over(&mut self, fonts: &FontState, sizes: &Sizes, width: f64) -> Result<(), Failure> {
-        let elements = Elements::new(fonts, sizes).ok_or_else(|| {
+        let elements = Elements::new(fonts, sizes, self.images.clone()).ok_or_else(|| {
             Failure::IllegalState("The core cannot read the fonts of the system.".to_owned())
         })?;
         if let Some(shown) = &mut self.shown {

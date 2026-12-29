@@ -1,0 +1,158 @@
+//! The images of a document, which the app loads once their boxes come near the window.
+
+use std::ops::Range;
+
+use rork_markdown_layout::element_layout::ElementLayouts;
+use rork_markdown_layout::images::ImageSizes;
+
+use super::{Document, count, text, with_document};
+use crate::call;
+use crate::drawing::whole;
+use crate::jni::{NativeMethod, RawEnvironment, Reference};
+
+/// Returns the functions that `CoreLibrary` declares for the images of a document.
+pub fn functions() -> [NativeMethod; 4] {
+    [
+        NativeMethod::new(c"documentShowImages", c"(JZ)V", show as *const _),
+        NativeMethod::new(c"documentImageFailed", c"(J[B)V", did_fail as *const _),
+        NativeMethod::new(c"documentRetryImages", c"(J)V", retry as *const _),
+        NativeMethod::new(c"documentImages", c"(JII)[B", places as *const _),
+    ]
+}
+
+impl Document {
+    /// Gives every image a box, or shows the alternative texts of all of them.
+    ///
+    /// The app then sizes its images in another way, so the document forgets which ones failed.
+    fn show_images(&mut self, shows_images: bool) {
+        self.images = shows_images.then(ImageSizes::default);
+        self.follow_images();
+    }
+
+    /// Shows the alternative texts of the images with an address from now on.
+    fn image_failed(&mut self, source: &str) {
+        if self
+            .images
+            .as_mut()
+            .is_some_and(|images| images.fail(source))
+        {
+            self.follow_images();
+        }
+    }
+
+    /// Gives the images that failed their boxes again.
+    fn retry_images(&mut self) {
+        let images = self.images.as_mut();
+        if images.is_some_and(ImageSizes::forget_failures) {
+            self.follow_images();
+        }
+    }
+
+    /// Lets the paragraphs with images wait for another layout.
+    fn follow_images(&mut self) {
+        if let Some(shown) = &mut self.shown {
+            shown.elements.set_images(self.images.clone());
+            let mut elements = ElementLayouts::new(&mut shown.elements);
+            let change = shown.layout.images_changed(&mut elements);
+            shown.follow(change);
+        }
+    }
+
+    /// Returns the images whose boxes overlap some heights, from top to bottom.
+    ///
+    /// Their number comes first in 32 bits, with its highest byte first. Then follow the bytes of
+    /// each [`PlacedImage`](crate::images::PlacedImage).
+    fn image_places(&self, heights: Range<f64>) -> Vec<u8> {
+        let mut images = Vec::new();
+        let mut found = 0;
+        if let Some(shown) = &self.shown {
+            for place in shown.layout.fragments(heights.clone()) {
+                let top = f64::from(whole(place.top));
+                for image in &place.fragment.value.images {
+                    let frame = image.frame;
+                    if top + frame.top < heights.end && top + frame.bottom > heights.start {
+                        image.write(place.id.block, place.top, &mut images);
+                        found += 1;
+                    }
+                }
+            }
+        }
+        let mut bytes = count(found).to_be_bytes().to_vec();
+        bytes.extend(images);
+        bytes
+    }
+}
+
+/// Sets whether a document shows images, as [`Document::show_images`] describes it.
+unsafe extern "system" fn show(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+    shows_images: bool,
+) {
+    // SAFETY: The virtual machine passes the environment of the thread, and `MarkdownDocument` a
+    // document that it has not freed and that no other call uses.
+    unsafe {
+        call(environment, |_| {
+            with_document(document, |document| {
+                document.show_images(shows_images);
+                Ok(())
+            })
+        });
+    }
+}
+
+/// Notes that the picture at an address cannot be shown.
+unsafe extern "system" fn did_fail(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+    source: Reference,
+) {
+    // SAFETY: As in `show`.
+    unsafe {
+        call(environment, |environment| {
+            let source = text::read(environment, source)?;
+            with_document(document, |document| {
+                document.image_failed(&source);
+                Ok(())
+            })
+        });
+    }
+}
+
+/// Lets the app load the images again that failed.
+unsafe extern "system" fn retry(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+) {
+    // SAFETY: As in `show`.
+    unsafe {
+        call(environment, |_| {
+            with_document(document, |document| {
+                document.retry_images();
+                Ok(())
+            })
+        });
+    }
+}
+
+/// Returns the images in some heights, as [`Document::image_places`] describes them.
+unsafe extern "system" fn places(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+    top: i32,
+    bottom: i32,
+) -> Reference {
+    // SAFETY: As in `show`.
+    unsafe {
+        call(environment, |environment| {
+            with_document(document, |document| {
+                let heights = f64::from(top)..f64::from(bottom);
+                environment.byte_array(&document.image_places(heights))
+            })
+        })
+    }
+}

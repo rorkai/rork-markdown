@@ -1,0 +1,438 @@
+package com.rork.markdown
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Size
+import android.view.MotionEvent
+import android.view.View
+import com.rork.markdown.core.LayoutWorkers
+import com.rork.markdown.images.LoadedImage
+import com.rork.markdown.images.PlacedImage
+import kotlin.concurrent.thread
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+
+/** Shows images whose pictures the tests hand over themselves. */
+internal class ImagesTest {
+    private val loader = TestLoader()
+
+    @Before
+    fun skipVersionsWithoutText() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+    }
+
+    /** At this density, 320 dp are 320 pixels. */
+    @Test
+    fun aBoxHasTheSizeThatTheAppKnowsOrThatOfAnUnknownPicture() = onMainThread {
+        loader.sizes["known"] = Size(300, 100)
+        loader.sizes["wide"] = Size(2 * VIEW_WIDTH, 200)
+        loader.sizes["none"] = Size(0, 0)
+        val text =
+            "![](known)\n\n![](wide)\n\n![](unknown)\n\nText ![](letter) text\n\n- ![](item)\n\n" +
+                "![Words](none)\n\n| ![Cell](cell) |\n| - |"
+        val view = brightView(densityDpi = 160)
+        view.document = MarkdownDocument(text)
+        assertEquals(emptyList(), view.layoutAt().boxes())
+        view.imageLoader = loader
+        val boxes = view.layoutAt().boxes().associate { it.image.source to it.frame }
+        assertEquals(listOf("known", "wide", "unknown", "letter", "item"), boxes.keys.toList())
+        assertEquals(300 to 100, boxes.getValue("known").size)
+        assertEquals(VIEW_WIDTH to 100, boxes.getValue("wide").size)
+        assertEquals(480 to 320, boxes.getValue("unknown").size)
+        val (width, height) = boxes.getValue("letter").size
+        assertEquals(width, height)
+        assertTrue(width in 14..24, "The letters are $width pixels high.")
+        assertEquals(480, boxes.getValue("item").width())
+        assertTrue(boxes.getValue("item").left > 0)
+        assertTrue(loader.loads.isEmpty())
+
+        view.imageLoader = null
+        assertEquals(emptyList(), view.layoutAt().boxes())
+    }
+
+    @Test
+    fun theAppGetsWhatTheTextSaysAboutAnImage() = onMainThread {
+        val view = brightView().apply { imageLoader = loader }
+        view.document = MarkdownDocument("[![A *red* bridge](a\\)b \"At dawn\")](/trip) ![](b)")
+        val images = view.layoutAt().boxes().map { it.image }
+        assertEquals(
+            listOf(
+                MarkdownImage("a)b", "A red bridge", "At dawn", "/trip"),
+                MarkdownImage("b", ""),
+            ),
+            images,
+        )
+    }
+
+    @Test
+    fun onlyImagesNearTheWindowLoad() {
+        val view = viewInWindow((0 until 60).joinToString("\n\n") { "Text $it\n\n![]($it)" })
+        TestScreen(view).use { screen ->
+            for (place in listOf(0, view.height / 2, view.height, 0)) {
+                screen.frame { screen.scrollView.scrollTo(0, place) }
+                screen.rest()
+                screen.onScreen {
+                    val window = view.window()
+                    window.inset(0, -window.height() / 2)
+                    val expected = view.boxes().filter { Rect.intersects(it.frame, window) }
+                    assertTrue(expected.size in 2..30, "${expected.size} images are near.")
+                    assertEquals(expected.map { it.image.source }.toSet(), loader.open.toSet())
+                    assertEquals(expected.size, loader.open.size)
+                }
+            }
+            screen.frame { screen.removeViews() }
+            screen.onScreen { assertEquals(emptyList(), loader.open) }
+        }
+    }
+
+    /** The images in the window come before those around it. */
+    @Test
+    fun imagesInTheWindowLoadFirst() {
+        val view = viewInWindow((0 until 60).joinToString("\n\n") { "![]($it)" })
+        TestScreen(view).use { screen ->
+            screen.rest()
+            screen.onScreen { loader.loads.clear() }
+            screen.frame { screen.scrollView.scrollTo(0, view.height / 2) }
+            screen.onScreen {
+                val first = loader.loads.first().image.source
+                val box = view.boxes().single { it.image.source == first }.frame
+                assertTrue(Rect.intersects(box, view.window()))
+            }
+        }
+    }
+
+    @Test
+    fun aRowThatShowsAnotherTextNeverShowsTheImageOfTheFirst() {
+        val view = viewInWindow("![](first)")
+        TestScreen(view).use { screen ->
+            screen.frame { view.document = MarkdownDocument("![](second)") }
+            screen.rest()
+            screen.onScreen {
+                val (first, second) = loader.loads
+                assertTrue(first.isClosed)
+                assertFalse(second.isClosed)
+                first.target.drawable = picture(Color.RED)
+                first.target.showAlternativeText()
+                second.target.drawable = picture(Color.BLUE)
+            }
+            screen.rest()
+            val colors = screen.pictureOf(view).colors()
+            assertTrue(Color.BLUE in colors)
+            assertFalse(Color.RED in colors)
+            assertEquals(1, screen.onScreen { view.boxes().size })
+        }
+    }
+
+    /** The app can have the picture in memory, and then no frame shows an empty box. */
+    @Test
+    fun aPictureFromMemoryIsInTheFirstFrame() {
+        val drawings = mutableListOf<Int>()
+        val picture =
+            object : ColorDrawable(Color.RED) {
+                var count = 0
+
+                override fun draw(canvas: Canvas) {
+                    count++
+                    super.draw(canvas)
+                }
+            }
+        loader.onLoad = { it.target.drawable = picture }
+        val view = viewInWindow("![](image)")
+        TestScreen().use { screen ->
+            screen.afterDrawing = { drawings += picture.count }
+            screen.show { it.scrollViewOf(view) }
+            screen.onScreen { assertEquals(1, drawings.first()) }
+        }
+    }
+
+    @Test
+    fun aPictureKeepsItsShapeInTheMiddleOfTheBox() {
+        loader.sizes["image"] = Size(300, 100)
+        val view = viewInWindow("Text\n\n![](image)")
+        TestScreen(view).use { screen ->
+            screen.onScreen { loader.loads.single().target.drawable = picture(Color.RED, 50, 50) }
+            screen.rest()
+            val box = screen.onScreen { view.boxes().single().frame }
+            val expected = Rect(box.left + 100, box.top, box.left + 200, box.bottom)
+            assertEquals(expected, screen.pictureOf(view).areaOf(Color.RED))
+            assertEquals(expected, screen.onScreen { view.picture() }.areaOf(Color.RED))
+        }
+    }
+
+    @Test
+    fun aFailedImageShowsItsWordsUntilTheAppTriesAgain() {
+        val view = viewInWindow("![Words](image)\n\n![Other](other)")
+        TestScreen(view).use { screen ->
+            screen.rest()
+            val height = view.height
+            screen.frame { loader.loads.first().target.showAlternativeText() }
+            screen.rest()
+            assertEquals(listOf("other"), screen.onScreen { loader.open })
+            assertEquals(listOf("other"), screen.onScreen { view.boxes().map { it.image.source } })
+            assertTrue(view.height < height)
+
+            val next = screen.onScreen { viewWith("") }
+            screen.show {
+                next.document = view.document
+                it.scrollViewOf(next)
+            }
+            screen.rest()
+            assertEquals(2, screen.onScreen { loader.loads.count { it.image.source == "other" } })
+            assertEquals(1, screen.onScreen { loader.loads.count { it.image.source == "image" } })
+
+            screen.frame { next.retryFailedImages() }
+            screen.rest()
+            assertEquals(setOf("image", "other"), screen.onScreen { loader.open.toSet() })
+            assertEquals(height, next.height)
+        }
+    }
+
+    /** The app can find out within the call that it cannot load an image, or lose its document. */
+    @Test
+    fun aLoaderCanFailOrCloseTheDocumentAtOnce() {
+        val view = viewInWindow("![Words](image)\n\n![](other)")
+        loader.onLoad = { if (it.image.source == "image") it.target.showAlternativeText() }
+        TestScreen(view).use { screen ->
+            screen.rest()
+            assertEquals(listOf("other"), screen.onScreen { loader.open })
+            loader.onLoad = { view.document!!.close() }
+            screen.frame { view.document = MarkdownDocument("![](image)\n\n![](other)") }
+            screen.rest()
+            assertEquals(emptyList(), screen.onScreen { loader.open })
+            assertEquals(3, screen.onScreen { loader.loads.size })
+        }
+    }
+
+    /** Android throws for a bitmap of this size, which takes 432 MB, when a window draws it. */
+    @Test
+    fun aBitmapThatIsTooLargeShowsTheWords() {
+        val view = viewInWindow("![Words](large)\n\n![](small)")
+        TestScreen(view).use { screen ->
+            val bitmap = Bitmap.createBitmap(12_000, 9_000, Bitmap.Config.ARGB_8888)
+            screen.frame {
+                val (large, small) = loader.loads
+                large.target.drawable = BitmapDrawable(view.resources, bitmap)
+                small.target.drawable = picture(Color.RED)
+            }
+            screen.rest()
+            assertEquals(listOf("small"), screen.onScreen { loader.open })
+            assertEquals(listOf("small"), screen.onScreen { view.boxes().map { it.image.source } })
+            assertTrue(Color.RED in screen.pictureOf(view).colors())
+        }
+    }
+
+    @Test
+    fun aMistakeInADrawableReachesTheApp() = onMainThread {
+        val broken =
+            object : ColorDrawable() {
+                override fun draw(canvas: Canvas) = throw IllegalStateException("Broken")
+            }
+        val view = viewWith("![](image)").layoutAt()
+        val image = view.boxes().single()
+        val loaded = LoadedImage(image.image, image.frame, true, {}, {})
+        loaded.drawable = broken
+        val canvas = Canvas(Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888))
+        assertFailsWith<IllegalStateException> { loaded.draw(canvas) }
+    }
+
+    /** The picture was loaded for a smaller box, so a larger one needs another. */
+    @Test
+    fun aLargerBoxLoadsItsImageAgainAndASmallerOneDoesNot() {
+        val view = viewInWindow("![](image)")
+        TestScreen(view).use { screen ->
+            for ((width, count) in listOf(VIEW_WIDTH / 2 to 1, VIEW_WIDTH to 1, 1_000 to 2)) {
+                screen.frame { screen.setWidth(width) }
+                screen.rest()
+                assertEquals(count, screen.onScreen { loader.loads.size })
+                assertEquals(1, screen.onScreen { loader.open.size })
+            }
+        }
+    }
+
+    @Test
+    fun aTapOnAnImageOpensTheLinkAroundIt() = onMainThread {
+        val uris = mutableListOf<Uri>()
+        val view = viewWith("[![Words](image)](https://example.com/trip)").layoutAt()
+        view.setOnLinkClickListener { _, uri -> uris.add(uri) }
+        val box = view.boxes().single().frame
+        val time = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val (x, y) = box.exactCenterX() to box.exactCenterY()
+            view.dispatchTouchEvent(MotionEvent.obtain(time, time, action, x, y, 0))
+        }
+        assertEquals(listOf(Uri.parse("https://example.com/trip")), uris)
+    }
+
+    @Test
+    fun anAnimationRunsWhileTheReaderCanSeeTheView() {
+        val animation =
+            object : ColorDrawable(Color.RED), Animatable {
+                var isOn = false
+
+                override fun start() {
+                    isOn = true
+                }
+
+                override fun stop() {
+                    isOn = false
+                }
+
+                override fun isRunning(): Boolean = isOn
+            }
+        loader.onLoad = { it.target.drawable = animation }
+        val view = viewInWindow("![](image)")
+        TestScreen(view).use { screen ->
+            assertTrue(screen.onScreen { animation.isOn })
+            screen.frame { screen.scrollView.visibility = View.INVISIBLE }
+            assertFalse(screen.onScreen { animation.isOn })
+            screen.frame { screen.scrollView.visibility = View.VISIBLE }
+            assertTrue(screen.onScreen { animation.isOn })
+            screen.frame { screen.removeViews() }
+            assertFalse(screen.onScreen { animation.isOn })
+        }
+    }
+
+    /** A row that gets another view with the same loader keeps the layout of its text. */
+    @Test
+    fun onlyAnotherLoaderSizesTheImagesAgain() {
+        val view = viewInWindow("![](image)")
+        TestScreen(view).use { screen ->
+            val asked = screen.onScreen { loader.askedSizes }
+            screen.frame { view.imageLoader = TestLoader(loader.name) }
+            screen.rest()
+            assertEquals(asked, screen.onScreen { loader.askedSizes })
+            val other = TestLoader("other").apply { sizes["image"] = Size(200, 100) }
+            screen.frame { view.imageLoader = other }
+            screen.rest()
+            assertEquals(200 to 100, screen.onScreen { view.boxes().single().frame.size })
+            assertEquals(emptyList(), screen.onScreen { loader.open })
+            assertEquals(listOf("image"), screen.onScreen { other.open })
+        }
+    }
+
+    @Test
+    fun aWorkerAsksTheLoaderForSizes() {
+        val threads = mutableSetOf<Thread>()
+        val sizes =
+            object : MarkdownImageLoader {
+                override fun size(image: MarkdownImage, maxWidth: Int, lineHeight: Int): Size {
+                    synchronized(threads) { threads += Thread.currentThread() }
+                    return Size(200, 100)
+                }
+
+                override fun load(image: MarkdownImage, target: MarkdownImageTarget) = null
+            }
+        val view = viewInWindow((0 until 300).joinToString("\n\n") { "Text\n\n![]($it)" }, sizes)
+        TestScreen(view).use { screen ->
+            screen.rest()
+            assertTrue(screen.onScreen { view.boxes().all { it.frame.size == 200 to 100 } })
+            assertEquals(300, screen.onScreen { view.boxes().size })
+            assertTrue(synchronized(threads) { threads.size } > 1)
+        }
+    }
+
+    private fun viewWith(text: String, images: MarkdownImageLoader = loader): MarkdownView =
+        brightView().apply {
+            document = MarkdownDocument(text).withWorkers(ThreadedWorkers)
+            imageLoader = images
+        }
+
+    /** Creates a view as [viewWith] does, for a test that steps through the frames of a window. */
+    private fun viewInWindow(text: String, images: MarkdownImageLoader = loader): MarkdownView {
+        lateinit var view: MarkdownView
+        onMainThread { view = viewWith(text, images) }
+        return view
+    }
+
+    private fun MarkdownView.boxes(): List<PlacedImage> =
+        document!!.core.let { it.images(0, it.height + 1) }
+
+    /** Returns the part of the view that the window covers. */
+    private fun MarkdownView.window(): Rect {
+        val top = -IntArray(2).also(::getLocationInWindow)[1]
+        return Rect(0, top, width, top + rootView.height)
+    }
+
+    private val Rect.size: Pair<Int, Int>
+        get() = width() to height()
+
+    private fun picture(color: Int, width: Int = 30, height: Int = 20): Drawable =
+        GradientDrawable().apply {
+            setColor(color)
+            setSize(width, height)
+        }
+
+    private fun Bitmap.areaOf(color: Int): Rect {
+        val area = Rect()
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                if (getPixel(x, y) == color) area.union(Rect(x, y, x + 1, y + 1))
+            }
+        }
+        return area
+    }
+
+    /** Lays out text on a new thread for which the main thread waits, so that no test has to. */
+    private object ThreadedWorkers : LayoutWorkers {
+        override fun run(work: () -> Unit) = work()
+
+        override fun run(work: () -> Unit, followUp: () -> Unit) {
+            thread(block = work).join()
+            Handler(Looper.getMainLooper()).post(followUp)
+        }
+    }
+}
+
+/** A loader whose images wait until a test answers them. */
+private class TestLoader(val name: String = "loader") : MarkdownImageLoader {
+    class Load(val image: MarkdownImage, val target: MarkdownImageTarget) {
+        var isClosed = false
+    }
+
+    val sizes = HashMap<String, Size>()
+    val loads = mutableListOf<Load>()
+    var onLoad: (Load) -> Unit = {}
+
+    /** How often the text asked for the size of an image. */
+    var askedSizes = 0
+
+    /** The addresses of the images that load or show, in the order of their start. */
+    val open: List<String>
+        get() = loads.filter { !it.isClosed }.map { it.image.source }
+
+    override fun size(image: MarkdownImage, maxWidth: Int, lineHeight: Int): Size? {
+        synchronized(this) { askedSizes++ }
+        return sizes[image.source]
+    }
+
+    override fun load(image: MarkdownImage, target: MarkdownImageTarget): AutoCloseable {
+        val load = Load(image, target)
+        loads += load
+        onLoad(load)
+        return AutoCloseable {
+            check(!load.isClosed) { "The view closed an image twice." }
+            load.isClosed = true
+        }
+    }
+
+    override fun equals(other: Any?): Boolean = other is TestLoader && other.name == name
+
+    override fun hashCode(): Int = name.hashCode()
+}

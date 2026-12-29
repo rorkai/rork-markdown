@@ -100,7 +100,7 @@ pub struct Sizes {
     pub card_border: f64,
     pub cell_padding: Padding,
     /// The number of pixels in a density-independent pixel (dp).
-    density: f64,
+    pub density: f64,
 }
 
 impl Sizes {

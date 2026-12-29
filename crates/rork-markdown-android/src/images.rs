@@ -1,0 +1,154 @@
+//! The images of a document, whose sizes and pictures come from the app.
+
+use std::sync::Arc;
+
+use rork_markdown_layout::block_text::ImageRequest;
+use rork_markdown_layout::content::TextElement;
+use rork_markdown_layout::font_state::{CheckedLineGroups, ElementLayout};
+use rork_markdown_layout::geometry::LineGroups;
+use rork_markdown_layout::images::{Image, ImageSizes};
+
+use crate::callbacks;
+use crate::drawing::{self, Frame, whole};
+
+/// The images of the element that is laid out, in a document that shows images.
+#[derive(Clone, Default)]
+pub struct Images {
+    sizes: ImageSizes,
+    /// The element whose images were read last.
+    read: Option<(Arc<TextElement>, Arc<[Image]>)>,
+}
+
+impl Images {
+    pub fn new(sizes: ImageSizes) -> Self {
+        Self { sizes, read: None }
+    }
+
+    /// Reads the images of an element, for which [`box_of`](Self::box_of) then answers.
+    pub fn read(&mut self, element: &Arc<TextElement>) {
+        let earlier = self.read.as_ref();
+        if earlier.is_some_and(|(earlier, _)| Arc::ptr_eq(earlier, element)) {
+            return;
+        }
+        let images = if element.has_images {
+            Image::all_in(element).into()
+        } else {
+            Arc::default()
+        };
+        self.read = Some((Arc::clone(element), images));
+    }
+
+    /// Returns the images of the element that was read last, in the order of the text.
+    pub fn all(&self) -> &[Image] {
+        self.read.as_ref().map_or(&[], |(_, images)| images)
+    }
+
+    /// Returns the width and the height in pixels of the box of an image, or `None` to show its
+    /// alternative text.
+    ///
+    /// `density` is the number of pixels in a density-independent pixel.
+    pub fn box_of(&self, request: &ImageRequest, density: f64) -> Option<(f64, f64)> {
+        let images = self.all();
+        let index = images.binary_search_by_key(&request.record, |image| image.record);
+        let image = &images[index.ok()?];
+        self.sizes.box_of(image, request, density, || {
+            callbacks::image_size(&bytes(image), request)
+        })
+    }
+}
+
+/// An image that has a box in an element.
+#[derive(Clone)]
+pub struct PlacedImage {
+    pub image: Image,
+    /// The box in whole pixels from the top left corner of the element.
+    pub frame: Frame,
+}
+
+impl PlacedImage {
+    /// Returns those of some images that have a box in the layout of their element.
+    ///
+    /// `groups` are the line groups of the element's paragraphs.
+    pub fn all_in(
+        images: &[Image],
+        layout: &ElementLayout,
+        groups: &[CheckedLineGroups<'_>],
+    ) -> Box<[Self]> {
+        let mut placed = Vec::new();
+        if images.is_empty() {
+            return Box::default();
+        }
+        for line in &layout.fragment.lines {
+            for (group, index) in drawing::parts(line) {
+                let Some(group) = groups[line.paragraph].group(group) else {
+                    continue;
+                };
+                let Some(part) = group.line(index) else {
+                    continue;
+                };
+                let boxes = group.inline_boxes_of(&part);
+                for inline_box in boxes.filter(|inline_box| inline_box.is_attachment) {
+                    let offset = inline_box.object_id;
+                    let Ok(index) = images.binary_search_by_key(&offset, |image| image.offset)
+                    else {
+                        continue;
+                    };
+                    let left = (f64::from(inline_box.left) + line.x_offset).round();
+                    let top = (line.baseline - f64::from(inline_box.height)).round();
+                    let width = f64::from(inline_box.right - inline_box.left);
+                    let height = f64::from(inline_box.height + inline_box.depth);
+                    placed.push(Self {
+                        image: images[index].clone(),
+                        frame: Frame {
+                            left,
+                            top,
+                            right: left + width.round().max(1.0),
+                            bottom: top + height.round().max(1.0),
+                        },
+                    });
+                }
+            }
+        }
+        placed.into()
+    }
+
+    /// Adds the image to some bytes, in an element that starts at a height of the document.
+    ///
+    /// Every number starts with its highest byte and has 32 bits, except for the id of the block,
+    /// which comes first and has 64. The offset of the image in the source text and the left, top,
+    /// right and bottom edge of its box follow, and then its [`bytes`].
+    pub fn write(&self, block: u64, top: f64, to: &mut Vec<u8>) {
+        to.extend(block.to_be_bytes());
+        to.extend(self.image.offset.to_be_bytes());
+        let frame = self.frame;
+        let top = f64::from(whole(top));
+        for edge in [frame.left, top + frame.top, frame.right, top + frame.bottom] {
+            to.extend(whole(edge).to_be_bytes());
+        }
+        to.extend(bytes(&self.image));
+    }
+}
+
+/// Returns what the Kotlin class `ImageReader` reads as an image.
+///
+/// The first byte is 1 for an image that is alone and otherwise 0. The address, the title, the
+/// alternative text and the destination of the link follow. Each starts with the number of its bytes
+/// in UTF-8, which has 32 bits and starts with its highest byte. The number is -1 for a text that
+/// the image does not have.
+fn bytes(image: &Image) -> Vec<u8> {
+    let mut bytes = vec![image.is_alone.into()];
+    let texts = [
+        Some(&image.source),
+        image.title.as_ref(),
+        Some(&image.alternative_text),
+        image.link_destination.as_ref(),
+    ];
+    for text in texts {
+        let length = text.map_or(-1, |text| i32::try_from(text.len()).unwrap_or(0));
+        bytes.extend(length.to_be_bytes());
+        if let Some(text) = text.filter(|_| length > 0) {
+            bytes.extend(text.as_bytes());
+        }
+    }
+    bytes
+}

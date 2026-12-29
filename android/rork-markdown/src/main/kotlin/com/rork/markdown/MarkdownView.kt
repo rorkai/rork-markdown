@@ -26,6 +26,7 @@ import com.rork.markdown.frames.FirstLayoutTime
 import com.rork.markdown.frames.ReaderPlace
 import com.rork.markdown.frames.ScrollAnchor
 import com.rork.markdown.frames.SkippedFrames
+import com.rork.markdown.images.DocumentImages
 import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
 import com.rork.markdown.text.MathFont
@@ -88,8 +89,11 @@ import kotlin.math.min
  * boxes of tasks such as `- [ ] Buy milk` react to a tap once the app sets a listener with
  * [setOnTaskClickListener].
  *
- * Images show their alternative text so far. TalkBack cannot read the text yet, and a reader cannot
- * select it.
+ * An image shows its alternative text unless the app sets an [imageLoader]. The view asks the loader
+ * for a picture when the image comes near the window, and lets go of it when the image is far away
+ * again.
+ *
+ * TalkBack cannot read the text yet, and a reader cannot select it.
  *
  * On Android 10 and 11 the view does not draw its text yet. It takes the room that the text needs
  * and stays empty there. The view draws single glyphs, which Android allows from version 12 on.
@@ -121,6 +125,7 @@ public class MarkdownView @JvmOverloads constructor(
     private val scrollAnchor = ScrollAnchor(this)
     private val cardScroll = CardScroll(this)
     private val textTaps = TextTaps(this)
+    private val images = DocumentImages({ invalidate() }, ::showAlternativeText)
     private val afterLayout = ViewTreeObserver.OnGlobalLayoutListener(::finishLayout)
     private val beforeDrawing = ViewTreeObserver.OnPreDrawListener(::prepareFrame)
 
@@ -189,12 +194,48 @@ public class MarkdownView @JvmOverloads constructor(
             if (isAttachedToWindow) field?.earlierStart = null
             cardScroll.reset()
             textTaps.leave()
+            images.clear()
             field?.leave(this)
             field = value
             value?.moveTo(this)
             findStart()
             measureAgain()
         }
+
+    /**
+     * Loads the images of the text, or `null` to show their alternative texts, as at first.
+     *
+     * Images load only while the view is in a window. A loader that equals the one before changes
+     * nothing. With another one, the document sizes its images again and forgets which of them
+     * failed.
+     */
+    public var imageLoader: MarkdownImageLoader? = null
+        get() {
+            checkMainThread()
+            return field
+        }
+        set(value) {
+            checkMainThread()
+            if (value == field) return
+            field = value
+            images.clear()
+            if (document?.core?.setImageLoader(value) == true) onTextChanged()
+            invalidate()
+        }
+
+    /**
+     * Loads the images again that failed, for example when the network is back.
+     *
+     * Those are the images for which [MarkdownImageTarget.showAlternativeText] was called and those
+     * that Android could not draw. They get their boxes back first.
+     */
+    public fun retryFailedImages() {
+        checkMainThread()
+        images.forgetFailures()
+        document?.core?.retryImages()
+        onTextChanged()
+        invalidate()
+    }
 
     /**
      * Sets what a tap on a link does, or `null` to let the view open every link.
@@ -352,6 +393,8 @@ public class MarkdownView @JvmOverloads constructor(
         drawChanges(core)
         followWindow(core)
         core.startJob()
+        val loader = imageLoader
+        if (loader != null && drawsText) images.follow(core, loader, windowHeights())
         return fits || !SkippedFrames.skip(this)
     }
 
@@ -389,6 +432,7 @@ public class MarkdownView @JvmOverloads constructor(
             if (isUnfinished) postInvalidateOnAnimation()
             cardScroll.drawBar(offsets, core.height, canvas)
         }
+        images.draw(canvas)
         canvas.restoreToCount(save)
     }
 
@@ -442,6 +486,12 @@ public class MarkdownView @JvmOverloads constructor(
     /** Moves the card that a fling scrolls, because the view itself never scrolls. */
     override fun computeScroll() {
         cardScroll.continueFling()
+    }
+
+    /** Stops the animations of images while the reader cannot see the view. */
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        images.isVisible = isVisible
     }
 
     /** Whether the view shows its text, which takes Android 12 and room beside the padding. */
@@ -507,6 +557,7 @@ public class MarkdownView @JvmOverloads constructor(
         }
         placeBeforeLayout = null
         scrollAnchor.reset()
+        images.clear()
         renderer = null
         isMeasured = false
         forceLayout()
@@ -516,6 +567,12 @@ public class MarkdownView @JvmOverloads constructor(
     override fun onConfigurationChanged(newConfig: Configuration?) {
         super.onConfigurationChanged(newConfig)
         readSettings()
+    }
+
+    /** Shows the words of an image whose picture cannot be shown, after the next layout. */
+    private fun showAlternativeText(image: MarkdownImage) {
+        document?.core?.imageFailed(image.source)
+        onTextChanged()
     }
 
     private fun readSettings() {

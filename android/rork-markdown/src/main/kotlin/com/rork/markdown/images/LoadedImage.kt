@@ -1,0 +1,210 @@
+package com.rork.markdown.images
+
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.graphics.RenderNode
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.Drawable
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import com.rork.markdown.MarkdownImage
+import com.rork.markdown.MarkdownImageLoader
+import com.rork.markdown.MarkdownImageTarget
+import com.rork.markdown.core.checkMainThread
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * An image near the window with its picture, once the app loaded that.
+ *
+ * It draws the picture into a render node of its own, so that an animated picture draws only itself
+ * again and a picture that the canvas refuses takes nothing else along.
+ *
+ * @param isVisible Whether the reader can see the view, without which an animation stops.
+ * @param onChanged Runs when the picture looks different, so that the view has to draw it.
+ * @param onFailed Runs once the image has to show its alternative text.
+ */
+internal class LoadedImage(
+    val image: MarkdownImage,
+    private var frame: Rect,
+    private var isVisible: Boolean,
+    private val onChanged: () -> Unit,
+    private val onFailed: (MarkdownImage) -> Unit,
+) : MarkdownImageTarget, AutoCloseable {
+    override val maxWidth: Int = frame.width()
+    override val maxHeight: Int = frame.height()
+
+    /** Whether the image shows its alternative text as soon as the text has another layout. */
+    var hasFailed = false
+        private set
+
+    /** Whether the target ignores what it gets. */
+    var isClosed = false
+        private set
+
+    private var request: AutoCloseable? = null
+    private val node = RenderNode("MarkdownImage")
+    private var isRecorded = false
+    private val handler = Handler(Looper.getMainLooper())
+
+    /** What the picture asks for, which holds only a weak reference to it. */
+    private val callback =
+        object : Drawable.Callback {
+            override fun invalidateDrawable(who: Drawable) = change()
+
+            override fun scheduleDrawable(who: Drawable, what: Runnable, time: Long) {
+                handler.postAtTime(what, who, time)
+            }
+
+            override fun unscheduleDrawable(who: Drawable, what: Runnable) {
+                handler.removeCallbacks(what, who)
+            }
+        }
+
+    override var drawable: Drawable? = null
+        get() {
+            checkMainThread()
+            return field
+        }
+        set(value) {
+            checkMainThread()
+            if (isClosed) return
+            field?.let(::letGo)
+            field = value
+            if (value != null) {
+                value.callback = callback
+                fit(value)
+                play(value)
+            }
+            change()
+        }
+
+    /** Asks the app for the picture. */
+    fun load(loader: MarkdownImageLoader) {
+        val request = loader.load(image, this)
+        if (isClosed) request?.close() else this.request = request
+    }
+
+    /**
+     * Moves the image to a box of another layout, and returns whether its picture is large enough
+     * for that and has the same address.
+     */
+    fun moveTo(place: PlacedImage): Boolean {
+        val next = place.frame
+        val isSame = place.image.source == image.source
+        if (!isSame || next.width() > maxWidth || next.height() > maxHeight) return false
+        val hasNewSize = next.width() != frame.width() || next.height() != frame.height()
+        frame = next
+        if (hasNewSize) {
+            drawable?.let(::fit)
+            isRecorded = false
+        }
+        return true
+    }
+
+    /** Starts or stops an animation when the reader can see the view again or no longer. */
+    fun setVisible(isVisible: Boolean) {
+        this.isVisible = isVisible
+        drawable?.let(::play)
+    }
+
+    /**
+     * Draws the picture in the box, on a canvas that starts at the top left corner of the text.
+     *
+     * The canvas of a window throws for a bitmap that takes too much memory, and it does so with a
+     * plain [RuntimeException]. The image then fails. Any other exception is a mistake in the
+     * drawable of the app and goes on.
+     */
+    fun draw(canvas: Canvas) {
+        val drawable = drawable ?: return
+        val save = canvas.save()
+        canvas.translate(frame.left.toFloat(), frame.top.toFloat())
+        try {
+            if (canvas.isHardwareAccelerated) {
+                if (!isRecorded || !node.hasDisplayList()) record(drawable)
+                canvas.drawRenderNode(node)
+            } else {
+                drawable.draw(canvas)
+            }
+        } catch (exception: RuntimeException) {
+            if (exception.javaClass != RuntimeException::class.java) throw exception
+            refuse(drawable, exception)
+        } finally {
+            canvas.restoreToCount(save)
+        }
+    }
+
+    override fun showAlternativeText() {
+        checkMainThread()
+        if (isClosed) return
+        hasFailed = true
+        close()
+        onFailed(image)
+    }
+
+    /** Lets go of the picture and ends the work of the app for it. Closing it again does nothing. */
+    override fun close() {
+        if (isClosed) return
+        drawable = null
+        isClosed = true
+        request?.close()
+        request = null
+    }
+
+    private fun change() {
+        isRecorded = false
+        if (drawable == null) node.discardDisplayList()
+        onChanged()
+    }
+
+    private fun record(drawable: Drawable) {
+        node.setPosition(0, 0, frame.width(), frame.height())
+        val canvas = node.beginRecording()
+        try {
+            drawable.draw(canvas)
+            isRecorded = true
+        } finally {
+            node.endRecording()
+        }
+    }
+
+    /** Drops a picture that the canvas does not draw, and fails once the view has drawn the rest. */
+    private fun refuse(drawable: Drawable, reason: RuntimeException) {
+        val (width, height) = drawable.intrinsicWidth to drawable.intrinsicHeight
+        Log.w(
+            "RorkMarkdown",
+            "Android cannot draw the image ${image.source} with $width x $height pixels. " +
+                "Load it with at most $maxWidth x $maxHeight pixels.",
+            reason,
+        )
+        this.drawable = null
+        handler.post { if (this.drawable == null) showAlternativeText() }
+    }
+
+    /** Gives a picture the largest bounds of its shape in the middle of the box. */
+    private fun fit(drawable: Drawable) {
+        val (width, height) = drawable.intrinsicWidth to drawable.intrinsicHeight
+        if (width <= 0 || height <= 0) {
+            drawable.setBounds(0, 0, frame.width(), frame.height())
+            return
+        }
+        val scale = min(frame.width().toDouble() / width, frame.height().toDouble() / height)
+        val fittedWidth = (width * scale).roundToInt()
+        val fittedHeight = (height * scale).roundToInt()
+        val left = (frame.width() - fittedWidth) / 2
+        val top = (frame.height() - fittedHeight) / 2
+        drawable.setBounds(left, top, left + fittedWidth, top + fittedHeight)
+    }
+
+    private fun play(drawable: Drawable) {
+        drawable.setVisible(isVisible, false)
+        if (drawable is Animatable) if (isVisible) drawable.start() else drawable.stop()
+    }
+
+    private fun letGo(drawable: Drawable) {
+        if (drawable is Animatable) drawable.stop()
+        drawable.callback = null
+        handler.removeCallbacksAndMessages(drawable)
+    }
+}
