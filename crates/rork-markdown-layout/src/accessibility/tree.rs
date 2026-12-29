@@ -95,8 +95,8 @@ pub struct AccessibilityTree {
 struct Fragment {
     id: FragmentId,
     element: Arc<TextElement>,
-    /// The serial of the fragment that shows the element, which changes with its images.
-    serial: Option<u64>,
+    /// The [version](DocumentLayout::text_version) of the text that the parts come from.
+    version: (Option<u64>, Option<u64>),
     /// The words of the text outside of formulas, or none for code.
     words: WordCounts,
     is_row: bool,
@@ -216,12 +216,12 @@ impl AccessibilityTree {
             let known = earlier.next_if(|held| held.id == id);
             let count = known.as_ref().map_or(0, |known| known.part_count);
             let known_parts = parts.by_ref().take(count);
-            let serial = layout.fragment(id).map(|place| place.serial);
+            let version = layout.text_version(id);
             let element = layout.element(id);
             match known {
                 Some(known)
                     if element.is_some_and(|element| Arc::ptr_eq(&known.element, element))
-                        && known.serial == serial =>
+                        && known.version == version =>
                 {
                     self.parts.extend(known_parts);
                     self.fragments.push(known);
@@ -232,7 +232,7 @@ impl AccessibilityTree {
                     if let Some(element) = element
                         && let Some(text) = texts.text(id)
                     {
-                        self.add_fragment(id, element, serial, &text, &mut gone, first);
+                        self.add_fragment(id, element, version, &text, &mut gone, first);
                     }
                 }
             }
@@ -256,7 +256,7 @@ impl AccessibilityTree {
         &mut self,
         id: FragmentId,
         element: &Arc<TextElement>,
-        serial: Option<u64>,
+        version: (Option<u64>, Option<u64>),
         text: &BlockText,
         gone: &mut Vec<NumberedPart>,
         first: usize,
@@ -265,7 +265,7 @@ impl AccessibilityTree {
         self.fragments.push(Fragment {
             id,
             element: Arc::clone(element),
-            serial,
+            version,
             words: words_beside_formulas(element, text),
             is_row: !text.cells.is_empty(),
             part_count: parts.len(),
@@ -560,6 +560,8 @@ const IMAGE: u8 = 3;
 const CELL: u8 = 4;
 const LIST: u8 = 5;
 const TABLE: u8 = 6;
+/// The marker beside a card, which stands where the paragraph stood that turned into the card.
+const MARKER: u8 = 7;
 
 /// Returns the [`name`](NumberedPart::name) of a part.
 ///
@@ -581,10 +583,12 @@ fn name(
                 let before = start.checked_sub(1).map(|before| source_at(before) + 1);
                 place = before.unwrap_or_else(|| element.text_start.into());
             }
-            if part.kind == AccessibilityKind::Text {
-                TEXT
-            } else {
+            if part.kind == AccessibilityKind::Formula {
                 FORMULA
+            } else if element.content == PartContent::Marker {
+                MARKER
+            } else {
+                TEXT
             }
         }
         AccessibilityKind::Link { destination: link } => {

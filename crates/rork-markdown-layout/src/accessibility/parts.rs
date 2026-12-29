@@ -74,9 +74,10 @@ pub struct AccessibilityPart {
 ///
 /// A heading is one part, and so is a formula outside of headings. The text of a list item, a quote
 /// or a paragraph is one part up to the next of these. A link and an image with an alternative text
-/// follow the part that holds the end of their text, and one without text around it starts its item
-/// or its quote itself. In a table, each cell is a part, and a cell whose text is one link has no
-/// other part for that link.
+/// follow the part that holds the end of their text. A link with words is always in such a part,
+/// also when the text has no other words. In an item or a quote with nothing but images, the first
+/// image or the link around it starts the item or the quote itself. In a table, each cell is a
+/// part, and a cell whose text is one link has no other part for that link.
 ///
 /// In a text with formulas or images, a run of only spaces, bullets and the punctuation of a
 /// sentence is no part, because a screen reader says nothing of use there. The markers beside a card

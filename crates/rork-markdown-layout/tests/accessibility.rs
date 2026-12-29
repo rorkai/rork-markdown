@@ -352,13 +352,16 @@ fn a_paragraph_that_turns_into_a_table_gives_the_focus_to_its_first_cell() -> Re
 #[test]
 fn an_item_that_turns_into_a_table_gives_the_focus_to_its_number_or_to_the_table() -> Result {
     for (list, item, expected) in [
+        ("1. Train | Leaves", "1. Train | Leaves", "1."),
         ("1. One\n2. Train | Leaves", "2. Train | Leaves", "2."),
         ("- One\n- Train | Leaves", "•Train | Leaves", "Train"),
     ] {
         let mut read = Read::new(list, false)?;
         read.focus(item)?;
+        let paragraph = read.focused;
         read.push("\n   --- | ---\n", false);
         assert_eq!(read.focused_words().as_deref(), Some(expected), "{list:?}");
+        assert_ne!(read.focused, paragraph, "{list:?}");
     }
     Ok(())
 }
@@ -550,6 +553,26 @@ fn a_document_that_lets_go_of_its_lines_keeps_its_parts() -> Result {
     let now = read.numbers();
     assert_eq!(kept(&numbers, &now).len(), numbers.len());
     assert_eq!(now.last().map(|(_, words)| words.as_str()), Some("more"));
+    Ok(())
+}
+
+/// The element stays the same, and only the text that shows it changes.
+#[test]
+fn an_image_that_the_app_starts_to_show_is_a_stop_before_a_layout() -> Result {
+    let mut read = Read::new("", false)?;
+    read.platform.get_mut().fonts.image_size = None;
+    read.document.add("One\n\nSee ![a boat](/a)", true);
+    read.update();
+    let words = |read: &Read| -> Vec<String> {
+        read.numbers().into_iter().map(|(_, words)| words).collect()
+    };
+    assert_eq!(words(&read), ["One", "See a boat"]);
+
+    read.platform.get_mut().fonts.image_size = Some((10.0, 10.0));
+    let mut elements = ElementLayouts::new(read.platform.get_mut());
+    read.document.layout.images_changed(&mut elements);
+    read.update();
+    assert_eq!(words(&read), ["One", "See a boat", "a boat"]);
     Ok(())
 }
 

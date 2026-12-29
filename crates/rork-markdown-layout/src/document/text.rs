@@ -779,6 +779,14 @@ impl<T> DocumentLayout<T> {
         self.index(block).is_some_and(|index| index < count)
     }
 
+    /// Returns a value that changes when the text of an element can be another one although the
+    /// element is the same, because the document shows its images in another way.
+    pub(crate) fn text_version(&self, id: FragmentId) -> (Option<u64>, Option<u64>) {
+        let index = self.index_of_version(id.block, id.version);
+        let images = index.and_then(|index| self.blocks[index].images_revision);
+        (self.fragment(id).map(|place| place.serial), images)
+    }
+
     /// Returns whether the document has the text of an element.
     pub(crate) fn has_text_element(&self, id: FragmentId) -> bool {
         let index = self.index_of_version(id.block, id.version);
