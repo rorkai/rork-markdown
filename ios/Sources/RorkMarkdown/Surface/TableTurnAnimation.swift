@@ -200,7 +200,7 @@ extension CALayer {
     func endVerticalMoves(of keyPaths: Set<String>) {
         for key in animationKeys() ?? [] where !key.hasPrefix(Self.slideKey) {
             guard let animation = animation(forKey: key) as? CABasicAnimation, animation.isAdditive,
-                animation.isNew, animation.repeatCount == 0, let keyPath = animation.keyPath,
+                animation.isNew, !animation.repeats, let keyPath = animation.keyPath,
                 keyPaths.contains(keyPath), let distance = animation.fromValue as? NSValue
             else {
                 continue
@@ -301,5 +301,9 @@ extension CAAnimation {
     /// that (iOS 26.5 and 27.2 simulators, 2026-12-27).
     fileprivate var isNew: Bool {
         beginTime == 0
+    }
+
+    fileprivate var repeats: Bool {
+        repeatCount != 0 || repeatDuration != 0
     }
 }

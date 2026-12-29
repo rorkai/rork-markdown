@@ -123,16 +123,24 @@ struct PlaceInRowTests {
         #expect(abs(list.view.contentOffset.y - offset - 30 * pixel) < 1)
     }
 
+    @Test("A message without Markdown starts a turn at the place that it has after it")
+    func messageStartsATurnAtItsPlace() async throws {
+        let list = try await ListOfMessages()
+        await list.scroll(toPart: 0.5)
+        let distance = try #require(await list.distanceAtTheStartOfATurn())
+        #expect(abs(distance) < 1)
+    }
+
     /// The reader is in the message, at its end and in a document.
     @Test(
-        "All text of a row starts a turn at the place that it has after it",
+        "The first frame of a turn shows all that a row holds at its new place in the row",
         arguments: [0.5, 0.9, 1.2]
     )
-    func textOfRowsStartsATurnAtItsPlace(part: CGFloat) async throws {
+    func contentOfRowsStartsATurnAtItsPlace(part: CGFloat) async throws {
         let list = try await ListOfMessages()
         await list.scroll(toPart: part)
         for _ in 0..<2 {
-            let distance = try #require(await list.largestDistanceAtTheStartOfATurn())
+            let distance = try #require(await list.distanceOfContentAtTheStartOfATurn())
             #expect(distance < 1)
         }
     }
@@ -142,13 +150,20 @@ struct PlaceInRowTests {
         let list = try await ListOfMessages()
         await list.scroll(toPart: 0.5)
         let dot = UIView(frame: CGRect(x: 0, y: 20, width: 8, height: 8))
+        let motion = CABasicAnimation(keyPath: "position")
+        motion.isAdditive = true
+        motion.fromValue = CGPoint(x: 0, y: 6)
+        motion.toValue = CGPoint.zero
+        motion.duration = 1
+        motion.repeatDuration = 3_600
         await list.turn(isAnimated: true) { list in
             list.view.visibleCells.first?.addSubview(dot)
             UIView.animate(withDuration: 1, delay: 0, options: [.repeat, .autoreverse]) {
                 dot.center.y -= 6
             }
+            dot.layer.add(motion, forKey: "motion")
         }
-        #expect(!dot.layer.additiveAnimations(of: "position").isEmpty)
+        #expect(dot.layer.additiveAnimations(of: "position").count == 2)
     }
 }
 
@@ -348,32 +363,49 @@ private final class ListOfMessages {
         }
     }
 
-    /// Starts a turn with an animation and returns how far above or below its place after the turn
-    /// anything in the rows on screen is at first, or `nil` if no row is on screen.
-    func largestDistanceAtTheStartOfATurn() async -> CGFloat? {
-        UIView.animate(withDuration: 3_600) {
-            self.takeNewSize { _ in }
+    /// Starts a turn with an animation and returns how far above or below its place after the turn the
+    /// message is at first, or `nil` if it is not on screen.
+    func distanceAtTheStartOfATurn() async -> CGFloat? {
+        await startTurn()
+        let cell = view.cellForItem(at: IndexPath(item: Self.row, section: 0))
+        guard let message = cell?.layer.presentation(), let list = view.layer.presentation() else {
+            return nil
         }
-        CATransaction.flush()
-        await mainRunLoopSleeps(times: 1)
-        let distance = view.visibleCells.map { largestDistance(in: $0.layer) }.max()
+        let start = message.frame.minY - list.bounds.minY
+        removeAnimations()
+        await settle()
+        return frameOfMessage.map { start - ($0.minY - view.bounds.minY) }
+    }
+
+    /// Starts a turn with an animation and returns the largest distance between the place where the
+    /// first frame shows something in a row and the place that the layout has given it, or `nil` if no
+    /// row is on screen.
+    func distanceOfContentAtTheStartOfATurn() async -> CGFloat? {
+        await startTurn()
+        let distance = view.visibleCells.map { distanceOfContent(in: $0.layer) }.max()
         removeAnimations()
         await settle()
         return distance
     }
 
-    private func largestDistance(in layer: CALayer) -> CGFloat {
+    private func startTurn() async {
+        UIView.animate(withDuration: 3_600) {
+            self.takeNewSize { _ in }
+        }
+        CATransaction.flush()
+        await mainRunLoopSleeps(times: 1)
+    }
+
+    private func distanceOfContent(in layer: CALayer) -> CGFloat {
         guard let shownLayer = layer.presentation(), let shownList = view.layer.presentation()
         else {
             return 0
         }
         let place = layer.convert(layer.bounds, to: view.layer)
-            .offsetBy(dx: 0, dy: -view.bounds.minY)
         let start = shownLayer.convert(shownLayer.bounds, to: shownList)
-            .offsetBy(dx: 0, dy: -shownList.bounds.minY)
         let distance = max(abs(start.minY - place.minY), abs(start.maxY - place.maxY))
         let content = layer.delegate is MarkdownSurfaceView ? [] : layer.sublayers ?? []
-        return content.map(largestDistance).reduce(distance, max)
+        return content.map(distanceOfContent).reduce(distance, max)
     }
 
     private func removeAnimations() {
