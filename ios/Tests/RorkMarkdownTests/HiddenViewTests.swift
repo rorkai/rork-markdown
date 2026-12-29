@@ -31,7 +31,7 @@ struct HiddenViewTests {
             list.scroll(to: 40, frames: 1)
             hidden.isHidden = false
             CATransaction.flush()
-            #expect(showsTextOnScreen(surface))
+            #expect(list.firstRowShowsItsText)
         }
     }
 
@@ -70,7 +70,7 @@ struct HiddenViewTests {
             list.scroll(to: 6_000)
             #expect(!list.asksForLayoutPass(of: surface))
             list.scroll(to: 40, frames: 1)
-            #expect(showsTextOnScreen(try #require(list.firstSurface)))
+            #expect(list.firstRowShowsItsText)
         }
     }
 
@@ -83,6 +83,7 @@ struct HiddenViewTests {
         surface.selectedTextRange = surface.textRange(from: surface.beginningOfDocument, to: end)
         let menu = try HeldLink(in: surface)
         let selected = list.state(of: surface)
+        let elements = list.elements(of: surface)
         let preview = try #require(menu.preview())
 
         list.scroll(to: 6_000)
@@ -90,6 +91,8 @@ struct HiddenViewTests {
 
         #expect(list.firstSurface === surface)
         #expect(list.state(of: surface) == selected)
+        #expect(!elements.isEmpty)
+        #expect(list.elements(of: surface).elementsEqual(elements, by: ===))
         #expect(menu.preview()?.target.center == preview.target.center)
     }
 }
@@ -150,9 +153,16 @@ private final class NoteList {
     private let view: UICollectionView
     private let source: UICollectionViewDiffableDataSource<Int, Int>
 
+    /// Creates the list with the exact height of its long document, because in the test runner a
+    /// collection view measures its cells again only twice.
     init(prefetchesCells: Bool = false) async throws {
         let document = MarkdownDocument(Self.text)
         window = try makeWindow()
+        await document.prepareForDisplay(
+            width: window.bounds.width,
+            configuration: MarkdownView().configuration,
+            compatibleWith: window.traitCollection
+        )
         view = UICollectionView(
             frame: window.bounds,
             collectionViewLayout: UICollectionViewCompositionalLayout.list(
@@ -193,13 +203,24 @@ private final class NoteList {
         try #require(isReady)
     }
 
+    /// Whether the first row is on screen and shows all text of its visible part.
+    var firstRowShowsItsText: Bool {
+        let cell = view.cellForItem(at: IndexPath(item: 0, section: 0))
+        guard let surface = cell.flatMap({ surfaces(in: $0).first }), let layout = surface.layout
+        else {
+            return false
+        }
+        let visible = view.convert(view.bounds, to: surface).intersection(surface.bounds)
+        return !layout.fragments(in: visible).isEmpty && showsTextOnScreen(surface)
+    }
+
     /// Whether the first row shows its text and has the exact height of its document.
     private var isReady: Bool {
         guard let surface = firstSurface, surface.layout?.isHeightEstimated == false else {
             return false
         }
         return surface.bounds.height == surface.intrinsicContentSize.height
-            && showsTextOnScreen(surface)
+            && firstRowShowsItsText
     }
 
     var firstMarkdownView: MarkdownView? {
@@ -229,10 +250,12 @@ private final class NoteList {
         return surface.layer.needsLayout()
     }
 
+    func elements(of surface: MarkdownSurfaceView) -> [UIAccessibilityElement] {
+        (surface.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }
+    }
+
     func state(of surface: MarkdownSurfaceView) -> State {
-        let elements = (surface.accessibilityElements ?? []).compactMap {
-            $0 as? UIAccessibilityElement
-        }
+        let elements = elements(of: surface)
         return State(
             selectedText: surface.selectedTextRange.flatMap(surface.text(in:)),
             selectionFrames: surface.selectedTextRange.map {
