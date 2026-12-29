@@ -359,7 +359,7 @@ fn the_text_below_a_box_across_the_anchor_stays_when_the_box_changes() {
     page.install(2, &height(LINE_HEIGHT));
     let install_image = |page: &mut Page, box_height: f64| {
         let mut result = page.result(1, &height(box_height));
-        result.fragments[0].value = Lines::of(1, 300.0, box_height);
+        result.fragments[0].value = Some(Lines::of(1, 300.0, box_height));
         let generation = page.layout.generation();
         page.layout.install(vec![result], generation, &mut page.app)
     };
