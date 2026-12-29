@@ -440,6 +440,13 @@ package final class DocumentLayout {
     /// The number of resets before the document last started over after a failure of the core.
     private var earlierResets: UInt64 = 0
 
+    /// Whether the document has started over since the host last changed its text, its style or its
+    /// width.
+    ///
+    /// If the core fails again before the next change, the document stays empty. The core would only
+    /// fail in the same way, and a view would lay the document out again without an end.
+    private var hasStartedOver = false
+
     /// Whether the last reset removed the text at ``anchor``.
     ///
     /// It is `false` if the anchor lay above or below the document, because the reset then only
@@ -587,6 +594,7 @@ package final class DocumentLayout {
         else {
             return
         }
+        hasStartedOver = false
         let completes = isComplete && !self.isComplete
         self.isComplete = isComplete
         let lastBlock = codeHighlighter == nil ? nil : core.lastBlock?.blockVersion
@@ -754,6 +762,7 @@ package final class DocumentLayout {
             return
         }
         self.width = width
+        hasStartedOver = false
         report(core.setWidth(width, keeping: keptFragments))
         endChange()
     }
@@ -839,6 +848,7 @@ package final class DocumentLayout {
             return
         }
         self.style = style
+        hasStartedOver = false
         let change = core.setWidth(
             width,
             style: CoreDocumentStyle(style),
@@ -1115,7 +1125,7 @@ package final class DocumentLayout {
         return Card(
             content: content,
             extent: content.clamped(to: edge..<columns.upperBound),
-            language: isCode ? core.elements(of: block).codeLanguage : nil,
+            language: isCode ? core.elements(of: block)?.codeLanguage : nil,
             hasCode: isCode && block.first_fragment == 0
                 && (first?.element.records.count ?? 0) > 1
         )
@@ -1554,9 +1564,9 @@ package final class DocumentLayout {
     func hasTask(markedAt markerStart: Int) -> Bool {
         core.allBlocks().contains { block in
             sourceRange(of: block).contains(markerStart)
-                && core.elements(of: block).elements(from: 0).contains { element in
+                && core.elements(of: block)?.elements(from: 0).contains { element in
                     element.records.contains { $0.taskMarkerStart == markerStart }
-                }
+                } == true
         }
     }
 
@@ -1673,7 +1683,7 @@ package final class DocumentLayout {
     package func needsLayout(in visible: Range<CGFloat>) -> Bool {
         core.read(false) {
             rmd_document_layout_needs_layout($0, visible.lowerBound, visible.upperBound, $1)
-        } || core.hasFailed
+        } || core.hasFailed && !hasStartedOver
     }
 
     /// Returns whether every built-in block in an area shows fragments of its current revision in
@@ -1943,6 +1953,7 @@ package final class DocumentLayout {
         guard !putsAside({ $0.startOver() }) else {
             return
         }
+        hasStartedOver = false
         replaceCore()
         endChange()
     }
@@ -1951,8 +1962,12 @@ package final class DocumentLayout {
     ///
     /// The core can have half of a change then, so nothing of its document goes on. The new one
     /// numbers its blocks and views from the start, so work that ran for the earlier ones goes to
-    /// objects that nothing uses.
+    /// objects that nothing uses. Between two changes of the host, only the first failure does this.
     private func replaceCore() {
+        guard !hasStartedOver else {
+            return
+        }
+        hasStartedOver = true
         job?.cancel()
         job = nil
         isPerformingLayout = false
@@ -1996,12 +2011,12 @@ extension DocumentLayout {
     /// none in its place.
     func codeBlock(_ block: BlockVersion) -> CodeHighlighting.Block? {
         guard let placed = core.block(block.id), placed.version == block.version,
-            placed.recordKind == .code
+            placed.recordKind == .code, let elements = core.elements(of: placed)
         else {
             return nil
         }
         return CodeHighlighting.Block(
-            elements: core.elements(of: placed),
+            elements: elements,
             colors: callbacks.codeColors[block] ?? CodeColors(),
             showsColors: !placed.is_in_view || customBlocks[block.id]?.takesColors != false,
             isFinished: placed.is_finished
@@ -2104,10 +2119,10 @@ extension DocumentLayout {
 
     /// Makes the view of a renderer for a code block.
     private func addView(_ event: RmdCodeEvent, isClosed: Bool) {
-        guard let block = core.block(event.block) else {
+        guard let block = core.block(event.block), let elements = core.elements(of: block) else {
             return
         }
-        let language = core.elements(of: block).codeLanguage
+        let language = elements.codeLanguage
         guard let renderer = askedRenderers[Self.bytes(of: language)] else {
             return
         }

@@ -209,7 +209,7 @@ func highlightAcrossElementsColorsEachElement() async throws {
     #expect(elements.count == 2)
     #expect(elements.codeLineCounts.all == 40)
     #expect(elements.codeLineCounts.ended == 40)
-    #expect((0..<elements.count).flatMap { elements[$0].codeLines() } == lines)
+    #expect((0..<elements.count).flatMap { elements[$0]?.codeLines() ?? [] } == lines)
     let layout = DocumentLayout(width: LayoutSample.width, style: TextSize.standard.style)
     layout.codeHighlighter = CodeHighlighter(PassageHighlighter(from: "= 30", through: "value33"))
     layout.show(document, isComplete: true)
