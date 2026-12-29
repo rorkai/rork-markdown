@@ -183,7 +183,9 @@ impl<T: FragmentLines> DocumentLayout<T> {
     /// text then grow or shrink at their top, so the text in view does not move. Without such text,
     /// the anchor keeps its distance to the top of its block.
     ///
-    /// The visible area ends at `visible_bottom`, or at the height that the view set.
+    /// The visible area ends at `visible_bottom`, or at the height that the view set. If that height
+    /// is 0, nothing tells which text is in view. The anchor then follows the next fragment of its
+    /// block, however far below it lies.
     pub(super) fn locate_anchor(&self, visible_bottom: Option<f64>) -> Option<AnchorPlace> {
         let anchor = self.anchor;
         if let Some(place) = self.anchor_in_element
@@ -224,9 +226,9 @@ impl<T: FragmentLines> DocumentLayout<T> {
         }
         let position = block.first_fragment_below(anchor);
         let next = block.fragments.get(position);
-        let is_in_estimated_space = next.is_none_or(|placed| {
-            position == 0 && block.first_fragment > 0 && anchor < block.top + placed.offset
-        });
+        let starts_estimated = position == 0 && block.first_fragment > 0 && bottom > anchor;
+        let is_in_estimated_space =
+            next.is_none_or(|placed| starts_estimated && anchor < block.top + placed.offset);
         if is_in_estimated_space
             && !block.is_in_view()
             && let Some(text) =
