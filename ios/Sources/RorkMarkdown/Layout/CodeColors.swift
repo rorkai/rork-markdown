@@ -224,12 +224,15 @@ extension TextElements {
         return word.isEmpty ? nil : String(word)
     }
 
-    /// The number of lines of a code block, and the number of them that end with a line break.
+    /// The number of lines of a code block, and the number of them that end with a line break, or
+    /// `nil` if the core no longer gives the last element.
     ///
     /// The time this takes grows with the last element, not with the block, because every other
     /// element holds ``linesPerElement`` lines.
-    package var codeLineCounts: (all: Int, ended: Int) {
-        let last = self[count - 1]
+    package var codeLineCounts: (all: Int, ended: Int)? {
+        guard let last = self[count - 1] else {
+            return nil
+        }
         var ended = 0
         var isLastLineOpen = false
         for record in last.records.dropFirst() {
@@ -254,11 +257,14 @@ extension TextElements {
     package var codeSize: CodeSize {
         var length = 0
         for index in 0..<count {
-            for record in self[index].records.dropFirst() {
-                length += self[index].codeLength(of: record)
+            guard let element = self[index] else {
+                break
+            }
+            for record in element.records.dropFirst() {
+                length += element.codeLength(of: record)
             }
         }
-        return CodeSize(lineCount: codeLineCounts.all, length: length)
+        return CodeSize(lineCount: codeLineCounts?.all ?? 0, length: length)
     }
 
     /// Returns a run of the lines of a code block as its layout shows them.
@@ -273,9 +279,11 @@ extension TextElements {
         }
         var result: [String] = []
         var index = lines.lowerBound / Self.linesPerElement
-        while index < count, index * Self.linesPerElement < lines.upperBound {
+        while index < count, index * Self.linesPerElement < lines.upperBound,
+            let element = self[index]
+        {
             let first = index * Self.linesPerElement
-            let elementLines = self[index].codeLines()
+            let elementLines = element.codeLines()
             let low = max(lines.lowerBound - first, 0)
             let high = min(lines.upperBound - first, elementLines.count)
             if low < high {
@@ -306,15 +314,17 @@ extension TextElements {
         var firstRecord = location.record
         var offset = location.offset
         if let start = location.recordStart {
-            let records = self[location.element].records
-            guard location.record < records.count, records[location.record].start == start,
-                self[location.element].codeLength(of: records[location.record]) >= location.offset
+            guard let element = self[location.element], location.record < element.records.count,
+                element.records[location.record].start == start,
+                element.codeLength(of: element.records[location.record]) >= location.offset
             else {
                 return nil
             }
         }
         for index in location.element..<count {
-            let element = self[index]
+            guard let element = self[index] else {
+                return nil
+            }
             let records = element.records
             for position in firstRecord..<max(firstRecord, records.count) {
                 let record = records[position]

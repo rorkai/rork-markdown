@@ -115,10 +115,10 @@ public struct MarkdownList: Hashable, Sendable {
     /// Sets the properties that a style gave the list in the look of a level.
     func apply(to level: inout ListLevelStyle) {
         if let indentationWidth {
-            level.indent = max(0, indentationWidth)
+            level.indent = .styleLength(indentationWidth)
         }
         if let markerSpacing {
-            level.markerSpacing = max(1, markerSpacing)
+            level.markerSpacing = .styleLength(markerSpacing, atLeast: 1)
         }
         if let markerColor {
             level.markerColor = UIColor(markerColor)
@@ -127,7 +127,7 @@ public struct MarkdownList: Hashable, Sendable {
         if let tint {
             level.taskBox.fillColor = UIColor(tint)
         }
-        level.bulletSize = bulletSize.map { max(0, $0) }
-        level.paragraphSpacing = paragraphSpacing.map { max(0, $0) }
+        level.bulletSize = bulletSize.map { .styleLength($0) }
+        level.paragraphSpacing = paragraphSpacing.map { .styleLength($0) }
     }
 }

@@ -3,18 +3,22 @@ package com.rork.markdown
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.view.Choreographer
+import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.ViewTreeObserver
+import android.widget.ArrayAdapter
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.ScrollView
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rork.markdown.core.CoreDocument
@@ -61,6 +65,16 @@ internal fun Context.scrollViewOf(vararg views: View): ScrollView {
     content.orientation = LinearLayout.VERTICAL
     for (view in views) content.addView(view, MATCH_PARENT, WRAP_CONTENT)
     return ScrollView(this).apply { addView(content) }
+}
+
+/** Creates a [ListView] with some views as its rows, which its [ArrayAdapter] can remove. */
+internal fun Context.listViewOf(vararg views: View): ListView {
+    val rows =
+        object : ArrayAdapter<View>(this, 0, views.toMutableList()) {
+            override fun getView(position: Int, row: View?, parent: ViewGroup): View =
+                getItem(position)!!
+        }
+    return ListView(this).apply { adapter = rows }
 }
 
 /**
@@ -220,6 +234,25 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
         var answer: Result<T>? = null
         onMainThread { answer = runCatching(question) }
         return answer!!.getOrThrow()
+    }
+
+    /** Returns what the window shows of a view, as the device drew it. */
+    fun pictureOf(view: View): Bitmap {
+        val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        val end = CountDownLatch(1)
+        var result = PixelCopy.ERROR_UNKNOWN
+        onMainThread {
+            val (left, top) = IntArray(2).also(view::getLocationInWindow)
+            val part = Rect(left, top, left + view.width, top + view.height)
+            val onEnd = PixelCopy.OnPixelCopyFinishedListener {
+                result = it
+                end.countDown()
+            }
+            PixelCopy.request(activity.window, part, picture, onEnd, Handler(Looper.getMainLooper()))
+        }
+        end.await()
+        check(result == PixelCopy.SUCCESS) { "The device gives no picture, for the reason $result." }
+        return picture
     }
 
     /** Gives the views another width. */

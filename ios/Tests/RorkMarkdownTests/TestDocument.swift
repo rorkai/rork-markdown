@@ -64,7 +64,9 @@ struct TestDocument: Sendable {
     /// A list or a quote with code blocks or tables inside can give several parts, and every other
     /// block gives one.
     var parts: [TextElements] {
-        elementsOfParts.map { TextElements($0) }
+        elementsOfParts.compactMap { elements in
+            TextElements(count: elements.count) { elements[$0] }
+        }
     }
 
     /// The elements of each part, from top to bottom.

@@ -183,11 +183,12 @@ final class CustomBlockViews {
 
     /// Joins the code of a closed block off the main actor, then has the renderer make its view.
     private func joinCode(of serial: UInt64, in document: DocumentLayout) {
-        guard let view = views[serial], let code = document.codeBlock(view.block) else {
+        guard let view = views[serial], let code = document.codeBlock(view.block),
+            let lineCount = code.elements.codeLineCounts?.all
+        else {
             return
         }
         let elements = code.elements.elements(from: 0)
-        let lineCount = code.elements.codeLineCounts.all
         runningCustomBuilds += 1
         schedule { [weak self, weak document] in
             Task { [weak self, weak document] in
@@ -226,7 +227,8 @@ final class CustomBlockViews {
     private func buildLines(of serial: UInt64, in document: DocumentLayout) {
         guard let blockView = views[serial], let block = document.codeBlock(blockView.block),
             case .streaming(let code, let view, var lines) = blockView.content,
-            let first = lines.firstStaleLine, !lines.isBuilding
+            let first = lines.firstStaleLine, !lines.isBuilding,
+            let lineCount = block.elements.codeLineCounts?.all
         else {
             return
         }
@@ -235,7 +237,6 @@ final class CustomBlockViews {
         views[serial]?.content = .streaming(code, view, lines)
         let firstElement = min(first / TextElements.linesPerElement, block.elements.count - 1)
         let elements = block.elements.elements(from: firstElement)
-        let lineCount = block.elements.codeLineCounts.all
         let colors = block.colors.lines
         let style = CodeLineStyle(document.style.code)
         runningCustomBuilds += 1

@@ -1,5 +1,6 @@
 //! The functions behind the Kotlin class `MarkdownDocument`, and the layout of its text.
 
+pub mod selection;
 mod text;
 mod touch;
 
@@ -10,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use rork_markdown_core::{MathDelimiters, Parser, RecordKind};
+use rork_markdown_core::{MathDelimiters, Parser, Record, RecordKind};
 use rork_markdown_layout::content::{
     ChangedPart, DocumentContent, DocumentContentChange, PART_BLOCK_BITS, PartChange, PartContent,
 };
@@ -30,10 +31,11 @@ use crate::style::{Color, Sizes};
 use crate::table;
 use crate::{Failure, borrow, call, free, give, share};
 
+use selection::{KeptTexts, Selected};
 use touch::PressedTask;
 
 /// Returns the functions that `CoreLibrary` declares for a document.
-pub fn functions() -> [NativeMethod; 27] {
+pub fn functions() -> [NativeMethod; 28] {
     [
         NativeMethod::new(c"documentCreate", c"()J", create as *const _),
         NativeMethod::new(c"documentAppend", c"(J[B)I", append as *const _),
@@ -44,6 +46,7 @@ pub fn functions() -> [NativeMethod; 27] {
             c"(J)I",
             text::hidden_start as *const _,
         ),
+        NativeMethod::new(c"documentHasFormula", c"(J)Z", has_formula as *const _),
         NativeMethod::new(c"documentFinish", c"(J)V", finish as *const _),
         NativeMethod::new(
             c"documentShowWaitingText",
@@ -129,6 +132,10 @@ struct Document {
     running: Option<RunningJob>,
     /// The task whose box a finger is on, or `None` without one.
     pressed_task: Option<PressedTask>,
+    /// The text that the reader selected, or `None` without a selection.
+    selected: Option<Selected>,
+    /// Whether the text ever had a formula.
+    has_formula: bool,
 }
 
 /// The layout of a document at one width and in one style.
@@ -143,6 +150,8 @@ struct Shown {
     shift: f64,
     /// Whether a view drew the text at any width.
     was_drawn: bool,
+    /// The texts and the lines that a selection asked for last.
+    kept: KeptTexts,
 }
 
 impl Document {
@@ -154,6 +163,8 @@ impl Document {
             shown: None,
             running: None,
             pressed_task: None,
+            selected: None,
+            has_formula: false,
         }
     }
 
@@ -176,6 +187,7 @@ impl Document {
     }
 
     fn apply(&mut self, change: &DocumentContentChange, starts_over: bool) {
+        self.has_formula = self.has_formula || self.adds_formula(change);
         let is_complete = self.parser.is_finished();
         if let Some(shown) = &mut self.shown {
             let Shown {
@@ -185,6 +197,25 @@ impl Document {
             let change = layout.apply(&self.content, change, starts_over, is_complete, host);
             shown.follow(change);
         }
+    }
+
+    /// Returns whether the changed text has a formula, or can still get one from its last `$`.
+    fn adds_formula(&self, change: &DocumentContentChange) -> bool {
+        let is_formula =
+            |record: &Record| matches!(record.kind, RecordKind::Math | RecordKind::InlineMath);
+        let has_formula = |part: &ChangedPart| {
+            let first = match part.change {
+                PartChange::Elements { from, .. } => from,
+                PartChange::New | PartChange::Replaced => 0,
+            };
+            let elements = self
+                .content
+                .part(part.index)
+                .map(|(_, part)| part.elements());
+            let mut changed = elements.into_iter().flatten().skip(first);
+            changed.any(|element| element.records.iter().any(is_formula))
+        };
+        self.content.hidden_wait().is_some() || change.parts.iter().any(has_formula)
     }
 
     /// Returns the height in pixels at a width in a style, with estimates for the text that is not
@@ -272,6 +303,7 @@ impl Document {
                 anchor_in_view: 0.0,
                 shift: 0.0,
                 was_drawn: false,
+                kept: KeptTexts::default(),
             });
             self.apply(&all_parts(&self.content), true);
         }
@@ -742,6 +774,20 @@ unsafe extern "system" fn append(
                 document.append(&text);
                 Ok(document.hidden_start())
             })
+        })
+    }
+}
+
+/// Returns whether the text ever had a formula, for which a layout needs the math font.
+unsafe extern "system" fn has_formula(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+) -> bool {
+    // SAFETY: As in `append`.
+    unsafe {
+        call(environment, |_| {
+            with_document(document, |document| Ok(document.has_formula))
         })
     }
 }

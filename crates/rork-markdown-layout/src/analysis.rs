@@ -260,6 +260,47 @@ impl Analysis {
         has_bit(&self.joined_clusters, offset)
     }
 
+    /// Adds the direction of the paragraph in `range`, and the break before it where a line must
+    /// end, unless the paragraph starts the text.
+    fn start_paragraph(&mut self, range: &Range<usize>, direction: WritingDirection) {
+        self.paragraph_directions.push(ParagraphDirection {
+            range: byte_offset(range.start)..byte_offset(range.end),
+            direction,
+        });
+        if range.start > 0 {
+            self.break_opportunities.push(BreakOpportunity {
+                offset: byte_offset(range.start),
+                mandatory: true,
+                before_tab: false,
+            });
+        }
+    }
+
+    /// Adds the analysis of a left-to-right paragraph that [`is_printable_ascii`].
+    ///
+    /// The result is that of [`Analyzer::analyze_paragraph`], which looks up the properties of each
+    /// character.
+    fn add_ascii_paragraph(&mut self, paragraph: &str, range: Range<usize>) {
+        self.start_paragraph(&range, WritingDirection::LeftToRight);
+        let starts = LINE_SEGMENTER.segment_str(paragraph);
+        let starts = starts.filter(|&start| start > 0 && start < paragraph.len());
+        self.break_opportunities
+            .extend(starts.map(|start| BreakOpportunity {
+                offset: byte_offset(range.start + start),
+                mandatory: false,
+                before_tab: false,
+            }));
+        for offset in range.clone() {
+            self.mark_grapheme_boundary(byte_offset(offset));
+        }
+        let has_letters = paragraph.bytes().any(|byte| byte.is_ascii_alphabetic());
+        let start = byte_offset(range.start);
+        let characters = start..byte_offset(range.end);
+        let script = has_letters.then_some(*b"Latn");
+        self.add_to_script_runs(characters.clone(), (start, start), script);
+        self.add_to_level_runs(characters, 0, true);
+    }
+
     /// Adds the character in `character`, of the paragraph that starts at `paragraph_start`, to
     /// the script runs. `code` is the script that the character gives its grapheme cluster, which
     /// starts at `cluster_start`, or `None` when it gives none, and a cluster that takes a script
@@ -547,8 +588,13 @@ impl Analyzer {
         let mut start = 0;
         while start < text.len() {
             let end = paragraph_end(text, start);
-            self.find_dictionary_breaks(&text[start..end]);
-            self.analyze_paragraph(text, start..end, &options, analysis);
+            let paragraph = &text[start..end];
+            if options.base_direction != BaseDirection::Rtl && is_printable_ascii(paragraph) {
+                analysis.add_ascii_paragraph(paragraph, start..end);
+            } else {
+                self.find_dictionary_breaks(paragraph);
+                self.analyze_paragraph(text, start..end, &options, analysis);
+            }
             start = end;
         }
         analysis.mark_grapheme_boundary(byte_offset(text.len()));
@@ -582,7 +628,7 @@ impl Analyzer {
             &mut self.analysis,
             &AnalysisDataSources::default(),
         );
-        self.start_paragraph(&range, analysis);
+        analysis.start_paragraph(&range, self.paragraph_direction());
         let line_breaks = CodePointMapData::<LineBreak>::new();
         let script_names = PropertyNamesShort::<Script>::new();
         let levels = self.analysis.bidi_levels();
@@ -691,23 +737,12 @@ impl Analyzer {
         }
     }
 
-    /// Adds to `analysis` the direction that `parley_engine` found for the paragraph in `range`,
-    /// and the break before it where a line must end, unless the paragraph starts the text.
-    fn start_paragraph(&self, range: &Range<usize>, analysis: &mut Analysis) {
-        analysis.paragraph_directions.push(ParagraphDirection {
-            range: byte_offset(range.start)..byte_offset(range.end),
-            direction: if self.analysis.paragraph_level().is_rtl() {
-                WritingDirection::RightToLeft
-            } else {
-                WritingDirection::LeftToRight
-            },
-        });
-        if range.start > 0 {
-            analysis.break_opportunities.push(BreakOpportunity {
-                offset: byte_offset(range.start),
-                mandatory: true,
-                before_tab: false,
-            });
+    /// The direction that `parley_engine` found for the paragraph it analyzed last.
+    fn paragraph_direction(&self) -> WritingDirection {
+        if self.analysis.paragraph_level().is_rtl() {
+            WritingDirection::RightToLeft
+        } else {
+            WritingDirection::LeftToRight
         }
     }
 }
@@ -895,6 +930,16 @@ fn rewrite_explicit_formatting(
         _ => character,
     }));
     true
+}
+
+/// Returns whether a paragraph holds only printable ASCII characters, apart from a line feed at its
+/// end.
+///
+/// Each of these characters is a grapheme cluster and none runs from right to left. Lines start only
+/// where UAX #14 says. A tab has rules of its own, so it does not count.
+fn is_printable_ascii(paragraph: &str) -> bool {
+    let line = paragraph.strip_suffix('\n').unwrap_or(paragraph);
+    line.bytes().all(|byte| (b' '..=b'~').contains(&byte))
 }
 
 /// The end of the paragraph of `text` that starts at `start`, which lies after the separator

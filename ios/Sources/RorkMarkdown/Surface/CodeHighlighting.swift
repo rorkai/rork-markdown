@@ -119,11 +119,11 @@ final class CodeHighlighting {
         guard let codeHighlighter = document.codeHighlighter,
             let code = document.codeBlock(block), code.showsColors,
             document.highlightsLongCode
-                || code.elements.codeSize.length <= RecentCodeColors.maximumCodeLength
+                || code.elements.codeSize.length <= RecentCodeColors.maximumCodeLength,
+            let counts = code.elements.codeLineCounts
         else {
             return
         }
-        let counts = code.elements.codeLineCounts
         let lines = document.isComplete ? counts.all : counts.ended
         var latest = calls[block] ?? Calls()
         guard lines != latest.highlightedLines ?? 0,
@@ -184,7 +184,7 @@ final class CodeHighlighting {
     ) -> Bool {
         let elements = code.elements
         guard let recentCodeColors = document.recentCodeColors, code.isFinished,
-            lineCount == elements.codeLineCounts.all, calls[block]?.highlightedLines == nil
+            lineCount == elements.codeLineCounts?.all, calls[block]?.highlightedLines == nil
         else {
             return false
         }
@@ -208,7 +208,8 @@ final class CodeHighlighting {
     /// received all of it.
     func shareColorsIfFinished(_ block: DocumentLayout.BlockVersion, in document: DocumentLayout) {
         guard let code = calls[block]?.coloredCode, let shown = document.codeBlock(block),
-            shown.isFinished, calls[block]?.highlightedLines == shown.elements.codeLineCounts.all,
+            shown.isFinished, let counts = shown.elements.codeLineCounts,
+            calls[block]?.highlightedLines == counts.all,
             let codeHighlighter = document.codeHighlighter
         else {
             return

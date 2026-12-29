@@ -35,6 +35,12 @@ internal enum class ColorRole {
     CARD_BORDER,
 }
 
+/** Returns the color behind selected text and a pressed link, which is that of a `TextView`. */
+internal fun Context.highlightColor(): Int {
+    val values = obtainStyledAttributes(intArrayOf(android.R.attr.textColorHighlight))
+    return values.getColor(0, Color.TRANSPARENT).also { values.recycle() }
+}
+
 /**
  * The colors of a document, which come from the Android theme of an app.
  *

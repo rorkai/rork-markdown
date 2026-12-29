@@ -2,6 +2,7 @@ package com.rork.markdown.drawing
 
 import android.annotation.TargetApi
 import android.graphics.Canvas
+import android.graphics.Rect
 import android.graphics.RenderNode
 import android.os.Build
 import com.rork.markdown.core.CoreDocument
@@ -21,7 +22,11 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
     private var window = Heights(0, 0)
 
     /** The heights whose fragments have nodes once the view drew. */
-    private var recorded = Heights(0, 0)
+    var recorded = Heights(0, 0)
+        private set
+
+    /** The window of the latest drawing if it stretched a card, which it drew only for that window. */
+    private var stretchedWindow: Heights? = null
 
     /** The number of nodes, which hold most of the memory that the view needs for its drawing. */
     val nodeCount: Int
@@ -48,7 +53,7 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
                 !recorded.overlaps(text)
             }
         if (!isRecorded) recorded = next
-        return !isRecorded
+        return !isRecorded || (stretchedWindow ?: window) != window
     }
 
     /**
@@ -62,6 +67,7 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
     fun draw(
         document: CoreDocument,
         offsets: CardOffsets,
+        stretch: CardStretch?,
         width: Int,
         canvas: Canvas,
     ): Boolean {
@@ -77,11 +83,13 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
             } else {
                 fragments
             }
-        draw(places, drawn, offsets, canvas) { fragment ->
-            val node = nodes.getOrPut(fragment.id) { record(fragment, document, width) }
-            canvas.drawRenderNode(node)
-        }
-        return drawn.size < fragments.size
+        stretchedWindow = null
+        val isMoving =
+            draw(places, drawn, offsets, stretch, canvas) { fragment, target ->
+                val node = nodes.getOrPut(fragment.id) { record(fragment, document, width) }
+                target.drawRenderNode(node)
+            }
+        return isMoving || drawn.size < fragments.size
     }
 
     /**
@@ -95,8 +103,8 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
         canvas: Canvas,
     ) {
         val places = document.places(heights.top, heights.bottom)
-        draw(places, places.fragments, offsets, canvas) { fragment ->
-            player.draw(document.drawing(fragment), canvas)
+        draw(places, places.fragments, offsets, null, canvas) { fragment, target ->
+            player.draw(document.drawing(fragment), target)
         }
     }
 
@@ -104,29 +112,75 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
      * Draws some of the fragments at their places, and all that lies behind them.
      *
      * Those on a card move with its offset, and nothing of them shows outside it.
+     *
+     * @return Whether the next frame stretches a card in another way.
      */
-    private inline fun draw(
+    private fun draw(
         places: DocumentPlaces,
         fragments: List<DocumentPlaces.Fragment>,
         offsets: CardOffsets,
+        stretch: CardStretch?,
         canvas: Canvas,
-        drawFragment: (DocumentPlaces.Fragment) -> Unit,
-    ) {
+        drawFragment: (DocumentPlaces.Fragment, Canvas) -> Unit,
+    ): Boolean {
+        fun draw(group: List<DocumentPlaces.Fragment>, target: Canvas) {
+            for (fragment in group) {
+                val top = fragment.top.toFloat()
+                target.translate(0f, top)
+                drawFragment(fragment, target)
+                target.translate(0f, -top)
+            }
+        }
+
+        var isMoving = false
         player.draw(places.background, canvas)
         for ((card, group) in fragments.groupBy { it.card }) {
             val outside = canvas.save()
-            if (card != null) {
-                canvas.clipPath(card.outline)
-                canvas.translate(-offsets[card].toFloat(), 0f)
-            }
-            for (fragment in group) {
-                val top = fragment.top.toFloat()
-                canvas.translate(0f, top)
-                drawFragment(fragment)
-                canvas.translate(0f, -top)
+            if (card != null) canvas.clipPath(card.outline)
+            if (card != null && stretch?.holds(card) == true) {
+                val offset = offsets[card].toFloat()
+                if (drawStretched(card, offset, stretch, canvas) { draw(group, it) }) isMoving = true
+            } else {
+                if (card != null) canvas.translate(-offsets[card].toFloat(), 0f)
+                draw(group, canvas)
             }
             canvas.restoreToCount(outside)
         }
+        return isMoving
+    }
+
+    /**
+     * Draws what the window shows of a stretched card.
+     *
+     * Android stretches a bitmap of the node, which would be too large for the whole of a long table.
+     *
+     * @return Whether the next frame stretches it in another way.
+     */
+    private fun drawStretched(
+        card: DocumentPlaces.Card,
+        offset: Float,
+        stretch: CardStretch,
+        canvas: Canvas,
+        drawContent: (Canvas) -> Unit,
+    ): Boolean {
+        stretchedWindow = window
+        val frame = Rect().also(card.frame::roundOut)
+        if (!frame.intersect(frame.left, window.top, frame.right, window.bottom)) return false
+        val node = RenderNode("MarkdownCard")
+        node.setPosition(frame)
+        val recording = node.beginRecording()
+        val isMoving =
+            try {
+                val untouched = recording.save()
+                recording.translate(-frame.left - offset, -frame.top.toFloat())
+                drawContent(recording)
+                recording.restoreToCount(untouched)
+                stretch.draw(recording)
+            } finally {
+                node.endRecording()
+            }
+        canvas.drawRenderNode(node)
+        return isMoving
     }
 
     /**

@@ -17,7 +17,7 @@ internal class DocumentPlaces(bytes: ByteArray) {
      * @property offsets How far the content can move to the left, or to the right below zero. It
      *   starts at zero, where the first column or the start of the formula shows.
      */
-    class Card(val id: Id, val frame: RectF, radius: Float, val offsets: IntRange) {
+    class Card(val id: Id, val frame: RectF, val radius: Float, val offsets: IntRange) {
         val outline = Path().apply { addRoundRect(frame, radius, radius, Path.Direction.CW) }
 
         /**

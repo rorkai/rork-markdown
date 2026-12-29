@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.view.MotionEvent
 import com.rork.markdown.drawing.DocumentPlaces.Card
+import com.rork.markdown.text.MathFont
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.max
@@ -55,6 +56,18 @@ internal class FormulasTest {
         }
     }
 
+    /** The view opens the font on another thread then, before its layout asks for it. */
+    @Test
+    fun aTextExpectsTheMathFontFromItsFirstFormulaOn() = onMainThread {
+        for (formula in listOf("\$x\$", "\$x", "\\[x\\]", "| \$x\$ |\n|---|\n")) {
+            MathFont.isExpected = false
+            val document = MarkdownDocument("Tea costs \\$5.\n\n- `\$x\$`\n\n")
+            assertFalse(MathFont.isExpected)
+            document.append(formula)
+            assertTrue(MathFont.isExpected, formula)
+        }
+    }
+
     /** Between the bar and the denominator, the underline would look like a second bar. */
     @Test
     fun theUnderlineOfAFractionLiesBelowItAndClearOfTheNextItem() = onMainThread {
@@ -76,9 +89,13 @@ internal class FormulasTest {
                 val card = screen.onScreen { view.card() }
                 val before = screen.onScreen(view::picture)
                 val y = card.frame.centerY()
-                screen.touch(MotionEvent.ACTION_DOWN, 500f, y)
-                for (x in 480 downTo 300 step 20) screen.touch(MotionEvent.ACTION_MOVE, x.toFloat(), y)
-                screen.touch(MotionEvent.ACTION_CANCEL, 300f, y)
+                screen.frame {
+                    screen.send(MotionEvent.ACTION_DOWN, 500f, y)
+                    for (x in 480 downTo 300 step 20) {
+                        screen.send(MotionEvent.ACTION_MOVE, x.toFloat(), y)
+                    }
+                    screen.send(MotionEvent.ACTION_CANCEL, 300f, y)
+                }
                 screen.rest()
                 val offset = screen.onScreen { view.offset(view.card()) }
                 assertTrue(offset > 0)
@@ -157,7 +174,7 @@ internal class FormulasTest {
     private fun Bitmap.part(box: Rect): Bitmap =
         Bitmap.createBitmap(this, box.left, box.top, box.width(), box.height())
 
-    private fun TestScreen<*>.touch(action: Int, x: Float, y: Float) = frame {
+    private fun TestScreen<*>.send(action: Int, x: Float, y: Float) {
         time += 10
         val event = MotionEvent.obtain(time, time, action, x, y, 0)
         scrollView.dispatchTouchEvent(event)

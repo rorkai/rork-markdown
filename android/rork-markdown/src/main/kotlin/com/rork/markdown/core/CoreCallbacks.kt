@@ -1,9 +1,9 @@
 package com.rork.markdown.core
 
 import android.os.LocaleList
-import com.rork.markdown.text.LineBreaks
 import com.rork.markdown.text.MathFont
 import com.rork.markdown.text.SystemFont
+import com.rork.markdown.text.TextBreaks
 import java.nio.ByteBuffer
 import java.util.Locale
 
@@ -44,5 +44,9 @@ internal object CoreCallbacks {
 
     /** Returns the offsets in UTF-16 code units where a line can start in a text. */
     @JvmStatic
-    fun lineBreaks(text: ByteArray): IntArray = LineBreaks.find(text.decodeToString())
+    fun lineBreaks(text: ByteArray): IntArray = TextBreaks.LINES.find(text.decodeToString())
+
+    /** Returns the offsets in UTF-16 code units where a word or the text between two words ends. */
+    @JvmStatic
+    fun wordBreaks(text: ByteArray): IntArray = TextBreaks.WORDS.find(text.decodeToString())
 }

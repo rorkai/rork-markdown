@@ -441,3 +441,35 @@ fn each_paragraph_resolves_the_scripts_of_its_own_characters() {
         Ok(vec![(0..3, *b"Latn"), (3..5, *b"Zyyy")])
     );
 }
+
+/// The analysis has a shorter way for printable ASCII in a left-to-right paragraph. A right-to-left
+/// one takes the way of any other text, and it breaks at the same places.
+#[test]
+fn printable_ascii_breaks_like_any_other_text() -> Result<(), Error> {
+    let one_of_each_class = b"a(}!\"$%,-/0 |";
+    let mut analyzer = Analyzer::new();
+    let (mut short, mut other) = (Analysis::new(), Analysis::new());
+    let count = one_of_each_class.len();
+    for number in 0..count.pow(4) {
+        let character =
+            |place: u32| char::from(one_of_each_class[number / count.pow(place) % count]);
+        let text = String::from_iter(["b\n1".to_owned(), (0..4).map(character).collect()]);
+        analyzer.analyze(&text, None, &mut short)?;
+        analyzer.analyze(&text, Some(RightToLeft), &mut other)?;
+        assert_eq!(
+            short.break_opportunities(),
+            other.break_opportunities(),
+            "{text:?}"
+        );
+        assert_eq!(short.script_runs(), other.script_runs(), "{text:?}");
+        assert_eq!(
+            short.level_runs(),
+            [LevelRun {
+                range: 0..7,
+                level: 0
+            }]
+        );
+        assert!((0..=7).all(|offset| short.is_grapheme_boundary(offset)));
+    }
+    Ok(())
+}
