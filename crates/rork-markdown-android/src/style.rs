@@ -278,7 +278,7 @@ impl Sizes {
         };
         let table = text(self.body, self.cell_padding.top + self.cell_padding.bottom);
         Arc::new(DocumentStyle {
-            body: text(self.body, self.block_spacing),
+            body: text(self.body, self.paragraph_spacing),
             table,
             quoted_table: table,
             cell_left_padding: self.cell_padding.left,
