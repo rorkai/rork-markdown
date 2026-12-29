@@ -226,7 +226,8 @@ extension MarkdownView.Configuration {
         environment.markdownTextAttributes = attributes
         var theme = MarkdownTheme(environment: environment)
         theme.scaledFonts = textAttributes.compactMapValues { $0.uiKit.font }
-        if textAttributes[.text]?.uiKit.font == nil, textAttributes[.text]?.swiftUI.font == nil {
+        let textFont = theme.textAttributes[.text]?.swiftUI.font
+        if textAttributes[.text]?.uiKit.font == nil, textFont == nil {
             theme.scaledFonts[.text] = font
         }
         theme.scaledFonts = theme.scaledFonts.mapValues { $0.scaled(for: traitCollection) }

@@ -169,4 +169,20 @@ public struct MarkdownTable: Hashable, Sendable {
         table.spacingBelow = spacing
         return table
     }
+
+    /// Returns the table with numbers, fonts and a line height that a layout can use.
+    func limited() -> MarkdownTable {
+        var table = self
+        table.font = font.equalToItself
+        table.lineHeight = lineHeight.equalToItself
+        table.headerFont = headerFont.equalToItself
+        table.cornerRadius = .styleLength(cornerRadius)
+        table.borderWidth = .styleLength(borderWidth)
+        table.cellTopPadding = .styleLength(cellTopPadding)
+        table.cellLeadingPadding = .styleLength(cellLeadingPadding)
+        table.cellBottomPadding = .styleLength(cellBottomPadding)
+        table.cellTrailingPadding = .styleLength(cellTrailingPadding)
+        table.spacingBelow = spacingBelow.map { .styleLength($0) }
+        return table
+    }
 }

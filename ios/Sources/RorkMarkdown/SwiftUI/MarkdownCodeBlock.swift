@@ -221,4 +221,15 @@ public struct MarkdownCodeBlock: Hashable, Sendable {
         code.headerVisibility = visibility
         return code
     }
+
+    /// Returns the code block with numbers, fonts and a line height that a layout can use.
+    func limited() -> MarkdownCodeBlock {
+        var code = self
+        code.block = block.limited()
+        code.headerFont = headerFont.equalToItself
+        code.headerBorder = headerBorder.map {
+            Border(color: $0.color, width: .styleLength($0.width))
+        }
+        return code
+    }
 }

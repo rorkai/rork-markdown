@@ -231,4 +231,22 @@ public struct MarkdownBlock: Hashable, Sendable {
         block.spacingBelow = spacing
         return block
     }
+
+    /// Returns the block with numbers, a font and a line height that a layout can use.
+    ///
+    /// The padding is the sum of what several calls add, and some of them can be negative, so only
+    /// the block that a style returns has the length to check.
+    func limited() -> MarkdownBlock {
+        var block = self
+        block.font = font.equalToItself
+        block.lineHeight = lineHeight.equalToItself
+        block.topPadding = .styleLength(topPadding)
+        block.leadingPadding = .styleLength(leadingPadding)
+        block.bottomPadding = .styleLength(bottomPadding)
+        block.trailingPadding = .styleLength(trailingPadding)
+        block.cornerRadius = .styleLength(cornerRadius)
+        block.borderWidth = .styleLength(borderWidth)
+        block.spacingBelow = spacingBelow.map { .styleLength($0) }
+        return block
+    }
 }
