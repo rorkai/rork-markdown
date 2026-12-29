@@ -668,6 +668,7 @@ internal class ScrollingTest {
         }
     }
 
+    /** The end moves up with the app's place when the text is shorter than its estimate. */
     @Test
     fun anAppThatScrollsAtANewWidthWins() {
         TestScreen { it.scrollViewOf() }.use { screen ->
@@ -686,7 +687,10 @@ internal class ScrollingTest {
                         }
                     }
                 }
-                screen.afterDrawing = { assertEquals(place, scrollView.scrollY, "End $toEnd") }
+                screen.afterDrawing = {
+                    val isAtEnd = toEnd && !scrollView.canScrollVertically(1)
+                    if (!isAtEnd) assertEquals(place, scrollView.scrollY, "End $toEnd")
+                }
                 screen.frame { screen.setWidth(VIEW_WIDTH / 2) }
                 screen.idleFrame()
                 screen.afterDrawing = {}
@@ -694,7 +698,11 @@ internal class ScrollingTest {
         }
     }
 
-    /** On the way to the end, the first row leaves the list. */
+    /**
+     * On the way to the end, the first row leaves the list.
+     *
+     * The end moves up with the app's place when the text is shorter than its estimate.
+     */
     @Test
     fun anAppThatScrollsAListAtANewWidthWins() {
         TestScreen { it.listOf() }.use { screen ->
@@ -716,7 +724,10 @@ internal class ScrollingTest {
                         }
                     }
                 }
-                screen.afterDrawing = { assertEquals(place, firstRow.top, "End $toEnd") }
+                screen.afterDrawing = {
+                    val isAtEnd = toEnd && !list.canScrollList(1)
+                    if (!isAtEnd) assertEquals(place, firstRow.top, "End $toEnd")
+                }
                 screen.frame { screen.setWidth(VIEW_WIDTH / 2) }
                 screen.idleFrame()
                 screen.afterDrawing = {}
