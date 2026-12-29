@@ -28,6 +28,12 @@
 //! [`install_first_screen`](DocumentLayout::install_first_screen) and calls
 //! [`did_show_first_screen`](DocumentLayout::did_show_first_screen) one frame later.
 //!
+//! # Memory
+//!
+//! Most of the memory of a laid-out document is in its lines. A host that keeps many documents calls
+//! [`discard_lines`](DocumentLayout::discard_lines) on those that no view shows. They keep their
+//! heights, and the next frame that shows one has its lines again.
+//!
 //! # Whole numbers
 //!
 //! A host can measure in pixels and give only whole numbers. Every place and every height of the
@@ -106,6 +112,7 @@ mod elements;
 mod estimate;
 mod first;
 mod install;
+mod lines;
 mod off_screen;
 mod place;
 mod queue;
@@ -145,7 +152,7 @@ pub use touch::{
 pub use view::{CodeEvent, CodeViewKind};
 pub use visible::VisibleAreaOptions;
 
-use anchor::{PlaceInElement, vertical_extent};
+use anchor::{DiscardedText, PlaceInElement, vertical_extent};
 use block::{Block, PlacedFragment};
 use first::{FirstLayout, FirstScreen};
 use queue::Queue;
@@ -332,6 +339,8 @@ pub struct DocumentLayout<T> {
     /// The anchor follows this element, because a fragment above it that still has the earlier
     /// width can hold the anchor and change its height later.
     reader_place: Option<PlaceInElement>,
+    /// The text that the reader read on from when its element last lost its lines.
+    discarded_text: Option<DiscardedText>,
     pixel_origin: f64,
     selection: Option<TextSelection>,
     /// How far the ink of any fragment so far reaches past its box.
@@ -343,6 +352,8 @@ pub struct DocumentLayout<T> {
     source_formulas: Arc<Vec<u32>>,
     text: TextProgress,
     queue: Queue,
+    /// Whether the document lets go of lines as soon as it has them, because no view shows it.
+    discards_lines: bool,
     first_layout: FirstLayout,
     first_screen: FirstScreen,
     /// Tells the results of jobs apart that started before a new width, style or document.
@@ -466,12 +477,14 @@ impl<T> DocumentLayout<T> {
             scroll_end_area: None,
             anchor_in_element: None,
             reader_place: None,
+            discarded_text: None,
             pixel_origin: 0.0,
             selection: None,
             ink_overflow: InkOverflow::default(),
             source_formulas: Arc::default(),
             text: TextProgress::default(),
             queue: Queue::default(),
+            discards_lines: false,
             first_layout: FirstLayout::default(),
             first_screen: FirstScreen::default(),
             generation: 0,
@@ -718,7 +731,8 @@ impl<T> DocumentLayout<T> {
 
     /// Returns the next fragment below another one, or the first one of the document for `None`.
     ///
-    /// The other one need not be laid out. The result is `None` after the last fragment, and when
+    /// It skips fragments whose lines the document [discarded](Self::discard_lines). The other one need
+    /// not be laid out. The result is `None` after the last fragment, and when
     /// the document no longer has the block of the other one.
     #[must_use]
     pub fn fragment_below(&self, id: Option<FragmentId>) -> Option<FragmentPlace<'_, T>> {
@@ -728,18 +742,19 @@ impl<T> DocumentLayout<T> {
             let block = &self.blocks[index];
             let next = id.element.saturating_add(1);
             let next = next.saturating_sub(block.first_fragment);
-            if let Some(placed) = block.fragments.get(next) {
-                return Some(place(block, next, placed));
+            if let Some(found) = with_lines(block, next..usize::MAX).next() {
+                return Some(found);
             }
             first = index + 1;
         }
         let mut blocks = self.blocks[first..].iter();
-        blocks.find_map(|block| Some(place(block, 0, block.fragments.first()?)))
+        blocks.find_map(|block| with_lines(block, 0..usize::MAX).next())
     }
 
     /// Returns the next fragment above another one, or the last one of the document for `None`.
     ///
-    /// The other one need not be laid out. The result is `None` before the first fragment, and when
+    /// It skips fragments whose lines the document [discarded](Self::discard_lines). The other one need
+    /// not be laid out. The result is `None` before the first fragment, and when
     /// the document no longer has the block of the other one.
     #[must_use]
     pub fn fragment_above(&self, id: Option<FragmentId>) -> Option<FragmentPlace<'_, T>> {
@@ -748,17 +763,13 @@ impl<T> DocumentLayout<T> {
             let index = self.index_of_version(id.block, id.version)?;
             let block = &self.blocks[index];
             let above = id.element.saturating_sub(block.first_fragment);
-            let above = above.min(block.fragments.len());
-            if let Some(previous) = above.checked_sub(1) {
-                return Some(place(block, previous, &block.fragments[previous]));
+            if let Some(found) = with_lines(block, 0..above).next_back() {
+                return Some(found);
             }
             end = index;
         }
         let mut blocks = self.blocks[..end].iter().rev();
-        blocks.find_map(|block| {
-            let last = block.fragments.last()?;
-            Some(place(block, block.fragments.len() - 1, last))
-        })
+        blocks.find_map(|block| with_lines(block, 0..usize::MAX).next_back())
     }
 
     /// Returns the fragments whose boxes or ink overlap some heights of the document, from top to
@@ -879,6 +890,18 @@ impl<T> DocumentLayout<T> {
         }
         change
     }
+}
+
+/// Returns the fragments of a block at some positions that have their lines, from top to bottom.
+fn with_lines<T>(
+    block: &Block<T>,
+    positions: Range<usize>,
+) -> impl DoubleEndedIterator<Item = FragmentPlace<'_, T>> {
+    let end = positions.end.min(block.fragments.len());
+    let positions = positions.start.min(end)..end;
+    positions
+        .map(|position| place(block, position, &block.fragments[position]))
+        .filter(|place| place.fragment.value.is_some())
 }
 
 fn place<'a, T>(

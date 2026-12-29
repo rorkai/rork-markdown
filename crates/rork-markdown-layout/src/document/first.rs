@@ -301,8 +301,8 @@ impl<T: FragmentLines> DocumentLayout<T> {
             && !self.first_layout.arrived_with_estimates
     }
 
-    /// Adds the blocks that show their latest text to `recent`, for other documents with the same
-    /// text.
+    /// Adds the blocks that show their latest text with all of its lines to `recent`, for other
+    /// documents with the same text.
     ///
     /// A host does so with a document that it laid out ahead, once no block
     /// [waits](Self::has_waiting_blocks) any more.
@@ -311,8 +311,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
         T: Clone,
     {
         for (index, block) in self.blocks.iter().enumerate() {
-            if block.is_in_view() || !block.is_current() || !block.shows_every_element(&self.style)
-            {
+            if block.is_in_view() || !block.is_laid_out(&self.style) || block.lacks_lines() {
                 continue;
             }
             let request = self.request(index, 0..usize::MAX, &self.style, host);
@@ -386,14 +385,17 @@ impl<T: FragmentLines> DocumentLayout<T> {
     ///
     /// That is so while the document waits for its blocks, for an edit or for the results of a job,
     /// and while a view of the app did not report its height at the width that it has. A host adds
-    /// what it waits for itself, such as a job that runs or a view that it builds.
+    /// what it waits for itself, such as a view that it builds. Text whose lines the document
+    /// [discarded](Self::discard_lines) keeps its height, so it does not count.
     pub fn is_height_estimated(&self, host: &mut dyn Host) -> bool {
         self.text.awaited.is_some()
             || self.text.awaits_edit
-            || !self.queue.is_empty()
             || self.waits_for_first_screen()
             || (0..self.blocks.len()).any(|index| {
                 let block = &self.blocks[index];
+                if !block.is_in_view() && !block.is_laid_out(&self.style) {
+                    return true;
+                }
                 match block.view.as_ref().filter(|view| view.is_hosted()) {
                     Some(view) => {
                         let width = self.card_column_width(index, host);

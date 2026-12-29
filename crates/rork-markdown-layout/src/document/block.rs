@@ -48,8 +48,9 @@ pub struct Fragment<T> {
     pub element: Arc<TextElement>,
     /// The sizes of the fragment.
     pub metrics: FragmentMetrics,
-    /// What the host keeps for the fragment, such as the object that draws it.
-    pub value: T,
+    /// What the host keeps for the fragment, such as the object that draws its lines, or `None`
+    /// after [`discard_lines`](super::DocumentLayout::discard_lines) until the lines are back.
+    pub value: Option<T>,
 }
 
 /// A fragment with its place in its block.
@@ -180,6 +181,8 @@ pub(super) struct Block<T> {
     pub(super) first_fragment: usize,
     /// Whether the block has elements without a fragment.
     pub(super) is_partial: bool,
+    /// The number of fragments whose lines the document discarded and that lack them since.
+    pub(super) lacking_count: usize,
     /// The estimated height of the elements below the fragments, or of the whole block before it
     /// has any.
     estimate: f64,
@@ -221,6 +224,7 @@ impl<T> Block<T> {
             table_style: None,
             first_fragment: 0,
             is_partial: false,
+            lacking_count: 0,
             estimate: 0.0,
             earlier_width: None,
             top: 0.0,
@@ -303,6 +307,18 @@ impl<T> Block<T> {
             && self
                 .fragments_style()
                 .is_some_and(|style| Arc::ptr_eq(style, latest))
+    }
+
+    /// Returns whether any fragment lacks its lines.
+    pub(super) const fn lacks_lines(&self) -> bool {
+        self.lacking_count > 0
+    }
+
+    /// Returns whether the block shows every element of its latest text in the latest style.
+    ///
+    /// Such a block waits for a job only if it lacks lines.
+    pub(super) fn is_laid_out(&self, latest: &Arc<DocumentStyle>) -> bool {
+        self.is_current() && self.shows_every_element(latest)
     }
 
     /// Returns the height of the view, or of the fragments and the estimate below them.

@@ -559,6 +559,7 @@ impl<T> DocumentLayout<T> {
         self.dropped
             .fragments
             .extend(fragments.map(|placed| placed.fragment));
+        block.lacking_count = 0;
         block.first_fragment = 0;
         block.shown_revision = None;
         block.fragments_width = None;

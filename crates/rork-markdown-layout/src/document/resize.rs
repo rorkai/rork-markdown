@@ -335,7 +335,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
     }
 
     /// Returns whether a block holds a part of the selection.
-    fn is_selected(&self, block: &Block<T>) -> bool {
+    pub(super) fn is_selected(&self, block: &Block<T>) -> bool {
         let (Some(selection), Some(index)) = (self.selection, self.index(block.id)) else {
             return false;
         };

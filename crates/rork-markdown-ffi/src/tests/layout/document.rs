@@ -645,6 +645,39 @@ fn what_a_document_dropped_is_freed_at_once_too() {
 }
 
 #[test]
+fn a_document_gives_back_the_objects_of_the_lines_that_it_discards() {
+    let _exclusive = exclusive();
+    let mut document = TestDocument::new("a\n\nb\n");
+    assert_eq!(document.layout_visible(0.0..30.0).0, RMD_OK);
+    let shown = document.fragments(EVERY_HEIGHT, false);
+    // SAFETY: The document is valid.
+    let status = unsafe { rmd_document_layout_discard_lines(document.get()) };
+    assert_eq!(status, RMD_OK);
+    let (dropped, byte_count) = take_dropped(&document);
+    assert_eq!(byte_count, 2 * OBJECT_BYTES);
+    release_all(dropped, || {});
+    assert_eq!(document.released.load(Ordering::Relaxed), 2);
+    let places = |fragments: &[RmdPlacedFragment]| {
+        let places = fragments.iter().map(|item| (item.serial, item.top));
+        places.collect::<Vec<_>>()
+    };
+    let lacking = document.fragments(EVERY_HEIGHT, false);
+    assert!(lacking.iter().all(|fragment| fragment.object.is_null()));
+    assert_eq!(places(&lacking), places(&shown));
+
+    assert!(!document.state().needs_job);
+    // SAFETY: As above.
+    let status = unsafe { rmd_document_layout_restore_lines(document.get()) };
+    assert_eq!(status, RMD_OK);
+    let job = document.take_job(false);
+    document.run(job);
+    let fragments = document.fragments(EVERY_HEIGHT, false);
+    assert_eq!(places(&fragments), places(&shown));
+    assert_eq!(document.made().len(), 2);
+    assert!(fragments.iter().all(|fragment| !fragment.object.is_null()));
+}
+
+#[test]
 fn documents_with_the_same_text_share_what_one_of_them_laid_out() {
     let _exclusive = exclusive();
     let first = TestDocument::new("a\n\nb\n");

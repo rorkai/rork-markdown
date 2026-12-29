@@ -76,7 +76,7 @@ impl LaidOutText for SelectedTexts<'_> {
             *last_frame = frame;
             return Some(Arc::clone(element));
         }
-        let shown = &place.fragment.value;
+        let shown = place.fragment.value.as_ref()?;
         let mut as_shown = self.elements.with_boxes_of(shown, self.layout.element(id)?);
         let mut lines = Lines(as_shown.as_mut().unwrap_or(self.elements));
         let mut layouts = ElementLayouts::new(&mut lines);
@@ -90,7 +90,9 @@ impl LaidOutText for SelectedTexts<'_> {
     fn text(&mut self, id: FragmentId) -> Option<Arc<BlockText>> {
         let element = self.layout.element(id)?;
         let place = self.layout.fragment(id);
-        let shown = place.as_ref().map(|place| &place.fragment.value);
+        let shown = place
+            .as_ref()
+            .and_then(|place| place.fragment.value.as_ref());
         let serial = place.as_ref().filter(|_| element.has_images);
         let serial = serial.map(|place| place.serial);
         let kept = &mut self.kept.texts;

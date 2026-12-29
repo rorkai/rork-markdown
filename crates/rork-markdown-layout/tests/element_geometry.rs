@@ -22,7 +22,10 @@ fn with_element<T>(
 ) -> Result<T> {
     let layout = lay_out(markdown, true, cells)?;
     let fragment = layout.fragments(0.0..1000.0).next().ok_or("no element")?;
-    let element = fragment.fragment.value.0.as_ref().ok_or("no layout")?;
+    let element = fragment.fragment.value.as_ref();
+    let element = element
+        .and_then(|shown| shown.0.as_ref())
+        .ok_or("no layout")?;
     Ok(ask(&ElementGeometry::new(element, 100.0)))
 }
 

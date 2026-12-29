@@ -122,8 +122,9 @@ impl<T> Block<T> {
 impl<T: FragmentLines> DocumentLayout<T> {
     /// Returns whether a view should lay out a part of the document before it draws it.
     ///
-    /// That is so before the [first layout](Self::needs_first_layout) and while the part shows
-    /// elements that have only an estimated height. A scroll can show such elements before a job
+    /// That is so before the [first layout](Self::needs_first_layout), after the document
+    /// [discarded its lines](Self::discard_lines) and while the part shows elements that have only an
+    /// estimated height or that lack their lines. A scroll can show such elements before a job
     /// reaches them, as when a scroll view keeps showing its end while the document grows.
     ///
     /// While a job lays out the first screen, the part needs no layout and stays blank where the
@@ -132,13 +133,15 @@ impl<T: FragmentLines> DocumentLayout<T> {
     pub fn needs_layout(&self, visible: Range<f64>) -> bool {
         !self.waits_for_first_screen()
             && (self.needs_first_layout()
+                || self.discards_lines
                 || self
                     .blocks_with_content_in(&visible)
-                    .any(|block| block.shows_estimate(&visible)))
+                    .any(|block| block.shows_estimate(&visible))
+                || self.lacks_lines_in(visible))
     }
 
     /// Returns whether every block in a part of the document shows its latest text in the latest
-    /// style, and none of them an estimated height.
+    /// style, and none of them an estimated height or text without its lines.
     ///
     /// After a new width or style, a block keeps its fragments until it is laid out again. A block
     /// that a view of the app shows counts as laid out.
@@ -149,7 +152,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
                 || block.is_current()
                     && Arc::ptr_eq(self.style_of(block), &self.style)
                     && !block.shows_estimate(&visible)
-        })
+        }) && !self.lacks_lines_in(visible)
     }
 
     /// Returns the blocks whose content or markers reach into a part of the document.
@@ -175,6 +178,10 @@ impl<T: FragmentLines> DocumentLayout<T> {
     /// takes the difference instead. The text in view then stays where it was, so the anchor cannot
     /// cross the estimated space to text above it before a job lays it out.
     ///
+    /// After [`discard_lines`](Self::discard_lines), this also brings back the lines in the visible
+    /// area. They come back whatever the options say, so no text stays blank, and the rest of them
+    /// waits for the next jobs.
+    ///
     /// While no frame has shown the first screen that a job laid out, this prepares another such
     /// job for the visible blocks instead, which
     /// [`take_first_screen_job`](Self::take_first_screen_job) gives. The view draws nothing of the
@@ -186,6 +193,9 @@ impl<T: FragmentLines> DocumentLayout<T> {
         options: VisibleAreaOptions,
         host: &mut dyn FrameHost<T>,
     ) -> DocumentLayoutChange {
+        if self.discards_lines {
+            self.restore_lines();
+        }
         if self.awaits_first_frame() && self.prepare_first_screen_job(&visible, host) {
             return self.take_change();
         }
@@ -212,7 +222,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
             .flatten();
         if let Some(grown) = grown {
             pass.change(grown);
-            shown = visible;
+            shown = visible.clone();
         }
         if (moves_shown || grown.is_some())
             && let Some(first) = pass.first_change
@@ -227,6 +237,9 @@ impl<T: FragmentLines> DocumentLayout<T> {
         }
         if let Some(first) = pass.first_change {
             self.restack(first);
+        }
+        let has_restored = self.restore_visible_lines(&visible, followed, host);
+        if pass.first_change.is_some() || has_restored {
             self.report(anchor, host);
         }
         self.take_change()

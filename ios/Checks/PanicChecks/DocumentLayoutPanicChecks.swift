@@ -107,6 +107,8 @@ extension PanicChecks {
                 var area = RmdVisibleArea()
                 return rmd_document_layout_set_visible_area(document.layout, &area)
             },
+            record("discard_lines") { rmd_document_layout_discard_lines($0.layout) },
+            record("restore_lines") { rmd_document_layout_restore_lines($0.layout) },
             record("did_draw") { rmd_document_layout_did_draw($0.layout) },
             record("did_show_first_screen") {
                 rmd_document_layout_did_show_first_screen($0.layout, 1)

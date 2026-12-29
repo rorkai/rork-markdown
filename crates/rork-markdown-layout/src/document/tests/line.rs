@@ -51,7 +51,7 @@ impl Page {
     fn first_line(&self) -> (Line, f64) {
         let anchor = self.layout.anchor();
         let first = self.fragments().find_map(|place| {
-            let mut lines = place.fragment.value.line_starts();
+            let mut lines = place.fragment.value.as_ref()?.line_starts();
             let line = lines.find(|line| place.top + line.top >= anchor)?;
             let found = Line {
                 fragment: place.id,
@@ -69,7 +69,7 @@ impl Page {
     fn distance_to(&self, line: Line) -> f64 {
         let place = self.fragments().find(|place| place.id == line.fragment);
         let top = place.and_then(|place| {
-            let mut lines = place.fragment.value.0.iter();
+            let mut lines = place.fragment.value.as_ref()?.0.iter();
             let line = lines.rfind(|other| other.text_start <= line.text_start)?;
             Some(place.top + line.top)
         });
