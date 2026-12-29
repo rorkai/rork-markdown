@@ -4,9 +4,7 @@ use std::ops::Range;
 
 use rork_markdown_core::{Record, RecordKind};
 
-use crate::block_text::{
-    Attachment, BlockText, Formula, FormulaKind, TextMarkerKind, segment_text,
-};
+use crate::block_text::{Attachment, BlockText, Formula, TextMarkerKind, segment_text};
 use crate::content::{PART_BLOCK_BITS, PLAIN_TEXT_PART, TextElement};
 
 const LINE_FEED: u16 = 0x0A;
@@ -69,6 +67,19 @@ pub fn plain_text(selection: &[SelectedText<'_>], goes_on: bool) -> String {
 
 /// A code unit of a copy, or `None` for a zero-width space that only holds a place.
 type Shown = Option<u16>;
+
+impl<'a> SelectedText<'a> {
+    /// Selects the whole text of an element.
+    pub(crate) fn whole(element: &'a TextElement, text: &'a BlockText) -> Self {
+        Self {
+            part: element.block,
+            is_marker: false,
+            element,
+            text,
+            range: 0..length(&text.text),
+        }
+    }
+}
 
 impl SelectedText<'_> {
     fn is_row(&self) -> bool {
@@ -198,7 +209,7 @@ impl SelectedText<'_> {
 
     /// Returns whether a zero-width space stands alone in its cell or on its line, where the layout
     /// puts one so that a cell, an item or a line of code without text has a height.
-    fn is_placeholder(&self, offset: u32) -> bool {
+    pub(crate) fn is_placeholder(&self, offset: u32) -> bool {
         let text = &self.text.text;
         let cells = &self.text.cells;
         let next = cells.partition_point(|cell| cell.range.start <= offset);
@@ -212,25 +223,15 @@ impl SelectedText<'_> {
 
     /// Returns a formula with its delimiters and with a line feed at each of its line breaks.
     fn source(&self, formula: &Formula) -> Vec<u16> {
-        let mut content = &self.text.text[index(formula.range.start)..index(formula.range.end)];
-        if formula.kind != FormulaKind::Display {
-            content = content.strip_prefix(&[0x2066]).unwrap_or(content);
-            if formula.is_closed {
-                content = content.strip_suffix(&[0x2069]).unwrap_or(content);
-            }
-        }
-        let content = content.iter().map(|&unit| match unit {
-            LINE_SEPARATOR => LINE_FEED,
-            unit => unit,
-        });
         let opening = formula.opening.iter().copied();
         opening
-            .chain(content)
+            .chain(formula.content(&self.text.text))
             .chain(formula.closing.iter().copied())
             .collect()
     }
 
-    fn alternative_text(&self, image: &Attachment) -> Vec<u16> {
+    /// Returns the alternative text of an image of the element.
+    pub(crate) fn alternative_text(&self, image: &Attachment) -> Vec<u16> {
         let records: &[Record] = &self.element.records;
         let first = records.partition_point(|record| record.start < image.identity);
         let found = records[first..]

@@ -251,11 +251,14 @@ impl<T: FragmentLines> DocumentLayout<T> {
     }
 
     /// Removes parts, and returns the first index that moved.
+    ///
+    /// The part above the first of them counts as changed too, because its lists can lose items.
     fn remove_parts(&mut self, ids: &[u64]) -> usize {
         let indexes = ids.iter().filter_map(|&id| self.index(id));
         let Some(first) = indexes.min() else {
             return self.blocks.len();
         };
+        self.changed.add(first.saturating_sub(1));
         for id in ids {
             self.indexes.remove(id);
             self.queue.remove(*id);
@@ -315,6 +318,9 @@ impl<T: FragmentLines> DocumentLayout<T> {
         }
         self.blocks.extend(below);
         self.index_from(first_moved);
+        if first_new.is_some() {
+            self.changed.add(first_moved);
+        }
         first_moved
     }
 
@@ -387,6 +393,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
         host: &mut dyn Host,
     ) {
         let index = update.part.index;
+        self.changed.add(index);
         let same_count = update.part.same_element_count;
         let block = &mut self.blocks[index];
         let highlighted = Self::highlighted_code(block, record);
@@ -440,6 +447,6 @@ impl<T: FragmentLines> DocumentLayout<T> {
 }
 
 /// Returns whether two parts belong to the same block.
-fn are_in_same_block(first: u64, second: u64) -> bool {
+pub(super) fn are_in_same_block(first: u64, second: u64) -> bool {
     (first | second) & PLAIN_TEXT_PART == 0 && (first ^ second) & ((1 << PART_BLOCK_BITS) - 1) == 0
 }

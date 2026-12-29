@@ -119,6 +119,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
         let shown = added.drain(..(kept - result.first).min(added.len()));
         self.dropped.fragments.extend(shown);
         let added_count = added.len();
+        self.changed.add(index);
         let mut placed = Vec::with_capacity(added_count);
         for fragment in added {
             placed.push(PlacedFragment {

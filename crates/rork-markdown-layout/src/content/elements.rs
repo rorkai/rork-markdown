@@ -380,6 +380,16 @@ impl TextElement {
         place.map_or(self.first_record, |place| place.record)
     }
 
+    /// Returns the index in the block of one of the element's [records](Self::records).
+    pub(crate) fn index_in_block(&self, record: usize) -> u32 {
+        let around = self.card_containers.len();
+        let shared = self.containers.len() - around;
+        match record.checked_sub(shared) {
+            Some(own) => self.first_record + narrow(own),
+            None => self.containers[around + record].record,
+        }
+    }
+
     /// Returns the records of [`containers`](Self::containers).
     fn records_around(&self) -> impl Iterator<Item = &Record> {
         let shared = self.containers.len() - self.card_containers.len();

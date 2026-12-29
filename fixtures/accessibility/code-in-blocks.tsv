@@ -1,0 +1,9 @@
+kind	words	place
+text	Tabs, empty lines, Hebrew and accents.
+text	func main() {\n\tname\t:= "Acme"\n\n\t// שלום עולם\n\tfmt.Println("שלום", name)\n\t// مرحبا\n\tx := "é̂̃̄̅̆"\n}
+text	•A list	item 1 of 1, list 1
+text	├── nested\n│   └── 🎉 file\n└── 文件
+text	A quote	quote
+text	let x = 1
+text	let y = 2
+text	Text below.

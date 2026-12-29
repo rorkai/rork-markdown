@@ -1,0 +1,10 @@
+kind	words	place
+text	Press <kbd>Ctrl</kbd> and <kbd>C</kbd>, then read H<sub>2</sub>O and x<sup>2</sup>.<br>A new line follows the tag.
+text	<div align="center">\n  <p>A block of <b>HTML</b> that is long enough to wrap onto a second line on a narrow screen.</p>\n</div>
+text	<!-- A comment -->
+text	<details>\n<summary>More</summary>
+text	Text inside the details.
+text	</details>
+text	•An item with <mark>a tag</mark>	item 1 of 1, list 1
+text	<p>HTML in a quote</p>	quote
+text	Text below.

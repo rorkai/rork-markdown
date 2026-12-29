@@ -9,6 +9,7 @@ use rork_markdown_core::RecordKind;
 
 use super::anchor::{upper_holds, vertical_extent};
 use super::block::Block;
+use super::change::are_in_same_block;
 use super::{
     CardContent, DocumentLayout, ElementRequest, Fragment, FragmentId, FragmentPlace, Frame,
     FrameHost, PlacedCard,
@@ -752,8 +753,42 @@ impl<T> DocumentLayout<T> {
         })
     }
 
+    /// Returns the number of changes so far that a reader of the document's texts has to follow.
+    pub(crate) const fn change_count(&self) -> u64 {
+        self.changed.count()
+    }
+
+    /// Returns how many blocks from the top are as they were after the first `count` changes.
+    ///
+    /// A card splits its list or quote into several blocks, which are among them all or not at all.
+    pub(crate) fn unchanged_block_count(&self, count: u64) -> usize {
+        let Some(mut index) = self.changed.since(count) else {
+            return self.blocks.len();
+        };
+        while let Some(above) = index.checked_sub(1)
+            && let Some(block) = self.blocks.get(index)
+            && are_in_same_block(self.blocks[above].id, block.id)
+        {
+            index = above;
+        }
+        index
+    }
+
+    /// Returns whether the document has a block among its first `count` ones.
+    pub(crate) fn is_among_first(&self, block: u64, count: usize) -> bool {
+        self.index(block).is_some_and(|index| index < count)
+    }
+
+    /// Returns a value that changes when the text of an element can be another one although the
+    /// element is the same, because the document shows its images in another way.
+    pub(crate) fn text_version(&self, id: FragmentId) -> (Option<u64>, Option<u64>) {
+        let index = self.index_of_version(id.block, id.version);
+        let images = index.and_then(|index| self.blocks[index].images_revision);
+        (self.fragment(id).map(|place| place.serial), images)
+    }
+
     /// Returns whether the document has the text of an element.
-    fn has_text_element(&self, id: FragmentId) -> bool {
+    pub(crate) fn has_text_element(&self, id: FragmentId) -> bool {
         let index = self.index_of_version(id.block, id.version);
         index.is_some_and(|index| id.element < self.blocks[index].text_element_count())
     }
@@ -775,7 +810,7 @@ impl<T> DocumentLayout<T> {
     /// first or the last one of the document.
     ///
     /// A block that a view of the app shows has none, because its text is not that of the document.
-    pub(super) fn element_beside(
+    pub(crate) fn element_beside(
         &self,
         id: Option<FragmentId>,
         is_below: bool,

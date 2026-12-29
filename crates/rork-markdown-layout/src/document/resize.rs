@@ -377,6 +377,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
             self.invalidate(index, first);
             let block = &mut self.blocks[index];
             block.images_revision = Some(block.revision);
+            self.changed.add(index);
         }
         self.restack(first_changed);
         self.report(anchor, host);

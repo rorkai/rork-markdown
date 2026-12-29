@@ -1,0 +1,59 @@
+kind	words	place
+cell	Name	row 1 of 4, column 1 of 4
+cell	Length	row 1 of 4, column 2 of 4
+cell	Berth	row 1 of 4, column 3 of 4
+cell	Notes	row 1 of 4, column 4 of 4
+cell	Harbor Queen	row 2 of 4, column 1 of 4
+cell	24.5 m	row 2 of 4, column 2 of 4
+cell	3	row 2 of 4, column 3 of 4
+cell	Leaves at 07:10 and 18:45	row 2 of 4, column 4 of 4
+cell	Gull	row 3 of 4, column 1 of 4
+cell	9 m	row 3 of 4, column 2 of 4
+cell	12	row 3 of 4, column 3 of 4
+cell	See the plan and berth(12)	row 3 of 4, column 4 of 4
+link	the plan	opens https://example.com/plan
+cell	Teal	row 4 of 4, column 1 of 4
+cell	11.25 m	row 4 of 4, column 2 of 4
+cell		row 4 of 4, column 3 of 4
+cell	A long note that wraps onto several lines in its column, because the table is as wide as the screen lets it be	row 4 of 4, column 4 of 4
+cell	One	row 1 of 2, column 1 of 1
+cell	cell	row 2 of 2, column 1 of 1
+cell	A	row 1 of 3, column 1 of 8
+cell	B	row 1 of 3, column 2 of 8
+cell	C	row 1 of 3, column 3 of 8
+cell	D	row 1 of 3, column 4 of 8
+cell	E	row 1 of 3, column 5 of 8
+cell	F	row 1 of 3, column 6 of 8
+cell	G	row 1 of 3, column 7 of 8
+cell	H	row 1 of 3, column 8 of 8
+cell	first column	row 2 of 3, column 1 of 8
+cell	second column	row 2 of 3, column 2 of 8
+cell	third column	row 2 of 3, column 3 of 8
+cell	fourth column	row 2 of 3, column 4 of 8
+cell	fifth column	row 2 of 3, column 5 of 8
+cell	sixth column	row 2 of 3, column 6 of 8
+cell	seventh column	row 2 of 3, column 7 of 8
+cell	eighth column	row 2 of 3, column 8 of 8
+cell	1	row 3 of 3, column 1 of 8
+cell	2	row 3 of 3, column 2 of 8
+cell	3	row 3 of 3, column 3 of 8
+cell	4	row 3 of 3, column 4 of 8
+cell	5	row 3 of 3, column 5 of 8
+cell	6	row 3 of 3, column 6 of 8
+cell	7	row 3 of 3, column 7 of 8
+cell	8	row 3 of 3, column 8 of 8
+cell	Shape	row 1 of 3, column 1 of 2
+cell	Area	row 1 of 3, column 2 of 2
+cell	Circle	row 2 of 3, column 1 of 2
+cell	{π r Superscript 2 Baseline}	row 2 of 3, column 2 of 2
+cell	Square	row 3 of 3, column 1 of 2
+cell	{a Superscript 2 Baseline}	row 3 of 3, column 2 of 2
+cell	السفينة	row 1 of 2, column 1 of 2
+cell	الوقت	row 1 of 2, column 2 of 2
+cell	النورس	row 2 of 2, column 1 of 2
+cell	07:10	row 2 of 2, column 2 of 2
+cell	Photo	row 1 of 2, column 1 of 2
+cell	Text	row 1 of 2, column 2 of 2
+cell	A boat	row 2 of 2, column 1 of 2
+cell	An image in a cell	row 2 of 2, column 2 of 2
+text	Text below.

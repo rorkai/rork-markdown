@@ -862,6 +862,7 @@ fn a_bullet_draws_nothing_and_ends_before_the_room_of_two_digits() -> Result {
     let start = ListItemStart {
         offset: 0,
         level: Some(1),
+        item: Some(1),
     };
     assert_eq!(item.list_item_starts, [start]);
     Ok(())

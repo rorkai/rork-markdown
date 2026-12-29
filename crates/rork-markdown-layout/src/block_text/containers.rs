@@ -293,6 +293,7 @@ impl Builder<'_> {
             self.block.list_item_starts.push(ListItemStart {
                 offset: start,
                 level: context.marker.map(|_| context.list_level),
+                item: context.list_item,
             });
         }
         let marker_start = match &context.marker {

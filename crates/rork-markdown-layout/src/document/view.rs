@@ -331,6 +331,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
         self.events.extend(block.view_removal());
         block.view = None;
         if was_shown {
+            self.changed.add(index);
             self.estimate_whole_block(index, host);
             self.invalidate(index, 0);
         }
@@ -347,6 +348,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
             return false;
         };
         view.height = None;
+        self.changed.add(index);
         self.estimate_whole_block(index, host);
         self.invalidate(index, 0);
         true

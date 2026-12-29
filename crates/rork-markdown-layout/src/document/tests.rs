@@ -587,6 +587,44 @@ fn a_live_view_goes_when_the_language_of_its_code_changes() {
     ));
 }
 
+/// The tree of a screen reader starts at that block, and goes over nothing above it.
+#[test]
+fn a_document_tells_which_blocks_stayed_as_they_were() {
+    let mut page = Page::new();
+    page.app.view = Some(CodeViewKind::Live);
+    page.push("One\n\n```swift\na\n```\n\nTwo");
+    page.install_all();
+    let count = page.layout.change_count();
+    assert_eq!(page.layout.unchanged_block_count(count), 3);
+    page.push(" more");
+    assert_eq!(page.layout.unchanged_block_count(count), 2);
+
+    let count = page.layout.change_count();
+    page.app.view = None;
+    page.layout.code_views_changed(&mut page.app);
+    assert_eq!(page.layout.unchanged_block_count(count), 1);
+
+    page.app.view = Some(CodeViewKind::WhenClosed);
+    page.layout.code_views_changed(&mut page.app);
+    page.push("\n\n");
+    let block = page.blocks()[1].id;
+    page.layout.set_view_heights(&[(block, 0.0)], &mut page.app);
+    page.layout.did_draw();
+    let count = page.layout.change_count();
+    page.set_width(200.0, KeptFragments::All);
+    assert_eq!(page.layout.unchanged_block_count(count), 1);
+
+    let count = page.layout.change_count();
+    for _ in 0..12 {
+        page.push("\n\nNext");
+    }
+    assert_eq!(page.layout.unchanged_block_count(count), 3);
+    for _ in 0..40 {
+        page.push("\n\nNext");
+    }
+    assert_eq!(page.layout.unchanged_block_count(count), 0);
+}
+
 #[test]
 fn a_view_goes_with_its_block() {
     for starts_over in [false, true] {
