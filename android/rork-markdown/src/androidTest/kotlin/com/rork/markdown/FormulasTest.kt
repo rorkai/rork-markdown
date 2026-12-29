@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.view.MotionEvent
 import com.rork.markdown.drawing.DocumentPlaces.Card
+import com.rork.markdown.text.MathFont
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.max
@@ -52,6 +53,18 @@ internal class FormulasTest {
                     listOf(-1, 4).map { picture.middleOfInk(bar.left.toInt() + it, heights) }
                 assertTrue(abs(signHeight - barHeight) < 0.1, "$mark$root")
             }
+        }
+    }
+
+    /** The view opens the font on another thread then, before its layout asks for it. */
+    @Test
+    fun aTextExpectsTheMathFontFromItsFirstFormulaOn() = onMainThread {
+        for (formula in listOf("\$x\$", "\$x", "\\[x\\]", "| \$x\$ |\n|---|\n")) {
+            MathFont.isExpected = false
+            val document = MarkdownDocument("Tea costs \\$5.\n\n- `\$x\$`\n\n")
+            assertFalse(MathFont.isExpected)
+            document.append(formula)
+            assertTrue(MathFont.isExpected, formula)
         }
     }
 
