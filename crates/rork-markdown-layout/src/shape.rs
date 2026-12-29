@@ -166,7 +166,7 @@ impl FontMetrics {
 }
 
 /// Where the strikethroughs and the underlines of a font's text lie, in points.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DecorationMetrics {
     /// The height of the lowercase letters, more than 0 for a font with a positive size.
     pub(crate) x_height: f64,

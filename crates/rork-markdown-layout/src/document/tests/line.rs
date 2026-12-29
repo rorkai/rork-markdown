@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use super::next::SCREEN;
 use super::{LINE_HEIGHT, Lines, Page, assert_near, selection_of};
-use crate::document::{CodeViewKind, FragmentId, FragmentPlace, KeptFragments};
+use crate::document::{CodeViewKind, FragmentId, FragmentPlace, KeptFragments, VisibleAreaOptions};
 use crate::fragment::{FragmentLines, LineStart};
 
 const WIDE: f64 = 300.0;
@@ -105,6 +105,38 @@ fn a_new_width_keeps_the_first_line_below_the_anchor() {
         page.finish_every_job();
         assert_near(page.distance_to(line), expected);
     }
+}
+
+#[test]
+fn a_new_width_right_after_a_scroll_leaves_a_reader_at_the_start_of_a_list_there() {
+    let item = format!("- {}\n", LINES.repeat(2));
+    let mut page = Page::of(&item.repeat(200));
+    page.show(page.layout.height() / 2.0);
+    page.layout.did_draw();
+    page.layout.set_visible_area(10.0, SCREEN);
+    page.turn(NARROW);
+    assert_near(page.layout.anchor(), 10.0);
+}
+
+#[test]
+fn a_scroll_in_an_area_without_a_height_keeps_the_items_below_the_anchor() {
+    let mut page = Page::of(&"- Item\n".repeat(400));
+    page.show(page.layout.height() / 2.0);
+    let first = page.fragments().next().map(|place| (place.id, place.top));
+    let Some((first, top)) = first else {
+        panic!("The list has no layout.");
+    };
+    page.layout.set_visible_area(top - 5.0, 0.0);
+    let area = top - 5.0..top + SCREEN;
+    let options = VisibleAreaOptions::default();
+    let change = page.layout.layout_visible(area, options, &mut page.app);
+    let shift = change.anchor_shift.unwrap_or(0.0);
+    let moved = page
+        .layout
+        .fragment(first)
+        .map_or(f64::NAN, |place| place.top);
+    assert_near(moved - shift, top);
+    assert_near(page.layout.anchor(), moved - 5.0);
 }
 
 #[test]

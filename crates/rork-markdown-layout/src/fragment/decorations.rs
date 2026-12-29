@@ -55,6 +55,8 @@ struct Segment {
     /// strikethrough or an underline sits but which neither covers.
     is_trailing: bool,
     color: u32,
+    /// The metrics of the font that the text asks for in a strikethrough, and of the font that draws
+    /// the glyphs in an underline.
     font: DecorationMetrics,
     left: f64,
     right: f64,
@@ -301,8 +303,8 @@ impl Collector<'_> {
         if !holds_decorated(text.runs, &(start..end)) {
             return;
         }
-        let metrics = font.decoration_metrics();
         for is_underline in [false, true] {
+            let mut metrics = font.decoration_metrics();
             let mut offsets = group.vertical_offsets_of(run);
             let mut is_open = false;
             let mut text_run: Option<TextRun> = None;
@@ -317,6 +319,13 @@ impl Collector<'_> {
                     text_run_start = index
                         .checked_sub(1)
                         .map_or(0, |previous| text.runs[previous].end);
+                    if !is_underline
+                        && let Some(font) = text_run.and_then(|run| text.font(run.font))
+                    {
+                        let style_metrics = font.decoration_metrics();
+                        is_open = is_open && style_metrics == metrics;
+                        metrics = style_metrics;
+                    }
                 }
                 let Some(text_run) = text_run.filter(|text_run| {
                     if is_underline {
@@ -508,13 +517,15 @@ struct TouchingSegments {
 
 /// Returns the strikethroughs or the underlines of a line at a scale, from left to right.
 ///
-/// A segment strikes through its font's x-height at half height, and segments that touch, share a
-/// color and center on the same row of pixels draw as one strikethrough.
+/// A segment strikes through the x-height of the font that its text asks for, at half height. So a
+/// strikethrough keeps its height and its thickness where another font draws letters that this one
+/// lacks. Segments that touch, share a color and center on the same row of pixels draw as one
+/// strikethrough.
 ///
-/// An underline centers where its font asks for it. If it would end below the font's descent
-/// there, as in the Arabic system font, it moves up until it ends within the descent, but never
-/// closer to the baseline than its own thickness. Underlined segments that touch and share a color
-/// draw as one underline, which centers where the lowest underline of their fonts would.
+/// An underline centers where the font of its glyphs asks for it. If it would end below the font's
+/// descent there, as in the Arabic system font, it moves up until it ends within the descent, but
+/// never closer to the baseline than its own thickness. Underlined segments that touch and share a
+/// color draw as one underline, which centers where the lowest underline of their fonts would.
 ///
 /// Both kinds are as thick as the thickest of their segments. They start where the first segment
 /// that is no whitespace at the end of the line starts, and are as wide as those segments rounded
