@@ -224,7 +224,10 @@ impl<'a> TextUnits<'a> {
         let string = String::from_utf16_lossy(text);
         let letters: String = string.chars().map(without_dictionary).collect();
         let letters: Vec<u16> = letters.encode_utf16().collect();
-        let ends = SEGMENTER.segment_utf16(&letters).skip(1).collect();
+        let clusters = grapheme_cluster_ends(text);
+        let ends = SEGMENTER.segment_utf16(&letters).skip(1);
+        let ends = ends.filter(|end| clusters.binary_search(end).is_ok());
+        let ends = ends.collect();
         let mut breaks = Vec::new();
         if let Some(break_iterator) = self.break_iterator {
             break_iterator.word_breaks(&string, &mut breaks);
@@ -232,7 +235,7 @@ impl<'a> TextUnits<'a> {
         if breaks.is_empty() {
             return ends;
         }
-        merge(&string, &ends, &breaks, &grapheme_cluster_ends(text))
+        merge(&string, &ends, &breaks, &clusters)
     }
 }
 
