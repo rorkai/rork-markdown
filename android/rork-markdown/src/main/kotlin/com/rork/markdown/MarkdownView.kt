@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.util.AttributeSet
+import android.util.Size
 import android.view.ActionMode
 import android.view.ContextMenu
 import android.view.KeyEvent
@@ -31,6 +32,8 @@ import com.rork.markdown.frames.ReaderPlace
 import com.rork.markdown.frames.ScrollAnchor
 import com.rork.markdown.frames.SkippedFrames
 import com.rork.markdown.images.DocumentImages
+import com.rork.markdown.images.LoadedImage
+import com.rork.markdown.images.PlacedImage
 import com.rork.markdown.selection.CopyFormat
 import com.rork.markdown.selection.TextSelection
 import com.rork.markdown.selection.scrolledCards
@@ -135,7 +138,7 @@ public class MarkdownView @JvmOverloads constructor(
     private val scrollAnchor = ScrollAnchor(this)
     private val cardScroll = CardScroll(this)
     private val textTaps = TextTaps(this)
-    private val images = DocumentImages({ invalidate() }, ::showAlternativeText)
+    private val images = DocumentImages(ImageEvents())
     internal val textSelection = TextSelection(this)
     private val afterLayout = ViewTreeObserver.OnGlobalLayoutListener(::finishLayout)
     private val beforeDrawing = ViewTreeObserver.OnPreDrawListener(::prepareFrame)
@@ -757,10 +760,20 @@ public class MarkdownView @JvmOverloads constructor(
         readSettings()
     }
 
-    /** Shows the words of an image whose picture cannot be shown, after the next layout. */
-    private fun showAlternativeText(image: MarkdownImage) {
-        document?.core?.imageFailed(image.source)
-        onTextChanged()
+    /** Lets the text follow its images. */
+    private inner class ImageEvents : LoadedImage.Events {
+        override fun onChanged() = invalidate()
+
+        override fun onPicture(id: PlacedImage.Id, size: Size, room: Size): Boolean {
+            val needsLayout = document?.core?.imageLoaded(id, size, room) == true
+            if (needsLayout) onTextChanged()
+            return needsLayout
+        }
+
+        override fun onFailed(image: MarkdownImage) {
+            document?.core?.imageFailed(image.source)
+            onTextChanged()
+        }
     }
 
     private fun readSettings() {

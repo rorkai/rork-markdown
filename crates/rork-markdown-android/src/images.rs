@@ -8,7 +8,7 @@ use rork_markdown_layout::block_text::ImageRequest;
 use rork_markdown_layout::content::TextElement;
 use rork_markdown_layout::font_state::{CheckedLineGroups, ElementLayout};
 use rork_markdown_layout::geometry::LineGroups;
-use rork_markdown_layout::images::{Image, ImageSizes};
+use rork_markdown_layout::images::{BoxShape, Image, ImageBox, ImageSizes};
 
 use crate::callbacks;
 use crate::drawing::{self, Frame, whole};
@@ -38,12 +38,11 @@ pub struct Images {
     loader: u32,
     /// The element whose images were read last.
     read: Option<(Arc<TextElement>, Arc<[Image]>)>,
-    /// The latest width and height of the box of each of these images, or `None` for one that shows
-    /// its alternative text.
-    boxes: Vec<Option<(f64, f64)>>,
+    /// The latest box of each of these images, or `None` for one that shows its alternative text.
+    boxes: Vec<Option<ImageBox>>,
     /// The boxes that the screen shows for the element, by the records of their images, or `None` to
     /// ask the app.
-    shown: Option<HashMap<usize, (f64, f64)>>,
+    shown: Option<HashMap<usize, ImageBox>>,
 }
 
 impl Images {
@@ -61,7 +60,9 @@ impl Images {
     ///
     /// The app can know more about a size now than it did for the layout that shows.
     pub fn with_shown_boxes(self, images: &[PlacedImage]) -> Self {
-        let boxes = images.iter().map(|image| (image.image.record, image.size));
+        let boxes = images
+            .iter()
+            .map(|image| (image.image.record, image.laid_out));
         Self {
             shown: Some(boxes.collect()),
             ..self
@@ -97,7 +98,7 @@ impl Images {
         let index = images.binary_search_by_key(&request.record, |image| image.record);
         let index = index.ok()?;
         let image = &images[index];
-        let size = if let Some(shown) = &self.shown {
+        let found = if let Some(shown) = &self.shown {
             shown.get(&image.record).copied()
         } else {
             self.sizes.box_of(image, request, density, || {
@@ -112,8 +113,8 @@ impl Images {
                 callbacks::image_size(&bytes, request)
             })
         };
-        self.boxes[index] = size;
-        size
+        self.boxes[index] = found;
+        found.map(|found| (found.width, found.height))
     }
 }
 
@@ -123,8 +124,8 @@ pub struct PlacedImage {
     pub image: Image,
     /// The number of the loader that sized the image, and that no other loader has.
     pub loader: u32,
-    /// The width and the height that the layout got for the box, before they are rounded.
-    pub size: (f64, f64),
+    /// The box that the layout got for the image, before it is rounded.
+    pub laid_out: ImageBox,
     /// The box in whole pixels from the top left corner of the element.
     pub frame: Frame,
 }
@@ -156,7 +157,7 @@ impl PlacedImage {
                 for inline_box in boxes.filter(|inline_box| inline_box.is_attachment) {
                     let offset = inline_box.object_id;
                     let index = images.binary_search_by_key(&offset, |image| image.offset);
-                    let Some((index, size)) = index
+                    let Some((index, laid_out)) = index
                         .ok()
                         .and_then(|index| Some((index, known.boxes[index]?)))
                     else {
@@ -169,7 +170,7 @@ impl PlacedImage {
                     placed.push(Self {
                         image: images[index].clone(),
                         loader: known.loader,
-                        size,
+                        laid_out,
                         frame: Frame {
                             left,
                             top,
@@ -187,13 +188,19 @@ impl PlacedImage {
     ///
     /// Every number starts with its highest byte and has 32 bits, except for the id of the block,
     /// which comes first and has 64. The offset of the image in the source text and the left, top,
-    /// right and bottom edge of its box follow, and then its [`bytes`]. `known` is the image that
-    /// Kotlin has for the same block and offset, and `link` the link around the image that was added
-    /// before.
+    /// right and bottom edge of its box follow, and then the largest width and height that the box
+    /// can get. The next byte is 0 for a box in the size that the app gave, 1 for one in the shape
+    /// of the latest picture and 2 for one that needs another layout for a picture. At last come the
+    /// image's [`bytes`].
+    ///
+    /// `is_current` tells whether the box needs no other layout for the pictures so far.
+    /// `known` is the image that Kotlin has for the same block and offset, and `link` the link
+    /// around the image that was added before.
     pub fn write(
         &self,
         block: u64,
         top: f64,
+        is_current: bool,
         known: Option<&Image>,
         link: &mut Option<Arc<str>>,
         to: &mut Vec<u8>,
@@ -205,6 +212,15 @@ impl PlacedImage {
         for edge in [frame.left, top + frame.top, frame.right, top + frame.bottom] {
             to.extend(whole(edge).to_be_bytes());
         }
+        let width = self.laid_out.largest_width.round().max(1.0);
+        let height = self.laid_out.largest_height.round().max(1.0);
+        to.extend(whole(width).to_be_bytes());
+        to.extend(whole(height).to_be_bytes());
+        to.push(match self.laid_out.shape {
+            BoxShape::App => 0,
+            BoxShape::Picture | BoxShape::Assumed if is_current => 1,
+            BoxShape::Picture | BoxShape::Assumed => 2,
+        });
         to.extend(bytes(&self.image, known, link));
     }
 }

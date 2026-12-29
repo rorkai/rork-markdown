@@ -1,11 +1,12 @@
 //! The images of an element and the sizes of their boxes.
 
 use std::cell::Cell;
+use std::sync::Arc;
 
 use rork_markdown_core::{MathDelimiters, Parser};
 use rork_markdown_layout::block_text::ImageRequest;
 use rork_markdown_layout::content::DocumentContent;
-use rork_markdown_layout::images::{Image, ImageSize, ImageSizes};
+use rork_markdown_layout::images::{BoxShape, Image, ImageBox, ImageSize, ImageSizes};
 
 const REQUEST: ImageRequest = ImageRequest {
     record: 0,
@@ -25,8 +26,21 @@ fn images(markdown: &str) -> Vec<Image> {
 
 /// Returns the box of an image that is alone in its paragraph or stands beside a word.
 fn box_of(sizes: &ImageSizes, is_alone: bool, size: ImageSize) -> Option<(f64, f64)> {
+    whole_box_of(sizes, is_alone, size).map(|image| (image.width, image.height))
+}
+
+fn whole_box_of(sizes: &ImageSizes, is_alone: bool, size: ImageSize) -> Option<ImageBox> {
     let text = if is_alone { "![a](b)\n" } else { "x ![a](b)\n" };
     sizes.box_of(&images(text)[0], &REQUEST, 1.0, || size)
+}
+
+/// Returns what a document knows after a picture of some size was loaded for a box, or `None` when
+/// it learned nothing.
+fn after_picture(size: (f64, f64), is_alone: bool) -> Option<ImageSizes> {
+    let mut sizes = ImageSizes::default();
+    let room = whole_box_of(&sizes, is_alone, ImageSize::Unknown)?;
+    let room = (room.largest_width, room.largest_height);
+    sizes.learn(&Arc::from("b"), size, room).then_some(sizes)
 }
 
 #[test]
@@ -97,7 +111,80 @@ fn a_picture_of_unknown_size_gets_the_same_box_on_every_platform() {
     };
     let image = &images("![a](b)\n")[0];
     let size = sizes.box_of(image, &wide, 2.0, || ImageSize::Unknown);
-    assert_eq!(size, Some((960.0, 640.0)));
+    assert_eq!(
+        size.map(|size| (size.width, size.height)),
+        Some((960.0, 640.0))
+    );
+}
+
+#[test]
+fn a_box_takes_the_shape_of_the_picture() {
+    let cases = [
+        ((300.0, 100.0), (300.0, 100.0), (60.0, 20.0)),
+        ((300.0, 600.0), (300.0, 600.0), (10.0, 20.0)),
+        ((60.0, 600.0), (60.0, 600.0), (2.0, 20.0)),
+        ((1_200.0, 900.0), (300.0, 225.0), (20.0 * 4.0 / 3.0, 20.0)),
+        ((100.0, 50.0), (100.0, 50.0), (40.0, 20.0)),
+        ((10.0, 5.0), (10.0, 5.0), (10.0, 5.0)),
+    ];
+    for (picture, alone, between_words) in cases {
+        let sizes = after_picture(picture, true).unwrap();
+        for (is_alone, expected) in [(true, alone), (false, between_words)] {
+            let found = whole_box_of(&sizes, is_alone, ImageSize::Unknown).unwrap();
+            assert_eq!((found.width, found.height), expected, "{picture:?}");
+            assert_eq!(found.shape, BoxShape::Picture);
+            let image = &images(if is_alone { "![a](b)\n" } else { "x ![a](b)\n" })[0];
+            assert!(sizes.is_current(image, &found, 1.0));
+            let mut later = sizes.clone();
+            assert!(later.learn(&image.source, (2_000.0, 10.0), (300.0, 600.0)));
+            assert!(!later.is_current(image, &found, 1.0));
+        }
+        let known = whole_box_of(&sizes, true, ImageSize::Known(30.0, 40.0)).unwrap();
+        assert_eq!((known.width, known.height), (30.0, 40.0));
+        assert_eq!(known.shape, BoxShape::App);
+    }
+}
+
+/// A loader shrinks a picture to its room, so the same picture can come in several sizes.
+#[test]
+fn the_picture_with_the_most_pixels_gives_the_shape() {
+    let mut sizes = after_picture((27.0, 20.0), false).unwrap();
+    let source = Arc::from("b");
+    let alone = |sizes: &ImageSizes| box_of(sizes, true, ImageSize::Unknown).unwrap();
+    assert!((alone(&sizes).1 - 300.0 * 20.0 / 27.0).abs() < 1e-9);
+    assert!(sizes.learn(&source, (200.0, 150.0), (300.0, 600.0)));
+    assert_eq!(alone(&sizes), (200.0, 150.0));
+    assert!(!sizes.learn(&source, (27.0, 20.0), (300.0, 20.0)));
+    assert!(!sizes.learn(&source, (200.0, 150.0), (200.0, 400.0)));
+    assert_eq!(alone(&sizes), (200.0, 150.0));
+    assert!(sizes.learn(&source, (20.0, 20.0), (300.0, 20.0)));
+    assert_eq!(alone(&sizes), (300.0, 300.0));
+}
+
+#[test]
+fn a_picture_without_a_size_teaches_nothing() {
+    let mut sizes = ImageSizes::default();
+    for size in [(-1.0, -1.0), (0.0, 5.0), (f64::NAN, 5.0)] {
+        assert!(!sizes.learn(&Arc::from("b"), size, (300.0, 600.0)));
+    }
+    let shape = whole_box_of(&sizes, true, ImageSize::Unknown).map(|found| found.shape);
+    assert_eq!(shape, Some(BoxShape::Assumed));
+}
+
+/// A view then does not load the picture again once its box has the right shape.
+#[test]
+fn the_room_for_a_picture_does_not_depend_on_its_shape() {
+    let room = |sizes: &ImageSizes, is_alone| {
+        let found = whole_box_of(sizes, is_alone, ImageSize::Unknown).unwrap();
+        (found.largest_width, found.largest_height)
+    };
+    for sizes in [
+        ImageSizes::default(),
+        after_picture((300.0, 100.0), true).unwrap(),
+    ] {
+        assert_eq!(room(&sizes, true), (300.0, 600.0));
+        assert_eq!(room(&sizes, false), (300.0, 20.0));
+    }
 }
 
 #[test]
@@ -112,8 +199,13 @@ fn a_picture_that_failed_shows_the_alternative_text_until_its_failure_is_forgott
         ImageSize::Unknown
     });
     assert_eq!((size, asked.get()), (None, false));
+    assert!(sizes.learn(&Arc::from("b"), (200.0, 100.0), (300.0, 600.0)));
+    assert_eq!(box_of(&sizes, true, ImageSize::Unknown), None);
     assert!(box_of(&earlier, true, ImageSize::Unknown).is_some());
     assert!(sizes.forget_failures());
     assert!(!sizes.forget_failures());
-    assert!(box_of(&sizes, true, ImageSize::Unknown).is_some());
+    assert_eq!(
+        box_of(&sizes, true, ImageSize::Unknown),
+        Some((200.0, 100.0))
+    );
 }

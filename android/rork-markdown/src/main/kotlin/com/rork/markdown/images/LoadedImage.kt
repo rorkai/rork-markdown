@@ -1,17 +1,18 @@
 package com.rork.markdown.images
 
 import android.graphics.Canvas
-import android.graphics.Rect
 import android.graphics.RenderNode
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.util.Size
 import com.rork.markdown.MarkdownImage
 import com.rork.markdown.MarkdownImageLoader
 import com.rork.markdown.MarkdownImageTarget
 import com.rork.markdown.core.checkMainThread
+import com.rork.markdown.images.PlacedImage.Shape
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -22,18 +23,32 @@ import kotlin.math.roundToInt
  * again and a picture that the canvas refuses takes nothing else along.
  *
  * @param isVisible Whether the reader can see the view, without which an animation stops.
- * @param onChanged Runs when the picture looks different, so that the view has to draw it.
- * @param onFailed Runs once the image has to show its alternative text.
  */
 internal class LoadedImage(
-    val image: MarkdownImage,
-    private var frame: Rect,
+    private var place: PlacedImage,
     private var isVisible: Boolean,
-    private val onChanged: () -> Unit,
-    private val onFailed: (MarkdownImage) -> Unit,
+    private val events: Events,
 ) : MarkdownImageTarget, AutoCloseable {
-    override val maxWidth: Int = frame.width()
-    override val maxHeight: Int = frame.height()
+    /** What an image tells its view. */
+    interface Events {
+        /** Runs when the image looks different, so that the view has to draw it. */
+        fun onChanged()
+
+        /**
+         * Runs before a picture shows whose shape the box can take.
+         *
+         * @param room The largest size that the app loaded the picture for.
+         * @return Whether the box gets the shape with another layout.
+         */
+        fun onPicture(id: PlacedImage.Id, size: Size, room: Size): Boolean
+
+        /** Runs once the image has to show its alternative text. */
+        fun onFailed(image: MarkdownImage)
+    }
+
+    private val image = place.image
+    override val maxWidth: Int = place.largestWidth
+    override val maxHeight: Int = place.largestHeight
 
     /** Whether the image shows its alternative text as soon as the text has another layout. */
     var hasFailed = false
@@ -51,7 +66,11 @@ internal class LoadedImage(
     /** What the picture asks for, which holds only a weak reference to it. */
     private val callback =
         object : Drawable.Callback {
-            override fun invalidateDrawable(who: Drawable) = change()
+            override fun invalidateDrawable(who: Drawable) {
+                if (who !== shown) return
+                isRecorded = false
+                events.onChanged()
+            }
 
             override fun scheduleDrawable(who: Drawable, what: Runnable, time: Long) {
                 handler.postAtTime(what, who, time)
@@ -62,26 +81,32 @@ internal class LoadedImage(
             }
         }
 
-    override var drawable: Drawable? = null
-        get() {
-            checkMainThread()
-            return field
-        }
+    private val picture = Slot()
+    private val substitute = Slot()
+
+    /** The drawable of these two that shows, or `null` for an empty box. */
+    private var shown: Drawable? = null
+
+    /** Whether the core knows the size of the picture. */
+    private var hasToldSize = false
+
+    /** The image before this one in the same place, which shows until the app loaded the picture. */
+    private var earlier: LoadedImage? = null
+
+    override var drawable: Drawable?
+        get() = picture.get()
         set(value) {
             checkMainThread()
-            if (isClosed) return
-            val earlier = field
-            field = null
-            earlier?.let(::letGo)
-            if (isClosed) return
-            field = value
-            if (value != null) {
-                value.callback = callback
-                fit(value)
-                play(value)
+            hasToldSize = false
+            if (!isClosed && place.shape != Shape.APP && tellSize(value)) {
+                place = place.with(Shape.WAITS)
             }
-            change()
+            picture.set(value)
         }
+
+    override var placeholder: Drawable?
+        get() = substitute.get()
+        set(value) = substitute.set(value)
 
     /** Asks the app for the picture. */
     fun load(loader: MarkdownImageLoader) {
@@ -90,26 +115,59 @@ internal class LoadedImage(
     }
 
     /**
-     * Moves the image to a box of another layout, and returns whether its picture is large enough
-     * for that and still the one that the app would load.
+     * Moves the image to a box of another layout, and returns whether its picture has enough pixels
+     * for every shape of that and is still the one that the app would load.
      */
     fun moveTo(place: PlacedImage): Boolean {
-        val next = place.frame
-        if (next.width() > maxWidth || next.height() > maxHeight) return false
+        if (place.largestWidth > maxWidth || place.largestHeight > maxHeight) return false
         if (!place.image.hasSamePictureAs(image)) return false
-        val hasNewSize = next.width() != frame.width() || next.height() != frame.height()
-        frame = next
-        if (hasNewSize) {
-            drawable?.let(::fit)
-            isRecorded = false
-        }
+        put(place)
         return true
+    }
+
+    /**
+     * Shows the picture of the image before in the same place until this one has its own, and
+     * returns whether that one has to stay open.
+     *
+     * Another text can have another image in the same place.
+     */
+    fun follows(other: LoadedImage): Boolean {
+        if (!other.place.image.hasSamePictureAs(image)) return false
+        val hasPicture = other.shown != null && other.shown === other.picture.drawable
+        earlier = if (hasPicture) other else other.earlier
+        other.earlier = null
+        earlier?.keepAt(place)
+        play()
+        return hasPicture
+    }
+
+    /**
+     * Tells the size of the picture for a box that waits for one.
+     *
+     * The app can know a size at one width only, so a box can wait although its picture is there.
+     */
+    fun followShape() {
+        if (place.shape == Shape.WAITS) tellSize(picture.drawable)
+    }
+
+    /**
+     * Tells the size of a picture once, and returns whether the box follows it.
+     *
+     * Two images with one address can have pictures of different shapes. They would otherwise go on
+     * to change the boxes of each other.
+     */
+    private fun tellSize(picture: Drawable?): Boolean {
+        val size = picture?.size ?: return false
+        if (hasToldSize) return false
+        hasToldSize = true
+        return events.onPicture(place.id, size, Size(maxWidth, maxHeight))
     }
 
     /** Starts or stops an animation when the reader can see the view again or no longer. */
     fun setVisible(isVisible: Boolean) {
         this.isVisible = isVisible
-        drawable?.let(::play)
+        play()
+        earlier?.setVisible(isVisible)
     }
 
     /**
@@ -121,9 +179,10 @@ internal class LoadedImage(
      * another type is a mistake in the drawable of the app and goes on.
      */
     fun draw(canvas: Canvas) {
-        val drawable = drawable ?: return
+        earlier?.takeIf { it.shown != null }?.let { return it.draw(canvas) }
+        val drawable = shown ?: return
         val save = canvas.save()
-        canvas.translate(frame.left.toFloat(), frame.top.toFloat())
+        canvas.translate(place.frame.left.toFloat(), place.frame.top.toFloat())
         try {
             if (canvas.isHardwareAccelerated) {
                 drawInWindow(canvas, drawable)
@@ -139,16 +198,24 @@ internal class LoadedImage(
         checkMainThread()
         if (isClosed || hasFailed) return
         hasFailed = true
-        onFailed(image)
+        events.onFailed(image)
         close()
     }
 
     /** Lets go of the picture and ends the work of the app for it. A second call does nothing. */
     override fun close() {
         if (isClosed) return
-        drawable = null
+        closeEarlier()
+        picture.set(null)
+        substitute.set(null)
         isClosed = true
         endRequest()
+    }
+
+    private fun closeEarlier() {
+        val earlier = earlier ?: return
+        this.earlier = null
+        earlier.close()
     }
 
     /**
@@ -164,10 +231,35 @@ internal class LoadedImage(
         handler.post(request::close)
     }
 
-    private fun change() {
+    /**
+     * Shows the picture, or else the placeholder.
+     *
+     * A picture whose shape the box still has to take waits for the next layout, so that the reader
+     * sees both in one step.
+     */
+    private fun show() {
+        val picture = picture.drawable
+        val waits = place.shape == Shape.WAITS && picture?.size != null
+        shown = picture.takeUnless { waits } ?: substitute.drawable
+        shown?.let(::fit)
+        if (shown != null && shown === picture) closeEarlier()
+        play()
         isRecorded = false
-        if (drawable == null) node.discardDisplayList()
-        onChanged()
+        if (shown == null) node.discardDisplayList()
+        events.onChanged()
+    }
+
+    /** Moves a picture that shows until the next one is there, although the box waits for that. */
+    private fun keepAt(place: PlacedImage) = put(place.with(Shape.PICTURE))
+
+    private fun put(place: PlacedImage) {
+        val before = this.place
+        this.place = place
+        earlier?.keepAt(place)
+        val hasNewSize =
+            before.frame.width() != place.frame.width() ||
+                before.frame.height() != place.frame.height()
+        if (hasNewSize || before.shape != place.shape) show()
     }
 
     private fun drawInWindow(canvas: Canvas, drawable: Drawable) {
@@ -182,7 +274,7 @@ internal class LoadedImage(
 
     /** Records the picture, which can ask for its next change while it draws, as a fade does. */
     private fun record(drawable: Drawable) {
-        node.setPosition(0, 0, frame.width(), frame.height())
+        node.setPosition(0, 0, place.frame.width(), place.frame.height())
         val canvas = node.beginRecording()
         isRecorded = true
         try {
@@ -193,7 +285,8 @@ internal class LoadedImage(
     }
 
     /**
-     * Drops a picture that the canvas does not draw, and fails after the view has drawn the rest.
+     * Drops a drawable that the canvas does not draw. Without its picture, the image fails after the
+     * view has drawn the rest.
      *
      * The log gets only the start of the address, without its query. The address can hold a whole
      * picture, and the query can hold a key that lets anybody load it.
@@ -207,24 +300,26 @@ internal class LoadedImage(
                 "It needs at most $maxWidth x $maxHeight pixels.",
             reason,
         )
-        this.drawable = null
-        handler.post { if (this.drawable == null) showAlternativeText() }
+        if (drawable === substitute.drawable) return substitute.set(null)
+        picture.set(null)
+        handler.post { if (picture.drawable == null) showAlternativeText() }
     }
 
     /** Gives a picture the largest bounds of its shape in the middle of the box. */
     private fun fit(drawable: Drawable) {
-        val (width, height) = drawable.intrinsicWidth to drawable.intrinsicHeight
-        if (width <= 0 || height <= 0) {
-            drawable.setBounds(0, 0, frame.width(), frame.height())
-            return
-        }
-        val scale = min(frame.width().toDouble() / width, frame.height().toDouble() / height)
-        val fittedWidth = (width * scale).roundToInt().coerceAtLeast(1)
-        val fittedHeight = (height * scale).roundToInt().coerceAtLeast(1)
-        val left = (frame.width() - fittedWidth) / 2
-        val top = (frame.height() - fittedHeight) / 2
+        val (width, height) = place.frame.width() to place.frame.height()
+        val size = drawable.size ?: return drawable.setBounds(0, 0, width, height)
+        val scale = min(width.toDouble() / size.width, height.toDouble() / size.height)
+        val fittedWidth = (size.width * scale).roundToInt().coerceAtLeast(1)
+        val fittedHeight = (size.height * scale).roundToInt().coerceAtLeast(1)
+        val left = (width - fittedWidth) / 2
+        val top = (height - fittedHeight) / 2
         drawable.setBounds(left, top, left + fittedWidth, top + fittedHeight)
     }
+
+    /** The size of a drawable, or `null` for one that has none, such as a color. */
+    private val Drawable.size: Size?
+        get() = Size(intrinsicWidth, intrinsicHeight).takeIf { it.width > 0 && it.height > 0 }
 
     /**
      * Returns whether the app would load the same picture for two images.
@@ -237,15 +332,42 @@ internal class LoadedImage(
             title == other.title &&
             isAlone == other.isAlone
 
-    private fun play(drawable: Drawable) {
-        drawable.setVisible(isVisible, false)
-        if (drawable is Animatable) if (isVisible) drawable.start() else drawable.stop()
+    /** Lets the drawable that shows run while the reader can see it, and stops all others. */
+    private fun play() {
+        for (drawable in listOfNotNull(picture.drawable, substitute.drawable)) {
+            val runs = isVisible && drawable === shown && earlier == null
+            drawable.setVisible(runs, false)
+            if (drawable is Animatable) if (runs) drawable.start() else drawable.stop()
+        }
     }
 
-    private fun letGo(drawable: Drawable) {
-        if (drawable is Animatable) drawable.stop()
-        drawable.callback = null
-        handler.removeCallbacksAndMessages(drawable)
+    /** A drawable of the app, which belongs to the image until the app sets another one. */
+    private inner class Slot {
+        var drawable: Drawable? = null
+            private set
+
+        fun get(): Drawable? {
+            checkMainThread()
+            return drawable
+        }
+
+        fun set(next: Drawable?) {
+            checkMainThread()
+            if (isClosed) return
+            val earlier = drawable
+            drawable = null
+            earlier?.let(::letGo)
+            if (isClosed) return
+            drawable = next
+            next?.callback = callback
+            show()
+        }
+
+        private fun letGo(drawable: Drawable) {
+            if (drawable is Animatable) drawable.stop()
+            drawable.callback = null
+            handler.removeCallbacksAndMessages(drawable)
+        }
     }
 
     private companion object {

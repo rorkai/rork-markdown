@@ -17,9 +17,10 @@ use crate::jni::{NativeMethod, RawEnvironment, Reference};
 pub type SentImages = HashMap<(u64, u32), Image>;
 
 /// Returns the functions that `CoreLibrary` declares for the images of a document.
-pub fn functions() -> [NativeMethod; 4] {
+pub fn functions() -> [NativeMethod; 5] {
     [
         NativeMethod::new(c"documentShowImages", c"(JZ)V", show as *const _),
+        NativeMethod::new(c"documentImageLoaded", c"(JJIIIII)Z", did_load as *const _),
         NativeMethod::new(c"documentImageFailed", c"(J[B)V", did_fail as *const _),
         NativeMethod::new(c"documentRetryImages", c"(J)V", retry as *const _),
         NativeMethod::new(c"documentImages", c"(JII)[B", places as *const _),
@@ -35,6 +36,22 @@ impl Document {
         self.image_loader = self.image_loader.wrapping_add(1);
         self.images = shows_images.then(ImageSizes::default);
         self.follow_images();
+    }
+
+    /// Notes the size of a picture that the app loaded for a room, both in pixels, so that its box
+    /// takes the shape of the picture.
+    ///
+    /// The image is one of those that Kotlin read last. Returns whether the text needs another
+    /// layout.
+    fn image_loaded(&mut self, id: (u64, u32), size: (f64, f64), room: (f64, f64)) -> bool {
+        let image = self.sent_images.get(&id);
+        let is_new = image
+            .zip(self.images.as_mut())
+            .is_some_and(|(image, images)| images.learn(&image.source, size, room));
+        if is_new {
+            self.follow_images();
+        }
+        is_new
     }
 
     /// Shows the alternative texts of the images with an address from now on.
@@ -87,7 +104,8 @@ impl Document {
         let mut sent = SentImages::new();
         let mut found = 0;
         let mut link = None;
-        if let Some(shown) = &self.shown {
+        if let Some((shown, sizes)) = self.shown.as_ref().zip(self.images.as_ref()) {
+            let density = shown.elements.sizes().density;
             for place in shown.layout.fragments(heights.clone()) {
                 let top = f64::from(whole(place.top));
                 let images_there = place.fragment.value.iter().flat_map(|shown| &shown.images);
@@ -96,7 +114,8 @@ impl Document {
                     if top + frame.top < heights.end && top + frame.bottom > heights.start {
                         let id = (place.id.block, image.image.offset);
                         let known = self.sent_images.get(&id);
-                        image.write(id.0, place.top, known, &mut link, &mut images);
+                        let is_current = sizes.is_current(&image.image, &image.laid_out, density);
+                        image.write(id.0, place.top, is_current, known, &mut link, &mut images);
                         sent.insert(id, image.image.clone());
                         found += 1;
                     }
@@ -125,6 +144,31 @@ unsafe extern "system" fn show(
                 Ok(())
             })
         });
+    }
+}
+
+/// Notes the size of a picture, as [`Document::image_loaded`] describes it.
+unsafe extern "system" fn did_load(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+    block: i64,
+    offset: i32,
+    width: i32,
+    height: i32,
+    room_width: i32,
+    room_height: i32,
+) -> bool {
+    let id = (block.cast_unsigned(), offset.cast_unsigned());
+    let size = (width.into(), height.into());
+    let room = (room_width.into(), room_height.into());
+    // SAFETY: As in `show`.
+    unsafe {
+        call(environment, |_| {
+            with_document(document, |document| {
+                Ok(document.image_loaded(id, size, room))
+            })
+        })
     }
 }
 
