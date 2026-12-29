@@ -298,6 +298,91 @@ func preparedDocumentHasItsHeight() async throws {
 }
 
 @MainActor
+@Test(
+    "A document that discarded its content shows the same pixels in its first frame",
+    arguments: [false, true]
+)
+func discardedDocumentComesBack(isPrepared: Bool) async throws {
+    let window = try makeWindow(category: .large)
+    let wide = String(repeating: "wide ", count: 60)
+    let document = MarkdownDocument(sampleText + "\n\n```\n" + "short\n" + wide + "\n```")
+    let first = MarkdownView()
+    first.configuration.codeHighlighter = PrefixHighlighter()
+    first.document = document
+    await show(first, in: window)
+    let drawn = layerPixels(of: first.surface)
+    let height = document.height
+    let layout = try #require(document.storage?.layout)
+    let count = layout.allFragments().count
+
+    document.discardContentIfPossible()
+    #expect(layout.allFragments().count == count, "A document on the screen lost its lines.")
+
+    first.removeFromSuperview()
+    document.discardContentIfPossible()
+    #expect(layout.allFragments().isEmpty)
+    #expect(document.height == height && !document.isHeightEstimated)
+    if isPrepared {
+        await document.prepareForDisplay(
+            width: first.bounds.width,
+            configuration: first.configuration,
+            compatibleWith: window.traitCollection
+        )
+        #expect(layout.allFragments().count == count)
+    }
+
+    let second = MarkdownView()
+    second.configuration = first.configuration
+    second.document = document
+    window.addSubview(second)
+    second.frame = first.frame
+    second.layoutIfNeeded()
+    CATransaction.flush()
+    #expect(differentPixels(drawn, layerPixels(of: second.surface)) == 0)
+    #expect(document.height == height && !document.isHeightEstimated)
+}
+
+@MainActor
+@Test(
+    "A card stays where the reader scrolled it while its widest line is not back yet",
+    arguments: [false, true]
+)
+func scrolledCardKeepsItsPlaceWithoutItsLines(grows: Bool) async throws {
+    let window = try makeWindow(category: .large)
+    let wide = String(repeating: "wide ", count: 200)
+    let text = "```\n" + String(repeating: "short\n", count: 200) + wide + "\n"
+    let document = MarkdownDocument(text, isComplete: false)
+    let list = UIScrollView(frame: window.bounds)
+    window.addSubview(list)
+    let view = MarkdownView()
+    view.document = document
+    list.addSubview(view)
+    await show(view, in: window)
+    let layout = try #require(document.storage?.layout)
+    let count = layout.allFragments().count
+    let card = { try #require(cards(of: view.surface).first as? CardView) }
+    let offset: CGFloat = 400
+    try card().scrollView.contentOffset.x = offset
+    let width = try card().scrollView.contentSize.width
+
+    view.removeFromSuperview()
+    document.discardContentIfPossible()
+    if grows {
+        document.append("another line\n")
+        await layout.waitForLayout()
+    }
+    list.addSubview(view)
+    view.layoutIfNeeded()
+    #expect(layout.allFragments().count < count, "The first frame brought all lines back.")
+    #expect(try card().contentOffset == offset)
+
+    await layout.waitForLayout()
+    view.layoutIfNeeded()
+    #expect(try card().contentOffset == offset)
+    #expect(try card().scrollView.contentSize.width == width)
+}
+
+@MainActor
 @Test("A view on the screen measures its text at another width and stays as it is")
 func viewMeasuresAtAnotherWidth() async throws {
     let window = try makeWindow(category: .large)
