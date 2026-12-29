@@ -32,7 +32,7 @@ impl Frame {
         (self.left..self.right).contains(&x) && (self.top..self.bottom).contains(&y)
     }
 
-    fn moved(self, right: f64, down: f64) -> Self {
+    pub(super) fn moved(self, right: f64, down: f64) -> Self {
         Self {
             left: self.left + right,
             top: self.top + down,
@@ -42,7 +42,7 @@ impl Frame {
     }
 
     /// Returns the rectangle without what lies left or right of some columns.
-    fn within(self, columns: &Range<f64>) -> Self {
+    pub(super) fn within(self, columns: &Range<f64>) -> Self {
         Self {
             left: self.left.max(columns.start),
             right: self.right.min(columns.end),

@@ -1576,7 +1576,7 @@ const SEGMENTER: icu_segmenter::GraphemeClusterSegmenterBorrowed<'static> =
 ///
 /// The segmenter reads only the stretches between the places that [`is_between_ascii`] tells, which
 /// leaves it nothing to do in most code.
-fn grapheme_cluster_ends(text: &[u16]) -> Vec<usize> {
+pub(crate) fn grapheme_cluster_ends(text: &[u16]) -> Vec<usize> {
     let mut ends = Vec::with_capacity(text.len());
     let mut stretch = 0;
     while stretch < text.len() {

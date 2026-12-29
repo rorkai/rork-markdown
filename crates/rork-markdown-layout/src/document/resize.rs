@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use super::block::Block;
 use super::{
-    DocumentLayout, DocumentLayoutChange, DocumentStyle, FragmentId, Host, InkOverflow,
-    LARGEST_FRAME_ELEMENT,
+    DocumentLayout, DocumentLayoutChange, DocumentStyle, Host, InkOverflow, LARGEST_FRAME_ELEMENT,
+    TextPosition,
 };
 use crate::fragment::FragmentLines;
 
@@ -336,13 +336,19 @@ impl<T: FragmentLines> DocumentLayout<T> {
 
     /// Returns whether a block holds a part of the selection.
     fn is_selected(&self, block: &Block<T>) -> bool {
-        let index_of = |id: FragmentId| self.index_of_version(id.block, id.version);
-        let selection = self
-            .selection
-            .and_then(|(first, last)| index_of(first).zip(index_of(last)));
-        selection
-            .zip(self.index(block.id))
-            .is_some_and(|((first, last), index)| (first..=last).contains(&index))
+        let (Some(selection), Some(index)) = (self.selection, self.index(block.id)) else {
+            return false;
+        };
+        let index_of = |end: Option<TextPosition>, edge: usize| {
+            end.map_or(Some(edge), |end| {
+                self.index_of_version(end.fragment.block, end.fragment.version)
+            })
+        };
+        let first = index_of(selection.start, 0);
+        let last = index_of(selection.end, usize::MAX);
+        first
+            .zip(last)
+            .is_some_and(|(first, last)| (first..=last).contains(&index))
     }
 
     /// Lays out the blocks with images again, after the host started to draw images in another way.

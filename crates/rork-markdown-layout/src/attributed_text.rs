@@ -87,7 +87,7 @@ const fn ends_paragraph(unit: u16) -> bool {
 }
 
 /// Returns whether a code unit ends a line.
-const fn ends_line(unit: u16) -> bool {
+pub(crate) const fn ends_line(unit: u16) -> bool {
     matches!(unit, 0x0A | 0x0C | 0x0D | 0x85 | 0x2028 | 0x2029)
 }
 
