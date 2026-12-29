@@ -436,6 +436,18 @@ fn a_part_that_reads_the_same_as_another_takes_no_number_from_it() -> Result {
     Ok(())
 }
 
+/// A quote is one element with all its items, which only their places tell apart.
+#[test]
+fn an_empty_task_in_a_quote_keeps_its_number_when_its_text_arrives() -> Result {
+    let mut read = Read::new("> - One\n> - Two\n> - [ ] ", false)?;
+    read.focused = read.tree.elements().last().map(|element| element.number);
+    let number = read.focused;
+    read.push("Water", false);
+    assert_eq!(read.focused_words().as_deref(), Some("Water"));
+    assert_eq!(read.focused, number);
+    Ok(())
+}
+
 /// The bullet of an item gives way to a box once its text starts with `[ ]`.
 #[test]
 fn an_item_that_turns_into_a_task_keeps_its_number() -> Result {

@@ -48,8 +48,8 @@ pub struct AccessibilityPart {
     /// The offsets of the text that the part reads, which are equal for a task or a quote without
     /// text.
     pub range: Range<u32>,
-    /// The offsets of what a copy of the part takes, or `None` for a link, an image and the marker
-    /// beside a card.
+    /// The offsets of what a copy of the part takes, which are equal for a task or a quote without
+    /// text, or `None` for a link, an image and the marker beside a card.
     ///
     /// The parts around a formula are pieces of a sentence, so a copy takes the whole heading or all
     /// text of the item, the quote or the paragraph.
@@ -121,7 +121,8 @@ pub fn parts(element: &TextElement, text: &BlockText) -> Vec<AccessibilityPart> 
         cutter.end(section.range.end);
         if cutter.parts.len() == first && (task.is_some() || section.starts_quote) {
             let start = section.range.start;
-            cutter.add(AccessibilityKind::Text, start..start);
+            let part = cutter.add(AccessibilityKind::Text, start..start);
+            part.copied = Some(start..start);
         }
         if let Some(part) = cutter.parts.get_mut(first) {
             part.starts_item = section.starts_item;
