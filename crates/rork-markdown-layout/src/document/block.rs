@@ -245,6 +245,17 @@ impl<T> Block<T> {
         self.elements.is_marker()
     }
 
+    /// Returns the number of elements with a text, those of the latest text and those that the
+    /// fragments still show after an edit removed them. A block that a view of the app shows has
+    /// none.
+    pub(super) fn text_element_count(&self) -> usize {
+        if self.is_in_view() {
+            return 0;
+        }
+        let shown = self.first_fragment + self.fragments.len();
+        self.elements.len().max(shown)
+    }
+
     /// Returns the columns of the table that the block shows.
     pub(super) fn columns(&self) -> Option<&TableColumns> {
         let table = self.table.as_ref().filter(|_| !self.fragments.is_empty());

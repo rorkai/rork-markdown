@@ -9,7 +9,8 @@ use std::ops::Range;
 use std::path::Path;
 
 use rork_markdown_layout::document::{
-    CardContent, Caret, DocumentLayout, DocumentText, Frame, PlacedCard, TextPosition, TextUnit,
+    CardContent, Caret, DocumentLayout, DocumentText, Frame, KeptFragments, PlacedCard,
+    TextPosition, TextUnit,
 };
 use rork_markdown_layout::element_geometry::SelectionArea;
 use rork_markdown_layout::element_layout::ElementLayouts;
@@ -18,7 +19,7 @@ use rork_markdown_layout::geometry::Affinity;
 
 use kept_text::KeptText;
 use written_font::Result;
-use written_platform::{Platform, Shown, WrittenDocument, lay_out};
+use written_platform::{Platform, Shown, WrittenDocument, document_style, lay_out};
 
 /// Returns the number of an element from the top of the document and an offset in its text.
 fn numbered(layout: &DocumentLayout<Shown>, position: TextPosition) -> (usize, u32) {
@@ -154,6 +155,13 @@ fn a_caret_moves_to_the_ends_of_its_line() -> Result {
     );
     let next = caret(&layout, 0, 20)?;
     assert_eq!(text.caret_before(next, TextUnit::Line), Some(next));
+
+    let layout = lay_out("a\u{c}b", true, None)?;
+    let mut kept = KeptText(&layout);
+    let mut text = DocumentText::new(&layout, &[], &mut kept);
+    let start = caret(&layout, 0, 0)?;
+    let end = text.caret_after(start, TextUnit::Line).ok_or("no end")?;
+    assert_eq!(end.position.offset, 1);
     Ok(())
 }
 
@@ -168,7 +176,9 @@ fn a_press_finds_the_word_under_it() -> Result {
         Ok((element, start..range.end.offset))
     };
     assert_eq!(range(3.0, 5.0, TextUnit::Word)?, (0, 0..2));
+    assert_eq!(range(11.0, 5.0, TextUnit::Word)?, (0, 2..3));
     assert_eq!(range(13.0, 5.0, TextUnit::Word)?, (0, 2..3));
+    assert_eq!(range(16.0, 5.0, TextUnit::Word)?, (0, 3..4));
     assert_eq!(range(19.0, 5.0, TextUnit::Word)?, (0, 4..7));
     assert_eq!(range(99.0, -40.0, TextUnit::Word)?, (0, 4..7));
     assert_eq!(range(13.0, 5.0, TextUnit::Character)?, (0, 2..3));
@@ -239,11 +249,90 @@ fn a_selection_on_a_card_moves_with_it_and_ends_at_its_edges() -> Result {
     }
     let whole = text.whole_text().ok_or("no text")?;
     let areas = text.selection_areas(&whole, 0.0..100.0);
-    let edges: Vec<_> = areas
-        .iter()
-        .map(|area| (area.frame.left, area.frame.right))
-        .collect();
-    assert_eq!(edges, [(15.0, 35.0)]);
+    assert_eq!(edges(&areas), [(15.0, 35.0)]);
+    Ok(())
+}
+
+/// Returns a card across the whole document, which is 100 points wide.
+fn card(content: CardContent, offset: f64) -> PlacedCard {
+    PlacedCard {
+        content,
+        frame: Frame {
+            left: 0.0,
+            top: 0.0,
+            right: 100.0,
+            bottom: 100.0,
+        },
+        columns: 0.0..100.0,
+        offset,
+    }
+}
+
+/// Returns the left and right edges of the areas of a selection.
+fn edges(areas: &[SelectionArea]) -> Vec<(f64, f64)> {
+    let edges = |area: &SelectionArea| (area.frame.left, area.frame.right);
+    areas.iter().map(edges).collect()
+}
+
+/// The reader scrolled the code by its first line's 20 letters that lie past the document.
+#[test]
+fn a_selection_covers_code_that_lies_past_the_width_of_the_document() -> Result {
+    let code = format!("```\n{}\nbb\n```", "a".repeat(40));
+    let layout = lay_out(&code, true, None)?;
+    let first = caret(&layout, 0, 0)?.position;
+    let cards = [card(CardContent::Block(first.fragment.block), 100.0)];
+    let mut kept = KeptText(&layout);
+    let mut text = DocumentText::new(&layout, &cards, &mut kept);
+    let at = |offset| TextPosition { offset, ..first };
+    let areas = text.selection_areas(&(at(25)..at(30)), 0.0..100.0);
+    assert_eq!(edges(&areas), [(25.0, 50.0)]);
+    let areas = text.selection_areas(&(at(25)..at(41)), 0.0..100.0);
+    assert_eq!(edges(&areas), [(25.0, 100.0)]);
+    let found = text.caret_at(52.0, 5.0).ok_or("no caret")?;
+    assert_eq!(found.position, at(30));
+    Ok(())
+}
+
+/// The first line lies on a card of its own, as one with a wide formula does.
+#[test]
+fn a_line_on_a_card_moves_without_the_lines_around_it() -> Result {
+    let layout = lay_out("aaaaaaaaaa\\\naaaaaaaaaa", true, None)?;
+    let start = caret(&layout, 0, 0)?.position;
+    let line = CardContent::Line {
+        fragment: start.fragment,
+        line: 0,
+    };
+    let mut cards = [card(line, 20.0)];
+    cards[0].frame.bottom = 10.0;
+    let mut kept = KeptText(&layout);
+    let mut text = DocumentText::new(&layout, &cards, &mut kept);
+    let at = |offset| TextPosition { offset, ..start };
+    let areas = text.selection_areas(&(at(6)..at(8)), 0.0..100.0);
+    assert_eq!(edges(&areas), [(10.0, 20.0)]);
+    let areas = text.selection_areas(&(at(13)..at(15)), 0.0..100.0);
+    assert_eq!(edges(&areas), [(10.0, 20.0)]);
+    let above = text.caret_at(11.0, 5.0).ok_or("no caret")?;
+    assert_eq!(above.position.offset, 6);
+    assert_eq!(text.caret_frame(above).ok_or("no frame")?.left, 10.0);
+    let below = text.caret_below(above, 10.0).ok_or("no line")?;
+    assert_eq!(below.position.offset, 13);
+    assert_eq!(text.caret_frame(below).ok_or("no frame")?.left, 10.0);
+    assert_eq!(text.caret_above(below, 10.0), Some(above));
+    Ok(())
+}
+
+#[test]
+fn a_selection_ends_when_the_document_loses_an_end_of_it() -> Result {
+    let layout = lay_out("aa\n\nbb", true, None)?;
+    let start = caret(&layout, 0, 0)?.position;
+    let mut lost = start;
+    lost.fragment.element = 1;
+    let mut kept = KeptText(&layout);
+    let mut text = DocumentText::new(&layout, &[], &mut kept);
+    assert_eq!(layout.position_order(start, lost), None);
+    assert_eq!(text.copied(&(start..lost)).plain_text(), "");
+    assert_eq!(text.selection_areas(&(start..lost), 0.0..100.0), []);
+    assert_eq!(text.whole_characters(&(start..lost)), None);
     Ok(())
 }
 
@@ -402,6 +491,27 @@ fn an_element_that_is_laid_out_again_is_the_one_that_shows() -> Result {
         count += 1;
     }
     assert_eq!(count, 6);
+    Ok(())
+}
+
+/// The text of a quote starts further left in a narrow document.
+#[test]
+fn an_element_is_laid_out_again_at_the_width_that_shows() -> Result {
+    let mut document = WrittenDocument::new(None)?;
+    document.push("> ```\n> aa\n> ```", true);
+    document.layout.did_draw();
+    let mut platform = Platform::new(None)?;
+    let mut elements = ElementLayouts::new(&mut platform);
+    let kept = KeptFragments::All;
+    document
+        .layout
+        .set_width_and_style(10.0, document_style(), kept, &mut elements);
+    let place = document.layout.fragments(0.0..100.0).next();
+    let place = place.ok_or("no code")?;
+    let again = document.layout.lay_out_again(place.id, &mut elements);
+    let again = again.and_then(|shown| shown.0).ok_or("no layout")?;
+    let shown = place.fragment.value.0.as_ref().ok_or("no layout")?;
+    assert_eq!(again.layout.fragment.lines, shown.layout.fragment.lines);
     Ok(())
 }
 

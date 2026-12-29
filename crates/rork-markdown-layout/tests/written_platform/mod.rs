@@ -2,7 +2,7 @@
 //! elements of a document.
 //!
 //! Every character is 5 points wide and every line 10 points high. The text of a list item starts 9
-//! points from its edge, and a quote is indented by 10 points.
+//! points from its edge, and a quote is indented by 10 points. The lines of code do not wrap.
 
 use std::sync::Arc;
 
@@ -61,7 +61,7 @@ const STYLE: LayoutStyle = LayoutStyle {
     ordered_lists: [LIST; LIST_LEVELS],
     hidden_color: 0,
     code: BODY,
-    code_line_width: None,
+    code_line_width: Some(10_000.0),
     thematic_break: BODY,
     headings: [BODY; 6],
     table: BODY,

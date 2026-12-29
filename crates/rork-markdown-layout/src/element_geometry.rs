@@ -7,6 +7,7 @@
 
 use std::ops::Range;
 
+use crate::attributed_text::ends_line;
 use crate::block_text::BlockText;
 use crate::display_list::WritingDirection;
 use crate::document::Frame;
@@ -24,6 +25,8 @@ const TOLERANCE: f64 = 0.01;
 /// The part of a selection on one line, in one direction.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SelectionArea {
+    /// The index of the line that the area lies on.
+    pub line: usize,
     /// The area, as high as what the line holds.
     pub frame: Frame,
     /// Whether the paragraph of the line runs from right to left.
@@ -100,6 +103,13 @@ impl<'a> ElementGeometry<'a> {
             Some(line) => self.position_on(stack, line, x),
             None => downstream(stack.text.start),
         }
+    }
+
+    /// Returns the line at the height of a point, or the closest one, in the column of a table row
+    /// that is closest to the point. The result is `None` without lines.
+    #[must_use]
+    pub fn line_closest_to(&self, x: f64, y: f64) -> Option<usize> {
+        self.line_at(self.stack_at(x)?, y)
     }
 
     /// Returns the caret position on a line that lies closest to a distance from the left, or the
@@ -333,7 +343,7 @@ impl<'a> ElementGeometry<'a> {
         let unit = usize::try_from(offset)
             .ok()
             .and_then(|offset| self.text().text.get(offset));
-        matches!(unit, Some(0x0A | 0x0D | 0x2028 | 0x2029)) && self.formula_with(offset).is_none()
+        unit.is_some_and(|&unit| ends_line(unit)) && self.formula_with(offset).is_none()
     }
 
     /// Returns the formula that holds the code unit at an offset.
@@ -505,6 +515,7 @@ impl<'a> ElementGeometry<'a> {
                 let (top, bottom) = self.heights(found.line);
                 let (left, right) = self.reach(stack, &part, &found);
                 SelectionArea {
+                    line: found.line,
                     frame: Frame {
                         left,
                         top,
