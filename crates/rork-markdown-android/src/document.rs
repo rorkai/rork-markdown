@@ -1115,6 +1115,7 @@ unsafe extern "system" fn free_document(
     unsafe {
         call(environment, |_| {
             free::<Slot>(document);
+            crate::images::forget_asked();
             Ok(())
         });
     }

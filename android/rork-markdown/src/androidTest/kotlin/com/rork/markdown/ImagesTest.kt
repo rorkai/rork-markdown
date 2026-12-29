@@ -122,6 +122,16 @@ internal class ImagesTest {
         assertTrue(asked.isNotEmpty())
     }
 
+    /** The next document can start with the image that the one before asked about last. */
+    @Test
+    fun anImageArrivesAgainInAnotherDocument() = onMainThread {
+        for (count in 1..2) {
+            val view = viewWith("![](image) and words", loader).layoutAt()
+            assertEquals(listOf("image"), view.boxes().map { it.image.source })
+            view.document!!.close()
+        }
+    }
+
     /** The core sends the destination of a link only with the first image that it did not send. */
     @Test
     fun anImageThatComesNearKeepsItsLink() = onMainThread {

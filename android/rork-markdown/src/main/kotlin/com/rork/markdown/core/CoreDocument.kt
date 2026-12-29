@@ -29,7 +29,7 @@ import java.nio.ByteBuffer
  * @param onLayoutChanged Runs after the workers laid out more of the text.
  */
 internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoCloseable {
-    private val document = CoreObject(this, CoreLibrary.documentCreate(), CoreLibrary::documentFree)
+    private val document = CoreObject(this, CoreLibrary.documentCreate(), ::free)
 
     /** The threads that lay out the text, which a test replaces to decide when they run. */
     var workers: LayoutWorkers = SharedLayoutWorkers
@@ -363,6 +363,7 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
     override fun close() {
         checkMainThread()
         document.close()
+        sentImages = emptyMap()
     }
 
     private inline fun <T> call(work: (Long) -> T): T {
@@ -378,5 +379,10 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
     private companion object {
         /** The id that stands for no card. */
         val NO_CARD = DocumentPlaces.Card.Id(block = -1, formula = -1, part = 0)
+
+        fun free(document: Long) {
+            CoreLibrary.documentFree(document)
+            ImageSizes.forgetAsked()
+        }
     }
 }

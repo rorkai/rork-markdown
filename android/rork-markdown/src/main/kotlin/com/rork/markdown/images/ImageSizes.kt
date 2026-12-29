@@ -41,5 +41,12 @@ internal object ImageSizes {
         return intArrayOf(size.width, size.height)
     }
 
+    /**
+     * Lets go of the image that this thread asked about last, which can hold a whole picture.
+     *
+     * The core does the same when this thread frees a document, and the two have to stay equal.
+     */
+    fun forgetAsked() = asked.remove()
+
     private val UNKNOWN = IntArray(0)
 }

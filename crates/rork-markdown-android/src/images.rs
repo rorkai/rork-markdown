@@ -24,6 +24,12 @@ const KNOWN: u8 = 2;
 /// The number that stands for the link of the image before in place of a length.
 const SAME_LINK: i32 = -2;
 
+/// Lets go of the image that this thread asked the app about last, as Kotlin does when it freed a
+/// document.
+pub fn forget_asked() {
+    ASKED.set(None);
+}
+
 /// The images of the element that is laid out, in a document that shows images.
 #[derive(Clone, Default)]
 pub struct Images {
