@@ -380,6 +380,17 @@ fn a_formula_keeps_its_number_when_the_text_before_it_gets_shorter() -> Result {
     Ok(())
 }
 
+#[test]
+fn a_text_after_a_formula_keeps_its_number_when_it_turns_into_a_link() -> Result {
+    let mut read = Read::new("$x$ [label][a]\n\n", false)?;
+    let before = read.numbers();
+    read.push("[a]: /url", true);
+    let kept = kept(&before, &read.numbers());
+    let text = ("[label][a]".to_owned(), "label".to_owned());
+    assert_eq!(kept, [("{x}".to_owned(), "{x}".to_owned()), text]);
+    Ok(())
+}
+
 /// An image in a text is one character there, whatever its alternative text says.
 #[test]
 fn a_text_whose_image_says_something_else_gets_another_number() -> Result {
@@ -556,6 +567,7 @@ fn an_edited_text_keeps_the_numbers_of_the_parts_that_read_the_same() -> Result 
             "c",
             4,
         ),
+        ("> To [One](/a)", "> To [One](/a)\n>\n> Two", "One", 1),
         ("1. Water", "1. Water\n\nWater", "1. Water", 0),
         ("# Water", "# Water\n\nWater", "Water", 0),
         ("> Water", "> Water\n\nWater", "Water", 0),

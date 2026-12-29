@@ -348,6 +348,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
             return false;
         };
         view.height = None;
+        self.changed.add(index);
         self.estimate_whole_block(index, host);
         self.invalidate(index, 0);
         true

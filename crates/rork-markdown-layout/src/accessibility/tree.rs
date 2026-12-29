@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rork_markdown_core::{Block as CoreBlock, Record, RecordKind};
 
 use super::marks::images_in;
-use super::parts::{AccessibilityKind, AccessibilityPart, parts, slice};
+use super::parts::{AccessibilityKind, AccessibilityPart, is_space, parts, slice, trimmed};
 use super::words::{FormulaLanguage, WordCounts};
 use crate::block_text::BlockText;
 use crate::content::{PART_BLOCK_BITS, PartContent, TextElement};
@@ -113,8 +113,8 @@ struct NumberedPart {
     ///
     /// That is its kind and its place in the source, which no text behind it can move. The place in
     /// the shown text can move, because the definition of a link makes the text of the link shorter.
-    /// A text that starts its paragraph has the place of the paragraph, whose marks can still turn
-    /// into formatting. A cell has its column, and a link also has its address.
+    /// A text has the place where its paragraph starts or where the formula before it ends, because
+    /// the marks at its own start can still turn into formatting or a link. A cell has its column, and a link also has its address.
     name: u64,
     /// A hash of the text and the kind, which finds the part after a text that starts over.
     text_hash: u64,
@@ -274,9 +274,9 @@ impl AccessibilityTree {
         let known = Places::new(gone[first..].iter().map(|part| part.name).collect());
         let whole = SelectedText::whole(element, text);
         let sources = source_offsets(&whole);
-        let mut paragraph = None;
+        let mut previous = None;
         for part in parts {
-            let name = name(&part, element, &sources, &mut paragraph);
+            let name = name(&part, element, &sources, &mut previous);
             let found = known.find(name, 0).map(|found| first + found);
             let number = found.map_or(UNNUMBERED, |found| {
                 std::mem::replace(&mut gone[found].element.number, UNNUMBERED)
@@ -568,13 +568,13 @@ const MARKER: u8 = 7;
 
 /// Returns the [`name`](NumberedPart::name) of a part.
 ///
-/// `sources` are the places in the source of each code unit of the text. `paragraph` is the start of
-/// the paragraph of the text or the formula before the part.
+/// `sources` are the places in the source of each code unit of the text. `previous` has the start of
+/// the paragraph of the text or the formula before the part, and the end of that text or formula.
 fn name(
     part: &AccessibilityPart,
     element: &TextElement,
     sources: &[i64],
-    paragraph: &mut Option<u32>,
+    previous: &mut Option<(u32, u32)>,
 ) -> u64 {
     let source_at = |offset: u32| sources.get(offset as usize).copied().unwrap_or(0);
     let mut place = source_at(part.range.start);
@@ -582,9 +582,12 @@ fn name(
     let kind = match part.kind {
         AccessibilityKind::Text | AccessibilityKind::Formula => {
             let start = part.copied.as_ref().map_or(0, |copied| copied.start);
-            let starts_paragraph = paragraph.replace(start) != Some(start);
-            if starts_paragraph && part.kind == AccessibilityKind::Text {
-                let before = start.checked_sub(1).map(|before| source_at(before) + 1);
+            let previous = previous.replace((start, part.range.end));
+            if part.kind == AccessibilityKind::Text {
+                let end = previous.filter(|&(paragraph, _)| paragraph == start);
+                let boundary = end.map_or(start, |(_, end)| end);
+                let before = boundary.checked_sub(1);
+                let before = before.map(|before| source_at(before) + 1);
                 place = before.unwrap_or_else(|| element.text_start.into());
             }
             if part.kind == AccessibilityKind::Formula {
@@ -622,7 +625,7 @@ fn address_of(element: &TextElement, destination: Option<u32>) -> &[u8] {
 /// It leaves out the number of a list item, which changes when an item above it goes, the column of
 /// a cell, which changes when an edit adds one before it, and whether a task is done.
 fn text_hash(part: &AccessibilityPart, whole: &SelectedText<'_>) -> u64 {
-    let mut units = slice(whole.text, &part.range);
+    let mut units = slice(whole.text, &trimmed(whole.text, &part.range, is_space));
     let (kind, destination) = match part.kind {
         AccessibilityKind::Text => {
             let marker = units.iter().position(|&unit| unit == u16::from(b'\t'));

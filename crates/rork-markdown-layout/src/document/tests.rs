@@ -604,6 +604,16 @@ fn a_document_tells_which_blocks_stayed_as_they_were() {
     page.layout.code_views_changed(&mut page.app);
     assert_eq!(page.layout.unchanged_block_count(count), 1);
 
+    page.app.view = Some(CodeViewKind::WhenClosed);
+    page.layout.code_views_changed(&mut page.app);
+    page.push("\n\n");
+    let block = page.blocks()[1].id;
+    page.layout.set_view_heights(&[(block, 0.0)], &mut page.app);
+    page.layout.did_draw();
+    let count = page.layout.change_count();
+    page.set_width(200.0, KeptFragments::All);
+    assert_eq!(page.layout.unchanged_block_count(count), 1);
+
     let count = page.layout.change_count();
     for _ in 0..12 {
         page.push("\n\nNext");

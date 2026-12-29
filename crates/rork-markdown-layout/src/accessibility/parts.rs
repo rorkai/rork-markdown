@@ -355,7 +355,11 @@ fn cells(text: &BlockText) -> Vec<AccessibilityPart> {
 
 /// Returns a range without the characters at its ends that `is_left_out` finds, which is empty for a
 /// text of only such characters.
-fn trimmed(text: &BlockText, range: &Range<u32>, is_left_out: fn(char) -> bool) -> Range<u32> {
+pub(super) fn trimmed(
+    text: &BlockText,
+    range: &Range<u32>,
+    is_left_out: fn(char) -> bool,
+) -> Range<u32> {
     let units = slice(text, range);
     let count = |character: char| u32::try_from(character.len_utf16()).unwrap_or(1);
     let before: u32 = characters(units)
