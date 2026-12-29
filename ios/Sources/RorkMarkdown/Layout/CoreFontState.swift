@@ -571,13 +571,14 @@ package final class CoreFontState: Sendable {
         }
     }
 
-    /// Returns whether the matrix of a font lets the core draw it.
+    /// Returns whether the size and the matrix of a font let the core draw it.
     ///
-    /// The core refuses a font that a transform rotates, as ``add(_:)`` describes. The check reads
-    /// nothing but the matrix, so it costs little on the main thread.
+    /// The core refuses a font that a transform rotates, as ``add(_:)`` describes, and lines of
+    /// endless height. The check reads nothing but the size and the matrix, so it costs little on
+    /// the main thread.
     package static func canDraw(_ font: CTFont) -> Bool {
         let matrix = CTFontGetMatrix(font)
-        return matrix.a > 0 && matrix.b == 0
+        return CTFontGetSize(font) <= .longestStyleLength && matrix.a > 0 && matrix.b == 0
             && [matrix.a, matrix.c, matrix.d].allSatisfy(\.isFinite)
     }
 

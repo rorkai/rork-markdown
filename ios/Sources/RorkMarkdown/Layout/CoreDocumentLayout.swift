@@ -149,9 +149,9 @@ final class CoreDocumentLayout {
         style: CoreDocumentStyle? = nil,
         keeping kept: RmdKeptFragments
     ) -> Change {
-        if let style {
+        if let pointer = style?.makePointer() {
             _ = rmd_document_style_free(&self.style)
-            self.style = style.makePointer()
+            self.style = pointer
         }
         return change {
             rmd_document_layout_set_width_and_style($0, width, self.style, kept, $1)
@@ -454,14 +454,9 @@ final class CoreDocumentLayout {
     }
 
     /// Returns the elements of the latest text of a block, which read the document for as long as
-    /// it does not change.
-    func elements(of block: RmdPlacedBlock) -> TextElements {
-        TextElements(count: block.element_count) { index in
-            guard let element = self.element(index, ofBlock: block.id) else {
-                preconditionFailure("The document changed while its elements were read.")
-            }
-            return element
-        }
+    /// it does not change, or `nil` if the core fails.
+    func elements(of block: RmdPlacedBlock) -> TextElements? {
+        TextElements(count: block.element_count) { self.element($0, ofBlock: block.id) }
     }
 
     /// Returns where a block with a card, or with a view of the app, lies between the edges of the

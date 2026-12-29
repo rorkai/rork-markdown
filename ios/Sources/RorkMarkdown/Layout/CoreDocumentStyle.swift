@@ -37,18 +37,16 @@ final class CoreDocumentStyle: Sendable {
         Unmanaged<CoreDocumentStyle>.fromOpaque(pointer).takeUnretainedValue()
     }
 
-    /// Returns the core's style of a document that places its blocks in this one.
+    /// Returns the core's style of a document that places its blocks in this one, or `nil` if the
+    /// core fails to make it.
     ///
     /// The caller frees it with `rmd_document_style_free`. The core keeps this object for as long
     /// as any document has the style.
-    func makePointer() -> OpaquePointer {
+    func makePointer() -> OpaquePointer? {
         var values = RmdDocumentStyleValues(text.style)
         var pointer: OpaquePointer?
         let retained = Unmanaged.passRetained(self).toOpaque()
-        let status = rmd_document_style_create(&values, retained, Self.release, &pointer)
-        guard status == RMD_OK, let pointer else {
-            preconditionFailure("The core refused the distances of a style.")
-        }
+        _ = rmd_document_style_create(&values, retained, Self.release, &pointer)
         return pointer
     }
 
