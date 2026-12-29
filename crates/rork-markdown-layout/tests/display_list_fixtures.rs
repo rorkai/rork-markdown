@@ -637,6 +637,7 @@ fn relation() -> FormulaLayout {
             piece(4, (4..5, 0..0), (30.0, 35.0), (7.0, 2.0)),
         ],
         rows: Vec::new(),
+        has_lower_row: false,
     }
 }
 
@@ -657,6 +658,7 @@ fn sum() -> FormulaLayout {
             piece(2, (2..3, 0..0), (14.0, 19.0), (7.0, 2.0)),
         ],
         rows: Vec::new(),
+        has_lower_row: false,
     }
 }
 
@@ -670,6 +672,7 @@ fn letter(id: u16) -> FormulaLayout {
         rules: Vec::new(),
         pieces: vec![piece(0, (0..1, 0..0), (0.0, 5.0), (7.0, 2.0))],
         rows: Vec::new(),
+        has_lower_row: false,
     }
 }
 
@@ -803,6 +806,7 @@ fn inline_formulas() -> Outcome<Vec<LineGroupContents>> {
         }],
         pieces: vec![piece(0, (0..2, 0..1), (0.0, 3.5), (13.0, 8.0))],
         rows: Vec::new(),
+        has_lower_row: false,
     };
     let square = FormulaLayout {
         width: 8.5,
@@ -812,6 +816,7 @@ fn inline_formulas() -> Outcome<Vec<LineGroupContents>> {
         rules: Vec::new(),
         pieces: vec![piece(0, (0..2, 0..0), (0.0, 8.5), (7.0, 2.0))],
         rows: Vec::new(),
+        has_lower_row: false,
     };
     typeset(
         concat!(
@@ -867,6 +872,7 @@ fn formula_of_rules() -> Outcome<Vec<LineGroupContents>> {
         ],
         pieces: vec![piece(0, (0..0, 0..4), (0.0, 20.0), (13.0, 3.0))],
         rows: Vec::new(),
+        has_lower_row: false,
     };
     typeset(
         "a \u{2066}\\boxed{\\quad}\u{2069} b \u{2066}u+v\u{2069}",
@@ -889,6 +895,7 @@ fn scrolled_formula_inline_box() -> Outcome<Vec<LineGroupContents>> {
         rules: Vec::new(),
         pieces: vec![piece(0, (0..10, 0..0), (0.0, 50.0), (7.0, 2.0))],
         rows: Vec::new(),
+        has_lower_row: false,
     };
     typeset("a \u{2066}X\u{2069}, b", 30.0, &[wide])
 }
@@ -921,6 +928,7 @@ fn display_fraction(whole: bool) -> FormulaLayout {
         }],
         pieces: vec![piece(0, (0..count, 0..1), (0.0, width), (15.0, 10.0))],
         rows: Vec::new(),
+        has_lower_row: false,
     }
 }
 

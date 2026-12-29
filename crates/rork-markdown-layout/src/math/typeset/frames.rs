@@ -45,6 +45,7 @@ impl Typesetter<'_> {
         framed.add_rule(0.0, inner_top, thickness, inner);
         framed.add_rule(width - thickness, inner_top, thickness, inner);
         framed.add_rule(0.0, inner_top + inner, width, thickness);
+        framed.add_lower_row(inner_top + inner);
         framed.place(content, space + thickness, 0.0);
         Ok(framed)
     }

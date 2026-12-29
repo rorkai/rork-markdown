@@ -199,6 +199,12 @@ pub struct FormulaLayout {
     /// has one row unless it is an alignment. The glyphs and rules of the tags follow those of the
     /// piece, row by row.
     pub rows: Vec<FormulaRow>,
+    /// Whether the formula has a row under another part of it whose small letters start below the
+    /// baseline, such as a denominator, a limit below its nucleus or the second row of a matrix.
+    ///
+    /// An underline at the height of the text around would run between the two parts, where it
+    /// looks like a fraction bar. A subscript is no such row, because it stands beside its nucleus.
+    pub has_lower_row: bool,
 }
 
 /// A row of a display formula with a tag, which the layout of the paragraph places with its tag
