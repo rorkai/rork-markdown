@@ -77,7 +77,7 @@ impl GlyphInkCache {
     }
 
     /// Returns the ink of a glyph from its origin, or `None` when it draws none.
-    fn ink(&mut self, index: u16, font: &FontInstance, glyph: u16) -> Option<Ink> {
+    pub(super) fn ink(&mut self, index: u16, font: &FontInstance, glyph: u16) -> Option<Ink> {
         let known = &mut self.font(index).boxes;
         if let Some(&ink) = known.get(&glyph) {
             return ink;
@@ -538,7 +538,7 @@ fn joined_glyph<'a>(tops: &'a [GlyphTop], rule: &display_list::Rectangle) -> Opt
     })
 }
 
-fn indices(first: u32, count: u32) -> Range<usize> {
+pub(super) fn indices(first: u32, count: u32) -> Range<usize> {
     let index = |value: u32| usize::try_from(value).unwrap_or(usize::MAX);
     index(first)..index(first.saturating_add(count))
 }

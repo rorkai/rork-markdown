@@ -161,7 +161,8 @@ impl Typesetter<'_> {
         let feature = flattened.then_some(Feature::FlattenedAccentForms);
         let mark = self.accent_mark(accent, attach.width, feature, range, style)?;
         let x = attach.attachment - self.mark_attachment(&mark.glyph, style);
-        let y = match (accent.position, mark.sits_as_accent) {
+        let position = accent.position;
+        let y = match (position, mark.sits_as_accent) {
             (Position::Over, true) => {
                 let base_height = self.length(MathConstant::AccentBaseHeight, style);
                 attach.height.min(base_height) - attach.height - mark.glyph.depth.max(0.0)
@@ -171,6 +172,7 @@ impl Typesetter<'_> {
             (Position::Under, false) => base.depth + mark.glyph.height,
         };
         let accent = mark.glyph;
+        let accent_top = y - accent.height;
         let mut accented = MathBox::kern(base.width);
         let mut before = base;
         let after = before.glyphs.split_off(glyphs.min(before.glyphs.len()));
@@ -179,6 +181,9 @@ impl Typesetter<'_> {
         let depth = before.depth;
         accented.place(before, 0.0, 0.0);
         accented.place(accent, x, y);
+        if position == Position::Under {
+            accented.add_lower_row(accent_top);
+        }
         accented.place(
             MathBox {
                 glyphs: after,
@@ -327,6 +332,7 @@ impl Typesetter<'_> {
         let mut underlined = MathBox::kern(base.width);
         self.produce(1)?;
         underlined.add_rule(0.0, top, base.width, thickness);
+        underlined.add_lower_row(top);
         underlined.place(base, 0.0, 0.0);
         underlined.depth = underlined
             .depth

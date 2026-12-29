@@ -45,13 +45,11 @@ impl Typesetter<'_> {
                 cramped: style.cramped,
             },
         )?;
-        let denominator = self.items(
-            &fraction.denominator.items,
-            MathStyle {
-                style: part,
-                cramped: true,
-            },
-        )?;
+        let denominator_style = MathStyle {
+            style: part,
+            cramped: true,
+        };
+        let denominator = self.items(&fraction.denominator.items, denominator_style)?;
         let thickness = fraction.thickness.map_or_else(
             || self.length(MathConstant::FractionRuleThickness, style),
             |thickness| self.space(thickness, style).max(0.0),
@@ -124,7 +122,8 @@ impl Typesetter<'_> {
         let numerator_x = side + (width - numerator.width) / 2.0;
         let denominator_x = side + (width - denominator.width) / 2.0;
         stacked.place(numerator, numerator_x, -up);
-        stacked.place(denominator, denominator_x, down);
+        let x_height = self.length(MathConstant::AccentBaseHeight, denominator_style);
+        stacked.place_lower_row(denominator, denominator_x, down, x_height);
         stacked.place(right, side + width, 0.0);
         Ok(stacked)
     }

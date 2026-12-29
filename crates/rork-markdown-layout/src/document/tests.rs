@@ -369,6 +369,23 @@ fn ink_below_a_line_moves_the_next_block_down_by_whole_points() {
 }
 
 #[test]
+fn room_below_ink_moves_the_next_block_down_but_does_not_make_the_document_higher() {
+    let mut page = Page::of("One\n\nTwo\n");
+    page.install_all();
+    let document_height = page.layout.height();
+    let with_room = FragmentMetrics {
+        clear_ink: Some((2.0, 34.7)),
+        ..height(LINE_HEIGHT)
+    };
+    page.replace("One\n\nTwo.\n");
+    page.install(1, &with_room);
+    assert_eq!(page.layout.height(), document_height);
+    page.replace("One.\n\nTwo.\n");
+    page.install(0, &with_room);
+    assert_eq!(page.tops(), [0.0, 33.0]);
+}
+
+#[test]
 fn markers_share_the_baseline_of_the_card_beside_them() {
     let mut page = Page::of("1. ```swift\n   code\n   ```\n");
     page.install_all();

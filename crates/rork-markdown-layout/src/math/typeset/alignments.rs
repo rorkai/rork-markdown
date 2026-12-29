@@ -238,6 +238,7 @@ impl Typesetter<'_> {
         let spacing = self.line_spacing(alignment.kind, em);
         let stack = Stack::of(alignment, (&rows, tags), &lengths, &columns, spacing, em);
         let top = stack.height / 2.0 + self.length(MathConstant::AxisHeight, style);
+        let x_height = self.length(MathConstant::AccentBaseHeight, cell_style);
         let mut table = MathBox::kern(columns.width.max(0.0));
         self.add_lines(&mut table, &stack.rules, top)?;
         let mut placed = Vec::with_capacity(tags.len());
@@ -264,7 +265,11 @@ impl Typesetter<'_> {
                 } else if cell.width > 0.0 {
                     row.right = (left + cell.width).max(0.0);
                 }
-                table.place(cell, left, baseline - top);
+                if index == 0 {
+                    table.place(cell, left, baseline - top);
+                } else {
+                    table.place_lower_row(cell, left, baseline - top, x_height);
+                }
             }
             if !tags.is_empty() {
                 row.glyphs = first.0..table.glyphs.len();

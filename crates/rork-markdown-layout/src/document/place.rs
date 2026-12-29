@@ -286,7 +286,8 @@ impl<T> DocumentLayout<T> {
         })
     }
 
-    /// Returns the lowest ink of a block, or `None` when its last element has no fragment.
+    /// Returns the lowest ink of a block with the room below it, or `None` when its last element has
+    /// no fragment.
     fn bottom_ink(&self, block: &Block<T>) -> Option<InkEdge> {
         if self.frames_ink(block) {
             return Some(InkEdge {
@@ -296,6 +297,8 @@ impl<T> DocumentLayout<T> {
         }
         let last = block.fragments.last()?;
         let (_, ink) = last.metrics().ink?;
+        let clear_ink = last.metrics().clear_ink;
+        let ink = clear_ink.map_or(ink, |(_, bottom)| bottom.max(ink));
         (block.fragments_end() == block.elements.len()).then_some(InkEdge {
             y: block.top + last.offset + ink,
             can_overflow: last.metrics().can_overflow,
@@ -351,7 +354,7 @@ impl<T> DocumentLayout<T> {
             && let Some((_, ink)) = last.metrics().ink
         {
             let clear_ink = last.metrics().clear_ink;
-            let clear_ink = clear_ink.map_or(f64::NEG_INFINITY, |(_, bottom)| bottom);
+            let clear_ink = clear_ink.map_or(f64::NEG_INFINITY, |(_, bottom)| bottom.min(ink));
             let height = block.height();
             let overlap = last.offset + ink - height;
             padding.bottom += clearance(last.offset + clear_ink - height)
