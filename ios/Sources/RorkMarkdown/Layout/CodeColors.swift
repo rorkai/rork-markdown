@@ -220,7 +220,7 @@ extension TextElements {
         guard rootKind == .code, let info = codeInfoString else {
             return nil
         }
-        let word = info.prefix { !$0.isWhitespace }
+        let word = info.unicodeScalars.prefix { !$0.properties.isWhitespace }
         return word.isEmpty ? nil : String(word)
     }
 
@@ -259,36 +259,6 @@ extension TextElements {
             }
         }
         return CodeSize(lineCount: codeLineCounts.all, length: length)
-    }
-
-    /// Returns the index of the line of a code block that holds one of its records.
-    ///
-    /// A change from the record on leaves the lines before this one as they are. The time this
-    /// takes grows with the records of one element, because every element before it holds
-    /// ``linesPerElement`` lines.
-    ///
-    /// - Parameter record: The index of the record in the whole block.
-    /// - Returns: The index of the line, or the number of lines that end with a line break if the
-    ///   index is past the last record.
-    package func codeLine(holding record: Int) -> Int {
-        guard record > 0 else {
-            return 0
-        }
-        let index = element(holding: record)
-        let element = self[index]
-        let firstChild = element.children == nil ? element.firstRecord + 1 : element.firstRecord
-        var line = index * Self.linesPerElement
-        for (offset, child) in element.records.dropFirst().enumerated() {
-            guard firstChild + offset < record else {
-                break
-            }
-            if let lastCodeUnit = element.lastCodeUnit(of: child),
-                lastCodeUnit == 0x0A || lastCodeUnit == 0x0D
-            {
-                line += 1
-            }
-        }
-        return line
     }
 
     /// Returns a run of the lines of a code block as its layout shows them.
@@ -419,55 +389,5 @@ extension TextElement {
         default:
             nil
         }
-    }
-}
-
-/// The language and a run of lines of a code block, kept to tell whether a change to the block
-/// altered them.
-package struct CodeExcerpt: Sendable {
-    private let language: String?
-    private let lines: Range<Int>
-    private let text: [String]
-
-    /// Copies the language and a run of lines of a code block.
-    ///
-    /// - Parameters:
-    ///   - block: The code block.
-    ///   - lines: The indexes of the lines to copy.
-    package init(of block: TextElements, lines: Range<Int>) {
-        language = block.codeLanguage
-        self.lines = lines
-        text = block.codeLines(lines)
-    }
-
-    /// Copies the language and all lines of a code block.
-    init(of block: TextElements) {
-        self.init(of: block, lines: 0..<block.codeLineCounts.all)
-    }
-
-    /// Returns whether a block is code with the same language and the same lines, and no lines
-    /// after them.
-    func isAll(of block: TextElements) -> Bool {
-        matches(block) && block.codeLineCounts.all == lines.upperBound
-    }
-
-    /// Returns whether a block is code with the same language and the same lines.
-    ///
-    /// The comparison reads Unicode scalars, so text that only looks the same, such as "é" and
-    /// "e" followed by a combining accent, counts as changed.
-    package func matches(_ block: TextElements) -> Bool {
-        guard block.rootKind == .code, Self.sameScalars(language, block.codeLanguage) else {
-            return false
-        }
-        let other = block.codeLines(lines)
-        return other.count == text.count
-            && zip(other, text).allSatisfy { Self.sameScalars($0, $1) }
-    }
-
-    private static func sameScalars(_ lhs: String?, _ rhs: String?) -> Bool {
-        guard let lhs, let rhs else {
-            return lhs == nil && rhs == nil
-        }
-        return lhs.unicodeScalars.elementsEqual(rhs.unicodeScalars)
     }
 }

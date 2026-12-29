@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 39u
+#define RMD_ABI_VERSION 40u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -72,12 +72,6 @@
  * The bit that marks the id of a part of plain text, whose low bits hold its position.
  */
 #define RMD_PLAIN_TEXT_PART (1ull << 63)
-
-/**
- * The depth from which a text shows records without their structure, counted from the root of the
- * block as in `RmdRecord`. A card inside quotes and lists counts them too.
- */
-#define RMD_MAXIMUM_TEXT_DEPTH 32
 
 /**
  * The index that stands for no background and for no link in an `RmdTextRun`.
@@ -201,12 +195,11 @@ typedef struct RmdFormulaAccessibility RmdFormulaAccessibility;
 typedef struct RmdLayoutFragment RmdLayoutFragment;
 
 /**
- * Blocks to lay out, and then what came of them.
+ * Some blocks of a document to lay out, and then what came of them.
  *
- * `rmd_document_layout_take_job` gives one for the blocks of a document, which takes the results
- * back with `rmd_document_layout_install`. `rmd_layout_job_create` makes one for blocks that the
- * host describes itself. `rmd_layout_job_free` frees both. One thread at a time can use it. The
- * host never reads its fields.
+ * `rmd_document_layout_take_job` gives one, which `rmd_document_layout_install` gives back to the
+ * document. `rmd_layout_job_free` frees it. One thread at a time can use it. The host never reads
+ * its fields.
  */
 typedef struct RmdLayoutJob RmdLayoutJob;
 
@@ -240,9 +233,7 @@ typedef struct RmdRecentLayouts RmdRecentLayouts;
 /**
  * The widths of the text in a table's cells and the columns that fit them.
  *
- * `rmd_layout_job_block` gives one, which the host frees with `rmd_table_measures_free`. It never
- * changes, and every call that takes one, except the free call, may run on any thread at the same
- * time as others.
+ * The core lends one with each row that it laid out, in `RmdLaidOutElement`. It never changes.
  */
 typedef struct RmdTableMeasures RmdTableMeasures;
 
@@ -286,30 +277,6 @@ typedef struct {
    */
   size_t paragraphs;
 } RmdTextCounts;
-
-/**
- * The measures of a style that estimate the height of its text, in points.
- */
-typedef struct {
-  /**
-   * The point size of the text, which is one em.
-   */
-  double point_size;
-  /**
-   * The distance between the tops of two lines.
-   */
-  double line_height;
-  /**
-   * The space that each paragraph adds to its lines.
-   */
-  double paragraph_spacing;
-  /**
-   * The space that each paragraph after the first one adds. It is the space between two blocks
-   * for the counts of a source, where every paragraph stands for a block, and 0 for those of a
-   * parsed block.
-   */
-  double block_spacing;
-} RmdTextMetrics;
 
 /**
  * The kind of a node of a formula's accessibility tree, one of the `RMD_MATH_EXPRESSION_`
@@ -988,12 +955,12 @@ typedef bool (*RmdCascadeFontCallback)(void *context,
  *
  * The core calls `fallback_font` and `cascade_font` during `rmd_display_list_create`,
  * `rmd_layout_job_run` and the calls on a document that lay it out, and for the width of a list's
- * marker during `rmd_attributed_text_create` and `rmd_text_element_card_insets`, on the thread
- * that runs that call. Layouts on several threads can call them at the same time, so each one must
- * be safe to call while either runs on another thread. A callback may call
- * `rmd_font_state_add_font` on the same state, such as to add the font it picked and give that
- * font's index, and the core holds no lock of the state while a callback runs. Either callback may
- * be null when the provider has nothing to give that way.
+ * marker during `rmd_attributed_text_create`, on the thread that runs that call. Layouts on
+ * several threads can call them at the same time, so each one must be safe to call while either
+ * runs on another thread. A callback may call `rmd_font_state_add_font` on the same state, such as
+ * to add the font it picked and give that font's index, and the core holds no lock of the state
+ * while a callback runs. Either callback may be null when the provider has nothing to give that
+ * way.
  *
  * The core calls `release_context` exactly once, after the last call of either callback has
  * returned. It runs on whichever thread ends the last use of the provider, which is the thread
@@ -2455,13 +2422,11 @@ typedef struct {
  */
 typedef struct {
   /**
-   * The id of the block that holds the element, or the index of the block in a job from
-   * `rmd_layout_job_create`.
+   * The id of the block that holds the element.
    */
   uint64_t block;
   /**
-   * Tells the block apart from an earlier one of the document with the same id, or 0 without a
-   * document.
+   * Tells the block apart from an earlier one of the document with the same id.
    */
   uint64_t version;
   /**
@@ -2474,8 +2439,8 @@ typedef struct {
   const RmdTextElement *element;
   /**
    * What the host keeps for the style of the block, as it gave it to
-   * `rmd_document_style_create`, or null without a document. It stays valid until the callback
-   * returns, so an object that needs it longer keeps a reference of its own.
+   * `rmd_document_style_create`. It stays valid until the callback returns, so an object that
+   * needs it longer keeps a reference of its own.
    */
   void *style;
   /**
@@ -2485,7 +2450,7 @@ typedef struct {
   double width;
   /**
    * Whether the element is a row of a table inside a quote, whose text can take the font of the
-   * quote. It is false in a job from `rmd_layout_job_create`.
+   * quote.
    */
   bool is_quoted_row;
   /**
@@ -2616,8 +2581,7 @@ typedef struct {
 } RmdSpan;
 
 /**
- * The sizes of an element that decide where it and its neighbors go, in points from the top of its
- * box.
+ * The sizes of an element, in points from the top of its box.
  */
 typedef struct {
   /**
@@ -2636,26 +2600,6 @@ typedef struct {
    * The heights of the ink, where the start exceeds the end without ink.
    */
   RmdSpan ink;
-  /**
-   * The heights of the ink that other elements stay clear of, where the start exceeds the end
-   * without such ink.
-   *
-   * It leaves out what glyphs draw past their line to join the lines around it.
-   */
-  RmdSpan clear_ink;
-  /**
-   * The baseline of the first line, or not a number without lines.
-   */
-  double first_baseline;
-  /**
-   * Whether ink can reach past the lines that draw it, which is so for all text but that of a
-   * table row.
-   */
-  bool can_overflow;
-  /**
-   * Whether the content is wider than the document, so that a display formula scrolls on a card.
-   */
-  bool is_wide;
 } RmdFragmentMetrics;
 
 /**
@@ -2682,15 +2626,6 @@ typedef struct {
    * for any other element.
    */
   const RmdTableMeasures *table;
-  /**
-   * The formulas that show their source although they have not closed, by the offsets of their
-   * opening delimiters in the source. They stay valid until the callback returns.
-   */
-  const uint32_t *open_formulas;
-  /**
-   * The number of `open_formulas`.
-   */
-  size_t open_formula_count;
   /**
    * The sizes of the element.
    */
@@ -3255,6 +3190,30 @@ typedef struct {
 } RmdCodeEvent;
 
 /**
+ * The measures of a style that estimate the height of its text, in points.
+ */
+typedef struct {
+  /**
+   * The point size of the text, which is one em.
+   */
+  double point_size;
+  /**
+   * The distance between the tops of two lines.
+   */
+  double line_height;
+  /**
+   * The space that each paragraph adds to its lines.
+   */
+  double paragraph_spacing;
+  /**
+   * The space that each paragraph after the first one adds. It is the space between two blocks
+   * for the counts of a source, where every paragraph stands for a block, and 0 for those of a
+   * parsed block.
+   */
+  double block_spacing;
+} RmdTextMetrics;
+
+/**
  * The space around one kind of block.
  */
 typedef struct {
@@ -3552,9 +3511,10 @@ typedef struct {
    */
   size_t shape_count;
   /**
-   * The identities of the formulas that lay out as their source, in the order of the text. A
-   * host that finds an open formula here sets its `shows_source` in each later layout, as
-   * `rmd_display_list_formulas_shown_as_source` describes.
+   * The identities of the formulas that lay out as their source, in the order of the text.
+   *
+   * A document shows the source of each open one in its later layouts too, so its host does
+   * nothing with them.
    */
   const uint32_t *source_formulas;
   /**
@@ -3623,184 +3583,6 @@ typedef struct {
 } RmdFragmentParagraph;
 
 /**
- * Which changed rows of a table a layout measures before it fits the columns.
- */
-typedef uint32_t RmdMeasuredRows;
-
-/**
- * What laying out some rows of a table needs besides the rows.
- */
-typedef struct {
-  /**
-   * The left edge of the part of the document that the table can take, in points.
-   */
-  double left;
-  /**
-   * The right edge of that part.
-   */
-  double right;
-  /**
-   * The direction of the text around the table, which decides the side that a table narrower
-   * than its room lies at. `RMD_WRITING_DIRECTION_NATURAL` leaves it to the table.
-   */
-  RmdWritingDirection direction;
-  /**
-   * The point size of the text, which is one em.
-   */
-  double point_size;
-  /**
-   * The height in points of a row with one line of text.
-   */
-  double row_height;
-  /**
-   * The space around the text of a cell.
-   */
-  RmdPadding cell_padding;
-  /**
-   * The width in points of the line above a row.
-   */
-  double border_width;
-  /**
-   * The measures from the latest layout of the table in the same style, or null without one.
-   */
-  const RmdTableMeasures *earlier;
-  /**
-   * The number of rows from the top that did not change since `earlier`.
-   */
-  size_t unchanged_row_count;
-  /**
-   * The measures of the rows that stay above the first one to lay out, or null to start there in
-   * any columns.
-   *
-   * When the table gets other columns and the block has time, the layout starts over from the
-   * first row.
-   */
-  const RmdTableMeasures *shown;
-  /**
-   * The heights in points of the rows that the table shows, from `first_shown_row` on.
-   *
-   * A row keeps at least this height, so that the text below it does not move up. When the table
-   * starts to scroll, its columns widen and the rows can get lower.
-   */
-  const double *shown_heights;
-  /**
-   * The number of `shown_heights`.
-   */
-  size_t shown_height_count;
-  /**
-   * The index of the first row that the table shows.
-   */
-  size_t first_shown_row;
-  /**
-   * The rows that the layout measures.
-   */
-  RmdMeasuredRows measured_rows;
-  /**
-   * The height in points that the measured rows fill with `RMD_MEASURED_ROWS_FILLING`.
-   */
-  double filled_height;
-} RmdLayoutJobTable;
-
-/**
- * Some elements of a block to lay out.
- */
-typedef struct {
-  /**
-   * The elements from `first_element` to `end_element`, or every row of a table.
-   */
-  const RmdTextElement *const *elements;
-  /**
-   * The number of `elements`.
-   */
-  size_t element_count;
-  /**
-   * The index in the block of the first element to lay out.
-   */
-  size_t first_element;
-  /**
-   * The index after the last element to lay out.
-   */
-  size_t end_element;
-  /**
-   * The space in points between the block and the edge of the document that the lines of the
-   * lists and the quotes around it start at.
-   */
-  double inset;
-  /**
-   * The formulas that show their source without the core reading them, by the offsets of their
-   * opening delimiters in the source, in ascending order.
-   */
-  const uint32_t *source_formulas;
-  /**
-   * The number of `source_formulas`.
-   */
-  size_t source_formula_count;
-  /**
-   * What the rows of a table need, or null for another block.
-   */
-  const RmdLayoutJobTable *table;
-  /**
-   * The element above the first one, or the one below the last one if the layout goes up, or
-   * null without one. The core reads only what decides the distance to it, which leaves out
-   * `first_baseline` and `is_wide`.
-   */
-  const RmdFragmentMetrics *neighbor;
-  /**
-   * The place in points that the heights of the elements count from.
-   */
-  double start;
-  /**
-   * The layout goes on while its elements end above this place, which is infinity for none.
-   */
-  double end;
-  /**
-   * The number of rows of the table that the frame laid out before.
-   */
-  size_t frame_row_count;
-  /**
-   * Whether the edge that `inset` counts from is the right one.
-   */
-  bool is_right_to_left;
-  /**
-   * Whether the layout goes from the last element up instead of from the first one down.
-   */
-  bool goes_up;
-  /**
-   * Whether every element has time, however long it is, and a table every row, as away from the
-   * main thread. A frame leaves long elements to a later job.
-   */
-  bool has_time;
-  /**
-   * Whether the core asks `should_continue` inside the block too, as its callback describes.
-   */
-  bool asks_host;
-} RmdLayoutJobBlock;
-
-/**
- * What a job made of a block.
- */
-typedef struct {
-  /**
-   * The index of the first element that has an object.
-   */
-  size_t first_element;
-  /**
-   * The objects of `make_fragment`, one for each element from the first one on. The job owns
-   * them.
-   */
-  void *const *fragments;
-  /**
-   * The number of `fragments`.
-   */
-  size_t fragment_count;
-  /**
-   * The measures of a table, which the host owns and frees with `rmd_table_measures_free`, or
-   * null for another block and for a table that waits for a later layout.
-   */
-  RmdTableMeasures *table;
-} RmdLaidOutBlock;
-
-/**
  * Where the text of a column lies, in points.
  */
 typedef struct {
@@ -3817,8 +3599,7 @@ typedef struct {
 /**
  * The columns of a table, which `rmd_table_measures_contents` gives.
  *
- * `columns` stays valid until the host frees the measures, and it is null when `column_count` is
- * 0.
+ * `columns` stays valid for as long as the measures, and it is null when `column_count` is 0.
  */
 typedef struct {
   /**
@@ -3840,14 +3621,6 @@ typedef struct {
    * The right edge of the rightmost column with its padding.
    */
   double right;
-  /**
-   * The most rows that a frame lays out at once, which is at least 1.
-   */
-  size_t largest_frame_row_count;
-  /**
-   * Whether the columns were fitted to only some of the rows.
-   */
-  bool is_estimate;
   /**
    * Whether the columns run from right to left.
    */
@@ -4561,23 +4334,6 @@ typedef struct {
  */
 #define RMD_CODE_VIEW_LIVE 2u
 
-/**
- * The layout measures every one.
- */
-#define RMD_MEASURED_ROWS_EVERY 0u
-
-/**
- * The layout measures every one if a frame has time for them, and otherwise some of those that
- * fill a height.
- */
-#define RMD_MEASURED_ROWS_FILLING 1u
-
-/**
- * The layout measures every one if a frame has time for them, and otherwise leaves the table to a
- * later layout.
- */
-#define RMD_MEASURED_ROWS_SHORT 2u
-
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -4786,34 +4542,6 @@ RmdStatus rmd_parser_free(RmdParser **parser);
  * writes during the call.
  */
 RmdStatus rmd_text_counts(const uint8_t *bytes, size_t len, RmdTextCounts *out_counts);
-
-/**
- * Estimates the height in points of text that is not laid out yet, when it wraps at a width.
- *
- * `counts` holds the counts of a source, as `rmd_text_counts` gives them, or those of a parsed
- * block or a part of it. Each paragraph, heading and table row of a block counts as a paragraph,
- * and `lines` is their number plus that of the line breaks. A code block has its number of lines,
- * no paragraphs and an infinite `width`, which estimates it as if no line wraps. Every block has
- * at least one line, also without text.
- *
- * Every line of the text can wrap onto more lines, and the estimate takes the last of these as
- * half full. Even at a `width` of 0, a line is half an em wide. `image_height` is the height that
- * the images in the text take beyond their lines. The result is rounded up to a whole point.
- *
- * The call returns `RMD_INVALID_ARGUMENT` when `out_height` is null. It may run on any thread. A
- * panic leaves `*out_height` at 0.
- *
- * # Safety
- *
- * `out_height` is null or points to aligned storage for a `double` that the caller owns. The
- * storage may be uninitialized, nothing else reads or writes it during the call, and the library
- * keeps no pointer to it.
- */
-RmdStatus rmd_estimated_height(RmdTextMetrics metrics,
-                               RmdTextCounts counts,
-                               double width,
-                               double image_height,
-                               double *out_height);
 
 /**
  * Reads the accessibility tree and the spoken form of one formula from its TeX.
@@ -5845,43 +5573,6 @@ RmdStatus rmd_attributed_text_contents(const RmdAttributedText *text,
 RmdStatus rmd_attributed_text_free(RmdAttributedText **text);
 
 /**
- * Finds where a card inside lists and quotes lies, and the rules of the quotes around it.
- *
- * Each value is the distance in points from the edge of the document where the lines of the text
- * start to the text in one of the element's `card_containers`, in their order. The card starts at
- * the last of them. The rule of a quote lies at the one before its own, or at 0 when it comes
- * first.
- *
- * `options` are those of the text around the card, of which the call reads `width`, `context`,
- * `font` and `bullet_bounds`. The call writes up to `capacity` values to `out_insets` and sets
- * `*out_count` to the number of containers, which can exceed `capacity`. `out_insets` may be null
- * when `capacity` is 0.
- *
- * As `rmd_attributed_text_create`, the call may use the state's fallback provider and the sources
- * of its fonts to find the width of a marker. It returns `RMD_LAYOUT_FAILED` when `font` finds no
- * font or the core cannot lay out the marker of a list item. It returns `RMD_INVALID_ARGUMENT`
- * when `element`, `state`, `style`, `options`, `out_count`, `font` or `bullet_bounds` is null, and
- * when `out_insets` is null with a nonzero capacity. A panic leaves `*out_count` at 0.
- *
- * # Safety
- *
- * `element`, `state` and `style` are null or objects of this library that are not being freed.
- * `options` is null or points to readable options whose callbacks keep the promises of their types
- * with its `context`. The options stay unchanged until the call returns, also while callbacks run.
- * `out_insets` points to `capacity` writable values unless `capacity` is 0, and they may be
- * uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which may be
- * uninitialized. The outputs do not overlap, and nothing else reads or writes them during the
- * call.
- */
-RmdStatus rmd_text_element_card_insets(const RmdTextElement *element,
-                                       const RmdFontState *state,
-                                       const RmdLayoutStyle *style,
-                                       const RmdAttributedTextOptions *options,
-                                       double *out_insets,
-                                       size_t capacity,
-                                       size_t *out_count);
-
-/**
  * Creates an empty document whose text wraps at a width in points.
  *
  * The document keeps the style, copies the callbacks and owns their `context`. On `RMD_OK`,
@@ -6170,6 +5861,22 @@ RmdStatus rmd_document_layout_is_height_estimated(const RmdDocumentLayout *layou
                                                   bool *out_is_estimated);
 
 /**
+ * Returns whether a block still has an estimated height, or one of an earlier width or style.
+ *
+ * The document then takes another height without new text. A layout job for new text does not count.
+ * Neither does a view of the app without a measurement, because one far from the visible area waits
+ * until the reader scrolls there.
+ *
+ * The call returns the same statuses as `rmd_document_layout_state`.
+ *
+ * # Safety
+ *
+ * As for `rmd_document_layout_is_height_estimated`.
+ */
+RmdStatus rmd_document_layout_awaits_heights_for_width(const RmdDocumentLayout *layout,
+                                                       bool *out_awaits_heights);
+
+/**
  * Takes the next job, which the host runs on any thread with `rmd_layout_job_run`.
  *
  * With `is_first_screen`, it is the job that lays out the first screen ahead of the rest. A host
@@ -6203,8 +5910,7 @@ RmdStatus rmd_document_layout_take_job(const RmdDocumentLayout *layout,
  * left after `RMD_OK`, and the host frees it. After `RMD_RECURSIVE_CALL`, the job still has them,
  * and the host calls again once the other call has returned.
  *
- * The call returns the same statuses as `rmd_document_layout_apply`, and `RMD_INVALID_ARGUMENT`
- * also for a job from `rmd_layout_job_create`.
+ * The call returns the same statuses as `rmd_document_layout_apply`.
  *
  * # Safety
  *
@@ -6232,8 +5938,9 @@ RmdStatus rmd_document_layout_did_show_first_screen(const RmdDocumentLayout *lay
  *
  * On `RMD_OK`, `*out_dropped` holds what the caller owns and frees with
  * `rmd_dropped_layouts_free`, or null when there is nothing. `*out_byte_count` is the sum of the
- * bytes that `make_fragment` gave for the objects in it. The call returns the same statuses as
- * `rmd_document_layout_state`, and any other status than `RMD_OK` leaves both outputs empty.
+ * bytes that `make_fragment` gave for the objects in it, and about how many bytes the elements
+ * that no fragment shows take. The call returns the same statuses as `rmd_document_layout_state`,
+ * and any other status than `RMD_OK` leaves both outputs empty.
  *
  * # Safety
  *
@@ -6246,14 +5953,16 @@ RmdStatus rmd_document_layout_take_dropped(const RmdDocumentLayout *layout,
                                            size_t *out_byte_count);
 
 /**
- * Lets go of the next fragment or block that a document dropped.
+ * Lets go of the next piece of what a document dropped, which is a fragment, a block with its
+ * fragments or what a job made of a block.
  *
  * A host calls it until `*out_is_empty` is true, and can stop in between while other work needs
- * the processor. `*out_byte_count` is what `make_fragment` gave for the object of the fragment, or
- * 0. The call releases the object only if nothing else has it, such as a store, another document
- * or what that one dropped. A null argument returns `RMD_INVALID_ARGUMENT`. A panic returns
- * `RMD_PANIC` and can leave the object released. Every other status than `RMD_OK` leaves the
- * outputs at 0 and false. The call may run on any thread, and calls `release` there.
+ * the processor. `*out_byte_count` is the share of the piece in the byte count of
+ * `rmd_document_layout_take_dropped`. The call releases an object only if nothing else has it,
+ * such as a store, another document or what that one dropped. A null argument returns
+ * `RMD_INVALID_ARGUMENT`. A panic returns `RMD_PANIC` and can leave the objects released. Every
+ * other status than `RMD_OK` leaves the outputs at 0 and false. The call may run on any thread,
+ * and calls `release` there.
  *
  * # Safety
  *
@@ -6822,40 +6531,6 @@ RmdStatus rmd_layout_fragment_decorations(const RmdLayoutFragment *fragment,
 RmdStatus rmd_layout_fragment_free(RmdLayoutFragment **fragment);
 
 /**
- * Creates a job without blocks for a document of a width in points.
- *
- * On `RMD_OK`, `*out_job` holds a job that the caller owns and frees with `rmd_layout_job_free`. A
- * width that is not a number and a null `out_job` return `RMD_INVALID_ARGUMENT`. A panic leaves
- * `*out_job` null, and there is nothing to free.
- *
- * # Safety
- *
- * `out_job` is null or points to aligned storage for a pointer, which may be uninitialized.
- */
-RmdStatus rmd_layout_job_create(double width, RmdLayoutJob **out_job);
-
-/**
- * Adds a block to a job, which lays out its blocks in the order that they arrive in.
- *
- * The job keeps what it needs of the elements and the measures, so the host can free them after
- * the call.
- *
- * The call returns `RMD_INVALID_ARGUMENT` when `job`, `block` or an element is null, for a job of
- * a document, and when an array is null with a nonzero count. It also does when `end_element` lies
- * before `first_element`, when the elements are not those that `elements` describes, when a
- * direction or a way to measure rows is unknown, and when a length is not finite. Only `end` and
- * `filled_height` may be infinity. A panic leaves the job without the block.
- *
- * # Safety
- *
- * `job` is null or a job from `rmd_layout_job_create` that no other call uses. `block` is null or
- * points to a readable block. Each of its arrays points to as many readable values as its count
- * tells, unless that is 0. Its elements and measures are null or objects of this library that
- * nothing frees during the call, and `table` and `neighbor` are null or readable.
- */
-RmdStatus rmd_layout_job_add_block(RmdLayoutJob *job, const RmdLayoutJobBlock *block);
-
-/**
  * Lays out the blocks of a job, until `should_continue` stops it.
  *
  * The core asks `should_continue` before each block too. A job that stopped holds the blocks so
@@ -6871,30 +6546,12 @@ RmdStatus rmd_layout_job_add_block(RmdLayoutJob *job, const RmdLayoutJobBlock *b
  *
  * # Safety
  *
- * `job` is null or a job from `rmd_layout_job_create` or `rmd_document_layout_take_job` that no
- * other call uses, which the callbacks leave alone. `callbacks` is null or points to readable
- * callbacks that keep the promises of their types with its `context` until the call returns.
- * `release` takes each object that `make_fragment` returns, once and on any thread, also after the
- * call.
+ * `job` is null or a job from `rmd_document_layout_take_job` that no other call uses, which the
+ * callbacks leave alone. `callbacks` is null or points to readable callbacks that keep the
+ * promises of their types with its `context` until the call returns. `release` takes each object
+ * that `make_fragment` returns, once and on any thread, also after the call.
  */
 RmdStatus rmd_layout_job_run(RmdLayoutJob *job, const RmdLayoutCallbacks *callbacks);
-
-/**
- * Gives what a job made of a block.
- *
- * `index` counts the blocks in the order that the host added them in. Each call on a table gives
- * new measures to free. The objects stay valid until the job runs again or the host frees it, so a
- * host that keeps one takes a reference of its own.
- *
- * The call returns `RMD_INVALID_ARGUMENT` when `job` or `out_block` is null, and for a block that
- * the job has not run. A panic leaves `*out_block` without objects and measures.
- *
- * # Safety
- *
- * `job` is null or a job from `rmd_layout_job_create` that nothing changes or frees during the
- * call. `out_block` is null or points to aligned storage for a block, which may be uninitialized.
- */
-RmdStatus rmd_layout_job_block(const RmdLayoutJob *job, size_t index, RmdLaidOutBlock *out_block);
 
 /**
  * Frees a job, releases its objects and sets the caller's pointer to null.
@@ -6905,8 +6562,8 @@ RmdStatus rmd_layout_job_block(const RmdLayoutJob *job, size_t index, RmdLaidOut
  *
  * # Safety
  *
- * `job` is null or points to a null pointer or to a job from `rmd_layout_job_create` or
- * `rmd_document_layout_take_job` that the caller owns and that no other call uses.
+ * `job` is null or points to a null pointer or to a job from `rmd_document_layout_take_job` that
+ * the caller owns and that no other call uses.
  */
 RmdStatus rmd_layout_job_free(RmdLayoutJob **job);
 
@@ -6917,27 +6574,12 @@ RmdStatus rmd_layout_job_free(RmdLayoutJob **job);
  *
  * # Safety
  *
- * `measures` is null or came from a job and is not being freed.
+ * `measures` is null or came with an element whose callback has not returned.
  * `out_contents` is null or points to aligned storage for the contents, which may be uninitialized
  * and which nothing else reads or writes until the call returns.
  */
 RmdStatus rmd_table_measures_contents(const RmdTableMeasures *measures,
                                       RmdTableContents *out_contents);
-
-/**
- * Frees the measures of a table and sets the caller's pointer to null.
- *
- * A null `measures` returns `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing
- * and returns `RMD_OK`. If freeing them panics, the call returns `RMD_PANIC` and the pointer is
- * null anyway. The call may run on any thread. Measures that were made with these as `earlier` stay
- * valid.
- *
- * # Safety
- *
- * `measures` is null or points to a null pointer or to measures from a job that the caller owns
- * and that no other call uses.
- */
-RmdStatus rmd_table_measures_free(RmdTableMeasures **measures);
 
 #ifdef __cplusplus
 }  // extern "C"

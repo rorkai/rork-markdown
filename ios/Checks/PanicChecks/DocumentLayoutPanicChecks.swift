@@ -128,6 +128,9 @@ extension PanicChecks {
             read("is_height_estimated", from: true, to: false) {
                 rmd_document_layout_is_height_estimated($0.layout, $1)
             },
+            read("awaits_heights_for_width", from: true, to: false) {
+                rmd_document_layout_awaits_heights_for_width($0.layout, $1)
+            },
             read("needs_layout", from: true, to: false) {
                 rmd_document_layout_needs_layout($0.layout, 0, 700, $1)
             },
@@ -357,8 +360,8 @@ extension PanicChecks {
     }
 }
 
-/// A document of plain text with a layout, and what the exports take besides.
-private final class DocumentSample {
+/// A document of one block with a layout, and what the exports take besides.
+final class DocumentSample {
     private(set) var layout: OpaquePointer?
     private(set) var content: OpaquePointer?
     private(set) var update: OpaquePointer?
@@ -371,28 +374,32 @@ private final class DocumentSample {
     /// The id of the only block.
     private(set) var block: UInt64 = 0
 
+    /// What reading the columns of the latest row returned, and their number, or `nil` without a
+    /// table.
+    private(set) var columns: (status: RmdStatus, count: Int)?
+
+    /// The lines of the element that was laid out last.
+    private var fragment: OpaquePointer?
+
     private var fonts = PanicChecks.fontState()
     private var textStyle = PanicChecks.layoutStyle()
 
-    init() {
-        let text: [UInt8] = Array("Hello, world".utf8)
-        var contentChange = RmdDocumentContentChange()
+    init(of markdown: String = "Hello, world\n") {
         var change = RmdDocumentLayoutChange()
-        _ = rmd_document_content_create(&content)
-        _ = rmd_document_content_show_plain_text(content, text, text.count, &contentChange)
-        block = contentChange.parts?.pointee.id ?? 0
+        content = PanicChecks.content(of: markdown)
         _ = rmd_document_update_create(content, &update)
         _ = Self.makeStyle(&style)
         _ = rmd_recent_layouts_create(&recent)
         _ = makeLayout(&layout)
         _ = rmd_document_layout_apply(layout, update, true, true, &change)
         _ = rmd_document_layout_take_job(layout, false, &job)
-        var callbacks = callbacks.layout
-        _ = rmd_layout_job_run(job, &callbacks)
+        block = placedBlock()?.id ?? 0
+        _ = runJob()
     }
 
     deinit {
         _ = rmd_layout_job_free(&job)
+        _ = rmd_layout_fragment_free(&fragment)
         _ = rmd_document_layout_free(&layout)
         _ = rmd_recent_layouts_free(&recent)
         _ = rmd_document_style_free(&style)
@@ -405,6 +412,46 @@ private final class DocumentSample {
     var isReady: Bool { layout != nil && job != nil }
 
     func free() -> RmdStatus { rmd_document_layout_free(&layout) }
+
+    func runJob() -> RmdStatus {
+        var callbacks = callbacks.layout
+        return rmd_layout_job_run(job, &callbacks)
+    }
+
+    /// Returns the job, which the caller frees.
+    func takeJob() -> OpaquePointer? {
+        defer { job = nil }
+        return job
+    }
+
+    /// Returns the lines of the element, which the caller frees.
+    func takeFragment() -> OpaquePointer? {
+        defer { fragment = nil }
+        return fragment
+    }
+
+    /// Installs the results of the job, and returns the number of fragments that the block then
+    /// has.
+    func fragmentCount() -> Int {
+        var change = RmdDocumentLayoutChange()
+        _ = rmd_document_layout_install(layout, job, &change)
+        return placedBlock()?.fragment_count ?? 0
+    }
+
+    private func placedBlock() -> RmdPlacedBlock? {
+        var block = RmdPlacedBlock()
+        var count = 0
+        let status = rmd_document_layout_blocks(
+            layout,
+            -.infinity,
+            .infinity,
+            0,
+            &block,
+            1,
+            &count
+        )
+        return status == RMD_OK && count == 1 ? block : nil
+    }
 
     static func makeStyle(_ style: inout OpaquePointer?) -> RmdStatus {
         var values = RmdDocumentStyleValues()
@@ -448,10 +495,20 @@ private final class DocumentSample {
         callbacks.layout.font = { _, font, _, _ in font == 0 }
         callbacks.layout.bullet_bounds = { _, _, _ in }
         callbacks.layout.make_fragment = { context, element, _ in
-            var text = element?.pointee.text
-            var fragment = element?.pointee.fragment
+            guard let context, let element = element?.pointee else {
+                return nil
+            }
+            let document = Unmanaged<DocumentSample>.fromOpaque(context).takeUnretainedValue()
+            var text = element.text
             _ = rmd_attributed_text_free(&text)
-            _ = rmd_layout_fragment_free(&fragment)
+            _ = rmd_layout_fragment_free(&document.fragment)
+            document.fragment = element.fragment
+            if let table = element.table {
+                var contents = RmdTableContents()
+                contents.column_count = 99
+                let status = rmd_table_measures_contents(table, &contents)
+                document.columns = (status, contents.column_count)
+            }
             return context
         }
         return callbacks

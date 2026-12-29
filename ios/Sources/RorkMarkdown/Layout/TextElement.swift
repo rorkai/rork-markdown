@@ -29,6 +29,17 @@ package final class TextElement: Sendable {
         }
     }
 
+    /// Copies an element that the core lends.
+    ///
+    /// Both share the records and the text. The result is `nil` if the core fails.
+    convenience init?(copying element: OpaquePointer) {
+        var copy: OpaquePointer?
+        guard rmd_text_element_copy(element, &copy) == RMD_OK, let copy else {
+            return nil
+        }
+        try? self.init(taking: copy)
+    }
+
     deinit {
         var pointer: OpaquePointer? = pointer
         _ = rmd_text_element_free(&pointer)
@@ -49,9 +60,6 @@ package final class TextElement: Sendable {
 
     /// The id of the block that holds the element.
     package var block: UInt64 { contents.block }
-
-    /// What the element's part of the block holds.
-    package var content: PartContent { PartContent(rawValue: contents.content) }
 
     /// The records around the element's own ones, outermost first, and then those.
     ///
@@ -77,6 +85,15 @@ package final class TextElement: Sendable {
         }
     }
 
+    /// Returns whether a list item around the card is inside a quote around the card, which the
+    /// index of its record in the block names.
+    func holdsItem(inQuote quote: UInt32) -> Bool {
+        let inner = zip(cardContainers, containers).drop { record, container in
+            record.kind != .quote || container.record != quote
+        }
+        return inner.contains { $0.0.kind == .item }
+    }
+
     /// The positions of the element's children among the children of the block's root, or `nil`
     /// when the element does not start with the root of a block that splits into its children.
     var children: Range<Int>? {
@@ -92,30 +109,8 @@ package final class TextElement: Sendable {
         contents.record_count + contents.card_container_count - contents.container_count
     }
 
-    /// The length of the source that the element covers, in UTF-16 code units.
-    var sourceLength: Int { contents.text_length }
-
-    /// The width of the element's text in half ems.
-    var halfEms: Int { Int(contents.half_ems) }
-
-    /// The number of paragraphs, headings, table rows and lines of code in the element.
-    var paragraphs: Int { Int(contents.paragraph_count) }
-
-    /// The number of line breaks in the element's text, hard or soft, with a CRLF as one.
-    var lineBreaks: Int { Int(contents.line_break_count) }
-
-    /// Whether the element holds an image outside the cells of a table.
-    var hasImages: Bool { contents.has_images }
-
-    /// Whether the element holds only the markers of the items that start with the card beside it.
-    var isMarker: Bool { content == .marker }
-
-    /// Whether the text around a card runs right to left, so that the card leaves its right side
-    /// free and its markers lie there.
-    var isRightToLeft: Bool { contents.direction == RMD_WRITING_DIRECTION_RIGHT_TO_LEFT }
-
     /// About how many bytes of memory the element keeps.
-    var retainedBytes: Int {
+    package var retainedBytes: Int {
         MemoryLayout<RmdTextElementContents>.size
             + MemoryLayout<RmdRecord>.stride
             * (contents.record_count + contents.card_container_count)
@@ -188,27 +183,6 @@ extension TextElement: Equatable {
                     && isEqual
             }
     }
-}
-
-/// What a part of a block holds, as the core splits a list or a quote at each code block and each
-/// table inside it.
-package struct PartContent: RawRepresentable, Hashable, Sendable {
-    package let rawValue: UInt32
-
-    package init(rawValue: UInt32) {
-        self.rawValue = rawValue
-    }
-
-    /// The text of lists and quotes, or a whole block.
-    package static let text = Self(rawValue: RMD_PART_TEXT)
-
-    /// The markers of the list items whose first content is the card in the next part.
-    ///
-    /// The layout places the markers beside the card instead of above it.
-    package static let marker = Self(rawValue: RMD_PART_MARKER)
-
-    /// A code block or a table that lies on a card inside a list or a quote.
-    package static let card = Self(rawValue: RMD_PART_CARD)
 }
 
 /// One node of an element's tree, as `docs/PatchFormat.md` describes a record.

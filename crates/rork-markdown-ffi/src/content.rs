@@ -347,11 +347,6 @@ impl RmdTextElement {
     pub(crate) fn element(&self) -> &TextElement {
         &self.element
     }
-
-    /// Returns the element for a job that can outlive this value.
-    pub(crate) fn shared(&self) -> Arc<TextElement> {
-        Arc::clone(&self.element)
-    }
 }
 
 /// What an element holds, which `rmd_text_element_contents` gives.

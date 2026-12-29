@@ -646,7 +646,7 @@ func layoutOutlivesItsFontState() throws {
     let document = TestDocument([.paragraph([.text("Bread 面包 🍞")])])
     func makeLayout(with fonts: CoreFontState) throws -> CoreBlockLayout {
         try CoreBlockLayout.layout(
-            element: document.elements[0],
+            of: document,
             style: TextSize.standard.style,
             width: LayoutSample.width,
             fonts: fonts

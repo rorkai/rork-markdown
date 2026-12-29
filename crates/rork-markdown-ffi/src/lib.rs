@@ -120,8 +120,7 @@ pub use layout::{
     RMD_KEPT_FRAGMENTS_NONE, RMD_KEPT_FRAGMENTS_SELECTED_OR_LONG, RMD_LINE_HEIGHT_EXACT,
     RMD_LINE_HEIGHT_LEADING, RMD_LINE_HEIGHT_MULTIPLE, RMD_LINE_HEIGHT_NATURAL,
     RMD_LIST_MARKER_CIRCLE, RMD_LIST_MARKER_COMPLETED_TASK, RMD_LIST_MARKER_DISC,
-    RMD_LIST_MARKER_SQUARE, RMD_LIST_MARKER_TASK, RMD_MAXIMUM_TEXT_DEPTH, RMD_MEASURED_ROWS_EVERY,
-    RMD_MEASURED_ROWS_FILLING, RMD_MEASURED_ROWS_SHORT, RMD_NO_INDEX,
+    RMD_LIST_MARKER_SQUARE, RMD_LIST_MARKER_TASK, RMD_NO_INDEX,
     RMD_PATH_ELEMENT_ADD_CURVE_TO_POINT, RMD_PATH_ELEMENT_ADD_LINE_TO_POINT,
     RMD_PATH_ELEMENT_ADD_QUAD_CURVE_TO_POINT, RMD_PATH_ELEMENT_CLOSE_SUBPATH,
     RMD_PATH_ELEMENT_MOVE_TO_POINT, RMD_RECTANGLE_BACKGROUND, RMD_RECTANGLE_RULE,
@@ -140,10 +139,9 @@ pub use layout::{
     RmdFontTraits, RmdFormula, RmdFormulaDelimiters, RmdFormulaFonts, RmdFormulaFontsCallback,
     RmdFormulas, RmdFragmentId, RmdFragmentLine, RmdFragmentMetrics, RmdFragmentParagraph,
     RmdFragmentRectangle, RmdGlyphBounds, RmdGraphemeEdges, RmdImageSizeCallback, RmdKeptFragments,
-    RmdLaidOutBlock, RmdLaidOutElement, RmdLayoutCallbacks, RmdLayoutFragment,
-    RmdLayoutFragmentContents, RmdLayoutJob, RmdLayoutJobBlock, RmdLayoutJobTable, RmdLayoutStyle,
-    RmdLayoutStyleValues, RmdLineBreaksCallback, RmdLineHeightRule, RmdListItemStart,
-    RmdListMarker, RmdListMarkerKind, RmdListStyle, RmdMakeFragmentCallback, RmdMeasuredRows,
+    RmdLaidOutElement, RmdLayoutCallbacks, RmdLayoutFragment, RmdLayoutFragmentContents,
+    RmdLayoutJob, RmdLayoutStyle, RmdLayoutStyleValues, RmdLineBreaksCallback, RmdLineHeightRule,
+    RmdListItemStart, RmdListMarker, RmdListMarkerKind, RmdListStyle, RmdMakeFragmentCallback,
     RmdOutline, RmdPadding, RmdParagraphStyle, RmdPathElement, RmdPathElementKind, RmdPlacedBlock,
     RmdPlacedFragment, RmdPoint, RmdQuote, RmdQuoteRule, RmdQuoteStyle, RmdQuotedText,
     RmdRecentLayouts, RmdRect, RmdRectangleKind, RmdReleaseCallback, RmdSelectionRect,
@@ -158,7 +156,8 @@ pub use layout::{
     rmd_display_list_formulas_shown_as_source, rmd_display_list_free,
     rmd_display_list_grapheme_edges, rmd_display_list_line_group_bytes,
     rmd_display_list_line_group_count, rmd_display_list_line_rects,
-    rmd_display_list_selection_rects, rmd_document_layout_apply, rmd_document_layout_block,
+    rmd_display_list_selection_rects, rmd_document_layout_apply,
+    rmd_document_layout_awaits_heights_for_width, rmd_document_layout_block,
     rmd_document_layout_block_fragments, rmd_document_layout_blocks,
     rmd_document_layout_card_place, rmd_document_layout_code_colors_changed,
     rmd_document_layout_code_views_changed, rmd_document_layout_create,
@@ -180,10 +179,9 @@ pub use layout::{
     rmd_dropped_layouts_release_next, rmd_font_state_add_font, rmd_font_state_create,
     rmd_font_state_free, rmd_font_state_set_break_iterator, rmd_font_state_set_fallback_provider,
     rmd_grapheme_cluster_ends, rmd_layout_fragment_contents, rmd_layout_fragment_decorations,
-    rmd_layout_fragment_free, rmd_layout_fragment_paragraph, rmd_layout_job_add_block,
-    rmd_layout_job_block, rmd_layout_job_create, rmd_layout_job_free, rmd_layout_job_run,
-    rmd_layout_style_create, rmd_layout_style_free, rmd_recent_layouts_add,
-    rmd_recent_layouts_create, rmd_recent_layouts_free, rmd_text_element_card_insets,
+    rmd_layout_fragment_free, rmd_layout_fragment_paragraph, rmd_layout_job_free,
+    rmd_layout_job_run, rmd_layout_style_create, rmd_layout_style_free, rmd_recent_layouts_add,
+    rmd_recent_layouts_create, rmd_recent_layouts_free,
 };
 
 pub use excerpt::{
@@ -207,10 +205,7 @@ pub use content::{
     rmd_text_element_copy, rmd_text_element_free, rmd_text_element_is_equal,
 };
 
-pub use table::{
-    RmdColumn, RmdTableContents, RmdTableMeasures, rmd_table_measures_contents,
-    rmd_table_measures_free,
-};
+pub use table::{RmdColumn, RmdTableContents, RmdTableMeasures, rmd_table_measures_contents};
 
 #[cfg(feature = "panic-injection")]
 use injection::panic_if_selected;
@@ -262,7 +257,7 @@ pub const RMD_RECURSIVE_CALL: RmdStatus = 9_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 39_u32;
+pub const RMD_ABI_VERSION: u32 = 40_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -380,7 +375,6 @@ enum Function {
     DocumentContentElement,
     DocumentContentFree,
     TextElementContents,
-    TextElementCardInsets,
     TextElementIsEqual,
     TextElementsExport,
     TextElementFree,
@@ -390,14 +384,9 @@ enum Function {
     FormulaAccessibilityText,
     FormulaAccessibilityFree,
     TextCounts,
-    EstimatedHeight,
-    LayoutJobCreate,
-    LayoutJobAddBlock,
     LayoutJobRun,
-    LayoutJobBlock,
     LayoutJobFree,
     TableMeasuresContents,
-    TableMeasuresFree,
     TextElementCopy,
     DocumentUpdateCreate,
     DocumentUpdateFree,
@@ -419,6 +408,7 @@ enum Function {
     DocumentLayoutDidDraw,
     DocumentLayoutState,
     DocumentLayoutIsHeightEstimated,
+    DocumentLayoutAwaitsHeightsForWidth,
     DocumentLayoutTakeJob,
     DocumentLayoutInstall,
     DocumentLayoutDidShowFirstScreen,
@@ -851,46 +841,6 @@ pub struct RmdTextMetrics {
     pub block_spacing: f64,
 }
 
-/// Estimates the height in points of text that is not laid out yet, when it wraps at a width.
-///
-/// `counts` holds the counts of a source, as `rmd_text_counts` gives them, or those of a parsed
-/// block or a part of it. Each paragraph, heading and table row of a block counts as a paragraph,
-/// and `lines` is their number plus that of the line breaks. A code block has its number of lines,
-/// no paragraphs and an infinite `width`, which estimates it as if no line wraps. Every block has
-/// at least one line, also without text.
-///
-/// Every line of the text can wrap onto more lines, and the estimate takes the last of these as
-/// half full. Even at a `width` of 0, a line is half an em wide. `image_height` is the height that
-/// the images in the text take beyond their lines. The result is rounded up to a whole point.
-///
-/// The call returns `RMD_INVALID_ARGUMENT` when `out_height` is null. It may run on any thread. A
-/// panic leaves `*out_height` at 0.
-///
-/// # Safety
-///
-/// `out_height` is null or points to aligned storage for a `double` that the caller owns. The
-/// storage may be uninitialized, nothing else reads or writes it during the call, and the library
-/// keeps no pointer to it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_estimated_height(
-    metrics: RmdTextMetrics,
-    counts: RmdTextCounts,
-    width: f64,
-    image_height: f64,
-    out_height: Option<&mut MaybeUninit<f64>>,
-) -> RmdStatus {
-    guarded(RMD_PANIC, || {
-        let Some(out_height) = clear(out_height, 0.0) else {
-            return RMD_INVALID_ARGUMENT;
-        };
-        panic_if_selected(Function::EstimatedHeight);
-        let counts = TextCounts::from(counts);
-        let metrics = TextMetrics::from(metrics);
-        *out_height = counts.estimated_height(&metrics, width, image_height);
-        RMD_OK
-    })
-}
-
 impl From<RmdTextCounts> for TextCounts {
     fn from(counts: RmdTextCounts) -> Self {
         Self {
@@ -1140,7 +1090,6 @@ impl Function {
             Self::DocumentContentElement => "rmd_document_content_element",
             Self::DocumentContentFree => "rmd_document_content_free",
             Self::TextElementContents => "rmd_text_element_contents",
-            Self::TextElementCardInsets => "rmd_text_element_card_insets",
             Self::TextElementIsEqual => "rmd_text_element_is_equal",
             Self::TextElementsExport => "rmd_text_elements_export",
             Self::TextElementFree => "rmd_text_element_free",
@@ -1150,14 +1099,9 @@ impl Function {
             Self::FormulaAccessibilityText => "rmd_formula_accessibility_text",
             Self::FormulaAccessibilityFree => "rmd_formula_accessibility_free",
             Self::TextCounts => "rmd_text_counts",
-            Self::EstimatedHeight => "rmd_estimated_height",
-            Self::LayoutJobCreate => "rmd_layout_job_create",
-            Self::LayoutJobAddBlock => "rmd_layout_job_add_block",
             Self::LayoutJobRun => "rmd_layout_job_run",
-            Self::LayoutJobBlock => "rmd_layout_job_block",
             Self::LayoutJobFree => "rmd_layout_job_free",
             Self::TableMeasuresContents => "rmd_table_measures_contents",
-            Self::TableMeasuresFree => "rmd_table_measures_free",
             Self::TextElementCopy => "rmd_text_element_copy",
             Self::DocumentUpdateCreate => "rmd_document_update_create",
             Self::DocumentUpdateFree => "rmd_document_update_free",
@@ -1183,6 +1127,9 @@ impl Function {
             Self::DocumentLayoutDidDraw => "rmd_document_layout_did_draw",
             Self::DocumentLayoutState => "rmd_document_layout_state",
             Self::DocumentLayoutIsHeightEstimated => "rmd_document_layout_is_height_estimated",
+            Self::DocumentLayoutAwaitsHeightsForWidth => {
+                "rmd_document_layout_awaits_heights_for_width"
+            }
             Self::DocumentLayoutTakeJob => "rmd_document_layout_take_job",
             Self::DocumentLayoutInstall => "rmd_document_layout_install",
             Self::DocumentLayoutDidShowFirstScreen => "rmd_document_layout_did_show_first_screen",

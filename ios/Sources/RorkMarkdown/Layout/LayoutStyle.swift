@@ -235,11 +235,6 @@ struct BlockValues<Value: Sendable>: Sendable {
     /// The value of every other block, and of headings without a value of their own.
     var other: Value
 
-    /// Returns the value of a block.
-    func value(of block: TextElements) -> Value {
-        value(kind: block.rootKind, headingLevel: block.headingLevel)
-    }
-
     /// Returns the value of a block of a kind.
     ///
     /// The level is that of a heading, or `nil` for another kind of block. Levels outside 1 to 6

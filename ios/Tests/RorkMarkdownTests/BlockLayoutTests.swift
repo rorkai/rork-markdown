@@ -19,7 +19,7 @@ func baselineDistanceFollowsLineHeight(size: TextSize, rule: LineHeightRule) thr
     style.body.lineHeight = rule
     let document = TestDocument.paragraph(LayoutSamples.latin + " " + LayoutSamples.latin)
     let layout = try CoreBlockLayout.layout(
-        element: document.elements[0],
+        of: document,
         style: style,
         width: LayoutSample.width,
         fonts: CoreFontState()
@@ -60,7 +60,7 @@ func tabbedCodeLineScrollsToItsInk(line: String) throws {
     let style = TextSize.standard.style
     let document = TestDocument([.code(info: "", lines: [line])])
     let layout = try CoreBlockLayout.layout(
-        element: document.elements[0],
+        of: document,
         style: style,
         width: LayoutSample.width,
         fonts: CoreFontState()
@@ -127,7 +127,7 @@ func backgroundLayoutMatchesMainLayout() async throws {
 func drawingResolvesColorsWithTraits() throws {
     let document = TestDocument.paragraph(LayoutSamples.latin)
     let layout = try CoreBlockLayout.layout(
-        element: document.elements[0],
+        of: document,
         style: TextSize.standard.style,
         width: LayoutSample.width,
         fonts: CoreFontState()
@@ -154,7 +154,7 @@ func deeplyNestedBlockLaysOut(markdown: String) throws {
     var style = TextSize.standard.style
     style.quoteRuleColor = .clear
     let layout = try CoreBlockLayout.layout(
-        element: document.elements[0],
+        of: document,
         style: style,
         width: LayoutSample.width,
         fonts: CoreFontState()
@@ -191,17 +191,16 @@ func elementsMatchTheBlockInOneElement(sample: LayoutSample, rule: LineHeightRul
         .split(separator: "\n", omittingEmptySubsequences: false)
         .map { "> " + $0 }
         .joined(separator: "\n")
-    let whole = TestDocument(markdown: quoted).elements
-    let elements = sample.document.elements
-    try #require(whole.count == 1)
-    try #require(elements.count > 1)
+    let whole = TestDocument(markdown: quoted)
+    try #require(whole.elements.count == 1)
+    try #require(sample.document.elements.count > 1)
     for size in TextSize.allCases {
         var style = size.style
         style.body.lineHeight = rule
         style.quoteIndent = 0
         style.quoteRuleWidth = 0
         let (expected, wholeHeight) = try stack(whole, style: style)
-        let (baselines, height) = try stack(elements, style: style)
+        let (baselines, height) = try stack(sample.document, style: style)
         let largestDifference = zip(baselines, expected).map { abs($0 - $1) }.max() ?? 0
         #expect(baselines.count == expected.count)
         #expect(
@@ -223,12 +222,11 @@ func codeLinesKeepTheirDistanceBetweenFragments(rule: LineHeightRule) throws {
     let document = TestDocument([
         .code(info: "", lines: (1...70).map { "let value\($0) = scale(\($0), by: 2)" })
     ])
-    let elements = document.elements
-    try #require(elements.count == 3)
+    try #require(document.elements.count == 3)
     for size in TextSize.allCases {
         var style = size.style
         style.code.lineHeight = rule
-        let (baselines, _) = try stack(elements, style: style)
+        let (baselines, _) = try stack(document, style: style)
         try #require(baselines.count == 70)
         for (above, below) in zip(baselines, baselines.dropFirst()) {
             #expect(abs(below - above - (baselines[1] - baselines[0])) < 0.01, "At \(size)")
@@ -239,20 +237,19 @@ func codeLinesKeepTheirDistanceBetweenFragments(rule: LineHeightRule) throws {
 /// Lays out elements below each other as a document does, and returns the baselines of their lines
 /// from the top of the first element, and the height that the elements take.
 private func stack(
-    _ elements: [TextElement],
+    _ document: TestDocument,
     style: LayoutStyle
 ) throws -> (baselines: [CGFloat], height: CGFloat) {
-    let fonts = try CoreFontState()
     var origin: CGFloat = 0
     var baselines: [CGFloat] = []
     var previous: CoreBlockLayout?
-    for element in elements {
-        let layout = try CoreBlockLayout.layout(
-            element: element,
-            style: style,
-            width: widthWithoutTightLines,
-            fonts: fonts
-        )
+    let layouts = try CoreBlockLayout.layouts(
+        of: document,
+        style: style,
+        width: widthWithoutTightLines,
+        fonts: CoreFontState()
+    )
+    for layout in layouts {
         if let previous {
             origin += previous.advance + layout.leadingSpacing
         }
@@ -303,21 +300,23 @@ func rightToLeftParagraphsMirrorIndents() throws {
     style.headingPadding = style.headingPadding.map { _ in
         BlockPadding(top: 0, left: 6, bottom: 0, right: 18)
     }
-    try #require(leftToRight.elements.count == rightToLeft.elements.count)
-    for (index, elements) in zip(leftToRight.elements, rightToLeft.elements).enumerated() {
+    let (lefts, rights) = (
+        try CoreBlockLayout.layouts(
+            of: leftToRight,
+            style: style,
+            width: LayoutSample.width,
+            fonts: fonts
+        ),
+        try CoreBlockLayout.layouts(
+            of: rightToLeft,
+            style: style,
+            width: LayoutSample.width,
+            fonts: fonts
+        )
+    )
+    try #require(lefts.count == rights.count)
+    for (index, (left, right)) in zip(lefts, rights).enumerated() {
         let shift: CGFloat = index == 0 ? 12 : 0
-        let left = try CoreBlockLayout.layout(
-            element: elements.0,
-            style: style,
-            width: LayoutSample.width,
-            fonts: fonts
-        )
-        let right = try CoreBlockLayout.layout(
-            element: elements.1,
-            style: style,
-            width: LayoutSample.width,
-            fonts: fonts
-        )
         let expected = leadingEdges(of: left, isRightToLeft: false).map { $0 + shift }
         let mirrored = leadingEdges(of: right, isRightToLeft: true)
         #expect(
@@ -390,7 +389,7 @@ private func leadingEdges(of layout: CoreBlockLayout, isRightToLeft: Bool) -> [C
 func extentsMatchSelections(text: String) throws {
     let document = TestDocument.paragraph(text)
     let layout = try CoreBlockLayout.layout(
-        element: document.elements[0],
+        of: document,
         style: TextSize.standard.style,
         width: 150,
         fonts: CoreFontState()
@@ -428,19 +427,15 @@ func mixedDirectionQuoteRuleFollowsEachParagraph() throws {
     ruleStyle.quoteTextColor = .clear
     var textStyle = TextSize.standard.style
     textStyle.quoteRuleColor = .clear
-    for (index, element) in document.elements.enumerated() {
-        let rules = try CoreBlockLayout.layout(
-            element: element,
-            style: ruleStyle,
+    let layouts = try [ruleStyle, textStyle].map { style in
+        try CoreBlockLayout.layouts(
+            of: document,
+            style: style,
             width: LayoutSample.width,
             fonts: fonts
         )
-        let text = try CoreBlockLayout.layout(
-            element: element,
-            style: textStyle,
-            width: LayoutSample.width,
-            fonts: fonts
-        )
+    }
+    for (index, (rules, text)) in zip(layouts[0], layouts[1]).enumerated() {
         var directions: Set<Bool> = []
         for (lineIndex, line) in text.lines.enumerated() {
             let rule = try #require(InkCanvas(rules, line: lineIndex).inkBounds)

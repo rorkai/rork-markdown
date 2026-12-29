@@ -381,3 +381,135 @@ func linkedImageOpensItsLink() async throws {
     let beside = CGPoint(x: box.maxX + 20, y: box.maxY)
     #expect(surface.interactionShouldBegin(interaction, at: beside))
 }
+
+/// A change that a test makes the first time that the main actor asks for the size of an image.
+@MainActor
+private final class ChangeFromARenderer {
+    var change: (() -> Void)?
+
+    func make() {
+        let change = change
+        self.change = nil
+        change?()
+    }
+}
+
+private struct ChangingRenderer: MarkdownImageRenderer {
+    let source: ChangeFromARenderer
+
+    nonisolated static func == (first: ChangingRenderer, second: ChangingRenderer) -> Bool {
+        first.source === second.source
+    }
+
+    /// Returns one size for every image, and makes the change of the test.
+    ///
+    /// Isolation holds because the renderer looks at the thread first, as jobs also ask for sizes.
+    nonisolated func size(of image: MarkdownImage, in context: MarkdownImageContext) -> CGSize? {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { source.make() }
+        }
+        return CGSize(width: 40, height: 60)
+    }
+
+    func makeBody(image: MarkdownImage) -> some View {
+        EmptyView()
+    }
+}
+
+/// A call that asks for the size of an image on the main actor.
+enum CallThatAsksForImages: CaseIterable {
+    case newText
+    case firstLayout
+    case newWidth
+    case proposedWidth
+}
+
+@MainActor
+@Test(
+    "An app can change a document while it gives the size of an image",
+    arguments: CallThatAsksForImages.allCases,
+    [false, true]
+)
+func imageSizeChangesTheDocument(call: CallThatAsksForImages, replacesText: Bool) async {
+    let text = "One\n\n![a](a.png)\n\n- Two\n\n  ![b](b.png)\n\n"
+    let source = ChangeFromARenderer()
+    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
+    let layout = document.layout
+    layout.setImageRenderer(ImageRenderer(ChangingRenderer(source: source)))
+    layout.estimatesNewWidths = true
+    if call != .newText {
+        document.update(text: text, isComplete: false)
+    }
+    if call == .newWidth || call == .proposedWidth {
+        layout.ensureLayout(in: 0..<20)
+        layout.didDraw()
+    }
+    source.change = {
+        _ = layout.height(forProposedWidth: 100)
+        if replacesText {
+            document.update(text: "Three\n\n![c](c.png)\n", isComplete: false)
+        } else {
+            document.append("Three\n\n![c](c.png)\n")
+        }
+        _ = layout.height(forProposedWidth: 150)
+    }
+    switch call {
+    case .newText: document.update(text: text, isComplete: false)
+    case .firstLayout: layout.ensureLayout(in: 0..<400)
+    case .newWidth: layout.setWidth(200)
+    case .proposedWidth: _ = layout.height(forProposedWidth: 200)
+    }
+    #expect(source.change == nil)
+    await layout.waitForLayout()
+    #expect(document.text == (replacesText ? "" : text) + "Three\n\n![c](c.png)\n")
+    let width: CGFloat =
+        switch call {
+        case .newText, .firstLayout: 150
+        case .newWidth: 200
+        case .proposedWidth: LayoutSample.width
+        }
+    #expect(layout.width == width)
+
+    let other = DocumentStorage(width: layout.width, style: TextSize.standard.style)
+    other.layout.setImageRenderer(layout.imageRenderer)
+    other.update(text: document.text, isComplete: false)
+    await other.layout.waitForLayout()
+    #expect(layout.allFragments().map(\.top) == other.layout.allFragments().map(\.top))
+    #expect(layout.height == other.layout.height)
+}
+
+@MainActor
+@Test("Of two changes that an app makes during a third one, the later one wins")
+func laterChangeWins() async {
+    let source = ChangeFromARenderer()
+    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
+    let layout = document.layout
+    layout.setImageRenderer(ImageRenderer(ChangingRenderer(source: source)))
+    source.change = {
+        document.update(text: "From the renderer", isComplete: false)
+    }
+    layout.onHeightChange = { _ in
+        layout.onHeightChange = nil
+        document.update(text: "From the new height", isComplete: false)
+    }
+    document.update(text: "![a](a.png)", isComplete: false)
+    await layout.waitForLayout()
+    #expect(source.change == nil && layout.onHeightChange == nil)
+    #expect(layout.allFragments().map(\.layout.text) == [document.text])
+    #expect(document.text == "From the new height")
+}
+
+@MainActor
+@Test("The estimated height of a paragraph of images counts each of them")
+func paragraphOfImagesHasAnEstimatedHeight() async {
+    let images = (0..<12).map { "![\($0)](\($0).png)" }.joined(separator: "\n")
+    let document = await imageDocument(
+        "Before\n\n" + images + "\n\n" + images,
+        renderer: BoxRenderer(size: CGSize(width: LayoutSample.width, height: 50))
+    )
+    let layout = document.layout
+    layout.didDraw()
+    layout.estimatesNewWidths = true
+    let height = layout.height(forProposedWidth: LayoutSample.width - 1)
+    #expect(height > 24 * 50)
+}

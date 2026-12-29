@@ -78,11 +78,23 @@ final class StreamedDocument {
         return readParts()
     }
 
+    /// Returns the elements of each part of the text that the parser has read, from top to bottom.
+    func parts() -> [[TextElement]] {
+        var parts: [[TextElement]] = []
+        while true {
+            let elements = content.elements(ofPartAt: parts.count)
+            guard !elements.isEmpty else {
+                return parts
+            }
+            parts.append(elements)
+        }
+    }
+
     private func readParts() -> DocumentContentChange {
         do {
             let change = try content.update(to: parser)
             precondition(
-                change.parts.allSatisfy { !PartID.isPlainText($0.id) },
+                change.changedParts.allSatisfy { !PartID.isPlainText($0) },
                 "The parser gave up on part of the source."
             )
             return change

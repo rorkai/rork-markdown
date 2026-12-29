@@ -315,6 +315,16 @@ class TextRequests {
         images = []
     }
 
+    /// Lets go of what the latest text took.
+    func finish() {
+        state = nil
+        style = nil
+        records = nil
+        imageRenderer = nil
+        paragraph = nil
+        images = []
+    }
+
     /// Returns the object that a callback has as its context.
     static func at(_ context: UnsafeMutableRawPointer) -> TextRequests {
         Unmanaged<TextRequests>.fromOpaque(context).takeUnretainedValue()
@@ -517,50 +527,5 @@ extension CoreFontState {
             images: requests.images,
             renderer: requests.imageRenderer
         )
-    }
-
-    /// Returns how far the text of each list, item and quote around a card starts from the edge of
-    /// the document where its lines start.
-    ///
-    /// - Parameters:
-    ///   - element: An element of the card.
-    ///   - style: The style.
-    ///   - width: The width of the document in points.
-    /// - Returns: The distances in points, in the order of the element's
-    ///   ``TextElement/cardContainers``.
-    /// - Throws: ``Failure/status(_:)`` if the core refuses a font.
-    func cardInsets(
-        in element: TextElement,
-        style: CoreLayoutStyle,
-        width: CGFloat
-    ) throws(Failure) -> [CGFloat] {
-        let requests = TextRequests()
-        requests.start(nil, state: self, style: style, simplification: .none, imageRenderer: nil)
-        var status = RMD_OK
-        let capacity = element.cardContainers.count
-        let insets = [Double](unsafeUninitializedCapacity: capacity) { insets, count in
-            withExtendedLifetime(requests) {
-                var options = RmdAttributedTextOptions()
-                options.width = width
-                options.context = Unmanaged.passUnretained(requests).toOpaque()
-                options.font = TextRequests.font
-                options.bullet_bounds = TextRequests.bulletBounds
-                status = element.withPointer { element in
-                    rmd_text_element_card_insets(
-                        element,
-                        state,
-                        style.pointer,
-                        &options,
-                        insets.baseAddress,
-                        capacity,
-                        &count
-                    )
-                }
-            }
-        }
-        guard status == RMD_OK else {
-            throw .status(status)
-        }
-        return insets.map { CGFloat($0) }
     }
 }

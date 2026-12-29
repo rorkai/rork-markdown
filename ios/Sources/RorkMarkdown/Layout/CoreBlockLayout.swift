@@ -60,8 +60,6 @@ package final class CoreBlockLayout: LayoutFragment {
     /// layout and below its ``height``.
     package let verticalInkExtent: ClosedRange<CGFloat>?
 
-    package let clearInkExtent: ClosedRange<CGFloat>?
-
     /// The space in points that belongs above the layout when it is one fragment of a block and
     /// follows another fragment, such as the gap before an item of a loose list.
     package let leadingSpacing: CGFloat
@@ -88,8 +86,6 @@ package final class CoreBlockLayout: LayoutFragment {
     package let listItemStarts: [ListItemStart]
 
     package let quotedText: [QuotedText]
-
-    package let inkCanLeaveItsLine = true
 
     /// The width in points of the widest line and the padding after it, which is at least
     /// ``width``.
@@ -136,13 +132,6 @@ package final class CoreBlockLayout: LayoutFragment {
     /// A display formula at the root of the document has none, because its whole block scrolls on
     /// one card, across ``contentWidth``.
     package var formulaCards: [FormulaCard] { blockDrawing.formulaCards }
-
-    /// The formulas that show their source and have not closed, by the offsets of their opening
-    /// delimiters in the source text.
-    ///
-    /// The core cannot typeset them, or `sourceFormulas` named them. A formula that grows past
-    /// what the core typesets is one of them.
-    package let openFormulasShownAsSource: [UInt32]
 
     /// The horizontal extent of the ink that ``glyphRuns(lines:)`` and
     /// ``rectangles(lines:scale:)`` draw for all lines, in the block's coordinates, or `nil` if
@@ -219,7 +208,6 @@ package final class CoreBlockLayout: LayoutFragment {
     ///   - text: The text of the fragment.
     ///   - fragment: The core's layout of the text.
     ///   - metrics: The sizes that the core found for the fragment.
-    ///   - openFormulas: The formulas that show their source and have not closed.
     ///   - records: The records of the element.
     ///   - style: The style that the core built the text in.
     ///   - width: The width in points of the area that the block fills, or the distance from the
@@ -232,7 +220,6 @@ package final class CoreBlockLayout: LayoutFragment {
         text: CoreAttributedText,
         fragment: CoreLayoutFragment,
         metrics: RmdFragmentMetrics,
-        openFormulas: [UInt32],
         records: ElementRecords,
         style: CoreLayoutStyle,
         width: CGFloat,
@@ -246,8 +233,6 @@ package final class CoreBlockLayout: LayoutFragment {
         advance = metrics.advance
         leadingSpacing = metrics.leading_spacing
         verticalInkExtent = metrics.ink.range
-        clearInkExtent = metrics.clear_ink.range
-        openFormulasShownAsSource = openFormulas
         let kind = records.first?.kind
         rootKind = kind
         wrapsLines = kind != .code
@@ -288,8 +273,6 @@ package final class CoreBlockLayout: LayoutFragment {
         advance = 0
         leadingSpacing = 0
         verticalInkExtent = nil
-        clearInkExtent = nil
-        openFormulasShownAsSource = []
         rootKind = nil
         wrapsLines = true
         trailingPadding = 0

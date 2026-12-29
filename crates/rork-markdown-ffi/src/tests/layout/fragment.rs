@@ -1,19 +1,24 @@
 //! Tests of the exports that read a layout fragment.
 
-use super::job::{Elements, TestHost, TestJob};
+use super::document::{EVERY_HEIGHT, TestDocument};
+use super::job::TestHost;
 use super::*;
 
 /// Lays out a paragraph with `ab` on one line and the link `cd` on the next.
-fn laid_out(host: &mut TestHost) -> TestJob {
-    let elements = Elements::new("ab\\\n[cd](x)\n");
-    let job = TestJob::new(&[&elements.block(0)]);
-    assert_eq!(host.run(&job), RMD_OK);
-    job
+fn laid_out() -> TestDocument {
+    let document = TestDocument::new("ab\\\n[cd](x)\n");
+    assert_eq!(document.layout_visible(EVERY_HEIGHT).0, RMD_OK);
+    document
+}
+
+/// Returns the lines of the first element of a document.
+fn first(document: &TestDocument) -> *mut RmdLayoutFragment {
+    document.made()[0].fragment.get()
 }
 
 pub(super) fn contents(fragment: *mut RmdLayoutFragment) -> (RmdStatus, RmdLayoutFragmentContents) {
     let mut contents = MaybeUninit::uninit();
-    // SAFETY: The fragment is null or came from a job and has not been
+    // SAFETY: The fragment is null or came from a document and has not been
     // freed.
     let status = unsafe { rmd_layout_fragment_contents(fragment.as_ref(), Some(&mut contents)) };
     // SAFETY: `rmd_layout_fragment_contents` writes its output before anything else.
@@ -27,7 +32,7 @@ pub(super) fn paragraph(
 ) -> (RmdStatus, Option<(u32, u32, usize)>) {
     let mut paragraph = MaybeUninit::uninit();
     let status =
-        // SAFETY: The fragment is null or came from a job and has not been
+        // SAFETY: The fragment is null or came from a document and has not been
         // freed.
         unsafe { rmd_layout_fragment_paragraph(fragment.as_ref(), index, Some(&mut paragraph)) };
     // SAFETY: `rmd_layout_fragment_paragraph` writes its output before anything else.
@@ -81,10 +86,9 @@ fn decorations(
 #[test]
 fn a_layout_fragment_outlives_its_font_state() {
     let _exclusive = exclusive();
-    let mut host = TestHost::new();
-    let job = laid_out(&mut host);
-    drop(host);
-    let fragment = job.fragment();
+    let document = laid_out();
+    let mut fragment = document.made()[0].fragment.replace(ptr::null_mut());
+    drop(document);
     let (status, contents) = contents(fragment);
     assert_eq!(status, RMD_OK);
     // SAFETY: The fragment has not been freed, and it holds `line_count` lines.
@@ -120,14 +124,16 @@ fn a_layout_fragment_outlives_its_font_state() {
         decorations(fragment, 2.0, 1),
         (RMD_OK, vec![(0.0, 10.0)], 1)
     );
+    // SAFETY: The test owns the fragment, and nothing reads it any more.
+    let status = unsafe { rmd_layout_fragment_free(Some(&mut fragment)) };
+    assert_eq!(status, RMD_OK);
 }
 
 #[test]
 fn the_fragment_exports_reject_an_invalid_argument_and_empty_their_outputs() {
     let _exclusive = exclusive();
-    let mut host = TestHost::new();
-    let job = laid_out(&mut host);
-    let fragment = job.fragment();
+    let document = laid_out();
+    let fragment = first(&document);
     let (status, empty) = contents(ptr::null_mut());
     assert_eq!(status, RMD_INVALID_ARGUMENT);
     assert!(empty.lines.is_null() && empty.line_count == 0);
@@ -169,9 +175,8 @@ fn the_fragment_exports_reject_an_invalid_argument_and_empty_their_outputs() {
 #[test]
 fn an_injected_panic_in_a_fragment_export_empties_its_outputs() {
     let _exclusive = exclusive();
-    let mut host = TestHost::new();
-    let job = laid_out(&mut host);
-    let fragment = job.fragment();
+    let document = laid_out();
+    let fragment = first(&document);
     let (status, empty) = inject(Function::LayoutFragmentContents, || contents(fragment));
     assert_eq!((status, empty.line_count), (RMD_PANIC, 0));
     let outcome = inject(Function::LayoutFragmentParagraph, || paragraph(fragment, 0));
@@ -180,8 +185,8 @@ fn an_injected_panic_in_a_fragment_export_empties_its_outputs() {
         decorations(fragment, 1.0, 1)
     });
     assert_eq!(outcome, (RMD_PANIC, Vec::new(), 0));
-    let mut taken = job.take_fragment();
-    // SAFETY: The fragment came from a job, and nothing reads it any more.
+    let mut taken = document.made()[0].fragment.replace(ptr::null_mut());
+    // SAFETY: The fragment came from the document, and nothing reads it any more.
     let status = inject(Function::LayoutFragmentFree, || unsafe {
         rmd_layout_fragment_free(Some(&mut taken))
     });
@@ -192,18 +197,19 @@ fn an_injected_panic_in_a_fragment_export_empties_its_outputs() {
 fn a_source_gives_the_outlines_that_the_tables_lack() {
     let _exclusive = exclusive();
     let source = TestSource::new(tables());
-    let mut host = TestHost::with_source(&RmdFontSource {
+    let host = TestHost::with_source(&RmdFontSource {
         copy_outline: Some(copy_outline),
         ..source.source()
     });
-    let plain = TestJob::new(&[&Elements::new("ab\\\ncd\n").block(0)]);
-    assert_eq!(host.run(&plain), RMD_OK);
-    let (_, contents) = contents(plain.fragment());
+    let mut document = TestDocument::with_host(host);
+    document.append("ab\\\ncd\n\nab\\\n[cd](x)\n");
+    assert_eq!(document.layout_visible(EVERY_HEIGHT).0, RMD_OK);
+    let made = document.made();
+    let (_, contents) = contents(made[0].fragment.get());
     assert_eq!(contents.glyph_width.to_bits(), 1.25_f64.to_bits());
     assert_eq!((contents.drawn.start, contents.drawn.end), (1.0, 7.25));
-    let link = laid_out(&mut host);
-    let (_, underlines, count) = decorations(link.fragment(), 2.0, 8);
+    let (_, underlines, count) = decorations(made[1].fragment.get(), 2.0, 8);
     assert_eq!((underlines.first(), count), (Some(&(0.0, 0.5)), 3));
-    drop(host);
+    drop(document);
     assert_eq!(source.contexts_released(), 1);
 }

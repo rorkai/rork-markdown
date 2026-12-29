@@ -8,7 +8,7 @@ import Foundation
 final class CodeHighlighting {
     /// A code block as the document has it now.
     struct Block {
-        let plan: TextElements
+        let elements: TextElements
         let colors: CodeColors
 
         /// Whether what shows the block takes the colors of the code highlighter.
@@ -85,19 +85,6 @@ final class CodeHighlighting {
     /// Whether no highlighter call runs or waits.
     var isIdle: Bool { runningHighlights == 0 }
 
-    /// Returns the language of a code block and its lines from the one that holds a record to
-    /// the last one that the latest highlighter call received, or `nil` before the first call.
-    func highlightedCode(
-        of block: DocumentLayout.BlockVersion,
-        in plan: TextElements,
-        from record: Int
-    ) -> CodeExcerpt? {
-        guard let lines = calls[block]?.highlightedLines else {
-            return nil
-        }
-        return CodeExcerpt(of: plan, lines: min(plan.codeLine(holding: record), lines)..<lines)
-    }
-
     /// Notes that a block dropped its colors, so that the next highlighter call receives every line
     /// again and a call that started before colors nothing.
     func didDropColors(of block: DocumentLayout.BlockVersion) {
@@ -106,9 +93,17 @@ final class CodeHighlighting {
         calls[block]?.coloredCode = nil
     }
 
-    /// Forgets the calls for a block that the document no longer has.
-    func forget(_ block: DocumentLayout.BlockVersion) {
-        calls[block] = nil
+    /// Keeps the colors that the blocks have now to this document, because the next highlighter did
+    /// not make them.
+    func stopSharingColors() {
+        for block in calls.keys {
+            calls[block]?.coloredCode = nil
+        }
+    }
+
+    /// Forgets the calls for blocks that the document no longer has.
+    func forget(blocksWithIDs ids: Set<UInt64>) {
+        calls = calls.filter { !ids.contains($0.key.id) }
     }
 
     /// Forgets the calls for every block, after the document dropped its blocks.
@@ -124,11 +119,11 @@ final class CodeHighlighting {
         guard let codeHighlighter = document.codeHighlighter,
             let code = document.codeBlock(block), code.showsColors,
             document.highlightsLongCode
-                || code.plan.codeSize.length <= RecentCodeColors.maximumCodeLength
+                || code.elements.codeSize.length <= RecentCodeColors.maximumCodeLength
         else {
             return
         }
-        let counts = code.plan.codeLineCounts
+        let counts = code.elements.codeLineCounts
         let lines = document.isComplete ? counts.all : counts.ended
         var latest = calls[block] ?? Calls()
         guard lines != latest.highlightedLines ?? 0,
@@ -150,11 +145,12 @@ final class CodeHighlighting {
         latest.coloredCode = nil
         latest.isHighlighting = true
         calls[block] = latest
+        document.setHighlightedLineCount(lines, of: block)
         runningHighlights += 1
         let request = HighlightRequest(
-            elements: lines > 0 ? code.plan.elements(from: 0) : [],
+            elements: lines > 0 ? code.elements.elements(from: 0) : [],
             lineCount: lines,
-            language: code.plan.codeLanguage,
+            language: code.elements.codeLanguage,
             previous: code.colors
         )
         let generation = latest.colorGeneration
@@ -186,16 +182,16 @@ final class CodeHighlighting {
         from highlighter: CodeHighlighter,
         in document: DocumentLayout
     ) -> Bool {
-        let plan = code.plan
+        let elements = code.elements
         guard let recentCodeColors = document.recentCodeColors, code.isFinished,
-            lineCount == plan.codeLineCounts.all, calls[block]?.highlightedLines == nil
+            lineCount == elements.codeLineCounts.all, calls[block]?.highlightedLines == nil
         else {
             return false
         }
-        let colors = recentCodeColors.colors(from: highlighter, size: plan.codeSize) {
+        let colors = recentCodeColors.colors(from: highlighter, size: elements.codeSize) {
             MarkdownCode(
-                text: plan.codeLines(0..<lineCount).joined(separator: "\n"),
-                language: plan.codeLanguage
+                text: elements.codeLines(0..<lineCount).joined(separator: "\n"),
+                language: elements.codeLanguage
             )
         }
         guard let colors else {
@@ -203,6 +199,7 @@ final class CodeHighlighting {
         }
         calls[block, default: Calls()].highlightedLines = lineCount
         calls[block]?.needsHighlight = false
+        document.setHighlightedLineCount(lineCount, of: block)
         document.setCodeColors(colors, of: block, changedFrom: 0)
         return true
     }
@@ -211,7 +208,7 @@ final class CodeHighlighting {
     /// received all of it.
     func shareColorsIfFinished(_ block: DocumentLayout.BlockVersion, in document: DocumentLayout) {
         guard let code = calls[block]?.coloredCode, let shown = document.codeBlock(block),
-            shown.isFinished, calls[block]?.highlightedLines == shown.plan.codeLineCounts.all,
+            shown.isFinished, calls[block]?.highlightedLines == shown.elements.codeLineCounts.all,
             let codeHighlighter = document.codeHighlighter
         else {
             return
@@ -220,7 +217,7 @@ final class CodeHighlighting {
         document.recentCodeColors?.keep(
             shown.colors,
             of: code,
-            size: shown.plan.codeSize,
+            size: shown.elements.codeSize,
             from: codeHighlighter
         )
     }

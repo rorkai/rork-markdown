@@ -116,7 +116,6 @@ mod tests;
 mod touch;
 mod view;
 mod visible;
-mod work;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -141,7 +140,6 @@ pub use touch::{
 };
 pub use view::{CodeEvent, CodeViewKind};
 pub use visible::VisibleAreaOptions;
-pub use work::{BlockPlacement, BlockWork, MeasuredRows, TableWork};
 
 use anchor::{PlaceInElement, vertical_extent};
 use block::{Block, PlacedFragment};
@@ -413,27 +411,36 @@ impl<T> Dropped<T> {
         self.fragments.iter().chain(of_blocks).chain(of_results)
     }
 
-    /// Takes a fragment, or frees a block without fragments and returns `None`.
+    /// Returns about how many bytes of memory the elements that no fragment shows take.
+    #[must_use]
+    pub fn text_byte_count(&self) -> usize {
+        let hidden = self.blocks.iter().flat_map(|block| {
+            let elements = block.elements.items().iter().enumerate();
+            elements.filter(|(index, element)| {
+                let index = index.checked_sub(block.first_fragment);
+                let placed = index.and_then(|index| block.fragments.get(index));
+                !placed.is_some_and(|placed| Arc::ptr_eq(&placed.fragment.element, element))
+            })
+        });
+        hidden.map(|(_, element)| element.byte_count()).sum()
+    }
+
+    /// Takes the next piece, which is a fragment, a block with its fragments or what a job made of
+    /// one.
     ///
     /// A host that frees a long document piece by piece calls it until nothing is
     /// [left](Self::is_empty).
-    pub fn take_fragment(&mut self) -> Option<Fragment<T>> {
+    #[must_use]
+    pub fn take_next(&mut self) -> Self {
+        let mut next = Self::default();
         if let Some(fragment) = self.fragments.pop() {
-            return Some(fragment);
+            next.fragments.push(fragment);
+        } else if let Some(block) = self.blocks.pop() {
+            next.blocks.push(block);
+        } else {
+            next.results.extend(self.results.pop());
         }
-        if let Some(block) = self.blocks.last_mut() {
-            if let Some(placed) = block.fragments.pop() {
-                return Some(placed.fragment);
-            }
-            self.blocks.pop();
-            return None;
-        }
-        let result = self.results.last_mut()?;
-        let fragment = result.fragments.pop();
-        if fragment.is_none() {
-            self.results.pop();
-        }
-        fragment
+        next
     }
 }
 

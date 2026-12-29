@@ -1,44 +1,5 @@
+import CRorkMarkdown
 package import CoreGraphics
-
-/// The part of the document's width that a table can take.
-package struct AvailableTableWidth: Equatable, Sendable {
-    /// The distance in points from the left edge of the document to the left edge of the room.
-    package let left: CGFloat
-
-    /// The distance in points from the left edge of the document to the right edge of the room.
-    package let right: CGFloat
-
-    /// Whether a table that is narrower than the room lies at its right edge.
-    ///
-    /// It is `nil` when the direction of the table decides, as at the root of the document.
-    package let isFilledFromRight: Bool?
-
-    /// The width of the room in points.
-    package var width: CGFloat { right - left }
-
-    /// Creates the room beside the text of lists and quotes.
-    ///
-    /// - Parameters:
-    ///   - left: The distance in points from the left edge of the document to the left edge of the
-    ///     room.
-    ///   - right: The distance to the right edge of the room, which is not smaller than `left`.
-    ///   - isFilledFromRight: Whether a table that is narrower than the room lies at its right
-    ///     edge.
-    package init(left: CGFloat, right: CGFloat, isFilledFromRight: Bool) {
-        self.left = left
-        self.right = right
-        self.isFilledFromRight = isFilledFromRight
-    }
-
-    /// Creates the room of a table at the root of the document, which is the whole document.
-    ///
-    /// - Parameter width: The width of the document in points.
-    package init(width: CGFloat) {
-        left = 0
-        right = width
-        isFilledFromRight = nil
-    }
-}
 
 /// Where the columns of a table lie, and how wide the text of their cells is.
 ///
@@ -108,5 +69,21 @@ package struct TableColumns: Equatable, Sendable {
             max(edge - padding.left - x, x - (edge + width + padding.right), 0)
         }
         return distances.indices.min { distances[$0] < distances[$1] } ?? 0
+    }
+}
+
+extension TableColumns {
+    /// Reads the columns that the core fitted to a table, while it keeps their measures.
+    init(_ contents: RmdTableContents, padding: BlockPadding) {
+        let columns = UnsafeBufferPointer(start: contents.columns, count: contents.column_count)
+        let left = CGFloat(contents.left)
+        self.init(
+            widths: columns.map { CGFloat($0.width) },
+            padding: padding,
+            isRightToLeft: contents.is_right_to_left,
+            extent: left..<max(left, CGFloat(contents.right)),
+            scrolls: contents.scrolls,
+            textEdges: columns.map { CGFloat($0.left) }
+        )
     }
 }

@@ -181,36 +181,40 @@ func codeComparesUnicodeScalars() {
     #expect(composed == MarkdownCode(text: "let caf\u{E9} = 1", language: "swift"))
 }
 
+/// Colors the code from one passage to the end of another one in red.
+private struct PassageHighlighter: MarkdownCodeHighlighter {
+    let start: String
+    let end: String
+
+    init(from start: String, through end: String) {
+        self.start = start
+        self.end = end
+    }
+
+    func highlights(for code: MarkdownCode) -> [MarkdownCodeHighlight] {
+        guard let start = code.text.range(of: start), let end = code.text.range(of: end) else {
+            return []
+        }
+        let color = Color(uiColor: .systemRed)
+        return [MarkdownCodeHighlight(range: start.lowerBound..<end.upperBound, color: color)]
+    }
+}
+
+@MainActor
 @Test("A highlight across the lines of two elements colors the same characters in each element")
-func highlightAcrossElementsColorsEachElement() throws {
+func highlightAcrossElementsColorsEachElement() async throws {
     let lines = (0..<40).map { "value\($0) = \($0)" }
     let document = TestDocument([.code(info: "swift", lines: lines)])
     let elements = document.parts[0]
     #expect(elements.count == 2)
     #expect(elements.codeLineCounts.all == 40)
     #expect(elements.codeLineCounts.ended == 40)
-    let codeLines = (0..<elements.count).flatMap { elements[$0].codeLines() }
-    #expect(codeLines == lines)
-    let text = codeLines.joined(separator: "\n")
-    let start = try #require(text.range(of: "= 30"))
-    let end = try #require(text.range(of: "value33"))
-    let colors = CodeColors(
-        [
-            MarkdownCodeHighlight(
-                range: start.lowerBound..<end.upperBound,
-                color: Color(uiColor: .systemRed)
-            )
-        ],
-        lines: codeLines,
-        text: text
-    )
-    let result = DocumentLayout.layout(
-        DocumentLayout.Work(elements.sharedElements(from: 0, to: .max), codeColors: colors),
-        at: DocumentLayout.Placement(),
-        width: LayoutSample.width,
-        style: CoreLayoutStyle(TextSize.standard.style)
-    )
-    let layouts = try result.fragments.map { try #require($0.layout as? CoreBlockLayout) }
+    #expect((0..<elements.count).flatMap { elements[$0].codeLines() } == lines)
+    let layout = DocumentLayout(width: LayoutSample.width, style: TextSize.standard.style)
+    layout.codeHighlighter = CodeHighlighter(PassageHighlighter(from: "= 30", through: "value33"))
+    layout.show(document, isComplete: true)
+    await layout.waitForLayout()
+    let layouts = try layout.allFragments().map { try #require($0.layout as? CoreBlockLayout) }
     #expect(layouts.map { redText(of: $0) } == ["= 30value31 = 31", "value32 = 32value33"])
 }
 

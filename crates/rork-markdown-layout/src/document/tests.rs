@@ -393,6 +393,20 @@ fn a_block_has_no_fragments_until_it_is_laid_out() {
 }
 
 #[test]
+fn an_open_formula_that_showed_its_source_keeps_it_once_it_closes() {
+    let mut page = Page::of("$a$ $b");
+    let metrics = FragmentMetrics {
+        open_formulas: Box::from([4]),
+        ..height(LINE_HEIGHT)
+    };
+    page.install(0, &metrics);
+    page.push("$ c");
+    let job = page.layout.take_job(&mut page.app);
+    let source_formulas = job.map(|job| job.blocks()[0].source_formulas.to_vec());
+    assert_eq!(source_formulas, Some(vec![4]));
+}
+
+#[test]
 fn results_for_an_earlier_text_or_width_change_nothing() {
     let mut page = Page::of("- One\n- Two\n");
     let earlier = page.result(0, &height(90.0));
