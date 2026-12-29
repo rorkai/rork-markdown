@@ -1,54 +1,38 @@
-//! The cards of tables, and what their rows draw besides text.
-
-use std::ops::Range;
+//! What a table draws besides text.
 
 use rork_markdown_layout::table::TableColumns;
 
+use crate::card::{Card, CardId};
 use crate::drawing::{Drawing, Frame};
 use crate::style::{Color, Sizes};
 
-/// The card of a table without its border.
+/// Draws the border of a table and returns the card inside it.
 ///
-/// It is as wide as the columns of the table, and at most as wide as its room. The rows of a wider
-/// table reach out of it and scroll sideways.
-pub struct TableCard {
-    /// The id of the block that holds the table.
-    pub id: u64,
-    /// The part of the document in which the rows show.
-    pub frame: Frame,
-    /// The radius of its corners.
-    pub radius: f64,
-    /// How far the rows can move to the left, where a negative distance moves them to the right.
-    ///
-    /// At 0 the first column shows, which is the rightmost one in a right-to-left table.
-    pub offsets: Range<f64>,
-}
-
-impl TableCard {
-    /// Draws the border of a table and returns the card inside it.
-    ///
-    /// `room` is the part of the document that the table can take.
-    pub fn new(
-        drawing: &mut Drawing,
-        id: u64,
-        columns: &TableColumns,
-        room: Frame,
-        sizes: &Sizes,
-    ) -> Self {
-        let card = Frame {
-            left: columns.left.max(room.left),
-            right: columns.right.min(room.right),
-            ..room
-        }
-        .on_pixels();
-        let (radius, border) = (sizes.table_radius, sizes.card_border);
-        drawing.outline(Color::CardBorder.number(), radius, border, card);
-        Self {
-            id,
-            frame: card.inset(border),
-            radius: (radius - border).max(0.0),
-            offsets: (columns.left - card.left).min(0.0)..(columns.right - card.right).max(0.0),
-        }
+/// The card is as wide as the columns, and at most as wide as `room`, which is the part of the
+/// document that the table can take. The rows of a wider table reach out of it.
+pub fn draw_card(
+    drawing: &mut Drawing,
+    block: u64,
+    columns: &TableColumns,
+    room: Frame,
+    sizes: &Sizes,
+) -> Card {
+    let outside = Frame {
+        left: columns.left.max(room.left),
+        right: columns.right.min(room.right),
+        ..room
+    }
+    .on_pixels();
+    let (radius, border) = (sizes.table_radius, sizes.card_border);
+    drawing.outline(Color::CardBorder.number(), radius, border, outside);
+    Card {
+        id: CardId {
+            block,
+            formula: None,
+        },
+        frame: outside.inset(border),
+        radius: (radius - border).max(0.0),
+        offsets: (columns.left - outside.left).min(0.0)..(columns.right - outside.right).max(0.0),
     }
 }
 

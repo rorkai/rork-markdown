@@ -8,6 +8,7 @@ use rork_markdown_layout::font_state::{CheckedLineGroups, ElementLayout};
 use rork_markdown_layout::fragment::{Line, Rectangle, TextExtent};
 use rork_markdown_layout::geometry::LineGroups;
 
+use crate::formula::{self, WideFormula};
 use crate::style::{Color, Sizes};
 
 /// The number that starts the glyphs of one font and one color.
@@ -62,6 +63,15 @@ impl Frame {
     fn height(&self) -> f64 {
         self.bottom - self.top
     }
+}
+
+/// Returns a distance in whole pixels.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "The number stops at the largest one that fits."
+)]
+pub fn whole(distance: f64) -> i32 {
+    distance.round() as i32
 }
 
 /// What a part of a document draws, from the bottom to the top.
@@ -174,13 +184,25 @@ struct Glyph {
     y: f64,
 }
 
+/// Returns the line groups of the paragraphs of an element, which check a group only once.
+pub fn line_groups(layout: &ElementLayout) -> Vec<CheckedLineGroups<'_>> {
+    let paragraphs = layout.paragraphs.iter();
+    paragraphs
+        .map(|paragraph| CheckedLineGroups::new(&paragraph.display_list))
+        .collect()
+}
+
 /// Draws the text of an element.
 ///
-/// `width` is the width of the block that holds the element.
+/// `formulas` are the wide formulas of the element in the order of their lines. What lies on such a
+/// line goes into the drawing of its formula, and all the rest into `drawing`. `groups` are the line
+/// groups of the element's paragraphs, and `width` is the width of the block that holds the element.
 pub fn draw_text(
     drawing: &mut Drawing,
+    formulas: &mut [WideFormula],
     text: &BlockText,
     layout: &ElementLayout,
+    groups: &[CheckedLineGroups<'_>],
     sizes: &Sizes,
     width: f64,
 ) {
@@ -189,16 +211,19 @@ pub fn draw_text(
         add_rectangle(drawing, rectangle, lines);
     }
     add_quote_rules(drawing, text, layout, sizes, width);
-    let paragraphs = layout.paragraphs.iter();
-    let groups: Vec<_> = paragraphs
-        .map(|paragraph| CheckedLineGroups::new(&paragraph.display_list))
-        .collect();
-    for line in lines {
+    for (index, line) in lines.iter().enumerate() {
         let start = layout.paragraphs[line.paragraph].range.start;
-        add_glyphs(drawing, line, text, start, &groups[line.paragraph]);
+        let groups = &groups[line.paragraph];
+        let drawing = formula::drawing_of(index, drawing, formulas);
+        add_glyphs(drawing, line, text, start, groups);
     }
     for rectangle in layout.fragment.decorations(0..lines.len(), 1.0) {
+        let drawing = formula::drawing_of(rectangle.line, drawing, formulas);
         add_rectangle(drawing, &rectangle, lines);
+    }
+    for rule in &layout.fragment.formula_rules {
+        let drawing = formula::drawing_of(rule.line, drawing, formulas);
+        formula::draw_rule(drawing, rule, lines);
     }
     let shapes = text.drawn_shapes();
     for extent in layout.shapes() {
@@ -248,6 +273,13 @@ fn add_rectangle(drawing: &mut Drawing, rectangle: &Rectangle, lines: &[Line]) {
     drawing.fill(rectangle.color, 0.0, frame.on_pixels());
 }
 
+/// Returns the parts of a line in its display list, each by the index of its line group and by its
+/// index in that group.
+pub fn parts(line: &Line) -> impl Iterator<Item = (usize, usize)> {
+    let others = (1..line.part_count).map(|part| (line.line_group + part, 0));
+    iter::once((line.line_group, line.line)).chain(others)
+}
+
 /// Adds the glyphs of a line, those of one font and one color after another.
 ///
 /// `groups` are those of the line's paragraph, which starts at the offset `start` of the text.
@@ -259,9 +291,7 @@ fn add_glyphs(
     groups: &CheckedLineGroups<'_>,
 ) {
     let baseline = line.baseline.round();
-    let parts = iter::once((line.line_group, line.line))
-        .chain((1..line.part_count).map(|part| (line.line_group + part, 0)));
-    for (group, index) in parts {
+    for (group, index) in parts(line) {
         let Some(group) = groups.group(group) else {
             continue;
         };

@@ -133,14 +133,17 @@ internal object CoreLibrary {
     /**
      * Returns the link at a point of the text, as [TouchedLink] reads it.
      *
-     * @param card The id of the card at the point, or -1 without one.
-     * @param cardOffset How far the rows on that card moved to the left.
+     * @param block The first number of the id of the card at the point, or -1 without one. Its
+     *   other numbers follow.
+     * @param cardOffset How far the content of that card moved to the left.
      */
     external fun documentLinkAt(
         document: Long,
         x: Float,
         y: Float,
-        card: Long,
+        block: Long,
+        formula: Int,
+        part: Int,
         cardOffset: Int,
     ): ByteArray
 
@@ -156,7 +159,9 @@ internal object CoreLibrary {
         x: Float,
         y: Float,
         reach: FloatArray,
-        card: Long,
+        block: Long,
+        formula: Int,
+        part: Int,
         cardOffset: Int,
     ): Int
 
@@ -184,7 +189,7 @@ internal object CoreLibrary {
     external fun documentPlaces(document: Long, top: Int, bottom: Int): ByteArray
 
     /** Returns what a fragment draws, as [DrawingPlayer] reads it. */
-    external fun documentDrawing(document: Long, serial: Long, top: Int): ByteArray
+    external fun documentDrawing(document: Long, serial: Long, line: Int, top: Int): ByteArray
 
     external fun documentFree(document: Long)
 

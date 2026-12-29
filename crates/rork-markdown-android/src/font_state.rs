@@ -5,7 +5,7 @@ use std::collections::hash_map::Entry;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError, Weak};
 
 use rork_markdown_layout::analysis::BreakIterator;
 use rork_markdown_layout::fallback::BaseCoverage;
@@ -34,6 +34,9 @@ static KEPT_IN_FALLBACK_FONT: LazyLock<Vec<char>> = LazyLock::new(|| {
         .filter_map(char::from_u32)
         .collect()
 });
+
+/// The math font, once a text needed it and the app had it.
+static MATH_FONT: OnceLock<Font> = OnceLock::new();
 
 /// Returns the functions that `CoreLibrary` declares for a font state.
 pub fn functions() -> [NativeMethod; 5] {
@@ -114,11 +117,11 @@ pub struct FontStyle {
     pub size: u32,
 }
 
-/// A font of the system in one size.
+/// A font of the system or the math font in one size.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct AddedFont {
     style: FontStyle,
-    /// The font as the Kotlin class `SystemFont` writes it.
+    /// The font as the Kotlin class `SystemFont` writes it, or nothing for the math font.
     description: Arc<[u8]>,
 }
 
@@ -155,6 +158,21 @@ impl SystemFonts {
         self.pick(style, None, "a")
     }
 
+    /// Returns the index of the math font in a size in pixels, or `None` when the app does not have
+    /// it.
+    pub fn math_font(&self, size: f32) -> Option<u16> {
+        self.add(AddedFont {
+            style: FontStyle {
+                family: Arc::default(),
+                weight: 400,
+                italic: false,
+                has_monospaced_digits: false,
+                size: size.to_bits(),
+            },
+            description: Arc::default(),
+        })
+    }
+
     /// Returns the index of the font that Android picks for the start of `text`, or `None` when the
     /// layout cannot read it.
     ///
@@ -175,11 +193,15 @@ impl SystemFonts {
     /// Returns the index of a font, and adds the font when the state does not have it yet.
     fn add(&self, font: AddedFont) -> Option<u16> {
         let state = self.state.upgrade()?;
+        let math = font.description.is_empty().then(math_font);
         let mut added = self.added.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(index) = added.indices.get(&font) {
             return Some(*index);
         }
-        let description = Description::read(&font.description)?;
+        let opened = match math {
+            Some(math) => math?,
+            None => added.open(&Description::read(&font.description)?)?,
+        };
         let size = f32::from_bits(font.style.size);
         let digits = FeatureSetting {
             tag: *b"tnum",
@@ -188,7 +210,7 @@ impl SystemFonts {
         let instance = FontInstance {
             languages: self.shaping_languages.clone(),
             features: Vec::from_iter(font.style.has_monospaced_digits.then_some(digits)),
-            ..FontInstance::with_point_size(added.open(&description)?, size)
+            ..FontInstance::with_point_size(opened, size)
         };
         let index = state.add_font(instance)?;
         added.fonts.push(font.clone());
@@ -201,6 +223,15 @@ impl SystemFonts {
         let added = self.added.lock().unwrap_or_else(PoisonError::into_inner);
         added.fonts.get(usize::from(index)).cloned()
     }
+}
+
+/// Returns the math font, or `None` when the app does not have it.
+fn math_font() -> Option<Font> {
+    if let Some(font) = MATH_FONT.get() {
+        return Some(font.clone());
+    }
+    let font = font_file::font(&Arc::new(callbacks::math_font()?), 0)?;
+    Some(MATH_FONT.get_or_init(|| font).clone())
 }
 
 impl AddedFonts {
@@ -379,8 +410,8 @@ unsafe extern "system" fn add_font(
     }
 }
 
-/// Returns the size of a font as an `f32` that starts with its highest byte, and then the font as
-/// the Kotlin class `SystemFont` writes it.
+/// Returns the size of a font as an `f32` that starts with its highest byte. The font follows as the
+/// Kotlin class `SystemFont` writes it, unless it is the math font.
 unsafe extern "system" fn font(
     environment: *mut RawEnvironment,
     _library: Reference,

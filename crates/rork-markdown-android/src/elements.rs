@@ -15,6 +15,7 @@ use rork_markdown_layout::element_layout::{
 };
 use rork_markdown_layout::font_state::{ElementText, FormulaFonts};
 use rork_markdown_layout::fragment::{FragmentLines, LineStart, RowMetrics, TextRun};
+use rork_markdown_layout::math::TextFonts;
 use rork_markdown_layout::style::{FontTraits, LayoutStyle, StyleFont};
 use rork_markdown_layout::table::{TableColumns, TableMeasures};
 use rork_markdown_layout::typesetter::ParagraphStyle;
@@ -22,6 +23,7 @@ use rork_markdown_layout::typesetter::ParagraphStyle;
 use crate::Failure;
 use crate::drawing::{self, Drawing};
 use crate::font_state::{FontState, FontStyle};
+use crate::formula::WideFormula;
 use crate::style::{self, Color, Sizes};
 
 /// What the document keeps for an element that is laid out.
@@ -31,6 +33,8 @@ pub struct Fragment {
     pub drawing: Drawing,
     /// The columns of the table that the element is a row of, or `None` for any other element.
     pub columns: Option<Arc<TableColumns>>,
+    /// The lines of the text that scroll on cards of their own.
+    pub formulas: Box<[WideFormula]>,
     /// Where the card that holds the element lies.
     pub card_insets: CardInsets,
     /// Where the lines of the element start, which takes 16 bytes for each line.
@@ -87,6 +91,8 @@ struct StyleFonts {
     sizes: Sizes,
     /// The fonts that some text took so far, by their numbers in the style.
     found: Vec<(u32, FontTraits, Option<StyleFont>)>,
+    /// The fonts of the formulas in such text, which take more work to find.
+    formula_fonts: Vec<(u32, Option<FormulaFonts>)>,
 }
 
 impl Elements {
@@ -117,6 +123,7 @@ impl Elements {
                 fonts: fonts.clone(),
                 sizes: sizes.clone(),
                 found,
+                formula_fonts: Vec::new(),
             },
             columns: None,
             stop: Stop::Never,
@@ -141,10 +148,20 @@ impl Elements {
         Arc::clone(&self.document_style)
     }
 
-    /// Takes over the columns of a finished job, so that the next rows of its table share them.
-    pub fn share_columns_of(&mut self, job: &Self) {
+    /// Takes over what a finished job found, so that the next rows of its table share their columns
+    /// and the next formulas need not look for their fonts again.
+    pub fn share_findings_of(&mut self, job: &Self) {
         if job.columns.is_some() {
             self.columns.clone_from(&job.columns);
+        }
+        if job.is_for(&self.fonts, self.sizes()) {
+            let (known, found) = (&mut self.style_fonts, &job.style_fonts);
+            if known.found.len() < found.found.len() {
+                known.found.clone_from(&found.found);
+            }
+            if known.formula_fonts.len() < found.formula_fonts.len() {
+                known.formula_fonts.clone_from(&found.formula_fonts);
+            }
         }
     }
 
@@ -191,6 +208,25 @@ fn style_font(
     Some(StyleFont::new(index, instances.get(usize::from(index))?))
 }
 
+/// Returns the math font in the size that makes its lowercase x as tall as that of a text, or `None`
+/// when the app does not have it.
+///
+/// `font` is the font of the text and `size` its size.
+fn math_font(fonts: &FontState, font: u16, size: f32) -> Option<u16> {
+    let math = fonts.fonts.math_font(size)?;
+    let height = |font| ink(fonts, "x", font).height;
+    let (text_height, math_height) = (height(font), height(math));
+    if text_height <= 0.0 || math_height <= 0.0 {
+        return Some(math);
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "A font has a size of 32 bits."
+    )]
+    let scale = (text_height / math_height) as f32;
+    fonts.fonts.math_font(size * scale)
+}
+
 /// Returns where the ink of a text lies from its start on the baseline, or no place when it has
 /// none.
 fn ink(fonts: &FontState, text: &str, font: u16) -> Bounds {
@@ -228,6 +264,46 @@ fn ink(fonts: &FontState, text: &str, font: u16) -> Bounds {
     }
 }
 
+impl StyleFonts {
+    /// Returns the fonts of the formulas in a text whose font has a number in the style, or `None`
+    /// when the app has no math font.
+    fn find_formula_fonts(&mut self, font: u32) -> Option<FormulaFonts> {
+        let (_, _, size) = self.sizes.font(font);
+        let mut face = |is_bold, is_italic| {
+            let traits = FontTraits {
+                is_bold,
+                is_italic,
+                ..FontTraits::default()
+            };
+            Some(block_text::Host::font(self, font, traits)?.index())
+        };
+        let regular = face(false, false)?;
+        let (bold, italic, bold_italic) =
+            (face(true, false)?, face(false, true)?, face(true, true)?);
+        let fonts = &self.fonts.fonts;
+        let plain = |family: &str| {
+            fonts.font(FontStyle {
+                family: family.into(),
+                weight: 400,
+                italic: false,
+                has_monospaced_digits: false,
+                size: size.to_bits(),
+            })
+        };
+        Some(FormulaFonts {
+            math: math_font(&self.fonts, regular, size)?,
+            text: TextFonts {
+                regular,
+                bold,
+                italic,
+                bold_italic,
+                sans_serif: plain("sans-serif")?,
+                monospace: plain("monospace")?,
+            },
+        })
+    }
+}
+
 impl block_text::Host for StyleFonts {
     fn font(&mut self, font: u32, traits: FontTraits) -> Option<StyleFont> {
         let known = |(number, face, _): &&(u32, FontTraits, Option<StyleFont>)| {
@@ -241,8 +317,13 @@ impl block_text::Host for StyleFonts {
         found
     }
 
-    fn formula_fonts(&mut self, _: u32) -> Option<FormulaFonts> {
-        None
+    fn formula_fonts(&mut self, font: u32) -> Option<FormulaFonts> {
+        if let Some((_, known)) = self.formula_fonts.iter().find(|known| known.0 == font) {
+            return *known;
+        }
+        let found = self.find_formula_fonts(font);
+        self.formula_fonts.push((font, found));
+        found
     }
 
     fn image_size(&mut self, _: &ImageRequest) -> Option<(f64, f64)> {
@@ -308,18 +389,32 @@ impl ElementHost for Elements {
         _: &FragmentMetrics,
     ) -> Fragment {
         let mut drawing = Drawing::default();
+        let mut formulas = Box::default();
         let mut line_starts = Box::default();
         let mut targets = TouchTargets::default();
         if let Some(LaidOutElement { text, layout, .. }) = laid_out {
             let insets = &element.block.card_insets;
             let width = element.block.width - insets.right();
-            drawing::draw_text(&mut drawing, &text, &layout, self.sizes(), width);
+            let groups = drawing::line_groups(&layout);
+            if table.is_none() {
+                formulas = WideFormula::all_in(&layout, &groups);
+            }
+            drawing::draw_text(
+                &mut drawing,
+                &mut formulas,
+                &text,
+                &layout,
+                &groups,
+                self.sizes(),
+                width,
+            );
             line_starts = layout.fragment.line_starts().collect();
             targets = TouchTargets::from_layout(&text, &layout);
         }
         Fragment {
             drawing,
             columns: table.map(|table| self.shared_columns(table.columns())),
+            formulas,
             card_insets: element.block.card_insets.clone(),
             line_starts,
             targets,

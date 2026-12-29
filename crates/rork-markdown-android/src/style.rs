@@ -91,6 +91,8 @@ pub struct Sizes {
     pub rule: f64,
     thematic_break_padding: f64,
     code_padding: Padding,
+    /// The space above and below a display formula.
+    formula_padding: f64,
     /// The radius of the corners of a code block.
     pub card_radius: f64,
     pub table_radius: f64,
@@ -143,6 +145,7 @@ impl Sizes {
             rule: length()?,
             thematic_break_padding: length()?,
             code_padding: Padding::default(),
+            formula_padding: length()?,
             card_radius: length()?,
             table_radius: length()?,
             card_border: length()?,
@@ -256,7 +259,7 @@ impl Sizes {
             heading_padding: [Padding::default(); 6],
             code_padding: self.code_padding,
             code_line_width: None,
-            formula_padding: Padding::default(),
+            formula_padding: self.formula_padding(),
             thematic_break_padding: self.thematic_break_padding(),
             code_tab_interval,
             tab_interval: self.tab_interval,
@@ -294,6 +297,7 @@ impl Sizes {
             },
             padding: BlockValues {
                 code: self.code_padding,
+                math: self.formula_padding(),
                 thematic_break: self.thematic_break_padding(),
                 ..BlockValues::default()
             },
@@ -305,6 +309,14 @@ impl Sizes {
             drawing_shift: DRAWING_SHIFT,
             point_length: self.density,
         })
+    }
+
+    fn formula_padding(&self) -> Padding {
+        Padding {
+            top: self.formula_padding,
+            bottom: self.formula_padding,
+            ..Padding::default()
+        }
     }
 
     fn thematic_break_padding(&self) -> Padding {

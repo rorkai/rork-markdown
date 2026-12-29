@@ -1,0 +1,157 @@
+package com.rork.markdown
+
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.RectF
+import android.os.Build
+import android.os.SystemClock
+import android.view.MotionEvent
+import com.rork.markdown.drawing.DocumentPlaces.Card
+import java.nio.ByteBuffer
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+
+/** Draws formulas and scrolls the ones that are wider than the text around them. */
+internal class FormulasTest {
+    private var time = SystemClock.uptimeMillis()
+
+    @Before
+    fun skipVersionsWithoutText() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+    }
+
+    @Test
+    fun aFormulaIsAsLargeAsTheTextAroundIt() = onMainThread {
+        val (letter, formula) =
+            listOf("x", "\$\\mathrm{x}\$").map { pictureOf(it, densityDpi = 1280).ink() }
+        assertTrue(abs(letter.height() - formula.height()) <= 2)
+        assertNotEquals(letter.width(), formula.width())
+    }
+
+    /** The bar is a rectangle, and the sign is a glyph that Android moves to a whole pixel. */
+    @Test
+    fun theBarOfARootMeetsItsSign() = onMainThread {
+        for (mark in listOf("", "# ", "## ", "### ")) {
+            for (root in listOf("\\sqrt{aa}", "\\sqrt{x_1^2}", "x^{\\sqrt{aa}}")) {
+                val view = brightView()
+                view.document = MarkdownDocument("$mark\$$root\$").apply { finish() }
+                val picture = view.layoutAt().picture()
+                val core = view.document!!.core
+                val bar = barIn(core.drawing(core.places(0, view.height).fragments.single()))
+                val heights = max(bar.top.toInt() - 3, 0)..bar.bottom.toInt() + 3
+                val (signHeight, barHeight) =
+                    listOf(-1, 4).map { picture.middleOfInk(bar.left.toInt() + it, heights) }
+                assertTrue(abs(signHeight - barHeight) < 0.1, "$mark$root")
+            }
+        }
+    }
+
+    @Test
+    fun aWideFormulaScrollsAndTheTextAroundItStays() {
+        for (text in listOf("Above\n\n$$\n$SUM\n$$\n\nBelow", "Above \$\\sqrt{$SUM}\$ below")) {
+            val view = viewOf(text)
+            TestScreen(view).use { screen ->
+                val card = screen.onScreen { view.card() }
+                val before = screen.onScreen(view::picture)
+                val y = card.frame.centerY()
+                screen.touch(MotionEvent.ACTION_DOWN, 500f, y)
+                for (x in 480 downTo 300 step 20) screen.touch(MotionEvent.ACTION_MOVE, x.toFloat(), y)
+                screen.touch(MotionEvent.ACTION_CANCEL, 300f, y)
+                screen.rest()
+                val offset = screen.onScreen { view.offset(view.card()) }
+                assertTrue(offset > 0)
+                val after = screen.onScreen(view::picture)
+                val frame = Rect().also(card.frame::roundOut).apply { left = max(left, 0) }
+                val inner = Rect(frame.left, frame.top, frame.right - offset, frame.bottom)
+                assertFalse(after.part(inner).sameAs(before.part(inner)))
+                assertTrue(after.part(inner).sameAs(before.part(Rect(inner).apply { offset(offset, 0) })))
+                val above = Rect(0, 0, view.width, frame.top)
+                assertTrue(after.part(above).sameAs(before.part(above)))
+                val below = Rect(0, frame.bottom, view.width, view.height)
+                assertTrue(after.part(below).sameAs(before.part(below)))
+            }
+        }
+    }
+
+    @Test
+    fun aWideFormulaKeepsItsPlaceWhileItsParagraphGrows() {
+        val workers = TestWorkers()
+        val view = viewOf("A root \$\\sqrt{$SUM}\$")
+        onMainThread { view.document!!.withWorkers(workers) }
+        TestScreen(view).use { screen ->
+            val height = view.height
+            screen.onScreen { view.document!!.cardOffsets[view.card()] = 40 }
+            screen.frame { view.document!!.append(" and a \$x\$ in the text after it. ".repeat(4)) }
+            while (screen.onScreen(workers::runJob)) screen.idleFrame()
+            screen.rest()
+            assertTrue(view.height > height)
+            assertEquals(40, screen.onScreen { view.offset(view.card()) })
+        }
+    }
+
+    @Test
+    fun aLongParagraphDrawsOnlyTheFormulasInSomeHeights() = onMainThread {
+        val view = brightView()
+        view.document = MarkdownDocument("\$\\sqrt{$SUM}\$ ".repeat(40)).apply { finish() }
+        val core = view.layoutAt().document!!.core
+        assertEquals(40, core.places(0, view.height).cards.size)
+        assertTrue(core.places(0, view.height / 10).cards.size in 4..5)
+    }
+
+    private fun viewOf(text: String): MarkdownView {
+        lateinit var view: MarkdownView
+        onMainThread { view = brightView().apply { document = MarkdownDocument(text) } }
+        return view
+    }
+
+    private fun pictureOf(
+        text: String,
+        densityDpi: Int = Configuration.DENSITY_DPI_UNDEFINED,
+    ): Bitmap {
+        val view = brightView(densityDpi = densityDpi)
+        view.document = MarkdownDocument(text).apply { finish() }
+        return view.layoutAt().picture()
+    }
+
+    /** Returns the first rectangle after the glyphs of a drawing. */
+    private fun barIn(drawing: ByteBuffer): RectF {
+        while (drawing.getInt() == 0) {
+            repeat(2) { drawing.getInt() }
+            repeat(3 * drawing.getInt()) { drawing.getInt() }
+        }
+        repeat(3) { drawing.getInt() }
+        val (left, top, right, bottom) = List(4) { drawing.getFloat() }
+        return RectF(left, top, right, bottom)
+    }
+
+    /** Returns the height around which the ink of a column lies. */
+    private fun Bitmap.middleOfInk(x: Int, heights: IntRange): Float {
+        val ink = heights.associateWith { y -> 255 - Color.red(getPixel(x, y)) }
+        return ink.entries.sumOf { (y, amount) -> y * amount }.toFloat() / ink.values.sum()
+    }
+
+    private fun MarkdownView.card(): Card = document!!.core.places(0, height).cards.single()
+
+    private fun Bitmap.part(box: Rect): Bitmap =
+        Bitmap.createBitmap(this, box.left, box.top, box.width(), box.height())
+
+    private fun TestScreen<*>.touch(action: Int, x: Float, y: Float) = frame {
+        time += 10
+        val event = MotionEvent.obtain(time, time, action, x, y, 0)
+        scrollView.dispatchTouchEvent(event)
+        event.recycle()
+    }
+
+    private companion object {
+        val SUM = (1..30).joinToString(" + ") { "x_{$it}" }
+    }
+}

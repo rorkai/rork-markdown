@@ -28,6 +28,7 @@ import com.rork.markdown.frames.ScrollAnchor
 import com.rork.markdown.frames.SkippedFrames
 import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
+import com.rork.markdown.text.MathFont
 import com.rork.markdown.touch.CardScroll
 import com.rork.markdown.touch.TextTaps
 import com.rork.markdown.touch.activity
@@ -43,8 +44,8 @@ import kotlin.math.min
  * scroll, so an app puts a long text into a scrolling view. It follows the text while pieces
  * arrive.
  *
- * A table that is wider than the view scrolls sideways under a finger. It keeps its place while it
- * grows and when another view shows the document.
+ * A table or a formula that is wider than the view scrolls sideways under a finger. It keeps its
+ * place while the text grows and when another view shows the document.
  *
  * The view lays out the text on the screen before it draws, and other threads lay out the rest. A
  * paragraph that is too long for one frame shows once they are done with it. Until then, the height
@@ -78,8 +79,8 @@ import kotlin.math.min
  * boxes of tasks such as `- [ ] Buy milk` react to a tap once the app sets a listener with
  * [setOnTaskClickListener].
  *
- * Formulas show their TeX source and images their alternative text so far. TalkBack cannot read the
- * text yet, and a reader cannot select it.
+ * Images show their alternative text so far. TalkBack cannot read the text yet, and a reader cannot
+ * select it.
  *
  * On Android 10 and 11 the view does not draw its text yet. It takes the room that the text needs
  * and stays empty there. The view draws single glyphs, which Android allows from version 12 on.
@@ -417,7 +418,7 @@ public class MarkdownView @JvmOverloads constructor(
             super.onResolvePointerIcon(event, pointerIndex)
         }
 
-    /** Moves the table that a fling scrolls, because the view itself never scrolls. */
+    /** Moves the card that a fling scrolls, because the view itself never scrolls. */
     override fun computeScroll() {
         cardScroll.continueFling()
     }
@@ -426,7 +427,7 @@ public class MarkdownView @JvmOverloads constructor(
     internal val drawsText: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && contentWidth(width) > 0
 
-    /** The cards of the tables on the screen. */
+    /** The cards of the tables and the wide formulas on the screen. */
     internal val cards: List<DocumentPlaces.Card>
         get() {
             val core = document?.core?.takeIf { drawsText } ?: return emptyList()
@@ -444,13 +445,13 @@ public class MarkdownView @JvmOverloads constructor(
     /** Returns the distance of a place in the view from the top of the text. */
     internal fun textY(y: Float): Float = y + scrollY - textTop
 
-    /** Returns how far the rows on a card moved to the left. */
+    /** Returns how far the content of a card moved to the left. */
     internal fun offset(card: DocumentPlaces.Card): Int = document?.cardOffsets?.get(card) ?: 0
 
-    /** Stops a table that a finger or a fling scrolls, because another text takes its place. */
+    /** Stops a card that a finger or a fling scrolls, because another text takes its place. */
     internal fun stopCards() = cardScroll.stop()
 
-    /** Moves the rows on a card in the next frame. */
+    /** Moves the content of a card in the next frame. */
     internal fun scroll(card: DocumentPlaces.Card, offset: Int) {
         document?.cardOffsets?.set(card, offset)
         invalidate()
@@ -802,7 +803,11 @@ public class MarkdownView @JvmOverloads constructor(
     private fun contentWidth(viewWidth: Int): Int = viewWidth - paddingLeft - paddingRight
 
     private fun fonts(): FontState =
-        fonts ?: FontState.shared(settings.locales).also { fonts = it }
+        fonts
+            ?: FontState.shared(settings.locales).also {
+                MathFont.assets = context.assets
+                fonts = it
+            }
 
     private companion object {
         /** A distance in pixels beyond any text, which leaves room to add others to it. */

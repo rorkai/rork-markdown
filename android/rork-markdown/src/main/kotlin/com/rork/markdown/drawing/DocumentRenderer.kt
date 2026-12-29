@@ -17,7 +17,7 @@ import com.rork.markdown.text.FontState
 @TargetApi(Build.VERSION_CODES.S)
 internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
     private val player = DrawingPlayer(fonts, colors)
-    private var nodes = HashMap<Long, RenderNode>()
+    private var nodes = HashMap<DocumentPlaces.Fragment.Id, RenderNode>()
     private var window = Heights(0, 0)
 
     /** The heights whose fragments have nodes once the view drew. */
@@ -68,17 +68,17 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
         val places = document.places(recorded.top, recorded.bottom)
         val fragments = places.fragments
         nodes = keepNodes(fragments)
-        val shown = HashSet<Long>()
-        document.places(window.top, window.bottom).fragments.mapTo(shown) { it.serial }
+        val shown = HashSet<DocumentPlaces.Fragment.Id>()
+        document.places(window.top, window.bottom).fragments.mapTo(shown) { it.id }
         val isNew = shown.isNotEmpty() && shown.none(nodes::containsKey)
         val drawn =
             if (isNew) {
-                fragments.filter { it.serial in shown || it.serial in nodes }
+                fragments.filter { it.id in shown || it.id in nodes }
             } else {
                 fragments
             }
         draw(places, drawn, offsets, canvas) { fragment ->
-            val node = nodes.getOrPut(fragment.serial) { record(fragment, document, width) }
+            val node = nodes.getOrPut(fragment.id) { record(fragment, document, width) }
             canvas.drawRenderNode(node)
         }
         return drawn.size < fragments.size
@@ -134,11 +134,13 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
      *
      * Android empties the nodes of a window that no longer shows.
      */
-    private fun keepNodes(fragments: List<DocumentPlaces.Fragment>): HashMap<Long, RenderNode> {
-        val kept = HashMap<Long, RenderNode>()
+    private fun keepNodes(
+        fragments: List<DocumentPlaces.Fragment>,
+    ): HashMap<DocumentPlaces.Fragment.Id, RenderNode> {
+        val kept = HashMap<DocumentPlaces.Fragment.Id, RenderNode>()
         for (fragment in fragments) {
-            val node = nodes[fragment.serial] ?: continue
-            if (node.hasDisplayList()) kept[fragment.serial] = node
+            val node = nodes[fragment.id] ?: continue
+            if (node.hasDisplayList()) kept[fragment.id] = node
         }
         return kept
     }

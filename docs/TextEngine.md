@@ -444,7 +444,9 @@ The list names each color by its purpose, such as the text or the rule of a quot
 
 Tables lie on the same cards as on iOS, which [Tables](#tables) describes. For each card, the core tells the view its frame and how far the rows can move sideways. The view clips the rows to the card and moves their nodes, so a sideways scroll draws no row again. The document keeps the offset of each table by the id of its block. An offset counts from the first column, so the table keeps its place while it grows, at another width and in the next view that shows the document.
 
-A finger that lands on a wide table can still scroll the page. The table gets the touch first, because a scrolling view would take every fast swipe that is not exactly level. If the finger moves farther sideways than up or down, it drags the table. Otherwise the table leaves the touch to the scrolling view around the text. A touch that neither moves nor stops a fling stays a tap for the app.
+A display formula or a part of a formula that does not fit its line lies on a card too, without a border or a background, as on iOS. The line has a list and a node of its own, so it can move while the text around it stays. The document keeps its offset by the id of the block and by the place of the formula in the source of the block.
+
+A finger that lands on a wide table or formula can still scroll the page. The card gets the touch first, because a scrolling view would take every fast swipe that is not exactly level. If the finger moves farther sideways than up or down, it drags what lies on the card. Otherwise the card leaves the touch to the scrolling view around the text. A touch that neither moves nor stops a fling stays a tap for the app.
 
 The core finds the link or the box of a task under a finger, as [Selection, hit testing and accessibility](#selection-hit-testing-and-accessibility) describes. The view passes it the point and how far the table there is scrolled. The link that the finger landed on opens when the finger lifts, also when text that arrived has moved it. A task counts only while the text up to the end of its marker stays the same. If the app handles a long press or the finger moves away, nothing opens. Whoever writes the text also chooses the address of a link, so the view opens it only in an app that takes links from a web page.
 
@@ -460,7 +462,7 @@ An app that draws behind the system bars gives its scrolling view padding at the
 
 A paragraph with more than 8,192 UTF-16 code units of source takes too long for one frame, so its place stays empty until its job is done. On emulators with Android 14 and 16, where jobs took 4 and 12 times as long as usual, no frame of a fling, a far jump or a turn had an empty place in a text with paragraphs of 2,500 or 5,000 characters. With paragraphs of 20,000 characters, a far jump left it empty for 16 frames or more (2026-12-27). The limit of 8,192 comes from these emulators too, and a slow phone can need a lower one.
 
-The view does not do everything yet. In a scrolling layout of Jetpack Compose, the text on the screen moves when text above it gets another height. A formula shows its TeX source and an image its alternative text. A table that scrolls sideways has no scroll bar and does not stretch at its ends. TalkBack cannot read the text, and a reader cannot select it.
+The view does not do everything yet. In a scrolling layout of Jetpack Compose, the text on the screen moves when text above it gets another height. An image shows its alternative text. A table or a formula that scrolls sideways has no scroll bar and does not stretch at its ends. TalkBack cannot read the text, and a reader cannot select it.
 
 ## Selection, hit testing and accessibility
 

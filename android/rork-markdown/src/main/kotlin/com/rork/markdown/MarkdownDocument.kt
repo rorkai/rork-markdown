@@ -51,7 +51,7 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
      */
     internal var earlierStart: Int? = null
 
-    /** Where the reader scrolled the wide tables to, also for the next view of the document. */
+    /** How far the reader scrolled the cards sideways, also for the next view of the document. */
     internal val cardOffsets = CardOffsets()
 
     /** The first half of an emoji whose other half has not come yet, or an empty text. */
@@ -96,8 +96,8 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
      *   or `[X]` counts as a task here, also one inside code.
      * - Any other text is read from its start, and the old one goes at once. The reader stays at
      *   about the same distance from the top, or comes to the end of a shorter text. The distance is
-     *   not exact in a long text, whose height is an estimate at first. A wide table starts at its
-     *   first column again.
+     *   not exact in a long text, whose height is an estimate at first. A wide table or
+     *   formula starts at its beginning again.
      *
      * The same text changes only [isFinished].
      *

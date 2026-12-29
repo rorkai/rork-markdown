@@ -4,6 +4,7 @@ use rork_markdown_core::is_task_unchanged;
 use rork_markdown_layout::document::{self, CardContent, CardKind, PlacedCard, TaskReach};
 
 use super::{Document, Shown, whole, with_document};
+use crate::card::{Card, CardId};
 use crate::drawing::Frame;
 use crate::jni::{RawEnvironment, Reference};
 use crate::{Failure, call};
@@ -21,17 +22,16 @@ pub(super) struct PressedTask {
     marker_end: usize,
 }
 
-/// A point of a document and how far the table under it is scrolled.
+/// A point of a document and how far the card under it is scrolled.
 struct Touch {
     x: f64,
     y: f64,
-    /// The id of the block that holds the table, which is -1 without one.
-    card: i64,
+    card: CardId,
     offset: f64,
 }
 
 impl Touch {
-    fn new(x: f32, y: f32, card: i64, offset: i32) -> Self {
+    fn new(x: f32, y: f32, card: CardId, offset: i32) -> Self {
         Self {
             x: x.into(),
             y: y.into(),
@@ -112,19 +112,38 @@ impl Document {
 
 impl Shown {
     /// Returns the cards at the height of a finger, where the one under it is scrolled.
+    ///
+    /// A paragraph there adds the cards of all its wide formulas, because a link can go on over
+    /// several of its lines.
     fn cards_under(&self, touch: &Touch) -> Vec<PlacedCard> {
         let heights = touch.y..touch.y.next_up();
         let border = self.elements.sizes().card_border;
         let (tables, _) = self.cards(heights.clone());
-        let tables = tables.into_iter().map(|table| PlacedCard {
-            content: CardContent::Block(table.id),
-            frame: placed(table.frame.inset(-border)),
-            columns: table.frame.left..table.frame.right,
-            offset: if table.id.cast_signed() == touch.card {
+        let scrolled = |card: &Card, content, border: f64| PlacedCard {
+            content,
+            frame: placed(card.frame.inset(-border)),
+            columns: card.frame.left..card.frame.right,
+            offset: if card.id == touch.card {
                 touch.offset
             } else {
                 0.0
             },
+        };
+        let tables = tables.iter().map(|card| {
+            let content = CardContent::Block(card.id.block);
+            scrolled(card, content, border)
+        });
+        let fragments = self.layout.fragments_drawing_in(heights.clone());
+        let formulas = fragments.flat_map(|place| {
+            let formulas = place.fragment.value.formulas.iter();
+            formulas.map(move |formula| {
+                let card = formula.card(place.id.block, place.top);
+                let content = CardContent::Line {
+                    fragment: place.id,
+                    line: formula.line,
+                };
+                scrolled(&card, content, 0.0)
+            })
         });
         let parts = self.layout.blocks_in(heights);
         let code = parts
@@ -139,7 +158,7 @@ impl Shown {
                     offset: 0.0,
                 }
             });
-        tables.chain(code).collect()
+        tables.chain(formulas).chain(code).collect()
     }
 }
 
@@ -164,7 +183,9 @@ pub(super) unsafe extern "system" fn link_at(
     document: i64,
     x: f32,
     y: f32,
-    card: i64,
+    block: i64,
+    formula: i32,
+    part: i32,
     card_offset: i32,
 ) -> Reference {
     // SAFETY: The virtual machine passes the environment of the thread, and `MarkdownDocument` a
@@ -172,6 +193,7 @@ pub(super) unsafe extern "system" fn link_at(
     unsafe {
         call(environment, |environment| {
             with_document(document, |document| {
+                let card = CardId::new(block, formula, part);
                 let touch = Touch::new(x, y, card, card_offset);
                 environment.byte_array(&document.link_at(&touch))
             })
@@ -190,7 +212,9 @@ pub(super) unsafe extern "system" fn task_at(
     x: f32,
     y: f32,
     reach: Reference,
-    card: i64,
+    block: i64,
+    formula: i32,
+    part: i32,
     card_offset: i32,
 ) -> i32 {
     // SAFETY: As in `link_at`.
@@ -206,6 +230,7 @@ pub(super) unsafe extern "system" fn task_at(
                 past_right: past_right.into(),
             };
             with_document(document, |document| {
+                let card = CardId::new(block, formula, part);
                 let touch = Touch::new(x, y, card, card_offset);
                 Ok(offset(document.task_at(&touch, &reach)))
             })

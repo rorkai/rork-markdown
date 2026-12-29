@@ -236,6 +236,32 @@ internal class TextTapsTest {
     }
 
     @Test
+    fun aLinkOnAWideFormulaOpensOnlyWhereTheFormulaShows() = onMainThread {
+        val view = viewOf("Text [then \$\\sqrt{$SUM}\$](/sum)")
+        val card = view.cards.single()
+        val y = view.paddingTop + card.frame.centerY().toInt()
+        for (offset in listOf(card.offsets.first, card.offsets.last)) {
+            view.scroll(card, offset)
+            view.tap(view.width - view.paddingRight - 20, y)
+            view.tap(view.width - 20, y)
+        }
+        assertEquals(listOf("/sum", "/sum"), uris)
+    }
+
+    /** The hidden end of the link lies right of its card, under the box. */
+    @Test
+    fun aBoxReactsBesideALinkOnAWideFormula() = onMainThread {
+        val view = viewOf("- [ ] حليب [\$\\sqrt{$SUM}\$](/sum)")
+        val box = view.areaOf(Color.RED)
+        val card = view.cards.single().frame
+        val y = view.paddingTop + card.top.toInt() + 4
+        view.tap(box.centerX(), y)
+        assertEquals(1 to 0, tasks.size to uris.size)
+        view.tap(view.paddingLeft + card.right.toInt() - 4, y)
+        assertEquals(1 to 1, tasks.size to uris.size)
+    }
+
+    @Test
     fun aMouseShowsAHandOnlyWhereAClickDoesSomething() = onMainThread {
         val view = viewOf("Text [address](/address)\n\n- [ ] Milk")
         val hand = PointerIcon.getSystemIcon(view.context, PointerIcon.TYPE_HAND)
@@ -351,5 +377,9 @@ internal class TextTapsTest {
     private fun event(action: Int, x: Int, y: Int): MotionEvent {
         val time = SystemClock.uptimeMillis()
         return MotionEvent.obtain(time, time, action, x.toFloat(), y.toFloat(), 0)
+    }
+
+    private companion object {
+        val SUM = (1..30).joinToString(" + ") { "x_{$it}" }
     }
 }

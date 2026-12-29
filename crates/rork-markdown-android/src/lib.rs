@@ -14,6 +14,8 @@ compile_error!("A panic becomes an exception only when panics unwind.");
 #[cfg(target_os = "android")]
 mod callbacks;
 #[cfg(target_os = "android")]
+mod card;
+#[cfg(target_os = "android")]
 mod document;
 #[cfg(target_os = "android")]
 mod drawing;
@@ -23,6 +25,8 @@ mod elements;
 mod font_file;
 #[cfg(target_os = "android")]
 mod font_state;
+#[cfg(target_os = "android")]
+mod formula;
 #[cfg_attr(
     not(target_os = "android"),
     expect(dead_code, reason = "only the fonts of Android need all of it")

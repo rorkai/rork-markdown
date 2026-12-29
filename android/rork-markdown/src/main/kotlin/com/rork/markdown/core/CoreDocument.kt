@@ -162,15 +162,23 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
 
     /** Returns what a fragment of the latest layout draws. */
     fun drawing(fragment: DocumentPlaces.Fragment): ByteBuffer =
-        ByteBuffer.wrap(call { CoreLibrary.documentDrawing(it, fragment.serial, fragment.top) })
+        ByteBuffer.wrap(
+            call {
+                val (serial, line) = fragment.id
+                CoreLibrary.documentDrawing(it, serial, line, fragment.top)
+            },
+        )
 
     /**
      * Returns the link at a point of the text, or `null` without one.
      *
-     * @param card The card at the point, whose rows moved to the left by an offset.
+     * @param card The card at the point, whose content moved to the left by an offset.
      */
     fun linkAt(x: Float, y: Float, card: DocumentPlaces.Card?, offset: Int): TouchedLink? {
-        val bytes = call { CoreLibrary.documentLinkAt(it, x, y, card?.id ?: NO_CARD, offset) }
+        val (block, formula, part) = card?.id ?: NO_CARD
+        val bytes = call {
+            CoreLibrary.documentLinkAt(it, x, y, block, formula, part, offset)
+        }
         return if (bytes.isEmpty()) null else TouchedLink(bytes)
     }
 
@@ -187,9 +195,13 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
         reach: FloatArray,
         card: DocumentPlaces.Card?,
         offset: Int,
-    ): Int? =
-        call { CoreLibrary.documentTaskAt(it, x, y, reach, card?.id ?: NO_CARD, offset) }
-            .takeIf { it >= 0 }
+    ): Int? {
+        val (block, formula, part) = card?.id ?: NO_CARD
+        val markerStart = call {
+            CoreLibrary.documentTaskAt(it, x, y, reach, block, formula, part, offset)
+        }
+        return markerStart.takeIf { it >= 0 }
+    }
 
     /** Remembers a task that [taskAt] just found until [releaseTask], or forgets it for `null`. */
     fun pressTask(markerStart: Int?) {
@@ -248,6 +260,6 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
 
     private companion object {
         /** The id that stands for no card. */
-        const val NO_CARD = -1L
+        val NO_CARD = DocumentPlaces.Card.Id(block = -1, formula = -1, part = 0)
     }
 }

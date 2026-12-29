@@ -33,7 +33,7 @@ internal class CardScroll(private val view: MarkdownView) :
         }
 
     /** The id of the card that a finger touched last, or `null` when it touched no wide one. */
-    private var cardId: Long? = null
+    private var cardId: Card.Id? = null
 
     /** Whether the finger that touched the card is still down. */
     private var isTouched = false
