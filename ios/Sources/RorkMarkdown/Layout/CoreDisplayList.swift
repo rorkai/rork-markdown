@@ -222,13 +222,20 @@ package struct CoreDisplayList: Sendable {
     /// that a negative advance reverses lies at the line's start. An empty range gives no
     /// rectangles.
     ///
+    /// Most lines give one rectangle, and the call finds all of them again if there are more than it
+    /// expected, so pass the number of lines that the range reaches if you know it.
+    ///
     /// - Throws: ``CoreFontState/Failure/status(_:)`` if a value of `visibleRect` is not a
     ///   number.
     package func selectionRects(
         for range: Range<Int>,
-        in visibleRect: CGRect
+        in visibleRect: CGRect,
+        expectedLineCount lineCount: Int = 0
     ) throws(CoreFontState.Failure) -> [SelectionRect] {
-        let rects = try Self.fetch(empty: RmdSelectionRect()) { rects, capacity, count in
+        let rects = try Self.fetch(
+            empty: RmdSelectionRect(),
+            capacity: lineCount + 8
+        ) { rects, capacity, count in
             rmd_display_list_selection_rects(
                 displayList,
                 Self.offset(range.lowerBound),

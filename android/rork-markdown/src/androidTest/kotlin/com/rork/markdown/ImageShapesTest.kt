@@ -250,6 +250,57 @@ internal class ImageShapesTest {
         }
     }
 
+    /** An address can hold a whole picture, so a document forgets those that its text has lost. */
+    @Test
+    fun aDocumentRemembersOnlyThePicturesOfItsText() {
+        val view = viewOf("![](first)")
+        TestScreen(view).use { screen ->
+            fun size() = screen.onScreen { view.boxes().first().frame.size }
+            val unknown = size()
+            screen.frame { loader.loads.single().target.drawable = picture(Color.RED, 200, 100) }
+            screen.runJobs()
+            screen.frame { view.document!!.text = "![](first)\n\nmore" }
+            screen.frame { view.document!!.text = "Now below\n\n![](first)" }
+            screen.runJobs()
+            assertEquals(200 to 100, size())
+            screen.frame { view.document!!.text = "Another text" }
+            screen.frame { view.document!!.text = "![](first)" }
+            assertEquals(unknown, size())
+        }
+    }
+
+    /** The document forgets the picture with the first text, but the view still has it. */
+    @Test
+    fun aPictureShowsAgainWhenItsTextComesBackInTheSameFrame() {
+        val view = viewOf("![](first)")
+        TestScreen(view).use { screen ->
+            screen.frame { loader.loads.single().target.drawable = picture(Color.RED, 200, 100) }
+            screen.runJobs()
+            screen.frame {
+                view.document!!.text = "Another text"
+                view.document!!.text = "![](first)"
+            }
+            screen.runJobs()
+            assertEquals(200 to 100, screen.onScreen { view.boxes().single().frame.size })
+            assertEquals(Color.RED, screen.pictureOf(view).getPixel(100, 50))
+            assertEquals(1, loader.loads.size)
+        }
+    }
+
+    @Test
+    fun aFailedImageLoadsAgainWhenItsTextComesBackInTheSameFrame() {
+        val view = viewOf("![](first)")
+        TestScreen(view).use { screen ->
+            screen.frame {
+                loader.loads.single().target.showAlternativeText()
+                view.document!!.text = "Another text"
+                view.document!!.text = "![](first)"
+            }
+            screen.runJobs()
+            assertEquals(2, loader.loads.size)
+        }
+    }
+
     /** An image between words can come first and tell only the shape of a small picture. */
     @Test
     fun aPictureThatTellsMoreAlsoWaitsForItsBox() {

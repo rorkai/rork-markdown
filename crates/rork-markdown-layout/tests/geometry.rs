@@ -2698,3 +2698,119 @@ fn a_selection_looks_up_where_few_line_groups_lie() {
         counting.lookups.get()
     );
 }
+
+/// Returns the left edges and widths of the rectangles on a line of the text "cd " between two
+/// others, for a selection from the line above it to the one below, at a width in points.
+///
+/// If the line has several runs, the last one holds the space, which the content edges leave out.
+fn rectangles_on_a_line_between(middle: TestLine, width: f64) -> Vec<(f32, f32)> {
+    let text = utf16("ab cd ef");
+    let letters = match middle.runs.as_slice() {
+        [run] | [.., run, _] => run.x + run.advance,
+        [] => 0.0,
+    };
+    let attachments = middle
+        .inline_boxes
+        .iter()
+        .map(|attachment| attachment.right);
+    let right = attachments.fold(letters, f32::max);
+    let mut lines = contents(vec![
+        line(0..3, 0.0, vec![run(0..3, false, 0.0, 6.0)]),
+        middle,
+        line(6..8, 40.0, vec![run(6..8, false, 0.0, 6.0)]),
+    ]);
+    lines.lines[1].right = right;
+    let bytes = bytes(vec![lines]);
+    let groups = readers(&bytes);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(width));
+    let mut rects = Vec::new();
+    geometry.selection_rects(1..7, EVERYWHERE, &mut rects);
+    rects[1..rects.len() - 1]
+        .iter()
+        .map(|rect| (rect.rect.x, rect.rect.width))
+        .collect()
+}
+
+#[test]
+fn a_line_inside_a_selection_has_one_rectangle_unless_its_glyphs_split_it() {
+    let rectangles_at_38 = |middle| rectangles_on_a_line_between(middle, 38.0);
+    let one_run = |x| line(3..6, 20.0, vec![run(3..6, false, x, 6.0)]);
+    assert_eq!(rectangles_at_38(one_run(0.0)), [(0.0, 38.0)]);
+    assert_eq!(rectangles_at_38(one_run(10.0)), [(0.0, 38.0)]);
+    assert_eq!(rectangles_at_38(one_run(-4.0)), [(-4.0, 42.0)]);
+    assert_eq!(rectangles_at_38(one_run(30.0)), [(0.0, 48.0)]);
+    let indented = rectangles_on_a_line_between(one_run(64.2), 320.333_34);
+    assert_eq!(indented, [(0.0, 320.333_34)]);
+    let right_to_left = TestLine {
+        direction: WritingDirection::RightToLeft,
+        ..one_run(0.0)
+    };
+    assert_eq!(rectangles_at_38(right_to_left), [(0.0, 18.0), (18.0, 20.0)]);
+
+    let two_runs = |last| line(3..6, 20.0, vec![run(3..5, false, 0.0, 6.0), last]);
+    for (last, expected) in [
+        (run(5..6, false, 12.0, 6.0), vec![(0.0, 38.0)]),
+        (
+            run(5..6, true, 12.0, 6.0),
+            vec![(0.0, 12.0), (12.0, 6.0), (18.0, 20.0)],
+        ),
+        (run(5..6, false, 20.0, 6.0), vec![(0.0, 12.0), (20.0, 18.0)]),
+        (run(5..6, false, 12.0, -6.0), vec![(0.0, 12.0), (6.0, 32.0)]),
+    ] {
+        assert_eq!(rectangles_at_38(two_runs(last)), expected);
+    }
+
+    let past_the_width = || {
+        let letters = run(3..5, false, 26.0, 6.0);
+        line(3..6, 20.0, vec![letters, run(5..6, false, 38.0, 6.0)])
+    };
+    assert_eq!(rectangles_at_38(past_the_width()), [(0.0, 44.0)]);
+    assert_eq!(
+        rectangles_at_38(past_the_width().hanging_from(5)),
+        [(0.0, 38.0)]
+    );
+
+    let mut with_attachment = line(3..6, 20.0, vec![run(3..5, false, 0.0, 6.0)]);
+    with_attachment.inline_boxes.push(InlineBox {
+        object_text_start: 5,
+        object_text_length: 1,
+        text_start: 5,
+        text_length: 1,
+        left: 12.0,
+        right: 18.0,
+        height: 12.0,
+        first_run: 2,
+        bidi_level: 1,
+        is_attachment: true,
+        ..InlineBox::default()
+    });
+    assert_eq!(
+        rectangles_at_38(with_attachment),
+        [(0.0, 12.0), (12.0, 6.0), (18.0, 20.0)]
+    );
+
+    let one_glyph_moved = |glyphs: [f32; 3]| {
+        let mut moved = run(3..6, false, 0.0, 6.0);
+        moved.glyphs = (0..).zip(glyphs).collect();
+        line(3..6, 20.0, vec![moved])
+    };
+    assert_eq!(
+        rectangles_at_38(one_glyph_moved([0.0, 12.0, 6.0])),
+        [(0.0, 12.0), (6.0, 6.0), (6.0, 32.0)]
+    );
+    assert_eq!(
+        rectangles_at_38(one_glyph_moved([0.0, 6.0, 24.0])),
+        [(0.0, 24.0), (18.0, 20.0)]
+    );
+    assert_eq!(
+        rectangles_at_38(one_glyph_moved([-3.0, 6.0, 12.0])),
+        [(-3.0, 41.0)]
+    );
+
+    let mut out_of_order = run(3..6, false, 0.0, 6.0);
+    out_of_order.glyphs = vec![(1, 0.0), (0, 6.0), (2, 12.0)];
+    assert_eq!(
+        rectangles_at_38(line(3..6, 20.0, vec![out_of_order])),
+        [(0.0, 6.0), (6.0, 6.0), (12.0, 26.0)]
+    );
+}

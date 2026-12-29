@@ -97,6 +97,7 @@ impl Document {
         self.parse(text);
         self.content = DocumentContent::new();
         let change = self.content.update(&mut self.parser);
+        self.forget_earlier_images();
         self.apply(&change, true);
     }
 
