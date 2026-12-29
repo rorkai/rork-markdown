@@ -236,7 +236,7 @@ impl Sizes {
             },
             link: LinkStyle {
                 color: Some(Color::Link.number()),
-                is_underlined: false,
+                is_underlined: true,
             },
             quote: QuoteStyle {
                 text: TextStyle {

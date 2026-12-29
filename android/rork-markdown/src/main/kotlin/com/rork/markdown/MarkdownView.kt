@@ -69,9 +69,10 @@ import kotlin.math.min
  * needs a canvas without hardware acceleration, such as that of a bitmap.
  *
  * The colors come from the Android theme of the view's context, in which `textColorPrimary` colors
- * the text, `textColorSecondary` quotes and the markers of lists, and `textColorLink` links. The
- * body text has 16 sp and follows the text size and the bold text that the reader chose in the
- * settings.
+ * the text, `textColorSecondary` quotes and the markers of lists, and `textColorLink` links. Links
+ * are also underlined, as in a `TextView`, because many themes give them a color close to that of
+ * the text. The body text has 16 sp and follows the text size and the bold text that the reader
+ * chose in the settings.
  *
  * A tap on a link opens its address, and [setOnLinkClickListener] lets an app do something else. The
  * boxes of tasks such as `- [ ] Buy milk` react to a tap once the app sets a listener with

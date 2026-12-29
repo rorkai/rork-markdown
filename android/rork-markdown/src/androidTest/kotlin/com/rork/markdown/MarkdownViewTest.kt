@@ -48,6 +48,23 @@ internal class MarkdownViewTest {
         assertEquals(setOf(Color.BLUE), colorsOf("- [x] Done") intersect named)
     }
 
+    /** Uses words without descenders, because an underline leaves a gap around the ink of one. */
+    @Test
+    fun aLinkIsUnderlined() = onMainThread {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        val view = brightView()
+        val linesIn = { text: String ->
+            view.document = MarkdownDocument(text).apply { finish() }
+            view.layoutAt().picture().linesIn(Color.GREEN)
+        }
+
+        assertEquals(1, linesIn("A [moon](https://example.com) rises"))
+        assertEquals(1, linesIn("# A [moon](https://example.com) rises"))
+        assertEquals(1, linesIn("| A |\n| --- |\n| [moon](https://example.com) |"))
+        assertEquals(1, linesIn("اسأل [لماذا](https://example.com) الآن"))
+        assertEquals(2, linesIn("A ~~[moon](https://example.com)~~ rises"))
+    }
+
     @Test
     fun aViewKeepsItsFontsWhenAnotherOneHasOtherLanguages() = onMainThread {
         val texts = "Text **bold** `code`"
