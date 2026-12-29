@@ -254,6 +254,17 @@ impl WrittenDocument {
 
     /// Adds text and lays out all that changed. The text can go on unless it is finished.
     pub fn push(&mut self, markdown: &str, is_finished: bool) {
+        self.add(markdown, is_finished);
+        let mut elements = ElementLayouts::new(&mut self.platform);
+        while let Some(job) = self.layout.take_job(&mut elements) {
+            let generation = job.generation();
+            let results = job.run(&mut elements);
+            self.layout.install(results, generation, &mut elements);
+        }
+    }
+
+    /// Adds text without laying it out.
+    pub fn add(&mut self, markdown: &str, is_finished: bool) {
         let _ = self.parser.push(markdown.as_bytes());
         if is_finished {
             let _ = self.parser.finish();
@@ -262,11 +273,6 @@ impl WrittenDocument {
         let mut elements = ElementLayouts::new(&mut self.platform);
         self.layout
             .apply(&self.content, &change, false, true, &mut elements);
-        while let Some(job) = self.layout.take_job(&mut elements) {
-            let generation = job.generation();
-            let results = job.run(&mut elements);
-            self.layout.install(results, generation, &mut elements);
-        }
     }
 }
 

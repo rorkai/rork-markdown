@@ -5,9 +5,14 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
+use rork_markdown_core::RecordKind;
+
 use super::anchor::{upper_holds, vertical_extent};
 use super::block::Block;
-use super::{CardContent, DocumentLayout, FragmentId, FragmentPlace, Frame, PlacedCard};
+use super::{
+    CardContent, DocumentLayout, ElementRequest, FragmentId, FragmentPlace, Frame, FrameHost,
+    PlacedCard,
+};
 use crate::analysis::BreakIterator;
 use crate::block_text::BlockText;
 use crate::element_geometry::{ElementGeometry, SelectionArea};
@@ -17,6 +22,13 @@ use crate::text_units::TextUnits;
 
 /// How far in points from a height the search for the closest fragment starts.
 const FIRST_REACH: f64 = 64.0;
+
+/// How far apart in points the places are where a point beside a card looks for text that shows.
+const STEP_BESIDE_CARD: f64 = 4.0;
+
+/// The width in points of a character that has to show for a point beside a card to find it, unless
+/// half of the character is less.
+const SHOWN_WIDTH: f64 = 8.0;
 
 /// A place between two characters of a document.
 ///
@@ -59,16 +71,19 @@ pub enum TextUnit {
 
 /// Gives the text of the elements of a document with their lines.
 ///
-/// A host that keeps no lines lays the element out again. The answers for the elements on the screen
+/// A host that keeps no lines lays the element out with
+/// [`lay_out_again`](DocumentLayout::lay_out_again). The answers for the elements on the screen
 /// are asked for again and again while a finger moves, so such a host keeps those for a while.
 pub trait LaidOutText {
-    /// Returns an element as the document shows it, or `None` when it shows no text.
+    /// Returns an element as the document shows it, or `None` when it shows no text or when the
+    /// platform has no lines for it.
     fn laid_out(&mut self, element: FragmentId) -> Option<Arc<LaidOutElement>>;
 
     /// Returns the text of an element alone, with [what each record shows](BlockText::record_ranges),
     /// or `None` when it shows none.
     ///
-    /// A copy asks for that of every selected element.
+    /// Every element has a text, also one that is not laid out yet, so a selection can reach the end
+    /// of a long document at once. A copy asks for the text of every selected element.
     fn text(&mut self, element: FragmentId) -> Option<Arc<BlockText>>;
 
     /// Returns what finds the words of a text such as Thai, or `None` without a dictionary.
@@ -115,7 +130,8 @@ impl<'a, T> DocumentText<'a, T> {
         let place = self.closest_fragment(x, y)?;
         let element = self.texts.laid_out(place.id)?;
         let geometry = ElementGeometry::new(&element, self.document.width());
-        let position = geometry.position_at(self.shown_x(place.id, x), y - place.top);
+        let y = y - place.top;
+        let position = geometry.position_at(self.shown_x(place.id, &geometry, x, y), y);
         Some(caret(place.id, position))
     }
 
@@ -131,7 +147,8 @@ impl<'a, T> DocumentText<'a, T> {
         let place = self.closest_fragment(x, y)?;
         let element = self.texts.laid_out(place.id)?;
         let geometry = ElementGeometry::new(&element, self.document.width());
-        let point = (self.shown_x(place.id, x), y - place.top);
+        let y = y - place.top;
+        let point = (self.shown_x(place.id, &geometry, x, y), y);
         let character = geometry.character_at(point.0, point.1)?;
         let iterator = self.texts.break_iterator();
         let units = TextUnits::new(&element.text, iterator.as_deref());
@@ -247,10 +264,10 @@ impl<'a, T> DocumentText<'a, T> {
     /// `None` when the document no longer has one of its elements.
     pub fn whole_characters(&mut self, range: &Range<TextPosition>) -> Option<Range<TextPosition>> {
         let mut edge = |position: TextPosition, is_end: bool| {
-            let element = self.texts.laid_out(position.fragment)?;
-            let units = TextUnits::new(&element.text, None);
+            let text = self.texts.text(position.fragment)?;
+            let units = TextUnits::new(&text, None);
             let character = units.character_with(position.offset);
-            let offset = character.map_or(length(&element), |character| {
+            let offset = character.map_or(length(&text), |character| {
                 if character.start == position.offset {
                     position.offset
                 } else if is_end {
@@ -277,9 +294,9 @@ impl<'a, T> DocumentText<'a, T> {
         earlier: [&BlockText; 2],
     ) -> Option<Range<TextPosition>> {
         for (position, earlier) in [range.start, range.end].into_iter().zip(earlier) {
-            let element = self.texts.laid_out(position.fragment)?;
+            let text = self.texts.text(position.fragment)?;
             let end = position.offset as usize;
-            if element.text.text.get(..end)? != earlier.text.get(..end)? {
+            if text.text.get(..end)? != earlier.text.get(..end)? {
                 return None;
             }
         }
@@ -297,8 +314,8 @@ impl<'a, T> DocumentText<'a, T> {
         let mut next = None;
         loop {
             let fragment = self.document.element_beside(next, !is_end)?;
-            if let Some(element) = self.texts.laid_out(fragment) {
-                let offset = if is_end { length(&element) } else { 0 };
+            if let Some(text) = self.texts.text(fragment) {
+                let offset = if is_end { length(&text) } else { 0 };
                 return Some(TextPosition { fragment, offset });
             }
             next = Some(fragment);
@@ -307,8 +324,8 @@ impl<'a, T> DocumentText<'a, T> {
 
     fn moved(&mut self, from: Caret, unit: TextUnit, is_forward: bool) -> Option<Caret> {
         let TextPosition { fragment, offset } = from.position;
-        let element = self.texts.laid_out(fragment)?;
         if unit == TextUnit::Line {
+            let element = self.texts.laid_out(fragment)?;
             let geometry = ElementGeometry::new(&element, self.document.width());
             let line = geometry.line_range(position(from))?;
             let place = if is_forward {
@@ -331,22 +348,23 @@ impl<'a, T> DocumentText<'a, T> {
         if unit == TextUnit::Document {
             return Some(downstream(edge));
         }
+        let text = self.texts.text(fragment)?;
         let iterator = self.texts.break_iterator();
-        let found = stop(&element, iterator.as_deref(), offset, unit, is_forward);
+        let found = stop(&text, iterator.as_deref(), offset, unit, is_forward);
         if let Some(offset) = found {
             return Some(downstream(TextPosition { fragment, offset }));
         }
         let mut last = fragment;
         while let Some(fragment) = self.document.element_beside(Some(last), is_forward) {
             last = fragment;
-            let Some(element) = self.texts.laid_out(fragment) else {
+            let Some(text) = self.texts.text(fragment) else {
                 continue;
             };
-            let offset = if is_forward { 0 } else { length(&element) };
+            let offset = if is_forward { 0 } else { length(&text) };
             let found = if unit == TextUnit::Character {
                 Some(offset)
             } else {
-                stop(&element, iterator.as_deref(), offset, unit, is_forward)
+                stop(&text, iterator.as_deref(), offset, unit, is_forward)
             };
             if let Some(offset) = found {
                 return Some(downstream(TextPosition { fragment, offset }));
@@ -429,12 +447,38 @@ impl<'a, T> DocumentText<'a, T> {
         self.cards.iter().find(|card| card.content == content)
     }
 
-    /// Returns the distance from the left edge of an element to what shows at `x`, or at the closer
-    /// edge of its card.
-    fn shown_x(&self, fragment: FragmentId, x: f64) -> f64 {
-        self.card_of(fragment).map_or(x, |card| {
-            x.max(card.columns.start).min(card.columns.end) + card.offset
-        })
+    /// Returns the distance from the left edge of an element to what shows at a point.
+    ///
+    /// A point beside a card means the edge of the card. The closest character there can be one that
+    /// the card hides, for example when only the space around the cells of a table shows at the
+    /// edge. The distance then goes on to the first character that shows, if the line has one.
+    fn shown_x(&self, fragment: FragmentId, geometry: &ElementGeometry<'_>, x: f64, y: f64) -> f64 {
+        let Some(card) = self.card_of(fragment) else {
+            return x;
+        };
+        let shown = card.columns.start + card.offset..card.columns.end + card.offset;
+        let is_left = x < card.columns.start;
+        if !is_left && x <= card.columns.end {
+            return x + card.offset;
+        }
+        let edge = if is_left { shown.start } else { shown.end };
+        let steps = ((shown.end - shown.start) / STEP_BESIDE_CARD)
+            .ceil()
+            .max(0.0);
+        let mut step = 0.0;
+        while step <= steps {
+            let distance = (step * STEP_BESIDE_CARD).min(shown.end - shown.start);
+            let x = if is_left {
+                edge + distance
+            } else {
+                edge - distance
+            };
+            if shows_character(geometry, x, y, &shown) {
+                return x;
+            }
+            step += 1.0;
+        }
+        edge
     }
 
     /// Returns the distance from the left edge of an element to what lies at `x`, on or beside its
@@ -453,6 +497,36 @@ impl<T> DocumentLayout<T> {
         Some(order.then(first.offset.cmp(&second.offset)))
     }
 
+    /// Lays out an element again, as the document shows it, and returns what the host makes of it.
+    ///
+    /// This is for a host that keeps no lines and gets a selection on the element. The document
+    /// itself stays as it is. An element that the document did not lay out yet lays out like its
+    /// latest text. The result is `None` for a row of a table without columns so far, and when the
+    /// document no longer has the element.
+    pub fn lay_out_again<U>(&self, id: FragmentId, host: &mut dyn FrameHost<U>) -> Option<U> {
+        let index = self.index_of_version(id.block, id.version)?;
+        let block = &self.blocks[index];
+        let shown = self.element(id)?;
+        let style = self.style_of(block);
+        let mut request = self.request(index, id.element..id.element + 1, style, host);
+        request.width = block.fragments_width.unwrap_or(self.width);
+        let element = ElementRequest {
+            block: &request,
+            index: id.element,
+            element: shown,
+        };
+        let (_, laid_out) = match &block.table {
+            Some(table) => {
+                let place = self.fragment(id);
+                let height = place.map_or(0.0, |place| place.fragment.metrics.height);
+                host.row(&element, &table.measures, height)
+            }
+            None if block.elements.kind() == Some(RecordKind::Table) => return None,
+            None => host.element(&element),
+        };
+        Some(laid_out)
+    }
+
     fn fragment_order(&self, first: FragmentId, second: FragmentId) -> Option<Ordering> {
         let index = |id: FragmentId| {
             let block = self.index_of_version(id.block, id.version)?;
@@ -461,7 +535,7 @@ impl<T> DocumentLayout<T> {
         Some(index(first)?.cmp(&index(second)?))
     }
 
-    fn is_marker(&self, id: FragmentId) -> bool {
+    pub(super) fn is_marker(&self, id: FragmentId) -> bool {
         self.index_of_version(id.block, id.version)
             .is_some_and(|index| self.blocks[index].is_marker())
     }
@@ -512,16 +586,29 @@ impl<T> DocumentLayout<T> {
     }
 }
 
+/// Returns whether the character closest to a point shows between the edges of a card.
+fn shows_character(geometry: &ElementGeometry<'_>, x: f64, y: f64, shown: &Range<f64>) -> bool {
+    let all = f64::NEG_INFINITY..f64::INFINITY;
+    geometry.character_at(x, y).is_some_and(|character| {
+        let areas = geometry.selection_areas(&character, &all);
+        areas.iter().any(|area| {
+            let width = area.frame.right.min(shown.end) - area.frame.left.max(shown.start);
+            let whole = area.frame.right - area.frame.left;
+            width > 0.0 && width >= (whole / 2.0).min(SHOWN_WIDTH)
+        })
+    })
+}
+
 /// Returns where a move by a character, a word or a paragraph stops in an element, or `None` when it
 /// leaves the element.
 fn stop(
-    element: &LaidOutElement,
+    text: &BlockText,
     break_iterator: Option<&dyn BreakIterator>,
     offset: u32,
     unit: TextUnit,
     is_forward: bool,
 ) -> Option<u32> {
-    let units = TextUnits::new(&element.text, break_iterator);
+    let units = TextUnits::new(text, break_iterator);
     match (unit, is_forward) {
         (TextUnit::Word, true) => units.word_end_after(offset),
         (TextUnit::Word, false) => units.word_start_before(offset),
@@ -550,8 +637,8 @@ fn stop(
     }
 }
 
-fn length(element: &LaidOutElement) -> u32 {
-    u32::try_from(element.text.text.len()).unwrap_or(u32::MAX)
+fn length(text: &BlockText) -> u32 {
+    u32::try_from(text.text.len()).unwrap_or(u32::MAX)
 }
 
 fn caret(fragment: FragmentId, position: Position) -> Caret {

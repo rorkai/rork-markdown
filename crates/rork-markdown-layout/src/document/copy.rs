@@ -99,7 +99,7 @@ impl<T> DocumentText<'_, T> {
         let mut next = Some(range.start.fragment);
         while let Some(id) = next {
             if let Some(text) = self.texts.text(id)
-                && let Some((element, first, is_marker)) = self.document.shown_element(id)
+                && let Some(element) = self.document.element(id)
             {
                 let end = u32::try_from(text.text.len()).unwrap_or(u32::MAX);
                 let start = if id == range.start.fragment {
@@ -114,9 +114,9 @@ impl<T> DocumentText<'_, T> {
                 };
                 elements.push(CopiedElement {
                     part: id.block,
-                    is_marker,
-                    element,
-                    first,
+                    is_marker: self.document.is_marker(id),
+                    element: Arc::clone(element),
+                    first: self.document.first_element(id).cloned(),
                     text,
                     range: start.min(end)..end,
                 });
@@ -130,27 +130,26 @@ impl<T> DocumentText<'_, T> {
 }
 
 impl<T> DocumentLayout<T> {
-    /// Returns the element that a fragment shows, or the latest one of an element that is not laid
-    /// out, with the first element of its table or its block of code when that is another one, and
-    /// whether it is the marker beside a card.
-    fn shown_element(
-        &self,
-        id: FragmentId,
-    ) -> Option<(Arc<TextElement>, Option<Arc<TextElement>>, bool)> {
+    /// Returns the element that a fragment shows, or the latest text of one that is not laid out, or
+    /// `None` when the document no longer has it.
+    #[must_use]
+    pub fn element(&self, id: FragmentId) -> Option<&Arc<TextElement>> {
         let block = &self.blocks[self.index_of_version(id.block, id.version)?];
-        let shown = |index: usize| {
-            let position = index.checked_sub(block.first_fragment);
-            let placed = position.and_then(|position| block.fragments.get(position));
-            let latest = || block.elements.items().get(index);
-            placed
-                .map(|placed| &placed.fragment.element)
-                .or_else(latest)
-                .cloned()
-        };
-        let element = shown(id.element)?;
-        let root = element.records.first().map(|record| record.kind);
-        let needs_first = matches!(root, Some(RecordKind::Table | RecordKind::Code));
-        let first = shown(0).filter(|_| needs_first && id.element > 0);
-        Some((element, first, block.is_marker()))
+        let position = id.element.checked_sub(block.first_fragment);
+        let placed = position.and_then(|position| block.fragments.get(position));
+        placed.map_or_else(
+            || block.elements.items().get(id.element),
+            |placed| Some(&placed.fragment.element),
+        )
+    }
+
+    /// Returns the first element of the table or the block of code that an element belongs to, which
+    /// holds the header row or the language, or `None` for the first element itself and for any other
+    /// block.
+    fn first_element(&self, id: FragmentId) -> Option<&Arc<TextElement>> {
+        let root = self.element(id)?.records.first()?.kind;
+        let is_shared = matches!(root, RecordKind::Table | RecordKind::Code) && id.element > 0;
+        self.element(FragmentId { element: 0, ..id })
+            .filter(|_| is_shared)
     }
 }

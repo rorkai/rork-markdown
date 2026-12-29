@@ -18,7 +18,7 @@ impl LaidOutText for KeptText<'_> {
     }
 
     fn text(&mut self, element: FragmentId) -> Option<Arc<BlockText>> {
-        let element = &self.0.fragment(element)?.fragment.element;
+        let element = self.0.element(element)?;
         let mut platform = Platform::new(None).ok()?;
         let mut layouts = ElementLayouts::new(&mut platform);
         let style = document_style();

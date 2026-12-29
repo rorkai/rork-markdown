@@ -10,12 +10,13 @@ use rork_markdown_layout::document::{
     CardContent, Caret, DocumentLayout, DocumentText, Frame, PlacedCard, TextPosition, TextUnit,
 };
 use rork_markdown_layout::element_geometry::SelectionArea;
+use rork_markdown_layout::element_layout::ElementLayouts;
 use rork_markdown_layout::font_state::CellPlacement;
 use rork_markdown_layout::geometry::Affinity;
 
 use kept_text::KeptText;
 use written_font::Result;
-use written_platform::{Shown, WrittenDocument, lay_out};
+use written_platform::{Platform, Shown, WrittenDocument, lay_out};
 
 /// Returns the number of an element from the top of the document and an offset in its text.
 fn numbered(layout: &DocumentLayout<Shown>, position: TextPosition) -> (usize, u32) {
@@ -201,7 +202,9 @@ fn a_selection_covers_only_the_shown_heights_and_marks_its_ends() -> Result {
     Ok(())
 }
 
-/// The second column starts 5 points right of the card, which the reader scrolled by 45 points.
+/// The reader scrolled the card by 45 points, which hides the text of the first column. The second
+/// column starts 15 points right of the edge of the card, and its text ends 15 points before the
+/// other edge.
 #[test]
 fn a_selection_on_a_card_moves_with_it_and_ends_at_its_edges() -> Result {
     let place = |left| CellPlacement {
@@ -228,6 +231,10 @@ fn a_selection_on_a_card_moves_with_it_and_ends_at_its_edges() -> Result {
     let found = text.caret_at(26.0, 5.0).ok_or("no caret")?;
     assert_eq!(found.position.offset, 7);
     assert_eq!(text.caret_frame(found).ok_or("no frame")?.left, 25.0);
+    for (x, offset) in [(-5.0, 5), (2.0, 4), (70.0, 9)] {
+        let found = text.caret_at(x, 5.0).ok_or("no caret")?;
+        assert_eq!(found.position.offset, offset, "{x}");
+    }
     let whole = text.whole_text().ok_or("no text")?;
     let areas = text.selection_areas(&whole, 0.0..100.0);
     let edges: Vec<_> = areas
@@ -338,5 +345,52 @@ fn an_arabic_table_goes_on_in_the_column_to_the_left() -> Result {
     assert_eq!(numbered(&layout, below.position), (1, 6));
     let above = text.caret_above(below, 12.0);
     assert_eq!(above, Some(second));
+    Ok(())
+}
+
+#[test]
+fn an_element_that_is_laid_out_again_is_the_one_that_shows() -> Result {
+    let markdown = "aaaaaaaaaaaaaaa aaaaaaaaaaa\n\n- [x] a\n  ```\n  aa\n  ```\n\n> $a$\n\n| a a | b |\n| - | -: |\n| a | a |";
+    let place = |left| CellPlacement {
+        left,
+        width: 12.0,
+        text_width: f64::INFINITY,
+    };
+    let cells = [place(0.0), place(40.0)];
+    let layout = lay_out(markdown, true, Some(&cells))?;
+    let mut platform = Platform::new(Some(&cells))?;
+    let mut elements = ElementLayouts::new(&mut platform);
+    let mut count = 0;
+    for place in layout.fragments(0.0..f64::INFINITY) {
+        let again = layout
+            .lay_out_again(place.id, &mut elements)
+            .and_then(|shown| shown.0);
+        let again = again.ok_or("no layout")?;
+        let shown = place.fragment.value.0.as_ref().ok_or("no layout")?;
+        assert_eq!(again.text, shown.text);
+        assert_eq!(again.layout.fragment.lines, shown.layout.fragment.lines);
+        assert_eq!(again.cells, shown.cells);
+        count += 1;
+    }
+    assert_eq!(count, 6);
+    Ok(())
+}
+
+#[test]
+fn everything_can_be_selected_before_it_is_laid_out() -> Result {
+    let mut document = WrittenDocument::new(None)?;
+    document.add("aa *a*\n\n- a\n- aaa", true);
+    let layout = &document.layout;
+    assert_eq!(layout.fragments(0.0..f64::INFINITY).count(), 0);
+    let mut kept = KeptText(layout);
+    let mut text = DocumentText::new(layout, &[], &mut kept);
+    let whole = text.whole_text().ok_or("no text")?;
+    assert_eq!((whole.start.offset, whole.end.offset), (0, 5));
+    assert_eq!(text.copied(&whole).plain_text(), "aa a\n\n•\ta\n•\taaa");
+    let mut platform = Platform::new(None)?;
+    let mut elements = ElementLayouts::new(&mut platform);
+    let last = layout.lay_out_again(whole.end.fragment, &mut elements);
+    let last = last.and_then(|shown| shown.0).ok_or("no layout")?;
+    assert_eq!(last.layout.fragment.lines.len(), 1);
     Ok(())
 }
