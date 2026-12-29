@@ -1,6 +1,7 @@
 package com.rork.markdown.images
 
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.RenderNode
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.Drawable
@@ -25,7 +26,7 @@ import kotlin.math.roundToInt
  * @param isVisible Whether the reader can see the view, without which an animation stops.
  */
 internal class LoadedImage(
-    private var place: PlacedImage,
+    place: PlacedImage,
     private var isVisible: Boolean,
     private val events: Events,
 ) : MarkdownImageTarget, AutoCloseable {
@@ -45,6 +46,10 @@ internal class LoadedImage(
         /** Runs once the image has to show its alternative text. */
         fun onFailed(image: MarkdownImage)
     }
+
+    /** Where the image is. */
+    var place = place
+        private set
 
     private val image = place.image
     override val maxWidth: Int = place.largestWidth
@@ -182,18 +187,25 @@ internal class LoadedImage(
      * memory. The image then fails. It also fails for a bitmap that the app recycled, because
      * Android throws the same there and only the words of the exception differ. An exception of
      * another type is a mistake in the drawable of the app and goes on.
+     *
+     * @param mark What goes over the picture, or `null` for nothing. A blend mode such as
+     *   [BlendMode.SRC_ATOP][android.graphics.BlendMode.SRC_ATOP] keeps it off the corners that a
+     *   picture leaves free.
      */
-    fun draw(canvas: Canvas) {
-        earlier?.takeIf { it.shown != null }?.let { return it.draw(canvas) }
+    fun draw(canvas: Canvas, mark: Paint?) {
+        earlier?.takeIf { it.shown != null }?.let { return it.draw(canvas, mark) }
         val drawable = shown ?: return
         val save = canvas.save()
         canvas.translate(place.frame.left.toFloat(), place.frame.top.toFloat())
+        val (width, height) = place.frame.width().toFloat() to place.frame.height().toFloat()
+        if (mark != null) canvas.saveLayer(0f, 0f, width, height, null)
         try {
             if (canvas.isHardwareAccelerated) {
                 drawInWindow(canvas, drawable)
             } else {
                 drawable.draw(canvas)
             }
+            if (mark != null) canvas.drawRect(0f, 0f, width, height, mark)
         } finally {
             canvas.restoreToCount(save)
         }

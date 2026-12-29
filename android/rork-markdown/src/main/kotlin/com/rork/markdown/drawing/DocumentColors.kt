@@ -36,8 +36,13 @@ internal enum class ColorRole {
 }
 
 /** Returns the color behind selected text and a pressed link, which is that of a `TextView`. */
-internal fun Context.highlightColor(): Int {
-    val values = obtainStyledAttributes(intArrayOf(android.R.attr.textColorHighlight))
+internal fun Context.highlightColor(): Int = themeColor(android.R.attr.textColorHighlight)
+
+/** Returns the color over a pressed image, which is that of a pressed button and translucent. */
+internal fun Context.pressedColor(): Int = themeColor(android.R.attr.colorControlHighlight)
+
+private fun Context.themeColor(attribute: Int): Int {
+    val values = obtainStyledAttributes(intArrayOf(attribute))
     return values.getColor(0, Color.TRANSPARENT).also { values.recycle() }
 }
 

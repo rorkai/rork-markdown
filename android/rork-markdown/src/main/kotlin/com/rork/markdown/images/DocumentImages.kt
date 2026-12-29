@@ -1,6 +1,7 @@
 package com.rork.markdown.images
 
 import android.graphics.Canvas
+import android.graphics.Paint
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.drawing.Heights
 
@@ -19,7 +20,9 @@ internal class DocumentImages(private val events: LoadedImage.Events) {
      * The images with a box in some heights of the latest layout, which reach past those that load
      * so that a scroll does not ask the core in every frame.
      */
-    private var places: List<PlacedImage> = emptyList()
+    var places: List<PlacedImage> = emptyList()
+        private set
+
     private var knownHeights = Heights(0, 0)
 
     /** The revision of that layout and the window that the images follow. */
@@ -73,15 +76,17 @@ internal class DocumentImages(private val events: LoadedImage.Events) {
      *
      * A bitmap of the view can need text that no frame laid out before. The pictures then move to
      * their boxes in that layout, and those of another size show with the next frame.
+     *
+     * @param markOf Returns what goes over the picture of an image, or `null` for nothing.
      */
-    fun draw(core: CoreDocument, canvas: Canvas) {
+    fun draw(core: CoreDocument, canvas: Canvas, markOf: (PlacedImage) -> Paint?) {
         if (images.isEmpty()) return
         if (core.revision == revision) {
-            for (image in images.values) image.draw(canvas)
+            for (image in images.values) image.draw(canvas, markOf(image.place))
             return
         }
         for (place in core.images(0, core.height)) {
-            images[place.id]?.takeIf { it.moveTo(place) }?.draw(canvas)
+            images[place.id]?.takeIf { it.moveTo(place) }?.draw(canvas, markOf(place))
         }
     }
 

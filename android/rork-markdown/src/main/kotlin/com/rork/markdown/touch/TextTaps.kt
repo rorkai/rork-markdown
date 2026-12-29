@@ -1,5 +1,6 @@
 package com.rork.markdown.touch
 
+import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.net.Uri
@@ -9,20 +10,27 @@ import android.view.ViewConfiguration
 import com.rork.markdown.MarkdownTask
 import com.rork.markdown.MarkdownView
 import com.rork.markdown.drawing.highlightColor
+import com.rork.markdown.drawing.pressedColor
+import com.rork.markdown.images.PlacedImage
+import kotlin.math.floor
 import kotlin.math.hypot
 
 /**
- * Finds the link or the box of a task that a finger touches, and tells the app about a tap on it.
+ * Finds the link, the image or the box of a task that a finger touches, and tells the app about a
+ * tap on it.
  *
- * A tap opens the link that the finger landed on, also when text that arrives moved it before the
- * finger lifted. The box of a task counts only while the text up to it stays the same.
+ * A tap goes to the link or the image that the finger landed on, also when text that arrives moved
+ * it before the finger lifted. The box of a task counts only while the text up to it stays the
+ * same.
  */
 internal class TextTaps(private val view: MarkdownView) {
     var linkListener: MarkdownView.OnLinkClickListener? = null
     var taskListener: MarkdownView.OnTaskClickListener? = null
+    var imageListener: MarkdownView.OnImageClickListener? = null
 
     private val touchSlop = ViewConfiguration.get(view.context).scaledTouchSlop
     private val highlight = Paint()
+    private val pressedImage = Paint().apply { blendMode = BlendMode.SRC_ATOP }
 
     /** Where on the screen the finger landed, because the view itself can move under it. */
     private var startX = 0f
@@ -34,22 +42,25 @@ internal class TextTaps(private val view: MarkdownView) {
     /** The revision of the layout in which the link has its frames. */
     private var linkRevision = 0L
 
+    /** The image under the finger, or `null` when it is on none or on one in a link. */
+    private var image: PlacedImage? = null
+
     /** Whether the finger is on the box of a task, which the document remembers. */
     private var isOnTask = false
 
-    /** Whether the touch can be a click on the view, unlike one that left a link or a box. */
+    /** Whether the touch can be a click on the view, unlike one that left what it was on. */
     var canBeClick = true
         private set
 
-    /** Whether the finger is on a link or a box, so that lifting it is a tap there. */
+    /** Whether the finger is on a link, an image or a box, so that lifting it is a tap there. */
     val isPressed: Boolean
-        get() = link != null || isOnTask
+        get() = link != null || image != null || isOnTask
 
     /**
      * Follows a touch.
      *
      * @param canBeTap Whether the touch moves no card.
-     * @return Whether the finger lifts from a link or a box, so that [tap] has something to do.
+     * @return Whether the finger lifts from one of these, so that [tap] has something to do.
      */
     fun onTouchEvent(event: MotionEvent, canBeTap: Boolean): Boolean {
         when (event.actionMasked) {
@@ -68,10 +79,10 @@ internal class TextTaps(private val view: MarkdownView) {
         return isPressed && event.actionMasked == MotionEvent.ACTION_UP
     }
 
-    /** Opens the link that the finger lifts from, or tells the app about the task. */
+    /** Opens the link that the finger lifts from, or tells the app about the image or the task. */
     fun tap() {
         val document = view.document ?: return
-        val link = link
+        val (link, image) = link to image
         val markerStart = if (isOnTask) document.core.releaseTask() else null
         isOnTask = false
         cancel()
@@ -79,6 +90,9 @@ internal class TextTaps(private val view: MarkdownView) {
             view.playSoundEffect(SoundEffectConstants.CLICK)
             val uri = Uri.parse(link.destination)
             if (linkListener?.onLinkClick(view, uri) != true) view.context.openLink(uri)
+        } else if (image != null) {
+            view.playSoundEffect(SoundEffectConstants.CLICK)
+            imageListener?.onImageClick(view, image.image)
         } else if (markerStart != null) {
             view.playSoundEffect(SoundEffectConstants.CLICK)
             val task = MarkdownTask(markerStart until markerStart + MARKER_LENGTH, document.text)
@@ -88,13 +102,14 @@ internal class TextTaps(private val view: MarkdownView) {
 
     /** Forgets what the finger is on, so that lifting it does nothing. */
     fun cancel() {
-        if (link != null) view.invalidate()
+        if (link != null || image != null) view.invalidate()
         link = null
+        image = null
         if (isOnTask) view.document?.core?.pressTask(null)
         isOnTask = false
     }
 
-    /** Ends a touch on a link or a box, after which it is no click on the view either. */
+    /** Ends a touch on a link, an image or a box, after which it is no click on the view either. */
     fun leave() {
         if (isPressed) canBeClick = false
         cancel()
@@ -102,14 +117,31 @@ internal class TextTaps(private val view: MarkdownView) {
 
     /** Returns whether a click at a point of the view would do something. */
     fun reactsAt(x: Float, y: Float): Boolean =
-        view.isEnabled && (linkAt(x, y) != null || taskAt(x, y) != null)
+        view.isEnabled &&
+            (linkAt(x, y) != null || imageAt(x, y) != null || taskAt(x, y) != null)
 
     /** Marks the pressed link, on a canvas that starts at the top left corner of the text. */
     fun draw(canvas: Canvas) {
-        val link = link ?: return
-        if (view.document?.core?.revision != linkRevision) return
-        for (frame in link.frames) canvas.drawRect(frame, highlight)
+        for (frame in shownLink()?.frames.orEmpty()) canvas.drawRect(frame, highlight)
     }
+
+    /**
+     * Returns what marks an image as a pressed button, or `null` unless the finger is on it or on
+     * the link around it.
+     *
+     * A picture hides the mark of a link below it, so this one goes over the picture. Another image
+     * can take the place of the pressed one in a new text and gets no mark.
+     */
+    fun markOf(place: PlacedImage): Paint? {
+        val isPressed = place.id == image?.id && place.image.source == image?.image?.source
+        val (x, y) = place.frame.centerX() to place.frame.centerY()
+        val isInPressedLink = shownLink()?.frames.orEmpty().any { it.contains(x, y) }
+        return pressedImage.takeIf { isPressed || isInPressedLink }
+    }
+
+    /** Returns the pressed link, or `null` when it can lie elsewhere now. */
+    private fun shownLink(): TouchedLink? =
+        link?.takeIf { view.document?.core?.revision == linkRevision }
 
     /** Returns whether the finger went farther from where it landed than a tap can. */
     private fun hasMoved(event: MotionEvent): Boolean {
@@ -125,9 +157,11 @@ internal class TextTaps(private val view: MarkdownView) {
     private fun press(x: Float, y: Float) {
         val core = view.document?.core ?: return
         link = linkAt(x, y)
-        if (link != null) {
+        if (link == null) image = imageAt(x, y)
+        if (link != null || image != null) {
             linkRevision = core.revision
             highlight.color = view.context.highlightColor()
+            pressedImage.color = view.context.pressedColor()
             view.invalidate()
             return
         }
@@ -143,6 +177,19 @@ internal class TextTaps(private val view: MarkdownView) {
         val offset = card?.let(view::offset) ?: 0
         val link = core.linkAt(view.textX(x), view.textY(y), card, offset)
         return link?.takeIf { it.destination.isNotEmpty() }
+    }
+
+    /**
+     * Returns the image whose box has a point of the view, if the app wants taps on images.
+     *
+     * The box has whole pixels and a link does not, so a point at the edge of an image can miss the
+     * link around it. That image does not count.
+     */
+    private fun imageAt(x: Float, y: Float): PlacedImage? {
+        if (imageListener == null || !view.drawsText) return null
+        val (textX, textY) = floor(view.textX(x)).toInt() to floor(view.textY(y)).toInt()
+        val image = view.images.find { it.frame.contains(textX, textY) }
+        return image?.takeIf { it.image.linkDestination == null }
     }
 
     /** Returns the offset of the marker of the task whose box a finger at a point means. */

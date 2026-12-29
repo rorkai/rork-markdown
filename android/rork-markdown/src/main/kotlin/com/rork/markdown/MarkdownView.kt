@@ -97,7 +97,7 @@ import kotlin.math.min
  *
  * A tap on a link opens its address, and [setOnLinkClickListener] lets an app do something else. The
  * boxes of tasks such as `- [ ] Buy milk` react to a tap once the app sets a listener with
- * [setOnTaskClickListener].
+ * [setOnTaskClickListener], and images without a link with [setOnImageClickListener].
  *
  * A reader selects text with a long press or a double tap and copies it with its formatting, as in
  * a `TextView`. An app turns that off with [isTextSelectable].
@@ -138,7 +138,7 @@ public class MarkdownView @JvmOverloads constructor(
     private val scrollAnchor = ScrollAnchor(this)
     private val cardScroll = CardScroll(this)
     private val textTaps = TextTaps(this)
-    private val images = DocumentImages(ImageEvents())
+    private val documentImages = DocumentImages(ImageEvents())
     internal val textSelection = TextSelection(this)
     private val afterLayout = ViewTreeObserver.OnGlobalLayoutListener(::finishLayout)
     private val beforeDrawing = ViewTreeObserver.OnPreDrawListener(::prepareFrame)
@@ -208,7 +208,7 @@ public class MarkdownView @JvmOverloads constructor(
             if (isAttachedToWindow) field?.earlierStart = null
             cardScroll.reset()
             textTaps.leave()
-            images.clear()
+            documentImages.clear()
             textSelection.leave()
             textSelection.clear()
             field?.leave(this)
@@ -234,7 +234,7 @@ public class MarkdownView @JvmOverloads constructor(
             checkMainThread()
             if (value == field) return
             field = value
-            images.clear()
+            documentImages.clear()
             if (document?.core?.setImageLoader(field) == true) onTextChanged()
             invalidate()
         }
@@ -247,7 +247,7 @@ public class MarkdownView @JvmOverloads constructor(
      */
     public fun retryFailedImages() {
         checkMainThread()
-        images.forgetFailures()
+        documentImages.forgetFailures()
         document?.core?.retryImages()
         onTextChanged()
         invalidate()
@@ -279,11 +279,24 @@ public class MarkdownView @JvmOverloads constructor(
     }
 
     /**
+     * Sets what a tap on an image does, or `null` to do nothing, as at first.
+     *
+     * An image in a link opens the link instead. One that shows its alternative text is text and
+     * does not react.
+     *
+     * The call belongs on the main thread.
+     */
+    public fun setOnImageClickListener(listener: OnImageClickListener?) {
+        checkMainThread()
+        textTaps.imageListener = listener
+    }
+
+    /**
      * Whether the reader can select and copy the text, which is `true` at first.
      *
      * The view then takes every touch on the text to wait for a long press, so a click listener on
-     * a view around it does not run. With `false`, only touches on links and on the boxes of tasks
-     * stay in the view.
+     * a view around it does not run. With `false`, only touches on links and on the images and the
+     * boxes of tasks that have a listener stay in the view.
      */
     public var isTextSelectable: Boolean
         get() = textSelection.isEnabled
@@ -372,6 +385,25 @@ public class MarkdownView @JvmOverloads constructor(
          * @return Whether the app handled the link.
          */
         public fun onLinkClick(view: MarkdownView, uri: Uri): Boolean
+    }
+
+    /**
+     * Handles the taps on the images of a [MarkdownView] that are in no link.
+     *
+     * ```kotlin
+     * markdownView.setOnImageClickListener { _, image ->
+     *     startActivity(PhotoActivity.intent(this, image.source, image.alternativeText))
+     * }
+     * ```
+     */
+    public fun interface OnImageClickListener {
+        /**
+         * Runs on the main thread when the reader taps an image, also while its picture still loads.
+         *
+         * The [image] is the one that the finger landed on, also if the text changed before the
+         * finger lifted. A text from someone else can hold any address.
+         */
+        public fun onImageClick(view: MarkdownView, image: MarkdownImage)
     }
 
     /**
@@ -490,7 +522,7 @@ public class MarkdownView @JvmOverloads constructor(
         drawChanges(core)
         followWindow(core)
         core.startJob()
-        if (drawsText) images.follow(core, windowHeights())
+        if (drawsText) documentImages.follow(core, windowHeights())
         if (this.document === document) textSelection.follow(drawnHeights())
         return fits || !SkippedFrames.skip(this)
     }
@@ -533,17 +565,18 @@ public class MarkdownView @JvmOverloads constructor(
             if (isUnfinished) postInvalidateOnAnimation()
             cardScroll.drawBar(offsets, core.height, canvas)
         }
-        images.draw(core, canvas)
+        documentImages.draw(core, canvas, textTaps::markOf)
         canvas.restoreToCount(save)
     }
 
     /**
-     * Passes a touch on to the card, the link or the task under it and to what the app wants from a
-     * tap on the view.
+     * Passes a touch on to the card, the link, the image or the task under it and to what the app
+     * wants from a tap on the view.
      *
      * A touch that moves on a card or stops one is no tap, so it ends for the app. So does a tap on
-     * a link or a task, and a touch that moves away from one. A long press there still reaches the
-     * app. A touch that selects text goes to nobody else, apart from the clicks of a double tap.
+     * a link, an image or a task, and a touch that moves away from one. A long press there still
+     * reaches the app. A touch that selects text goes to nobody else, apart from the clicks of a
+     * double tap.
      */
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val isSelecting = textSelection.hasTouch
@@ -579,7 +612,7 @@ public class MarkdownView @JvmOverloads constructor(
     override fun performContextClick(): Boolean =
         super.performContextClick().also { if (it) textTaps.cancel() }
 
-    /** Ends a touch on a link or a task when the app disables the view or opens another screen. */
+    /** Ends a touch on a link and the like when the app disables the view or opens a screen. */
     override fun onCancelPendingInputEvents() {
         super.onCancelPendingInputEvents()
         textTaps.cancel()
@@ -662,7 +695,7 @@ public class MarkdownView @JvmOverloads constructor(
     /** Stops the animations of images while the reader cannot see the view. */
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
-        images.isVisible = isVisible
+        documentImages.isVisible = isVisible
     }
 
     /** Whether the view shows its text, which takes Android 12 and room beside the padding. */
@@ -676,6 +709,10 @@ public class MarkdownView @JvmOverloads constructor(
             val window = windowHeights()
             return core.places(window.top, window.bottom).cards
         }
+
+    /** The images on the screen and near it that have a box, as the latest frame placed them. */
+    internal val images: List<PlacedImage>
+        get() = documentImages.places
 
     /** Returns the card at a place in the view, or `null` when there is none. */
     internal fun cardAt(x: Float, y: Float): DocumentPlaces.Card? =
@@ -713,7 +750,7 @@ public class MarkdownView @JvmOverloads constructor(
     internal fun startOver() {
         cardScroll.reset()
         textSelection.leave()
-        images.startOver()
+        documentImages.startOver()
     }
 
     /** Moves the content of a card in the next frame. */
@@ -752,7 +789,7 @@ public class MarkdownView @JvmOverloads constructor(
         }
         placeBeforeLayout = null
         scrollAnchor.reset()
-        images.clear()
+        documentImages.clear()
         renderer = null
         isMeasured = false
         forceLayout()
