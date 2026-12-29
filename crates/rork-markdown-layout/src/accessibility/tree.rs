@@ -618,10 +618,10 @@ fn address_of(element: &TextElement, destination: Option<u32>) -> &[u8] {
 
 /// Returns a hash of what the part reads and of its kind.
 ///
-/// It leaves out the number of a list item, which changes when an item above it goes.
+/// It leaves out the number of a list item, which changes when an item above it goes, and the column
+/// of a cell, which changes when an edit adds one before it.
 fn text_hash(part: &AccessibilityPart, whole: &SelectedText<'_>) -> u64 {
     let mut units = slice(whole.text, &part.range);
-    let mut column = 0;
     let (kind, destination) = match part.kind {
         AccessibilityKind::Text => {
             let marker = units.iter().position(|&unit| unit == u16::from(b'\t'));
@@ -633,13 +633,7 @@ fn text_hash(part: &AccessibilityPart, whole: &SelectedText<'_>) -> u64 {
         AccessibilityKind::Formula => (FORMULA, None),
         AccessibilityKind::Link { destination } => (LINK, Some(destination)),
         AccessibilityKind::Image => (IMAGE, None),
-        AccessibilityKind::Cell {
-            column: index,
-            destination,
-        } => {
-            column = index;
-            (CELL, destination)
-        }
+        AccessibilityKind::Cell { destination, .. } => (CELL, destination),
     };
     let mut images = 0;
     for image in &whole.text.attachments[images_in(whole.text, &part.range)] {
@@ -650,7 +644,7 @@ fn text_hash(part: &AccessibilityPart, whole: &SelectedText<'_>) -> u64 {
     hash(
         kind,
         String::from_utf16_lossy(units).as_bytes(),
-        &[column.into(), images, hash(kind, address, &[])],
+        &[part.starts_item.into(), images, hash(kind, address, &[])],
     )
 }
 

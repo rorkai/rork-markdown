@@ -549,6 +549,21 @@ fn an_edited_text_keeps_the_numbers_of_the_parts_that_read_the_same() -> Result 
         );
         assert_eq!(read.focused == number, keeps, "{edited:?}");
     }
+    for (text, edited, focused) in [
+        (
+            "| a | b |\n| - | - |\n| c | d |",
+            "| n | a | b |\n| - | - | - |\n| m | c | d |",
+            "c",
+        ),
+        ("1. Water", "1. Water\n\nWater", "1. Water"),
+    ] {
+        let mut read = Read::new(text, true)?;
+        read.focus(focused)?;
+        let number = read.focused;
+        read.replace(edited);
+        assert_eq!(read.focused_words().as_deref(), Some(focused), "{edited:?}");
+        assert_eq!(read.focused, number, "{edited:?}");
+    }
     let mut read = Read::new(text, true)?;
     read.focus("Plan")?;
     read.replace("");
