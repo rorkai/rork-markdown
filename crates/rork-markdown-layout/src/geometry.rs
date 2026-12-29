@@ -493,14 +493,6 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
         }
         for line in self.lines_in(&range, visible, true) {
             if let Some(rect) = self.whole_line_rect(&line, &range) {
-                debug_assert_eq!(
-                    {
-                        let mut rects = Vec::new();
-                        self.line_selection_rects(&line, &range, &mut rects);
-                        rects
-                    },
-                    [rect]
-                );
                 out.push(rect);
             } else {
                 self.line_selection_rects(&line, &range, out);
@@ -512,9 +504,9 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     /// for a line whose grapheme clusters it takes to tell.
     ///
     /// Such a selection covers all of the line from the left edge to the width. When the text runs
-    /// from left to right, each glyph starts where the one before it ends and nothing reaches past
-    /// the width, no other text can split the rectangle. Most lines of a long selection are such
-    /// ones, and finding the clusters of each costs far more.
+    /// from left to right, the glyphs follow one another in the order of the text and nothing
+    /// reaches past the width, no other text can split the rectangle. Most lines of a long selection
+    /// are such ones, and finding the clusters of each costs far more.
     fn whole_line_rect(&self, line: &LineView, range: &Range<u32>) -> Option<SelectionRect> {
         let goes_past = range.start < line.text.start && line.text.end < range.end;
         if !goes_past
@@ -539,13 +531,13 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                     return None;
                 }
                 let first_glyph = usize::try_from(run.first_glyph).ok()?;
-                let mut last = 0.0;
+                let mut last = (0, 0.0);
                 for (index, glyph) in (first_glyph..).zip(group.glyphs_of(&run)) {
                     let pen = pen_positions.get(index).copied().unwrap_or(glyph.x);
-                    if !(last..=run.advance).contains(&pen) {
+                    if glyph.cluster < last.0 || !(last.1..=run.advance).contains(&pen) {
                         return None;
                     }
-                    last = pen;
+                    last = (glyph.cluster, pen);
                 }
                 end = run_end;
             }

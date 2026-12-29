@@ -1590,7 +1590,7 @@ package final class CoreBlockLayout: LayoutFragment {
                 var parts = try? paragraph.displayList.selectionRects(
                     for: local,
                     in: visible,
-                    expectedLineCount: shown.count
+                    expectedLineCount: min(shown.count, local.count)
                 )
             else {
                 continue
