@@ -47,7 +47,8 @@ export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$linkers/x86_64-linux-android$m
 LLD_VERSION=LLD CARGO_PROFILE_RELEASE_OPT_LEVEL=2 CARGO_ENCODED_RUSTFLAGS=$flags \
     cargo build --locked --release --package rork-markdown-android \
     --target aarch64-linux-android --target armv7-linux-androideabi --target x86_64-linux-android \
-    --target-dir "$build"
+    --target-dir "$build" \
+    --config 'profile.release.package.rork-markdown-math.opt-level="s"'
 
 copy() {
     mkdir -p "$libraries/$1"
