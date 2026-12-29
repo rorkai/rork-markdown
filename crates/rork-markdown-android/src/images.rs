@@ -1,6 +1,7 @@
 //! The images of a document, whose sizes and pictures come from the app.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use rork_markdown_layout::block_text::ImageRequest;
@@ -28,6 +29,12 @@ pub struct Images {
     loader: u32,
     /// The element whose images were read last.
     read: Option<(Arc<TextElement>, Arc<[Image]>)>,
+    /// The latest width and height of the box of each of these images, or `None` for one that shows
+    /// its alternative text.
+    boxes: Vec<Option<(f64, f64)>>,
+    /// The boxes that the screen shows for the element, by the records of their images, or `None` to
+    /// ask the app.
+    shown: Option<HashMap<usize, (f64, f64)>>,
 }
 
 impl Images {
@@ -36,7 +43,19 @@ impl Images {
         Self {
             sizes,
             loader,
-            read: None,
+            ..Self::default()
+        }
+    }
+
+    /// Returns images that keep the boxes on the screen and show their alternative texts without
+    /// one, for another layout of the same element.
+    ///
+    /// The app can know more about a size now than it did for the layout that shows.
+    pub fn with_shown_boxes(self, images: &[PlacedImage]) -> Self {
+        let boxes = images.iter().map(|image| (image.image.record, image.size));
+        Self {
+            shown: Some(boxes.collect()),
+            ..self
         }
     }
 
@@ -46,11 +65,12 @@ impl Images {
         if earlier.is_some_and(|(earlier, _)| Arc::ptr_eq(earlier, element)) {
             return;
         }
-        let images = if element.has_images {
+        let images: Arc<[Image]> = if element.has_images {
             Image::all_in(element).into()
         } else {
             Arc::default()
         };
+        self.boxes = vec![None; images.len()];
         self.read = Some((Arc::clone(element), images));
     }
 
@@ -63,14 +83,21 @@ impl Images {
     /// alternative text.
     ///
     /// `density` is the number of pixels in a density-independent pixel.
-    pub fn box_of(&self, request: &ImageRequest, density: f64) -> Option<(f64, f64)> {
+    pub fn box_of(&mut self, request: &ImageRequest, density: f64) -> Option<(f64, f64)> {
         let images = self.all();
         let index = images.binary_search_by_key(&request.record, |image| image.record);
-        let image = &images[index.ok()?];
-        self.sizes.box_of(image, request, density, || {
-            let bytes = ASKED_LINK.with_borrow_mut(|link| bytes(image, link));
-            callbacks::image_size(&bytes, request)
-        })
+        let index = index.ok()?;
+        let image = &images[index];
+        let size = if let Some(shown) = &self.shown {
+            shown.get(&image.record).copied()
+        } else {
+            self.sizes.box_of(image, request, density, || {
+                let bytes = ASKED_LINK.with_borrow_mut(|link| bytes(image, link));
+                callbacks::image_size(&bytes, request)
+            })
+        };
+        self.boxes[index] = size;
+        size
     }
 }
 
@@ -80,6 +107,8 @@ pub struct PlacedImage {
     pub image: Image,
     /// The number of the loader that sized the image, and that no other loader has.
     pub loader: u32,
+    /// The width and the height that the layout got for the box, before they are rounded.
+    pub size: (f64, f64),
     /// The box in whole pixels from the top left corner of the element.
     pub frame: Frame,
 }
@@ -93,8 +122,8 @@ impl PlacedImage {
         layout: &ElementLayout,
         groups: &[CheckedLineGroups<'_>],
     ) -> Box<[Self]> {
-        let loader = images.loader;
-        let images = images.all();
+        let known = images;
+        let images = known.all();
         let mut placed = Vec::new();
         if images.is_empty() {
             return Box::default();
@@ -110,7 +139,10 @@ impl PlacedImage {
                 let boxes = group.inline_boxes_of(&part);
                 for inline_box in boxes.filter(|inline_box| inline_box.is_attachment) {
                     let offset = inline_box.object_id;
-                    let Ok(index) = images.binary_search_by_key(&offset, |image| image.offset)
+                    let index = images.binary_search_by_key(&offset, |image| image.offset);
+                    let Some((index, size)) = index
+                        .ok()
+                        .and_then(|index| Some((index, known.boxes[index]?)))
                     else {
                         continue;
                     };
@@ -120,7 +152,8 @@ impl PlacedImage {
                     let height = f64::from(inline_box.height + inline_box.depth);
                     placed.push(Self {
                         image: images[index].clone(),
-                        loader,
+                        loader: known.loader,
+                        size,
                         frame: Frame {
                             left,
                             top,

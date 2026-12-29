@@ -29,7 +29,10 @@ pub struct KeptTexts {
     /// the frame that needed each one last.
     elements: Vec<(u64, u64, Arc<LaidOutElement>)>,
     /// The texts of elements, from the one that was asked for last.
-    texts: Vec<(Arc<TextElement>, Arc<BlockText>)>,
+    ///
+    /// The text of an element with images also depends on which of them have boxes, so it belongs to
+    /// the fragment with this serial number.
+    texts: Vec<(Arc<TextElement>, Option<u64>, Arc<BlockText>)>,
     frame: u64,
 }
 
@@ -65,14 +68,17 @@ impl<'a> SelectedTexts<'a> {
 
 impl LaidOutText for SelectedTexts<'_> {
     fn laid_out(&mut self, id: FragmentId) -> Option<Arc<LaidOutElement>> {
-        let serial = self.layout.fragment(id)?.serial;
+        let place = self.layout.fragment(id)?;
+        let serial = place.serial;
         let frame = self.kept.frame;
         let mut kept = self.kept.elements.iter_mut();
         if let Some((_, last_frame, element)) = kept.find(|(kept, ..)| *kept == serial) {
             *last_frame = frame;
             return Some(Arc::clone(element));
         }
-        let mut lines = Lines(self.elements);
+        let shown = &place.fragment.value;
+        let mut as_shown = self.elements.with_boxes_of(shown, self.layout.element(id)?);
+        let mut lines = Lines(as_shown.as_mut().unwrap_or(self.elements));
         let mut layouts = ElementLayouts::new(&mut lines);
         let element = Arc::new(self.layout.lay_out_again(id, &mut layouts)??);
         self.kept
@@ -83,21 +89,26 @@ impl LaidOutText for SelectedTexts<'_> {
 
     fn text(&mut self, id: FragmentId) -> Option<Arc<BlockText>> {
         let element = self.layout.element(id)?;
+        let place = self.layout.fragment(id);
+        let shown = place.as_ref().map(|place| &place.fragment.value);
+        let serial = place.as_ref().filter(|_| element.has_images);
+        let serial = serial.map(|place| place.serial);
         let kept = &mut self.kept.texts;
-        if let Some(index) = kept.iter().position(|(kept, _)| Arc::ptr_eq(kept, element)) {
-            kept[..=index].rotate_right(1);
-            return Some(Arc::clone(&kept[0].1));
-        }
-        let shown = self.layout.fragment(id);
-        let simplification = shown.map_or(Simplification::None, |place| {
-            place.fragment.value.simplification
+        let index = kept.iter().position(|(kept, kept_serial, _)| {
+            Arc::ptr_eq(kept, element) && *kept_serial == serial
         });
+        if let Some(index) = index {
+            kept[..=index].rotate_right(1);
+            return Some(Arc::clone(&kept[0].2));
+        }
+        let simplification = shown.map_or(Simplification::None, |shown| shown.simplification);
         let style = self.elements.document_style();
-        let mut layouts = ElementLayouts::new(self.elements);
+        let mut as_shown = shown.and_then(|shown| self.elements.with_boxes_of(shown, element));
+        let mut layouts = ElementLayouts::new(as_shown.as_mut().unwrap_or(self.elements));
         let text = layouts.text(element, &style, self.layout.width(), simplification)?;
         let text = Arc::new(text);
         kept.truncate(MOST_TEXTS - 1);
-        kept.insert(0, (Arc::clone(element), Arc::clone(&text)));
+        kept.insert(0, (Arc::clone(element), serial, Arc::clone(&text)));
         Some(text)
     }
 

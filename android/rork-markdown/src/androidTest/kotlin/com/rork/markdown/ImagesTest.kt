@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
@@ -17,14 +18,17 @@ import android.os.SystemClock
 import android.util.Size
 import android.view.MotionEvent
 import android.view.View
+import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.core.LayoutWorkers
 import com.rork.markdown.images.LoadedImage
 import com.rork.markdown.images.PlacedImage
+import com.rork.markdown.selection.SelectionUnit
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -261,6 +265,71 @@ internal class ImagesTest {
             screen.rest()
             assertEquals(emptyList(), screen.onScreen { loader.open })
             assertEquals(3, screen.onScreen { loader.loads.size })
+        }
+    }
+
+    /** The selection comes after the images in a frame, and the text can be gone by then. */
+    @Test
+    fun aLoaderCanCloseOrReplaceADocumentWithASelection() {
+        for (next in listOf(null, "Other text")) {
+            loader.onLoad = {}
+            val view = viewInWindow("Some words\n\n![](image)")
+            TestScreen(view).use { screen ->
+                screen.frame { view.document!!.core.selectEverything() }
+                screen.rest()
+                assertEquals("Some words", screen.onScreen { view.selectedText?.trim() })
+                loader.onLoad = {
+                    view.document!!.close()
+                    view.document = next?.let(::MarkdownDocument)
+                }
+                screen.frame { view.document!!.append("\n\n![](late)") }
+                screen.rest()
+                assertNull(screen.onScreen { view.selectedText })
+                assertEquals(emptyList(), screen.onScreen { loader.open })
+            }
+        }
+    }
+
+    /** The app can know the size of a picture that it did not know when the text was laid out. */
+    @Test
+    fun aSelectionLiesOnTheLinesOfTheScreen() = onMainThread {
+        val text = "Some words before ![Words](image) and some more words after the image"
+        for (first in listOf(null, Size(0, 0))) {
+            var size = first
+            val changing =
+                object : MarkdownImageLoader {
+                    override fun size(image: MarkdownImage, maxWidth: Int, lineHeight: Int) = size
+
+                    override fun load(image: MarkdownImage, target: MarkdownImageTarget) = null
+                }
+            val (areas, words) =
+                listOf(first, Size(300, 150)).map { next ->
+                    size = first
+                    val view = viewWith(text, changing).layoutAt()
+                    size = next
+                    val core = view.document!!.core
+                    core.selectEverything()
+                    val areas = core.selectionAreas(0, core.height, ByteArray(0))!!
+                    areas.frames + RectF(0f, 0f, areas.end.x.toFloat(), areas.end.bottom.toFloat()) to
+                        view.selectedText
+                }.unzip()
+            assertEquals(areas[0], areas[1])
+            assertEquals(words[0], words[1])
+        }
+    }
+
+    /** The text of the element changes with its image, and a selection finds the same words. */
+    @Test
+    fun aCopyHasAnImageAsTheTextDoes() = onMainThread {
+        val text = "Look at ![a bridge](bridge.jpg) here"
+        val view = viewWith(text).layoutAt()
+        val core = view.document!!.core
+        repeat(2) {
+            core.selectEverything()
+            assertEquals(text, view.selectedMarkdown)
+            assertEquals("Look at a bridge here", view.selectedText)
+            core.imageFailed("bridge.jpg")
+            view.layoutAt()
         }
     }
 
@@ -503,6 +572,10 @@ internal class ImagesTest {
         lateinit var view: MarkdownView
         onMainThread { view = viewWith(text, images) }
         return view
+    }
+
+    private fun CoreDocument.selectEverything() {
+        assertTrue(select(1f, 1f, SelectionUnit.DOCUMENT, ByteArray(0)))
     }
 
     private fun MarkdownView.boxes(): List<PlacedImage> =

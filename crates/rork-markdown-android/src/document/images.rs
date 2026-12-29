@@ -5,6 +5,7 @@ use std::ops::Range;
 use rork_markdown_layout::element_layout::ElementLayouts;
 use rork_markdown_layout::images::ImageSizes;
 
+use super::selection::KeptTexts;
 use super::{Document, count, text, with_document};
 use crate::call;
 use crate::drawing::whole;
@@ -64,6 +65,7 @@ impl Document {
             shown.elements.set_images(images);
             let mut elements = ElementLayouts::new(&mut shown.elements);
             let change = shown.layout.images_changed(&mut elements);
+            shown.kept = KeptTexts::default();
             shown.follow(change);
         }
     }

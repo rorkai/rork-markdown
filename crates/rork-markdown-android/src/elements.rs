@@ -151,6 +151,19 @@ impl Elements {
         self.style_fonts.images = images;
     }
 
+    /// Returns elements that lay out the images of an element in the boxes that its fragment shows,
+    /// or `None` when they do that already because there are no images.
+    pub fn with_boxes_of(&self, fragment: &Fragment, element: &TextElement) -> Option<Self> {
+        let images = self.style_fonts.images.as_ref();
+        if !element.has_images || (images.is_none() && fragment.images.is_empty()) {
+            return None;
+        }
+        let mut elements = self.clone();
+        let images = elements.style_fonts.images.take().unwrap_or_default();
+        elements.style_fonts.images = Some(images.with_shown_boxes(&fragment.images));
+        Some(elements)
+    }
+
     /// Returns whether the elements lay out in the fonts of a state and in some sizes.
     pub fn is_for(&self, fonts: &FontState, sizes: &Sizes) -> bool {
         Arc::ptr_eq(&self.fonts.state, &fonts.state) && *self.sizes() == *sizes
@@ -343,7 +356,7 @@ impl block_text::Host for StyleFonts {
     }
 
     fn image_size(&mut self, image: &ImageRequest) -> Option<(f64, f64)> {
-        self.images.as_ref()?.box_of(image, self.sizes.density)
+        self.images.as_mut()?.box_of(image, self.sizes.density)
     }
 
     fn measure(&mut self, text: &str, font: u16) -> Option<MeasuredLine> {
