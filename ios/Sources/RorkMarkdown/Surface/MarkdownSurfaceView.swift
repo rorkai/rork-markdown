@@ -5237,15 +5237,26 @@ private final class ScrollAnchor {
     /// cell back to the earlier one, and the pass would never end. If the cell has another index path in a
     /// later pass, the app has moved the row, and the place moves with it.
     private func stopMovingWithTextOfOtherView(in scrollView: UIScrollView) {
-        guard let viewWithText else {
-            return
-        }
-        let cell = viewWithText.enclosingCell as? UICollectionViewCell
-        let row = cell.flatMap { (scrollView as? UICollectionView)?.indexPath(for: $0) }
-        let isInOtherRow = followedRow != nil && row != nil && row != followedRow
-        if !viewWithText.ownsAnchor || isInOtherRow {
+        if let viewWithText,
+            !viewWithText.ownsAnchor || hasLeftFollowedRow(viewWithText, in: scrollView)
+        {
             self.viewWithText = nil
         }
+    }
+
+    /// Returns whether the views followed the row of a view off the screen and its cell shows another row
+    /// now.
+    private func hasLeftFollowedRow(
+        _ view: MarkdownSurfaceView,
+        in scrollView: UIScrollView
+    ) -> Bool {
+        guard let followedRow, let list = scrollView as? UICollectionView,
+            let cell = view.enclosingCell as? UICollectionViewCell,
+            let row = list.indexPath(for: cell)
+        else {
+            return false
+        }
+        return row != followedRow
     }
 
     /// Moves the place to where the text is after the view moved in its row, if the place moves
