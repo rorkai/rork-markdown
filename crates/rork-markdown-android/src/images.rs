@@ -1,5 +1,6 @@
 //! The images of a document, whose sizes and pictures come from the app.
 
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use rork_markdown_layout::block_text::ImageRequest;
@@ -10,6 +11,14 @@ use rork_markdown_layout::images::{Image, ImageSizes};
 
 use crate::callbacks;
 use crate::drawing::{self, Frame, whole};
+
+thread_local! {
+    /// The link around the image that this thread asked the app about last, which Kotlin keeps too.
+    static ASKED_LINK: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
+}
+
+/// The number that stands for the link of the image before in place of a length.
+const SAME_LINK: i32 = -2;
 
 /// The images of the element that is laid out, in a document that shows images.
 #[derive(Clone, Default)]
@@ -59,7 +68,8 @@ impl Images {
         let index = images.binary_search_by_key(&request.record, |image| image.record);
         let image = &images[index.ok()?];
         self.sizes.box_of(image, request, density, || {
-            callbacks::image_size(&bytes(image), request)
+            let bytes = ASKED_LINK.with_borrow_mut(|link| bytes(image, link));
+            callbacks::image_size(&bytes, request)
         })
     }
 }
@@ -128,8 +138,9 @@ impl PlacedImage {
     ///
     /// Every number starts with its highest byte and has 32 bits, except for the id of the block,
     /// which comes first and has 64. The offset of the image in the source text and the left, top,
-    /// right and bottom edge of its box follow, and then its [`bytes`].
-    pub fn write(&self, block: u64, top: f64, to: &mut Vec<u8>) {
+    /// right and bottom edge of its box follow, and then its [`bytes`]. `link` is the link around the
+    /// image that was added before.
+    pub fn write(&self, block: u64, top: f64, link: &mut Option<Arc<str>>, to: &mut Vec<u8>) {
         to.extend(block.to_be_bytes());
         to.extend(self.image.offset.to_be_bytes());
         let frame = self.frame;
@@ -137,7 +148,7 @@ impl PlacedImage {
         for edge in [frame.left, top + frame.top, frame.right, top + frame.bottom] {
             to.extend(whole(edge).to_be_bytes());
         }
-        to.extend(bytes(&self.image));
+        to.extend(bytes(&self.image, link));
     }
 }
 
@@ -147,20 +158,33 @@ impl PlacedImage {
 /// alternative text and the destination of the link follow. Each starts with the number of its bytes
 /// in UTF-8, which has 32 bits and starts with its highest byte. The number is -1 for a text that
 /// the image does not have.
-fn bytes(image: &Image) -> Vec<u8> {
+///
+/// A link can hold many images and have a long destination, so only the first of them brings it. The
+/// others have [`SAME_LINK`] there. `link` is the link that the reader got last.
+fn bytes(image: &Image, link: &mut Option<Arc<str>>) -> Vec<u8> {
     let mut bytes = vec![image.is_alone.into()];
+    let destination = image.link_destination.as_ref();
+    let is_same_link = destination
+        .zip(link.as_ref())
+        .is_some_and(|(destination, link)| Arc::ptr_eq(destination, link));
     let texts = [
         Some(&*image.source),
         image.title.as_deref(),
         Some(&*image.alternative_text),
-        image.link_destination.as_deref(),
+        destination.map(|destination| &**destination),
     ];
-    for text in texts {
+    let count = if is_same_link { 3 } else { 4 };
+    for text in &texts[..count] {
         let length = text.map_or(-1, |text| i32::try_from(text.len()).unwrap_or(0));
         bytes.extend(length.to_be_bytes());
         if let Some(text) = text.filter(|_| length > 0) {
             bytes.extend(text.as_bytes());
         }
+    }
+    if is_same_link {
+        bytes.extend(SAME_LINK.to_be_bytes());
+    } else if destination.is_some() {
+        *link = destination.cloned();
     }
     bytes
 }

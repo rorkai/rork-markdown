@@ -69,16 +69,27 @@ internal class ImagesTest {
 
     @Test
     fun theAppGetsWhatTheTextSaysAboutAnImage() = onMainThread {
-        val view = brightView().apply { imageLoader = loader }
-        view.document = MarkdownDocument("[![A *red* bridge](a\\)b \"At dawn\")](/trip) ![](b)")
-        val images = view.layoutAt().boxes().map { it.image }
-        assertEquals(
+        val asked = mutableListOf<MarkdownImage>()
+        val images =
+            object : MarkdownImageLoader {
+                override fun size(image: MarkdownImage, maxWidth: Int, lineHeight: Int): Size? {
+                    asked += image
+                    return null
+                }
+
+                override fun load(image: MarkdownImage, target: MarkdownImageTarget) = null
+            }
+        val link = "[![A *red* bridge](a\\)b \"At dawn\") ![](b)](/trip)"
+        val view = viewWith("$link ![](c) [![](d)](/map)", images).layoutAt()
+        val expected =
             listOf(
                 MarkdownImage("a)b", "A red bridge", "At dawn", "/trip"),
-                MarkdownImage("b", ""),
-            ),
-            images,
-        )
+                MarkdownImage("b", "", linkDestination = "/trip"),
+                MarkdownImage("c", ""),
+                MarkdownImage("d", "", linkDestination = "/map"),
+            )
+        assertEquals(expected, view.boxes().map { it.image })
+        assertEquals(expected, asked.distinct())
     }
 
     @Test

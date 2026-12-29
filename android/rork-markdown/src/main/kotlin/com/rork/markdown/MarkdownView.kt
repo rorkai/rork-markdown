@@ -219,7 +219,7 @@ public class MarkdownView @JvmOverloads constructor(
             if (value == field) return
             field = value
             images.clear()
-            if (document?.core?.setImageLoader(value) == true) onTextChanged()
+            if (document?.core?.setImageLoader(field) == true) onTextChanged()
             invalidate()
         }
 

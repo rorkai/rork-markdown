@@ -78,6 +78,7 @@ impl Document {
     fn image_places(&self, heights: Range<f64>) -> Vec<u8> {
         let mut images = Vec::new();
         let mut found = 0;
+        let mut link = None;
         if let Some(shown) = &self.shown {
             for place in shown.layout.fragments(heights.clone()) {
                 let top = f64::from(whole(place.top));
@@ -85,7 +86,7 @@ impl Document {
                 for image in images_there.filter(|image| image.loader == self.image_loader) {
                     let frame = image.frame;
                     if top + frame.top < heights.end && top + frame.bottom > heights.start {
-                        image.write(place.id.block, place.top, &mut images);
+                        image.write(place.id.block, place.top, &mut link, &mut images);
                         found += 1;
                     }
                 }
