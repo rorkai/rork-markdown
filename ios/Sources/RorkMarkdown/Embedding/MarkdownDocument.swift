@@ -1,4 +1,5 @@
 public import CoreGraphics
+import UIKit
 
 /// One Markdown text and its layout, which an app keeps for a row of a list.
 ///
@@ -6,9 +7,10 @@ public import CoreGraphics
 /// the text out again. A ``Markdown`` view created with ``Markdown/init(_:)`` shows it.
 ///
 /// The view gives the document its width and its look. The text wraps at the width of the view, and
-/// the fonts, colors and renderers are those of the view's environment. A view with another width or
-/// look lays the document out again, so only one view at a time can show it. A document that no view
-/// has shown holds only its text. It has no height, and appending to it parses nothing. If a host
+/// the fonts, colors and renderers are those of the view's environment. A document has one of each,
+/// so one view at a time shows it. If several views in a window have the document, the one that got
+/// it last shows it. The others keep their height and turn empty until that view goes away. A
+/// document that no view has shown holds only its text. It has no height, and appending to it parses nothing. If a host
 /// needs the height before the view exists, it calls ``prepareLayout(width:theme:imageRenderer:)``.
 ///
 /// The document calls ``layoutChangeHandler`` in the run-loop turn that changes its height. A host
@@ -27,6 +29,18 @@ public import CoreGraphics
 
     /// What the latest view gave the document, or `nil` before the first one.
     package private(set) var appearance: DocumentAppearance?
+
+    /// A view that has the document.
+    private struct View {
+        weak var surface: MarkdownSurfaceView?
+    }
+
+    /// The views in windows that have the document, in the order in which they got it.
+    private var views: [View] = []
+
+    /// The view that shows the document, or one outside a window that prepares it for its first
+    /// frame.
+    private weak var shownView: MarkdownSurfaceView?
 
     /// The text until ``storage`` holds it.
     private var textBeforeLayout: String
@@ -175,11 +189,65 @@ public import CoreGraphics
         layout.setImageRenderer(appearance.imageRenderer)
     }
 
+    /// Makes a view the one that shows the document, unless that is another one.
+    ///
+    /// In a window, only the view that got the document last can show it. Outside a window, a view can
+    /// do so while no other view has the document, to prepare it for its first frame.
+    ///
+    /// - Returns: Whether the view shows the document.
+    func startShowing(in view: MarkdownSurfaceView) -> Bool {
+        let isFree = frontView == nil && (shownView == nil || shownView === view)
+        guard view.window == nil ? isFree : frontView === view else {
+            return false
+        }
+        shownView = view
+        return true
+    }
+
+    /// The view in a window that got the document last.
+    private var frontView: MarkdownSurfaceView? {
+        views.last { $0.surface != nil }?.surface
+    }
+
+    /// Lets a view in a window show the document, and turns the view that showed it empty.
+    func bringToFront(_ view: MarkdownSurfaceView) {
+        views.removeAll { $0.surface == nil || $0.surface === view }
+        views.append(View(surface: view))
+        if let shownView, shownView !== view {
+            shownView.letGoOfDocument()
+        }
+        shownView = view
+    }
+
+    /// Lets the view that had the document before show it again after a view has left its window.
+    func viewDidLeaveWindow(_ view: MarkdownSurfaceView) {
+        views.removeAll { $0.surface == nil || $0.surface === view }
+        guard let frontView, shownView === view else {
+            return
+        }
+        view.letGoOfDocument()
+        shownView = frontView
+        frontView.showDocument()
+    }
+
+    /// Forgets a view that got another document or none.
+    func remove(_ view: MarkdownSurfaceView) {
+        views.removeAll { $0.surface == nil || $0.surface === view }
+        if shownView === view {
+            shownView = frontView
+            frontView?.showDocument()
+        }
+    }
+
     /// Gives the document the width and the theme that its view will have.
     ///
     /// A host that sizes a row before its view exists calls it, and the document then has a height.
     /// Call it again for every document when the rows change their width or the reader changes the
     /// text size. A call with the values that the document has does nothing.
+    ///
+    /// The call takes no renderers of code blocks. The document keeps those that a view gave it, and
+    /// before the first view it has none. A block that a renderer draws has the height of the built-in
+    /// block until a view measures it, so the height of the document can change when it first shows.
     ///
     /// - Parameters:
     ///   - width: The width in points that the text wraps at.

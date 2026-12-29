@@ -70,6 +70,59 @@ func documentTakesWidthAndLookFromItsView() async throws {
     #expect(document.height > narrow)
 }
 
+/// Lays out the views of a window and commits their frames until nothing is left to do.
+@MainActor
+private func settle(_ window: UIWindow, _ document: MarkdownDocument) async {
+    for _ in 0..<20 {
+        window.layoutIfNeeded()
+        CATransaction.flush()
+        await document.storage?.layout.waitForLayout()
+    }
+}
+
+@MainActor
+@Test("The view that came last shows a document, and the one before shows it again after that")
+func oneViewAtATimeShowsADocument() async throws {
+    let document = MarkdownDocument("A first step that wraps when the view is narrow")
+    let window = try makeWindow()
+    window.isHidden = false
+    let hosts = [300, 120].map { width in
+        let host = UIHostingController(rootView: Markdown(document))
+        host.view.frame = CGRect(x: 0, y: 0, width: width, height: 400)
+        return host
+    }
+    window.addSubview(hosts[0].view)
+    await settle(window, document)
+    let first = try #require(markdownSurface(in: hosts[0].view))
+    let wideHeight = document.height
+    let layout = try #require(document.storage?.layout)
+    var changes = 0
+    layout.onChange = { _ in
+        changes += 1
+        if changes == 200 {
+            hosts[1].view.removeFromSuperview()
+        }
+    }
+
+    window.addSubview(hosts[1].view)
+    await settle(window, document)
+    let second = try #require(markdownSurface(in: hosts[1].view))
+    #expect(changes < 20, "The two views changed the document \(changes) times.")
+    #expect(document.width == 120 && document.height > wideHeight)
+    #expect(second.layout === layout && first.layout == nil)
+    #expect(first.height(forProposedWidth: 300) == wideHeight)
+
+    hosts[0].rootView = Markdown(document)
+    first.setNeedsLayout()
+    await settle(window, document)
+    #expect(second.layout === layout && first.layout == nil, "An update took the document back.")
+
+    hosts[1].view.removeFromSuperview()
+    await settle(window, document)
+    #expect(first.layout === layout && second.layout == nil)
+    #expect(document.width == 300 && document.height == wideHeight)
+}
+
 @MainActor
 @Test("A document that no view has shown keeps the text that arrives and whether it is final")
 func documentKeepsTextUntilAViewShowsIt() {

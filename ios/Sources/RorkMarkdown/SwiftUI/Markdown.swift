@@ -235,15 +235,21 @@ private struct MarkdownSurface: UIViewRepresentable {
         let scrollAdjustment = context.environment.markdownScrollAdjustment
         view.leavesEndToHost = scrollAdjustment.leavesEndToHost
         view.keepsVisibleContentInPlace = scrollAdjustment.keepsScrollPosition
-        let document = context.coordinator.update(content, environment: context.environment)
-        if view.layout !== document.layout {
-            view.layout = document.layout
+        view.appearance = context.coordinator.appearance(in: context.environment)
+        let document = context.coordinator.document(for: content, in: context.environment)
+        let hasDocument = view.document === document
+        view.document = document
+        view.showDocument()
+        if hasDocument, case .text(let text, let isComplete) = content {
+            document.update(text: text, isComplete: isComplete)
         }
         view.setRendererEnvironment(Self.rendererEnvironment(from: context.environment))
         view.allowsTextSelection = context.environment.markdownAllowsTextSelection
         view.editMenu = context.environment.markdownEditMenu
-        view.taskResponder = context.environment.markdownTaskAction.map {
-            TaskResponder(document: document, taskAction: $0)
+        view.taskResponder = document.storage.flatMap { storage in
+            context.environment.markdownTaskAction.map {
+                TaskResponder(document: storage, taskAction: $0)
+            }
         }
         view.showsLinkPreviews = context.environment.markdownLinkPreviewBehavior == .enabled
         view.fadesNewContent = context.environment.markdownContentTransition.fadesNewContent
@@ -267,7 +273,7 @@ private struct MarkdownSurface: UIViewRepresentable {
     ) -> CGSize? {
         uiView.keepHeightsOffScreenDuringWidthAnimation()
         guard let width = proposal.width, width.isFinite, width > 0,
-            let height = context.coordinator.height(forProposedWidth: width)
+            let height = uiView.height(forProposedWidth: width)
         else {
             return nil
         }
@@ -290,47 +296,38 @@ private final class MarkdownSurfaceCoordinator {
     /// Whether ``document`` belongs to the app and not to the view.
     private var showsDocumentOfApp = false
 
-    /// Returns the height of the document at a width that SwiftUI proposes, or `nil` before the
-    /// view shows content.
-    ///
-    /// - Parameter width: The proposed width in points.
-    /// - Returns: The height in points.
-    func height(forProposedWidth width: CGFloat) -> CGFloat? {
-        document?.storage?.layout.height(forProposedWidth: width)
-    }
-
-    /// Shows new content and returns the text and the layout that hold it.
-    func update(_ content: MarkdownContent, environment: EnvironmentValues) -> DocumentStorage {
+    /// Returns the document for new content, which is the earlier one if it can take the content.
+    func document(
+        for content: MarkdownContent,
+        in environment: EnvironmentValues
+    ) -> MarkdownDocument {
         openURL = environment.openURL
-        let appearance = appearance(in: environment)
         switch content {
         case .document(let document):
             self.document = document
             showsDocumentOfApp = true
-            return document.setAppearance(appearance)
+            return document
         case .text(let text, let isComplete):
-            guard let document, !showsDocumentOfApp,
+            if let document, !showsDocumentOfApp,
                 document.mathDelimiters == environment.markdownMathDelimiters
-            else {
-                let document = MarkdownDocument(
-                    text,
-                    isComplete: isComplete,
-                    mathDelimiters: environment.markdownMathDelimiters
-                )
-                self.document = document
-                showsDocumentOfApp = false
-                return document.setAppearance(appearance)
+            {
+                return document
             }
-            let storage = document.setAppearance(appearance)
-            document.update(text: text, isComplete: isComplete)
-            return storage
+            let document = MarkdownDocument(
+                text,
+                isComplete: isComplete,
+                mathDelimiters: environment.markdownMathDelimiters
+            )
+            self.document = document
+            showsDocumentOfApp = false
+            return document
         }
     }
 
     /// Returns the look that the environment gives a document.
     ///
     /// The styles run again only after a value that they depend on changed.
-    private func appearance(in environment: EnvironmentValues) -> DocumentAppearance {
+    func appearance(in environment: EnvironmentValues) -> DocumentAppearance {
         let inputs = MarkdownStyleInputs(environment)
         let current = inputs == self.inputs ? style : nil
         let style = current ?? SharedLayoutStyle.of(MarkdownTheme(inputs))
