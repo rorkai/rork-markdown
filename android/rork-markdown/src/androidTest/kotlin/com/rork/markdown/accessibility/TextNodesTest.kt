@@ -6,6 +6,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.text.Spanned
+import android.text.style.ClickableSpan
 import android.text.style.LocaleSpan
 import android.util.Size
 import android.view.MotionEvent
@@ -17,6 +18,7 @@ import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownImage
 import com.rork.markdown.MarkdownImageLoader
 import com.rork.markdown.MarkdownImageTarget
+import com.rork.markdown.MarkdownTask
 import com.rork.markdown.MarkdownView
 import com.rork.markdown.R
 import com.rork.markdown.TestScreen
@@ -202,6 +204,24 @@ internal class TextNodesTest {
             assertEquals(listOf("bridge.png"), screen.onScreen { images.toList() })
             screen.onScreen { view.isEnabled = false }
             assertFalse(task.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        }
+    }
+
+    /** A service opens a link from a list of links by the span in the text of its node. */
+    @Test
+    fun aTaskWithOnlyALinkedImageIsCheckedAndItsLinkOpensToo() {
+        val view = viewInWindow("- [ ] [![Photo](photo.png)](/photo)") { imageLoader = SmallImages }
+        TestScreen(view).use { screen ->
+            val tasks = mutableListOf<MarkdownTask>()
+            val link = screen.stops().single()
+            assertTrue(link.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            assertEquals(listOf("/photo"), screen.onScreen { addresses.toList() })
+            screen.onScreen { view.setOnTaskClickListener { _, task -> tasks += task } }
+            assertTrue(link.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            assertEquals(2 until 5, screen.onScreen { tasks.single().markerRange })
+            val text = link.text as Spanned
+            text.getSpans(0, text.length, ClickableSpan::class.java).single().onClick(view)
+            assertEquals(listOf("/photo", "/photo"), screen.onScreen { addresses.toList() })
         }
     }
 

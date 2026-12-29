@@ -72,6 +72,14 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     /** The stop that the reader goes through by letters or words, and the offset in what it says. */
     private var cursor: Pair<Int, Int>? = null
 
+    /**
+     * The links that a screen reader found, by the number of their stop.
+     *
+     * TalkBack opens a link from its list of links by the span that it got with the node, so a node
+     * has the same span each time.
+     */
+    private val links = HashMap<Int, ClickableSpan>()
+
     private val core: CoreDocument?
         get() = view.document?.core?.takeIf { view.drawsText }
 
@@ -79,6 +87,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     fun leave() {
         firstId += lastNumber + 1
         lastNumber = -1
+        links.clear()
         forgetFocus()
         onChanged()
     }
@@ -184,6 +193,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         stops = found
         focused = found.focused
         lastNumber = max(lastNumber, found.last)
+        links.keys.removeAll { found.index(it) == null }
         return found
     }
 
@@ -282,10 +292,10 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             isChecked = stop.isChecked
         }
         if (stop.destination != null) {
-            text = words.asLink(stop.destination)
+            text = words.asLink(number)
             extras.putCharSequence(ROLE, view.context.getString(R.string.markdown_link))
         }
-        if (reacts(stop, place)) {
+        if (clickOn(stop, place) != null) {
             isClickable = true
             addAction(AccessibilityAction.ACTION_CLICK)
         }
@@ -409,28 +419,28 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         return true
     }
 
-    /** Returns whether a click on a stop does something, as a tap on its text would. */
-    private fun reacts(stop: TextStop, place: Place): Boolean =
-        view.isEnabled &&
-            when {
-                stop.destination != null -> true
-                stop.markerStart != null -> taps.taskListener != null
-                stop.kind == TextStop.Kind.IMAGE -> imageAt(place) != null
-                else -> false
-            }
-
-    private fun imageAt(place: Place) =
-        taps.imageAt(place.frame.exactCenterX(), place.frame.exactCenterY())
+    /**
+     * Returns what a click on a stop does, as a tap on its text would, or `null` for nothing.
+     *
+     * A task can have nothing but a link or an image. The click then checks the task, and TalkBack
+     * opens the link from its list of links.
+     */
+    private fun clickOn(stop: TextStop, place: Place): (() -> Unit)? {
+        if (!view.isEnabled) return null
+        if (stop.markerStart != null && taps.taskListener != null) {
+            return { taps.checkTask(stop.markerStart) }
+        }
+        if (stop.destination != null) return { taps.openLink(stop.destination) }
+        if (stop.kind != TextStop.Kind.IMAGE) return null
+        val image = taps.imageAt(place.frame.exactCenterX(), place.frame.exactCenterY())
+        return image?.let { { taps.openImage(it) } }
+    }
 
     private fun click(number: Int): Boolean {
         val stop = stop(number) ?: return false
         val place = place(number) ?: return false
-        if (!reacts(stop, place)) return false
-        when {
-            stop.destination != null -> taps.openLink(stop.destination)
-            stop.markerStart != null -> taps.checkTask(stop.markerStart)
-            else -> imageAt(place)?.let(taps::openImage)
-        }
+        val click = clickOn(stop, place) ?: return false
+        click()
         send(number, AccessibilityEvent.TYPE_VIEW_CLICKED)
         return true
     }
@@ -503,14 +513,17 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     }
 
     /** Marks a text as a link, so that a screen reader finds it when the reader looks for links. */
-    private fun CharSequence.asLink(destination: String): CharSequence {
-        val link = SpannableString(this)
-        val span =
-            object : ClickableSpan() {
-                override fun onClick(widget: View) = taps.openLink(destination)
-            }
-        link.setSpan(span, 0, link.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        return link
+    private fun CharSequence.asLink(number: Int): CharSequence {
+        val text = SpannableString(this)
+        val link = links.getOrPut(number) { Link(number) }
+        text.setSpan(link, 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return text
+    }
+
+    private inner class Link(private val number: Int) : ClickableSpan() {
+        override fun onClick(widget: View) {
+            if (view.isEnabled) stop(number)?.destination?.let(taps::openLink)
+        }
     }
 
     private companion object {
