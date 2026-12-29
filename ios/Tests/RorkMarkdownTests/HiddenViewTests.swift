@@ -1,3 +1,4 @@
+import SwiftUI
 import Testing
 import UIKit
 
@@ -10,6 +11,8 @@ import UIKit
 @MainActor
 struct HiddenViewTests {
     /// The app hides the view itself, the view around it, or the one around that.
+    ///
+    /// It shows the view again in the frame of the scroll or in the one after it.
     @Test(
         "A hidden view off screen takes no layout pass for a scroll and shows its text once it is back",
         arguments: [0, 1, 2]
@@ -19,14 +22,17 @@ struct HiddenViewTests {
         let surface = try #require(list.firstSurface)
         let views = Array(sequence(first: surface as UIView, next: \.superview).prefix(3))
         let hidden = views[depth]
-        hidden.isHidden = true
-        list.scroll(to: 6_000)
-        #expect(!list.asksForLayoutPass(of: surface))
+        for showsWithScroll in [true, false] {
+            hidden.isHidden = true
+            list.scroll(to: 6_000)
+            #expect(!list.asksForLayoutPass(of: surface))
 
-        list.scroll(to: 40)
-        hidden.isHidden = false
-        CATransaction.flush()
-        #expect(showsTextOnScreen(surface))
+            hidden.isHidden = !showsWithScroll
+            list.scroll(to: 40, frames: 1)
+            hidden.isHidden = false
+            CATransaction.flush()
+            #expect(showsTextOnScreen(surface))
+        }
     }
 
     @Test("A hidden view measures the text that its document gets")
@@ -63,7 +69,7 @@ struct HiddenViewTests {
         for _ in 0..<3 {
             list.scroll(to: 6_000)
             #expect(!list.asksForLayoutPass(of: surface))
-            list.scroll(to: 40)
+            list.scroll(to: 40, frames: 1)
             #expect(showsTextOnScreen(try #require(list.firstSurface)))
         }
     }
@@ -119,10 +125,10 @@ private struct HeldLink {
     }
 }
 
-/// A collection view with a document in its first row and plain rows below it.
+/// A collection view with a document in its first row, a short one far below it, and plain rows.
 ///
-/// Only the first row uses the cell with the document, so UIKit hides the cell when the row leaves the
-/// screen and gives it to the row again.
+/// Only the first row uses its kind of cell, so UIKit hides the cell when the row leaves the screen and
+/// gives it to the row again.
 @MainActor
 private final class NoteList {
     static let text =
@@ -136,6 +142,9 @@ private final class NoteList {
         let labels: [String?]
         let elementFrames: [CGRect]
     }
+
+    /// The row of the short document, which is on screen at the content offset 6,000.
+    private static let shortRow = 90
 
     private let window: UIWindow
     private let view: UICollectionView
@@ -156,6 +165,10 @@ private final class NoteList {
             cell.markdownView.document = document
         }
         let row = UICollectionView.CellRegistration<UICollectionViewListCell, Int> { cell, _, row in
+            guard row != Self.shortRow else {
+                cell.contentConfiguration = UIHostingConfiguration { Markdown("A short note") }
+                return
+            }
             var content = cell.defaultContentConfiguration()
             content.text = "Row \(row)"
             cell.contentConfiguration = content
@@ -171,22 +184,22 @@ private final class NoteList {
         snapshot.appendSections([0])
         snapshot.appendItems(Array(0..<200))
         await source.apply(snapshot, animatingDifferences: false)
-        for _ in 0..<30 where !rowFits {
+        for _ in 0..<300 where !isReady {
             window.layoutIfNeeded()
             await firstSurface?.layout?.waitForLayout()
             CATransaction.flush()
             await showFrames(1)
         }
-        try #require(rowFits)
+        try #require(isReady)
     }
 
-    /// Whether the first row has the exact height of its document.
-    private var rowFits: Bool {
+    /// Whether the first row shows its text and has the exact height of its document.
+    private var isReady: Bool {
         guard let surface = firstSurface, surface.layout?.isHeightEstimated == false else {
             return false
         }
-        return surface.bounds.height > 0
-            && surface.bounds.height == surface.intrinsicContentSize.height
+        return surface.bounds.height == surface.intrinsicContentSize.height
+            && showsTextOnScreen(surface)
     }
 
     var firstMarkdownView: MarkdownView? {
@@ -201,11 +214,11 @@ private final class NoteList {
         view.subviews.lazy.compactMap { $0 as? NoteCell }.first
     }
 
-    /// Scrolls in steps, each of them in a frame of its own.
-    func scroll(to offset: CGFloat) {
+    /// Scrolls to a content offset in a number of frames.
+    func scroll(to offset: CGFloat, frames: Int = 10) {
         let start = view.contentOffset.y
-        for step in 1...10 {
-            view.contentOffset.y = start + (offset - start) * CGFloat(step) / 10
+        for frame in 1...frames {
+            view.contentOffset.y = start + (offset - start) * CGFloat(frame) / CGFloat(frames)
             CATransaction.flush()
         }
     }
@@ -232,8 +245,12 @@ private final class NoteList {
 }
 
 /// A cell that sizes itself by its Markdown view, as in the guide for UIKit.
+///
+/// It has no safe area, because a view under the status bar does not compare its height with its row.
 private final class NoteCell: UICollectionViewCell {
     let markdownView = MarkdownView()
+
+    override var safeAreaInsets: UIEdgeInsets { .zero }
 
     override init(frame: CGRect) {
         super.init(frame: frame)

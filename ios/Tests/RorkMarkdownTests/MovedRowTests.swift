@@ -145,6 +145,22 @@ func movedViewShowsItsTextInTheSameCommit(adjustsScroll: Bool) async throws {
 
 @MainActor
 @Test(
+    "A cell off screen that a scroll view moves after a scroll shows its text in the same commit",
+    arguments: [true, false]
+)
+func cellMovedAfterAScrollShowsItsTextInTheSameCommit(adjustsScroll: Bool) async throws {
+    let distant = try await DistantCell(adjustsScroll: adjustsScroll)
+    await distant.moveCell(to: -2 * distant.cell.frame.height)
+
+    distant.scrollView.contentOffset.y += 10
+    distant.cell.frame.origin.y = 0
+    CATransaction.flush()
+
+    #expect(showsTextOnScreen(distant.surface))
+}
+
+@MainActor
+@Test(
     "A cell that moves its view without a layout pass of the view shows the text",
     arguments: [true, false]
 )
