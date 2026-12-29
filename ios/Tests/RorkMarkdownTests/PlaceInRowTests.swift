@@ -130,9 +130,46 @@ struct PlaceInRowTests {
         let distance = try #require(await list.distanceAtTheStartOfATurn())
         #expect(abs(distance) < 1)
     }
+
+    /// The reader is in the message, at its end and in a document.
+    @Test(
+        "The first frame of a turn shows all that a row holds at its new place in the row",
+        arguments: [0.5, 0.9, 1.2]
+    )
+    func contentOfRowsStartsATurnAtItsPlace(part: CGFloat) async throws {
+        let list = try await ListOfMessages(paragraphs: 1, hasTables: true)
+        await list.scroll(toPart: part)
+        list.scrollTablesToEnd()
+        for _ in 0..<2 {
+            let distance = try #require(await list.distanceOfContentAtTheStartOfATurn())
+            #expect(distance < 1)
+        }
+    }
+
+    @Test("A motion that an app repeats in a row goes on if a turn begins in the same moment")
+    func repeatedMotionGoesOnInATurn() async throws {
+        let list = try await ListOfMessages()
+        await list.scroll(toPart: 0.5)
+        let dot = UIView(frame: CGRect(x: 0, y: 20, width: 8, height: 8))
+        let motion = CABasicAnimation(keyPath: "position")
+        motion.isAdditive = true
+        motion.fromValue = CGPoint(x: 0, y: 6)
+        motion.toValue = CGPoint.zero
+        motion.duration = 1
+        motion.repeatDuration = 3_600
+        await list.turn(isAnimated: true) { list in
+            list.view.visibleCells.first?.addSubview(dot)
+            UIView.animate(withDuration: 1, delay: 0, options: [.repeat, .autoreverse]) {
+                dot.center.y -= 6
+            }
+            dot.layer.add(motion, forKey: "motion")
+        }
+        #expect(dot.layer.additiveAnimations(of: "position").count == 2)
+    }
 }
 
-/// A collection view with a long message without Markdown between documents.
+/// A collection view with a long message without Markdown between documents that have a line of text
+/// below them.
 @MainActor
 private final class ListOfMessages {
     private static var count = 0
@@ -146,6 +183,7 @@ private final class ListOfMessages {
     var message = ListOfMessages.message(paragraphs: 9)
     private let window: UIWindow
     private let barHeight: CGFloat
+    private let hasTables: Bool
 
     /// The text of the documents.
     ///
@@ -159,9 +197,11 @@ private final class ListOfMessages {
     /// - Parameters:
     ///   - paragraphs: The number of paragraphs in each document.
     ///   - barHeight: The height of the bar that covers its top in portrait.
+    ///   - hasTables: Whether a table view that scrolls is below each document.
     /// - Throws: The error of ``makeWindow()``.
-    init(paragraphs: Int = 6, barHeight: CGFloat = 0) async throws {
+    init(paragraphs: Int = 6, barHeight: CGFloat = 0, hasTables: Bool = false) async throws {
         self.barHeight = barHeight
+        self.hasTables = hasTables
         Self.count += 1
         let number = Self.count * 10
         texts = (0..<Self.rowCount).map {
@@ -203,7 +243,13 @@ private final class ListOfMessages {
                 if row == Self.row {
                     Text(message)
                 } else {
-                    Markdown(texts[row])
+                    VStack(alignment: .leading, spacing: 8) {
+                        Markdown(texts[row])
+                        Text("Read at noon")
+                        if hasTables {
+                            VisitTable().frame(height: 200)
+                        }
+                    }
                 }
             }
             .font(.body)
@@ -264,6 +310,17 @@ private final class ListOfMessages {
             view.contentOffset.y = frame.minY + part * frame.height - view.contentInset.top
         }
         await settle()
+    }
+
+    func scrollTablesToEnd() {
+        var views: [UIView] = [view]
+        while let view = views.popLast() {
+            views += view.subviews
+            if let table = view as? UITableView {
+                let end = IndexPath(row: VisitTable.rowCount - 1, section: 0)
+                table.scrollToRow(at: end, at: .bottom, animated: false)
+            }
+        }
     }
 
     /// The rows on screen, by the numbers that they had at first.
@@ -327,11 +384,7 @@ private final class ListOfMessages {
     /// Starts a turn with an animation and returns how far above or below its place after the turn the
     /// message is at first, or `nil` if it is not on screen.
     func distanceAtTheStartOfATurn() async -> CGFloat? {
-        UIView.animate(withDuration: 3_600) {
-            self.takeNewSize { _ in }
-        }
-        CATransaction.flush()
-        await mainRunLoopSleeps(times: 1)
+        await startTurn()
         let cell = view.cellForItem(at: IndexPath(item: Self.row, section: 0))
         guard let message = cell?.layer.presentation(), let list = view.layer.presentation() else {
             return nil
@@ -342,10 +395,42 @@ private final class ListOfMessages {
         return frameOfMessage.map { start - ($0.minY - view.bounds.minY) }
     }
 
+    /// Starts a turn with an animation and returns the largest distance between the place where the
+    /// first frame shows something in a row and the place that the layout has given it, or `nil` if no
+    /// row is on screen.
+    func distanceOfContentAtTheStartOfATurn() async -> CGFloat? {
+        await startTurn()
+        let distance = view.visibleCells.map { distanceOfContent(in: $0.layer) }.max()
+        removeAnimations()
+        await settle()
+        return distance
+    }
+
+    private func startTurn() async {
+        UIView.animate(withDuration: 3_600) {
+            self.takeNewSize { _ in }
+        }
+        CATransaction.flush()
+        await mainRunLoopSleeps(times: 1)
+    }
+
+    private func distanceOfContent(in layer: CALayer) -> CGFloat {
+        guard let shownLayer = layer.presentation(), let shownList = view.layer.presentation()
+        else {
+            return 0
+        }
+        let place = layer.convert(layer.bounds, to: view.layer)
+        let start = shownLayer.convert(shownLayer.bounds, to: shownList)
+        let distance = max(abs(start.minY - place.minY), abs(start.maxY - place.maxY))
+        let content = layer.delegate is MarkdownSurfaceView ? [] : layer.sublayers ?? []
+        return content.map(distanceOfContent).reduce(distance, max)
+    }
+
     private func removeAnimations() {
-        view.layer.removeAllAnimations()
-        for cell in view.visibleCells {
-            cell.layer.removeAllAnimations()
+        var layers = [view.layer]
+        while let layer = layers.popLast() {
+            layer.removeAllAnimations()
+            layers += layer.sublayers ?? []
         }
     }
 
@@ -372,4 +457,38 @@ private final class ListOfMessages {
 /// The margins of a cell do not depend on its place under the status bar without the safe area.
 private final class MessageCell: UICollectionViewListCell {
     override var safeAreaInsets: UIEdgeInsets { .zero }
+}
+
+/// A table view in a row, whose cells take other heights at another width.
+private struct VisitTable: UIViewRepresentable {
+    static let rowCount = 12
+
+    final class Source: NSObject, UITableViewDataSource {
+        func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+            rowCount
+        }
+
+        func tableView(
+            _ tableView: UITableView,
+            cellForRowAt indexPath: IndexPath
+        ) -> UITableViewCell {
+            let cell = UITableViewCell()
+            var content = cell.defaultContentConfiguration()
+            content.text = String(repeating: "The gauge was clean at the visit. ", count: 4)
+            cell.contentConfiguration = content
+            return cell
+        }
+    }
+
+    func makeCoordinator() -> Source {
+        Source()
+    }
+
+    func makeUIView(context: Context) -> UITableView {
+        let view = UITableView()
+        view.dataSource = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ view: UITableView, context: Context) {}
 }

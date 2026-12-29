@@ -41,7 +41,7 @@ extension UICollectionView {
     /// That includes the rows that leave the screen in the turn, which `visibleCells` leaves out.
     func endVerticalMovesOfRows() {
         for case let row as UICollectionReusableView in subviews {
-            row.layer.endVerticalMoves(of: ["position", "bounds.size"])
+            row.layer.endVerticalMovesOfContent()
         }
         layer.endVerticalMoves(of: ["bounds.origin"])
     }
@@ -138,8 +138,16 @@ extension UIView {
         else {
             return
         }
-        container.layer.removeAllAnimations()
-        layer.removeAllAnimations()
+        for layer in [container.layer, layer] {
+            for key in layer.animationKeys() ?? [] {
+                if let animation = layer.animation(forKey: key) as? CABasicAnimation,
+                    ["anchorPoint", "position", "bounds.size"].contains(animation.keyPath),
+                    !animation.repeats
+                {
+                    layer.removeAnimation(forKey: key)
+                }
+            }
+        }
     }
 }
 
@@ -176,15 +184,35 @@ extension CALayer {
         return Self.slideKey + String(number)
     }
 
+    /// Removes the vertical part of the new animations of a row and of everything in it except the
+    /// Markdown views.
+    ///
+    /// UIKit and SwiftUI also animate the views inside a row to their new places, not only the row. A
+    /// scroll view in the row takes its new content offset at once too, because its content does.
+    @MainActor
+    fileprivate func endVerticalMovesOfContent() {
+        guard !(delegate is MarkdownSurfaceView) else {
+            return
+        }
+        endVerticalMoves(of: ["position", "bounds.size", "bounds.origin"])
+        for layer in sublayers ?? [] {
+            (layer.delegate as? UIView)?.endGrowthFromNothing()
+            layer.endVerticalMovesOfContent()
+        }
+    }
+
     /// Removes the vertical part of the new additive animations of some properties, so that only the
     /// horizontal part runs.
+    ///
+    /// An animation that repeats stays as it is. It belongs to the app and not to the turn, for
+    /// example if a row shows moving dots until its text arrives.
     ///
     /// - Parameter keyPaths: The properties, which are points or sizes.
     func endVerticalMoves(of keyPaths: Set<String>) {
         for key in animationKeys() ?? [] where !key.hasPrefix(Self.slideKey) {
             guard let animation = animation(forKey: key) as? CABasicAnimation, animation.isAdditive,
-                animation.isNew, let keyPath = animation.keyPath, keyPaths.contains(keyPath),
-                let distance = animation.fromValue as? NSValue
+                animation.isNew, !animation.repeats, let keyPath = animation.keyPath,
+                keyPaths.contains(keyPath), let distance = animation.fromValue as? NSValue
             else {
                 continue
             }
@@ -284,5 +312,9 @@ extension CAAnimation {
     /// that (iOS 26.5 and 27.2 simulators, 2026-12-27).
     fileprivate var isNew: Bool {
         beginTime == 0
+    }
+
+    fileprivate var repeats: Bool {
+        repeatCount != 0 || repeatDuration != 0
     }
 }
