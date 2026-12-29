@@ -307,10 +307,43 @@ func viewMeasuresAtAnotherWidth() async throws {
 
     view.document?.text = "Another text that wraps onto several lines at the narrow width"
     #expect(try await measuresExactly())
-    view.document?.append("\n\nA last paragraph that wraps onto several lines at the narrow width")
+    for piece in ["\n\nA paragraph that gr", "ows in pieces and wraps", "\n\n- [ ] Milk\n"] {
+        view.document?.append(piece)
+        await layout.waitForLayout()
+        #expect(try await measuresExactly())
+    }
     view.document?.finish()
     await layout.waitForLayout()
     #expect(try await measuresExactly())
+}
+
+@MainActor
+@Test("Auto Layout gets the exact height at another width once the layout for it is ready")
+func viewInvalidatesItsSizeForAnotherWidth() async throws {
+    let window = try makeWindow(category: .large)
+    let view = MarkdownView()
+    view.translatesAutoresizingMaskIntoConstraints = false
+    view.preferredMaxLayoutWidth = 180
+    window.addSubview(view)
+    NSLayoutConstraint.activate([
+        view.topAnchor.constraint(equalTo: window.topAnchor),
+        view.leadingAnchor.constraint(equalTo: window.leadingAnchor),
+        view.widthAnchor.constraint(equalToConstant: LayoutSample.width),
+    ])
+    let text = Array(repeating: sampleText, count: 40).joined(separator: "\n\n")
+    view.document = MarkdownDocument(text)
+    let fresh = MarkdownDocument(text)
+    window.layoutIfNeeded()
+    await fresh.prepareForDisplay(
+        width: 180,
+        configuration: view.configuration,
+        compatibleWith: view.traitCollection
+    )
+    for _ in 0..<400 where abs(view.bounds.height - fresh.height) >= 1 {
+        try await Task.sleep(for: .milliseconds(5))
+        window.layoutIfNeeded()
+    }
+    #expect(abs(view.bounds.height - fresh.height) < 1)
 }
 
 @MainActor

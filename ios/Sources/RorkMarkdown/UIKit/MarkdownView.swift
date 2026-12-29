@@ -246,9 +246,10 @@ public final class MarkdownView: UIView {
         return CGSize(width: width, height: height(forWidth: width))
     }
 
-    /// Returns the size of the view for the width of a cell, as ``sizeThatFits(_:)`` does.
+    /// Returns the size of the view for the width of a target size, as ``sizeThatFits(_:)`` does.
     ///
-    /// A table view or a collection view calls this for the content view of a cell that sizes itself.
+    /// A table view calls this for a view that is the header or the footer of a section and sizes
+    /// itself. The priorities have no effect.
     public override func systemLayoutSizeFitting(
         _ targetSize: CGSize,
         withHorizontalFittingPriority horizontalFittingPriority: UILayoutPriority,
