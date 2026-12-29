@@ -381,6 +381,39 @@ internal class ImagesTest {
         }
     }
 
+    /** The view closes what the first loader loads while it takes the second one. */
+    @Test
+    fun aLoaderCanGiveWayToAnotherWhileTheViewTakesIt() {
+        lateinit var view: MarkdownView
+        val second = TestLoader("second")
+        val third = TestLoader("third").apply { sizes["image"] = Size(0, 0) }
+        val first = MarkdownImageLoader { _, _ -> AutoCloseable { view.imageLoader = third } }
+        view = viewInWindow("![Words](image)", first)
+        TestScreen(view).use { screen ->
+            screen.rest()
+            screen.frame { view.imageLoader = second }
+            screen.rest()
+            assertEquals(0, screen.onScreen { second.loads.size + third.loads.size })
+        }
+    }
+
+    /** An app can measure another text to find the size of an image. */
+    @Test
+    fun aLoaderCanLayOutAnotherTextWithImages() = onMainThread {
+        val other = viewWith("![](image)")
+        val sizes =
+            object : MarkdownImageLoader {
+                override fun size(image: MarkdownImage, maxWidth: Int, lineHeight: Int): Size {
+                    other.layoutAt()
+                    return Size(200, 100)
+                }
+
+                override fun load(image: MarkdownImage, target: MarkdownImageTarget) = null
+            }
+        val view = viewWith("![](first) ![](second)", sizes).layoutAt()
+        assertEquals(List(2) { 200 to 100 }, view.boxes().map { it.frame.size })
+    }
+
     /** The app can choose another picture for an image between words than for one on its own. */
     @Test
     fun anImageLoadsAgainWhenTextFollowsIt() {

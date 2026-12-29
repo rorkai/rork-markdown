@@ -54,8 +54,8 @@ public fun interface MarkdownImageLoader {
      * middle. A box that is wider than [maxWidth] shrinks to that width in its proportions.
      *
      * The result is `null` when the app does not know the size, for which it needs no code of its
-     * own. An image that is alone then gets a box over the whole width in the shape 3:2, which is at
-     * most 320 dp high. One between words gets a square as high as the letters.
+     * own. An image that is alone then gets a box in the shape 3:2, as wide as its line but at most
+     * 480 dp wide and 320 dp high. One between words gets a square as high as the letters.
      *
      * An empty size, such as `Size(0, 0)`, stands for an image that the app does not show. Its
      * alternative text shows, and [load] is not called.

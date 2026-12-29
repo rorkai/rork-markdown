@@ -6,14 +6,19 @@ import com.rork.markdown.MarkdownImageLoader
 internal object ImageSizes {
     private val loaders = ThreadLocal<MarkdownImageLoader?>()
 
-    /** Runs some work of the core on this thread, which gets the sizes from a loader. */
+    /**
+     * Runs some work of the core on this thread, which gets the sizes from a loader.
+     *
+     * The loader can lay out another document in the meantime, whose images can have another one.
+     */
     inline fun <T> use(loader: MarkdownImageLoader?, work: () -> T): T {
         if (loader == null) return work()
+        val earlier = loaders.get()
         loaders.set(loader)
         try {
             return work()
         } finally {
-            loaders.set(null)
+            loaders.set(earlier)
         }
     }
 

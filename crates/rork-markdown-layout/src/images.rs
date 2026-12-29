@@ -111,8 +111,9 @@ impl ImageSizes {
     /// Returns the width and the height of the box of an image, or `None` to show its alternative
     /// text.
     ///
-    /// A picture of unknown size that is alone gets a box of 3:2 over the whole width, which is at
-    /// most 320 points high. One between words gets a square as high as the letters.
+    /// A picture of unknown size that is alone gets a box in the shape 3:2, as wide as its line but
+    /// at most 480 points wide and 320 points high. One between words gets a square as high as the
+    /// letters.
     ///
     /// # Parameters
     ///
