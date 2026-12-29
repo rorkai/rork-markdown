@@ -95,7 +95,8 @@ impl SourceOffsets {
             };
             offsets.fill(range.start, start - 1);
             let text = &selected.text.text[range.start as usize..range.end as usize];
-            let is_whole = shows_whole(record, text);
+            let is_split = index == 0 && selected.element.children.is_some();
+            let is_whole = !is_split && shows_whole(record, text);
             if !is_whole && next_shown[index] < end {
                 if record.kind == RecordKind::Item
                     && let Some(child) = shown(next_shown[index])

@@ -225,6 +225,23 @@ fn a_copy_as_markdown_gives_the_selected_text_with_its_formatting() -> Result {
     Ok(())
 }
 
+/// The document shows a formula of more than 8,192 code units as lines in several elements.
+#[test]
+fn a_copy_of_some_lines_of_a_very_long_formula_holds_only_those() -> Result {
+    let lines: Vec<String> = (0..1500).map(|line| format!("x_{line} +")).collect();
+    let layout = lay_out(&format!("$$\n{}\n$$", lines.join("\n")), true, None)?;
+    let second = layout.fragments(0.0..f64::INFINITY).nth(1);
+    let fragment = second.ok_or("the formula has one element")?.id;
+    let at = |offset| TextPosition { fragment, offset };
+    let mut kept = KeptText(&layout);
+    let mut text = DocumentText::new(&layout, &[], &mut kept);
+    let copied = text.copied(&(at(7)..at(21)).into());
+    assert_eq!(copied.plain_text(), "x_33 +\nx_34 +\n");
+    let html = copied.html();
+    assert_eq!(html.as_deref(), Some("<p>x_33 +<br>x_34 +<br></p>"));
+    Ok(())
+}
+
 /// The document holds such a text in parts of 32 lines.
 #[test]
 fn a_copy_of_text_that_shows_as_its_source_is_that_text() -> Result {

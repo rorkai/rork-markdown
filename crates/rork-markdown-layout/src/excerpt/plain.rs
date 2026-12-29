@@ -148,6 +148,9 @@ impl SelectedText<'_> {
 
     /// Returns a stretch of the text in which boxes, formulas and images show what a reader copies.
     fn described(&self, range: Range<u32>) -> Vec<Shown> {
+        if range.is_empty() {
+            return Vec::new();
+        }
         let markers = &self.text.markers;
         let first = markers.partition_point(|marker| marker.range.start < range.start);
         let markers = markers[first..].iter();
