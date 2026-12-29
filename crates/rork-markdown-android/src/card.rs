@@ -14,6 +14,22 @@ pub struct CardId {
     pub formula: Option<FormulaPart>,
 }
 
+impl CardId {
+    /// Returns the card that Kotlin names with the numbers that [`Card::write`] gave it.
+    ///
+    /// No card has the block -1.
+    pub fn new(block: i64, formula: i32, part: i32) -> Self {
+        let formula = u32::try_from(formula).ok();
+        Self {
+            block: block.cast_unsigned(),
+            formula: formula.map(|formula| FormulaPart {
+                formula,
+                offset: part.cast_unsigned(),
+            }),
+        }
+    }
+}
+
 /// A part of the document in which something wider can scroll sideways.
 pub struct Card {
     pub id: CardId,

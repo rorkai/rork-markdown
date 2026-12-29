@@ -7,7 +7,9 @@ use std::time::Instant;
 
 use rork_markdown_layout::attributed_text::StyledParagraphs;
 use rork_markdown_layout::block_text::{self, Bounds, ImageRequest, MeasuredLine};
-use rork_markdown_layout::document::{CardInsets, DocumentStyle, ElementRequest, FragmentMetrics};
+use rork_markdown_layout::document::{
+    CardInsets, DocumentStyle, ElementRequest, FragmentMetrics, TouchTargets, Touchable,
+};
 use rork_markdown_layout::element_layout::{
     ElementHost, LaidOutElement, Simplification, TextSources,
 };
@@ -37,6 +39,14 @@ pub struct Fragment {
     pub card_insets: CardInsets,
     /// Where the lines of the element start, which takes 16 bytes for each line.
     line_starts: Box<[LineStart]>,
+    /// The links and the boxes of tasks, for the touches on them.
+    targets: TouchTargets,
+}
+
+impl Touchable for Fragment {
+    fn touch_targets(&self) -> &TouchTargets {
+        &self.targets
+    }
 }
 
 impl FragmentLines for Fragment {
@@ -381,6 +391,7 @@ impl ElementHost for Elements {
         let mut drawing = Drawing::default();
         let mut formulas = Box::default();
         let mut line_starts = Box::default();
+        let mut targets = TouchTargets::default();
         if let Some(LaidOutElement { text, layout, .. }) = laid_out {
             let insets = &element.block.card_insets;
             let width = element.block.width - insets.right();
@@ -398,6 +409,7 @@ impl ElementHost for Elements {
                 width,
             );
             line_starts = layout.fragment.line_starts().collect();
+            targets = TouchTargets::from_layout(&text, &layout);
         }
         Fragment {
             drawing,
@@ -405,6 +417,7 @@ impl ElementHost for Elements {
             formulas,
             card_insets: element.block.card_insets.clone(),
             line_starts,
+            targets,
         }
     }
 

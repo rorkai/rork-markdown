@@ -3,6 +3,7 @@ package com.rork.markdown.core
 import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
+import com.rork.markdown.touch.TouchedLink
 import java.lang.ref.Reference
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
@@ -169,6 +170,51 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
         )
 
     /**
+     * Returns the link at a point of the text, or `null` without one.
+     *
+     * @param card The card at the point, whose content moved to the left by an offset.
+     */
+    fun linkAt(x: Float, y: Float, card: DocumentPlaces.Card?, offset: Int): TouchedLink? {
+        val (block, formula, part) = card?.id ?: NO_CARD
+        val bytes = call {
+            CoreLibrary.documentLinkAt(it, x, y, block, formula, part, offset)
+        }
+        return if (bytes.isEmpty()) null else TouchedLink(bytes)
+    }
+
+    /**
+     * Returns the offset of the marker of the task whose box a finger at a point means, or `null`
+     * without one.
+     *
+     * @param reach How far the finger can be from the box, as [CoreLibrary.documentTaskAt] reads
+     *   it.
+     */
+    fun taskAt(
+        x: Float,
+        y: Float,
+        reach: FloatArray,
+        card: DocumentPlaces.Card?,
+        offset: Int,
+    ): Int? {
+        val (block, formula, part) = card?.id ?: NO_CARD
+        val markerStart = call {
+            CoreLibrary.documentTaskAt(it, x, y, reach, block, formula, part, offset)
+        }
+        return markerStart.takeIf { it >= 0 }
+    }
+
+    /** Remembers a task that [taskAt] just found until [releaseTask], or forgets it for `null`. */
+    fun pressTask(markerStart: Int?) {
+        call { CoreLibrary.documentPressTask(it, markerStart ?: -1) }
+    }
+
+    /**
+     * Returns the offset of the marker of the pressed task, or `null` when the text changed so that
+     * the task can be another one.
+     */
+    fun releaseTask(): Int? = call(CoreLibrary::documentReleaseTask).takeIf { it >= 0 }
+
+    /**
      * Lets the workers lay out the next part of the text, unless they do so already or nothing
      * waits.
      *
@@ -210,5 +256,10 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
         } finally {
             Reference.reachabilityFence(this)
         }
+    }
+
+    private companion object {
+        /** The id that stands for no card. */
+        val NO_CARD = DocumentPlaces.Card.Id(block = -1, formula = -1, part = 0)
     }
 }

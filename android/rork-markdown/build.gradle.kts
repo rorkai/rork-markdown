@@ -1,4 +1,7 @@
+import javax.xml.parsers.DocumentBuilderFactory
 import org.gradle.process.ExecOperations
+import org.w3c.dom.Element
+import org.w3c.dom.NodeList
 
 plugins {
     alias(libs.plugins.android.library)
@@ -89,6 +92,29 @@ abstract class TestArguments : CommandLineArgumentProvider {
         )
 }
 
+/** Names the tests that failed on an emulator, which Gradle writes only into its report. */
+@DisableCachingByDefault(because = "It only writes to the log.")
+abstract class LogFailedTests : DefaultTask() {
+    @get:Internal
+    abstract val results: DirectoryProperty
+
+    @TaskAction
+    fun log() {
+        val parser = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+        for (file in results.asFileTree.matching { include("TEST-*.xml") }) {
+            for (failure in parser.parse(file).getElementsByTagName("failure").elements()) {
+                val test = failure.parentNode as Element
+                logger.error(
+                    "${results.get().asFile.name}: ${test.getAttribute("classname")}." +
+                        "${test.getAttribute("name")} failed\n${failure.textContent.trimEnd()}\n",
+                )
+            }
+        }
+    }
+
+    private fun NodeList.elements(): List<Element> = (0 until length).map { item(it) as Element }
+}
+
 val repository = layout.projectDirectory.dir("../..")
 val coreFiles =
     files(
@@ -153,8 +179,20 @@ android {
     }
 }
 
-for ((earlier, later) in emulatorLevels.zipWithNext()) {
-    tasks.named { it == "api${later}Setup" }.configureEach { mustRunAfter("api${earlier}Setup") }
+for ((index, level) in emulatorLevels.withIndex()) {
+    val earlierTasks =
+        emulatorLevels.take(index).flatMap { listOf("api${it}Setup", "api${it}DebugAndroidTest") }
+    tasks.named { it == "api${level}Setup" }.configureEach { mustRunAfter(earlierTasks) }
+}
+
+for (level in emulatorLevels) {
+    val logFailedTests =
+        tasks.register<LogFailedTests>("logFailedTestsOnApi$level") {
+            results =
+                layout.buildDirectory.dir("outputs/androidTest-results/managedDevice/debug/api$level")
+        }
+    tasks.named { it == "api${level}DebugAndroidTest" }
+        .configureEach { finalizedBy(logFailedTests) }
 }
 
 androidComponents {

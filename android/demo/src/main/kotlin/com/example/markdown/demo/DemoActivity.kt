@@ -15,6 +15,8 @@ import com.rork.markdown.MarkdownView
 /**
  * Shows a Markdown text in a scrolling view, whole or as it arrives in pieces.
  *
+ * A tap on the box of a task checks it, also while the text arrives.
+ *
  * The extra `sample` of the intent names the text that shows first, such as `ARABIC`.
  */
 class DemoActivity : Activity() {
@@ -39,6 +41,10 @@ class DemoActivity : Activity() {
         val margin = (16 * resources.displayMetrics.density).toInt()
         view = MarkdownView(this)
         view.setPadding(margin, margin, margin, margin)
+        view.setOnTaskClickListener { _, task ->
+            document.text = task.toggleIn(document.text)
+            if (rest.isEmpty()) document.finish()
+        }
         val content = LinearLayout(this)
         content.orientation = LinearLayout.VERTICAL
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {

@@ -68,8 +68,8 @@ pub fn pick_font(request: &FontRequest<'_>, text: &str) -> Option<Vec<u8>> {
     })
 }
 
-/// Returns the file of the math font, or `None` when the app has it not or on a thread that the
-/// virtual machine does not know.
+/// Returns the file of the math font, or `None` when the app does not have it or on a thread that
+/// the virtual machine does not know.
 pub fn math_font() -> Option<&'static [u8]> {
     call(|callbacks, environment| {
         // SAFETY: The function takes nothing. The Kotlin object `MathFont` keeps the buffer until the

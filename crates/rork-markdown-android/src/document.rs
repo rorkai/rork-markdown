@@ -1,6 +1,7 @@
 //! The functions behind the Kotlin class `MarkdownDocument`, and the layout of its text.
 
 mod text;
+mod touch;
 
 use std::borrow::Cow;
 use std::mem;
@@ -29,8 +30,10 @@ use crate::style::{Color, Sizes};
 use crate::table;
 use crate::{Failure, borrow, call, free, give, share};
 
+use touch::PressedTask;
+
 /// Returns the functions that `CoreLibrary` declares for a document.
-pub fn functions() -> [NativeMethod; 23] {
+pub fn functions() -> [NativeMethod; 27] {
     [
         NativeMethod::new(c"documentCreate", c"()J", create as *const _),
         NativeMethod::new(c"documentAppend", c"(J[B)I", append as *const _),
@@ -74,6 +77,26 @@ pub fn functions() -> [NativeMethod; 23] {
         NativeMethod::new(c"documentInstall", c"(JJ)V", install as *const _),
         NativeMethod::new(c"documentPlaces", c"(JII)[B", places as *const _),
         NativeMethod::new(c"documentDrawing", c"(JJII)[B", drawing as *const _),
+        NativeMethod::new(
+            c"documentLinkAt",
+            c"(JFFJIII)[B",
+            touch::link_at as *const _,
+        ),
+        NativeMethod::new(
+            c"documentTaskAt",
+            c"(JFF[FJIII)I",
+            touch::task_at as *const _,
+        ),
+        NativeMethod::new(
+            c"documentPressTask",
+            c"(JI)V",
+            touch::press_task as *const _,
+        ),
+        NativeMethod::new(
+            c"documentReleaseTask",
+            c"(J)I",
+            touch::release_task as *const _,
+        ),
         NativeMethod::new(c"documentFree", c"(J)V", free_document as *const _),
     ]
 }
@@ -104,6 +127,8 @@ struct Document {
     shown: Option<Shown>,
     /// The job that another thread runs, which stops when the document drops this.
     running: Option<RunningJob>,
+    /// The task whose box a finger is on, or `None` without one.
+    pressed_task: Option<PressedTask>,
 }
 
 /// The layout of a document at one width and in one style.
@@ -128,6 +153,7 @@ impl Document {
             content: DocumentContent::new(),
             shown: None,
             running: None,
+            pressed_task: None,
         }
     }
 
@@ -491,13 +517,7 @@ impl Shown {
         let sizes = self.elements.sizes();
         for (index, part) in parts.iter().enumerate() {
             let insets = &part.first.value.card_insets;
-            let heights = part.heights();
-            let card = Frame {
-                left: insets.left(),
-                top: heights.start,
-                right: self.layout.width() - insets.right(),
-                bottom: heights.end,
-            };
+            let card = self.room(part);
             match (part.place.card, &part.first.value.columns) {
                 (Some(CardKind::Code), _) => {
                     let card = card.on_pixels();
@@ -528,6 +548,18 @@ impl Shown {
             }
         }
         (cards, drawing)
+    }
+
+    /// Returns the part of the document that a card can take.
+    fn room(&self, part: &Part<'_>) -> Frame {
+        let insets = &part.first.value.card_insets;
+        let heights = part.heights();
+        Frame {
+            left: insets.left(),
+            top: heights.start,
+            right: self.layout.width() - insets.right(),
+            bottom: heights.end,
+        }
     }
 
     /// Returns a part of the document by its place, or `None` when it has only an estimated height.

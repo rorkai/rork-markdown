@@ -60,7 +60,7 @@ internal enum class Sample(val text: String) {
 
         | Train | Platform | Leaves Kyoto | Arrives in Osaka | What to know |
         | --- | :---: | ---: | ---: | --- |
-        | Rapid | 5 | 17:05 | 17:34 | It stops at every large station, so it is full after work. |
+        | Rapid | 5 | 17:05 | 17:34 | It stops at every [large station](https://example.com/stations), so it is full after work. |
         | Express | 2 | 18:20 | 18:48 | Seats need a reservation. |
         | Local | 7 | 19:10 | 20:02 | It runs until midnight. |
 
@@ -120,7 +120,7 @@ internal enum class Sample(val text: String) {
 
         | القطار | الرصيف | المغادرة من الجيزة | الوصول إلى القاهرة | ملاحظات |
         | --- | :---: | --- | --- | --- |
-        | السريع | 5 | 17:05 | 17:34 | يتوقف في كل المحطات الكبيرة، ولذلك يزدحم بعد العمل. |
+        | السريع | 5 | 17:05 | 17:34 | يتوقف في كل [المحطات الكبيرة](https://example.com/stations)، ولذلك يزدحم بعد العمل. |
         | المكيف | 2 | 18:20 | 18:48 | يحتاج إلى حجز مسبق. |
         | المحلي | 7 | 19:10 | 20:02 | يعمل حتى منتصف الليل. |
 

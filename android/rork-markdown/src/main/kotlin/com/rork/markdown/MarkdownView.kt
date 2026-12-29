@@ -1,17 +1,17 @@
 package com.rork.markdown
 
 import android.annotation.TargetApi
-import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.RectF
+import android.net.Uri
 import android.os.Build
 import android.util.AttributeSet
 import android.view.MotionEvent
+import android.view.PointerIcon
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -30,6 +30,8 @@ import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
 import com.rork.markdown.text.MathFont
 import com.rork.markdown.touch.CardScroll
+import com.rork.markdown.touch.TextTaps
+import com.rork.markdown.touch.activity
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -72,8 +74,12 @@ import kotlin.math.min
  * body text has 16 sp and follows the text size and the bold text that the reader chose in the
  * settings.
  *
- * Images show their alternative text so far. TalkBack cannot read the text yet, and a reader can
- * neither select it nor open its links.
+ * A tap on a link opens its address, and [setOnLinkClickListener] lets an app do something else. The
+ * boxes of tasks such as `- [ ] Buy milk` react to a tap once the app sets a listener with
+ * [setOnTaskClickListener].
+ *
+ * Images show their alternative text so far. TalkBack cannot read the text yet, and a reader cannot
+ * select it.
  *
  * On Android 10 and 11 the view does not draw its text yet. It takes the room that the text needs
  * and stays empty there. The view draws single glyphs, which Android allows from version 12 on.
@@ -100,6 +106,7 @@ public class MarkdownView @JvmOverloads constructor(
 
     private val scrollAnchor = ScrollAnchor(this)
     private val cardScroll = CardScroll(this)
+    private val textTaps = TextTaps(this)
     private val afterLayout = ViewTreeObserver.OnGlobalLayoutListener(::finishLayout)
     private val beforeDrawing = ViewTreeObserver.OnPreDrawListener(::prepareFrame)
 
@@ -167,12 +174,82 @@ public class MarkdownView @JvmOverloads constructor(
             value?.core?.requireOpen()
             if (isAttachedToWindow) field?.earlierStart = null
             cardScroll.stop()
+            textTaps.leave()
             field?.leave(this)
             field = value
             value?.moveTo(this)
             findStart()
             measureAgain()
         }
+
+    /**
+     * Sets what a tap on a link does, or `null` to let the view open every link.
+     *
+     * The call belongs on the main thread.
+     */
+    public fun setOnLinkClickListener(listener: OnLinkClickListener?) {
+        checkMainThread()
+        textTaps.linkListener = listener
+    }
+
+    /**
+     * Sets what a tap on the box of a task does, or `null` for boxes that only show whether a task
+     * is done.
+     *
+     * The area of a box that reacts ends where the text of the item starts, and it is at least 48 dp
+     * wide. It cannot reach past the edge of the view, so it is narrower in a view without padding.
+     * It is also at least 48 dp high where no text and no other box is closer.
+     *
+     * The call belongs on the main thread.
+     */
+    public fun setOnTaskClickListener(listener: OnTaskClickListener?) {
+        checkMainThread()
+        textTaps.taskListener = listener
+    }
+
+    /** Handles the taps on the links of a [MarkdownView]. */
+    public fun interface OnLinkClickListener {
+        /**
+         * Runs on the main thread when the reader taps a link.
+         *
+         * The [uri] is what the text has, so it can be relative, such as `notes/today.md`, and a
+         * text from someone else can hold any address.
+         *
+         * If the result is `false`, the view opens the address in the app that the reader uses for
+         * it, such as the browser. It opens only what a web page could, so nothing happens for a
+         * relative address and for one that starts with `file:` or `content:`. Nothing happens
+         * either when no app on the device takes the address, or when it is too long for Android to
+         * pass on.
+         *
+         * @return Whether the app handled the link.
+         */
+        public fun onLinkClick(view: MarkdownView, uri: Uri): Boolean
+    }
+
+    /**
+     * Handles the taps on the boxes of the tasks in a [MarkdownView].
+     *
+     * The view does not change the box itself. It shows what the text says, so an app changes the
+     * text.
+     *
+     * ```kotlin
+     * markdownView.setOnTaskClickListener { _, task ->
+     *     val wasFinished = document.isFinished
+     *     document.text = task.toggleIn(document.text)
+     *     if (wasFinished) document.finish()
+     * }
+     * ```
+     */
+    public fun interface OnTaskClickListener {
+        /**
+         * Runs on the main thread when the reader taps the box of a task or beside it.
+         *
+         * The [task] is the one that the finger landed on, also if the text grew before the finger
+         * lifted. The call does not come if the text that was there at the touch changed in the
+         * meantime. Only a `[ ]`, `[x]` or `[X]` after the task can have become another one of these.
+         */
+        public fun onTaskClick(view: MarkdownView, task: MarkdownTask)
+    }
 
     /** Lays out new text, on another thread unless nothing shows yet. */
     internal fun onTextChanged() {
@@ -286,6 +363,7 @@ public class MarkdownView @JvmOverloads constructor(
         val renderer = renderer()
         val save = canvas.save()
         canvas.translate(paddingLeft.toFloat(), textTop.toFloat())
+        textTaps.draw(canvas)
         if (picture != null) {
             renderer.drawGlyphs(core, document.cardOffsets, picture, canvas)
         } else {
@@ -297,39 +375,74 @@ public class MarkdownView @JvmOverloads constructor(
     }
 
     /**
-     * Passes a touch on to the card under it and to what the app wants from a tap on the view.
+     * Passes a touch on to the card, the link or the task under it and to what the app wants from a
+     * tap on the view.
      *
-     * A touch that moves on a card or stops one is no tap, so it ends for the app.
+     * A touch that moves on a card or stops one is no tap, so it ends for the app. So does a tap on
+     * a link or a task, and a touch that moves away from one. A long press there still reaches the
+     * app.
      */
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val isOnCard = cardScroll.onTouchEvent(event)
-        if (cardScroll.canBeTap) return super.onTouchEvent(event) || isOnCard
+        val isTextTap = textTaps.onTouchEvent(event, cardScroll.canBeTap)
+        if (cardScroll.canBeTap && textTaps.canBeClick && !isTextTap) {
+            return super.onTouchEvent(event) || isOnCard || textTaps.isPressed
+        }
         val cancellation = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
         super.onTouchEvent(cancellation)
         cancellation.recycle()
+        if (isTextTap) textTaps.tap()
         return true
     }
+
+    /** Runs the long press of the app, after which lifting the finger is no tap on a link. */
+    override fun performLongClick(): Boolean =
+        super.performLongClick().also { if (it) textTaps.cancel() }
+
+    /** Runs the right click of the app, which ends a touch on a link as a long press does. */
+    override fun performContextClick(): Boolean =
+        super.performContextClick().also { if (it) textTaps.cancel() }
+
+    /** Ends a touch on a link or a task when the app disables the view or opens another screen. */
+    override fun onCancelPendingInputEvents() {
+        super.onCancelPendingInputEvents()
+        textTaps.cancel()
+    }
+
+    /** Shows a hand while a mouse is over a link or a box that reacts. */
+    override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): PointerIcon? =
+        if (textTaps.reactsAt(event.getX(pointerIndex), event.getY(pointerIndex))) {
+            PointerIcon.getSystemIcon(context, PointerIcon.TYPE_HAND)
+        } else {
+            super.onResolvePointerIcon(event, pointerIndex)
+        }
 
     /** Moves the card that a fling scrolls, because the view itself never scrolls. */
     override fun computeScroll() {
         cardScroll.continueFling()
     }
 
+    /** Whether the view shows its text, which takes Android 12 and room beside the padding. */
+    internal val drawsText: Boolean
+        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && contentWidth(width) > 0
+
     /** The cards of the tables and the wide formulas on the screen. */
     internal val cards: List<DocumentPlaces.Card>
         get() {
-            val drawsText = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
             val core = document?.core?.takeIf { drawsText } ?: return emptyList()
             val window = windowHeights()
             return core.places(window.top, window.bottom).cards
         }
 
     /** Returns the card at a place in the view, or `null` when there is none. */
-    internal fun cardAt(x: Float, y: Float): DocumentPlaces.Card? {
-        val left = x + scrollX - paddingLeft
-        val top = y + scrollY - textTop
-        return cards.find { it.frame.contains(left, top) }
-    }
+    internal fun cardAt(x: Float, y: Float): DocumentPlaces.Card? =
+        cards.find { it.frame.contains(textX(x), textY(y)) }
+
+    /** Returns the distance of a place in the view from the left edge of the text. */
+    internal fun textX(x: Float): Float = x + scrollX - paddingLeft
+
+    /** Returns the distance of a place in the view from the top of the text. */
+    internal fun textY(y: Float): Float = y + scrollY - textTop
 
     /** Returns how far the content of a card moved to the left. */
     internal fun offset(card: DocumentPlaces.Card): Int = document?.cardOffsets?.get(card) ?: 0
@@ -361,6 +474,7 @@ public class MarkdownView @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         viewTreeObserver.removeOnGlobalLayoutListener(afterLayout)
         viewTreeObserver.removeOnPreDrawListener(beforeDrawing)
+        textTaps.cancel()
         document?.apply {
             earlierStart =
                 if (isActivityReplaced()) {
@@ -407,8 +521,7 @@ public class MarkdownView @JvmOverloads constructor(
 
     /** Returns whether the system replaces the activity of the view, as after a turn. */
     private fun isActivityReplaced(): Boolean =
-        generateSequence(context) { (it as? ContextWrapper)?.baseContext }
-            .any { it is Activity && it.isChangingConfigurations }
+        context.activity()?.isChangingConfigurations == true
 
     /** Starts over with another document or in another look. */
     private fun measureAgain() {

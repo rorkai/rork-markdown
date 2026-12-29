@@ -448,6 +448,8 @@ A display formula or a part of a formula that does not fit its line lies on a ca
 
 A finger that lands on a wide table or formula can still scroll the page. The card gets the touch first, because a scrolling view would take every fast swipe that is not exactly level. If the finger moves farther sideways than up or down, it drags what lies on the card. Otherwise the card leaves the touch to the scrolling view around the text. A touch that neither moves nor stops a fling stays a tap for the app.
 
+The core finds the link or the box of a task under a finger, as [Selection, hit testing and accessibility](#selection-hit-testing-and-accessibility) describes. The view passes it the point and how far the table there is scrolled. The link that the finger landed on opens when the finger lifts, also when text that arrived has moved it. A task counts only while the text up to the end of its marker stays the same. If the app handles a long press or the finger moves away, nothing opens. Whoever writes the text also chooses the address of a link, so the view opens it only in an app that takes links from a web page.
+
 Before each frame, the view lays out the text on the screen on the main thread. Two other threads lay out the rest and start near the screen. A job works on a copy of what it needs, so the document can change or close in the meantime. Results that come after a new width or a new style are dropped. Until a job reaches a text, its height is an estimate.
 
 When the text above the screen gets its exact height, the text on the screen must stay where it is. A `ScrollView` in a fling takes back a move of its position before it draws (Android 14 and 16, 2026-12-27). The view therefore moves its text inside itself at first. Once the text has rested for ten frames, the view takes its whole height, and the scrolling view moves by the same distance in that frame. When several texts in it do so in the same layout, it moves once by all of their distances together.
@@ -460,7 +462,7 @@ An app that draws behind the system bars gives its scrolling view padding at the
 
 A paragraph with more than 8,192 UTF-16 code units of source takes too long for one frame, so its place stays empty until its job is done. On emulators with Android 14 and 16, where jobs took 4 and 12 times as long as usual, no frame of a fling, a far jump or a turn had an empty place in a text with paragraphs of 2,500 or 5,000 characters. With paragraphs of 20,000 characters, a far jump left it empty for 16 frames or more (2026-12-27). The limit of 8,192 comes from these emulators too, and a slow phone can need a lower one.
 
-The view does not do everything yet. In a scrolling layout of Jetpack Compose, the text on the screen moves when text above it gets another height. An image shows its alternative text. A table or a formula that scrolls sideways has no scroll bar and does not stretch at its ends. TalkBack cannot read the text, and a reader cannot select it or open its links.
+The view does not do everything yet. In a scrolling layout of Jetpack Compose, the text on the screen moves when text above it gets another height. An image shows its alternative text. A table or a formula that scrolls sideways has no scroll bar and does not stretch at its ends. TalkBack cannot read the text, and a reader cannot select it.
 
 ## Selection, hit testing and accessibility
 
