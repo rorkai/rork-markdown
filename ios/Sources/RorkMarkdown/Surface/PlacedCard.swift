@@ -103,6 +103,12 @@ package struct PlacedCard {
     /// It is `false` until the first line of the code is laid out.
     package let hasCode: Bool
 
+    /// Whether the card lacks lines that the document discarded, so that ``content`` can be too
+    /// narrow until they are back.
+    ///
+    /// One row of a table is enough, because each row knows all of the columns.
+    package let lacksLines: Bool
+
     /// The style of the block's layout, which the card's header and colors take.
     package let style: LayoutStyle
 

@@ -192,7 +192,8 @@ package final class CardView: UIView, UIScrollViewDelegate {
     ///   - frame: The card's frame in the surface's coordinates, on whole pixels.
     ///   - contentOffset: The ``contentOffset`` to show, which the view keeps inside the content.
     ///     While the reader touches, drags or flicks the content, the view keeps the offset that
-    ///     the scroll gives it, past an end of the content too.
+    ///     the scroll gives it, past an end of the content too. The content of a card that
+    ///     ``PlacedCard/lacksLines`` reaches at least as far as the offset.
     ///   - traits: The traits that the card's colors resolve with.
     /// - Returns: The ``contentOffset`` that the view shows.
     @discardableResult
@@ -233,8 +234,14 @@ package final class CardView: UIView, UIScrollViewDelegate {
         if scrollView.frame != scrollFrame {
             scrollView.frame = scrollFrame
         }
+        let scrolledWidth =
+            block.lacksLines ? contentOffset + unscrolledOffset + frame.width : frame.width
         let contentSize = CGSize(
-            width: max(frame.width, block.content.upperBound - block.content.lowerBound),
+            width: max(
+                frame.width,
+                block.content.upperBound - block.content.lowerBound,
+                scrolledWidth
+            ),
             height: scrollFrame.height
         )
         if scrollView.contentSize != contentSize {
