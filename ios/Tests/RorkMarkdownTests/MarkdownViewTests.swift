@@ -61,6 +61,28 @@ private func show(_ view: MarkdownView, in window: UIWindow) async {
     CATransaction.flush()
 }
 
+/// Returns whether a view measures its text at a width as tall as a prepared document with the same
+/// text and look, at the latest once its own layout for that width is ready.
+///
+/// The first layouts of a frame share a few milliseconds, also across tests, so the first answer can
+/// be an estimate.
+@MainActor
+private func measuresExactly(_ view: MarkdownView, atWidth width: CGFloat) async throws -> Bool {
+    let size = CGSize(width: width, height: 0)
+    var height = view.sizeThatFits(size).height
+    let prepared = MarkdownDocument(view.document?.text ?? "")
+    await prepared.prepareForDisplay(
+        width: width,
+        configuration: view.configuration,
+        compatibleWith: view.traitCollection
+    )
+    for _ in 0..<400 where abs(height - prepared.height) >= 1 {
+        try await Task.sleep(for: .milliseconds(5))
+        height = view.sizeThatFits(size).height
+    }
+    return abs(height - prepared.height) < 1
+}
+
 @MainActor
 @Test(
     "The view draws what a SwiftUI view with the same look draws",
@@ -225,10 +247,10 @@ func viewsShareADocumentInTheirOwnLooks() async throws {
     let second = MarkdownView()
     second.configuration.font = .systemFont(ofSize: 40)
     second.document = document
-    let measured = second.sizeThatFits(first.bounds.size).height
+    #expect(try await measuresExactly(second, atWidth: first.bounds.width))
+    #expect(second.sizeThatFits(first.bounds.size).height != height)
     #expect(first.surface.layout === document.storage?.layout)
     await show(second, in: window)
-    #expect(measured != height && abs(measured - second.bounds.height) < 1)
 
     second.configuration.font = first.configuration.font
     await show(second, in: window)
@@ -284,37 +306,22 @@ func viewMeasuresAtAnotherWidth() async throws {
     await show(view, in: window)
     let layout = try #require(view.document?.storage?.layout)
     let updateCount = layout.updateCount
-    let narrow = CGSize(width: 180, height: 0)
 
-    func measuresExactly() async throws -> Bool {
-        let first = view.sizeThatFits(narrow).height
-        let fresh = MarkdownDocument(view.document?.text ?? "")
-        await fresh.prepareForDisplay(
-            width: 180,
-            configuration: view.configuration,
-            compatibleWith: view.traitCollection
-        )
-        var height = first
-        for _ in 0..<400 where abs(height - fresh.height) >= 1 {
-            try await Task.sleep(for: .milliseconds(5))
-            height = view.sizeThatFits(narrow).height
-        }
-        return abs(height - fresh.height) < 1
-    }
-    #expect(try await measuresExactly())
+    #expect(try await measuresExactly(view, atWidth: 180))
+    let narrow = CGSize(width: 180, height: 0)
     #expect(view.sizeThatFits(narrow).height > view.bounds.height)
     #expect(layout.width == LayoutSample.width && layout.updateCount == updateCount)
 
     view.document?.text = "Another text that wraps onto several lines at the narrow width"
-    #expect(try await measuresExactly())
+    #expect(try await measuresExactly(view, atWidth: 180))
     for piece in ["\n\nA paragraph that gr", "ows in pieces and wraps", "\n\n- [ ] Milk\n"] {
         view.document?.append(piece)
         await layout.waitForLayout()
-        #expect(try await measuresExactly())
+        #expect(try await measuresExactly(view, atWidth: 180))
     }
     view.document?.finish()
     await layout.waitForLayout()
-    #expect(try await measuresExactly())
+    #expect(try await measuresExactly(view, atWidth: 180))
 }
 
 @MainActor
