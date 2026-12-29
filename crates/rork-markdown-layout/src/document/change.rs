@@ -284,6 +284,9 @@ impl<T: FragmentLines> DocumentLayout<T> {
         let count = self.blocks.len();
         let first_moved = first_new.map_or(count, |part| part.index.min(count));
         let mut below = self.blocks.split_off(first_moved).into_iter();
+        if self.blocks.is_empty() {
+            self.blocks.reserve_exact(updates.len());
+        }
         let mut above: Option<(u64, usize)> = None;
         for update in updates {
             let part = update.part;

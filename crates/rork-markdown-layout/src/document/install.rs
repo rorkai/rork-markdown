@@ -113,6 +113,9 @@ impl<T: FragmentLines> DocumentLayout<T> {
         } else {
             block.fragments.len()
         };
+        if block.fragments.is_empty() {
+            block.fragments.reserve_exact(added_count);
+        }
         let removed = block.fragments.splice(kept..end_of_removed, placed);
         self.dropped
             .fragments

@@ -56,9 +56,6 @@ struct TestDocument: Sendable {
     /// What shows the document in a layout without blocks.
     let change: DocumentContentChange
 
-    /// The elements of each part, from top to bottom.
-    private let elementsOfParts: [[TextElement]]
-
     private let mathDelimiters: MarkdownMathDelimiters
     private let isComplete: Bool
 
@@ -68,6 +65,16 @@ struct TestDocument: Sendable {
     /// block gives one.
     var parts: [TextElements] {
         elementsOfParts.map { TextElements($0) }
+    }
+
+    /// The elements of each part, from top to bottom.
+    ///
+    /// The parser reads the source again each time, so that the memory of a benchmark holds only
+    /// what the layout keeps.
+    private var elementsOfParts: [[TextElement]] {
+        let stream = self.stream()
+        _ = stream.reveal(upTo: .max)
+        return stream.parts()
     }
 
     /// Creates a document from a tree of blocks.
@@ -104,7 +111,6 @@ struct TestDocument: Sendable {
         )
         source = Array(markdown.utf16)
         change = stream.reveal(upTo: .max)
-        elementsOfParts = stream.parts()
         self.mathDelimiters = mathDelimiters
         self.isComplete = isComplete
     }
