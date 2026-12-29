@@ -272,3 +272,19 @@ func refusedStyleShowsNothing() async throws {
     await hosted.update(text: "One\n\nTwo\n\nThree", isComplete: true)
     #expect(hosted.tiles.isEmpty)
 }
+
+@MainActor
+@Test(
+    "Two environments with the same number give equal themes, also if it is not equal to itself",
+    arguments: StyleNumber.all
+)
+func environmentsWithOneNumberGiveEqualThemes(number: StyleNumber) {
+    let environments = (0..<2).map { _ in
+        var environment = EnvironmentValues()
+        number.set(.nan, &environment)
+        return environment
+    }
+    let themes = environments.map { MarkdownTheme(environment: $0) }
+    #expect(themes[0] == themes[1])
+    #expect(MarkdownStyleInputs(environments[0]) == MarkdownStyleInputs(environments[0]))
+}

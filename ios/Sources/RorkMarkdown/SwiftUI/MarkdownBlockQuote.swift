@@ -98,4 +98,17 @@ public struct MarkdownBlockQuote: Hashable, Sendable {
         quote.paragraphSpacing = spacing
         return quote
     }
+
+    /// Returns the quote with numbers, a font and a line height that a layout can use.
+    func limited() -> MarkdownBlockQuote {
+        var quote = self
+        quote.font = font.equalToItself
+        quote.lineHeight = lineHeight.equalToItself
+        quote.indentationWidth = indentationWidth.map { .styleLength($0) }
+        quote.leadingBorder = leadingBorder.map {
+            Border(color: $0.color, width: .styleLength($0.width))
+        }
+        quote.paragraphSpacing = paragraphSpacing.map { .styleLength($0) }
+        return quote
+    }
 }

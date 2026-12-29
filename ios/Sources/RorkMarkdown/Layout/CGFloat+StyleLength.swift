@@ -19,3 +19,14 @@ extension CGFloat {
         length > shortest ? Swift.min(length, longestStyleLength) : shortest
     }
 }
+
+extension Optional where Wrapped: Equatable {
+    /// The value, or `nil` for one that is not equal to itself.
+    ///
+    /// A font or a line height with a size that is not a number is such a value. A theme that kept
+    /// it would differ from the next one with the same look, and each update of a view would run its
+    /// styles again.
+    var equalToItself: Wrapped? {
+        self == self ? self : nil
+    }
+}
