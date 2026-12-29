@@ -134,10 +134,10 @@ internal class LoadedImage(
 
     override fun showAlternativeText() {
         checkMainThread()
-        if (isClosed) return
+        if (isClosed || hasFailed) return
         hasFailed = true
-        close()
         onFailed(image)
+        close()
     }
 
     /** Lets go of the picture and ends the work of the app for it. A second call does nothing. */

@@ -61,10 +61,11 @@ public fun interface MarkdownImageLoader {
      * alternative text shows, and [load] is not called.
      *
      * The call runs on any thread, several times for one image and also at the same time on several
-     * threads. The text has to wait for it, so take the size from what is in memory. The call must
-     * not wait for the network, for a file or for a lock that the main thread can hold, and it must
-     * not use the document or its view. On the main thread, a slow call makes the frame late. On
-     * another thread, the text below the image shows later.
+     * threads. While the text only estimates its height, both numbers are estimates too. The text
+     * has to wait for the call, so take the size from what is in memory. The call must not wait for
+     * the network, for a file or for a lock that the main thread can hold, and it must not use the
+     * document or its view. On the main thread, a slow call makes the frame late. On another thread,
+     * the text below the image shows later.
      *
      * @param maxWidth The width of the lines that the image is on, inside the list or the quote
      *   that holds it.
