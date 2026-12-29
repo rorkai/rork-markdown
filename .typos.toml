@@ -22,6 +22,7 @@ locale = "en-us"
 [default.extend-identifiers]
 Nd = "Nd"
 isCancelled = "isCancelled"
+nd = "nd"
 touchesCancelled = "touchesCancelled"
 
 [default.extend-words]
