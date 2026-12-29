@@ -123,16 +123,37 @@ struct PlaceInRowTests {
         #expect(abs(list.view.contentOffset.y - offset - 30 * pixel) < 1)
     }
 
-    @Test("A message without Markdown starts a turn at the place that it has after it")
-    func messageStartsATurnAtItsPlace() async throws {
+    /// The reader is in the message, at its end and in a document.
+    @Test(
+        "All text of a row starts a turn at the place that it has after it",
+        arguments: [0.5, 0.9, 1.2]
+    )
+    func textOfRowsStartsATurnAtItsPlace(part: CGFloat) async throws {
+        let list = try await ListOfMessages()
+        await list.scroll(toPart: part)
+        for _ in 0..<2 {
+            let distance = try #require(await list.largestDistanceAtTheStartOfATurn())
+            #expect(distance < 1)
+        }
+    }
+
+    @Test("A motion that an app repeats in a row goes on if a turn begins in the same moment")
+    func repeatedMotionGoesOnInATurn() async throws {
         let list = try await ListOfMessages()
         await list.scroll(toPart: 0.5)
-        let distance = try #require(await list.distanceAtTheStartOfATurn())
-        #expect(abs(distance) < 1)
+        let dot = UIView(frame: CGRect(x: 0, y: 20, width: 8, height: 8))
+        await list.turn(isAnimated: true) { list in
+            list.view.visibleCells.first?.addSubview(dot)
+            UIView.animate(withDuration: 1, delay: 0, options: [.repeat, .autoreverse]) {
+                dot.center.y -= 6
+            }
+        }
+        #expect(!dot.layer.additiveAnimations(of: "position").isEmpty)
     }
 }
 
-/// A collection view with a long message without Markdown between documents.
+/// A collection view with a long message without Markdown between documents that have a line of text
+/// below them.
 @MainActor
 private final class ListOfMessages {
     private static var count = 0
@@ -203,7 +224,10 @@ private final class ListOfMessages {
                 if row == Self.row {
                     Text(message)
                 } else {
-                    Markdown(texts[row])
+                    VStack(alignment: .leading, spacing: 8) {
+                        Markdown(texts[row])
+                        Text("Read at noon")
+                    }
                 }
             }
             .font(.body)
@@ -324,28 +348,39 @@ private final class ListOfMessages {
         }
     }
 
-    /// Starts a turn with an animation and returns how far above or below its place after the turn the
-    /// message is at first, or `nil` if it is not on screen.
-    func distanceAtTheStartOfATurn() async -> CGFloat? {
+    /// Starts a turn with an animation and returns how far above or below its place after the turn
+    /// anything in the rows on screen is at first, or `nil` if no row is on screen.
+    func largestDistanceAtTheStartOfATurn() async -> CGFloat? {
         UIView.animate(withDuration: 3_600) {
             self.takeNewSize { _ in }
         }
         CATransaction.flush()
         await mainRunLoopSleeps(times: 1)
-        let cell = view.cellForItem(at: IndexPath(item: Self.row, section: 0))
-        guard let message = cell?.layer.presentation(), let list = view.layer.presentation() else {
-            return nil
-        }
-        let start = message.frame.minY - list.bounds.minY
+        let distance = view.visibleCells.map { largestDistance(in: $0.layer) }.max()
         removeAnimations()
         await settle()
-        return frameOfMessage.map { start - ($0.minY - view.bounds.minY) }
+        return distance
+    }
+
+    private func largestDistance(in layer: CALayer) -> CGFloat {
+        guard let shownLayer = layer.presentation(), let shownList = view.layer.presentation()
+        else {
+            return 0
+        }
+        let place = layer.convert(layer.bounds, to: view.layer)
+            .offsetBy(dx: 0, dy: -view.bounds.minY)
+        let start = shownLayer.convert(shownLayer.bounds, to: shownList)
+            .offsetBy(dx: 0, dy: -shownList.bounds.minY)
+        let distance = max(abs(start.minY - place.minY), abs(start.maxY - place.maxY))
+        let content = layer.delegate is MarkdownSurfaceView ? [] : layer.sublayers ?? []
+        return content.map(largestDistance).reduce(distance, max)
     }
 
     private func removeAnimations() {
-        view.layer.removeAllAnimations()
-        for cell in view.visibleCells {
-            cell.layer.removeAllAnimations()
+        var layers = [view.layer]
+        while let layer = layers.popLast() {
+            layer.removeAllAnimations()
+            layers += layer.sublayers ?? []
         }
     }
 
