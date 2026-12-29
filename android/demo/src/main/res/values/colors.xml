@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <color name="accent">#B3261E</color>
+    <color name="ink">#33272A</color>
     <color name="link">#0B57D0</color>
+    <color name="soft">#FBEDEA</color>
 </resources>
