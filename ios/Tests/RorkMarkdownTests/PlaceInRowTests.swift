@@ -137,8 +137,9 @@ struct PlaceInRowTests {
         arguments: [0.5, 0.9, 1.2]
     )
     func contentOfRowsStartsATurnAtItsPlace(part: CGFloat) async throws {
-        let list = try await ListOfMessages()
+        let list = try await ListOfMessages(paragraphs: 1, hasTables: true)
         await list.scroll(toPart: part)
+        list.scrollTablesToEnd()
         for _ in 0..<2 {
             let distance = try #require(await list.distanceOfContentAtTheStartOfATurn())
             #expect(distance < 1)
@@ -182,6 +183,7 @@ private final class ListOfMessages {
     var message = ListOfMessages.message(paragraphs: 9)
     private let window: UIWindow
     private let barHeight: CGFloat
+    private let hasTables: Bool
 
     /// The text of the documents.
     ///
@@ -195,9 +197,11 @@ private final class ListOfMessages {
     /// - Parameters:
     ///   - paragraphs: The number of paragraphs in each document.
     ///   - barHeight: The height of the bar that covers its top in portrait.
+    ///   - hasTables: Whether a table view that scrolls is below each document.
     /// - Throws: The error of ``makeWindow()``.
-    init(paragraphs: Int = 6, barHeight: CGFloat = 0) async throws {
+    init(paragraphs: Int = 6, barHeight: CGFloat = 0, hasTables: Bool = false) async throws {
         self.barHeight = barHeight
+        self.hasTables = hasTables
         Self.count += 1
         let number = Self.count * 10
         texts = (0..<Self.rowCount).map {
@@ -242,6 +246,9 @@ private final class ListOfMessages {
                     VStack(alignment: .leading, spacing: 8) {
                         Markdown(texts[row])
                         Text("Read at noon")
+                        if hasTables {
+                            VisitTable().frame(height: 200)
+                        }
                     }
                 }
             }
@@ -303,6 +310,17 @@ private final class ListOfMessages {
             view.contentOffset.y = frame.minY + part * frame.height - view.contentInset.top
         }
         await settle()
+    }
+
+    func scrollTablesToEnd() {
+        var views: [UIView] = [view]
+        while let view = views.popLast() {
+            views += view.subviews
+            if let table = view as? UITableView {
+                let end = IndexPath(row: VisitTable.rowCount - 1, section: 0)
+                table.scrollToRow(at: end, at: .bottom, animated: false)
+            }
+        }
     }
 
     /// The rows on screen, by the numbers that they had at first.
@@ -439,4 +457,38 @@ private final class ListOfMessages {
 /// The margins of a cell do not depend on its place under the status bar without the safe area.
 private final class MessageCell: UICollectionViewListCell {
     override var safeAreaInsets: UIEdgeInsets { .zero }
+}
+
+/// A table view in a row, whose cells take other heights at another width.
+private struct VisitTable: UIViewRepresentable {
+    static let rowCount = 12
+
+    final class Source: NSObject, UITableViewDataSource {
+        func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+            rowCount
+        }
+
+        func tableView(
+            _ tableView: UITableView,
+            cellForRowAt indexPath: IndexPath
+        ) -> UITableViewCell {
+            let cell = UITableViewCell()
+            var content = cell.defaultContentConfiguration()
+            content.text = String(repeating: "The gauge was clean at the visit. ", count: 4)
+            cell.contentConfiguration = content
+            return cell
+        }
+    }
+
+    func makeCoordinator() -> Source {
+        Source()
+    }
+
+    func makeUIView(context: Context) -> UITableView {
+        let view = UITableView()
+        view.dataSource = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ view: UITableView, context: Context) {}
 }

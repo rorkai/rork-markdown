@@ -138,8 +138,16 @@ extension UIView {
         else {
             return
         }
-        container.layer.removeAllAnimations()
-        layer.removeAllAnimations()
+        for layer in [container.layer, layer] {
+            for key in layer.animationKeys() ?? [] {
+                if let animation = layer.animation(forKey: key) as? CABasicAnimation,
+                    ["anchorPoint", "position", "bounds.size"].contains(animation.keyPath),
+                    !animation.repeats
+                {
+                    layer.removeAnimation(forKey: key)
+                }
+            }
+        }
     }
 }
 
@@ -179,13 +187,15 @@ extension CALayer {
     /// Removes the vertical part of the new animations of a row and of everything in it except the
     /// Markdown views.
     ///
-    /// UIKit and SwiftUI also animate the views inside a row to their new places, not only the row.
+    /// UIKit and SwiftUI also animate the views inside a row to their new places, not only the row. A
+    /// scroll view in the row takes its new content offset at once too, because its content does.
     fileprivate func endVerticalMovesOfContent() {
         guard !(delegate is MarkdownSurfaceView) else {
             return
         }
-        endVerticalMoves(of: ["position", "bounds.size"])
+        endVerticalMoves(of: ["position", "bounds.size", "bounds.origin"])
         for layer in sublayers ?? [] {
+            (layer.delegate as? UIView)?.endGrowthFromNothing()
             layer.endVerticalMovesOfContent()
         }
     }
