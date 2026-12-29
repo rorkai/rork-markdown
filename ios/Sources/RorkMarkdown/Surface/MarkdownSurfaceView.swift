@@ -115,6 +115,10 @@ package final class MarkdownSurfaceView: UIView {
     /// A scroll view that adds the distance to its content offset keeps that content in place.
     package var onAnchorShift: ((CGFloat) -> Void)?
 
+    /// Called when the view invalidates its intrinsic size, for a view around it that has the same
+    /// size.
+    var onSizeInvalidation: (() -> Void)?
+
     /// Whether the view sets the document's width to its own width when it lays out.
     ///
     /// A view that owns its document keeps the document at its width. A view of a host's document
@@ -671,6 +675,12 @@ package final class MarkdownSurfaceView: UIView {
         let documentHeight = layout?.height ?? sizeWithoutDocument?.height ?? 0
         let height = (documentHeight * scale).rounded(.up) / scale
         return CGSize(width: UIView.noIntrinsicMetric, height: height)
+    }
+
+    /// Invalidates the size and calls ``onSizeInvalidation``.
+    package override func invalidateIntrinsicContentSize() {
+        super.invalidateIntrinsicContentSize()
+        onSizeInvalidation?()
     }
 
     /// Removes the cards that the view does not show from its container before the view leaves

@@ -72,6 +72,13 @@ struct MarkdownStyleInputs: Equatable {
     var legibilityWeight: LegibilityWeight?
     var blockSpacing: CGFloat?
     var textAttributes: [MarkdownInlineElement: AttributeContainer]
+
+    /// The UIKit fonts of text elements, which have the size for ``dynamicTypeSize`` already.
+    ///
+    /// They take the place of ``font`` and of the fonts in ``textAttributes``. SwiftUI would undo
+    /// the bold face that UIKit gives them for the Bold Text setting.
+    var scaledFonts: [MarkdownInlineElement: UIFont] = [:]
+
     var headings: [MarkdownBlock]
     var codeBlock: MarkdownCodeBlock
     var mathBlock: MarkdownBlock
@@ -248,7 +255,7 @@ struct MarkdownStyleInputs: Equatable {
         let bodyColor = text?.foregroundColor.map { UIColor($0) } ?? style.body.color
         let bodyRule = lineHeight.map(LineHeightRule.init) ?? .natural
         style.body = TextStyle(
-            font: uiFont(text?.font ?? font),
+            font: scaledFonts[.text].map(drawableFont) ?? uiFont(text?.font ?? font),
             color: bodyColor,
             lineHeight: bodyRule
         )
@@ -379,9 +386,13 @@ struct MarkdownStyleInputs: Equatable {
     /// Returns the font that a SwiftUI font gives here, or the system font in place of one that
     /// ``CoreFontState/canDraw(_:)`` rules out.
     private func uiFont(_ font: Font) -> UIFont {
-        let resolved = font.resolve(in: fontContext).ctFont
-        return CoreFontState.canDraw(resolved)
-            ? resolved as UIFont : LayoutStyle.systemFont(like: resolved as UIFont)
+        drawableFont(font.resolve(in: fontContext).ctFont as UIFont)
+    }
+
+    /// Returns a font, or the system font in place of one that ``CoreFontState/canDraw(_:)`` rules
+    /// out.
+    private func drawableFont(_ font: UIFont) -> UIFont {
+        CoreFontState.canDraw(font as CTFont) ? font : LayoutStyle.systemFont(like: font)
     }
 
     private func inlineStyle(
@@ -392,7 +403,8 @@ struct MarkdownStyleInputs: Equatable {
             return standard
         }
         return InlineStyle(
-            font: attributes.font.map(uiFont) ?? standard.font,
+            font: scaledFonts[element].map(drawableFont) ?? attributes.font.map(uiFont)
+                ?? standard.font,
             color: attributes.foregroundColor.map { UIColor($0) } ?? standard.color,
             background: attributes.backgroundColor.map { UIColor($0) } ?? standard.background,
             isUnderlined: attributes.underlineStyle.map { _ in true } ?? standard.isUnderlined

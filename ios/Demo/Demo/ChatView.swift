@@ -14,6 +14,8 @@ import SwiftUI
 ///
 /// The menu of selected text can quote the text below the transcript and copy it as Markdown. A tap
 /// on the box of a task checks it.
+///
+/// One scenario shows a UIKit list in place of the transcript.
 struct ChatView: View {
     @State var conversation: Conversation
     @State private var opensAtEnd = true
@@ -23,64 +25,80 @@ struct ChatView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if conversation.hasEarlierMessages {
-                        Button("Show earlier messages") {
-                            opensAtEnd = false
-                            conversation.showEarlierMessages()
+            content
+                .onChange(of: conversation.scenario) {
+                    opensAtEnd = true
+                    quote = nil
+                }
+                .modifier(ScenarioStyle(scenario: conversation.scenario))
+                .markdownEditMenu(menu)
+                .safeAreaInset(edge: .bottom) {
+                    if let quote {
+                        QuoteRow(quote: quote) {
+                            self.quote = nil
                         }
-                        .frame(maxWidth: .infinity)
                     }
-                    ForEach(conversation.messages) { message in
-                        MessageRow(message: message)
-                            .markdownTaskAction { task in
-                                conversation.toggle(task, in: message)
+                }
+                .navigationTitle(conversation.scenario.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu("Scenarios", systemImage: "list.bullet") {
+                            ForEach(DemoScenario.allCases) { scenario in
+                                Button(scenario.title) {
+                                    conversation.show(scenario)
+                                }
                             }
+                        }
                     }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-            }
-            .defaultScrollAnchor(opensAtEnd ? .bottom : nil, for: .initialOffset)
-            .onChange(of: conversation.scenario) {
-                opensAtEnd = true
-                quote = nil
-            }
-            .modifier(ScenarioStyle(scenario: conversation.scenario))
-            .markdownEditMenu(menu)
-            .safeAreaInset(edge: .bottom) {
-                if let quote {
-                    QuoteRow(quote: quote) {
-                        self.quote = nil
-                    }
-                }
-            }
-            .navigationTitle(conversation.scenario.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu("Scenarios", systemImage: "list.bullet") {
-                        ForEach(DemoScenario.allCases) { scenario in
-                            Button(scenario.title) {
-                                conversation.show(scenario)
+                    ToolbarItem(placement: .bottomBar) {
+                        if conversation.scenario == .uikit {
+                            EmptyView()
+                        } else if conversation.isStreaming {
+                            Button("Stop", systemImage: "stop.fill") {
+                                conversation.stopStreaming()
+                            }
+                        } else {
+                            Button("Ask about a hike", systemImage: "paperplane") {
+                                conversation.askForHike()
                             }
                         }
                     }
                 }
-                ToolbarItem(placement: .bottomBar) {
-                    if conversation.isStreaming {
-                        Button("Stop", systemImage: "stop.fill") {
-                            conversation.stopStreaming()
-                        }
-                    } else {
-                        Button("Ask about a hike", systemImage: "paperplane") {
-                            conversation.askForHike()
-                        }
-                    }
-                }
-            }
         }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if conversation.scenario == .uikit {
+            DocumentList()
+                .ignoresSafeArea()
+        } else {
+            transcript
+        }
+    }
+
+    private var transcript: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if conversation.hasEarlierMessages {
+                    Button("Show earlier messages") {
+                        opensAtEnd = false
+                        conversation.showEarlierMessages()
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                ForEach(conversation.messages) { message in
+                    MessageRow(message: message)
+                        .markdownTaskAction { task in
+                            conversation.toggle(task, in: message)
+                        }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .defaultScrollAnchor(opensAtEnd ? .bottom : nil, for: .initialOffset)
     }
 }
 

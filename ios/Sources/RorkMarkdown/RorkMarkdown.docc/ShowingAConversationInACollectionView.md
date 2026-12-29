@@ -7,6 +7,9 @@ Put Markdown views in the cells of a UIKit chat, and keep the reader's place whi
 A `UICollectionView` creates only the rows near the visible area, so it suits a chat with more
 messages than a `VStack` can lay out when it opens. Give each cell a `UIHostingConfiguration` that
 holds a ``Markdown`` view. The cell takes its height from the view and grows with a streaming reply.
+A cell can also hold a ``MarkdownView``, which needs no SwiftUI.
+[Showing Markdown in UIKit](doc:ShowingMarkdownInUIKit) shows that cell. What this article says about
+the place of the reader is true for both.
 
 ```swift
 @Observable
