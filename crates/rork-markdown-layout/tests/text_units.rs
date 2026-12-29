@@ -191,6 +191,27 @@ fn a_dictionary_cuts_no_character() {
     assert_eq!(words, ["か\u{3099}东", "京"]);
 }
 
+/// The letter before the vowel sign is no letter of Thai, so the sign belongs to its character.
+#[test]
+fn a_word_without_a_dictionary_cuts_no_character() {
+    for text in ["!\u{E33}", "a !\u{E33}\u{E01}"] {
+        let block = block(text);
+        let units = TextUnits::new(&block, None);
+        let mut end = 0;
+        while let Some(character) = units.character_with(end) {
+            for place in character.start + 1..character.end {
+                let word = units.word_at(place);
+                let edges = word.map(|word| [word.start, word.end]);
+                assert!(
+                    !edges.into_iter().flatten().any(|edge| edge == place),
+                    "{text}"
+                );
+            }
+            end = character.end;
+        }
+    }
+}
+
 #[test]
 fn a_character_is_a_grapheme_cluster_or_a_formula() {
     let block = block("e\u{301}\n👍🏽$a + b$\u{301}c");

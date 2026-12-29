@@ -67,7 +67,7 @@ impl FontState {
         });
         let fallback: Arc<dyn FontFallback> = Arc::clone(&fonts) as _;
         state.set_fallback(Some(fallback));
-        state.set_break_iterator(Some(Arc::new(LineBreaks)));
+        state.set_break_iterator(Some(Arc::new(SystemBreaks)));
         Self { state, fonts }
     }
 
@@ -288,27 +288,41 @@ impl Host for SystemFonts {
     }
 }
 
-/// The line breaks that Android finds with its dictionaries.
-struct LineBreaks;
+/// The lines and the words that Android finds with its dictionaries.
+pub struct SystemBreaks;
 
-impl BreakIterator for LineBreaks {
+impl BreakIterator for SystemBreaks {
     fn line_breaks(&self, text: &str, breaks: &mut Vec<usize>) {
         let units = callbacks::line_breaks(text).unwrap_or_default();
-        let mut units = units
-            .into_iter()
-            .filter_map(|unit| usize::try_from(unit).ok());
-        let mut next = units.next();
-        let mut unit = 0;
-        for (offset, character) in text.char_indices() {
-            while next.is_some_and(|next| next < unit) {
-                next = units.next();
-            }
-            if next == Some(unit) {
-                breaks.push(offset);
-            }
-            unit += character.len_utf16();
-        }
+        breaks.extend(byte_offsets(text, units));
     }
+
+    fn word_breaks(&self, text: &str, breaks: &mut Vec<usize>) {
+        let units = callbacks::word_breaks(text).unwrap_or_default();
+        breaks.extend(byte_offsets(text, units));
+    }
+}
+
+/// Returns the byte offsets of some offsets in UTF-16 code units, which are in increasing order,
+/// without those inside a character.
+fn byte_offsets(text: &str, units: Vec<i32>) -> Vec<usize> {
+    let mut units = units
+        .into_iter()
+        .filter_map(|unit| usize::try_from(unit).ok());
+    let mut next = units.next();
+    let mut unit = 0;
+    let mut offsets = Vec::new();
+    let ends = [(text.len(), '\0')];
+    for (offset, character) in text.char_indices().chain(ends) {
+        while next.is_some_and(|next| next < unit) {
+            next = units.next();
+        }
+        if next == Some(unit) {
+            offsets.push(offset);
+        }
+        unit += character.len_utf16();
+    }
+    offsets
 }
 
 /// The part of a font that the layout reads, from the bytes that the Kotlin class `SystemFont` writes.

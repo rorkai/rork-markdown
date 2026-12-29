@@ -24,7 +24,7 @@ It is written for a reader who knows TeX and how math fonts work but does not kn
 
 ## What readers see today
 
-On iOS, a document typesets its formulas by default, and they select, copy and read aloud as this design describes. A formula shows its source where the core cannot typeset it, such as a display formula with a `\tag` that starts a list item. Android draws the same formulas on version 12 and later, but a reader cannot select them there yet and TalkBack does not read them. The web does not draw math yet. A caller of the parser turns math on through `Parser::with_math` in Rust or the flags of `rmd_parser_create` in C.
+On iOS, a document typesets its formulas by default, and they select, copy and read aloud as this design describes. A formula shows its source where the core cannot typeset it, such as a display formula with a `\tag` that starts a list item. Android draws the same formulas on version 12 and later, where they select and copy in the same way, but TalkBack does not read them yet. The web does not draw math yet. A caller of the parser turns math on through `Parser::with_math` in Rust or the flags of `rmd_parser_create` in C.
 
 With math off, a formula reads as ordinary Markdown, so `\(x\)` shows as (x), and `$a*b*c$` shows b in emphasis.
 
@@ -706,7 +706,7 @@ On iOS, formulas of the first tier typeset, select, copy and read aloud, and mat
 
 - The second tier of the commands.
 - The web, once the web build exists.
-- Selecting, copying and reading formulas aloud on Android.
+- Reading formulas aloud on Android.
 
 ## Alternatives
 

@@ -93,6 +93,7 @@ impl Document {
     /// Drops the document for the one of another text, and stops the job that runs.
     fn replace_text(&mut self, text: &str) {
         self.running = None;
+        self.end_selection();
         self.parse(text);
         self.content = DocumentContent::new();
         let change = self.content.update(&mut self.parser);

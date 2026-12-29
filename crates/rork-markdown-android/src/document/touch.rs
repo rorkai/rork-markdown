@@ -1,5 +1,7 @@
 //! The links and the boxes of tasks that a finger finds in a document.
 
+use std::ops::Range;
+
 use rork_markdown_core::is_task_unchanged;
 use rork_markdown_layout::document::{self, CardContent, CardKind, PlacedCard, TaskReach};
 
@@ -112,22 +114,28 @@ impl Document {
 
 impl Shown {
     /// Returns the cards at the height of a finger, where the one under it is scrolled.
+    fn cards_under(&self, touch: &Touch) -> Vec<PlacedCard> {
+        self.placed_cards(touch.y..touch.y.next_up(), |id| {
+            if id == touch.card { touch.offset } else { 0.0 }
+        })
+    }
+
+    /// Returns the cards in some heights, where each lies as far to the left as `offset_of` says.
     ///
     /// A paragraph there adds the cards of all its wide formulas, because a link can go on over
     /// several of its lines.
-    fn cards_under(&self, touch: &Touch) -> Vec<PlacedCard> {
-        let heights = touch.y..touch.y.next_up();
+    pub(super) fn placed_cards(
+        &self,
+        heights: Range<f64>,
+        offset_of: impl Fn(CardId) -> f64,
+    ) -> Vec<PlacedCard> {
         let border = self.elements.sizes().card_border;
         let (tables, _) = self.cards(heights.clone());
         let scrolled = |card: &Card, content, border: f64| PlacedCard {
             content,
             frame: placed(card.frame.inset(-border)),
             columns: card.frame.left..card.frame.right,
-            offset: if card.id == touch.card {
-                touch.offset
-            } else {
-                0.0
-            },
+            offset: offset_of(card.id),
         };
         let tables = tables.iter().map(|card| {
             let content = CardContent::Block(card.id.block);

@@ -22,7 +22,8 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
     private var window = Heights(0, 0)
 
     /** The heights whose fragments have nodes once the view drew. */
-    private var recorded = Heights(0, 0)
+    var recorded = Heights(0, 0)
+        private set
 
     /** The window of the latest drawing if it stretched a card, which it drew only for that window. */
     private var stretchedWindow: Heights? = null
