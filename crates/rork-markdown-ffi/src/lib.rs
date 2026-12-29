@@ -162,26 +162,27 @@ pub use layout::{
     rmd_document_layout_card_place, rmd_document_layout_code_colors_changed,
     rmd_document_layout_code_views_changed, rmd_document_layout_create,
     rmd_document_layout_did_draw, rmd_document_layout_did_show_first_screen,
-    rmd_document_layout_element, rmd_document_layout_fragment, rmd_document_layout_fragment_above,
-    rmd_document_layout_fragment_below, rmd_document_layout_fragments, rmd_document_layout_free,
+    rmd_document_layout_discard_lines, rmd_document_layout_element, rmd_document_layout_fragment,
+    rmd_document_layout_fragment_above, rmd_document_layout_fragment_below,
+    rmd_document_layout_fragments, rmd_document_layout_free,
     rmd_document_layout_has_current_layout, rmd_document_layout_height_at_width,
     rmd_document_layout_images_changed, rmd_document_layout_install,
     rmd_document_layout_is_height_estimated, rmd_document_layout_keep_heights_off_screen,
     rmd_document_layout_layout_from_top, rmd_document_layout_layout_visible,
     rmd_document_layout_measure_views_again, rmd_document_layout_needs_layout,
-    rmd_document_layout_set_highlighted_lines, rmd_document_layout_set_view_heights,
-    rmd_document_layout_set_visible_area, rmd_document_layout_set_width_and_style,
-    rmd_document_layout_share_blocks, rmd_document_layout_state, rmd_document_layout_take_dropped,
-    rmd_document_layout_take_events, rmd_document_layout_take_job,
-    rmd_document_layout_update_heights_off_screen, rmd_document_layout_view_is_ready,
-    rmd_document_layout_wait_for_blocks, rmd_document_layout_wait_for_edit,
-    rmd_document_style_create, rmd_document_style_free, rmd_dropped_layouts_free,
-    rmd_dropped_layouts_release_next, rmd_font_state_add_font, rmd_font_state_create,
-    rmd_font_state_free, rmd_font_state_set_break_iterator, rmd_font_state_set_fallback_provider,
-    rmd_grapheme_cluster_ends, rmd_layout_fragment_contents, rmd_layout_fragment_decorations,
-    rmd_layout_fragment_free, rmd_layout_fragment_paragraph, rmd_layout_job_free,
-    rmd_layout_job_run, rmd_layout_style_create, rmd_layout_style_free, rmd_recent_layouts_add,
-    rmd_recent_layouts_create, rmd_recent_layouts_free,
+    rmd_document_layout_restore_lines, rmd_document_layout_set_highlighted_lines,
+    rmd_document_layout_set_view_heights, rmd_document_layout_set_visible_area,
+    rmd_document_layout_set_width_and_style, rmd_document_layout_share_blocks,
+    rmd_document_layout_state, rmd_document_layout_take_dropped, rmd_document_layout_take_events,
+    rmd_document_layout_take_job, rmd_document_layout_update_heights_off_screen,
+    rmd_document_layout_view_is_ready, rmd_document_layout_wait_for_blocks,
+    rmd_document_layout_wait_for_edit, rmd_document_style_create, rmd_document_style_free,
+    rmd_dropped_layouts_free, rmd_dropped_layouts_release_next, rmd_font_state_add_font,
+    rmd_font_state_create, rmd_font_state_free, rmd_font_state_set_break_iterator,
+    rmd_font_state_set_fallback_provider, rmd_grapheme_cluster_ends, rmd_layout_fragment_contents,
+    rmd_layout_fragment_decorations, rmd_layout_fragment_free, rmd_layout_fragment_paragraph,
+    rmd_layout_job_free, rmd_layout_job_run, rmd_layout_style_create, rmd_layout_style_free,
+    rmd_recent_layouts_add, rmd_recent_layouts_create, rmd_recent_layouts_free,
 };
 
 pub use excerpt::{
@@ -257,7 +258,7 @@ pub const RMD_RECURSIVE_CALL: RmdStatus = 9_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 40_u32;
+pub const RMD_ABI_VERSION: u32 = 41_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -405,6 +406,8 @@ enum Function {
     DocumentLayoutSetVisibleArea,
     DocumentLayoutLayoutVisible,
     DocumentLayoutLayoutFromTop,
+    DocumentLayoutDiscardLines,
+    DocumentLayoutRestoreLines,
     DocumentLayoutDidDraw,
     DocumentLayoutState,
     DocumentLayoutIsHeightEstimated,
@@ -1124,6 +1127,8 @@ impl Function {
             Self::DocumentLayoutSetVisibleArea => "rmd_document_layout_set_visible_area",
             Self::DocumentLayoutLayoutVisible => "rmd_document_layout_layout_visible",
             Self::DocumentLayoutLayoutFromTop => "rmd_document_layout_layout_from_top",
+            Self::DocumentLayoutDiscardLines => "rmd_document_layout_discard_lines",
+            Self::DocumentLayoutRestoreLines => "rmd_document_layout_restore_lines",
             Self::DocumentLayoutDidDraw => "rmd_document_layout_did_draw",
             Self::DocumentLayoutState => "rmd_document_layout_state",
             Self::DocumentLayoutIsHeightEstimated => "rmd_document_layout_is_height_estimated",

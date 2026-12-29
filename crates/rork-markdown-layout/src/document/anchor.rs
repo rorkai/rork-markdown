@@ -142,7 +142,7 @@ impl ReadText {
 /// Returns the lines of a fragment that start in its box.
 fn lines<T: FragmentLines>(fragment: &Fragment<T>) -> impl Iterator<Item = LineStart> {
     let heights = 0.0..=fragment.metrics.height;
-    let lines = fragment.value.line_starts();
+    let lines = fragment.value.iter().flat_map(T::line_starts);
     lines.filter(move |line| heights.contains(&line.top))
 }
 
@@ -159,6 +159,16 @@ fn top_of<T: FragmentLines>(start: Option<u32>, fragment: &Fragment<T>) -> Optio
     };
     let line = lines.take_while(|line| line.text_start <= start).last();
     Some(line.unwrap_or(first).top)
+}
+
+/// The text that the reader reads on from in an element without its lines.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct DiscardedText {
+    block: BlockVersion,
+    element: usize,
+    /// The distance from the top of the element to the anchor.
+    from_top: f64,
+    text: ReadText,
 }
 
 impl PlaceInElement {
@@ -322,12 +332,17 @@ impl<T: FragmentLines> DocumentLayout<T> {
         let placed = holder.fragment(element)?;
         let height = placed.metrics().height;
         let from_top = anchor - holder.top - placed.offset;
-        if let Some(text) = earlier {
+        let text = if placed.fragment.value.is_none() {
+            self.discarded_text(block, element, from_top)
+        } else if let Some(text) = earlier {
             let expected = text.anchor_in(&placed.fragment)?;
             if (from_top - expected).abs() >= ANCHOR_TOLERANCE {
                 return None;
             }
-        }
+            Some(text)
+        } else {
+            ReadText::new(&placed.fragment, from_top)
+        };
         Some(PlaceInElement {
             block,
             element,
@@ -338,8 +353,42 @@ impl<T: FragmentLines> DocumentLayout<T> {
                 0.0
             },
             above: (-from_top).max(0.0),
-            text: earlier.or_else(|| ReadText::new(&placed.fragment, from_top)),
+            text,
         })
+    }
+
+    /// Keeps the text that the reader reads on from, before its element loses its lines.
+    pub(super) fn keep_text_at_anchor(&mut self) {
+        let Some(AnchorPlace::InElement(place)) = self.locate_anchor_by_text() else {
+            return;
+        };
+        let index = self.index_of_version(place.block.id, place.block.version);
+        let block = index.map(|index| &self.blocks[index]);
+        let placed = block.and_then(|block| Some((block.top, block.fragment(place.element)?)));
+        if let Some(((top, placed), text)) = placed.zip(place.text) {
+            self.discarded_text = Some(DiscardedText {
+                block: place.block,
+                element: place.element,
+                from_top: place.anchor - top - placed.offset,
+                text,
+            });
+        }
+    }
+
+    /// Returns the text that the reader reads on from in an element without its lines, or `None` if
+    /// the anchor was at another place when the element lost them.
+    fn discarded_text(
+        &self,
+        block: BlockVersion,
+        element: usize,
+        from_top: f64,
+    ) -> Option<ReadText> {
+        let discarded = self.discarded_text.filter(|discarded| {
+            discarded.block == block
+                && discarded.element == element
+                && (discarded.from_top - from_top).abs() < ANCHOR_TOLERANCE
+        })?;
+        Some(discarded.text)
     }
 
     /// Returns whether the element at the anchor waits for its fragment at the width and in the
@@ -464,7 +513,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
     }
 
     /// Returns how far the content at an earlier place of the anchor has moved down.
-    fn anchor_shift(&mut self, place: &AnchorPlace, host: &mut dyn Host) -> f64 {
+    pub(super) fn anchor_shift(&mut self, place: &AnchorPlace, host: &mut dyn Host) -> f64 {
         let block = match place {
             AnchorPlace::Below { height } => return self.height - height,
             AnchorPlace::Inside(inside) => inside.block,

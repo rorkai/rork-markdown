@@ -14,7 +14,7 @@ pub struct KeptText<'a>(pub &'a DocumentLayout<Shown>);
 
 impl LaidOutText for KeptText<'_> {
     fn laid_out(&mut self, element: FragmentId) -> Option<Arc<LaidOutElement>> {
-        self.0.fragment(element)?.fragment.value.0.clone()
+        self.0.fragment(element)?.fragment.value.as_ref()?.0.clone()
     }
 
     fn text(&mut self, element: FragmentId) -> Option<Arc<BlockText>> {

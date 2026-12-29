@@ -53,7 +53,7 @@ fn document(
             .map(|(element, (metrics, targets))| Fragment {
                 element: Arc::clone(element),
                 metrics: metrics.clone(),
-                value: targets.clone(),
+                value: Some(targets.clone()),
             })
             .collect(),
         table: None,

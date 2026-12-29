@@ -102,7 +102,7 @@ impl Page {
         self.layout.layout_visible(visible, options, &mut self.app)
     }
 
-    fn take_job(&mut self) -> Option<LayoutJob> {
+    pub(super) fn take_job(&mut self) -> Option<LayoutJob> {
         self.layout.take_job(&mut self.app)
     }
 
@@ -114,7 +114,7 @@ impl Page {
             .install(results, job.generation(), &mut self.app)
     }
 
-    fn finish_taken(&mut self, job: Option<&LayoutJob>) {
+    pub(super) fn finish_taken(&mut self, job: Option<&LayoutJob>) {
         if let Some(job) = job {
             self.finish(job);
         }

@@ -603,6 +603,8 @@ pub unsafe extern "C" fn rmd_document_layout_set_visible_area(
 
 /// Lays out the elements between two heights of the document while a frame waits for them.
 ///
+/// It also brings back the lines there that `rmd_document_layout_discard_lines` took.
+///
 /// The first time, the call then goes on from the top while `should_continue` lets it, unless the
 /// document waited for its blocks. The rest of the document keeps its estimated height until a job
 /// lays it out. While no frame has shown the first screen of a document that waited for its blocks,
@@ -725,9 +727,10 @@ pub unsafe extern "C" fn rmd_document_layout_state(
 
 /// Returns whether the height of the document can still change without a new change of the text.
 ///
-/// That is so while the document waits for its text or for a job, and while a view of the app did
-/// not report its height at the width that it has. The host adds what it waits for itself, such as a
-/// job that runs.
+/// That is so while the document waits for its text or for a job that can change its height, also one
+/// that runs, and while a view of the app did not report its height at the width that it has. The host
+/// adds what it waits for itself. Text whose lines `rmd_document_layout_discard_lines` took keeps its
+/// height, so it does not count.
 ///
 /// The call returns the same statuses as `rmd_document_layout_state`.
 ///
@@ -889,6 +892,50 @@ pub unsafe extern "C" fn rmd_document_layout_did_show_first_screen(
         layout,
         |state| state.layout.did_show_first_screen(generation),
     )
+}
+
+/// Lets go of the lines of the text to free their memory while no view shows the document.
+///
+/// The document keeps its height and every place. The host gets the objects of the lines from
+/// `rmd_document_layout_take_dropped`, and the fragments then have a null object. The document also
+/// lets go of the lines that later jobs bring. This ends with the next
+/// `rmd_document_layout_layout_visible`, which brings back the lines between its heights at once, and
+/// with `rmd_document_layout_restore_lines`. Jobs then lay out the rest.
+///
+/// The lines of an element with more than 2,048 UTF-16 code units and of a table with many columns
+/// stay, because a frame would take too long to lay them out again. So do those of a block that waits
+/// for another layout and of a block that holds a part of the selection from
+/// `rmd_document_layout_set_visible_area`.
+///
+/// The call returns the same statuses as `rmd_document_layout_wait_for_edit`.
+///
+/// # Safety
+///
+/// As for `rmd_document_layout_wait_for_edit`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_document_layout_discard_lines(
+    layout: Option<&RmdDocumentLayout>,
+) -> RmdStatus {
+    record(Function::DocumentLayoutDiscardLines, layout, |state| {
+        state.layout.discard_lines();
+    })
+}
+
+/// Lets the text whose lines `rmd_document_layout_discard_lines` took wait for a job, before a view
+/// shows it again.
+///
+/// The call returns the same statuses as `rmd_document_layout_wait_for_edit`.
+///
+/// # Safety
+///
+/// As for `rmd_document_layout_wait_for_edit`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_document_layout_restore_lines(
+    layout: Option<&RmdDocumentLayout>,
+) -> RmdStatus {
+    record(Function::DocumentLayoutRestoreLines, layout, |state| {
+        state.layout.restore_lines();
+    })
 }
 
 /// Takes what the document no longer shows, which the host frees on another thread.
@@ -1096,7 +1143,7 @@ pub unsafe extern "C" fn rmd_document_layout_share_blocks(
             let mut layouts = ElementLayouts::new(&mut platform);
             state.layout.share_blocks(&mut recent, &mut layouts);
             let fragments = state.layout.fragments(EVERY_HEIGHT);
-            byte_count(fragments.map(|place| &place.fragment.value))
+            byte_count(fragments.filter_map(|place| place.fragment.value.as_ref()))
         });
         write(byte_count, out_byte_count)
     })
@@ -1240,7 +1287,11 @@ impl Drop for FreedStore {
 
 /// Returns about how many bytes the objects and the other elements in `dropped` take.
 fn dropped_byte_count(dropped: &Dropped<Fragment>) -> usize {
-    let objects = byte_count(dropped.fragments().map(|fragment| &fragment.value));
+    let objects = byte_count(
+        dropped
+            .fragments()
+            .filter_map(|fragment| fragment.value.as_ref()),
+    );
     objects.saturating_add(dropped.text_byte_count())
 }
 

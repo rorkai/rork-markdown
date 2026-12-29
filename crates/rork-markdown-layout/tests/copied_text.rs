@@ -146,7 +146,10 @@ fn copy_of(markdown: &str, selection: Option<&str>, is_finished: bool) -> Result
     let layout = lay_out(markdown, is_finished, None)?;
     let mut shown: Vec<(u16, TextPosition)> = Vec::new();
     for place in layout.fragments(0.0..f64::INFINITY) {
-        let laid_out = place.fragment.value.0.as_ref().ok_or("no layout")?;
+        let laid_out = place.fragment.value.as_ref();
+        let laid_out = laid_out
+            .and_then(|shown| shown.0.as_ref())
+            .ok_or("no layout")?;
         let units = laid_out.text.text.iter().copied().chain([0x0A]);
         shown.extend(units.zip(0..).map(|(unit, offset)| {
             let fragment = place.id;

@@ -470,7 +470,9 @@ impl Document {
         let mut table = 0;
         for place in shown.layout.fragments_drawing_in(heights.clone()) {
             let block = place.id.block;
-            let fragment = &place.fragment.value;
+            let Some(fragment) = &place.fragment.value else {
+                continue;
+            };
             let is_row = fragment.columns.is_some();
             while is_row && cards.get(table).is_some_and(|card| card.id.block != block) {
                 table += 1;
@@ -509,7 +511,7 @@ impl Document {
     }
 
     /// Returns a drawing of the fragment that has a serial number and lies at a top, or `None` when
-    /// the document has no such fragment any more.
+    /// the document has no such fragment any more or not its lines.
     ///
     /// It is that of the wide formula on a line, or that of the text without a line. The lines of a
     /// table row are made only here. A table can have many more columns than its rows have cells, so
@@ -519,6 +521,7 @@ impl Document {
         let mut fragments = shown.layout.fragments(top - 1.0..top + 1.0);
         let found = fragments.find(|fragment| fragment.serial == serial)?;
         let document::Fragment { value, metrics, .. } = found.fragment;
+        let value = value.as_ref()?;
         if let Some(line) = line {
             let formulas = &value.formulas;
             let found = formulas.binary_search_by_key(&line, |formula| formula.line);
@@ -560,9 +563,9 @@ impl Shown {
         let parts: Vec<_> = places.filter_map(|place| self.part(place)).collect();
         let sizes = self.elements.sizes();
         for (index, part) in parts.iter().enumerate() {
-            let insets = &part.first.value.card_insets;
+            let insets = &part.drawing.card_insets;
             let card = self.room(part);
-            match (part.place.card, &part.first.value.columns) {
+            match (part.place.card, &part.drawing.columns) {
                 (Some(CardKind::Code), _) => {
                     let card = card.on_pixels();
                     drawing.fill(Color::Card.number(), sizes.card_radius, card);
@@ -596,7 +599,7 @@ impl Shown {
 
     /// Returns the part of the document that a card can take.
     fn room(&self, part: &Part<'_>) -> Frame {
-        let insets = &part.first.value.card_insets;
+        let insets = &part.drawing.card_insets;
         let heights = part.heights();
         Frame {
             left: insets.left(),
@@ -606,12 +609,17 @@ impl Shown {
         }
     }
 
-    /// Returns a part of the document by its place, or `None` when it has only an estimated height.
+    /// Returns a part of the document by its place, or `None` when it has no lines.
     fn part(&self, place: BlockPlace) -> Option<Part<'_>> {
         let mut fragments = self.layout.fragments_of(place.id);
         let first = fragments.next()?.fragment;
         let last = fragments.next_back().map_or(first, |last| last.fragment);
-        Some(Part { place, first, last })
+        Some(Part {
+            place,
+            first,
+            last,
+            drawing: first.value.as_ref()?,
+        })
     }
 }
 
@@ -620,6 +628,8 @@ struct Part<'a> {
     place: BlockPlace,
     first: &'a document::Fragment<Fragment>,
     last: &'a document::Fragment<Fragment>,
+    /// What the first fragment draws.
+    drawing: &'a Fragment,
 }
 
 impl Part<'_> {

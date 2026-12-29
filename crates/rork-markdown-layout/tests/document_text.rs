@@ -414,7 +414,7 @@ fn a_selection_stays_while_the_text_before_its_ends_does() -> Result {
         let selection = range.clone().into();
         let texts = [range.start, range.end].map(|position| {
             let place = document.layout.fragment(position.fragment);
-            place.and_then(|place| place.fragment.value.0.clone())
+            place.and_then(|place| place.fragment.value.as_ref()?.0.clone())
         });
         let [Some(first), Some(last)] = texts else {
             return Err("no text".into());
@@ -440,7 +440,7 @@ fn a_selection_that_goes_on_in_the_next_document_holds_the_text_that_arrives() -
         end: None,
     };
     let first = document.layout.fragments(0.0..10.0).next();
-    let first = first.and_then(|place| place.fragment.value.0.clone());
+    let first = first.and_then(|place| place.fragment.value.as_ref()?.0.clone());
     let first = first.ok_or("no text")?;
     document.push("p; c\n\n- d", false);
     let mut shown = KeptText(&document.layout);
@@ -665,7 +665,10 @@ fn an_element_that_is_laid_out_again_is_the_one_that_shows() -> Result {
             .lay_out_again(place.id, &mut elements)
             .and_then(|shown| shown.0);
         let again = again.ok_or("no layout")?;
-        let shown = place.fragment.value.0.as_ref().ok_or("no layout")?;
+        let shown = place.fragment.value.as_ref();
+        let shown = shown
+            .and_then(|shown| shown.0.as_ref())
+            .ok_or("no layout")?;
         assert_eq!(again.text, shown.text);
         assert_eq!(again.layout.fragment.lines, shown.layout.fragment.lines);
         assert_eq!(again.cells, shown.cells);
@@ -691,7 +694,10 @@ fn an_element_is_laid_out_again_at_the_width_that_shows() -> Result {
     let place = place.ok_or("no code")?;
     let again = document.layout.lay_out_again(place.id, &mut elements);
     let again = again.and_then(|shown| shown.0).ok_or("no layout")?;
-    let shown = place.fragment.value.0.as_ref().ok_or("no layout")?;
+    let shown = place.fragment.value.as_ref();
+    let shown = shown
+        .and_then(|shown| shown.0.as_ref())
+        .ok_or("no layout")?;
     assert_eq!(again.layout.fragment.lines, shown.layout.fragment.lines);
     Ok(())
 }

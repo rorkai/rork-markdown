@@ -817,6 +817,8 @@ private func changeEveryPart(
         rmd_document_layout_keep_heights_off_screen(layout),
         rmd_document_layout_update_heights_off_screen(layout, &change),
         rmd_document_layout_images_changed(layout, &change),
+        rmd_document_layout_discard_lines(layout),
+        rmd_document_layout_restore_lines(layout),
     ]
     let isKnown = change.anchor_shift.isNaN && change.earlier_height.isNaN && height >= 0
     return widths + statuses + [isKnown ? RMD_OK : RMD_INVALID_ARGUMENT]

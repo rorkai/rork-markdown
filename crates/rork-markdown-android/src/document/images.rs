@@ -90,7 +90,7 @@ impl Document {
         if let Some(shown) = &self.shown {
             for place in shown.layout.fragments(heights.clone()) {
                 let top = f64::from(whole(place.top));
-                let images_there = place.fragment.value.images.iter();
+                let images_there = place.fragment.value.iter().flat_map(|shown| &shown.images);
                 for image in images_there.filter(|image| image.loader == self.image_loader) {
                     let frame = image.frame;
                     if top + frame.top < heights.end && top + frame.bottom > heights.start {
