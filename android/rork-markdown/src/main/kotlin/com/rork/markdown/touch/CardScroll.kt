@@ -1,11 +1,18 @@
 package com.rork.markdown.touch
 
+import android.graphics.Canvas
 import android.graphics.Matrix
 import android.view.GestureDetector
+import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 import android.widget.OverScroller
 import com.rork.markdown.MarkdownView
+import com.rork.markdown.drawing.CardOffsets
+import com.rork.markdown.drawing.CardScrollBar
+import com.rork.markdown.drawing.CardStretch
 import com.rork.markdown.drawing.DocumentPlaces.Card
 import kotlin.math.abs
 import kotlin.math.max
@@ -13,16 +20,20 @@ import kotlin.math.roundToInt
 import kotlin.math.sign
 
 /**
- * Scrolls the cards of a view sideways, with a finger and in the fling after it.
+ * Scrolls the cards of a view sideways, with a finger, in the fling after it and with a wheel.
  *
  * The first direction of a finger decides what it scrolls. Until then, the views around the text
  * leave a touch on a wide card alone. A list would otherwise take every fast swipe that is not
- * exactly level.
+ * exactly level. A drag past the end of a card stretches its content, unless a view around the text
+ * takes that touch, such as a pager.
  */
 internal class CardScroll(private val view: MarkdownView) :
     GestureDetector.SimpleOnGestureListener() {
     private val scroller = OverScroller(view.context)
     private val touchSlop = ViewConfiguration.get(view.context).scaledTouchSlop
+
+    /** The distance after which a pager around the text would have taken a touch. */
+    private val pagingSlop = ViewConfiguration.get(view.context).scaledPagingTouchSlop
 
     /** What finds the gestures, which a view that Android creates on another thread cannot have. */
     private val detector by
@@ -32,6 +43,11 @@ internal class CardScroll(private val view: MarkdownView) :
                 setOnDoubleTapListener(null)
             }
         }
+
+    /** What stretches the card at its ends. */
+    val stretch: CardStretch by lazy(LazyThreadSafetyMode.NONE) { CardStretch(view.context) }
+
+    private val scrollBar by lazy(LazyThreadSafetyMode.NONE) { CardScrollBar(view) }
 
     /** The id of the card that a finger touched last, or `null` when it touched no wide one. */
     private var cardId: Card.Id? = null
@@ -46,6 +62,10 @@ internal class CardScroll(private val view: MarkdownView) :
     /** Where the dragged card is, with the part of a pixel that it cannot show. */
     private var position = 0f
 
+    /** Whether a card ever moved, before which the view needs neither a stretch nor a scroll bar. */
+    var hasMoved = false
+        private set
+
     /** Whether the latest touch can be a tap, because it neither moved on a card nor stopped one. */
     var canBeTap = true
         private set
@@ -55,25 +75,80 @@ internal class CardScroll(private val view: MarkdownView) :
         if (event.actionMasked == MotionEvent.ACTION_DOWN) startTouch(event)
         if (cardId == null) return false
         findGesture(event)
-        if (event.actionMasked in LAST_ACTIONS) isTouched = false
+        if (event.actionMasked in LAST_ACTIONS) {
+            isTouched = false
+            release()
+        }
         return true
+    }
+
+    /**
+     * Scrolls the card under a wheel that turns sideways or while the Shift key is down, and returns
+     * whether the card moved.
+     */
+    fun onWheel(event: MotionEvent): Boolean {
+        if (event.actionMasked != MotionEvent.ACTION_SCROLL) return false
+        if (!event.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return false
+        val isShifted = event.metaState and KeyEvent.META_SHIFT_ON != 0
+        val sideways = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
+        val steps =
+            if (isShifted && sideways == 0f) {
+                -event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+            } else {
+                sideways
+            }
+        val card = view.cardAt(event.x, event.y) ?: return false
+        if (steps == 0f || !canScroll(card, steps)) return false
+        scroller.forceFinished(true)
+        val factor = ViewConfiguration.get(view.context).scaledHorizontalScrollFactor
+        val place = view.offset(card) + (steps * factor).roundToInt()
+        moveTo(card, place.coerceIn(card.offsets))
+        return true
+    }
+
+    /** Draws the scroll bar over the text, which has a height in pixels. */
+    fun drawBar(offsets: CardOffsets, textHeight: Int, canvas: Canvas) {
+        if (hasMoved) scrollBar.draw(offsets, textHeight, canvas) { view.cards }
     }
 
     /** Moves a card that a fling still scrolls to its place in the next frame. */
     fun continueFling() {
         if (!scroller.computeScrollOffset()) return
         val card = card() ?: return stop()
-        view.scroll(card, scroller.currX)
+        val place = scroller.currX
+        moveTo(card, place.coerceIn(card.offsets))
+        if (place !in card.offsets) {
+            val velocity = scroller.currVelocity.roundToInt()
+            scroller.forceFinished(true)
+            if (canStretch()) stretch.absorb(card, place > card.offsets.last, velocity)
+        }
         view.postInvalidateOnAnimation()
     }
 
     /** Leaves the cards where they are, and the rest of the touch to the views around the text. */
     fun stop() {
         scroller.forceFinished(true)
-        if (isTouched) view.parent?.requestDisallowInterceptTouchEvent(false)
+        release()
+        if (isTouched) offerTouch()
         cardId = null
         isTouched = false
         isDragging = false
+    }
+
+    /** Forgets the cards of a document that the view no longer shows. */
+    fun reset() {
+        stop()
+        endStretch()
+        hasMoved = false
+    }
+
+    /**
+     * Ends the stretch of a card at once, for a canvas without hardware acceleration.
+     *
+     * Such a canvas cannot stretch, and Android lets a stretch go back only while it draws it.
+     */
+    fun endStretch() {
+        if (hasMoved) stretch.finish()
     }
 
     override fun onDown(event: MotionEvent): Boolean = true
@@ -89,11 +164,14 @@ internal class CardScroll(private val view: MarkdownView) :
         if (card == null || start == null) {
             stop()
         } else if (isDragging) {
+            if (abs(event.x - start.x) > pagingSlop) keepTouch()
             drag(card, distanceX)
         } else if (
-            abs(event.x - start.x) > abs(event.y - start.y) && canScroll(card, distanceX)
+            abs(event.x - start.x) > abs(event.y - start.y) &&
+                (canScroll(card, distanceX) || canStretch())
         ) {
             isDragging = true
+            if (!canScroll(card, distanceX)) offerTouch()
             position = view.offset(card).toFloat()
             drag(card, distanceX.sign * max(abs(distanceX) - touchSlop, 0f))
         } else {
@@ -110,7 +188,9 @@ internal class CardScroll(private val view: MarkdownView) :
     ): Boolean {
         val card = card()?.takeIf { isDragging } ?: return false
         val (first, last) = card.offsets.first to card.offsets.last
-        scroller.fling(view.offset(card), 0, -velocityX.roundToInt(), 0, first, last, 0, 0)
+        if (!canScroll(card, -velocityX)) return false
+        val beyond = card.frame.width().roundToInt() / 2
+        scroller.fling(view.offset(card), 0, -velocityX.roundToInt(), 0, first, last, 0, 0, beyond, 0)
         view.postInvalidateOnAnimation()
         return true
     }
@@ -136,10 +216,12 @@ internal class CardScroll(private val view: MarkdownView) :
         stop()
         cardId = card?.id
         isTouched = card != null
+        if (card == null) return
         fromScreen.reset()
         view.transformMatrixToGlobal(fromScreen)
         fromScreen.invert(fromScreen)
-        if (isTouched) view.parent?.requestDisallowInterceptTouchEvent(true)
+        if (stretch.hold(card)) canBeTap = false
+        keepTouch()
     }
 
     private fun card(): Card? = view.cards.find { it.id == cardId }
@@ -150,11 +232,40 @@ internal class CardScroll(private val view: MarkdownView) :
         return if (distance < 0) offset > card.offsets.first else offset < card.offsets.last
     }
 
+    private fun keepTouch() {
+        view.parent?.requestDisallowInterceptTouchEvent(true)
+    }
+
+    /** Lets the views around the text take the rest of the touch. */
+    private fun offerTouch() {
+        view.parent?.requestDisallowInterceptTouchEvent(false)
+    }
+
+    /** Moves a card with the finger, and stretches it by what goes past its end. */
     private fun drag(card: Card, distance: Float) {
         val (first, last) = card.offsets.first.toFloat() to card.offsets.last.toFloat()
-        position = (position + distance).coerceIn(first, last)
-        view.scroll(card, position.roundToInt())
+        val target = position + stretch.undo(card, distance)
+        val next = target.coerceIn(first, last)
+        if (next != position) keepTouch()
+        position = next
+        if (target != next && canStretch()) stretch.pull(card, target - next)
+        moveTo(card, position.roundToInt())
     }
+
+    private fun moveTo(card: Card, offset: Int) {
+        hasMoved = true
+        view.scroll(card, offset)
+        scrollBar.show(card)
+    }
+
+    /** Lets a stretched card go back to its size. */
+    private fun release() {
+        if (!hasMoved || stretch.isFinished) return
+        stretch.release()
+        view.postInvalidateOnAnimation()
+    }
+
+    private fun canStretch(): Boolean = view.overScrollMode != View.OVER_SCROLL_NEVER
 
     private companion object {
         val LAST_ACTIONS = setOf(MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL)
