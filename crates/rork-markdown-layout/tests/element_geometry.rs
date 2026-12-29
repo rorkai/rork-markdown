@@ -220,3 +220,13 @@ fn a_selection_in_a_table_stays_in_the_columns() -> Result {
         assert_eq!(geometry.position_on_line(1, 12.0), after(4));
     })
 }
+
+/// The cell is 6 characters wide, so its first line ends inside the formula.
+#[test]
+fn a_formula_that_wraps_in_a_cell_has_a_caret_only_at_its_ends() -> Result {
+    with_element("| $aaa + aaa$ |\n| - |", Some(&COLUMNS[..1]), |geometry| {
+        let found =
+            [0, 1].map(|line| [0.0, 39.0, 60.0].map(|x| geometry.position_on_line(line, x).offset));
+        assert_eq!(found, [[0, 11, 11], [11, 11, 11]]);
+    })
+}

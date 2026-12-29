@@ -481,6 +481,12 @@ impl<'a> ElementGeometry<'a> {
         } else {
             stack.text.end
         };
+        if self
+            .formula_with(end)
+            .is_some_and(|formula| formula.start < end)
+        {
+            return position;
+        }
         let last = Position {
             offset: end,
             affinity: Affinity::Upstream,

@@ -26,6 +26,10 @@ const FIRST_REACH: f64 = 64.0;
 /// How far apart in points the places are where a point beside a card looks for text that shows.
 const STEP_BESIDE_CARD: f64 = 4.0;
 
+/// How far a caret can lie past the edge of a card that shows it, because the edges of glyphs are
+/// rounded.
+const TOLERANCE: f64 = 0.01;
+
 /// The width in points of a character that has to show for a point beside a card to find it, unless
 /// half of the character is less.
 const SHOWN_WIDTH: f64 = 8.0;
@@ -249,11 +253,13 @@ impl<'a, T> DocumentText<'a, T> {
         self.on_next_line(caret, x, false)
     }
 
-    /// Returns what a selection covers in some heights of the document, from top to bottom.
+    /// Returns what a selection covers in some heights of the document.
     ///
+    /// The areas come element by element from top to bottom, and those of a table row cell by cell.
     /// The areas on a card end at its edges, and those that the card hides are left out. The space
     /// between two elements has no area. No area holds an end of the selection that lies outside the
-    /// document. The result is empty when the document no longer has an end that lies inside it.
+    /// document or that the card hides. The result is empty when the document no longer has an end
+    /// that lies inside it.
     pub fn selection_areas(
         &mut self,
         selection: &TextSelection,
@@ -286,15 +292,29 @@ impl<'a, T> DocumentText<'a, T> {
             let found = geometry.selection_areas(&(first..last), &shown);
             areas.extend(found.into_iter().filter_map(|area| {
                 let mut frame = area.frame.moved(0.0, place.top);
-                if let Some(card) = self.card_of(place.id, Some(area.line)) {
+                let card = self.card_of(place.id, Some(area.line));
+                let is_seen = |end: Option<TextPosition>, affinity| {
+                    let caret = end.and_then(|end| {
+                        let offset = end.offset;
+                        geometry.caret_frame(Position { offset, affinity })
+                    });
+                    caret.is_some_and(|caret| {
+                        card.is_none_or(|card| {
+                            let Range { start, end } = card.columns;
+                            let x = caret.left - card.offset;
+                            (start - TOLERANCE..=end + TOLERANCE).contains(&x)
+                        })
+                    })
+                };
+                if let Some(card) = card {
                     frame = frame.moved(-card.offset, 0.0).within(&card.columns);
                 } else if !is_row {
                     frame.right = frame.right.min(self.document.width()).max(frame.left);
                 }
                 (frame.left <= frame.right).then_some(SelectionArea {
                     frame,
-                    contains_start: area.contains_start && start.is_some(),
-                    contains_end: area.contains_end && end.is_some(),
+                    contains_start: area.contains_start && is_seen(start, Affinity::Downstream),
+                    contains_end: area.contains_end && is_seen(end, Affinity::Upstream),
                     ..area
                 })
             }));

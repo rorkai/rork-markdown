@@ -312,6 +312,13 @@ fn a_selection_covers_code_that_lies_past_the_width_of_the_document() -> Result 
     assert_eq!(edges(&areas), [(25.0, 50.0)]);
     let areas = text.selection_areas(&(at(25)..at(41)).into(), 0.0..100.0);
     assert_eq!(edges(&areas), [(25.0, 100.0)]);
+    let ends = |areas: &[SelectionArea]| -> Vec<_> {
+        let ends = |area: &SelectionArea| (area.contains_start, area.contains_end);
+        areas.iter().map(ends).collect()
+    };
+    let hidden = text.selection_areas(&(at(5)..at(30)).into(), 0.0..10.0);
+    assert_eq!(edges(&hidden), [(0.0, 50.0)]);
+    assert_eq!(ends(&hidden), [(false, true)]);
     let found = text.caret_at(52.0, 5.0).ok_or("no caret")?;
     assert_eq!(found.position, at(30));
     Ok(())

@@ -148,25 +148,29 @@ impl SelectedText<'_> {
 
     /// Returns a stretch of the text in which boxes, formulas and images show what a reader copies.
     fn described(&self, range: Range<u32>) -> Vec<Shown> {
-        let boxes = self.text.markers.iter().filter_map(|marker| {
+        let markers = &self.text.markers;
+        let first = markers.partition_point(|marker| marker.range.start < range.start);
+        let markers = markers[first..].iter();
+        let in_range = markers.take_while(|marker| marker.range.start < range.end);
+        let boxes = in_range.filter_map(|marker| {
             let TextMarkerKind::TaskBox { is_checked, .. } = marker.kind else {
                 return None;
             };
             let drawn = if is_checked { CHECKED_BOX } else { OPEN_BOX };
             let start = marker.range.start;
-            range.contains(&start).then(|| (start..start, vec![drawn]))
+            Some((start..start, vec![drawn]))
         });
-        let formulas = self
-            .text
-            .formulas
+        let formulas = &self.text.formulas;
+        let first = formulas.partition_point(|formula| formula.range.end <= range.start);
+        let formulas = formulas[first..]
             .iter()
-            .filter(|formula| formula.range.end > range.start && formula.range.start < range.end)
+            .take_while(|formula| formula.range.start < range.end)
             .map(|formula| (formula.range.clone(), self.source(formula)));
-        let images = self
-            .text
-            .attachments
+        let images = &self.text.attachments;
+        let first = images.partition_point(|image| image.offset < range.start);
+        let images = images[first..]
             .iter()
-            .filter(|image| range.contains(&image.offset))
+            .take_while(|image| image.offset < range.end)
             .map(|image| (image.offset..image.offset + 1, self.alternative_text(image)));
         let mut replaced: Vec<(Range<u32>, Vec<u16>)> =
             boxes.chain(formulas).chain(images).collect();
