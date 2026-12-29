@@ -1,13 +1,14 @@
 package com.rork.markdown.images
 
+import com.rork.markdown.MarkdownImage
 import com.rork.markdown.MarkdownImageLoader
 
 /** Tells the core the sizes of images from the loader of the document that a thread lays out. */
 internal object ImageSizes {
     private val loaders = ThreadLocal<MarkdownImageLoader?>()
 
-    /** The link of the image that a thread asked about last, which the core does not send again. */
-    private val links = ThreadLocal<String?>()
+    /** The image that a thread asked about last, which the core does not send again. */
+    private val asked = ThreadLocal<MarkdownImage?>()
 
     /**
      * Runs some work of the core on this thread, which gets the sizes from a loader.
@@ -32,9 +33,9 @@ internal object ImageSizes {
      * @param image What [ImageReader] reads.
      */
     fun find(image: ByteArray, maxWidth: Int, lineHeight: Int): IntArray {
-        val reader = ImageReader(image, links.get())
-        val request = reader.image()
-        links.set(reader.link)
+        val known = asked.get()
+        val request = ImageReader(image, known?.linkDestination).image(known)
+        asked.set(request)
         val loader = loaders.get() ?: return UNKNOWN
         val size = loader.size(request, maxWidth, lineHeight) ?: return UNKNOWN
         return intArrayOf(size.width, size.height)

@@ -1,5 +1,6 @@
 package com.rork.markdown.core
 
+import com.rork.markdown.MarkdownImage
 import com.rork.markdown.MarkdownImageLoader
 import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.images.ImageReader
@@ -43,6 +44,9 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
     /** The loader that gave the images their sizes, and that may load them, or `null` without one. */
     val imageLoader: MarkdownImageLoader?
         get() = sizingLoader.get()
+
+    /** The images that the core sent last. It does not send those of them again that stay. */
+    private var sentImages: Map<PlacedImage.Id, MarkdownImage> = emptyMap()
 
     /** Whether images have boxes and not their alternative texts. */
     private var showsImages = false
@@ -147,8 +151,12 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
     }
 
     /** Returns the images with a box in some heights of the latest layout, from top to bottom. */
-    fun images(top: Int, bottom: Int): List<PlacedImage> =
-        ImageReader(call { CoreLibrary.documentImages(it, top, bottom) }).placedImages()
+    fun images(top: Int, bottom: Int): List<PlacedImage> {
+        val reader = ImageReader(call { CoreLibrary.documentImages(it, top, bottom) })
+        val images = reader.placedImages(sentImages)
+        sentImages = images.associate { it.id to it.image }
+        return images
+    }
 
     /** Lays out all of the text, and returns its height. */
     fun layout(fonts: FontState, style: DocumentStyle, width: Int): Int =

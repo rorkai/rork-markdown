@@ -29,6 +29,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -94,6 +95,42 @@ internal class ImagesTest {
             )
         assertEquals(expected, view.boxes().map { it.image })
         assertEquals(expected, asked.distinct())
+    }
+
+    /** An address can hold a picture of megabytes, which nobody can read again for each new word. */
+    @Test
+    fun anImageArrivesOnceWhileTheTextGrows() = onMainThread {
+        val asked = mutableListOf<MarkdownImage>()
+        val images =
+            object : MarkdownImageLoader {
+                override fun size(image: MarkdownImage, maxWidth: Int, lineHeight: Int): Size? {
+                    asked += image
+                    return null
+                }
+
+                override fun load(image: MarkdownImage, target: MarkdownImageTarget) = null
+            }
+        val view = viewWith("![](first)\n\n![](second) and words", images).layoutAt()
+        val first = view.boxes().map { it.image }
+        val question = asked.last()
+        asked.clear()
+        view.document!!.append(" and more")
+        val second = view.layoutAt().boxes().map { it.image }
+        assertEquals(listOf("first", "second"), second.map { it.source })
+        for ((earlier, later) in first zip second) assertSame(earlier, later)
+        for (image in asked) assertSame(question, image)
+        assertTrue(asked.isNotEmpty())
+    }
+
+    /** The core sends the destination of a link only with the first image that it did not send. */
+    @Test
+    fun anImageThatComesNearKeepsItsLink() = onMainThread {
+        val view = viewWith("[![](first)\\\n![](second)](/trip)", loader).layoutAt()
+        val core = view.document!!.core
+        assertEquals(listOf("first"), core.images(0, 1).map { it.image.source })
+        val images = core.images(0, core.height).map { it.image }
+        assertEquals(listOf("first", "second"), images.map { it.source })
+        assertEquals(List(2) { "/trip" }, images.map { it.linkDestination })
     }
 
     @Test

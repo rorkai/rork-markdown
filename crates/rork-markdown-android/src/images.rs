@@ -14,9 +14,12 @@ use crate::callbacks;
 use crate::drawing::{self, Frame, whole};
 
 thread_local! {
-    /// The link around the image that this thread asked the app about last, which Kotlin keeps too.
-    static ASKED_LINK: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
+    /// The image that this thread asked the app about last, which Kotlin keeps too.
+    static ASKED: RefCell<Option<Image>> = const { RefCell::new(None) };
 }
+
+/// The first byte of an image that Kotlin already has.
+const KNOWN: u8 = 2;
 
 /// The number that stands for the link of the image before in place of a length.
 const SAME_LINK: i32 = -2;
@@ -92,7 +95,14 @@ impl Images {
             shown.get(&image.record).copied()
         } else {
             self.sizes.box_of(image, request, density, || {
-                let bytes = ASKED_LINK.with_borrow_mut(|link| bytes(image, link));
+                let bytes = ASKED.with_borrow_mut(|asked| {
+                    let mut link = asked
+                        .as_ref()
+                        .and_then(|asked| asked.link_destination.clone());
+                    let bytes = bytes(image, asked.as_ref(), &mut link);
+                    *asked = Some(image.clone());
+                    bytes
+                });
                 callbacks::image_size(&bytes, request)
             })
         };
@@ -171,9 +181,17 @@ impl PlacedImage {
     ///
     /// Every number starts with its highest byte and has 32 bits, except for the id of the block,
     /// which comes first and has 64. The offset of the image in the source text and the left, top,
-    /// right and bottom edge of its box follow, and then its [`bytes`]. `link` is the link around the
-    /// image that was added before.
-    pub fn write(&self, block: u64, top: f64, link: &mut Option<Arc<str>>, to: &mut Vec<u8>) {
+    /// right and bottom edge of its box follow, and then its [`bytes`]. `known` is the image that
+    /// Kotlin has for the same block and offset, and `link` the link around the image that was added
+    /// before.
+    pub fn write(
+        &self,
+        block: u64,
+        top: f64,
+        known: Option<&Image>,
+        link: &mut Option<Arc<str>>,
+        to: &mut Vec<u8>,
+    ) {
         to.extend(block.to_be_bytes());
         to.extend(self.image.offset.to_be_bytes());
         let frame = self.frame;
@@ -181,7 +199,7 @@ impl PlacedImage {
         for edge in [frame.left, top + frame.top, frame.right, top + frame.bottom] {
             to.extend(whole(edge).to_be_bytes());
         }
-        to.extend(bytes(&self.image, link));
+        to.extend(bytes(&self.image, known, link));
     }
 }
 
@@ -192,11 +210,20 @@ impl PlacedImage {
 /// in UTF-8, which has 32 bits and starts with its highest byte. The number is -1 for a text that
 /// the image does not have.
 ///
+/// An address can hold a whole picture, so nothing but the byte [`KNOWN`] stands for an image that
+/// equals `known`, which is the one that the reader has in its place.
+///
 /// A link can hold many images and have a long destination, so only the first of them brings it. The
 /// others have [`SAME_LINK`] there. `link` is the link that the reader got last.
-fn bytes(image: &Image, link: &mut Option<Arc<str>>) -> Vec<u8> {
-    let mut bytes = vec![image.is_alone.into()];
+fn bytes(image: &Image, known: Option<&Image>, link: &mut Option<Arc<str>>) -> Vec<u8> {
     let destination = image.link_destination.as_ref();
+    if known == Some(image) {
+        if destination.is_some() {
+            *link = destination.cloned();
+        }
+        return vec![KNOWN];
+    }
+    let mut bytes = vec![image.is_alone.into()];
     let is_same_link = destination
         .zip(link.as_ref())
         .is_some_and(|(destination, link)| Arc::ptr_eq(destination, link));

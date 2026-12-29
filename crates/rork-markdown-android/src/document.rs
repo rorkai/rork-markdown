@@ -33,6 +33,7 @@ use crate::style::{Color, Sizes};
 use crate::table;
 use crate::{Failure, borrow, call, free, give, share};
 
+use images::SentImages;
 use selection::{KeptTexts, Selected};
 use touch::PressedTask;
 
@@ -142,6 +143,8 @@ struct Document {
     images: Option<ImageSizes>,
     /// The number of the app's loader of images, which grows with each new one.
     image_loader: u32,
+    /// The images whose boxes Kotlin read last.
+    sent_images: SentImages,
 }
 
 /// The layout of a document at one width and in one style.
@@ -173,6 +176,7 @@ impl Document {
             has_formula: false,
             images: None,
             image_loader: 0,
+            sent_images: SentImages::default(),
         }
     }
 

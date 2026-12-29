@@ -28,7 +28,7 @@ pub struct Image {
     /// The offset of the image's `!` in the source text, in UTF-16 code units.
     pub offset: u32,
     /// The address of the image, with its backslash escapes and character references resolved.
-    pub source: String,
+    pub source: Arc<str>,
     /// The title after the address, or `None` without one.
     pub title: Option<String>,
     /// The text that describes the image, without the marks of its formatting.
@@ -64,7 +64,7 @@ impl Image {
                         images.push(Self {
                             record: index,
                             offset: record.start,
-                            source: string(element, record, 0).unwrap_or_default().to_owned(),
+                            source: string(element, record, 0).unwrap_or_default().into(),
                             title: string(element, record, 1).map(str::to_owned),
                             alternative_text: alternative_text(element, index),
                             link_destination: around

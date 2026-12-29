@@ -1,9 +1,10 @@
 //! The images of a document, which the app loads once their boxes come near the window.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use rork_markdown_layout::element_layout::ElementLayouts;
-use rork_markdown_layout::images::ImageSizes;
+use rork_markdown_layout::images::{Image, ImageSizes};
 
 use super::selection::KeptTexts;
 use super::{Document, count, text, with_document};
@@ -11,6 +12,9 @@ use crate::call;
 use crate::drawing::whole;
 use crate::images::Images;
 use crate::jni::{NativeMethod, RawEnvironment, Reference};
+
+/// The images that Kotlin has, by the ids of their blocks and their offsets in the source text.
+pub type SentImages = HashMap<(u64, u32), Image>;
 
 /// Returns the functions that `CoreLibrary` declares for the images of a document.
 pub fn functions() -> [NativeMethod; 4] {
@@ -70,15 +74,17 @@ impl Document {
         }
     }
 
-    /// Returns the images whose boxes overlap some heights, from top to bottom.
+    /// Returns the images whose boxes overlap some heights, from top to bottom, as bytes and as what
+    /// Kotlin has once it read them.
     ///
     /// A paragraph keeps its boxes until it has another layout. Those that an earlier loader sized
     /// are left out, because the current one may not want to load their images.
     ///
     /// Their number comes first in 32 bits, with its highest byte first. Then follow the bytes of
     /// each [`PlacedImage`](crate::images::PlacedImage).
-    fn image_places(&self, heights: Range<f64>) -> Vec<u8> {
+    fn image_places(&self, heights: Range<f64>) -> (Vec<u8>, SentImages) {
         let mut images = Vec::new();
+        let mut sent = SentImages::new();
         let mut found = 0;
         let mut link = None;
         if let Some(shown) = &self.shown {
@@ -88,7 +94,10 @@ impl Document {
                 for image in images_there.filter(|image| image.loader == self.image_loader) {
                     let frame = image.frame;
                     if top + frame.top < heights.end && top + frame.bottom > heights.start {
-                        image.write(place.id.block, place.top, &mut link, &mut images);
+                        let id = (place.id.block, image.image.offset);
+                        let known = self.sent_images.get(&id);
+                        image.write(id.0, place.top, known, &mut link, &mut images);
+                        sent.insert(id, image.image.clone());
                         found += 1;
                     }
                 }
@@ -96,7 +105,7 @@ impl Document {
         }
         let mut bytes = count(found).to_be_bytes().to_vec();
         bytes.extend(images);
-        bytes
+        (bytes, sent)
     }
 }
 
@@ -168,7 +177,10 @@ unsafe extern "system" fn places(
         call(environment, |environment| {
             with_document(document, |document| {
                 let heights = f64::from(top)..f64::from(bottom);
-                environment.byte_array(&document.image_places(heights))
+                let (bytes, sent) = document.image_places(heights);
+                let bytes = environment.byte_array(&bytes)?;
+                document.sent_images = sent;
+                Ok(bytes)
             })
         })
     }

@@ -37,7 +37,7 @@ fn an_image_tells_its_address_its_texts_and_the_link_around_it() {
         .iter()
         .map(|image| {
             (
-                image.source.as_str(),
+                &*image.source,
                 image.title.as_deref(),
                 image.alternative_text.as_str(),
                 image.link_destination.as_deref(),
