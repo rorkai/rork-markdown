@@ -125,7 +125,8 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
      * Shows other views in the same window, and returns after their first frame.
      *
      * This takes much less time than another window. A slow device can take any time until that
-     * frame, so only a window that keeps preparing frames without drawing one fails the test.
+     * frame, so only a window that keeps preparing frames without drawing one fails the test, and
+     * one that the system closed, as it does when the resources of the device change.
      */
     fun show(width: Int = VIEW_WIDTH, create: (Context) -> Container) {
         onMainThread {
@@ -146,6 +147,7 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
         }
         while (onScreen { drawnFrames } == 0) {
             check(onScreen { preparedFrames } < MOST_FRAMES) { "The window drew nothing." }
+            check(!activity.isDestroyed) { "The system closed the window of the test." }
             idleFrame()
         }
     }
