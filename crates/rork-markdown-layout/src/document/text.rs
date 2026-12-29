@@ -10,8 +10,8 @@ use rork_markdown_core::RecordKind;
 use super::anchor::{upper_holds, vertical_extent};
 use super::block::Block;
 use super::{
-    CardContent, DocumentLayout, ElementRequest, FragmentId, FragmentPlace, Frame, FrameHost,
-    PlacedCard,
+    CardContent, DocumentLayout, ElementRequest, Fragment, FragmentId, FragmentPlace, Frame,
+    FrameHost, PlacedCard,
 };
 use crate::analysis::BreakIterator;
 use crate::block_text::BlockText;
@@ -713,6 +713,15 @@ impl<T> DocumentLayout<T> {
     /// latest text. The result is `None` for a row of a table without columns so far, and when the
     /// document no longer has the element.
     pub fn lay_out_again<U>(&self, id: FragmentId, host: &mut dyn FrameHost<U>) -> Option<U> {
+        self.lay_out_as_shown(id, host)?.value
+    }
+
+    /// Returns the fragment that [`lay_out_again`](Self::lay_out_again) makes of an element.
+    pub(super) fn lay_out_as_shown<U>(
+        &self,
+        id: FragmentId,
+        host: &mut dyn FrameHost<U>,
+    ) -> Option<Fragment<U>> {
         let index = self.index_of_version(id.block, id.version)?;
         let block = &self.blocks[index];
         let shown = self.element(id)?;
@@ -725,16 +734,22 @@ impl<T> DocumentLayout<T> {
             index: id.element,
             element: shown,
         };
-        let (_, laid_out) = match &block.table {
+        let place = self.fragment(id);
+        let (metrics, value) = match &block.table {
             Some(table) => {
-                let place = self.fragment(id);
                 let height = place.map_or(0.0, |place| place.fragment.metrics.height);
                 host.row(&element, &table.measures, height)
             }
-            None if block.elements.kind() == Some(RecordKind::Table) => return None,
+            None if place.is_none() && block.elements.kind() == Some(RecordKind::Table) => {
+                return None;
+            }
             None => host.element(&element),
         };
-        Some(laid_out)
+        Some(Fragment {
+            element: Arc::clone(shown),
+            metrics,
+            value: Some(value),
+        })
     }
 
     /// Returns whether the document has the text of an element.

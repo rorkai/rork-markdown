@@ -5,6 +5,7 @@
 //! whole. Its lengths are whole numbers, so the places of the document have to be too.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 use rork_markdown_core::{RecordKind, TextCounts, TextMetrics};
@@ -35,7 +36,7 @@ const LARGEST_JOB_COUNT: usize = 10_000;
 const LETTER_WIDTH: f64 = 8.0;
 
 /// What the platform keeps for an element.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct Drawing {
     /// The left edges and the widths of the columns that a row of a table was laid out in, which
     /// are empty for another element.
@@ -158,6 +159,7 @@ impl Page {
         }
         let _ = self.show_at(LAST_WIDTH, KeptFragments::All);
         let _ = self.layout.update_heights_off_screen(&mut self.platform);
+        self.layout.restore_lines();
         self.layout_rest()?;
         let mut other = Self::default();
         other.platform.draws_tall_ink = self.platform.draws_tall_ink;
@@ -177,6 +179,11 @@ impl Page {
             if !page.texts().eq(other.texts()) {
                 return Err(format!(
                     "the {name} document shows another text than one that is laid out whole"
+                ));
+            }
+            if !page.lines().eq(other.lines()) {
+                return Err(format!(
+                    "the {name} document has other lines than one that is laid out whole"
                 ));
             }
         }
@@ -210,6 +217,9 @@ impl Page {
             let kept = *self
                 .random
                 .pick(&[KeptFragments::SelectedOrLong, KeptFragments::None]);
+            if self.random.one_in(2) {
+                self.layout.discard_lines();
+            }
             let _ = self.show_at(width, kept);
             for _ in 0..self.random.below(3) {
                 let _ = self.draw();
@@ -220,6 +230,7 @@ impl Page {
             self.job = self.layout.take_job(&mut self.platform);
             let _ = self.finish_job();
             let _ = self.layout.update_heights_off_screen(&mut self.platform);
+            self.layout.restore_lines();
             self.layout_rest()?;
             let moved = self.distance_to(id, start) - distance;
             if !is_near(moved, anchor) {
@@ -243,7 +254,7 @@ impl Page {
         let anchor = self.layout.anchor();
         let mut fragments = self.layout.fragments(0.0..f64::INFINITY);
         let place = fragments.find(|place| place.top + place.fragment.metrics.height > anchor)?;
-        let mut lines = place.fragment.value.line_starts();
+        let mut lines = place.fragment.value.as_ref()?.line_starts();
         let line = lines.find(|line| place.top + line.top > anchor - 1.0);
         let start = line.map(|line| line.text_start);
         Some((place.id, start, self.distance_to(place.id, start)))
@@ -252,7 +263,7 @@ impl Page {
     fn distance_to(&self, id: FragmentId, start: Option<u32>) -> f64 {
         let mut fragments = self.layout.fragments(0.0..f64::INFINITY);
         let top = fragments.find(|place| place.id == id).map(|place| {
-            let lines = place.fragment.value.line_starts();
+            let lines = place.fragment.value.iter().flat_map(Drawing::line_starts);
             let distance = start.map_or(place.fragment.metrics.height, |start| {
                 let line = lines.take_while(|line| line.text_start <= start).last();
                 line.map_or(f64::INFINITY, |line| line.top)
@@ -299,15 +310,79 @@ impl Page {
             .collect()
     }
 
+    /// Returns the lines of every fragment from top to bottom.
+    fn lines(&self) -> impl Iterator<Item = Option<&Drawing>> {
+        let fragments = self.layout.fragments(0.0..f64::INFINITY);
+        fragments.map(|place| place.fragment.value.as_ref())
+    }
+
     /// Returns the text of every fragment from top to bottom.
     fn texts(&self) -> impl Iterator<Item = &[u16]> {
         let fragments = self.layout.fragments(0.0..f64::INFINITY);
         fragments.map(|place| &*place.fragment.element.text)
     }
 
+    /// Lets the document discard its lines or lay them out again, and checks that every place stays.
+    ///
+    /// Half of the time, a view then draws the document. Its first frame must show what it would have
+    /// shown before. A view draws nothing while a job lays out the first screen of a new document.
+    fn discard(&mut self) -> Result<DocumentLayoutChange, String> {
+        if self.random.one_in(4) {
+            self.layout.restore_lines();
+            return Ok(DocumentLayoutChange::default());
+        }
+        let anchor = self.layout.anchor();
+        let area = anchor..anchor + 50.0;
+        let is_estimated = self.layout.is_height_estimated(&mut self.platform);
+        let blocks = self.blocks();
+        let shown = self.shown(area.clone());
+        self.layout.discard_lines();
+        let _ = self.layout.take_dropped();
+        if self.blocks() != blocks
+            || self.layout.is_height_estimated(&mut self.platform) != is_estimated
+        {
+            return Err("the document changes its blocks as it discards its lines".into());
+        }
+        if self.random.one_in(2) || self.layout.waits_for_first_screen() {
+            return Ok(DocumentLayoutChange::default());
+        }
+        if !self.layout.needs_layout(area.clone()) {
+            return Err("a view that draws a document without lines has nothing to do".into());
+        }
+        self.platform.time = 0;
+        let options = VisibleAreaOptions::default();
+        let change = self
+            .layout
+            .layout_visible(area.clone(), options, &mut self.platform);
+        if self.layout.waits_for_first_screen() {
+            return Ok(change);
+        }
+        let now = self.shown(area);
+        if now.iter().any(|(_, drawing)| drawing.is_none()) {
+            return Err("the first frame of a view lacks lines".into());
+        }
+        for (serial, drawing) in shown.into_iter().filter(|(_, drawing)| drawing.is_some()) {
+            let again = now.iter().find(|(other, _)| *other == serial);
+            if again.is_some_and(|(_, again)| *again != drawing) {
+                return Err(format!(
+                    "a fragment comes back as {again:?} and showed {drawing:?}"
+                ));
+            }
+        }
+        Ok(change)
+    }
+
+    /// Returns the fragments that draw in some heights, by their serial numbers.
+    fn shown(&self, heights: Range<f64>) -> Vec<(u64, Option<Drawing>)> {
+        let places = self.layout.fragments_drawing_in(heights);
+        places
+            .map(|place| (place.serial, place.fragment.value.clone()))
+            .collect()
+    }
+
     fn step(&mut self, content: &DocumentContent) -> Result<(), String> {
         let before = self.anchored();
-        let (name, change) = match self.random.below(10) {
+        let (name, change) = match self.random.below(11) {
             0 | 1 => {
                 self.scroll();
                 return Ok(());
@@ -330,6 +405,7 @@ impl Page {
                 self.layout.update_heights_off_screen(&mut self.platform),
             ),
             8 => ("a measurement", self.measure()),
+            9 => ("discarded lines", self.discard()?),
             _ => ("a new width or style", self.resize(content)?),
         };
         self.check(name, content, before, change)?;
@@ -573,7 +649,10 @@ impl Page {
         }
         let mut rows = HashMap::new();
         for place in self.layout.fragments(0.0..f64::INFINITY) {
-            let columns = &place.fragment.value.columns;
+            let Some(drawing) = &place.fragment.value else {
+                continue;
+            };
+            let columns = &drawing.columns;
             if rows.entry(place.id.block).or_insert(columns) != &columns {
                 return Err(format!("a table has rows in other columns after {name}"));
             }

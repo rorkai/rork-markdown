@@ -18,7 +18,7 @@ use crate::table::{
 };
 
 /// The most rows that count as a screen when a frame estimates the columns of a table.
-const LARGEST_SAMPLED_SCREEN: f64 = 40.0;
+pub(super) const LARGEST_SAMPLED_SCREEN: u8 = 40;
 
 /// Lays out the elements of blocks, in a job or while a frame waits.
 ///
@@ -428,7 +428,7 @@ impl BlockRequest<'_> {
         Fragment {
             element: Arc::clone(element.element),
             metrics,
-            value,
+            value: Some(value),
         }
     }
 
@@ -525,7 +525,7 @@ impl BlockRequest<'_> {
             clippy::cast_sign_loss,
             reason = "the number lies between 0 and the largest sampled screen"
         )]
-        let count = lines.clamp(0.0, LARGEST_SAMPLED_SCREEN).ceil() as usize;
+        let count = lines.clamp(0.0, f64::from(LARGEST_SAMPLED_SCREEN)).ceil() as usize;
         let rows = self.range.clone();
         if shows_end {
             rows.rev().take(count).collect()

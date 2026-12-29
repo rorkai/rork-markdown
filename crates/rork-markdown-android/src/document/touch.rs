@@ -143,7 +143,11 @@ impl Shown {
         });
         let fragments = self.layout.fragments_drawing_in(heights.clone());
         let formulas = fragments.flat_map(|place| {
-            let formulas = place.fragment.value.formulas.iter();
+            let formulas = place
+                .fragment
+                .value
+                .iter()
+                .flat_map(|shown| &shown.formulas);
             formulas.map(move |formula| {
                 let card = formula.card(place.id.block, place.top);
                 let content = CardContent::Line {

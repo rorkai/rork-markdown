@@ -48,27 +48,38 @@ impl<T: FragmentLines> DocumentLayout<T> {
         }
         let anchor = self.locate_anchor(None);
         let mut first_moved = self.blocks.len();
+        let mut discarded = Vec::new();
         for result in results {
             let Some(index) = self.index_of_version(result.block, result.version) else {
                 self.dropped.results.push(result);
                 continue;
             };
             self.install_block(result, index, host);
+            if self.discards_lines {
+                discarded.push(index);
+            } else {
+                self.await_lines(index);
+            }
             first_moved = first_moved.min(index);
         }
         self.restack(first_moved);
         self.report(anchor, host);
+        if self.discards_lines {
+            self.discard_lines_of(discarded);
+        }
         self.take_change()
     }
 
     /// Puts the new fragments of a block in place after those that it keeps, and before those whose
     /// elements did not change.
     ///
-    /// The result is in the latest style. A result that the block already shows, or an older one,
-    /// changes nothing. Neither does one that stopped before the end of its elements if the block has
-    /// fewer elements now, as after an edit that turned a list into a paragraph. If the fragments
-    /// that the result builds on are gone, the block is laid out again whole. If the fragments of the
-    /// block are in an earlier style, the result replaces them all.
+    /// The result is in the latest style. A result that the block already shows only brings back the
+    /// lines that the document discarded, unless its columns are those of an estimate, and an older
+    /// one changes nothing. Neither does one that
+    /// stopped before the end of its elements if the block has fewer elements now, as after an edit
+    /// that turned a list into a paragraph. If the fragments that the result builds on are gone, the
+    /// block is laid out again whole. If the fragments of the block are in an earlier style, the
+    /// result replaces them all.
     pub(super) fn install_block(
         &mut self,
         result: BlockLayoutResult<T>,
@@ -76,6 +87,15 @@ impl<T: FragmentLines> DocumentLayout<T> {
         host: &mut dyn Host,
     ) {
         let block = &self.blocks[index];
+        let shows_result =
+            block.shown_revision == Some(result.revision) && block.shows_every_element(&self.style);
+        if shows_result
+            && block.lacks_lines()
+            && columns(result.table.as_ref()) == columns(block.table.as_ref())
+        {
+            self.install_lines(result, index);
+            return;
+        }
         let end = result.first.saturating_add(result.fragments.len());
         let is_outdated = block.is_in_view()
             || result.revision < block.first_shown_revision
@@ -116,10 +136,13 @@ impl<T: FragmentLines> DocumentLayout<T> {
         if block.fragments.is_empty() {
             block.fragments.reserve_exact(added_count);
         }
+        let mut lacking_count = 0;
         let removed = block.fragments.splice(kept..end_of_removed, placed);
-        self.dropped
-            .fragments
-            .extend(removed.map(|placed| placed.fragment));
+        for placed in removed {
+            lacking_count += usize::from(placed.fragment.value.is_none());
+            self.dropped.fragments.push(placed.fragment);
+        }
+        block.lacking_count -= lacking_count;
         block.stack_fragments(kept);
         block.first_fragment = 0;
         block.shown_revision = Some(result.revision);

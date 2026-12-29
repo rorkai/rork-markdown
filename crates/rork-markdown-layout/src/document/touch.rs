@@ -352,7 +352,8 @@ impl<T: Touchable> DocumentLayout<T> {
         let heights = y - half..(y + half).next_up();
         let nearby: Vec<_> = self.fragments_drawing_in(heights).collect();
         let boxes = nearby.iter().flat_map(|place| {
-            let boxes = place.fragment.value.touch_targets().task_boxes.iter();
+            let targets = place.fragment.value.iter().map(T::touch_targets);
+            let boxes = targets.flat_map(|targets| &targets.task_boxes);
             boxes.map(|(_, task_box)| self.place_task_box(place, task_box, reach))
         });
         let distance = |task_box: &TouchedTaskBox| task_box.frame.distance(x, y);
@@ -365,8 +366,9 @@ impl<T: Touchable> DocumentLayout<T> {
         };
         let is_covered = cards.iter().any(|card| card.frame.contains(x, y))
             || self.owners(y).iter().any(|place| {
-                let targets = place.fragment.value.touch_targets();
-                !is_on_card(place) && targets.has_text(x, y - place.top)
+                let targets = place.fragment.value.as_ref().map(T::touch_targets);
+                !is_on_card(place)
+                    && targets.is_some_and(|targets| targets.has_text(x, y - place.top))
             })
             || self.link_at(x, y, cards).is_some();
         (!is_covered).then_some(closest)
@@ -414,7 +416,7 @@ fn link_in<'a, T: Touchable>(
     y: f64,
     cards: &[PlacedCard],
 ) -> Option<TouchedLink<'a>> {
-    let targets = place.fragment.value.touch_targets();
+    let targets = place.fragment.value.as_ref()?.touch_targets();
     let shown = |part: &LinkPart| {
         let frame = part.frame.moved(0.0, place.top);
         let card_of = |content| cards.iter().find(|card| card.content == content);

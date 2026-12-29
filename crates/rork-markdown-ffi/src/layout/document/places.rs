@@ -97,8 +97,9 @@ pub struct RmdPlacedFragment {
     pub serial: u64,
     /// The distance in points from the top of the document.
     pub top: f64,
-    /// What `make_fragment` returned for the element. It stays valid until the next call that changes
-    /// the document.
+    /// What `make_fragment` returned for the element, or null while the document lacks its lines after
+    /// `rmd_document_layout_discard_lines`. It stays valid until the next call that changes the
+    /// document.
     pub object: *mut c_void,
     /// The level of the heading that the fragment shows, or 0 for another block.
     pub heading_level: u32,
@@ -137,8 +138,9 @@ pub struct RmdQuoteRule {
 
 /// Returns whether a view should lay out what it shows between two heights before it draws it.
 ///
-/// That is so when the view would show a block that has only an estimated height there, or when it
-/// shows the document for the first time.
+/// That is so when the view would show a block there that has only an estimated height or that lacks
+/// its lines, and when it shows the document for the first time or after
+/// `rmd_document_layout_discard_lines`.
 ///
 /// The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_needs_layout` is null and when a
 /// height is not a number, `RMD_RECURSIVE_CALL` during another call on the document, and
@@ -165,7 +167,7 @@ pub unsafe extern "C" fn rmd_document_layout_needs_layout(
 }
 
 /// Returns whether every block between two heights shows its latest text at the latest width and in
-/// the latest style, without an estimated height there.
+/// the latest style, without an estimated height there and with all of its lines.
 ///
 /// A block that a view of the app shows counts as laid out, also before the view has a height.
 ///
@@ -369,9 +371,10 @@ pub unsafe extern "C" fn rmd_document_layout_fragment(
 
 /// Gives the next fragment below another one, or the first one of the document when `id` is null.
 ///
-/// The other one need not be laid out. The `serial` of `*out_fragment` is 0 below the last fragment,
-/// when the document no longer has the block of the other one, and with any other status than
-/// `RMD_OK`. The call returns the same statuses as `rmd_document_layout_state`.
+/// It skips fragments whose lines `rmd_document_layout_discard_lines` took. The other one need not
+/// be laid out. The `serial` of `*out_fragment` is 0 below the last fragment, when the document no
+/// longer has the block of the other one, and with any other status than `RMD_OK`. The call
+/// returns the same statuses as `rmd_document_layout_state`.
 ///
 /// # Safety
 ///
@@ -393,9 +396,10 @@ pub unsafe extern "C" fn rmd_document_layout_fragment_below(
 
 /// Gives the next fragment above another one, or the last one of the document when `id` is null.
 ///
-/// The other one need not be laid out. The `serial` of `*out_fragment` is 0 above the first fragment,
-/// when the document no longer has the block of the other one, and with any other status than
-/// `RMD_OK`. The call returns the same statuses as `rmd_document_layout_state`.
+/// It skips fragments whose lines `rmd_document_layout_discard_lines` took. The other one need not
+/// be laid out. The `serial` of `*out_fragment` is 0 above the first fragment, when the document
+/// no longer has the block of the other one, and with any other status than `RMD_OK`. The call
+/// returns the same statuses as `rmd_document_layout_state`.
 ///
 /// # Safety
 ///
@@ -636,11 +640,12 @@ impl RmdPlacedFragment {
 
 impl From<FragmentPlace<'_, Fragment>> for RmdPlacedFragment {
     fn from(place: FragmentPlace<'_, Fragment>) -> Self {
+        let value = place.fragment.value.as_ref();
         Self {
             id: place.id.into(),
             serial: place.serial,
             top: place.top,
-            object: place.fragment.value.pointer(),
+            object: value.map_or(ptr::null_mut(), Fragment::pointer),
             heading_level: place.heading_level,
             card: card_kind(place.card),
             is_marker: place.is_marker,

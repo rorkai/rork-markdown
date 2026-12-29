@@ -332,7 +332,7 @@ fn fragment(platform: &mut Platform, markdown: &str) -> Result<Fragment<Shown>> 
 
 /// Returns the top and the text start of each line of a fragment.
 fn lines(fragment: &Fragment<Shown>) -> Vec<(f64, u32)> {
-    let starts = fragment.value.line_starts();
+    let starts = fragment.value.iter().flat_map(Shown::line_starts);
     starts.map(|line| (line.top, line.text_start)).collect()
 }
 
@@ -393,7 +393,7 @@ fn text_that_the_state_refuses_takes_the_first_simpler_style_that_it_accepts() -
                 ..Platform::new()?
             };
             for fragment in fragments(&mut platform, markdown)? {
-                let laid_out = fragment.value.0.as_ref();
+                let laid_out = fragment.value.as_ref().and_then(|shown| shown.0.as_ref());
                 let shown = laid_out.map(|laid_out| laid_out.simplification);
                 assert_eq!(shown, expected, "{markdown:?} after {refused} styles");
                 let is_empty = fragment.metrics.height == 0.0;
@@ -451,7 +451,8 @@ fn a_formula_asks_for_its_fonts_only_while_the_text_keeps_its_style() -> Result 
         ..Platform::new()?
     };
     let fragment = fragment(&mut platform, "$a$")?;
-    let laid_out = fragment.value.0.ok_or("the state refuses the text")?;
+    let laid_out = fragment.value.and_then(|shown| shown.0);
+    let laid_out = laid_out.ok_or("the state refuses the text")?;
     assert_eq!(laid_out.simplification, Simplification::PlainText);
     assert_eq!(platform.fonts.formula_requests, 1);
     Ok(())

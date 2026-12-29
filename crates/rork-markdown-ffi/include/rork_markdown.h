@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 40u
+#define RMD_ABI_VERSION 41u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -3086,8 +3086,9 @@ typedef struct {
    */
   double top;
   /**
-   * What `make_fragment` returned for the element. It stays valid until the next call that changes
-   * the document.
+   * What `make_fragment` returned for the element, or null while the document lacks its lines after
+   * `rmd_document_layout_discard_lines`. It stays valid until the next call that changes the
+   * document.
    */
   void *object;
   /**
@@ -5779,6 +5780,8 @@ RmdStatus rmd_document_layout_set_visible_area(const RmdDocumentLayout *layout,
 /**
  * Lays out the elements between two heights of the document while a frame waits for them.
  *
+ * It also brings back the lines there that `rmd_document_layout_discard_lines` took.
+ *
  * The first time, the call then goes on from the top while `should_continue` lets it, unless the
  * document waited for its blocks. The rest of the document keeps its estimated height until a job
  * lays it out. While no frame has shown the first screen of a document that waited for its blocks,
@@ -5848,9 +5851,10 @@ RmdStatus rmd_document_layout_state(const RmdDocumentLayout *layout,
 /**
  * Returns whether the height of the document can still change without a new change of the text.
  *
- * That is so while the document waits for its text or for a job, and while a view of the app did
- * not report its height at the width that it has. The host adds what it waits for itself, such as a
- * job that runs.
+ * That is so while the document waits for its text or for a job that can change its height, also one
+ * that runs, and while a view of the app did not report its height at the width that it has. The host
+ * adds what it waits for itself. Text whose lines `rmd_document_layout_discard_lines` took keeps its
+ * height, so it does not count.
  *
  * The call returns the same statuses as `rmd_document_layout_state`.
  *
@@ -5934,6 +5938,40 @@ RmdStatus rmd_document_layout_install(const RmdDocumentLayout *layout,
  */
 RmdStatus rmd_document_layout_did_show_first_screen(const RmdDocumentLayout *layout,
                                                     uint64_t generation);
+
+/**
+ * Lets go of the lines of the text to free their memory while no view shows the document.
+ *
+ * The document keeps its height and every place. The host gets the objects of the lines from
+ * `rmd_document_layout_take_dropped`, and the fragments then have a null object. The document also
+ * lets go of the lines that later jobs bring. This ends with the next
+ * `rmd_document_layout_layout_visible`, which brings back the lines between its heights at once, and
+ * with `rmd_document_layout_restore_lines`. Jobs then lay out the rest.
+ *
+ * The lines of an element with more than 2,048 UTF-16 code units and of a table with many columns
+ * stay, because a frame would take too long to lay them out again. So do those of a block that waits
+ * for another layout and of a block that holds a part of the selection from
+ * `rmd_document_layout_set_visible_area`.
+ *
+ * The call returns the same statuses as `rmd_document_layout_wait_for_edit`.
+ *
+ * # Safety
+ *
+ * As for `rmd_document_layout_wait_for_edit`.
+ */
+RmdStatus rmd_document_layout_discard_lines(const RmdDocumentLayout *layout);
+
+/**
+ * Lets the text whose lines `rmd_document_layout_discard_lines` took wait for a job, before a view
+ * shows it again.
+ *
+ * The call returns the same statuses as `rmd_document_layout_wait_for_edit`.
+ *
+ * # Safety
+ *
+ * As for `rmd_document_layout_wait_for_edit`.
+ */
+RmdStatus rmd_document_layout_restore_lines(const RmdDocumentLayout *layout);
 
 /**
  * Takes what the document no longer shows, which the host frees on another thread.
@@ -6057,8 +6095,9 @@ RmdStatus rmd_recent_layouts_free(RmdRecentLayouts **recent);
 /**
  * Returns whether a view should lay out what it shows between two heights before it draws it.
  *
- * That is so when the view would show a block that has only an estimated height there, or when it
- * shows the document for the first time.
+ * That is so when the view would show a block there that has only an estimated height or that lacks
+ * its lines, and when it shows the document for the first time or after
+ * `rmd_document_layout_discard_lines`.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_needs_layout` is null and when a
  * height is not a number, `RMD_RECURSIVE_CALL` during another call on the document, and
@@ -6076,7 +6115,7 @@ RmdStatus rmd_document_layout_needs_layout(const RmdDocumentLayout *layout,
 
 /**
  * Returns whether every block between two heights shows its latest text at the latest width and in
- * the latest style, without an estimated height there.
+ * the latest style, without an estimated height there and with all of its lines.
  *
  * A block that a view of the app shows counts as laid out, also before the view has a height.
  *
@@ -6198,9 +6237,10 @@ RmdStatus rmd_document_layout_fragment(const RmdDocumentLayout *layout,
 /**
  * Gives the next fragment below another one, or the first one of the document when `id` is null.
  *
- * The other one need not be laid out. The `serial` of `*out_fragment` is 0 below the last fragment,
- * when the document no longer has the block of the other one, and with any other status than
- * `RMD_OK`. The call returns the same statuses as `rmd_document_layout_state`.
+ * It skips fragments whose lines `rmd_document_layout_discard_lines` took. The other one need not
+ * be laid out. The `serial` of `*out_fragment` is 0 below the last fragment, when the document no
+ * longer has the block of the other one, and with any other status than `RMD_OK`. The call
+ * returns the same statuses as `rmd_document_layout_state`.
  *
  * # Safety
  *
@@ -6213,9 +6253,10 @@ RmdStatus rmd_document_layout_fragment_below(const RmdDocumentLayout *layout,
 /**
  * Gives the next fragment above another one, or the last one of the document when `id` is null.
  *
- * The other one need not be laid out. The `serial` of `*out_fragment` is 0 above the first fragment,
- * when the document no longer has the block of the other one, and with any other status than
- * `RMD_OK`. The call returns the same statuses as `rmd_document_layout_state`.
+ * It skips fragments whose lines `rmd_document_layout_discard_lines` took. The other one need not
+ * be laid out. The `serial` of `*out_fragment` is 0 above the first fragment, when the document
+ * no longer has the block of the other one, and with any other status than `RMD_OK`. The call
+ * returns the same statuses as `rmd_document_layout_state`.
  *
  * # Safety
  *

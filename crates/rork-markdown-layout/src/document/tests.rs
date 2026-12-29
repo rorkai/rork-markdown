@@ -1,4 +1,5 @@
 mod line;
+mod lines;
 mod next;
 mod touch;
 
@@ -217,7 +218,7 @@ impl Page {
                 .map(|element| Fragment {
                     element: Arc::clone(element),
                     metrics: metrics.clone(),
-                    value: Lines::default(),
+                    value: Some(Lines::default()),
                 })
                 .collect(),
             table: None,
