@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use super::marks::{Mark, MarkKind, images_in, marks};
-use crate::block_text::{BlockText, TextMarkerKind};
+use crate::block_text::{Attachment, BlockText, TextMarkerKind};
 use crate::content::{PartContent, TextElement};
 use crate::excerpt::SelectedText;
 
@@ -240,9 +240,7 @@ impl Cutter<'_> {
             MarkKind::Image(index) => {
                 let is_in = |part: &AccessibilityPart| part.range.end > range.start;
                 let image = &self.whole.text.attachments[index];
-                if !self.waiting.last().is_some_and(is_in)
-                    && !self.whole.alternative_text(image).is_empty()
-                {
+                if !self.waiting.last().is_some_and(is_in) && self.is_image_read(image) {
                     let image = part(AccessibilityKind::Image, range, self.item);
                     self.waiting.push(image);
                 }
@@ -304,9 +302,11 @@ impl Cutter<'_> {
     /// Returns whether a range of only silent characters has an image with an alternative text.
     fn has_words(&self, range: &Range<u32>) -> bool {
         let images = &self.whole.text.attachments[images_in(self.whole.text, range)];
-        images
-            .iter()
-            .any(|image| !self.whole.alternative_text(image).is_empty())
+        images.iter().any(|image| self.is_image_read(image))
+    }
+
+    fn is_image_read(&self, image: &Attachment) -> bool {
+        characters(&self.whole.alternative_text(image)).any(|character| !is_space(character))
     }
 }
 

@@ -426,6 +426,13 @@ fn a_part_that_reads_the_same_as_another_takes_no_number_from_it() -> Result {
     read.replace("New\n\nYes\n\nYes");
     let now = read.numbers();
     assert_eq!((now[1].0, now[2].0), (before[0].0, before[1].0));
+
+    let mut read = Read::new("One\n\nYes\n\nTwo\n\nEnd", true)?;
+    let before = read.numbers();
+    read.replace("One\n\nYes\n\nNew\n\nYes\n\nTwo\n\nOther");
+    let now = read.numbers();
+    assert_eq!((now[1].0, now[4].0), (before[1].0, before[2].0));
+    assert_ne!(now[3].0, now[1].0);
     Ok(())
 }
 
@@ -507,6 +514,12 @@ fn an_edited_text_keeps_the_numbers_of_the_parts_that_read_the_same() -> Result 
             "Be early.\n\n# Plan\n\nPack a coat.\n\n1. One\n2. Two\n\nBe early.",
             "# Plan",
             "Plan",
+            true,
+        ),
+        (
+            "Be early.\n\n# Plan\n\nPack a coat.\n\n1. One\n2. Two",
+            "Pack a coat.",
+            "Pack a coat.",
             true,
         ),
         ("# Plan\n\nPack a coat.", "Be early.", "Pack a coat.", false),
@@ -668,6 +681,15 @@ fn an_image_is_read_once_beside_its_text_and_can_start_an_item() -> Result {
     Ok(())
 }
 
+/// A screen reader would stop at the first image and say nothing.
+#[test]
+fn an_image_with_only_spaces_as_its_text_is_no_stop() -> Result {
+    let read = Read::new("> ![ &nbsp; ](/a) ![a bay](/b)", true)?;
+    let expected = [("a bay".to_owned(), vec!["quote".to_owned()])];
+    assert_eq!(stops(&read), expected);
+    Ok(())
+}
+
 /// The words of a formula need a space where the text beside them has none.
 #[test]
 fn a_formula_never_runs_into_the_words_beside_it() -> Result {
@@ -757,4 +779,9 @@ fn a_reader_steps_through_the_letters_the_words_and_the_paragraphs_of_a_stop() {
     let from_inside = |is_forward| text_beside(&text, 4, TextUnit::Word, is_forward, None);
     assert_eq!(from_inside(true), Some(3..5));
     assert_eq!(from_inside(false), Some(0..5));
+
+    let text: Vec<u16> = "One\r\nTwo".encode_utf16().collect();
+    let next = |offset| text_beside(&text, offset, TextUnit::Paragraph, true, None);
+    assert_eq!(next(0), Some(0..4));
+    assert_eq!(next(4), Some(5..8));
 }

@@ -73,9 +73,9 @@ pub enum AccessibilityContainerKind {
 ///
 /// The number of a part stands for one text. While text arrives at the end, a part keeps its number,
 /// also as its own text grows. After a text that starts over, the parts whose text is the same as
-/// before keep their numbers in the order that they had, unless several parts read the same and
-/// nobody can tell which is which. Every other part gets a new one. A
-/// paragraph that turned into a table, or that an edit changed, is therefore gone with its number.
+/// before keep their numbers, also in another place, unless several parts read the same and nobody
+/// can tell which is which. Every other part gets a new one. A paragraph that turned into a table,
+/// or that an edit changed, is therefore gone with its number.
 /// `update` then names the part in its place, so that a host can move the focus there and have it
 /// read. The focus never jumps to other text without a word.
 #[derive(Clone, Debug, Default)]
@@ -421,25 +421,28 @@ fn find_moved_parts(gone: &[NumberedPart], parts: &mut [NumberedPart]) {
         Places::new(before[..before.len() - end].to_vec()),
         Places::new(now[..now.len() - end].to_vec()),
     );
-    let mut take = |new_place: usize, known: usize| {
-        new[new_place].element.number = gone[known].element.number;
-    };
     for from_end in 1..=end {
-        take(now.values.len() + end - from_end, gone.len() - from_end);
+        let known = &gone[gone.len() - from_end];
+        new[now.values.len() + end - from_end].element.number = known.element.number;
     }
+    let mut numbers: Vec<Option<u32>> = gone.iter().map(|part| Some(part.element.number)).collect();
     let mut next = (0, 0);
     for (place, &hash) in now.values.iter().enumerate() {
-        let goes_on = place == next.0 && before.values.get(next.1) == Some(&hash);
+        let goes_on = place == next.0
+            && before.values.get(next.1) == Some(&hash)
+            && numbers[next.1].is_some();
         let only = before.only(hash).filter(|_| now.only(hash).is_some());
-        let found = if goes_on { Some(next.1) } else { only };
-        let Some(found) = found.filter(|&found| found >= next.1) else {
+        let Some(found) = (if goes_on { Some(next.1) } else { only }) else {
             continue;
         };
-        take(place, found);
-        let above = now.values[next.0..place].iter().rev();
-        let pairs = above.zip(before.values[next.1..found].iter().rev());
-        for back in 1..=pairs.take_while(is_same).count() {
-            take(place - back, found - back);
+        for (place, found) in (next.0..=place).rev().zip((0..=found).rev()) {
+            if now.values[place] != before.values[found] {
+                break;
+            }
+            let Some(number) = numbers[found].take() else {
+                break;
+            };
+            new[place].element.number = number;
         }
         next = (place + 1, found + 1);
     }

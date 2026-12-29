@@ -40,6 +40,7 @@ pub fn text_beside(
     } else {
         units.character_with(offset.min(length).checked_sub(1)?)?
     };
+    let given = offset;
     let offset = if is_forward {
         character.start
     } else {
@@ -61,7 +62,7 @@ pub fn text_beside(
             let mut start = offset;
             while start < length {
                 let paragraph = units.paragraph_at(start);
-                if paragraph.end > start {
+                if paragraph.end > start.max(given) {
                     return Some(start..paragraph.end);
                 }
                 start = paragraph.end + 1;
