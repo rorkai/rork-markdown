@@ -1,6 +1,7 @@
 //! What a part of a document draws, as numbers that the Kotlin class `DrawingPlayer` reads.
 
 use std::iter;
+use std::ops::Range;
 
 use rork_markdown_layout::block_text::{BlockText, Bullet, DrawnShape, TextMarker, TextMarkerKind};
 use rork_markdown_layout::font_state::{CheckedLineGroups, ElementLayout};
@@ -17,6 +18,9 @@ const RECTANGLE: u32 = 1;
 
 /// The number that starts a line through several points.
 const LINE: u32 = 2;
+
+/// The number that starts lines from the top to the bottom.
+const UPRIGHT_LINES: u32 = 3;
 
 /// The id of a glyph that draws nothing.
 const NO_GLYPH: u16 = 0xFFFF;
@@ -42,7 +46,7 @@ impl Frame {
     }
 
     /// Returns the frame moved in on every side.
-    fn inset(self, distance: f64) -> Self {
+    pub fn inset(self, distance: f64) -> Self {
         Self {
             left: self.left + distance,
             top: self.top + distance,
@@ -74,6 +78,9 @@ impl Frame {
 ///   bottom* edge.
 /// - For a line through several points, the kind is 2. The color comes first, then the width* of
 ///   the line and the number of points, and then the x* and the y* of each.
+/// - For lines from the top to the bottom, the kind is 3. The color and the number of lines come
+///   first, then the width*, the top* and the bottom* that they share, and then the x* of the
+///   middle of each.
 ///
 /// A color is the number of a [`Color`].
 #[derive(Clone, Default)]
@@ -82,6 +89,11 @@ pub struct Drawing(Vec<u8>);
 impl Drawing {
     pub fn bytes(&self) -> &[u8] {
         &self.0
+    }
+
+    /// Adds everything that another drawing draws.
+    pub fn add(&mut self, other: &Self) {
+        self.0.extend(&other.0);
     }
 
     fn numbers(&mut self, numbers: &[u32]) {
@@ -127,6 +139,16 @@ impl Drawing {
         self.numbers(&[3]);
         for (x, y) in points {
             self.distances(&[x, y]);
+        }
+    }
+
+    /// Adds lines from the top to the bottom, by their left edges.
+    pub fn upright_lines(&mut self, color: u32, width: f64, heights: Range<f64>, lefts: &[f64]) {
+        let count = u32::try_from(lefts.len()).unwrap_or(0);
+        self.numbers(&[UPRIGHT_LINES, color, count]);
+        self.distances(&[width, heights.start, heights.end]);
+        for left in lefts {
+            self.distances(&[left + width / 2.0]);
         }
     }
 

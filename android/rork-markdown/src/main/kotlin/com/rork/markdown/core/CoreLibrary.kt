@@ -78,6 +78,15 @@ internal object CoreLibrary {
      */
     external fun documentAppend(document: Long, text: ByteArray): Int
 
+    /** Returns the whole text of a document as UTF-8. */
+    external fun documentText(document: Long): ByteArray
+
+    /** Replaces the whole text of a document, and returns whether the document starts over. */
+    external fun documentSetText(document: Long, text: ByteArray): Boolean
+
+    /** Returns where text starts that stays hidden, as [documentAppend] does. */
+    external fun documentHiddenStart(document: Long): Int
+
     external fun documentFinish(document: Long)
 
     external fun documentShowWaitingText(document: Long)

@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.core.checkMainThread
+import com.rork.markdown.drawing.CardOffsets
 import java.lang.ref.WeakReference
 
 /**
@@ -18,6 +19,8 @@ import java.lang.ref.WeakReference
  * document.append("The train leaves at **9:40**.")
  * document.finish()
  * ```
+ *
+ * An app that lets the reader change the text, such as a note, sets the whole [text] instead.
  *
  * A document holds no `Context`, so an app can keep it in a `ViewModel` while the screen turns, and
  * the next view can show the reader the same line, as [MarkdownView] explains. The width and the
@@ -48,13 +51,23 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
      */
     internal var earlierStart: Int? = null
 
+    /** Where the reader scrolled the wide tables to, also for the next view of the document. */
+    internal val cardOffsets = CardOffsets()
+
     /** The first half of an emoji whose other half has not come yet, or an empty text. */
     private var firstHalf = ""
+
+    /** The whole text, or `null` after it changed until the app reads it. */
+    private var wholeText: String? = null
 
     /** The offset of the text that stays hidden for now, or -1 when no text waits. */
     private var waitingStart = -1
 
-    /** Whether [finish] ended the text. */
+    /** Whether the end of the text is hidden for a moment, because it can still become a formula. */
+    internal val hidesText: Boolean
+        get() = handler.hasCallbacks(endOfWait)
+
+    /** Whether [finish] ended the text, and no new [text] opened it again. */
     public var isFinished: Boolean = false
         get() {
             checkMainThread()
@@ -69,6 +82,51 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
     }
 
     /**
+     * The whole text, with every piece that [append] added.
+     *
+     * A new text takes the place of all of it, also of those pieces. It is open until the next
+     * [finish], so [isFinished] is `false` and [append] can add to it. What the view does depends on
+     * the text before.
+     *
+     * - If that one was open and the new one starts with it, only what is new is read and laid out.
+     *   The call still copies the whole text, so [append] suits pieces that arrive better.
+     * - If the new one only checks or unchecks tasks, such as `- [ ] Milk` that becomes
+     *   `- [x] Milk`, all other blocks keep their layout, and the reader keeps their place. If the
+     *   text was finished, its end still counts as final until more text follows. Any `[ ]`, `[x]`
+     *   or `[X]` counts as a task here, also one inside code.
+     * - Any other text is read from its start, and the old one goes at once. The reader stays at
+     *   about the same distance from the top, or comes to the end of a shorter text. The distance is
+     *   not exact in a long text, whose height is an estimate at first. A wide table starts at its
+     *   first column again.
+     *
+     * The same text changes only [isFinished].
+     *
+     * Reading the property after the text changed makes a new string of the whole text. Half of an
+     * emoji becomes a question mark, here and on the screen, once other text follows it.
+     *
+     * @throws IllegalStateException The document is closed.
+     */
+    public var text: String
+        get() {
+            checkMainThread()
+            core.requireOpen()
+            return wholeText ?: (core.text() + firstHalf).also { wholeText = it }
+        }
+        set(value) {
+            checkMainThread()
+            core.requireOpen()
+            isFinished = false
+            val startsOver = core.setText(takeWholeEmoji(value))
+            wholeText = null
+            if (startsOver) {
+                endWait()
+                cardOffsets.clear()
+                view.get()?.stopCards()
+            }
+            follow(core.hiddenStart)
+        }
+
+    /**
      * Adds a piece to the end of the text.
      *
      * A piece can end anywhere, even between the two halves of an emoji. The call reads the piece,
@@ -81,10 +139,7 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
     public fun append(text: String) {
         checkMainThread()
         check(!isFinished) { "The text is finished." }
-        val joined = firstHalf + text
-        val end = if (joined.lastOrNull()?.isHighSurrogate() == true) joined.length - 1 else joined.length
-        firstHalf = joined.substring(end)
-        read(joined.substring(0, end))
+        read(takeWholeEmoji(firstHalf + text))
     }
 
     /**
@@ -98,9 +153,10 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
         checkMainThread()
         core.requireOpen()
         if (isFinished) return
-        read(firstHalf)
+        val rest = firstHalf
         firstHalf = ""
-        handler.removeCallbacks(endOfWait)
+        if (rest.isNotEmpty()) read(rest)
+        endWait()
         core.finish()
         isFinished = true
         view.get()?.onTextChanged()
@@ -115,9 +171,10 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
      */
     override fun close() {
         checkMainThread()
-        handler.removeCallbacks(endOfWait)
+        endWait()
         view.get()?.document = null
         core.close()
+        wholeText = null
     }
 
     /** Takes the document away from the view that shows it, and gives it to another one. */
@@ -132,21 +189,44 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
         if (view.get() === earlier) view.clear()
     }
 
-    /** Reads more of the text, and limits the time that text at its end stays hidden. */
+    /** Returns a text without the first half of an emoji at its end, and keeps that half. */
+    private fun takeWholeEmoji(text: String): String {
+        val end = if (text.lastOrNull()?.isHighSurrogate() == true) text.length - 1 else text.length
+        firstHalf = text.substring(end)
+        return text.substring(0, end)
+    }
+
     private fun read(text: String) {
-        val start = core.append(text)
-        if (start != waitingStart) {
-            waitingStart = start
+        val hiddenStart = core.append(text)
+        wholeText = null
+        follow(hiddenStart)
+    }
+
+    /**
+     * Shows the text that the core read, and limits the time that text at its end stays hidden.
+     *
+     * @param hiddenStart The offset of the text that the core hides, or -1 when it hides none.
+     */
+    private fun follow(hiddenStart: Int) {
+        if (hiddenStart != waitingStart) {
+            waitingStart = hiddenStart
             handler.removeCallbacks(endOfWait)
-            if (start >= 0) handler.postDelayed(endOfWait, LONGEST_WAIT)
+            if (hiddenStart >= 0) handler.postDelayed(endOfWait, LONGEST_WAIT)
         }
         view.get()?.onTextChanged()
     }
 
     /** Shows the text at the end that can still become a formula, after it waited long enough. */
     internal fun showWaitingText() {
+        endWait()
         core.showWaitingText()
         view.get()?.onTextChanged()
+    }
+
+    /** Ends the wait, so that a later text that hides its end at the same offset starts another. */
+    private fun endWait() {
+        waitingStart = -1
+        handler.removeCallbacks(endOfWait)
     }
 
     private companion object {

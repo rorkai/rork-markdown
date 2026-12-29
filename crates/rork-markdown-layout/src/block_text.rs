@@ -31,6 +31,7 @@ use inline::{Inline, ParagraphAttributes};
 pub(crate) use formula::{IS_OPEN, delimiters, visible_lines};
 pub(crate) use inline::{breaks_line, children, descendants, is_break, size, waits_for_address};
 
+pub(crate) use containers::IS_TASK;
 pub use containers::card_insets;
 pub use markers::{Bounds, Bullet, Delimiter, MarkerWidths, MeasuredLine};
 

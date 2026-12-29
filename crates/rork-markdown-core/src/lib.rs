@@ -46,6 +46,7 @@ mod patch;
 mod plan;
 mod reference;
 mod source;
+mod tasks;
 mod text_counts;
 mod writer;
 
@@ -54,5 +55,6 @@ pub use document::{Block, Document, InvalidRecordKind, Record, RecordKind, Strin
 pub use math::MathDelimiters;
 pub use parser::{DocumentChange, Parser, ResetError};
 pub use source::Source;
+pub use tasks::{is_task_unchanged, only_checks_tasks};
 pub use text_counts::{TextCounts, TextMetrics};
 pub use writer::{RecordPosition, Writer};

@@ -370,9 +370,11 @@ impl<T: FragmentLines> DocumentLayout<T> {
                 if block.top + placed.offset >= end {
                     break;
                 }
-                let (top, bottom) = vertical_extent(block.top + placed.offset, placed.metrics());
-                let is_held =
-                    owner.is_some_and(|upper| upper_holds(anchor, upper, (block, index, placed)));
+                let place = (block.top + placed.offset, placed.metrics());
+                let (top, bottom) = vertical_extent(place.0, place.1);
+                let is_held = owner.is_some_and(|(block, _, upper)| {
+                    upper_holds(anchor, (block.top + upper.offset, upper.metrics()), place)
+                });
                 if bottom > anchor && top < anchor && !is_held {
                     owner = Some((block, index, placed));
                 }
@@ -547,21 +549,33 @@ pub(super) fn vertical_extent(top: f64, fragment: &FragmentMetrics) -> (f64, f64
 /// Returns whether a height that two fragments reach belongs to the upper one.
 ///
 /// The ink of each fragment belongs to it, and the rest of the heights that both reach go by their
-/// boxes. So do the heights where the ink of both overlaps by more than [`INK_TOLERANCE`], as that of
-/// box-drawing characters does.
-fn upper_holds<T>(height: f64, upper: Owned<'_, T>, lower: Owned<'_, T>) -> bool {
-    let (upper_top, upper_metrics) = (upper.0.top + upper.2.offset, upper.2.metrics());
-    let (lower_top, lower_metrics) = (lower.0.top + lower.2.offset, lower.2.metrics());
-    let box_bottom = upper_top + upper_metrics.height;
-    let upper_ink = upper_top
-        + upper_metrics
-            .ink
-            .map_or(upper_metrics.height, |(_, bottom)| bottom);
-    let lower_ink = lower_top + lower_metrics.ink.map_or(0.0, |(top, _)| top);
-    let bottom = if upper_ink <= lower_ink + INK_TOLERANCE {
-        box_bottom.max(upper_ink).min(lower_ink)
-    } else {
+/// boxes. So do the heights where the ink of both [overlaps](inks_overlap). Each fragment comes with
+/// the top of its box.
+pub(super) fn upper_holds(
+    height: f64,
+    upper: (f64, &FragmentMetrics),
+    lower: (f64, &FragmentMetrics),
+) -> bool {
+    let box_bottom = upper.0 + upper.1.height;
+    let (upper_ink, lower_ink) = ink_edges(upper, lower);
+    let bottom = if inks_overlap(upper, lower) {
         box_bottom.max(lower_ink).min(upper_ink)
+    } else {
+        box_bottom.max(upper_ink).min(lower_ink)
     };
     height < bottom
+}
+
+/// Returns whether the ink of two fragments overlaps by more than [`INK_TOLERANCE`], as that of
+/// box-drawing characters does.
+pub(super) fn inks_overlap(upper: (f64, &FragmentMetrics), lower: (f64, &FragmentMetrics)) -> bool {
+    let (upper_ink, lower_ink) = ink_edges(upper, lower);
+    upper_ink > lower_ink + INK_TOLERANCE
+}
+
+/// Returns the bottom of the upper fragment's ink and the top of the lower fragment's ink.
+fn ink_edges(upper: (f64, &FragmentMetrics), lower: (f64, &FragmentMetrics)) -> (f64, f64) {
+    let upper_ink = upper.1.ink.map_or(upper.1.height, |(_, bottom)| bottom);
+    let lower_ink = lower.1.ink.map_or(0.0, |(top, _)| top);
+    (upper.0 + upper_ink, lower.0 + lower_ink)
 }
