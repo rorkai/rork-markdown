@@ -229,6 +229,38 @@ internal class TableCardsTest {
         }
     }
 
+    /** The page moves by more than a finger can during a tap, as when text follows below. */
+    @Test
+    fun aFingerThatStaysTapsAndDragsAlsoWhenThePageMoves() {
+        for (scale in listOf(1f, 0.5f)) {
+            var clicks = 0
+            val view = viewOf(TABLE + "\n\nText".repeat(60))
+            onMainThread {
+                view.setOnClickListener { clicks++ }
+                view.pivotX = 0f
+                view.pivotY = 0f
+                view.scaleX = scale
+                view.scaleY = scale
+            }
+            TestScreen(view).use { screen ->
+                fun scrollPage() = screen.frame { screen.scrollView.scrollBy(0, 40) }
+                fun touch(action: Int, x: Float, y: Float) = screen.touch(action, x * scale, y * scale)
+
+                touch(MotionEvent.ACTION_DOWN, 360f, 150f)
+                scrollPage()
+                touch(MotionEvent.ACTION_MOVE, 360f, 150f)
+                touch(MotionEvent.ACTION_UP, 360f, 150f)
+                screen.rest()
+                assertEquals(1, clicks, "$scale")
+
+                touch(MotionEvent.ACTION_DOWN, 360f, 100f)
+                scrollPage()
+                for (x in listOf(340f, 300f, 260f)) touch(MotionEvent.ACTION_MOVE, x, 100f)
+                assertTrue(screen.onScreen { view.offset() } > 0, "$scale")
+            }
+        }
+    }
+
     @Test
     fun theNextViewOfADocumentShowsTheTableAtItsPlace() {
         val view = viewOf(TABLE)

@@ -1,5 +1,6 @@
 package com.rork.markdown.touch
 
+import android.graphics.Matrix
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -39,6 +40,9 @@ internal class CardScroll(private val view: MarkdownView) :
     private var isTouched = false
     private var isDragging = false
 
+    /** Maps the screen to the view as it lay when the finger landed, because it can move under it. */
+    private val fromScreen = Matrix()
+
     /** Where the dragged card is, with the part of a pixel that it cannot show. */
     private var position = 0f
 
@@ -50,7 +54,7 @@ internal class CardScroll(private val view: MarkdownView) :
     fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) startTouch(event)
         if (cardId == null) return false
-        detector.onTouchEvent(event)
+        findGesture(event)
         if (event.actionMasked in LAST_ACTIONS) isTouched = false
         return true
     }
@@ -111,12 +115,30 @@ internal class CardScroll(private val view: MarkdownView) :
         return true
     }
 
+    /**
+     * Looks for a gesture in where the finger is on the screen.
+     *
+     * A finger that stays there while the page moves the view neither scrolls a card nor gives up its
+     * tap.
+     */
+    private fun findGesture(event: MotionEvent) {
+        val toStartPlace = Matrix().also(view::transformMatrixToGlobal)
+        toStartPlace.postConcat(fromScreen)
+        val gesture = MotionEvent.obtain(event)
+        gesture.transform(toStartPlace)
+        detector.onTouchEvent(gesture)
+        gesture.recycle()
+    }
+
     private fun startTouch(event: MotionEvent) {
         val card = view.cardAt(event.x, event.y)?.takeIf { it.offsets.first < it.offsets.last }
         canBeTap = scroller.isFinished || card?.id != cardId
         stop()
         cardId = card?.id
         isTouched = card != null
+        fromScreen.reset()
+        view.transformMatrixToGlobal(fromScreen)
+        fromScreen.invert(fromScreen)
         if (isTouched) view.parent?.requestDisallowInterceptTouchEvent(true)
     }
 
