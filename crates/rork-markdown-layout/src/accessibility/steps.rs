@@ -10,9 +10,9 @@ use crate::text_units::TextUnits;
 /// has no more on that side.
 ///
 /// The offset is where the last step ended. From the middle of a word, the step takes the rest of
-/// the word on that side, and from inside a character it takes all of that character. A step by paragraphs skips the empty ones. Lines are those that a line
-/// feed ends, because the text has no layout, and a step by [`TextUnit::Document`] takes all the
-/// rest.
+/// the word on that side, and from inside a character it takes all of that character. A step by
+/// paragraphs skips the empty ones. Lines are those that a line feed ends, because the text has no
+/// layout, and a step by [`TextUnit::Document`] takes all the rest.
 ///
 /// # Examples
 ///
