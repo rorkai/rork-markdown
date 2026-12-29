@@ -279,7 +279,6 @@ impl Cutter<'_> {
     /// Lets a copy of the latest parts take the text from the start of their paragraph to an offset.
     fn end_paragraph(&mut self, end: u32) {
         let (start, first) = self.paragraph;
-        let is_line_end = |character| matches!(character, '\n' | '\u{2028}');
         let copied = trimmed(self.whole.text, &(start..end.max(start)), is_line_end);
         for part in &mut self.parts[first..] {
             if matches!(
@@ -376,6 +375,10 @@ pub(super) fn trimmed(
         .map(count)
         .sum();
     start..range.end - after
+}
+
+pub(super) fn is_line_end(character: char) -> bool {
+    matches!(character, '\n' | '\u{2028}')
 }
 
 /// Returns whether a character is a space or U+200B, which holds the place of text.

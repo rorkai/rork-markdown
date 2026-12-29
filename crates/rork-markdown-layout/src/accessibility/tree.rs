@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rork_markdown_core::{Block as CoreBlock, Record, RecordKind};
 
 use super::marks::images_in;
-use super::parts::{AccessibilityKind, AccessibilityPart, is_space, parts, slice, trimmed};
+use super::parts::{AccessibilityKind, AccessibilityPart, is_line_end, parts, slice, trimmed};
 use super::words::{FormulaLanguage, WordCounts};
 use crate::block_text::BlockText;
 use crate::content::{PART_BLOCK_BITS, PartContent, TextElement};
@@ -179,8 +179,12 @@ impl AccessibilityTree {
     /// update leaves the blocks above the first change alone, and below it reads only the elements
     /// that changed. `focused` is the number of the part of the tree that has the focus. If the
     /// document no longer has it, the result is the part in its place, which is the first one after
-    /// the closest earlier part that is still there, or the last part of the document. The result is
-    /// `None` without a focus and in a document without parts.
+    /// the closest earlier part that is still there, or the last part of the document. The result
+    /// is `None` without a focus and in a document without parts.
+    ///
+    /// A document whose text changes in any other way than by more text at its end or by other task
+    /// boxes has to [start over](DocumentLayout::apply). Its blocks could otherwise keep their ids
+    /// with other words, and a part would keep its number with them.
     pub fn update<T>(
         &mut self,
         layout: &DocumentLayout<T>,
@@ -623,9 +627,10 @@ fn address_of(element: &TextElement, destination: Option<u32>) -> &[u8] {
 /// Returns a hash of what the part reads and of its kind.
 ///
 /// It leaves out the number of a list item, which changes when an item above it goes, the column of
-/// a cell, which changes when an edit adds one before it, and whether a task is done.
+/// a cell, which changes when an edit adds one before it, whether a task is done, and the line end
+/// that the last link of a paragraph takes in when another paragraph comes below.
 fn text_hash(part: &AccessibilityPart, whole: &SelectedText<'_>) -> u64 {
-    let mut units = slice(whole.text, &trimmed(whole.text, &part.range, is_space));
+    let mut units = slice(whole.text, &trimmed(whole.text, &part.range, is_line_end));
     let (kind, destination) = match part.kind {
         AccessibilityKind::Text => {
             let marker = units.iter().position(|&unit| unit == u16::from(b'\t'));
