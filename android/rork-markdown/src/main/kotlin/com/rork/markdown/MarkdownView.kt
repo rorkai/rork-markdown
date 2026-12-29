@@ -122,6 +122,10 @@ public class MarkdownView @JvmOverloads constructor(
      */
     private var fonts: FontState? = null
 
+    init {
+        MathFont.assets = context.assets
+    }
+
     private val scrollAnchor = ScrollAnchor(this)
     private val cardScroll = CardScroll(this)
     private val textTaps = TextTaps(this)
@@ -994,10 +998,7 @@ public class MarkdownView @JvmOverloads constructor(
 
     private fun fonts(): FontState =
         fonts
-            ?: FontState.shared(settings.locales).also {
-                MathFont.assets = context.assets
-                fonts = it
-            }
+            ?: FontState.shared(settings.locales).also { fonts = it }
 
     private companion object {
         /** A distance in pixels beyond any text, which leaves room to add others to it. */

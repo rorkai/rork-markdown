@@ -93,6 +93,9 @@ internal object CoreLibrary {
     /** Returns where text starts that stays hidden, as [documentAppend] does. */
     external fun documentHiddenStart(document: Long): Int
 
+    /** Returns whether the text ever had a formula, or the start of one at its end. */
+    external fun documentHasFormula(document: Long): Boolean
+
     external fun documentFinish(document: Long)
 
     external fun documentShowWaitingText(document: Long)

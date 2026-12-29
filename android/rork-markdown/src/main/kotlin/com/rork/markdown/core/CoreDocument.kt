@@ -8,6 +8,7 @@ import com.rork.markdown.selection.SelectionUnit
 import com.rork.markdown.selection.scrolledCards
 import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
+import com.rork.markdown.text.MathFont
 import com.rork.markdown.touch.TouchedLink
 import java.lang.ref.Reference
 import java.lang.ref.WeakReference
@@ -50,8 +51,11 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
      *
      * @return The [hiddenStart] after it, which saves a stream another call for each piece.
      */
-    fun append(text: String): Int =
-        call { CoreLibrary.documentAppend(it, text.encodeToByteArray()) }
+    fun append(text: String): Int {
+        val hiddenStart = call { CoreLibrary.documentAppend(it, text.encodeToByteArray()) }
+        prepareMathFont()
+        return hiddenStart
+    }
 
     /** Returns the whole text, which is a new copy for each call. */
     fun text(): String = call(CoreLibrary::documentText).decodeToString()
@@ -71,7 +75,13 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
         val earlierHeight = height
         val startsOver = call { CoreLibrary.documentSetText(it, text.encodeToByteArray()) }
         if (readerTop in height until earlierHeight) setVisibleArea(0, 0)
+        prepareMathFont()
         return startsOver
+    }
+
+    /** Lets the math font open before the first layout with a formula asks for it. */
+    private fun prepareMathFont() {
+        if (call(CoreLibrary::documentHasFormula)) MathFont.prepare()
     }
 
     /**

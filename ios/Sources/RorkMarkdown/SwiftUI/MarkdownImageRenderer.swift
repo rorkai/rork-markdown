@@ -43,6 +43,10 @@ public import SwiftUI
 /// size of every image again, lays out the text around them and makes their views again. Give
 /// Markdown views that share a renderer the same value each time.
 ///
+/// The text decides which images it has, and an app may show text that it did not write. An address
+/// can carry data to a server, so load only the addresses that you trust and return `nil` for the
+/// others.
+///
 /// An image in a table cell shows its alternative text. See [Showing Images](doc:ShowingImages) for
 /// sizes that the app learns later, images in a list that scrolls and accessibility.
 @MainActor
