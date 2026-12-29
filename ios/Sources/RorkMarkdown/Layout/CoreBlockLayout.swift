@@ -1587,7 +1587,11 @@ package final class CoreBlockLayout: LayoutFragment {
                 coreBand(ofLine: shown.upperBound - 1)
             )
             guard
-                var parts = try? paragraph.displayList.selectionRects(for: local, in: visible)
+                var parts = try? paragraph.displayList.selectionRects(
+                    for: local,
+                    in: visible,
+                    expectedLineCount: shown.count
+                )
             else {
                 continue
             }

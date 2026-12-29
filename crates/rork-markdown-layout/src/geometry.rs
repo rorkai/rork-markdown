@@ -492,92 +492,173 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
             return;
         }
         for line in self.lines_in(&range, visible, true) {
-            let (graphemes, runs_on) = self.selection_graphemes(&line, &range);
-            let others = right_edge_before(&graphemes, line.text.end) - EDGE_TOLERANCE;
-            let mut selected: Vec<&Grapheme> = Vec::with_capacity(graphemes.len());
-            selected.extend(graphemes.iter().filter(|grapheme| {
-                grapheme.text.start < range.end && grapheme.text.end > range.start
-            }));
-            let start = selected
-                .iter()
-                .map(|grapheme| grapheme.text.start)
-                .min()
-                .filter(|_| line.text.start <= range.start && range.start < line.text.end);
-            let end = selected
-                .iter()
-                .map(|grapheme| grapheme.text.end)
-                .max()
-                .filter(|_| line.text.start < range.end && range.end <= line.text.end);
-            let goes_past = runs_on || selected.iter().any(|grapheme| grapheme.ends_line);
-            selected.sort_by(|a, b| {
-                a.left()
-                    .total_cmp(&b.left())
-                    .then_with(|| a.is_right_to_left().cmp(&b.is_right_to_left()))
-                    .then_with(|| match a.direction {
-                        WritingDirection::LeftToRight => a.text.start.cmp(&b.text.start),
-                        WritingDirection::RightToLeft => b.text.start.cmp(&a.text.start),
-                    })
-            });
-            let (top, bottom) = self.band(&line);
-            let first = out.len();
-            let mut part_text = 0..0;
-            let mut part_is_reversed = false;
-            let mut leftmost_is_reversed = false;
-            let mut line_end = None;
-            for grapheme in selected {
-                let holds_start = start == Some(grapheme.text.start);
-                let holds_end = end == Some(grapheme.text.end);
-                let follows = match grapheme.direction {
-                    WritingDirection::LeftToRight => grapheme.text.start == part_text.end,
-                    WritingDirection::RightToLeft => grapheme.text.end == part_text.start,
-                };
-                let is_reversed = grapheme.is_reversed();
-                if let Some(part) = out[first..].last_mut().filter(|part| {
-                    !is_reversed
-                        && !part_is_reversed
-                        && part.direction == grapheme.direction
-                        && follows
-                        && grapheme.left() <= part.rect.x + part.rect.width + EDGE_TOLERANCE
-                        && grapheme.right() >= part.rect.x + part.rect.width - EDGE_TOLERANCE
-                }) {
-                    let right = (part.rect.x + part.rect.width).max(grapheme.right());
-                    part.rect.width = right - part.rect.x;
-                    part.contains_start |= holds_start;
-                    part.contains_end |= holds_end;
-                    part_text = join(&part_text, &grapheme.text);
-                } else {
-                    part_text = grapheme.text.clone();
-                    part_is_reversed = is_reversed;
-                    if out.len() == first {
-                        leftmost_is_reversed = is_reversed;
+            if let Some(rect) = self.whole_line_rect(&line, &range) {
+                debug_assert_eq!(
+                    {
+                        let mut rects = Vec::new();
+                        self.line_selection_rects(&line, &range, &mut rects);
+                        rects
+                    },
+                    [rect]
+                );
+                out.push(rect);
+            } else {
+                self.line_selection_rects(&line, &range, out);
+            }
+        }
+    }
+
+    /// Returns the one rectangle of a line that a selection starts above and ends below, or `None`
+    /// for a line whose grapheme clusters it takes to tell.
+    ///
+    /// Such a selection covers all of the line from the left edge to the width. When the text runs
+    /// from left to right, each glyph starts where the one before it ends and nothing reaches past
+    /// the width, no other text can split the rectangle. Most lines of a long selection are such
+    /// ones, and finding the clusters of each costs far more.
+    fn whole_line_rect(&self, line: &LineView, range: &Range<u32>) -> Option<SelectionRect> {
+        let goes_past = range.start < line.text.start && line.text.end < range.end;
+        if !goes_past
+            || !self.width.is_finite()
+            || line.direction != WritingDirection::LeftToRight
+            || line.left < 0.0
+        {
+            return None;
+        }
+        let mut end = line.left;
+        for (group_index, _, entry) in &line.entries {
+            if entry.inline_box_count > 0 {
+                return None;
+            }
+            let group = self.group(*group_index)?;
+            let pen_positions = self.groups.pen_positions(*group_index);
+            for run in group.runs_of(entry) {
+                let run_end = run.x + run.advance;
+                let follows = (run.x - end).abs() <= EDGE_TOLERANCE;
+                let fits = run.hangs || run_end <= self.width;
+                if run.bidi_level != 0 || !follows || !fits {
+                    return None;
+                }
+                let first_glyph = usize::try_from(run.first_glyph).ok()?;
+                let mut last = 0.0;
+                for (index, glyph) in (first_glyph..).zip(group.glyphs_of(&run)) {
+                    let pen = pen_positions.get(index).copied().unwrap_or(glyph.x);
+                    if !(last..=run.advance).contains(&pen) {
+                        return None;
                     }
-                    out.push(SelectionRect {
-                        rect: Rect {
-                            x: grapheme.left(),
-                            y: top,
-                            width: grapheme.right() - grapheme.left(),
-                            height: bottom - top,
-                        },
-                        direction: grapheme.direction,
-                        contains_start: holds_start,
-                        contains_end: holds_end,
-                    });
+                    last = pen;
                 }
-                if runs_on && grapheme.text.end == line.text.end && grapheme.left() >= others {
-                    line_end = Some(out.len() - 1);
+                end = run_end;
+            }
+        }
+        let (top, bottom) = self.band(line);
+        Some(SelectionRect {
+            rect: Rect {
+                x: 0.0,
+                y: top,
+                width: self.width,
+                height: bottom - top,
+            },
+            direction: line.direction,
+            contains_start: false,
+            contains_end: false,
+        })
+    }
+
+    /// Adds to `out` the rectangles that a selection of a range covers on one line, as
+    /// [`Self::selection_rects`] describes them.
+    fn line_selection_rects(
+        &self,
+        line: &LineView,
+        range: &Range<u32>,
+        out: &mut Vec<SelectionRect>,
+    ) {
+        let (graphemes, runs_on) = self.selection_graphemes(line, range);
+        let others = right_edge_before(&graphemes, line.text.end) - EDGE_TOLERANCE;
+        let mut selected: Vec<&Grapheme> = Vec::with_capacity(graphemes.len());
+        selected.extend(
+            graphemes.iter().filter(|grapheme| {
+                grapheme.text.start < range.end && grapheme.text.end > range.start
+            }),
+        );
+        let start = selected
+            .iter()
+            .map(|grapheme| grapheme.text.start)
+            .min()
+            .filter(|_| line.text.start <= range.start && range.start < line.text.end);
+        let end = selected
+            .iter()
+            .map(|grapheme| grapheme.text.end)
+            .max()
+            .filter(|_| line.text.start < range.end && range.end <= line.text.end);
+        let goes_past = runs_on || selected.iter().any(|grapheme| grapheme.ends_line);
+        selected.sort_by(|a, b| {
+            a.left()
+                .total_cmp(&b.left())
+                .then_with(|| a.is_right_to_left().cmp(&b.is_right_to_left()))
+                .then_with(|| match a.direction {
+                    WritingDirection::LeftToRight => a.text.start.cmp(&b.text.start),
+                    WritingDirection::RightToLeft => b.text.start.cmp(&a.text.start),
+                })
+        });
+        let (top, bottom) = self.band(line);
+        let first = out.len();
+        let mut part_text = 0..0;
+        let mut part_is_reversed = false;
+        let mut leftmost_is_reversed = false;
+        let mut line_end = None;
+        for grapheme in selected {
+            let holds_start = start == Some(grapheme.text.start);
+            let holds_end = end == Some(grapheme.text.end);
+            let follows = match grapheme.direction {
+                WritingDirection::LeftToRight => grapheme.text.start == part_text.end,
+                WritingDirection::RightToLeft => grapheme.text.end == part_text.start,
+            };
+            let is_reversed = grapheme.is_reversed();
+            if let Some(part) = out[first..].last_mut().filter(|part| {
+                !is_reversed
+                    && !part_is_reversed
+                    && part.direction == grapheme.direction
+                    && follows
+                    && grapheme.left() <= part.rect.x + part.rect.width + EDGE_TOLERANCE
+                    && grapheme.right() >= part.rect.x + part.rect.width - EDGE_TOLERANCE
+            }) {
+                let right = (part.rect.x + part.rect.width).max(grapheme.right());
+                part.rect.width = right - part.rect.x;
+                part.contains_start |= holds_start;
+                part.contains_end |= holds_end;
+                part_text = join(&part_text, &grapheme.text);
+            } else {
+                part_text = grapheme.text.clone();
+                part_is_reversed = is_reversed;
+                if out.len() == first {
+                    leftmost_is_reversed = is_reversed;
                 }
+                out.push(SelectionRect {
+                    rect: Rect {
+                        x: grapheme.left(),
+                        y: top,
+                        width: grapheme.right() - grapheme.left(),
+                        height: bottom - top,
+                    },
+                    direction: grapheme.direction,
+                    contains_start: holds_start,
+                    contains_end: holds_end,
+                });
             }
-            let band = (top, bottom);
-            if goes_past && self.width.is_finite() {
-                self.pad(&line, &graphemes, band, out, (first, line_end));
+            if runs_on && grapheme.text.end == line.text.end && grapheme.left() >= others {
+                line_end = Some(out.len() - 1);
             }
-            if range.start < line.text.start && self.width.is_finite() {
-                let start_is_reversed = match line.direction {
-                    WritingDirection::LeftToRight => leftmost_is_reversed,
-                    WritingDirection::RightToLeft => part_is_reversed,
-                };
-                self.pad_start(&line, &graphemes, band, start_is_reversed, out, first);
-            }
+        }
+        let band = (top, bottom);
+        if goes_past && self.width.is_finite() {
+            self.pad(line, &graphemes, band, out, (first, line_end));
+        }
+        if range.start < line.text.start && self.width.is_finite() {
+            let start_is_reversed = match line.direction {
+                WritingDirection::LeftToRight => leftmost_is_reversed,
+                WritingDirection::RightToLeft => part_is_reversed,
+            };
+            self.pad_start(line, &graphemes, band, start_is_reversed, out, first);
         }
     }
 
