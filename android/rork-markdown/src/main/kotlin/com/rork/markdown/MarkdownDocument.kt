@@ -181,8 +181,8 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
     internal fun moveTo(next: MarkdownView) {
         val earlier = view.get()
         view = WeakReference(next)
-        core.setImageLoader(next.imageLoader)
         earlier?.document = null
+        core.setImageLoader(next.imageLoader)
     }
 
     /** Notes that a view shows the document no longer, unless another one does already. */

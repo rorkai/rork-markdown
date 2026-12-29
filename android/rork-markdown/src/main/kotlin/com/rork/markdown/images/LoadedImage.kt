@@ -82,8 +82,8 @@ internal class LoadedImage(
 
     /** Asks the app for the picture. */
     fun load(loader: MarkdownImageLoader) {
-        val request = loader.load(image, this)
-        if (isClosed) request?.close() else this.request = request
+        request = loader.load(image, this)
+        if (isClosed) endRequest()
     }
 
     /**
@@ -134,23 +134,31 @@ internal class LoadedImage(
 
     override fun showAlternativeText() {
         checkMainThread()
-        if (isClosed || hasFailed) return
+        if (isClosed) return
         hasFailed = true
-        onFailed(image)
         close()
+        onFailed(image)
     }
 
-    /**
-     * Lets go of the picture and ends the work of the app for it. A second call does nothing.
-     *
-     * The app can give the view another document or loader while this runs.
-     */
+    /** Lets go of the picture and ends the work of the app for it. A second call does nothing. */
     override fun close() {
         if (isClosed) return
         drawable = null
         isClosed = true
-        request?.close()
-        request = null
+        endRequest()
+    }
+
+    /**
+     * Ends the work of the app in a task of its own.
+     *
+     * The app can be in a call that its image library makes, and Glide throws when a request ends
+     * inside of one. The code of the app also never runs while the view changes its document or its
+     * loader.
+     */
+    private fun endRequest() {
+        val request = request ?: return
+        this.request = null
+        handler.post(request::close)
     }
 
     private fun change() {

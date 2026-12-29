@@ -79,11 +79,7 @@ internal class DocumentImages(
         revision = NO_REVISION
     }
 
-    /**
-     * Lets go of all images, and finds them again for the next frame.
-     *
-     * The app can give the view another document or loader while this runs.
-     */
+    /** Lets go of all images, and finds them again for the next frame. */
     fun clear() {
         val earlier = images
         images = emptyMap()

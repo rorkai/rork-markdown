@@ -25,7 +25,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -375,57 +374,30 @@ internal class ImagesTest {
         }
     }
 
+    /** Glide throws when an app ends a request inside of a call that Glide makes. */
     @Test
-    fun aFailureStaysWithItsLoaderWhenTheAppSetsAnother() {
-        lateinit var view: MarkdownView
-        lateinit var target: MarkdownImageTarget
-        val other = TestLoader("other")
-        val first = MarkdownImageLoader { _, place ->
-            target = place
-            AutoCloseable { view.imageLoader = other }
+    fun aRequestEndsAfterTheCallThatEndsIt() {
+        var isInCall = false
+        var ended = 0
+        val targets = mutableListOf<MarkdownImageTarget>()
+        val images = MarkdownImageLoader { _, target ->
+            targets += target
+            AutoCloseable {
+                check(!isInCall) { "The request ends inside of a call." }
+                ended++
+            }
         }
-        view = viewInWindow("![Words](image)", first)
+        val view = viewInWindow("![Words](first)\n\n![](second)", images)
         TestScreen(view).use { screen ->
-            screen.rest()
-            screen.frame { target.showAlternativeText() }
-            screen.rest()
-            assertEquals(listOf("image"), screen.onScreen { other.open })
-        }
-    }
-
-    /** The view closes what the first loader loads while it takes the second one. */
-    @Test
-    fun aLoaderCanGiveWayToAnotherWhileTheViewTakesIt() {
-        lateinit var view: MarkdownView
-        val second = TestLoader("second")
-        val third = TestLoader("third").apply { sizes["image"] = Size(0, 0) }
-        val first = MarkdownImageLoader { _, _ -> AutoCloseable { view.imageLoader = third } }
-        view = viewInWindow("![Words](image)", first)
-        TestScreen(view).use { screen ->
-            screen.rest()
-            screen.frame { view.imageLoader = second }
-            screen.rest()
-            assertEquals(0, screen.onScreen { second.loads.size + third.loads.size })
-        }
-    }
-
-    /** The first view closes its requests when the second one takes the document. */
-    @Test
-    fun aDocumentCanMoveOnWhileAViewTakesIt() {
-        lateinit var last: MarkdownView
-        lateinit var document: MarkdownDocument
-        val refusing = TestLoader("refusing").apply { sizes["image"] = Size(0, 0) }
-        val first = MarkdownImageLoader { _, _ -> AutoCloseable { last.document = document } }
-        val view = viewInWindow("![Words](image)", first)
-        TestScreen(view).use { screen ->
-            screen.rest()
-            screen.onScreen {
-                document = view.document!!
-                last = viewWith("", refusing)
-                val second = viewWith("")
-                second.document = document
-                assertNull(second.document)
-                assertEquals(emptyList(), last.layoutAt().boxes())
+            val ends = listOf({ targets.first().showAlternativeText() }, { view.document = null })
+            for ((index, end) in ends.withIndex()) {
+                screen.frame {
+                    isInCall = true
+                    end()
+                    isInCall = false
+                }
+                screen.rest()
+                assertEquals(index + 1, screen.onScreen { ended })
             }
         }
     }

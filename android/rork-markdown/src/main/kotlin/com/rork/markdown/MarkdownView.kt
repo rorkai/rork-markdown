@@ -218,9 +218,8 @@ public class MarkdownView @JvmOverloads constructor(
             checkMainThread()
             if (value == field) return
             field = value
-            val hasNewSizes = document?.core?.setImageLoader(value) == true
             images.clear()
-            if (hasNewSizes) onTextChanged()
+            if (document?.core?.setImageLoader(value) == true) onTextChanged()
             invalidate()
         }
 

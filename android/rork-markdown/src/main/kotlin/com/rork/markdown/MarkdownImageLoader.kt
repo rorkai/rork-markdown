@@ -82,8 +82,10 @@ public fun interface MarkdownImageLoader {
      * frame then shows it, without an empty box before.
      *
      * The view closes the result on the main thread once the image is far from the window, the view
-     * leaves its window or another document takes the place of this one. It loads the image again
-     * when that comes back. A target gets nothing after that, so a late answer does no harm.
+     * leaves its window or another document takes the place of this one. It does so in a task of its
+     * own and never within a call to the [target], because Glide does not allow that. It loads the
+     * image again when that comes back. A target gets nothing after that, so a late answer does no
+     * harm.
      *
      * Glide takes its pictures back, so its target empties the box when it does.
      *

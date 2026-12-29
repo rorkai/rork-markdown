@@ -43,8 +43,8 @@ public interface MarkdownImageTarget {
      * does not load.
      *
      * The document remembers this for every image with the same address until
-     * [MarkdownView.retryFailedImages] or a view with another loader. The view also closes what
-     * [MarkdownImageLoader.load] returned.
+     * [MarkdownView.retryFailedImages] or a view with another loader. The view closes what
+     * [MarkdownImageLoader.load] returned soon after this call.
      */
     public fun showAlternativeText()
 }
