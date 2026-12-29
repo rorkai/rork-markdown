@@ -418,6 +418,26 @@ fn a_selection_that_goes_on_in_the_next_document_holds_the_text_that_arrives() -
     Ok(())
 }
 
+/// The formula lies between the offsets 2 and 61 on four lines, and only its ends have a caret.
+#[test]
+fn a_caret_passes_a_formula_that_wraps() -> Result {
+    let formula = "$aaaaaaaaaaaa + aaaaaaaaaaaa + aaaaaaaaaaaa + aaaaaaaaaaaa$";
+    let layout = lay_out(&format!("a {formula} a"), true, None)?;
+    let mut kept = KeptText(&layout);
+    let mut text = DocumentText::new(&layout, &[], &mut kept);
+    let start = caret(&layout, 0, 2)?;
+    let below = text.caret_below(start, 12.0).ok_or("no line")?;
+    assert_eq!(below.position.offset, 61);
+    assert_eq!(text.caret_above(below, 12.0), Some(start));
+    let mut line_at = |y| {
+        let line = text.range_at(12.0, y, TextUnit::Line);
+        line.map(|line| line.start.offset..line.end.offset)
+    };
+    let lines = [5.0, 15.0, 25.0, 35.0].map(&mut line_at);
+    assert_eq!(lines, [0..61, 2..61, 2..61, 2..63].map(Some));
+    Ok(())
+}
+
 /// A search that never ends would hang the app.
 #[test]
 fn a_point_that_is_not_finite_finds_nothing() -> Result {
@@ -429,7 +449,9 @@ fn a_point_that_is_not_finite_finds_nothing() -> Result {
         for number in numbers {
             for (x, y) in [(number, 5.0), (5.0, number), (number, number)] {
                 assert_eq!(text.caret_at(x, y), None);
-                assert_eq!(text.range_at(x, y, TextUnit::Word), None);
+                for unit in [TextUnit::Word, TextUnit::Document] {
+                    assert_eq!(text.range_at(x, y, unit), None);
+                }
             }
         }
     }

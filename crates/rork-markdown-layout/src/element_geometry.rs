@@ -187,14 +187,13 @@ impl<'a> ElementGeometry<'a> {
         self.line_with(self.kept_position(stack, position))
     }
 
-    /// Returns the text on the line that the caret of a position lies on, without the character that
-    /// ends the line, or `None` without lines.
+    /// Returns the text on a line without the character that ends the line, or `None` when there is
+    /// no such line.
     ///
     /// A formula that wraps lies on several lines, and the range holds all of it, as it does for a
     /// grapheme cluster that is longer than a line.
     #[must_use]
-    pub fn line_range(&self, position: Position) -> Option<Range<u32>> {
-        let line = self.line_of(position)?;
+    pub fn line_range(&self, line: usize) -> Option<Range<u32>> {
         let stack = self.stack_with_line(line)?;
         let start = self.lines()[line].text_start;
         let next = Some(line + 1).filter(|next| stack.lines.contains(next));

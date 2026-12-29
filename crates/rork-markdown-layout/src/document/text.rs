@@ -174,10 +174,10 @@ impl<'a, T> DocumentText<'a, T> {
     /// For a word, a point on a space finds the word at the closer end of the space. A point on
     /// other text without a word finds only the character there.
     pub fn range_at(&mut self, x: f64, y: f64, unit: TextUnit) -> Option<Range<TextPosition>> {
+        let place = self.closest_fragment(x, y)?;
         if unit == TextUnit::Document {
             return self.whole_text();
         }
-        let place = self.closest_fragment(x, y)?;
         let element = self.texts.laid_out(place.id)?;
         let geometry = self.geometry(place.id, &element);
         let y = y - place.top;
@@ -198,7 +198,7 @@ impl<'a, T> DocumentText<'a, T> {
                     })
                     .unwrap_or(character)
             }
-            TextUnit::Line => geometry.line_range(geometry.position_at(point.0, point.1))?,
+            TextUnit::Line => geometry.line_range(geometry.line_closest_to(point.0, point.1)?)?,
             TextUnit::Paragraph => units.paragraph_at(character.start),
         };
         Some(positions(place.id, &range))
@@ -412,7 +412,7 @@ impl<'a, T> DocumentText<'a, T> {
         if unit == TextUnit::Line {
             let element = self.texts.laid_out(fragment)?;
             let geometry = self.geometry(fragment, &element);
-            let line = geometry.line_range(position(from))?;
+            let line = geometry.line_range(geometry.line_of(position(from))?)?;
             let place = if is_forward {
                 Position {
                     offset: line.end,
@@ -458,14 +458,29 @@ impl<'a, T> DocumentText<'a, T> {
         Some(downstream(edge))
     }
 
+    /// Returns the caret on the next line that a caret can move to.
+    ///
+    /// A formula that wraps has carets only at its two ends, so a line in the middle of it can give
+    /// one on the line that the caret came from. The search then goes on to the line after it.
     fn on_next_line(&mut self, from: Caret, x: f64, is_below: bool) -> Option<Caret> {
         let fragment = from.position.fragment;
         let element = self.texts.laid_out(fragment)?;
         let geometry = self.geometry(fragment, &element);
-        let line = geometry.line_of(position(from))?;
-        if let Some(line) = geometry.line_beside(line, is_below) {
+        let start = geometry.line_of(position(from))?;
+        let mut next = geometry.line_beside(start, is_below);
+        while let Some(line) = next {
             let found = geometry.position_on_line(line, self.moved_x(fragment, Some(line), x));
-            return Some(caret(fragment, found));
+            let goes_on = geometry.line_of(found).is_some_and(|reached| {
+                if is_below {
+                    reached > start
+                } else {
+                    reached < start
+                }
+            });
+            if goes_on {
+                return Some(caret(fragment, found));
+            }
+            next = geometry.line_beside(line, is_below);
         }
         let mut last = fragment;
         while let Some(fragment) = self.document.element_beside(Some(last), is_below) {

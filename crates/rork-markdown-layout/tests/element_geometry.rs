@@ -108,8 +108,8 @@ fn a_selection_has_areas_only_on_the_lines_that_show() -> Result {
 #[test]
 fn a_line_holds_all_of_a_formula_that_wraps() -> Result {
     with_element("aaaaaaaaa aaaaa $aa + aa$ aa", None, |geometry| {
-        assert_eq!(geometry.line_range(after(0)), Some(0..25));
-        assert_eq!(geometry.line_range(after(28)), Some(16..28));
+        assert_eq!(geometry.line_range(0), Some(0..25));
+        assert_eq!(geometry.line_range(1), Some(16..28));
     })
 }
 
