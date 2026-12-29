@@ -79,6 +79,29 @@ impl Document {
         Some(Images::new(self.images.clone()?, self.image_loader))
     }
 
+    /// Forgets the pictures of the images that a replaced text no longer has.
+    pub(super) fn forget_earlier_images(&mut self) {
+        let Some(sizes) = &mut self.images else {
+            return;
+        };
+        let mut sources = Vec::new();
+        for index in 0..self.content.part_count() {
+            let Some((_, part)) = self.content.part(index) else {
+                continue;
+            };
+            for element in part.elements() {
+                if element.has_images {
+                    sources.extend(Image::all_in(element).into_iter().map(|image| image.source));
+                }
+            }
+        }
+        sizes.retain(sources);
+        let images = self.images_to_size();
+        if let Some(shown) = &mut self.shown {
+            shown.elements.set_images(images);
+        }
+    }
+
     /// Lets the paragraphs with images wait for another layout.
     fn follow_images(&mut self) {
         let images = self.images_to_size();

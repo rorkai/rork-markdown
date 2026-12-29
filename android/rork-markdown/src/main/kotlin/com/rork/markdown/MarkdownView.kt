@@ -706,10 +706,14 @@ public class MarkdownView @JvmOverloads constructor(
     /** Returns how far the content of a card moved to the left. */
     internal fun offset(card: DocumentPlaces.Card): Int = document?.cardOffsets?.get(card) ?: 0
 
-    /** Stops the cards and forgets what a finger pressed, because another text takes its place. */
+    /**
+     * Stops the cards, forgets what a finger pressed and lets the pictures tell their sizes again,
+     * because another text takes the place of this one.
+     */
     internal fun startOver() {
         cardScroll.reset()
         textSelection.leave()
+        images.startOver()
     }
 
     /** Moves the content of a card in the next frame. */

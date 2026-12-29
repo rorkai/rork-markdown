@@ -150,8 +150,13 @@ internal class LoadedImage(
         if (place.shape == Shape.WAITS) tellSize(picture.drawable)
     }
 
+    /** Tells the size again if the box waits for it, because a new text made the core forget it. */
+    fun startOver() {
+        hasToldSize = false
+    }
+
     /**
-     * Tells the size of a picture once, and returns whether the box follows it.
+     * Tells the size of a picture once for each text, and returns whether the box follows it.
      *
      * Two images with one address can have pictures of different shapes. They would otherwise go on
      * to change the boxes of each other.

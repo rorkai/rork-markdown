@@ -85,6 +85,17 @@ internal class DocumentImages(private val events: LoadedImage.Events) {
         }
     }
 
+    /**
+     * Prepares the images for a new text, which can have some of them again.
+     *
+     * The core forgets the pictures that a text no longer has. If the next text has them again
+     * before a frame, their pictures are still here. One that failed then has to load again.
+     */
+    fun startOver() {
+        forgetFailures()
+        for (image in images.values) image.startOver()
+    }
+
     /** Lets the images load again that failed, although they still have their boxes. */
     fun forgetFailures() {
         images = images.filterValues { !it.hasFailed }
