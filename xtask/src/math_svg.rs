@@ -217,6 +217,7 @@ fn scaled(layout: FormulaLayout, factor: f32) -> FormulaLayout {
             })
             .collect(),
         rows: layout.rows,
+        has_lower_row: layout.has_lower_row,
     }
 }
 

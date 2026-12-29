@@ -40,6 +40,9 @@ use crate::shape::ShapePlans;
 
 mod encodings;
 mod images;
+mod recent;
+
+use recent::RecentValues;
 
 /// The bytes of one font table, which the platform can share without copying them.
 ///
@@ -163,6 +166,12 @@ pub struct Font {
     /// Whether the font has a table of outlines that this crate reads, found when a glyph first
     /// needs its outline, because a font that the layout only considers never does.
     reads_outlines: Arc<OnceLock<bool>>,
+    /// The latest glyphs that [`Self::glyph`] found, by their characters, which the font's clones
+    /// and variations share.
+    glyphs: Arc<RecentValues>,
+    /// The latest advances that shaping read, by their glyphs, which the font's clones share and
+    /// its variations do not.
+    advances: Arc<RecentValues>,
 }
 
 type PlatformOutlines = dyn Fn(u16) -> Option<Vec<PathElement>> + Send + Sync;
@@ -341,6 +350,8 @@ impl Font {
             measured_extents: Arc::default(),
             platform_outlines: None,
             reads_outlines: Arc::default(),
+            glyphs: Arc::default(),
+            advances: Arc::default(),
         };
         font.ascii = font.read_ascii();
         Ok(font)
@@ -546,11 +557,24 @@ impl Font {
     /// 2026-12-17.
     #[must_use]
     pub fn glyph(&self, character: char) -> Option<u16> {
-        self.own_glyph(character).or_else(|| {
-            stand_ins(character)
-                .iter()
-                .find_map(|stand_in| self.stand_in_glyph(*stand_in))
-        })
+        let glyph = self.glyphs.get(u32::from(character), || {
+            let glyph = self.own_glyph(character).or_else(|| {
+                stand_ins(character)
+                    .iter()
+                    .find_map(|stand_in| self.stand_in_glyph(*stand_in))
+            });
+            glyph.map_or(NO_GLYPH, u32::from)
+        });
+        u16::try_from(glyph).ok()
+    }
+
+    /// Returns the advance of a glyph at this font's point on the variation axes, from `read` if
+    /// shaping did not read it lately.
+    ///
+    /// Every call has to read the advances at the same scale.
+    pub(crate) fn advance(&self, glyph: u32, read: impl FnOnce() -> i32) -> i32 {
+        let advance = self.advances.get(glyph, || read().cast_unsigned());
+        advance.cast_signed()
     }
 
     /// Returns the glyph that [`Self::glyph`] gives `character` without a stand-in.
@@ -692,6 +716,8 @@ impl Font {
             measured_extents: Arc::default(),
             platform_outlines: self.platform_outlines.clone(),
             reads_outlines: Arc::clone(&self.reads_outlines),
+            glyphs: Arc::clone(&self.glyphs),
+            advances: Arc::default(),
         }
     }
 
@@ -1841,6 +1867,9 @@ fn stand_ins(character: char) -> &'static [char] {
         _ => &[],
     }
 }
+
+/// What stands for no glyph among the [latest glyphs](Font::glyphs), whose ids have 16 bits.
+const NO_GLYPH: u32 = u32::MAX;
 
 /// The most references to other glyphs' bitmaps, or the most paints, that the layout follows for
 /// one color glyph, which stops it on a font whose references to other glyphs' artwork form a

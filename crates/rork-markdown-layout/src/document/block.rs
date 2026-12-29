@@ -25,7 +25,9 @@ pub struct FragmentMetrics {
     pub ink: Option<(f64, f64)>,
     /// The heights of the ink that other fragments stay clear of, or `None` without such ink.
     ///
-    /// It leaves out what glyphs draw past their line to join the lines around it.
+    /// It leaves out what glyphs draw past their line to join the lines around it. Below the
+    /// underline of a formula, it goes on past the ink by the [room](crate::fragment::Line::room)
+    /// of the line.
     pub clear_ink: Option<(f64, f64)>,
     /// Whether ink can reach past the lines that draw it, which is so for all text but that of a
     /// table row.

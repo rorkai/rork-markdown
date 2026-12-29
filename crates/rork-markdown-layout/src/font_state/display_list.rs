@@ -103,14 +103,8 @@ struct StoredLineGroup {
 
 impl StoredLineGroup {
     fn new(bytes: &[u8], extent: Option<LineGroupExtent>, pen_positions: &[f32]) -> Self {
-        let words = bytes
-            .chunks(4)
-            .map(|chunk| {
-                let mut word = [0; 4];
-                word[..chunk.len()].copy_from_slice(chunk);
-                u32::from_ne_bytes(word)
-            })
-            .collect();
+        let mut words = vec![0; bytes.len().div_ceil(4)].into_boxed_slice();
+        bytemuck::cast_slice_mut(&mut words)[..bytes.len()].copy_from_slice(bytes);
         Self {
             words,
             len: bytes.len(),

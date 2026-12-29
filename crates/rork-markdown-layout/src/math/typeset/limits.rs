@@ -56,7 +56,8 @@ impl Typesetter<'_> {
             );
             let x = (width - subscript.width) / 2.0 - italic_correction / 2.0;
             let shift = nucleus_depth + gap + subscript.height;
-            stack.place(subscript, x, shift);
+            let x_height = self.length(MathConstant::AccentBaseHeight, style.subscript());
+            stack.place_lower_row(subscript, x, shift, x_height);
         }
         if let Some(superscript) = superscript {
             let gap = self.length(MathConstant::UpperLimitGapMin, style).max(

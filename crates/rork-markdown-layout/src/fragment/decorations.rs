@@ -7,9 +7,9 @@ use std::sync::Arc;
 use icu_properties::CodePointSetData;
 use icu_properties::props::Ideographic;
 
-use super::ink::{GlyphInkCache, Outline};
+use super::ink::{GlyphInkCache, Outline, indices};
 use super::text::{Text, parts};
-use super::{Line, Rectangle, TextRun};
+use super::{Line, Rectangle, TextRun, run_at};
 use crate::display_list::{LineGroup, RectangleKind, Run};
 use crate::geometry::LineGroups;
 use crate::shape::DecorationMetrics;
@@ -55,9 +55,12 @@ struct Segment {
     /// strikethrough or an underline sits but which neither covers.
     is_trailing: bool,
     color: u32,
-    /// The metrics of the font that the text asks for in a strikethrough, and of the font that draws
-    /// the glyphs in an underline.
+    /// The metrics of the font that the text asks for in a strikethrough and in an underline below a
+    /// formula, and of the font that draws the glyphs in any other underline.
     font: DecorationMetrics,
+    /// How far below the baseline the ink of the segment's formula reaches, or `None` when the
+    /// underline lies at the height of the text.
+    formula_depth: Option<f64>,
     left: f64,
     right: f64,
     /// The segment's part of [`Decorations::glyphs`].
@@ -88,9 +91,12 @@ impl Decorations {
     /// from its cluster to the next cluster of its run, so a segment ends after every character of
     /// a ligature. A grapheme cluster whose characters lie in several segments of one kind belongs
     /// to the first of them, so that its strikethrough or underline draws once.
+    ///
+    /// `formulas` are the [formulas with a lower row](super::LayoutInput::formulas_with_lower_row).
     pub(super) fn find<G: LineGroups + ?Sized>(
         text: &mut Text<'_, G>,
         lines: &[Line],
+        formulas: &[u32],
         cache: &mut GlyphInkCache,
     ) -> Self {
         let mut found = Self::default();
@@ -108,6 +114,7 @@ impl Decorations {
                 line_start: characters.start,
                 is_crossed: crossed_characters(text, index, line, &characters),
                 text_end: trimmed_end(text, &characters),
+                formula_depths: formula_depths(text, line, formulas, cache),
                 cluster_ends: Vec::new(),
                 covered: Vec::new(),
                 first_segment: 0,
@@ -192,20 +199,26 @@ impl Decorations {
     }
 
     /// Returns the heights that the strikethroughs and the underlines of a line span at the scales
-    /// of [`PREPARED_SCALES`], where an underline counts with the breaks in it.
-    pub(super) fn heights(&self, index: usize, baseline: f64) -> Option<(f64, f64)> {
+    /// of [`PREPARED_SCALES`], where an underline counts with the breaks in it, and then the height
+    /// where the ink of the next line may start.
+    pub(super) fn heights(&self, index: usize, baseline: f64) -> Option<(f64, f64, f64)> {
         let segments = self.on_line(index);
-        let mut heights: Option<(f64, f64)> = None;
+        let mut heights: Option<(f64, f64, f64)> = None;
         for scale in PREPARED_SCALES {
             for kind in KINDS {
                 for band in bands(segments, kind, scale) {
-                    let (top, bottom) = (baseline + band.top, baseline + band.bottom());
-                    let (first, last) = heights.unwrap_or((top, bottom));
-                    heights = Some((first.min(top), last.max(bottom)));
+                    let depths = (band.top, band.bottom(), band.room_end);
+                    let (top, bottom, room_end) = heights.unwrap_or(depths);
+                    heights = Some((
+                        top.min(depths.0),
+                        bottom.max(depths.1),
+                        room_end.max(depths.2),
+                    ));
                 }
             }
         }
-        heights
+        let below = |depth: f64| baseline + depth;
+        heights.map(|(top, bottom, room_end)| (below(top), below(bottom), below(room_end)))
     }
 
     /// Returns the rectangles of some lines at a scale, as
@@ -277,6 +290,9 @@ struct Collector<'a> {
     is_crossed: Vec<bool>,
     /// The offset where the whitespace at the end of the line starts.
     text_end: u32,
+    /// Where the parts of the formulas that have their underline below them lie in the text, in
+    /// its order, with how far below the baseline the ink of the formula reaches on the line.
+    formula_depths: Vec<(Range<u32>, f64)>,
     /// The offset of the first character of each glyph, and of the character after the last one
     /// that the glyph draws.
     cluster_ends: Vec<(u32, u32)>,
@@ -303,6 +319,7 @@ impl Collector<'_> {
         if !holds_decorated(text.runs, &(start..end)) {
             return;
         }
+        let formula_depth = self.formula_depth(start);
         for is_underline in [false, true] {
             let mut metrics = font.decoration_metrics();
             let mut offsets = group.vertical_offsets_of(run);
@@ -319,7 +336,7 @@ impl Collector<'_> {
                     text_run_start = index
                         .checked_sub(1)
                         .map_or(0, |previous| text.runs[previous].end);
-                    if !is_underline
+                    if (!is_underline || formula_depth.is_some())
                         && let Some(font) = text_run.and_then(|run| text.font(run.font))
                     {
                         let style_metrics = font.decoration_metrics();
@@ -350,6 +367,7 @@ impl Collector<'_> {
                         is_trailing,
                         color: text_run.color,
                         font: metrics,
+                        formula_depth: formula_depth.filter(|_| is_underline),
                         left: x,
                         right: x,
                         glyphs: next..next,
@@ -389,6 +407,16 @@ impl Collector<'_> {
         starts.dedup();
         let ends = starts.iter().skip(1).copied().chain([end]);
         self.cluster_ends.extend(starts.iter().copied().zip(ends));
+    }
+
+    /// Returns how far below the baseline the formula at an offset reaches, or `None` when its
+    /// underline lies at the height of the text.
+    fn formula_depth(&self, offset: u32) -> Option<f64> {
+        let next = self
+            .formula_depths
+            .partition_point(|(range, _)| range.start <= offset);
+        let (range, depth) = self.formula_depths.get(next.checked_sub(1)?)?;
+        range.contains(&offset).then_some(*depth)
     }
 
     /// Places the segments on the grapheme clusters of the line and sorts them from left to right.
@@ -498,6 +526,13 @@ struct Band {
     right: f64,
     top: f64,
     thickness: f64,
+    /// How far below the baseline the ink of the next line may start.
+    ///
+    /// This is the bottom, except below a formula. There the ink stays away by the descent of the
+    /// font, which is more than the space between the bar and the denominator of a fraction, and by
+    /// at least one thickness. An underline between two formulas would otherwise look like the bar
+    /// of one fraction.
+    room_end: f64,
 }
 
 impl Band {
@@ -527,6 +562,10 @@ struct TouchingSegments {
 /// never closer to the baseline than its own thickness. Underlined segments that touch and share a
 /// color draw as one underline, which centers where the lowest underline of their fonts would.
 ///
+/// The underline of a formula with a lower row does not join those of the text around it. It lies as
+/// far below the ink of the formula as one in the font that the text asks for lies below the
+/// baseline, because the glyphs of a fraction come from a smaller font.
+///
 /// Both kinds are as thick as the thickest of their segments. They start where the first segment
 /// that is no whitespace at the end of the line starts, and are as wide as those segments rounded
 /// up to whole points.
@@ -541,10 +580,12 @@ fn bands(segments: &[Segment], kind: RectangleKind, scale: f64) -> Vec<Band> {
         let top = if is_underline {
             let position = -segment.font.underline_position * scale;
             let lowest = (segment.font.descent * scale).floor() - thickness;
-            (position - thickness / 2.0)
+            let below_baseline = (position - thickness / 2.0)
                 .round()
                 .min(lowest)
-                .max(thickness)
+                .max(thickness);
+            let formula = segment.formula_depth.unwrap_or(0.0);
+            below_baseline + (formula * scale).ceil()
         } else {
             (-segment.font.x_height / 2.0 * scale - thickness / 2.0).round()
         };
@@ -576,12 +617,21 @@ fn bands(segments: &[Segment], kind: RectangleKind, scale: f64) -> Vec<Band> {
         .filter_map(|piece| {
             let (left, right) = piece.covered?;
             let width = (right - left - WIDTH_ERROR).ceil();
+            let top = (piece.center - piece.thickness / 2.0) / scale;
+            let thickness = piece.thickness / scale;
+            let bottom = top + thickness;
+            let room_end = segments[piece.segments.clone()]
+                .iter()
+                .filter(|segment| segment.formula_depth.is_some())
+                .map(|segment| bottom + segment.font.descent.max(thickness))
+                .fold(bottom, f64::max);
             (width.abs() > 0.5).then(|| Band {
                 color: segments[piece.segments.start].color,
                 left,
                 right: left + width,
-                top: (piece.center - piece.thickness / 2.0) / scale,
-                thickness: piece.thickness / scale,
+                top,
+                thickness,
+                room_end,
                 segments: piece.segments,
             })
         })
@@ -596,9 +646,13 @@ fn is_same_row(center: f64, other: f64) -> bool {
     (center - other).abs() < 0.25
 }
 
-/// Returns whether a segment touches the one before it and shares its color.
+/// Returns whether a segment touches the one before it, shares its color and lies below the same
+/// depth of a formula, if any.
 fn continues(previous: &Segment, segment: &Segment) -> bool {
-    previous.color == segment.color && (previous.right - segment.left).abs() < TOUCHING_DISTANCE
+    let depth = |segment: &Segment| segment.formula_depth.map(f64::to_bits);
+    previous.color == segment.color
+        && depth(previous) == depth(segment)
+        && (previous.right - segment.left).abs() < TOUCHING_DISTANCE
 }
 
 /// Returns the parts of an underline from `left` to `right` that some stretches of ink leave, apart
@@ -641,6 +695,67 @@ impl InkExtents {
             .entry(key)
             .or_insert_with(|| outline.extent_between(low, high))
     }
+}
+
+/// Returns the parts of the underlined formulas on a line whose identities are among `formulas`, in
+/// the order of the text, with how far below the baseline the ink of the whole formula reaches on
+/// that line.
+fn formula_depths<G: LineGroups + ?Sized>(
+    text: &Text<'_, G>,
+    line: &Line,
+    formulas: &[u32],
+    cache: &mut GlyphInkCache,
+) -> Vec<(Range<u32>, f64)> {
+    if formulas.is_empty() {
+        return Vec::new();
+    }
+    let start = text.paragraph_start(line.paragraph);
+    let baseline = line.baseline - line.y_offset;
+    let mut found: Vec<(u32, Range<u32>, f64)> = Vec::new();
+    for (group, part) in parts(text.line_groups(line.paragraph), line) {
+        for inline_box in group.inline_boxes_of(&part) {
+            let first = start + inline_box.text_start;
+            if inline_box.is_attachment
+                || formulas.binary_search(&inline_box.object_id).is_err()
+                || !run_at(text.runs, first).is_some_and(|run| run.is_underlined)
+            {
+                continue;
+            }
+            let mut depth = 0.0_f64;
+            for slot in indices(inline_box.first_run, inline_box.run_count) {
+                let Some((run, font)) = group
+                    .run(slot)
+                    .and_then(|run| Some((run, text.font(run.font)?)))
+                else {
+                    continue;
+                };
+                let mut offsets = group.vertical_offsets_of(&run);
+                for glyph in group.glyphs_of(&run) {
+                    let down = f64::from(offsets.next().unwrap_or(0.0));
+                    if let Some(ink) = cache.ink(run.font, font, glyph.id) {
+                        depth = depth.max(down - ink.bottom);
+                    }
+                }
+            }
+            for index in indices(inline_box.first_rectangle, inline_box.rectangle_count) {
+                if let Some(rule) = group.rectangle(index) {
+                    depth = depth.max(f64::from(rule.y) + f64::from(rule.height) - baseline);
+                }
+            }
+            let range = first..first + inline_box.text_length;
+            found.push((inline_box.object_id, range, depth));
+        }
+    }
+    let mut deepest: HashMap<u32, f64> = HashMap::new();
+    for (formula, _, depth) in &found {
+        let deepest = deepest.entry(*formula).or_default();
+        *deepest = deepest.max(*depth);
+    }
+    found.sort_by_key(|(_, range, _)| range.start);
+    found
+        .into_iter()
+        .map(|(formula, range, depth)| (range, deepest.get(&formula).copied().unwrap_or(depth)))
+        .collect()
 }
 
 fn is_decorated(run: &TextRun) -> bool {

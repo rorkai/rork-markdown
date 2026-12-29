@@ -178,8 +178,8 @@ impl Stack {
         bottom
     }
 
-    /// Places the lines, with `painted` telling the heights from its baseline that each line
-    /// paints, or empty when no line paints anything.
+    /// Places the lines, with `painted` telling the heights from its baseline that each line paints
+    /// and keeps clear below them, or empty when no line paints anything.
     ///
     /// A line of a paragraph grows above its glyphs when its ink would reach into the ink of an
     /// earlier paragraph, as the typesetter grows lines inside a paragraph, and the lines below it
@@ -242,6 +242,7 @@ impl Stack {
                 baseline: baseline + raise,
                 ink: (ink.0 < ink.1).then_some((ink.0 + raise, ink.1 + raise)),
                 painted: None,
+                room: 0.0,
                 held: (0.0, 0.0),
                 drawn: None,
                 x_offset: 0.0,

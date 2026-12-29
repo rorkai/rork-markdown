@@ -55,6 +55,19 @@ internal class FormulasTest {
         }
     }
 
+    /** Between the bar and the denominator, the underline would look like a second bar. */
+    @Test
+    fun theUnderlineOfAFractionLiesBelowItAndClearOfTheNextItem() = onMainThread {
+        for ((tex, isLower) in listOf("\\frac{a}{b}" to true, "x_1" to false)) {
+            val formula = "\$$tex\$"
+            val (plain, linked) = listOf(formula, "[$formula](/a)").map { pictureOf(it).ink() }
+            assertEquals(isLower, linked.bottom > plain.bottom, tex)
+            val (plainItems, linkedItems) =
+                listOf(formula, "[$formula](/a)").map { pictureOf("- $it\n- $formula").height }
+            assertEquals(isLower, linkedItems > plainItems, tex)
+        }
+    }
+
     @Test
     fun aWideFormulaScrollsAndTheTextAroundItStays() {
         for (text in listOf("Above\n\n$$\n$SUM\n$$\n\nBelow", "Above \$\\sqrt{$SUM}\$ below")) {

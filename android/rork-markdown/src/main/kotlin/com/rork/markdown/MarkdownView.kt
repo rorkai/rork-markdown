@@ -50,8 +50,11 @@ import kotlin.math.min
  * scroll, so an app puts a long text into a scrolling view. It follows the text while pieces
  * arrive.
  *
- * A table or a formula that is wider than the view scrolls sideways under a finger. It keeps its
- * place while the text grows and when another view shows the document.
+ * A table or a formula that is wider than the view scrolls sideways under a finger or a wheel. It
+ * keeps its place while the text grows and when another view shows the document. It shows a scroll
+ * bar while it moves, and it stretches at its ends. Like the scrolling views of Android, it does not
+ * stretch when [getOverScrollMode] is [OVER_SCROLL_NEVER], when the device has its animations turned
+ * off, or when the view draws without hardware acceleration.
  *
  * The view lays out the text on the screen before it draws, and other threads lay out the rest. A
  * paragraph that is too long for one frame shows once they are done with it. Until then, the height
@@ -189,7 +192,7 @@ public class MarkdownView @JvmOverloads constructor(
             if (value === field) return
             value?.core?.requireOpen()
             if (isAttachedToWindow) field?.earlierStart = null
-            cardScroll.stop()
+            cardScroll.reset()
             textTaps.leave()
             textSelection.leave()
             textSelection.clear()
@@ -462,10 +465,14 @@ public class MarkdownView @JvmOverloads constructor(
         textTaps.draw(canvas)
         if (picture != null) {
             renderer.drawGlyphs(core, document.cardOffsets, picture, canvas)
+            cardScroll.endStretch()
         } else {
             renderer.follow(windowHeights(), core.height)
-            val isUnfinished = renderer.draw(core, document.cardOffsets, width, canvas)
+            val offsets = document.cardOffsets
+            val stretch = if (cardScroll.hasMoved) cardScroll.stretch else null
+            val isUnfinished = renderer.draw(core, offsets, stretch, width, canvas)
             if (isUnfinished) postInvalidateOnAnimation()
+            cardScroll.drawBar(offsets, core.height, canvas)
         }
         canvas.restoreToCount(save)
     }
@@ -569,6 +576,10 @@ public class MarkdownView @JvmOverloads constructor(
         return PointerIcon.getSystemIcon(context, type)
     }
 
+    /** Scrolls the card under the wheel of a mouse, and leaves other turns of it to the parents. */
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean =
+        cardScroll.onWheel(event) || super.onGenericMotionEvent(event)
+
     /** Moves the card that a fling scrolls, because the view itself never scrolls. */
     override fun computeScroll() {
         cardScroll.continueFling()
@@ -609,7 +620,7 @@ public class MarkdownView @JvmOverloads constructor(
     internal fun offset(card: DocumentPlaces.Card): Int = document?.cardOffsets?.get(card) ?: 0
 
     /** Stops a card that a finger or a fling scrolls, because another text takes its place. */
-    internal fun stopCards() = cardScroll.stop()
+    internal fun stopCards() = cardScroll.reset()
 
     /** Moves the content of a card in the next frame. */
     internal fun scroll(card: DocumentPlaces.Card, offset: Int) {

@@ -40,6 +40,9 @@ pub(super) struct TypesetParagraphs {
     pub(super) fonts: Vec<TextFont>,
     pub(super) split_glyphs: Vec<SplitGlyph>,
     pub(super) formulas_shown_as_source: Vec<u32>,
+    /// The identities of the formulas with a
+    /// [lower row](crate::math::FormulaLayout::has_lower_row), in the order of the text.
+    pub(super) formulas_with_lower_row: Vec<u32>,
     /// The offsets of the words that the element measures.
     pub(super) words: Vec<Range<u32>>,
 }
@@ -184,6 +187,13 @@ impl Paragraphs<'_> {
         typeset
             .formulas_shown_as_source
             .extend_from_slice(&shown_as_source);
+        let formulas = contents.formulas.iter().zip(&typeset_text.boxes);
+        typeset
+            .formulas_with_lower_row
+            .extend(formulas.filter_map(|(formula, typeset)| {
+                let has_lower_row = typeset.as_ref()?.layout.has_lower_row;
+                has_lower_row.then_some(formula.identity)
+            }));
         typeset.fonts.extend(text_fonts);
         let text = text.utf16.as_ref().into();
         typeset.paragraphs.push(ParagraphLayout {

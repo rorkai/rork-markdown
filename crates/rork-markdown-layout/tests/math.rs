@@ -1205,6 +1205,51 @@ fn a_tag_on_a_row_that_amsmath_gives_none_is_unsupported() -> Result<(), String>
 }
 
 #[test]
+fn a_row_under_another_part_counts_as_a_lower_row_where_it_starts_below_the_baseline()
+-> Result<(), String> {
+    let fonts = fonts()?;
+    let has_lower_row = |tex: &str, mode| {
+        let formula = Formula::parse(tex, mode).map_err(|error| error.to_string())?;
+        let layout = fonts.layout(&formula, POINT_SIZE);
+        Ok::<_, String>(layout.map_err(|error| error.to_string())?.has_lower_row)
+    };
+    for tex in [
+        r"\frac{a}{b}",
+        r"\frac{x_1}{\sqrt{y}}",
+        r"1 + \frac{a}{b}",
+        r"\left(\frac{a}{b}\right)^2",
+        r"\binom{n}{k}",
+        r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}",
+        r"\begin{cases} 1 & x > 0 \\ 0 & x \le 0 \end{cases}",
+        r"\underline{x}",
+        r"\underbrace{a + b}_{c}",
+        r"\boxed{x}",
+        r"\lim\limits_{n \to \infty}",
+    ] {
+        assert!(has_lower_row(tex, Mode::Inline)?, "{tex}");
+    }
+    for tex in [
+        "x",
+        "x_1",
+        "x_{i,j}^2",
+        "x_{y_2}",
+        r"x^{\frac{1}{2}}",
+        r"\sqrt{x}",
+        r"\sqrt[3]{x + y}",
+        r"\sum_{i=1}^n i",
+        r"\int_a^b f",
+        r"\hat{x}",
+        r"\left(x\right)",
+        r"\frac{a}{}",
+        r"\begin{pmatrix} a & b \end{pmatrix}",
+    ] {
+        assert!(!has_lower_row(tex, Mode::Inline)?, "{tex}");
+    }
+    assert!(has_lower_row(r"\sum_{i=1}^n i", Mode::Display)?);
+    Ok(())
+}
+
+#[test]
 fn an_arrow_that_the_font_cannot_grow_is_built_from_parts() -> Result<(), String> {
     let fonts = fonts()?;
     let layout = |tex: &str| {

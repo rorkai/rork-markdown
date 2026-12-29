@@ -46,7 +46,8 @@ impl WideFormula {
             .collect()
     }
 
-    /// The frame starts left of the line where the ink does, such as that of an italic f.
+    /// The frame starts left of the line where the ink does, such as that of an italic f, and holds
+    /// an underline below the formula.
     fn on(line: &Line, index: usize, groups: &CheckedLineGroups<'_>) -> Option<Self> {
         let inline_box = drawing::parts(line).find_map(|(group, index)| {
             let group = groups.group(group)?;
@@ -57,6 +58,9 @@ impl WideFormula {
         let (ink_left, ink_right) = line.drawn.unwrap_or((left, right));
         let left = left.min(ink_left - REACH).floor();
         let right = right.floor().max(left);
+        let bottom = line
+            .painted
+            .map_or(line.held.1, |(_, bottom)| bottom.max(line.held.1));
         Some(Self {
             part: FormulaPart {
                 formula: inline_box.object_id,
@@ -69,7 +73,7 @@ impl WideFormula {
                 left,
                 top: line.held.0.floor(),
                 right,
-                bottom: (line.held.1 + DRAWING_SHIFT).ceil(),
+                bottom: (bottom + DRAWING_SHIFT).ceil(),
             },
             farthest: ((ink_right + REACH).ceil() - right).max(0.0),
             drawing: Drawing::default(),
