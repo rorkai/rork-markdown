@@ -67,6 +67,27 @@ a closure that always does the same, because the view keeps the old renderer whe
 While the text grows, an image shows nothing until its whole address has arrived. Its box then
 appears at the size that your renderer gives.
 
+### Choose which addresses to load
+
+The text decides which images it has, and your app may show text that it did not write. A request for
+an image tells the server that the text was opened, and the address can carry data to that server.
+Load only from the servers that you trust, and return `nil` for every other image, which then shows
+its alternative text:
+
+```swift
+nonisolated func size(of image: MarkdownImage, in context: MarkdownImageContext) -> CGSize? {
+    guard let url = URL(string: image.source), url.scheme == "https",
+        url.host() == "images.example.com"
+    else {
+        return nil
+    }
+    return context.size(fitting: 3 / 2, maximumHeight: 320)
+}
+```
+
+A server can redirect the request to another one. If a server that you trust does so, check the new
+address as well.
+
 ### Show loaded images at once
 
 The Markdown view makes your view when the image comes within half a screen of the visible area, and
