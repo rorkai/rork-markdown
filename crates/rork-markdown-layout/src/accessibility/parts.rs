@@ -299,10 +299,13 @@ impl Cutter<'_> {
             .then(|| trimmed(self.whole.text, range, is_space))
     }
 
-    /// Returns whether a range of only silent characters has an image with an alternative text.
+    /// Returns whether a heading has anything to read, which can be a single question mark.
     fn has_words(&self, range: &Range<u32>) -> bool {
-        let images = &self.whole.text.attachments[images_in(self.whole.text, range)];
-        images.iter().any(|image| self.is_image_read(image))
+        let text = self.whole.text;
+        let mut images = text.attachments[images_in(text, range)].iter();
+        characters(slice(text, range))
+            .any(|character| !is_space(character) && character != '\u{FFFC}')
+            || images.any(|image| self.is_image_read(image))
     }
 
     fn is_image_read(&self, image: &Attachment) -> bool {

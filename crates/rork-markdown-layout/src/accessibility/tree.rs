@@ -6,7 +6,9 @@ use std::sync::Arc;
 use rork_markdown_core::{Block as CoreBlock, Record, RecordKind};
 
 use super::marks::images_in;
-use super::parts::{AccessibilityKind, AccessibilityPart, is_line_end, parts, slice, trimmed};
+use super::parts::{
+    AccessibilityKind, AccessibilityPart, characters, is_line_end, parts, slice, trimmed,
+};
 use super::words::{FormulaLanguage, WordCounts};
 use crate::block_text::BlockText;
 use crate::content::{PART_BLOCK_BITS, PartContent, TextElement};
@@ -570,6 +572,10 @@ const TABLE: u8 = 6;
 /// The marker beside a card, which stands where the paragraph stood that turned into the card.
 const MARKER: u8 = 7;
 
+/// The markers that a hash tells apart in the text of a list item.
+const BULLET: u8 = 1;
+const NUMBER: u8 = 2;
+
 /// Returns the [`name`](NumberedPart::name) of a part.
 ///
 /// `sources` are the places in the source of each code unit of the text. `previous` has the start of
@@ -631,10 +637,16 @@ fn address_of(element: &TextElement, destination: Option<u32>) -> &[u8] {
 /// that the last link of a paragraph takes in when another paragraph comes below.
 fn text_hash(part: &AccessibilityPart, whole: &SelectedText<'_>) -> u64 {
     let mut units = slice(whole.text, &trimmed(whole.text, &part.range, is_line_end));
+    let mut marker = 0;
     let (kind, destination) = match part.kind {
         AccessibilityKind::Text => {
-            let marker = units.iter().position(|&unit| unit == u16::from(b'\t'));
-            if let Some(tab) = marker.filter(|_| part.starts_item && part.task.is_none()) {
+            let tab = units.iter().position(|&unit| unit == u16::from(b'\t'));
+            if let Some(tab) = tab.filter(|_| part.starts_item && part.task.is_none()) {
+                marker = if characters(units).next().is_some_and(char::is_numeric) {
+                    NUMBER
+                } else {
+                    BULLET
+                };
                 units = &units[tab + 1..];
             }
             (TEXT, None)
@@ -655,6 +667,7 @@ fn text_hash(part: &AccessibilityPart, whole: &SelectedText<'_>) -> u64 {
         String::from_utf16_lossy(units).as_bytes(),
         &[
             part.starts_item.into(),
+            marker.into(),
             part.starts_quote.into(),
             part.heading_level.is_some().into(),
             part.task.is_some().into(),

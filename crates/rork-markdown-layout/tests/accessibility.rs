@@ -569,6 +569,7 @@ fn an_edited_text_keeps_the_numbers_of_the_parts_that_read_the_same() -> Result 
         ),
         ("> To [One](/a)", "> To [One](/a)\n>\n> Two", "One", 1),
         ("1. Water", "1. Water\n\nWater", "1. Water", 0),
+        ("1. Water", "1. Water\n\n- Water", "1. Water", 0),
         ("# Water", "# Water\n\nWater", "Water", 0),
         ("> Water", "> Water\n\nWater", "Water", 0),
         ("- [ ] Water", "- [ ] Water\n- Water", "Water", 0),
@@ -740,6 +741,15 @@ fn an_image_is_read_once_beside_its_text_and_can_start_an_item() -> Result {
         "/g, item 4 of 4, list 1, opens /g",
     ];
     assert_eq!(texts, expected);
+    Ok(())
+}
+
+/// Beside a formula, a question mark in a sentence is no stop, but a heading is one with any text.
+#[test]
+fn a_heading_of_one_mark_is_a_stop_beside_a_formula() -> Result {
+    let read = Read::new("> # ?\n> $x$ ?\n> # ![](/a)", true)?;
+    let words: Vec<_> = read.numbers().into_iter().map(|(_, words)| words).collect();
+    assert_eq!(words, ["?", "{x}"]);
     Ok(())
 }
 
