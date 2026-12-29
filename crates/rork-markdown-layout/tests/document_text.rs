@@ -4,7 +4,9 @@ mod kept_text;
 mod written_font;
 mod written_platform;
 
+use std::fs;
 use std::ops::Range;
+use std::path::Path;
 
 use rork_markdown_layout::document::{
     CardContent, Caret, DocumentLayout, DocumentText, Frame, PlacedCard, TextPosition, TextUnit,
@@ -277,17 +279,44 @@ fn a_selection_stays_while_the_text_before_its_ends_does() -> Result {
     Ok(())
 }
 
+/// Each line of the fixture has a document, a unit and where a caret stops that moves by it, forward
+/// from the start of the text and back from its end. A stop is the number of an element and an offset
+/// in its text.
+#[test]
+fn a_caret_moves_through_right_to_left_text_in_the_order_of_the_text() -> Result {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/caret-moves");
+    let fixture = fs::read_to_string(folder.join("right-to-left.tsv"))?;
+    let mut count = 0;
+    for line in fixture.lines().skip(1) {
+        let columns: Vec<&str> = line.split('\t').collect();
+        let [markdown, unit, forward, backward] = columns[..] else {
+            return Err(format!("{line:?} has other columns").into());
+        };
+        let markdown = markdown.replace("\\n", "\n");
+        let unit = match unit {
+            "character" => TextUnit::Character,
+            "word" => TextUnit::Word,
+            unit => return Err(format!("no unit {unit:?}").into()),
+        };
+        for (is_forward, expected) in [(true, forward), (false, backward)] {
+            let stops = stops(&markdown, unit, is_forward)?;
+            let stops = stops
+                .iter()
+                .map(|(element, offset)| format!("{element}:{offset}"));
+            let stops: Vec<String> = stops.collect();
+            assert_eq!(stops.join(" "), expected, "{markdown:?} by {unit:?}");
+        }
+        count += 1;
+    }
+    assert!(count > 0);
+    Ok(())
+}
+
 /// Each letter is 5 points wide, and the text runs from 100 points to the left. The Latin word lies
 /// between 55 and 75 points and runs to the right.
 #[test]
-fn an_arabic_text_moves_and_selects_from_right_to_left() -> Result {
-    let text = "أهلا Rust بك\n\nسلام";
-    let words = stops(text, TextUnit::Word, true)?;
-    assert_eq!(words, [(0, 4), (0, 9), (0, 12), (1, 4)]);
-    let words = stops(text, TextUnit::Word, false)?;
-    assert_eq!(words, [(1, 0), (0, 10), (0, 5), (0, 0)]);
-
-    let layout = lay_out(text, true, None)?;
+fn an_arabic_text_selects_from_right_to_left() -> Result {
+    let layout = lay_out("أهلا Rust بك\n\nسلام", true, None)?;
     let mut kept = KeptText(&layout);
     let mut text = DocumentText::new(&layout, &[], &mut kept);
     for (x, offset, word) in [

@@ -52,7 +52,7 @@ The text-correctness corpus is the set of documents that these tests render. It 
 - Stacked combining marks.
 - Characters that break or space lines in unusual ways, which are the line separator U+2028, the next-line character U+0085, form feeds and tabs.
 
-Fixtures live in a `Fixtures` directory next to the tests that read them. Fixtures that tests in more than one language read, such as the patch cases, live in `fixtures/` at the root. Git stores everything under either kind of directory byte for byte, so a CRLF fixture keeps its line endings. The prose check skips those files because they are input, not prose.
+Fixtures live in a `Fixtures` directory next to the tests that read them. Fixtures that tests in more than one language read, such as the patch cases, live in `fixtures/` at the root. So do cases that each platform has to agree on, such as where a caret stops in right-to-left text. Git stores everything under either kind of directory byte for byte, so a CRLF fixture keeps its line endings. The prose check skips those files because they are input, not prose.
 
 Pixel comparisons depend on the simulator model, the iOS version and the fonts it ships, so each reference image names the simulator and runtime that produced it.
 
