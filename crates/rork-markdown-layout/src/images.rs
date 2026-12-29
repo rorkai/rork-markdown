@@ -3,7 +3,7 @@
 //! A platform draws the images itself, so only its app can know how large one is. [`ImageSizes`]
 //! turns what the app knows into a box, by one rule for every platform.
 
-use std::collections::HashSet;
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -13,6 +13,9 @@ use crate::block_text::{
     ImageRequest, box_size, breaks_line, descendants, lines, segment_text, size, waits_for_address,
 };
 use crate::content::TextElement;
+
+/// The largest height of the box for a picture that is alone, divided by the width of its line.
+const HEIGHT_LIMIT: f64 = 2.0;
 
 /// The width of the box for a picture of unknown size, divided by its height.
 const UNKNOWN_ASPECT_RATIO: f64 = 1.5;
@@ -98,50 +101,183 @@ pub enum ImageSize {
     Unknown,
 }
 
-/// What a document knows about the sizes of its images, by their addresses.
+/// The box of an image, in the units of its [`ImageRequest`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImageBox {
+    /// The width of the box, which is not larger than that of the line.
+    pub width: f64,
+    /// The height of the box.
+    pub height: f64,
+    /// The largest width that the box can get in this place, whatever shape the picture has.
+    ///
+    /// A picture needs no more pixels than this and [`largest_height`](Self::largest_height).
+    pub largest_width: f64,
+    /// The largest height that the box can get in this place.
+    pub largest_height: f64,
+    /// Where the shape of the box comes from.
+    pub shape: BoxShape,
+}
+
+/// Where the shape of a box comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoxShape {
+    /// The app gave the size, so the box keeps it.
+    App,
+    /// Nobody knows the size yet. The shape is the same for every picture.
+    Assumed,
+    /// A picture with this address told it.
+    Picture,
+}
+
+/// What a document knows about the pictures of its images, by their addresses.
 ///
 /// A copy shares what it knows with the original until one of them changes, so a layout on another
-/// thread can take one along.
+/// thread can take one along. The time that a change takes grows with the number of addresses.
 #[derive(Clone, Debug, Default)]
 pub struct ImageSizes {
-    failed: Arc<HashSet<Box<str>>>,
+    addresses: Arc<BTreeMap<Arc<str>, Address>>,
+}
+
+/// What a document knows about the picture at an address.
+#[derive(Clone, Copy, Debug, Default)]
+struct Address {
+    has_failed: bool,
+    picture: Option<Picture>,
+}
+
+/// The size of a picture in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Picture {
+    width: f64,
+    height: f64,
+    /// Whether the picture filled the room that it was loaded for. It can have been shrunk or
+    /// enlarged for that, so only its shape is known then.
+    is_fitted: bool,
 }
 
 impl ImageSizes {
-    /// Returns the width and the height of the box of an image, or `None` to show its alternative
-    /// text.
+    /// Returns the box of an image, or `None` to show its alternative text.
     ///
-    /// A picture of unknown size that is alone gets a box in the shape 3:2, as wide as its line but
-    /// at most 480 points wide and 320 points high. One between words gets a square as high as the
-    /// letters.
+    /// The size that the app knows comes first. A picture that is alone and larger than its place
+    /// gets a box in its own shape that is as wide as the line, but at most twice as high as that.
+    /// Between words, its box is as high as the letters. A smaller picture shows at one point for
+    /// each pixel, also there.
+    ///
+    /// Until the size of a picture is known, one that is alone gets a box in the shape 3:2, as wide
+    /// as its line but at most 480 points wide and 320 points high. One between words gets a square
+    /// as high as the letters.
     ///
     /// # Parameters
     ///
     /// - `request` tells the room that the image has.
     /// - `point_length` is the length of a point in the units of `request`.
-    /// - `ask` returns what the app knows. It runs only when the box depends on that.
+    /// - `ask` returns what the app knows. It does not run for a picture that failed.
     pub fn box_of(
         &self,
         image: &Image,
         request: &ImageRequest,
         point_length: f64,
         ask: impl FnOnce() -> ImageSize,
-    ) -> Option<(f64, f64)> {
-        if self.failed.contains(&*image.source) {
+    ) -> Option<ImageBox> {
+        let address = self.addresses.get(&image.source);
+        if address.is_some_and(|address| address.has_failed) {
             return None;
         }
-        let size = match ask() {
-            ImageSize::Known(width, height) => (width, height),
-            ImageSize::Unknown if image.is_alone => {
-                let widest = UNKNOWN_HEIGHT_LIMIT * point_length * UNKNOWN_ASPECT_RATIO;
-                let width = request.maximum_width.min(widest);
-                (width, width / UNKNOWN_ASPECT_RATIO)
-            }
-            ImageSize::Unknown => (request.line_height, request.line_height),
+        let line_width = request.maximum_width.max(point_length);
+        if let ImageSize::Known(width, height) = ask() {
+            let (width, height) = box_size(Some((width, height)))?;
+            let scale = (line_width / width).min(1.0);
+            return Some(ImageBox {
+                width: width * scale,
+                height: height * scale,
+                largest_width: width * scale,
+                largest_height: height * scale,
+                shape: BoxShape::App,
+            });
+        }
+        let largest_height = if image.is_alone {
+            line_width * HEIGHT_LIMIT
+        } else {
+            request.line_height
         };
-        let (width, height) = box_size(Some(size))?;
-        let scale = (request.maximum_width.max(point_length) / width).min(1.0);
-        Some((width * scale, height * scale))
+        self.box_in(image, (line_width, largest_height), point_length)
+    }
+
+    /// Returns whether a box has the shape of the latest picture with the address of its image, or
+    /// the size that the app gave.
+    ///
+    /// Such a box needs no other layout for its picture. `point_length` is as in
+    /// [`box_of`](Self::box_of).
+    #[must_use]
+    pub fn is_current(&self, image: &Image, shown: &ImageBox, point_length: f64) -> bool {
+        let room = (shown.largest_width, shown.largest_height);
+        match shown.shape {
+            BoxShape::App => true,
+            BoxShape::Assumed => false,
+            BoxShape::Picture => self.box_in(image, room, point_length) == Some(*shown),
+        }
+    }
+
+    /// Returns the box of an image whose size the app does not know, for the largest width and
+    /// height that it can get.
+    fn box_in(&self, image: &Image, room: (f64, f64), point_length: f64) -> Option<ImageBox> {
+        let (line_width, largest_height) = room;
+        let address = self.addresses.get(&image.source);
+        let picture = address.and_then(|address| address.picture);
+        let (width, height) = if let Some(picture) = picture {
+            let scale = (line_width / picture.width).min(largest_height / picture.height);
+            let scale = if picture.is_fitted {
+                scale
+            } else {
+                scale.min(point_length)
+            };
+            (picture.width * scale, picture.height * scale)
+        } else if image.is_alone {
+            let widest = UNKNOWN_HEIGHT_LIMIT * point_length * UNKNOWN_ASPECT_RATIO;
+            let width = line_width.min(widest);
+            (width, width / UNKNOWN_ASPECT_RATIO)
+        } else {
+            let side = largest_height.min(line_width);
+            (side, side)
+        };
+        let (width, height) = box_size(Some((width, height)))?;
+        Some(ImageBox {
+            width,
+            height,
+            largest_width: line_width,
+            largest_height,
+            shape: picture.map_or(BoxShape::Assumed, |_| BoxShape::Picture),
+        })
+    }
+
+    /// Notes the width and the height in pixels of the picture at an address, so that boxes without
+    /// a size from the app take its shape.
+    ///
+    /// `room` is the largest width and height that the app loaded the picture for. The document can
+    /// have the same picture in several places with another room each, and the one with the most
+    /// pixels counts.
+    ///
+    /// Returns whether this is new. The document then has to lay out its images again. A size that
+    /// is not positive and finite changes nothing.
+    pub fn learn(&mut self, source: &Arc<str>, size: (f64, f64), room: (f64, f64)) -> bool {
+        let Some((width, height)) = box_size(Some(size)) else {
+            return false;
+        };
+        let picture = Picture {
+            width,
+            height,
+            is_fitted: width + 1.0 >= room.0 || height + 1.0 >= room.1,
+        };
+        let known = self.addresses.get(source);
+        if known
+            .and_then(|address| address.picture)
+            .is_some_and(|known| !picture.tells_more_than(&known))
+        {
+            return false;
+        }
+        let addresses = Arc::make_mut(&mut self.addresses);
+        addresses.entry(Arc::clone(source)).or_default().picture = Some(picture);
+        true
     }
 
     /// Notes that the picture at an address cannot be shown, so that images with it show their
@@ -149,16 +285,44 @@ impl ImageSizes {
     ///
     /// Returns whether this is new. The document then has to lay out its images again.
     pub fn fail(&mut self, source: &str) -> bool {
-        !self.failed.contains(source) && Arc::make_mut(&mut self.failed).insert(source.into())
+        let known = self.addresses.get(source);
+        if known.is_some_and(|address| address.has_failed) {
+            return false;
+        }
+        let addresses = Arc::make_mut(&mut self.addresses);
+        addresses.entry(source.into()).or_default().has_failed = true;
+        true
     }
 
     /// Forgets which pictures cannot be shown, so that their images get boxes again.
     ///
     /// Returns whether there were any. The document then has to lay out its images again.
     pub fn forget_failures(&mut self) -> bool {
-        let had_failures = !self.failed.is_empty();
-        self.failed = Arc::default();
-        had_failures
+        if !self.addresses.values().any(|address| address.has_failed) {
+            return false;
+        }
+        for address in Arc::make_mut(&mut self.addresses).values_mut() {
+            address.has_failed = false;
+        }
+        true
+    }
+}
+
+impl Picture {
+    /// Returns whether this size replaces the one that is known for the same address.
+    ///
+    /// A loader shrinks a picture to whole pixels, so its shape can differ by one pixel in each
+    /// direction. A larger difference means that the address has another picture now.
+    fn tells_more_than(&self, known: &Self) -> bool {
+        let (small, large) = if self.width < known.width {
+            (self, known)
+        } else {
+            (known, self)
+        };
+        let difference = (small.width * large.height - large.width * small.height).abs();
+        let has_same_shape = difference <= large.width + large.height;
+        let rank = |picture: &Self| (picture.width * picture.height, !picture.is_fitted);
+        !has_same_shape || rank(self) > rank(known)
     }
 }
 

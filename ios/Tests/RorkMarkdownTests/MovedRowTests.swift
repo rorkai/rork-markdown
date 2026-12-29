@@ -17,7 +17,7 @@ private func drawnFrames(of surface: MarkdownSurfaceView) -> Set<CGRect> {
 
 /// Returns whether each paragraph of a view's document on screen has a layer that drew it.
 @MainActor
-private func showsTextOnScreen(_ surface: MarkdownSurfaceView) -> Bool {
+func showsTextOnScreen(_ surface: MarkdownSurfaceView) -> Bool {
     guard let window = surface.window, let layout = surface.layout else {
         return false
     }
@@ -137,6 +137,22 @@ func movedViewShowsItsTextInTheSameCommit(adjustsScroll: Bool) async throws {
     distant.surface.setNeedsLayout()
     distant.surface.layoutIfNeeded()
 
+    distant.cell.frame.origin.y = 0
+    CATransaction.flush()
+
+    #expect(showsTextOnScreen(distant.surface))
+}
+
+@MainActor
+@Test(
+    "A cell off screen that a scroll view moves after a scroll shows its text in the same commit",
+    arguments: [true, false]
+)
+func cellMovedAfterAScrollShowsItsTextInTheSameCommit(adjustsScroll: Bool) async throws {
+    let distant = try await DistantCell(adjustsScroll: adjustsScroll)
+    await distant.moveCell(to: -2 * distant.cell.frame.height)
+
+    distant.scrollView.contentOffset.y += 10
     distant.cell.frame.origin.y = 0
     CATransaction.flush()
 

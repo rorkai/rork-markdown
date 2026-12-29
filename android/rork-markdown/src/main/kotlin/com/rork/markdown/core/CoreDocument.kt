@@ -1,5 +1,6 @@
 package com.rork.markdown.core
 
+import android.util.Size
 import com.rork.markdown.MarkdownImage
 import com.rork.markdown.MarkdownImageLoader
 import com.rork.markdown.drawing.DocumentPlaces
@@ -138,6 +139,25 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
         showsImages = loader != null
         call { CoreLibrary.documentShowImages(it, showsImages) }
         return true
+    }
+
+    /**
+     * Gives the images with the address of a picture its shape, unless the app knows their size.
+     *
+     * @param id One of the images that [images] returned last.
+     * @param room The largest size that the app loaded the picture for.
+     * @return Whether the text with these images needs another layout.
+     */
+    fun imageLoaded(id: PlacedImage.Id, size: Size, room: Size): Boolean = call { document ->
+        CoreLibrary.documentImageLoaded(
+            document,
+            id.block,
+            id.offset,
+            size.width,
+            size.height,
+            room.width,
+            room.height,
+        )
     }
 
     /** Shows the alternative texts of the images with an address from the next layout on. */

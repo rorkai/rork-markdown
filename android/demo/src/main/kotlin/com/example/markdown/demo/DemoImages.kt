@@ -9,6 +9,8 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Shader
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.util.Size
@@ -17,12 +19,16 @@ import com.rork.markdown.MarkdownImageLoader
 import com.rork.markdown.MarkdownImageTarget
 import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Draws the images of the demo on another thread, so that the demo needs no network.
  *
  * An address such as `demo:ridge?3x2` is a landscape in this shape whose colors come from its name.
- * One such as `demo:🌲` is an emoji between words. Any other address fails to load.
+ * One such as `demo:summit#1080x2340` is a landscape with that many pixels, whose size the text
+ * learns only with the picture. One such as `demo:🌲` is an emoji between words. Any other address
+ * fails to load.
  */
 internal class DemoImages(private val resources: Resources) : MarkdownImageLoader {
     override fun size(image: MarkdownImage, maxWidth: Int, lineHeight: Int): Size? {
@@ -32,13 +38,14 @@ internal class DemoImages(private val resources: Resources) : MarkdownImageLoade
     }
 
     override fun load(image: MarkdownImage, target: MarkdownImageTarget): AutoCloseable {
-        val size = Size(target.maxWidth, target.maxHeight)
+        val size = sizeOf(image, target)
+        if (image.isAlone) target.placeholder = placeholder()
         val work =
             threads.submit {
-                val name = image.source.substringBefore('?').removePrefix("demo:")
+                val name = image.source.removePrefix("demo:").split('?', '#')[0]
                 val picture =
                     when {
-                        name == image.source -> null
+                        !image.source.startsWith("demo:") -> null
                         image.isAlone -> landscape(name, size)
                         else -> emoji(name, size)
                     }
@@ -53,6 +60,20 @@ internal class DemoImages(private val resources: Resources) : MarkdownImageLoade
         return AutoCloseable { work.cancel(false) }
     }
 
+    /** Returns the size of a picture, which is no larger than its place. */
+    private fun sizeOf(image: MarkdownImage, target: MarkdownImageTarget): Size {
+        val room = Size(target.maxWidth, target.maxHeight)
+        val (width, height) = PIXELS.find(image.source)?.destructured ?: return room
+        val scale = min(room.width / width.toFloat(), room.height / height.toFloat()).coerceAtMost(1f)
+        return Size((width.toInt() * scale).roundToInt(), (height.toInt() * scale).roundToInt())
+    }
+
+    private fun placeholder(): Drawable =
+        GradientDrawable().apply {
+            setColor(Color.argb(40, 128, 128, 128))
+            cornerRadius = CORNER_RADIUS * resources.displayMetrics.density
+        }
+
     private fun emoji(text: String, size: Size): Bitmap =
         picture(size) { paint ->
             paint.textSize = size.height * 0.8f
@@ -65,14 +86,15 @@ internal class DemoImages(private val resources: Resources) : MarkdownImageLoade
         picture(size) { paint ->
             val (width, height) = size.width.toFloat() to size.height.toFloat()
             val hue = (abs(name.hashCode()) % 360).toFloat()
-            val radius = CORNER_RADIUS * resources.displayMetrics.density
+            val side = min(width, height)
+            val radius = side * 0.05f
             clipPath(Path().apply { addRoundRect(0f, 0f, width, height, radius, radius, Path.Direction.CW) })
             val (top, bottom) = color(hue, 0.5f, 0.9f) to color(hue + 60, 0.2f, 1f)
             paint.shader = LinearGradient(0f, 0f, 0f, height, top, bottom, Shader.TileMode.CLAMP)
             drawRect(0f, 0f, width, height, paint)
             paint.shader = null
             paint.color = Color.WHITE
-            drawCircle(width * 0.75f, height * 0.3f, height * 0.12f, paint)
+            drawCircle(width * 0.75f, height * 0.3f, side * 0.12f, paint)
             for ((index, ridge) in RIDGES.withIndex()) {
                 paint.color = color(hue + 120, 0.35f + 0.15f * index, 0.7f - 0.2f * index)
                 val hills = Path()
@@ -97,6 +119,7 @@ internal class DemoImages(private val resources: Resources) : MarkdownImageLoade
     private companion object {
         const val CORNER_RADIUS = 12f
         val SHAPE = Regex("""^demo:.*\?(\d+)x(\d+)$""")
+        val PIXELS = Regex("""^demo:.*#([1-9]\d{1,3})x([1-9]\d{1,3})$""")
 
         /** The heights of the hills from left to right, first of those that are far away. */
         val RIDGES =

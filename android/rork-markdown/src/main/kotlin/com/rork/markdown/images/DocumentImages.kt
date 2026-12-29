@@ -1,7 +1,6 @@
 package com.rork.markdown.images
 
 import android.graphics.Canvas
-import com.rork.markdown.MarkdownImage
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.drawing.Heights
 
@@ -11,13 +10,9 @@ import com.rork.markdown.drawing.Heights
  * Only images in the window and up to half a window above and below it have a picture, so the memory
  * for them does not grow with the text.
  *
- * @param onChanged Runs when the view has to draw a picture.
- * @param onFailed Runs once an image has to show its alternative text.
+ * @param events What the images tell the view.
  */
-internal class DocumentImages(
-    private val onChanged: () -> Unit,
-    private val onFailed: (MarkdownImage) -> Unit,
-) {
+internal class DocumentImages(private val events: LoadedImage.Events) {
     private var images: Map<PlacedImage.Id, LoadedImage> = emptyMap()
 
     /**
@@ -59,10 +54,15 @@ internal class DocumentImages(
         images =
             places.filter { it.heights.overlaps(near) }.associate { place ->
                 val known = earlier[place.id]?.takeIf { it.moveTo(place) }
-                place.id to (known ?: loaded(place).also { added.add(place to it) })
+                val image = known ?: LoadedImage(place, isVisible, events)
+                if (known == null) added.add(place to image)
+                place.id to image
             }
-        val kept = images.values.toSet()
+        val replaced =
+            added.mapNotNull { (place, image) -> earlier[place.id]?.takeIf(image::follows) }
+        val kept = (images.values + replaced).toSet()
         for (image in earlier.values) if (image !in kept) image.close()
+        if (!hasSameLayout) for (image in images.values) image.followShape()
         for ((_, image) in added.sortedBy { (place, _) -> !place.heights.overlaps(window) }) {
             if (!image.isClosed) image.load(loader)
         }
@@ -99,9 +99,6 @@ internal class DocumentImages(
         revision = NO_REVISION
         for (image in earlier.values) image.close()
     }
-
-    private fun loaded(place: PlacedImage): LoadedImage =
-        LoadedImage(place.image, place.frame, isVisible, onChanged, onFailed)
 
     private companion object {
         const val NO_REVISION = -1L

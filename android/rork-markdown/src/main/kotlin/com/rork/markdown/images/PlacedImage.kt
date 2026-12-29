@@ -8,10 +8,23 @@ import com.rork.markdown.drawing.Heights
  * An image with a box in the text.
  *
  * @property frame The box in pixels from the top left corner of the text.
+ * @property largestWidth The largest width that the box can get in this place, whatever shape the
+ *   picture has.
+ * @property largestHeight The largest height that it can get.
  */
-internal class PlacedImage(val id: Id, val frame: Rect, val image: MarkdownImage) {
+internal class PlacedImage(
+    val id: Id,
+    val frame: Rect,
+    val largestWidth: Int,
+    val largestHeight: Int,
+    val shape: Shape,
+    val image: MarkdownImage,
+) {
     val heights: Heights
         get() = Heights(frame.top, frame.bottom)
+
+    fun with(shape: Shape): PlacedImage =
+        PlacedImage(id, frame, largestWidth, largestHeight, shape, image)
 
     /**
      * Names an image while the text grows.
@@ -19,4 +32,16 @@ internal class PlacedImage(val id: Id, val frame: Rect, val image: MarkdownImage
      * @property offset The UTF-16 offset of the image in the source text.
      */
     data class Id(val block: Long, val offset: Int)
+
+    /** Where the shape of the box comes from, in the order of the numbers that the core sends. */
+    enum class Shape {
+        /** The app gave the size, so the box keeps it. */
+        APP,
+
+        /** The latest picture with the same address told it. */
+        PICTURE,
+
+        /** No picture told it yet, or the latest one tells another shape. */
+        WAITS,
+    }
 }

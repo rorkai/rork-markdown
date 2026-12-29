@@ -260,6 +260,22 @@ internal object CoreLibrary {
      */
     external fun documentShowImages(document: Long, showsImages: Boolean)
 
+    /**
+     * Notes the size of a picture that the app loaded for a room, and returns whether the text needs
+     * another layout.
+     *
+     * The block and the offset name one of the images that [documentImages] returned last.
+     */
+    external fun documentImageLoaded(
+        document: Long,
+        block: Long,
+        offset: Int,
+        width: Int,
+        height: Int,
+        roomWidth: Int,
+        roomHeight: Int,
+    ): Boolean
+
     /** Shows the alternative texts of the images with an address in UTF-8 from the next layout on. */
     external fun documentImageFailed(document: Long, source: ByteArray)
 

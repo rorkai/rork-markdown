@@ -1099,11 +1099,7 @@ package final class MarkdownSurfaceView: UIView {
         guard let latestPassArea, visible != latestPassArea else {
             return false
         }
-        let isNear = [latestPassArea, visible].contains {
-            let shown = includingAreaBeforeResize($0)
-            return shown.insetBy(dx: 0, dy: -shown.height / 2).intersects(bounds)
-        }
-        guard isNear else {
+        guard isNear(latestPassArea) || isNear(visible) else {
             self.latestPassArea = visible
             if layout?.anchorOwner === self {
                 updateAnchor()
@@ -1112,6 +1108,23 @@ package final class MarkdownSurfaceView: UIView {
         }
         let shown = latestPassArea.intersection(bounds)
         return shown.isEmpty || visible.contains(shown) || !isMovedByAnimation
+    }
+
+    /// Whether the view shows nothing and is still too far from the visible area to show something
+    /// after a scroll.
+    ///
+    /// Such a view needs no layout pass for the scroll. That holds for most cells that a list hides and
+    /// keeps for other rows. A list can also give such a cell to a row in the same commit, so the view
+    /// asks to be displayed, and ``display(_:)`` looks for a move once every view is laid out.
+    fileprivate var staysOffScreen: Bool {
+        presentation == nil && pendingShift == nil && !isNear(visibleRect())
+            && scrollAnchor?.movesWithText(of: self) != true && !isScrollViewResizedByAnimation
+    }
+
+    /// Returns whether a part of the view is at most half a screen away from a visible area.
+    private func isNear(_ visible: CGRect) -> Bool {
+        let shown = includingAreaBeforeResize(visible)
+        return shown.insetBy(dx: 0, dy: -shown.height / 2).intersects(bounds)
     }
 
     /// Whether an animation changes the size of the enclosing scroll view.
@@ -1793,7 +1806,11 @@ package final class MarkdownSurfaceView: UIView {
                 if !self.keepsVisibleContentInPlace || self.scrollAnchor?.isResizing != true {
                     self.updateAnchor()
                 }
-                self.setNeedsLayout()
+                if self.staysOffScreen, self.scrollAnchor?.needsLayoutPass(of: self) != true {
+                    self.layer.setNeedsDisplay()
+                } else {
+                    self.setNeedsLayout()
+                }
             }
         }
     }
@@ -5195,6 +5212,16 @@ private final class ScrollAnchor {
     /// Returns whether the place moves with the text of a view.
     func movesWithText(of view: MarkdownSurfaceView) -> Bool {
         viewWithText === view
+    }
+
+    /// Returns whether a view has to take a layout pass after a scroll, although it stays off screen.
+    ///
+    /// The place moves to a new width and returns to its row in the layout passes of the views. If all of
+    /// them stay off screen, one of them does that. A long message in a view of the app can fill the
+    /// screen, for example.
+    func needsLayoutPass(of view: MarkdownSurfaceView) -> Bool {
+        let views = views.allObjects
+        return views.first === view && views.allSatisfy(\.staysOffScreen)
     }
 
     /// Returns whether the place moves with the text of another view than this one.

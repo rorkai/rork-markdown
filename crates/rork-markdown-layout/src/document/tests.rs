@@ -351,6 +351,30 @@ fn an_image_adds_to_an_estimated_height_only_with_a_positive_and_finite_size() {
     }
 }
 
+/// The reader reads on below a box that is partly out of view, and can scroll before it changes.
+#[test]
+fn the_text_below_a_box_across_the_anchor_stays_when_the_box_changes() {
+    let mut page = Page::of("One\n\n![](image)\n\nTwo\n");
+    page.install(0, &height(LINE_HEIGHT));
+    page.install(2, &height(LINE_HEIGHT));
+    let install_image = |page: &mut Page, box_height: f64| {
+        let mut result = page.result(1, &height(box_height));
+        result.fragments[0].value = Some(Lines::of(1, 300.0, box_height));
+        let generation = page.layout.generation();
+        page.layout.install(vec![result], generation, &mut page.app)
+    };
+    install_image(&mut page, 200.0);
+    for new_height in [900.0, 20.0] {
+        page.layout.set_visible_area(page.tops()[2] - 50.0, 300.0);
+        page.layout.images_changed(&mut page.app);
+        page.layout
+            .set_visible_area(page.layout.anchor() + 10.0, 300.0);
+        install_image(&mut page, new_height);
+        assert_near(page.blocks()[1].height, new_height);
+        assert_near(page.tops()[2] - page.layout.anchor(), 40.0);
+    }
+}
+
 #[test]
 fn ink_below_a_line_moves_the_next_block_down_by_whole_points() {
     let mut page = Page::of("One\n\nTwo\n");

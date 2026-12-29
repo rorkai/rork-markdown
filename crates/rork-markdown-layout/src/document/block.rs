@@ -162,6 +162,8 @@ pub(super) struct Block<T> {
     /// The first revision that the block can show, because some of its text before that is in other
     /// parts of the same list or quote now, or because a job for the first screen has this one.
     pub(super) first_shown_revision: u64,
+    /// The first revision with the latest boxes of the images, or `None` if they never changed.
+    pub(super) images_revision: Option<u64>,
     /// The part whose text can go on in this one, because a change split this one off.
     pub(super) part_above: Option<u64>,
     /// The style that the fragments were laid out in.
@@ -212,6 +214,7 @@ impl<T> Block<T> {
             revision: 0,
             shown_revision: None,
             first_shown_revision: 0,
+            images_revision: None,
             part_above: None,
             fragments_style: None,
             fragments_width: None,

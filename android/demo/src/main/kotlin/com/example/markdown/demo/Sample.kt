@@ -163,6 +163,12 @@ internal enum class Sample(val text: String) {
 
         ![The lake under ice](lake.jpg)
 
+        The text learns the size of the last two only when they are there. One is small and one is as tall as a phone.
+
+        ![The hut](demo:hut#240x160)
+
+        ![The view from the summit](demo:summit#1080x2340)
+
         Take a jacket ![jacket](demo:🧥) even in July.
         """.trimIndent(),
     ),
