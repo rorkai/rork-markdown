@@ -353,6 +353,93 @@ func viewInvalidatesItsSizeForAnotherWidth() async throws {
     #expect(abs(view.bounds.height - fresh.height) < 1)
 }
 
+/// Counts the times that SwiftUI measures a view, and keeps the last heights at 180 and 200 points.
+///
+/// They stay estimates if a renderer draws the code, because no view measures the code for a width that
+/// the view does not have.
+@MainActor
+private final class Measurements {
+    var count = 0
+    var heights: [CGFloat] = []
+}
+
+/// Shows a view at 300 points and measures it at two other widths each time.
+private struct TwoWidths: UIViewRepresentable {
+    let document: MarkdownDocument
+    let configuration: MarkdownView.Configuration
+    let measurements: Measurements
+
+    func makeUIView(context: Context) -> MarkdownView {
+        let view = MarkdownView()
+        view.configuration = configuration
+        view.document = document
+        return view
+    }
+
+    func updateUIView(_ view: MarkdownView, context: Context) {}
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        uiView: MarkdownView,
+        context: Context
+    ) -> CGSize? {
+        measurements.count += 1
+        measurements.heights = [180, 200].map {
+            uiView.sizeThatFits(CGSize(width: $0, height: 0)).height
+        }
+        return uiView.sizeThatFits(CGSize(width: 300, height: 0))
+    }
+}
+
+@MainActor
+@Test(
+    "A SwiftUI view that measures a long text at two other widths comes to rest",
+    arguments: [false, true]
+)
+func viewComesToRestAtTwoOtherWidths(hasRenderer: Bool) async throws {
+    let window = try makeWindow(category: .large)
+    var configuration = MarkdownView.Configuration()
+    if hasRenderer {
+        configuration.addCodeBlockRenderer(TallCode())
+    }
+    let text = Array(repeating: sampleText, count: 60).joined(separator: "\n\n")
+    var expected: [CGFloat] = []
+    for width in [180.0, 200] {
+        let prepared = MarkdownDocument(text)
+        await prepared.prepareForDisplay(
+            width: width,
+            configuration: configuration,
+            compatibleWith: window.traitCollection
+        )
+        expected.append(prepared.height)
+    }
+
+    let measurements = Measurements()
+    let host = UIHostingController(
+        rootView: ScrollView {
+            TwoWidths(
+                document: MarkdownDocument(text),
+                configuration: configuration,
+                measurements: measurements
+            )
+        }
+    )
+    host.view.frame = window.bounds
+    window.addSubview(host.view)
+    var quietTurns = 0
+    var isExact = false
+    for _ in 0..<600 where quietTurns < 20 || !(isExact || hasRenderer) {
+        let count = measurements.count
+        window.layoutIfNeeded()
+        CATransaction.flush()
+        try await Task.sleep(for: .milliseconds(5))
+        quietTurns = measurements.count == count ? quietTurns + 1 : 0
+        isExact = measurements.heights.elementsEqual(expected) { abs($0 - $1) < 1 }
+    }
+    #expect(quietTurns >= 20, "SwiftUI measured the view \(measurements.count) times.")
+    #expect(isExact || hasRenderer)
+}
+
 @MainActor
 @Test("A document of a view that UIKit has not laid out yet can be prepared")
 func documentOfAWaitingViewCanBePrepared() async throws {

@@ -41,9 +41,14 @@ public import UIKit
     /// frame.
     private weak var shownView: MarkdownSurfaceView?
 
-    /// The last height that ``height(measuredAtWidth:in:)`` returned, or `nil` if it cannot help with
-    /// the next one.
+    /// The copy of the text that ``height(measuredAtWidth:in:)`` lays out, one at a time.
     private var measurement: Measurement?
+
+    /// The heights that earlier copies found, until the text or the look changes.
+    private var measuredHeights: [MeasuredHeight] = []
+
+    /// Whether the views measure again once the copy in ``measurement`` has its layout.
+    private var isWaitingForCopy = false
 
     /// The text until ``storage`` holds it.
     private var textBeforeLayout: String
@@ -134,6 +139,7 @@ public import UIKit
             return
         }
         hasEnded = false
+        measuredHeights = []
         measurement = measurement?.waitingForText(isComplete: false)
         if let storage {
             storage.append(text)
@@ -154,6 +160,7 @@ public import UIKit
     ///   - isComplete: Whether the text is final.
     package func update(text: String, isComplete: Bool) {
         hasEnded = isComplete
+        measuredHeights = []
         measurement = measurement?.waitingForText(isComplete: isComplete)
         if let storage {
             storage.update(text: text, isComplete: isComplete)
@@ -188,6 +195,7 @@ public import UIKit
     ) -> DocumentStorage {
         let previousStyle = self.appearance?.style
         self.appearance = appearance
+        measuredHeights = []
         measurement = nil
         if let storage {
             if appearance.style !== previousStyle {
@@ -370,40 +378,75 @@ public import UIKit
     /// The copy then finishes its layout off the main actor, and the views invalidate their size if
     /// its height changes. A code block that a renderer draws always counts with an estimate.
     ///
+    /// A view around this one can measure several widths in each layout pass. Only one copy lays out
+    /// at a time, and it keeps its height once it is ready. The other widths get an estimate until
+    /// then, and the views invalidate their size for the next one. Each copy therefore brings the
+    /// passes closer to their end. If every width got a new copy at once, none would be ready before
+    /// the next pass.
+    ///
     /// - Parameters:
     ///   - width: The width in points.
     ///   - appearance: The look.
     /// - Returns: The height in points.
     func height(measuredAtWidth width: CGFloat, in appearance: DocumentAppearance) -> CGFloat {
-        let copy: MarkdownDocument
         if let measurement, measurement.width == width, measurement.style === appearance.style {
-            guard let last = measurement.copy else {
-                return measurement.height
-            }
-            copy = last
-            copy.layoutChangeHandler = nil
-            if measurement.lacksText {
-                copy.update(text: text, isComplete: isComplete)
-            }
-        } else {
-            copy = MarkdownDocument(text, isComplete: isComplete, mathDelimiters: mathDelimiters)
-            copy.width = width
-            copy.setAppearance(appearance)
+            return height(of: measurement)
         }
-        let height = copy.storage?.layout.height(forProposedWidth: width) ?? 0
-        let isFinal = isComplete && !copy.isHeightEstimated
-        measurement = Measurement(
-            width: width,
-            style: appearance.style,
-            copy: isFinal ? nil : copy,
-            height: height
-        )
-        copy.layoutChangeHandler = { [weak self] _ in
-            for view in self?.views ?? [] {
-                view.surface?.onSizeInvalidation?()
+        let known = measuredHeights.first { $0.width == width && $0.style === appearance.style }
+        if let known {
+            return known.height
+        }
+        if let measurement, !measurement.lacksText {
+            guard measurement.isReady else {
+                measureAgain(after: measurement)
+                return storage?.layout.estimatedHeight(atWidth: width) ?? 0
+            }
+            measuredHeights.append(MeasuredHeight(measurement))
+        }
+        let copy = MarkdownDocument(text, isComplete: isComplete, mathDelimiters: mathDelimiters)
+        copy.width = width
+        copy.setAppearance(appearance)
+        return height(of: Measurement(width: width, style: appearance.style, copy: copy))
+    }
+
+    /// Returns the height of a copy, which gets the text that it lacks first.
+    private func height(of measurement: Measurement) -> CGFloat {
+        let copy = measurement.copy
+        copy.layoutChangeHandler = nil
+        if measurement.lacksText {
+            copy.update(text: text, isComplete: isComplete)
+        }
+        let height = copy.storage?.layout.height(forProposedWidth: measurement.width) ?? 0
+        if isComplete, measurement.isReady {
+            measuredHeights.append(MeasuredHeight(measurement))
+            self.measurement = nil
+        } else {
+            self.measurement = measurement
+            self.measurement?.lacksText = false
+            copy.layoutChangeHandler = { [weak self] _ in
+                self?.invalidateSizesOfViews()
             }
         }
         return height
+    }
+
+    /// Invalidates the size of the views once a copy has its layout, for a width that waits for it.
+    private func measureAgain(after measurement: Measurement) {
+        guard !isWaitingForCopy, let layout = measurement.copy.storage?.layout else {
+            return
+        }
+        isWaitingForCopy = true
+        Task { [weak self] in
+            await layout.waitForLayout()
+            self?.isWaitingForCopy = false
+            self?.invalidateSizesOfViews()
+        }
+    }
+
+    private func invalidateSizesOfViews() {
+        for view in views {
+            view.surface?.onSizeInvalidation?()
+        }
     }
 
     /// The height of the laid-out text in points, with estimates for blocks that are not laid out.
@@ -509,7 +552,8 @@ public struct MarkdownLayoutChange: Sendable, Equatable {
     }
 }
 
-/// The height of a document's text at a width or in a look that the document does not have.
+/// A copy of a document's text, at a width or in a look that the document does not have.
+@MainActor
 private struct Measurement {
     /// The width in points.
     let width: CGFloat
@@ -517,29 +561,53 @@ private struct Measurement {
     /// The fonts, colors and spacing.
     let style: SharedLayoutStyle
 
-    /// A copy of the document that has the width and the look, or `nil` if the text is final and
-    /// ``height`` is exact.
-    let copy: MarkdownDocument?
+    /// The document that has the width and the look.
+    let copy: MarkdownDocument
 
-    /// The height in points.
-    let height: CGFloat
-
-    /// Whether the document has text that ``copy`` lacks.
+    /// Whether the text has changed since the copy got it.
     var lacksText = false
 
-    /// Returns the measurement for a document whose text has changed since.
+    /// Whether the height of the copy stays as it is until the text changes.
+    ///
+    /// A code block that a renderer draws has an estimated height for good, because no view measures
+    /// it for a copy.
+    var isReady: Bool {
+        !copy.isHeightEstimated || copy.storage?.layout.isIdle == true
+    }
+
+    /// Returns the copy for a document whose text has changed since.
     ///
     /// The copy gets the new text only when a view asks for a height again. If no view has asked for
     /// one since an earlier change and the text ends, the copy is of no more use.
     ///
     /// - Parameter isComplete: Whether the new text is final.
-    /// - Returns: The measurement, or `nil` if the next one starts over.
+    /// - Returns: The copy, or `nil` if the next measurement starts over.
     func waitingForText(isComplete: Bool) -> Measurement? {
-        guard copy != nil, !(lacksText && isComplete) else {
+        guard !(lacksText && isComplete) else {
             return nil
         }
         var measurement = self
         measurement.lacksText = true
         return measurement
+    }
+}
+
+/// The height of a document's text at a width or in a look that the document does not have.
+private struct MeasuredHeight {
+    /// The width in points.
+    let width: CGFloat
+
+    /// The fonts, colors and spacing.
+    let style: SharedLayoutStyle
+
+    /// The height in points.
+    let height: CGFloat
+
+    /// Takes the height of a copy that has its layout.
+    @MainActor
+    init(_ measurement: Measurement) {
+        width = measurement.width
+        style = measurement.style
+        height = measurement.copy.height
     }
 }
