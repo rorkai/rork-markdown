@@ -5,6 +5,7 @@ import com.rork.markdown.drawing.DrawingPlayer
 import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
 import com.rork.markdown.text.SystemFont
+import com.rork.markdown.touch.TouchedLink
 
 /**
  * The functions of the Rust core.
@@ -128,6 +129,48 @@ internal object CoreLibrary {
 
     /** Returns a number that changes when the places of the fragments do. */
     external fun documentRevision(document: Long): Long
+
+    /**
+     * Returns the link at a point of the text, as [TouchedLink] reads it.
+     *
+     * @param card The id of the card at the point, or -1 without one.
+     * @param cardOffset How far the rows on that card moved to the left.
+     */
+    external fun documentLinkAt(
+        document: Long,
+        x: Float,
+        y: Float,
+        card: Long,
+        cardOffset: Int,
+    ): ByteArray
+
+    /**
+     * Returns the offset of the marker of the task whose box a finger at a point means, or -1
+     * without one.
+     *
+     * @param reach The shortest side of the area around a box, and how far the area can reach past
+     *   the left and the right edge of the text.
+     */
+    external fun documentTaskAt(
+        document: Long,
+        x: Float,
+        y: Float,
+        reach: FloatArray,
+        card: Long,
+        cardOffset: Int,
+    ): Int
+
+    /**
+     * Remembers a task that [documentTaskAt] found until the next [documentReleaseTask], or forgets
+     * it for -1.
+     */
+    external fun documentPressTask(document: Long, markerStart: Int)
+
+    /**
+     * Forgets the task that a finger pressed, and returns the offset of its marker, or -1 when the
+     * task can be another one by now.
+     */
+    external fun documentReleaseTask(document: Long): Int
 
     /** Returns the address of a job for [LayoutJob], or 0 when the document needs none now. */
     external fun documentTakeJob(document: Long): Long

@@ -29,7 +29,8 @@ internal fun onMainThread(test: () -> Unit) {
 }
 
 /**
- * Creates a view in a theme with blue text, red quotes, green links and a white background.
+ * Creates a view in a theme with blue text, red quotes, green links, a yellow highlight and a white
+ * background.
  *
  * It takes the density of the screen without a [densityDpi].
  */
