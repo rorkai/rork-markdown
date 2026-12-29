@@ -18,6 +18,7 @@ Inside the library, the package `com.rork.markdown` holds only what an app uses.
 - `frames` keeps the text of the reader in its place from one frame to the next.
 - `touch` scrolls wide tables and formulas under a finger, and finds the links and the boxes of tasks there.
 - `selection` selects text under a finger or a mouse, with the handles and the toolbar, and copies it.
+- `images` loads the images near the window through the app and draws them.
 - `patches` reads the changes that the parser sends while a text grows.
 
 Run these commands from the root of the repository.

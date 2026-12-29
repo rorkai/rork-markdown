@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use rork_markdown_layout::attributed_text::StyledParagraphs;
 use rork_markdown_layout::block_text::{self, Bounds, ImageRequest, MeasuredLine};
+use rork_markdown_layout::content::TextElement;
 use rork_markdown_layout::document::{
     CardInsets, DocumentStyle, ElementRequest, FragmentMetrics, TouchTargets, Touchable,
 };
@@ -24,6 +25,7 @@ use crate::Failure;
 use crate::drawing::{self, Drawing};
 use crate::font_state::{FontState, FontStyle};
 use crate::formula::WideFormula;
+use crate::images::{Images, PlacedImage};
 use crate::style::{self, Color, Sizes};
 
 /// What the document keeps for an element that is laid out.
@@ -35,6 +37,8 @@ pub struct Fragment {
     pub columns: Option<Arc<TableColumns>>,
     /// The lines of the text that scroll on cards of their own.
     pub formulas: Box<[WideFormula]>,
+    /// The images that have boxes, in the order of the text.
+    pub images: Box<[PlacedImage]>,
     /// Where the card that holds the element lies.
     pub card_insets: CardInsets,
     /// What the text gave up of its style, so that a selection finds the same text again.
@@ -95,11 +99,15 @@ struct StyleFonts {
     found: Vec<(u32, FontTraits, Option<StyleFont>)>,
     /// The fonts of the formulas in such text, which take more work to find.
     formula_fonts: Vec<(u32, Option<FormulaFonts>)>,
+    /// The images of the text, or `None` when all of them show their alternative texts.
+    images: Option<Images>,
 }
 
 impl Elements {
     /// Returns `None` when the core cannot read a font of the style.
-    pub fn new(fonts: &FontState, sizes: &Sizes) -> Option<Self> {
+    ///
+    /// Without `images`, every image shows its alternative text.
+    pub fn new(fonts: &FontState, sizes: &Sizes, images: Option<Images>) -> Option<Self> {
         let mut found = Vec::new();
         let mut font = |number: u32| {
             let font = style_font(fonts, sizes, number, FontTraits::default())?;
@@ -126,6 +134,7 @@ impl Elements {
                 sizes: sizes.clone(),
                 found,
                 formula_fonts: Vec::new(),
+                images,
             },
             columns: None,
             stop: Stop::Never,
@@ -135,6 +144,24 @@ impl Elements {
     /// Sets when a layout stops that no frame needs whole.
     pub fn set_stop(&mut self, stop: Stop) {
         self.stop = stop;
+    }
+
+    /// Lays out the images from now on with what the document knows about them.
+    pub fn set_images(&mut self, images: Option<Images>) {
+        self.style_fonts.images = images;
+    }
+
+    /// Returns elements that lay out the images of an element in the boxes that its fragment shows,
+    /// or `None` when they do that already because there are no images.
+    pub fn with_boxes_of(&self, fragment: &Fragment, element: &TextElement) -> Option<Self> {
+        let images = self.style_fonts.images.as_ref();
+        if !element.has_images || (images.is_none() && fragment.images.is_empty()) {
+            return None;
+        }
+        let mut elements = self.clone();
+        let images = elements.style_fonts.images.take().unwrap_or_default();
+        elements.style_fonts.images = Some(images.with_shown_boxes(&fragment.images));
+        Some(elements)
     }
 
     /// Returns whether the elements lay out in the fonts of a state and in some sizes.
@@ -328,8 +355,8 @@ impl block_text::Host for StyleFonts {
         found
     }
 
-    fn image_size(&mut self, _: &ImageRequest) -> Option<(f64, f64)> {
-        None
+    fn image_size(&mut self, image: &ImageRequest) -> Option<(f64, f64)> {
+        self.images.as_mut()?.box_of(image, self.sizes.density)
     }
 
     fn measure(&mut self, text: &str, font: u16) -> Option<MeasuredLine> {
@@ -355,6 +382,9 @@ impl ElementHost for Elements {
         simplification: Simplification,
     ) -> Option<TextSources<'_>> {
         let is_quoted = !element.block.card_insets.quote_rules.is_empty();
+        if let Some(images) = &mut self.style_fonts.images {
+            images.read(element.element);
+        }
         (simplification != Simplification::SystemFonts).then(|| TextSources {
             fonts: &self.fonts.state,
             style: if is_quoted {
@@ -363,7 +393,7 @@ impl ElementHost for Elements {
                 &self.style
             },
             code_colors: &[],
-            shows_images: false,
+            shows_images: self.style_fonts.images.is_some(),
             text: &mut self.style_fonts,
             layout: &*self.fonts.fonts,
         })
@@ -392,6 +422,7 @@ impl ElementHost for Elements {
     ) -> Fragment {
         let mut drawing = Drawing::default();
         let mut formulas = Box::default();
+        let mut images = Box::default();
         let mut line_starts = Box::default();
         let mut targets = TouchTargets::default();
         let mut simplification = Simplification::None;
@@ -403,6 +434,9 @@ impl ElementHost for Elements {
             let groups = drawing::line_groups(&layout);
             if table.is_none() {
                 formulas = WideFormula::all_in(&layout, &groups);
+                if let Some(known) = &self.style_fonts.images {
+                    images = PlacedImage::all_in(known, &layout, &groups);
+                }
             }
             drawing::draw_text(
                 &mut drawing,
@@ -420,11 +454,22 @@ impl ElementHost for Elements {
             drawing,
             columns: table.map(|table| self.shared_columns(table.columns())),
             formulas,
+            images,
             card_insets: element.block.card_insets.clone(),
             simplification,
             line_starts,
             targets,
         }
+    }
+
+    fn image_size(
+        &mut self,
+        element: &Arc<TextElement>,
+        image: &ImageRequest,
+        _: u32,
+    ) -> Option<(f64, f64)> {
+        self.style_fonts.images.as_mut()?.read(element);
+        block_text::Host::image_size(&mut self.style_fonts, image)
     }
 
     fn should_continue(&mut self) -> bool {

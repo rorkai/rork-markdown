@@ -139,4 +139,31 @@ internal enum class Sample(val text: String) {
         \]
         """.trimIndent(),
     ),
+    IMAGES(
+        """
+        # A walk to the ridge
+
+        The path starts in a **pine forest** ![pine tree](demo:🌲) and climbs for an hour. Look for the yellow signs ![arrow](demo:➡️) at each fork.
+
+        ![The ridge above the forest](demo:ridge?3x2)
+
+        ## On the way
+
+        - After two kilometers, the path crosses a stream.
+
+          ![A bridge over the stream](demo:stream?2x1)
+
+        - A hut sells tea ![cup of tea](demo:🍵) on weekends.
+
+        A tap on the map opens it in the browser.
+
+        [![Map of the valley](demo:valley?2x1)](https://example.com/map)
+
+        The next picture does not load, so its words show in its place.
+
+        ![The lake under ice](lake.jpg)
+
+        Take a jacket ![jacket](demo:🧥) even in July.
+        """.trimIndent(),
+    ),
 }

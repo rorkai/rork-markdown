@@ -41,6 +41,7 @@ class DemoActivity : Activity() {
         val margin = (16 * resources.displayMetrics.density).toInt()
         view = MarkdownView(this)
         view.setPadding(margin, margin, margin, margin)
+        view.imageLoader = DemoImages(resources)
         view.setOnTaskClickListener { _, task ->
             document.text = task.toggleIn(document.text)
             if (rest.isEmpty()) document.finish()
@@ -89,6 +90,7 @@ class DemoActivity : Activity() {
             listOf(
                 R.string.english to { show(Sample.ENGLISH) },
                 R.string.arabic to { show(Sample.ARABIC) },
+                R.string.images to { show(Sample.IMAGES) },
                 R.string.stream to { stream(sample) },
             )
         for ((title, action) in actions) {

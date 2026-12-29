@@ -30,6 +30,7 @@ import com.rork.markdown.frames.FirstLayoutTime
 import com.rork.markdown.frames.ReaderPlace
 import com.rork.markdown.frames.ScrollAnchor
 import com.rork.markdown.frames.SkippedFrames
+import com.rork.markdown.images.DocumentImages
 import com.rork.markdown.selection.CopyFormat
 import com.rork.markdown.selection.TextSelection
 import com.rork.markdown.selection.scrolledCards
@@ -98,7 +99,11 @@ import kotlin.math.min
  * A reader selects text with a long press or a double tap and copies it with its formatting, as in
  * a `TextView`. An app turns that off with [isTextSelectable].
  *
- * Images show their alternative text so far, and TalkBack cannot read the text yet.
+ * An image shows its alternative text unless the app sets an [imageLoader]. The view asks the loader
+ * for a picture when the image comes near the window, and lets go of it when the image is far away
+ * again.
+ *
+ * TalkBack cannot read the text yet.
  *
  * On Android 10 and 11 the view does not draw its text yet. It takes the room that the text needs
  * and stays empty there. The view draws single glyphs, which Android allows from version 12 on.
@@ -130,6 +135,7 @@ public class MarkdownView @JvmOverloads constructor(
     private val scrollAnchor = ScrollAnchor(this)
     private val cardScroll = CardScroll(this)
     private val textTaps = TextTaps(this)
+    private val images = DocumentImages({ invalidate() }, ::showAlternativeText)
     internal val textSelection = TextSelection(this)
     private val afterLayout = ViewTreeObserver.OnGlobalLayoutListener(::finishLayout)
     private val beforeDrawing = ViewTreeObserver.OnPreDrawListener(::prepareFrame)
@@ -199,6 +205,7 @@ public class MarkdownView @JvmOverloads constructor(
             if (isAttachedToWindow) field?.earlierStart = null
             cardScroll.reset()
             textTaps.leave()
+            images.clear()
             textSelection.leave()
             textSelection.clear()
             field?.leave(this)
@@ -207,6 +214,41 @@ public class MarkdownView @JvmOverloads constructor(
             findStart()
             measureAgain()
         }
+
+    /**
+     * Loads the images of the text, or `null` to show their alternative texts, as at first.
+     *
+     * Images load only while the view is in a window. A loader that equals the one before changes
+     * nothing. With another one, the document sizes its images again and forgets which of them
+     * failed.
+     */
+    public var imageLoader: MarkdownImageLoader? = null
+        get() {
+            checkMainThread()
+            return field
+        }
+        set(value) {
+            checkMainThread()
+            if (value == field) return
+            field = value
+            images.clear()
+            if (document?.core?.setImageLoader(field) == true) onTextChanged()
+            invalidate()
+        }
+
+    /**
+     * Loads the images again that failed, for example when the network is back.
+     *
+     * Those are the images for which [MarkdownImageTarget.showAlternativeText] was called and those
+     * that Android could not draw. They get their boxes back first.
+     */
+    public fun retryFailedImages() {
+        checkMainThread()
+        images.forgetFailures()
+        document?.core?.retryImages()
+        onTextChanged()
+        invalidate()
+    }
 
     /**
      * Sets what a tap on a link does, or `null` to let the view open every link.
@@ -421,8 +463,8 @@ public class MarkdownView @JvmOverloads constructor(
      * Prepares the text on the screen for the frame that is about to be drawn.
      *
      * A hidden view does nothing here, because its parent can leave out its layout. The scrolling
-     * views call listeners of the app, which can close the document. So does the selection when it
-     * ends, and nothing uses the document after that.
+     * views call listeners of the app, which can close the document. So do an image that starts to
+     * load and the selection when it ends, and nothing uses the document after that.
      *
      * @return Whether the window draws the frame. It leaves out one frame when the end of the text
      *   shows and the view first needs another height for it.
@@ -445,7 +487,8 @@ public class MarkdownView @JvmOverloads constructor(
         drawChanges(core)
         followWindow(core)
         core.startJob()
-        textSelection.follow(drawnHeights())
+        if (drawsText) images.follow(core, windowHeights())
+        if (this.document === document) textSelection.follow(drawnHeights())
         return fits || !SkippedFrames.skip(this)
     }
 
@@ -487,6 +530,7 @@ public class MarkdownView @JvmOverloads constructor(
             if (isUnfinished) postInvalidateOnAnimation()
             cardScroll.drawBar(offsets, core.height, canvas)
         }
+        images.draw(core, canvas)
         canvas.restoreToCount(save)
     }
 
@@ -612,6 +656,12 @@ public class MarkdownView @JvmOverloads constructor(
         cardScroll.continueFling()
     }
 
+    /** Stops the animations of images while the reader cannot see the view. */
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        images.isVisible = isVisible
+    }
+
     /** Whether the view shows its text, which takes Android 12 and room beside the padding. */
     internal val drawsText: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && contentWidth(width) > 0
@@ -695,6 +745,7 @@ public class MarkdownView @JvmOverloads constructor(
         }
         placeBeforeLayout = null
         scrollAnchor.reset()
+        images.clear()
         renderer = null
         isMeasured = false
         forceLayout()
@@ -704,6 +755,12 @@ public class MarkdownView @JvmOverloads constructor(
     override fun onConfigurationChanged(newConfig: Configuration?) {
         super.onConfigurationChanged(newConfig)
         readSettings()
+    }
+
+    /** Shows the words of an image whose picture cannot be shown, after the next layout. */
+    private fun showAlternativeText(image: MarkdownImage) {
+        document?.core?.imageFailed(image.source)
+        onTextChanged()
     }
 
     private fun readSettings() {

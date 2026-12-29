@@ -3,14 +3,13 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use rork_markdown_core::{Record, RecordKind, TextCounts, TextMetrics};
+use rork_markdown_core::{RecordKind, TextCounts, TextMetrics};
 
 use super::elements::Elements;
 use super::{Host, TextElement};
-use crate::block_text::{
-    ImageRequest, box_size, breaks_line, descendants, segment_text, size, waits_for_address,
-};
+use crate::block_text::{ImageRequest, box_size};
 use crate::document::DocumentStyle;
+use crate::images::images_without_text;
 
 /// The distances of a style that the estimates of a block read.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -114,63 +113,6 @@ impl EstimateMetrics {
         }
         height
     }
-}
-
-/// Returns the indexes of the records of the images that share their lines with no text.
-fn images_without_text(element: &TextElement) -> Vec<usize> {
-    let mut found = Vec::new();
-    for (index, record) in element.records.iter().enumerate() {
-        if matches!(record.kind, RecordKind::Paragraph | RecordKind::Heading) {
-            find_images_without_text(element, descendants(&element.records, index), &mut found);
-        }
-    }
-    found
-}
-
-/// Adds the images among the records of a paragraph that share their lines with no text.
-fn find_images_without_text(
-    element: &TextElement,
-    paragraph: Range<usize>,
-    found: &mut Vec<usize>,
-) {
-    let mut line_start = found.len();
-    let mut has_text = false;
-    let mut index = paragraph.start;
-    while index < paragraph.end {
-        let record = &element.records[index];
-        if record.kind == RecordKind::Image {
-            if !waits_for_address(element, record) {
-                found.push(index);
-            }
-            index += size(record);
-            continue;
-        }
-        for character in shown_text(element, record) {
-            if breaks_line(character) {
-                if has_text {
-                    found.truncate(line_start);
-                }
-                line_start = found.len();
-                has_text = false;
-            } else {
-                has_text |= !is_whitespace(character);
-            }
-        }
-        index += 1;
-    }
-    if has_text {
-        found.truncate(line_start);
-    }
-}
-
-fn shown_text(element: &TextElement, record: &Record) -> Vec<u16> {
-    segment_text(element, std::slice::from_ref(record))
-}
-
-/// Returns whether a code unit is a character with the `White_Space` property, all of which lie in
-/// the Basic Multilingual Plane.
-fn is_whitespace(unit: u16) -> bool {
-    char::from_u32(u32::from(unit)).is_some_and(char::is_whitespace)
 }
 
 /// The estimated heights of the elements of a block, summed from the first one.

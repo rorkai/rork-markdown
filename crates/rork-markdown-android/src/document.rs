@@ -1,5 +1,6 @@
 //! The functions behind the Kotlin class `MarkdownDocument`, and the layout of its text.
 
+pub mod images;
 pub mod selection;
 mod text;
 mod touch;
@@ -20,6 +21,7 @@ use rork_markdown_layout::document::{
     VisibleAreaOptions,
 };
 use rork_markdown_layout::element_layout::ElementLayouts;
+use rork_markdown_layout::images::ImageSizes;
 
 use crate::card::Card;
 use crate::drawing::{Drawing, Frame, whole};
@@ -31,6 +33,7 @@ use crate::style::{Color, Sizes};
 use crate::table;
 use crate::{Failure, borrow, call, free, give, share};
 
+use images::SentImages;
 use selection::{KeptTexts, Selected};
 use touch::PressedTask;
 
@@ -136,6 +139,12 @@ struct Document {
     selected: Option<Selected>,
     /// Whether the text ever had a formula.
     has_formula: bool,
+    /// What the document knows about its images, or `None` when they show their alternative texts.
+    images: Option<ImageSizes>,
+    /// The number of the app's loader of images, which grows with each new one.
+    image_loader: u32,
+    /// The images whose boxes Kotlin read last.
+    sent_images: SentImages,
 }
 
 /// The layout of a document at one width and in one style.
@@ -165,6 +174,9 @@ impl Document {
             pressed_task: None,
             selected: None,
             has_formula: false,
+            images: None,
+            image_loader: 0,
+            sent_images: SentImages::default(),
         }
     }
 
@@ -287,7 +299,7 @@ impl Document {
 
     /// Drops the layout for one in a style, which the first layout of the document does at a width.
     fn start_over(&mut self, fonts: &FontState, sizes: &Sizes, width: f64) -> Result<(), Failure> {
-        let elements = Elements::new(fonts, sizes).ok_or_else(|| {
+        let elements = Elements::new(fonts, sizes, self.images_to_size()).ok_or_else(|| {
             Failure::IllegalState("The core cannot read the fonts of the system.".to_owned())
         })?;
         if let Some(shown) = &mut self.shown {
@@ -1103,6 +1115,7 @@ unsafe extern "system" fn free_document(
     unsafe {
         call(environment, |_| {
             free::<Slot>(document);
+            crate::images::forget_asked();
             Ok(())
         });
     }
