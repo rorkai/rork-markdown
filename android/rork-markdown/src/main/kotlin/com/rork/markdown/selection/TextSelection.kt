@@ -77,6 +77,9 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     /** Whether a mouse made the selection, which then has no handles. */
     private var isFromMouse = false
 
+    /** The finger of the latest press, while others can touch the view too. */
+    private var pointer = 0
+
     /** Whether the latest press came from a mouse. */
     private var isMousePress = false
 
@@ -142,6 +145,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
             MotionEvent.ACTION_DOWN -> press(event, isOnTarget)
             MotionEvent.ACTION_MOVE -> move(event)
             MotionEvent.ACTION_POINTER_DOWN -> if (!hasTouch) leave()
+            MotionEvent.ACTION_POINTER_UP -> liftFinger(event)
             MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> {
                 val (hadTouch, wasSelecting) = hasTouch to isSelecting
                 val isTap = isPressed && event.actionMasked == MotionEvent.ACTION_UP
@@ -241,7 +245,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         val isSelected = core != null && core.selectedPart != SelectedPart.NOTHING
         areas =
             if (isSelected && heights != null) {
-                core?.selectionAreas(heights.top, heights.bottom, view.scrolledCards())
+                core?.selectionAreas(heights.top, heights.bottom, view.scrolledCards(heights))
             } else {
                 null
             }
@@ -323,6 +327,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         val isNear = hypot(event.rawX - pressX, event.rawY - pressY) <= doubleTapSlop
         val isSoon = event.eventTime - pressTime <= ViewConfiguration.getDoubleTapTimeout()
         tapCount = if (isOnTarget) 0 else if (isNear && isSoon) tapCount + 1 else 1
+        pointer = event.getPointerId(0)
         pressX = event.rawX
         pressY = event.rawY
         pressTime = event.eventTime
@@ -338,14 +343,25 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     }
 
     private fun move(event: MotionEvent) {
-        if (isPressed && hypot(event.rawX - pressX, event.rawY - pressY) > touchSlop) {
+        val index = event.findPointerIndex(pointer)
+        if (index < 0) return
+        val (x, y) = event.getRawX(index) to event.getRawY(index)
+        if (isPressed && hypot(x - pressX, y - pressY) > touchSlop) {
             view.removeCallbacks(longPress)
             isPressed = false
             tapCount = 0
             val isMouse = event.isFromSource(InputDevice.SOURCE_MOUSE)
             if (isMouse && !isSelecting) start(SelectionUnit.CHARACTER, isMouse)
         }
-        if (isSelecting && !isPressed) drag(event.rawX, event.rawY)
+        if (isSelecting && !isPressed) drag(x, y)
+    }
+
+    /** Ends the selecting when its finger lifts first, after which the others do nothing. */
+    private fun liftFinger(event: MotionEvent) {
+        if (!isSelecting || event.getPointerId(event.actionIndex) != pointer) return
+        forgetTouch()
+        isUsed = true
+        showControls()
     }
 
     private fun startLongPress() {

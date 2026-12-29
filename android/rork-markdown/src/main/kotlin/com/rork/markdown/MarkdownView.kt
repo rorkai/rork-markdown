@@ -613,14 +613,24 @@ public class MarkdownView @JvmOverloads constructor(
     /** Returns the place in the view of a distance from the top of the text. */
     internal fun viewY(textY: Int): Int = textY - scrollY + textTop
 
+    /** Returns the cards in some heights that are not at their start, as the core reads them. */
+    internal fun scrolledCards(heights: Heights): ByteArray {
+        val core = document?.core?.takeIf { drawsText } ?: return ByteArray(0)
+        val cards = core.places(heights.top, heights.bottom).cards
+        return scrolledCards(cards.map { it.id to offset(it) })
+    }
+
     /** Returns the cards on the screen that are not at their start, as the core reads them. */
-    internal fun scrolledCards(): ByteArray = scrolledCards(cards.map { it.id to offset(it) })
+    internal fun scrolledCards(): ByteArray = scrolledCards(windowHeights())
 
     /** Returns how far the content of a card moved to the left. */
     internal fun offset(card: DocumentPlaces.Card): Int = document?.cardOffsets?.get(card) ?: 0
 
-    /** Stops a card that a finger or a fling scrolls, because another text takes its place. */
-    internal fun stopCards() = cardScroll.reset()
+    /** Stops the cards and forgets what a finger pressed, because another text takes its place. */
+    internal fun startOver() {
+        cardScroll.reset()
+        textSelection.leave()
+    }
 
     /** Moves the content of a card in the next frame. */
     internal fun scroll(card: DocumentPlaces.Card, offset: Int) {

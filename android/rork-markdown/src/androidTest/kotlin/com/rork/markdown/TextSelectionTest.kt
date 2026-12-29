@@ -320,12 +320,65 @@ internal class TextSelectionTest {
         }
     }
 
+    /** The finger that selects lifts first, and the other one then moves away. */
+    @Test
+    fun anotherFingerDoesNotTakeOverTheSelection() {
+        val view = viewInWindow("One two three")
+        TestScreen(view).use { screen ->
+            val line = screen.onScreen { view.line(0) }
+            val (left, top) = screen.onScreen { IntArray(2).also(view::getLocationOnScreen) }
+            val fingers = listOf(line.right - 4 to line.centerY(), line.left + 4 to 300)
+            fun touch(action: Int, vararg touched: Int) = screen.onScreen {
+                val places = touched.map { fingers[it].first + left to fingers[it].second + top }
+                val event = event(action, touched.toList(), places, InputDevice.SOURCE_TOUCHSCREEN)
+                event.offsetLocation(-left.toFloat(), -top.toFloat())
+                view.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            val second = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+            screen.onScreen { view.tap(line.right - 4, line.centerY()) }
+            touch(MotionEvent.ACTION_DOWN, 0)
+            assertEquals("three", screen.onScreen(view::selectedText))
+            touch(MotionEvent.ACTION_POINTER_DOWN or second, 0, 1)
+            touch(MotionEvent.ACTION_POINTER_UP, 0, 1)
+            touch(MotionEvent.ACTION_MOVE, 1)
+            touch(MotionEvent.ACTION_UP, 1)
+            assertEquals("three", screen.onScreen(view::selectedText))
+        }
+    }
+
+    /** The table is above the screen when the view draws its highlight ahead. */
+    @Test
+    fun theHighlightOfAScrolledTableIsInItsPlaceBeforeTheTableShows() {
+        val cells = "| ${"wide ".repeat(8)}".repeat(4) + "|"
+        val view = viewInWindow("$cells\n${"| - ".repeat(4)}|\n\n" + "Text\n\n".repeat(60))
+        val callback = Commands()
+        view.onMain { setCustomSelectionActionModeCallback(callback) }
+        TestScreen(view).use { screen ->
+            val card = screen.onScreen { view.document!!.core.places(0, view.height).cards.single() }
+            val below = card.frame.bottom.toInt() + 300
+            screen.frame {
+                view.scroll(card, 200)
+                screen.scrollView.scrollTo(0, below)
+            }
+            screen.rest()
+            screen.onScreen { repeat(2) { view.tap(80, below + 500) } }
+            screen.onScreen { callback.click(android.R.id.selectAll) }
+            screen.rest()
+            screen.frame { screen.scrollView.scrollTo(0, 0) }
+            val ahead = screen.pictureOf(screen.scrollView)
+            screen.frame(view::invalidate)
+            assertTrue(screen.pictureOf(screen.scrollView).sameAs(ahead))
+        }
+    }
+
     /** What the test posts runs after the long press, because it waits as long and came later. */
     @Test
-    fun aPressEndsWhenTheViewGetsAnotherDocumentOrIsDisabled() {
+    fun aPressEndsWhenItsTextGoesAwayOrTheViewIsDisabled() {
         val changes =
             listOf<(MarkdownView) -> Unit>(
                 { it.document = MarkdownDocument("Two") },
+                { it.document!!.text = "Two" },
                 { it.isEnabled = false },
             )
         for (change in changes) {
@@ -601,16 +654,27 @@ internal class TextSelectionTest {
     }
 
     /** Creates a touch or a movement with the main button of a mouse. */
-    private fun event(action: Int, x: Int, y: Int, source: Int): MotionEvent {
+    private fun event(action: Int, x: Int, y: Int, source: Int): MotionEvent =
+        event(action, listOf(0), listOf(x to y), source)
+
+    private fun event(
+        action: Int,
+        fingers: List<Int>,
+        places: List<Pair<Int, Int>>,
+        source: Int,
+    ): MotionEvent {
         val time = SystemClock.uptimeMillis()
-        val pointers = arrayOf(MotionEvent.PointerProperties().apply { id = 0 })
-        val place = MotionEvent.PointerCoords()
-        place.x = x.toFloat()
-        place.y = y.toFloat()
+        val pointers = fingers.map { MotionEvent.PointerProperties().apply { id = it } }
+        val points = places.map { (left, top) ->
+            MotionEvent.PointerCoords().apply {
+                x = left.toFloat()
+                y = top.toFloat()
+            }
+        }
         val button = if (source == InputDevice.SOURCE_MOUSE) MotionEvent.BUTTON_PRIMARY else 0
-        val places = arrayOf(place)
         return MotionEvent.obtain(
-            time, time, action, 1, pointers, places, 0, button, 1f, 1f, 0, 0, source, 0,
+            time, time, action, fingers.size, pointers.toTypedArray(), points.toTypedArray(), 0,
+            button, 1f, 1f, 0, 0, source, 0,
         )
     }
 
