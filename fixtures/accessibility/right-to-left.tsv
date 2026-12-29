@@ -1,0 +1,18 @@
+kind	words	place
+heading	عنوان	level 1
+text	الطقس جميل اليوم، ولا نحتاج إلى مظلة. نذهب إلى الحديقة لأن الجو لطيف، ثم نعود قبل الساعة 18:45.
+text	מזג האוויר נעים היום, ולכן הלכנו לטייל בפארק ושתינו תה ליד האגם עד השקיעה.
+text	امروز هوا خوب است و می‌خواهیم به پارک برویم.
+text	•عنصر أول	item 1 of 2, list 1
+text	•عنصر داخلي طويل بما يكفي ليلتف إلى سطر ثان على شاشة ضيقة	item 1 of 1, list 2
+text	مهمة منتهية	item 2 of 2, list 1, done
+text	1. الأول	item 1 of 2, list 1
+text	2. الثاني	item 2 of 2, list 1
+text	اقتباس من سطر واحد	quote
+cell	الاسم	row 1 of 2, column 1 of 2
+cell	الطول	row 1 of 2, column 2 of 2
+cell	النورس	row 2 of 2, column 1 of 2
+cell	9 م	row 2 of 2, column 2 of 2
+text	The word שלום and the phrase الطقس جميل sit inside an English sentence with a رابط.
+link	رابط	opens https://example.com/link
+text	كلمة English وcode ونص عريض في سطر عربي.

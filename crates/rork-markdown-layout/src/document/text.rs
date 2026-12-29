@@ -738,7 +738,7 @@ impl<T> DocumentLayout<T> {
     }
 
     /// Returns whether the document has the text of an element.
-    fn has_text_element(&self, id: FragmentId) -> bool {
+    pub(crate) fn has_text_element(&self, id: FragmentId) -> bool {
         let index = self.index_of_version(id.block, id.version);
         index.is_some_and(|index| id.element < self.blocks[index].text_element_count())
     }
@@ -760,7 +760,7 @@ impl<T> DocumentLayout<T> {
     /// first or the last one of the document.
     ///
     /// A block that a view of the app shows has none, because its text is not that of the document.
-    pub(super) fn element_beside(
+    pub(crate) fn element_beside(
         &self,
         id: Option<FragmentId>,
         is_below: bool,

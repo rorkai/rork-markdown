@@ -1,0 +1,37 @@
+kind	words	place
+text	What to pack for the island:
+text	•A coat	item 1 of 3, list 1
+text	•Two pairs of socks, because the first pair gets wet on the boat and does not dry before the evening	item 2 of 3, list 1
+text	•Wool for the hills	item 1 of 2, list 2
+text	•Gray ones	item 1 of 1, list 3
+text	•The long ones	item 1 of 1, list 4
+text	•Cotton for the town	item 2 of 2, list 2
+text	•A map	item 3 of 3, list 1
+text	1. Take the early ferry.	item 1 of 6, list 1
+text	2. Walk along the shore to the lighthouse, which takes about an hour when the wind is not against you.\nBring water. There is no shop on the way.	item 2 of 6, list 1
+text	3. Come back over the hill.	item 3 of 6, list 1
+text	1. Turn left at the farm.	item 1 of 2, list 2
+text	2. Close the gate.	item 2 of 2, list 2
+text	4. The last page of the old list	item 4 of 6, list 1
+text	5. One more	item 5 of 6, list 1
+text	6. A wider number	item 6 of 6, list 1
+text	Buy the tickets	item 1 of 3, list 1, done
+text	Ask about the dog, which may need a ticket of its own	item 2 of 3, list 1, to do
+text	Call the office	item 1 of 1, list 2, done
+text	•A plain item between tasks	item 3 of 3, list 1
+text	•A loose list	item 1 of 4, list 1
+text	•Its second item	item 2 of 4, list 1
+text	A quote in an item	list 1, quote
+text	•Its third item	item 3 of 4, list 1
+text	let boat = "Harbor Queen"
+text	•An item with a table	item 4 of 4, list 1
+cell	Ferry	row 1 of 3, column 1 of 2
+cell	Leaves	row 1 of 3, column 2 of 2
+cell	Early	row 2 of 3, column 1 of 2
+cell	07:10	row 2 of 3, column 2 of 2
+cell	Late	row 3 of 3, column 1 of 2
+cell	18:45	row 3 of 3, column 2 of 2
+heading	•A heading in an item	level 1, item 1 of 3, list 1
+text	•An item before a rule	item 2 of 3, list 1
+text	•	item 3 of 3, list 1
+text	Text right after an empty item.

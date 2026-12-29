@@ -1,0 +1,17 @@
+kind	words	place
+heading	Notes from the harbor office	level 1
+text	Plain text, then emphasis, strong, both, struck out, a code span and a link to the tide tables. A longer link whose words go on over the end of the line and into the next one follows it.
+link	a link to the tide tables	opens https://example.com/tides
+link	link whose words go on over the end of the line and into the next one	opens https://example.com/long
+text	This line ends with two spaces.\nThis one ends with a backslash.\nThis one goes on\nin the source but not on screen.
+heading	A heading with code and emphasis	level 2
+heading	A third level that is long enough to wrap onto a second line on a narrow screen	level 3
+heading	A fourth level	level 4
+heading	A fifth level	level 5
+heading	A sixth level with a link	level 6
+link	link	opens https://example.com/six
+heading	A setext heading	level 1
+text	A struck part with strong words, a strong part with code inside, an address https://example.com/plain, an entity © and an escaped *star*.
+link	https://example.com/plain	opens https://example.com/plain
+text	A code span that is long enough to wrap onto a second line, so its background breaks in two and text after it.
+text	Text after a rule.

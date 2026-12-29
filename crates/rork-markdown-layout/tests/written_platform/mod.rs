@@ -89,7 +89,12 @@ const STYLE: LayoutStyle = LayoutStyle {
     point_length: 1.0,
 };
 
-struct Fonts(Arc<FontState>);
+/// What the text of an element asks the platform.
+pub struct Fonts {
+    state: Arc<FontState>,
+    /// The size of the box of every image, or `None` when the images show their alternative texts.
+    pub image_size: Option<(f64, f64)>,
+}
 
 impl block_text::Host for Fonts {
     fn font(&mut self, _: u32, _: FontTraits) -> Option<StyleFont> {
@@ -101,11 +106,11 @@ impl block_text::Host for Fonts {
     }
 
     fn image_size(&mut self, _: &ImageRequest) -> Option<(f64, f64)> {
-        None
+        self.image_size
     }
 
     fn measure(&mut self, text: &str, font: u16) -> Option<MeasuredLine> {
-        self.0.measure(text, font)
+        self.state.measure(text, font)
     }
 
     fn bullet_bounds(&mut self, _: u32) -> Bounds {
@@ -133,7 +138,7 @@ impl font_state::Host for NoOtherFonts {
 /// The platform, which can put the cells of every table at some places.
 pub struct Platform {
     state: Arc<FontState>,
-    fonts: Fonts,
+    pub fonts: Fonts,
     cells: Option<Arc<[CellPlacement]>>,
 }
 
@@ -157,7 +162,7 @@ impl ElementHost for Platform {
             fonts: &self.state,
             style: &STYLE,
             code_colors: &[],
-            shows_images: false,
+            shows_images: self.fonts.image_size.is_some(),
             text: &mut self.fonts,
             layout: &NoOtherFonts,
         })
@@ -199,7 +204,10 @@ impl Platform {
         state.add_font(font_with(None)?);
         let state = Arc::new(state);
         Ok(Self {
-            fonts: Fonts(Arc::clone(&state)),
+            fonts: Fonts {
+                state: Arc::clone(&state),
+                image_size: None,
+            },
             state,
             cells: cells.map(Arc::from),
         })
@@ -236,7 +244,7 @@ pub fn document_style() -> Arc<DocumentStyle> {
 /// A document that is 100 points wide and whose text arrives piece by piece.
 pub struct WrittenDocument {
     platform: Platform,
-    parser: Parser,
+    pub parser: Parser,
     pub content: DocumentContent,
     pub layout: DocumentLayout<Shown>,
 }

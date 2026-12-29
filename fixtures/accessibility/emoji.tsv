@@ -1,0 +1,4 @@
+kind	words	place
+text	Code with emoji.
+text	def status(ok):\n    # 🎉 every check passed\n    print("✅ Build finished")\n    print("❌ Tests failed" if not ok else "")\n    flags = {"en": "🇬🇧", "ja": "🇯🇵"}\n    team = ["👩‍💻", "👨‍🔬"]\n    return flags, team
+text	Text below.

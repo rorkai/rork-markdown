@@ -1,0 +1,10 @@
+kind	words	place
+text	Two photos of the harbor.
+image	The harbor in the morning
+text	The harbor in the evening and text after it on the same line.
+image	The harbor in the evening
+text	•An item with a photo\nA boat	item 1 of 1, list 1
+image	A boat	list 1
+image	A gull	quote
+text	Text below, with a small photo between words.
+image	a small photo

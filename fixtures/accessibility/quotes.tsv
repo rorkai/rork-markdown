@@ -1,0 +1,15 @@
+kind	words	place
+text	A quote of one paragraph that is long enough to wrap onto a second line on a narrow screen.\nIts second paragraph has strong text and code.	quote
+text	A quote inside the quote.	quote
+text	A third one.	quote
+text	•A list in a quote	item 1 of 1, list 1
+text	1. With numbers	item 1 of 2, list 2
+text	2. And a second one	item 2 of 2, list 2
+heading	A heading in a quote	level 2
+cell	Tide	row 1 of 2, column 1 of 2
+cell	Time	row 1 of 2, column 2 of 2
+cell	High	row 2 of 2, column 1 of 2
+cell	09:40	row 2 of 2, column 2 of 2
+text	code in a quote
+text	Another quote right after it.	quote
+text	Text below.

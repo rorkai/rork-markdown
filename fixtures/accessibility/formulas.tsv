@@ -1,0 +1,22 @@
+kind	words	place
+text	The energy is
+formula	{E = m c Superscript 2 Baseline}
+text	and the sum
+formula	{∑ Underscript i = 1 Overscript n Endscripts i = StartFraction n ( n + 1 ) Over 2 EndFraction}
+text	sits in the text, so the line grows. A price of $5 and one of $7 stay text.
+formula	{∫ Subscript 0 Superscript 1 Baseline x Superscript 2 Baseline d x = StartFraction 1 Over 3 EndFraction}
+formula	{StartLayout Row 1 a = b + c Row 2 = d + e + f EndLayout}
+formula	{x Subscript 1 Baseline + x Subscript 2 Baseline + x Subscript 3 Baseline + x Subscript 4 Baseline + x Subscript 5 Baseline + x Subscript 6 Baseline + x Subscript 7 Baseline + x Subscript 8 Baseline + x Subscript 9 Baseline + x Subscript 10 Baseline + x Subscript 11 Baseline + x Subscript 12 Baseline + x Subscript 13 Baseline + x Subscript 14 Baseline + x Subscript 15 Baseline + x Subscript 16 Baseline + x Subscript 17 Baseline + x Subscript 18 Baseline + x Subscript 19 Baseline + x Subscript 20 Baseline + x Subscript 21 Baseline + x Subscript 22 Baseline + x Subscript 23 Baseline + x Subscript 24 Baseline}
+text	•An item with	item 1 of 3, list 1
+formula	{StartRoot 2 EndRoot}	list 1
+formula	{( StartMatrix 2 2 Row 1 Column 1 1 Column 2 0 Row 2 Column 1 0 Column 2 1 EndMatrix )}	item 2 of 3, list 1
+formula	{α + β}	item 3 of 3, list 1
+text	A quote with	quote
+formula	{x ∈ ℝ}
+text	in it.
+formula	{StartFraction a Subscript 1 Baseline + a Subscript 2 Baseline + a Subscript 3 Baseline + a Subscript 4 Baseline + a Subscript 5 Baseline + a Subscript 6 Baseline + a Subscript 7 Baseline + a Subscript 8 Baseline + a Subscript 9 Baseline + a Subscript 10 Baseline + a Subscript 11 Baseline + a Subscript 12 Baseline + a Subscript 13 Baseline + a Subscript 14 Baseline Over b Subscript 1 Baseline + b Subscript 2 Baseline + b Subscript 3 Baseline EndFraction = StartRoot c Subscript 1 Baseline + c Subscript 2 Baseline + c Subscript 3 Baseline + c Subscript 4 Baseline + c Subscript 5 Baseline + c Subscript 6 Baseline + c Subscript 7 Baseline + c Subscript 8 Baseline + c Subscript 9 Baseline + c Subscript 10 Baseline + c Subscript 11 Baseline + c Subscript 12 Baseline + c Subscript 13 Baseline EndRoot}
+text	A strong
+formula	{v = StartFraction s Over t EndFraction}
+text	and a command that TeX does not know,
+formula	{\\unknown x}
+text	, end the reply.

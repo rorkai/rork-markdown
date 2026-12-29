@@ -22,7 +22,8 @@
 //! table row with them. The [`mod@element_layout`] module puts these together for the elements of a
 //! document. The [`element_geometry`] module finds the carets and the selection of a laid-out
 //! element. The [`mod@images`] module finds the images in the text of an element and sets the sizes
-//! of their boxes. The [`math`] module typesets the formulas that the math crate reads, by TeX's
+//! of their boxes. The [`accessibility`] module finds where a screen reader stops in a document and
+//! what it reads there. The [`math`] module typesets the formulas that the math crate reads, by TeX's
 //! rules and the math font's `MATH` table.
 //!
 //! # Examples
@@ -43,6 +44,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod accessibility;
 pub mod analysis;
 pub mod attributed_text;
 pub mod block_text;

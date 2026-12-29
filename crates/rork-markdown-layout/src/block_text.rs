@@ -322,6 +322,9 @@ pub struct ListItemStart {
     pub offset: u32,
     /// The number of lists around the item, or `None` for text that goes on after a list.
     pub level: Option<u32>,
+    /// The index in the element of the record of the item that holds the text, or `None` for text
+    /// outside of lists.
+    pub item: Option<usize>,
 }
 
 /// The box that takes the place of an image, which the text holds as a U+FFFC.

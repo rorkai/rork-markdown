@@ -75,6 +75,17 @@ impl<'a> TextUnits<'a> {
         }
     }
 
+    /// Takes a text without formulas and cells, such as one that a screen reader speaks.
+    #[must_use]
+    pub fn of_text(text: &'a [u16], break_iterator: Option<&'a dyn BreakIterator>) -> Self {
+        Self {
+            text,
+            formulas: &[],
+            cells: &[],
+            break_iterator,
+        }
+    }
+
     /// Returns the character that holds the code unit at `offset`, or `None` at the end of the text.
     #[must_use]
     pub fn character_with(&self, offset: u32) -> Option<Range<u32>> {

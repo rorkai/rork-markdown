@@ -9,8 +9,8 @@ use crate::style::{LineHeight, TextStyle};
 
 use super::inline::{Inline, ParagraphAttributes, descendants};
 use super::{
-    Builder, CARRIAGE_RETURN, Context, Formula, FormulaKind, LINE_FEED, lines, segment_text,
-    source, to_u32,
+    Builder, CARRIAGE_RETURN, Context, Formula, FormulaKind, LINE_FEED, LINE_SEPARATOR, lines,
+    segment_text, source, to_u32,
 };
 
 /// The flag of a formula whose closing delimiter has not arrived.
@@ -172,6 +172,31 @@ impl Builder<'_> {
     fn formula_text(&self, index: usize) -> Vec<u16> {
         let records = &self.element.records;
         segment_text(self.element, &records[descendants(records, index)])
+    }
+}
+
+impl Formula {
+    /// Returns the TeX of the formula without its delimiters, with a line feed at each of its line
+    /// breaks.
+    ///
+    /// `text` is the text of the element that holds the formula.
+    pub fn content<'a>(&self, text: &'a [u16]) -> impl Iterator<Item = u16> + use<'a> {
+        let range = self.range.start as usize..self.range.end as usize;
+        let mut content = text.get(range).unwrap_or_default();
+        if self.kind != FormulaKind::Display {
+            content = content
+                .strip_prefix(&[LEFT_TO_RIGHT_ISOLATE])
+                .unwrap_or(content);
+            if self.is_closed {
+                content = content
+                    .strip_suffix(&[POP_DIRECTIONAL_ISOLATE])
+                    .unwrap_or(content);
+            }
+        }
+        content.iter().map(|&unit| match unit {
+            LINE_SEPARATOR => LINE_FEED,
+            unit => unit,
+        })
     }
 }
 
