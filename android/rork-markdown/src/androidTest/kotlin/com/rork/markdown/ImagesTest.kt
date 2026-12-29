@@ -8,6 +8,7 @@ import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -23,6 +24,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -411,7 +413,7 @@ internal class ImagesTest {
         val loaded = LoadedImage(view.boxes().single(), true, events)
         loaded.drawable = broken
         val canvas = Canvas(Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888))
-        assertFailsWith<IllegalStateException> { loaded.draw(canvas) }
+        assertFailsWith<IllegalStateException> { loaded.draw(canvas, null) }
     }
 
     /** The picture was loaded for a smaller box, so a larger one needs another. */
@@ -429,20 +431,100 @@ internal class ImagesTest {
     }
 
     @Test
-    fun aTapOnAnImageOpensTheLinkAroundIt() = onMainThread {
-        val uris = mutableListOf<Uri>()
-        val view = viewWith("[![Words](image)](https://example.com/trip)").layoutAt()
-        view.setOnLinkClickListener { _, uri -> uris.add(uri) }
-        val box = view.boxes().single().frame
-        val time = SystemClock.uptimeMillis()
-        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-            val (x, y) = box.exactCenterX() to box.exactCenterY()
-            view.dispatchTouchEvent(MotionEvent.obtain(time, time, action, x, y, 0))
+    fun aTapOnAnImageGoesToItsListenerOrOpensItsLink() {
+        val view =
+            viewInWindow(
+                "Text ![Small](inline) text\n\n![Words](alone)\n\n" +
+                    "[![](linked)](https://example.com/trip)\n\n![Failed](failed)",
+            )
+        val taps = mutableListOf<String>()
+        var clicks = 0
+        onMainThread {
+            loader.sizes["failed"] = Size(0, 0)
+            view.setOnClickListener { clicks++ }
+            view.setOnLinkClickListener { _, uri -> taps.add("$uri") }
+            view.setOnImageClickListener { _, image -> taps += image.source }
         }
-        assertEquals(listOf(Uri.parse("https://example.com/trip")), uris)
+        TestScreen(view).use { screen ->
+            screen.rest()
+            fun tapImagesAndText(): Pair<List<String>, Int> {
+                screen.onScreen {
+                    taps.clear()
+                    clicks = 0
+                    for (box in view.boxes()) {
+                        view.tap(box.frame.exactCenterX(), box.frame.exactCenterY())
+                        view.tap(box.frame.left + 0.5f, box.frame.bottom - 0.5f)
+                    }
+                    view.tap(view.width - 1f, view.boxes()[0].frame.exactCenterY())
+                    view.tap(4f, view.height - 4f)
+                }
+                return screen.onScreen { taps.toList() to clicks }
+            }
+            val link = "https://example.com/trip"
+            val expected = listOf("inline", "inline", "alone", "alone", link, link)
+            assertEquals(expected to 2, tapImagesAndText())
+            screen.onScreen { view.setOnImageClickListener(null) }
+            assertEquals(listOf(link, link) to 6, tapImagesAndText())
+        }
     }
 
-    /** A picture that fades in asks for its next frame while it draws. */
+    /** A new text can have another image in this place, and the finger can move away. */
+    @Test
+    fun aTapGoesToTheImageThatTheFingerLandedOn() {
+        val view = viewInWindow("![](first)")
+        val taps = mutableListOf<String>()
+        onMainThread {
+            view.setOnClickListener { taps += "view" }
+            view.setOnImageClickListener { _, image -> taps += image.source }
+        }
+        TestScreen(view).use { screen ->
+            fun colorOfPicture(): Int {
+                screen.rest()
+                screen.frame {
+                    for (load in loader.loads) load.target.drawable = picture(Color.RED, 200, 100)
+                }
+                return screen.pictureOf(view).getPixel(40, 40)
+            }
+            assertEquals(Color.RED, colorOfPicture())
+            screen.frame { view.touch(MotionEvent.ACTION_DOWN, 40f, 40f) }
+            screen.frame { view.document!!.append("\n\nMore text") }
+            assertNotEquals(Color.RED, colorOfPicture())
+            screen.frame { view.document!!.text = "![](second)\n\n![](first)" }
+            assertEquals(Color.RED, colorOfPicture())
+            screen.onScreen { view.touch(MotionEvent.ACTION_UP, 40f, 40f) }
+            assertEquals(listOf("first"), screen.onScreen { taps.toList() })
+            screen.onScreen {
+                view.touch(MotionEvent.ACTION_DOWN, 40f, 40f)
+                view.touch(MotionEvent.ACTION_MOVE, 240f, 40f)
+                view.touch(MotionEvent.ACTION_UP, 240f, 40f)
+            }
+            assertEquals(listOf("first"), screen.onScreen { taps.toList() })
+        }
+    }
+
+    /** The mark of a pressed link lies below the text, where an opaque picture hides it. */
+    @Test
+    fun aPressedImageLooksPressedWhereItHasAPicture() {
+        val round = picture(Color.RED, 200, 100) as GradientDrawable
+        round.cornerRadius = 40f
+        loader.sizes["image"] = Size(200, 100)
+        for (text in listOf("![](image)", "[![](image)](https://example.com)")) {
+            val view = viewInWindow(text)
+            onMainThread { view.setOnImageClickListener { _, _ -> } }
+            TestScreen(view).use { screen ->
+                screen.frame { loader.loads.last().target.drawable = round }
+                val before = screen.pictureOf(view)
+                assertEquals(Color.RED, before.getPixel(100, 50))
+                screen.frame { view.touch(MotionEvent.ACTION_DOWN, 100f, 50f) }
+                val pressed = screen.pictureOf(view)
+                assertNotEquals(Color.RED, pressed.getPixel(100, 50))
+                if (text == "![](image)") assertEquals(before.getPixel(1, 1), pressed.getPixel(1, 1))
+                screen.frame { view.touch(MotionEvent.ACTION_CANCEL, 100f, 50f) }
+                assertTrue(screen.pictureOf(view).sameAs(before))
+            }
+        }
+    }
+
     @Test
     fun aPictureCanChangeWhileItDraws() {
         val fading =
@@ -647,6 +729,16 @@ internal class ImagesTest {
         lateinit var view: MarkdownView
         onMainThread { view = viewWith(text, images) }
         return view
+    }
+
+    private fun MarkdownView.tap(x: Float, y: Float) {
+        touch(MotionEvent.ACTION_DOWN, x, y)
+        touch(MotionEvent.ACTION_UP, x, y)
+    }
+
+    private fun MarkdownView.touch(action: Int, x: Float, y: Float) {
+        val time = SystemClock.uptimeMillis()
+        dispatchTouchEvent(MotionEvent.obtain(time, time, action, x, y, 0))
     }
 
     private fun CoreDocument.selectEverything() {

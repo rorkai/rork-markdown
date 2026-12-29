@@ -294,6 +294,21 @@ impl ImageSizes {
         true
     }
 
+    /// Forgets the pictures at all addresses but some, such as those of a text that takes the place
+    /// of another one.
+    ///
+    /// An address can hold a whole picture, so a document must not keep those of every text that it
+    /// ever had.
+    pub fn retain(&mut self, sources: impl IntoIterator<Item = Arc<str>>) {
+        let mut addresses = BTreeMap::new();
+        for source in sources {
+            if let Some(&address) = self.addresses.get(&source) {
+                *addresses.entry(source).or_default() = address;
+            }
+        }
+        self.addresses = Arc::new(addresses);
+    }
+
     /// Forgets which pictures cannot be shown, so that their images get boxes again.
     ///
     /// Returns whether there were any. The document then has to lay out its images again.
