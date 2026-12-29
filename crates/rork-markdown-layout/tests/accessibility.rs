@@ -518,6 +518,30 @@ fn an_edited_text_keeps_the_numbers_of_the_parts_that_read_the_same() -> Result 
     Ok(())
 }
 
+/// The parts come from the text alone, which a document keeps while no view shows it.
+#[test]
+fn a_document_that_lets_go_of_its_lines_keeps_its_parts() -> Result {
+    let mut read = Read::new(
+        "# Plan\n\n| a | [b](/b) |\n| - | - |\n\n- One\n- Two $x$",
+        false,
+    )?;
+    let (numbers, parts) = (read.numbers(), stops(&read));
+    read.document.layout.discard_lines();
+    let fragments = read.document.layout.fragments(0.0..f64::INFINITY);
+    assert!(
+        fragments
+            .into_iter()
+            .all(|place| place.fragment.value.is_none())
+    );
+    read.update();
+    assert_eq!((read.numbers(), stops(&read)), (numbers.clone(), parts));
+    read.push(" more", false);
+    let now = read.numbers();
+    assert_eq!(kept(&numbers, &now).len(), numbers.len());
+    assert_eq!(now.last().map(|(_, words)| words.as_str()), Some("more"));
+    Ok(())
+}
+
 #[test]
 fn a_task_that_is_checked_keeps_its_number() -> Result {
     let mut read = Read::new("- [ ] Water the plants\n- [ ] Rest", true)?;
