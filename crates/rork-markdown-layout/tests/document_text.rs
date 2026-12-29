@@ -1,31 +1,21 @@
 //! Moves carets through whole documents and finds what a selection covers there.
 
+mod kept_text;
 mod written_font;
 mod written_platform;
 
 use std::ops::Range;
-use std::sync::Arc;
 
 use rork_markdown_layout::document::{
-    CardContent, Caret, DocumentLayout, DocumentText, FragmentId, Frame, LaidOutText, PlacedCard,
-    TextPosition, TextUnit,
+    CardContent, Caret, DocumentLayout, DocumentText, Frame, PlacedCard, TextPosition, TextUnit,
 };
 use rork_markdown_layout::element_geometry::SelectionArea;
-use rork_markdown_layout::element_layout::LaidOutElement;
 use rork_markdown_layout::font_state::CellPlacement;
 use rork_markdown_layout::geometry::Affinity;
 
+use kept_text::KeptText;
 use written_font::Result;
 use written_platform::{Shown, lay_out};
-
-/// The texts that the platform keeps with the fragments.
-struct Kept<'a>(&'a DocumentLayout<Shown>);
-
-impl LaidOutText for Kept<'_> {
-    fn laid_out(&mut self, element: FragmentId) -> Option<Arc<LaidOutElement>> {
-        self.0.fragment(element)?.fragment.value.0.clone()
-    }
-}
 
 /// Returns the number of an element from the top of the document and an offset in its text.
 fn numbered(layout: &DocumentLayout<Shown>, position: TextPosition) -> (usize, u32) {
@@ -49,7 +39,7 @@ fn caret(layout: &DocumentLayout<Shown>, element: usize, offset: u32) -> Result<
 /// Returns where a caret stops that moves by a unit from one end of a document to the other.
 fn stops(markdown: &str, unit: TextUnit, is_forward: bool) -> Result<Vec<(usize, u32)>> {
     let layout = lay_out(markdown, true, None)?;
-    let mut kept = Kept(&layout);
+    let mut kept = KeptText(&layout);
     let mut text = DocumentText::new(&layout, &[], &mut kept);
     let whole = text.whole_text().ok_or("no text")?;
     let start = if is_forward { whole.start } else { whole.end };
@@ -125,7 +115,7 @@ fn a_caret_moves_by_paragraphs_to_the_next_one_with_text() -> Result {
 #[test]
 fn a_caret_keeps_its_column_across_a_short_line() -> Result {
     let layout = lay_out("aaaaaaaaaaaaaaaaaaa\\\na\n\naaaaaaaa", true, None)?;
-    let mut kept = Kept(&layout);
+    let mut kept = KeptText(&layout);
     let mut text = DocumentText::new(&layout, &[], &mut kept);
     let start = caret(&layout, 0, 9)?;
     let x = text.caret_frame(start).ok_or("no caret")?.left;
@@ -146,7 +136,7 @@ fn a_caret_keeps_its_column_across_a_short_line() -> Result {
 #[test]
 fn a_caret_moves_to_the_ends_of_its_line() -> Result {
     let layout = lay_out("aaaaaaaaa aaaaaaaaa aaa", true, None)?;
-    let mut kept = Kept(&layout);
+    let mut kept = KeptText(&layout);
     let mut text = DocumentText::new(&layout, &[], &mut kept);
     let start = caret(&layout, 0, 5)?;
     let end = text.caret_after(start, TextUnit::Line).ok_or("no end")?;
@@ -167,7 +157,7 @@ fn a_caret_moves_to_the_ends_of_its_line() -> Result {
 #[test]
 fn a_press_finds_the_word_under_it() -> Result {
     let layout = lay_out("aa, bbb\n\n| a c |\n| - |", true, None)?;
-    let mut kept = Kept(&layout);
+    let mut kept = KeptText(&layout);
     let mut text = DocumentText::new(&layout, &[], &mut kept);
     let mut range = |x: f64, y: f64, unit| -> Result<(usize, Range<u32>)> {
         let range = text.range_at(x, y, unit).ok_or("no text")?;
@@ -189,7 +179,7 @@ fn a_press_finds_the_word_under_it() -> Result {
 #[test]
 fn a_selection_covers_only_the_shown_heights_and_marks_its_ends() -> Result {
     let layout = lay_out("aaaa\n\naaaa\n\naaaa", true, None)?;
-    let mut kept = Kept(&layout);
+    let mut kept = KeptText(&layout);
     let mut text = DocumentText::new(&layout, &[], &mut kept);
     let range = caret(&layout, 0, 1)?.position..caret(&layout, 2, 3)?.position;
     let mut areas = |heights: Range<f64>| -> Vec<_> {
@@ -233,7 +223,7 @@ fn a_selection_on_a_card_moves_with_it_and_ends_at_its_edges() -> Result {
         columns: 0.0..50.0,
         offset: 45.0,
     }];
-    let mut kept = Kept(&layout);
+    let mut kept = KeptText(&layout);
     let mut text = DocumentText::new(&layout, &cards, &mut kept);
     let found = text.caret_at(26.0, 5.0).ok_or("no caret")?;
     assert_eq!(found.position.offset, 7);

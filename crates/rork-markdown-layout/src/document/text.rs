@@ -9,6 +9,7 @@ use super::anchor::{upper_holds, vertical_extent};
 use super::block::Block;
 use super::{CardContent, DocumentLayout, FragmentId, FragmentPlace, Frame, PlacedCard};
 use crate::analysis::BreakIterator;
+use crate::block_text::BlockText;
 use crate::element_geometry::{ElementGeometry, SelectionArea};
 use crate::element_layout::LaidOutElement;
 use crate::geometry::{Affinity, Position};
@@ -64,6 +65,12 @@ pub trait LaidOutText {
     /// Returns an element as the document shows it, or `None` when it shows no text.
     fn laid_out(&mut self, element: FragmentId) -> Option<Arc<LaidOutElement>>;
 
+    /// Returns the text of an element alone, with [what each record shows](BlockText::record_ranges),
+    /// or `None` when it shows none.
+    ///
+    /// A copy asks for that of every selected element.
+    fn text(&mut self, element: FragmentId) -> Option<Arc<BlockText>>;
+
     /// Returns what finds the words of a text such as Thai, or `None` without a dictionary.
     fn break_iterator(&self) -> Option<Arc<dyn BreakIterator>> {
         None
@@ -75,9 +82,9 @@ pub trait LaidOutText {
 /// Distances count from the top left corner of the document. `cards` holds the cards on the screen,
 /// whose content lies where the reader scrolled it.
 pub struct DocumentText<'a, T> {
-    document: &'a DocumentLayout<T>,
+    pub(super) document: &'a DocumentLayout<T>,
     cards: &'a [PlacedCard],
-    texts: &'a mut dyn LaidOutText,
+    pub(super) texts: &'a mut dyn LaidOutText,
 }
 
 impl<T> fmt::Debug for DocumentText<'_, T> {
@@ -441,7 +448,11 @@ impl<T> DocumentLayout<T> {
     /// first or the last one of the document.
     ///
     /// A block that a view of the app shows has none, because its text is not that of the document.
-    fn element_beside(&self, id: Option<FragmentId>, is_below: bool) -> Option<FragmentId> {
+    pub(super) fn element_beside(
+        &self,
+        id: Option<FragmentId>,
+        is_below: bool,
+    ) -> Option<FragmentId> {
         let mut rest = &self.blocks[..];
         if let Some(id) = id {
             let index = self.index_of_version(id.block, id.version)?;

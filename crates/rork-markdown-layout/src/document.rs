@@ -101,6 +101,7 @@
 mod anchor;
 mod block;
 mod change;
+mod copy;
 mod elements;
 mod estimate;
 mod first;
@@ -129,6 +130,7 @@ use crate::content::{PartContent, TextElement};
 
 pub use block::{CardInsets, CardKind, Fragment, FragmentMetrics, MeasuredTable};
 pub use change::DocumentUpdate;
+pub use copy::CopiedText;
 pub use first::RecentLayouts;
 pub use install::BlockLayoutResult;
 pub use queue::LayoutJob;

@@ -16,12 +16,14 @@ mod html;
 mod joined;
 mod markdown;
 mod plain;
+mod source;
 
 use std::ops::Range;
 
 use crate::content::{PLAIN_TEXT_PART, TextElement};
 
 pub use plain::{SelectedText, plain_text};
+pub use source::source_range;
 
 use html::HtmlWriter;
 use joined::JoinedRecords;

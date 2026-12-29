@@ -1,0 +1,156 @@
+//! The text of a selection for the clipboard.
+
+use std::cmp::Ordering;
+use std::ops::Range;
+use std::sync::Arc;
+
+use rork_markdown_core::RecordKind;
+
+use super::{DocumentLayout, DocumentText, FragmentId, TextPosition};
+use crate::block_text::BlockText;
+use crate::content::TextElement;
+use crate::excerpt::{self, SelectedText};
+
+/// The selected part of a document, which a host writes in the forms that the clipboard takes.
+///
+/// It keeps the text of its moment, also after the document changed.
+#[derive(Clone, Debug, Default)]
+pub struct CopiedText {
+    elements: Vec<CopiedElement>,
+}
+
+/// An element that a selection reaches.
+#[derive(Clone, Debug)]
+struct CopiedElement {
+    part: u64,
+    is_marker: bool,
+    element: Arc<TextElement>,
+    /// The first element of a table or of a block of code, whose header row or language the others
+    /// need, unless this is that element.
+    first: Option<Arc<TextElement>>,
+    text: Arc<BlockText>,
+    range: Range<u32>,
+}
+
+impl CopiedText {
+    /// Returns the selection as [plain text](excerpt::plain_text).
+    #[must_use]
+    pub fn plain_text(&self) -> String {
+        excerpt::plain_text(&self.selection())
+    }
+
+    /// Returns the selection as [Markdown](excerpt::markdown), which is empty without text.
+    #[must_use]
+    pub fn markdown(&self) -> String {
+        excerpt::source_range(&self.selection()).map_or_else(String::new, |range| {
+            excerpt::markdown(&self.selected_elements(), &range)
+        })
+    }
+
+    /// Returns the selection as [HTML](excerpt::html), or `None` when it has no formatting.
+    #[must_use]
+    pub fn html(&self) -> Option<String> {
+        let range = excerpt::source_range(&self.selection())?;
+        excerpt::html(&self.selected_elements(), &range)
+    }
+
+    fn selection(&self) -> Vec<SelectedText<'_>> {
+        self.elements
+            .iter()
+            .map(|copied| SelectedText {
+                part: copied.part,
+                is_marker: copied.is_marker,
+                element: &copied.element,
+                text: &copied.text,
+                range: copied.range.clone(),
+            })
+            .collect()
+    }
+
+    /// Returns the elements with selected text, where the first element of each table and block of
+    /// code comes before the others.
+    fn selected_elements(&self) -> Vec<&TextElement> {
+        let mut elements: Vec<&TextElement> = Vec::new();
+        for copied in self
+            .elements
+            .iter()
+            .filter(|copied| !copied.range.is_empty())
+        {
+            let is_new = elements
+                .last()
+                .is_none_or(|above| above.block != copied.element.block);
+            let first = copied.first.as_deref().filter(|_| is_new);
+            elements.extend(first);
+            elements.push(&copied.element);
+        }
+        elements
+    }
+}
+
+impl<T> DocumentText<'_, T> {
+    /// Takes the text of a selection for the clipboard, which needs no lines.
+    ///
+    /// The copy is empty when the document no longer has an end of the range.
+    pub fn copied(&mut self, range: &Range<TextPosition>) -> CopiedText {
+        let mut elements = Vec::new();
+        if self.document.position_order(range.start, range.end) != Some(Ordering::Less) {
+            return CopiedText::default();
+        }
+        let mut next = Some(range.start.fragment);
+        while let Some(id) = next {
+            if let Some(text) = self.texts.text(id)
+                && let Some((element, first, is_marker)) = self.document.shown_element(id)
+            {
+                let end = u32::try_from(text.text.len()).unwrap_or(u32::MAX);
+                let start = if id == range.start.fragment {
+                    range.start.offset
+                } else {
+                    0
+                };
+                let end = if id == range.end.fragment {
+                    range.end.offset.min(end)
+                } else {
+                    end
+                };
+                elements.push(CopiedElement {
+                    part: id.block,
+                    is_marker,
+                    element,
+                    first,
+                    text,
+                    range: start.min(end)..end,
+                });
+            }
+            next = Some(id)
+                .filter(|&id| id != range.end.fragment)
+                .and_then(|id| self.document.element_beside(Some(id), true));
+        }
+        CopiedText { elements }
+    }
+}
+
+impl<T> DocumentLayout<T> {
+    /// Returns the element that a fragment shows, or the latest one of an element that is not laid
+    /// out, with the first element of its table or its block of code when that is another one, and
+    /// whether it is the marker beside a card.
+    fn shown_element(
+        &self,
+        id: FragmentId,
+    ) -> Option<(Arc<TextElement>, Option<Arc<TextElement>>, bool)> {
+        let block = &self.blocks[self.index_of_version(id.block, id.version)?];
+        let shown = |index: usize| {
+            let position = index.checked_sub(block.first_fragment);
+            let placed = position.and_then(|position| block.fragments.get(position));
+            let latest = || block.elements.items().get(index);
+            placed
+                .map(|placed| &placed.fragment.element)
+                .or_else(latest)
+                .cloned()
+        };
+        let element = shown(id.element)?;
+        let root = element.records.first().map(|record| record.kind);
+        let needs_first = matches!(root, Some(RecordKind::Table | RecordKind::Code));
+        let first = shown(0).filter(|_| needs_first && id.element > 0);
+        Some((element, first, block.is_marker()))
+    }
+}

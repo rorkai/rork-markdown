@@ -1,0 +1,241 @@
+//! Copies documents as plain text and as Markdown.
+
+mod kept_text;
+mod written_font;
+mod written_platform;
+
+use std::ops::Range;
+
+use rork_markdown_layout::document::{CopiedText, DocumentLayout, DocumentText, TextPosition};
+
+use kept_text::KeptText;
+use written_font::Result;
+use written_platform::{Shown, lay_out};
+
+/// Copies the text of a document from an offset in its first element to an offset in its last one.
+fn copied(layout: &DocumentLayout<Shown>, start: u32, end: Option<u32>) -> Result<String> {
+    let mut kept = KeptText(layout);
+    let mut text = DocumentText::new(layout, &[], &mut kept);
+    let mut range = text.whole_text().ok_or("no text")?;
+    range.start.offset = start;
+    range.end.offset = end.unwrap_or(range.end.offset);
+    Ok(text.copied(&range).plain_text())
+}
+
+#[test]
+fn a_copy_keeps_markers_and_puts_an_empty_line_between_blocks() -> Result {
+    for (markdown, copy) in [
+        (
+            "# Plan\n\nOne *and* two\\\nthree\n\n- One\n- Two\n\n1. First\n2. Second\n\n> Quote\n\n```\na\n\nb\n```",
+            "Plan\n\nOne and two\nthree\n\n•\tOne\n•\tTwo\n\n1.\tFirst\n2.\tSecond\n\nQuote\n\na\n\nb",
+        ),
+        (
+            "- [x] one\n- [ ] $x$\n  - two\n    1. [X] three\n- four",
+            "☑\tone\n☐\t$x$\n◦\ttwo\n☑\tthree\n•\tfour",
+        ),
+        (
+            "1. Open\n   ```\n   a\n   b\n   ```\n   and read.\n2. Done\n\nAfter",
+            "1.\tOpen\na\nb\nand read.\n2.\tDone\n\nAfter",
+        ),
+        (
+            "- [x] a\n  ```\n  b\n  ```\n  c\n- [ ] d",
+            "☑\ta\nb\nc\n☐\td",
+        ),
+        ("1. ```\n   a\n   ```\n2. More", "1.\ta\n2.\tMore"),
+        (
+            "| Name | Law |\n| - | - |\n| a<br>b | $c$ |",
+            "Name\tLaw\na b\t$c$",
+        ),
+        ("Above\n\n---\n\nBelow\n\n***", "Above\n\nBelow"),
+        ("Above\n\n> ***\n> ***\n\nBelow", "Above\n\nBelow"),
+        (
+            "> One\n>\n> ***\n>\n> Two\n>\n> ***\n\nBelow",
+            "One\nTwo\n\nBelow",
+        ),
+        ("---\n\n***", ""),
+        ("> ---\n> ***", ""),
+        ("A ![red *cat*](/a) sleeps", "A red cat sleeps"),
+    ] {
+        assert_eq!(
+            copied(&lay_out(markdown, true, None)?, 0, None)?,
+            copy,
+            "{markdown:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_copied_formula_is_its_source() -> Result {
+    let same = None;
+    for (markdown, copy) in [
+        ("Let $x^2$ and \\(y\\) be.", same),
+        ("$$\nx = 1 \\\\\ny = 2\n$$", same),
+        ("$$x$$\n\n\\[\ny\n\\]", same),
+        ("```math\na\n```", same),
+        ("```math\n\n  \na\n\nb\n\n```", same),
+        ("> ```math\n>\n> a\n> ```", Some("```math\n\na\n```")),
+        ("~~~math\na\n~~~", Some("```math\na\n```")),
+        (
+            "> A \\(b\n> c\\) d\n>\n> $$\n> x\n> $$",
+            Some("A \\(b\nc\\) d\n$$\nx\n$$"),
+        ),
+        ("- One $a$\n- Two $b$", Some("•\tOne $a$\n•\tTwo $b$")),
+        (
+            "- $$x^2$$\n- \\[\n  y\n  \\]",
+            Some("•\t$$x^2$$\n•\t\\[\ny\n\\]"),
+        ),
+    ] {
+        let copy = copy.unwrap_or(markdown);
+        assert_eq!(
+            copied(&lay_out(markdown, true, None)?, 0, None)?,
+            copy,
+            "{markdown:?}"
+        );
+    }
+    for (markdown, copy) in [
+        ("$$\nx + \\fra", same),
+        ("Let \\(x + \\fra", same),
+        ("Let \\(x\n\\fra", same),
+        ("```math\nx\n\\fra", same),
+        ("> $$\n> x\n> \\fra", Some("$$\nx\n\\fra")),
+    ] {
+        let copy = copy.unwrap_or(markdown);
+        assert_eq!(
+            copied(&lay_out(markdown, false, None)?, 0, None)?,
+            copy,
+            "{markdown:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_copy_starts_and_ends_where_the_selection_does() -> Result {
+    let cases: [(&str, Range<u32>, &str); 7] = [
+        ("- [x] one\n- two", 1..2, "one\n•\t"),
+        ("> ***\n>\n> Two", 1..5, "Two"),
+        ("> ***\n>\n> Two", 0..1, ""),
+        ("Let $a + b$ be", 6..8, "$a + b$"),
+        ("| a<br>b |\n| - |", 0..3, "a\nb"),
+        ("| a<br>b | c |\n| - | - |", 0..5, "a b\tc"),
+        ("| a<br>b | c |\n| - | - |", 2..3, "b"),
+    ];
+    for (markdown, range, copy) in cases {
+        let layout = lay_out(markdown, true, None)?;
+        assert_eq!(
+            copied(&layout, range.start, Some(range.end))?,
+            copy,
+            "{markdown:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Returns the copy of the first place where a document shows `selection`, or of the whole document.
+///
+/// A line feed stands between two elements.
+fn copy_of(markdown: &str, selection: Option<&str>, is_finished: bool) -> Result<CopiedText> {
+    let layout = lay_out(markdown, is_finished, None)?;
+    let mut shown: Vec<(u16, TextPosition)> = Vec::new();
+    for place in layout.fragments(0.0..f64::INFINITY) {
+        let laid_out = place.fragment.value.0.as_ref().ok_or("no layout")?;
+        let units = laid_out.text.text.iter().copied().chain([0x0A]);
+        shown.extend(units.zip(0..).map(|(unit, offset)| {
+            let fragment = place.id;
+            (unit, TextPosition { fragment, offset })
+        }));
+    }
+    let selection: Option<Vec<u16>> = selection.map(|text| text.encode_utf16().collect());
+    let (start, length) = match &selection {
+        Some(selection) => {
+            let units: Vec<u16> = shown.iter().map(|(unit, _)| *unit).collect();
+            let found = units
+                .windows(selection.len())
+                .position(|part| part == selection);
+            let found = found.ok_or_else(|| String::from_utf16_lossy(&units))?;
+            (found, selection.len())
+        }
+        None => (0, shown.len() - 1),
+    };
+    let mut kept = KeptText(&layout);
+    let mut text = DocumentText::new(&layout, &[], &mut kept);
+    Ok(text.copied(&(shown[start].1..shown[start + length].1)))
+}
+
+#[test]
+fn a_copy_as_markdown_gives_the_selected_text_with_its_formatting() -> Result {
+    let table = "| Name | Price |\n| - | - |\n| *a* | 85 |\n| b | |";
+    for (markdown, selection, copy) in [
+        ("One **bold word** two", "word", "**word**"),
+        ("One **bold word** two", "bold ", "**bold**"),
+        ("a \\* b \\* c", "* b *", "\\* b \\*"),
+        ("## Long title", "title", "title"),
+        ("## Long title\n\nText", "title\nText", "## title\n\nText"),
+        (
+            "- a\n- > one\n  > two\n  >\n  > three",
+            "one\u{2028}two",
+            "one\ntwo",
+        ),
+        (
+            "3. one\n4. two\n   - deep\n5. three",
+            "wo\n◦\tdeep\n5.\tth",
+            "4. wo\n   - deep\n5. th",
+        ),
+        (
+            "```swift\nlet a = 1\n\nlet b = 2\nlet c = 3\n```",
+            "a = 1\n\u{200B}\nlet b",
+            "```swift\na = 1\n\nlet b\n```",
+        ),
+        (
+            "See https://example.com/_a_b",
+            "com/_a",
+            "[com/\\_a](https://example.com/_a_b)",
+        ),
+        (
+            "![a cat](none) and $x + y$",
+            "cat and \u{2066}x",
+            "![a cat](none) and $x + y$",
+        ),
+        ("- $$x$$", "\u{2066}x\u{2069}", "$$\nx\n$$"),
+        (
+            table,
+            "85\nb",
+            "| Name | Price |\n| --- | --- |\n|  | 85 |\n| b |  |",
+        ),
+        (table, "85", "85"),
+        (table, "b\t", "| Name | Price |\n| --- | --- |\n| b |  |"),
+        (
+            "| A | B |\n| - | - |\n| one | |\n| two | |",
+            "\t\ntwo",
+            "| A | B |\n| --- | --- |\n|  |  |\n| two |  |",
+        ),
+        ("> # A $x$\n>\n> Next", "A \u{2066}x\u{2069}", "# A $x$"),
+    ] {
+        let copied = copy_of(markdown, Some(selection), true)?;
+        assert_eq!(copied.markdown(), copy, "{markdown:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_copy_of_text_that_arrives_leaves_out_what_does_not_show() -> Result {
+    for (markdown, copy) in [
+        ("One **bold ", "One **bold**"),
+        ("- [x] Bread\n  - [ ] ", "- [x] Bread\n  - [ ]"),
+        ("The area\n\n$$\n", "The area"),
+        ("The sum $a + b", "The sum"),
+        ("Read **[the guide", "Read"),
+    ] {
+        assert_eq!(
+            copy_of(markdown, None, false)?.markdown(),
+            copy,
+            "{markdown:?}"
+        );
+    }
+    let copied = copy_of("**bold** text", Some("ld te"), true)?;
+    assert_eq!(copied.html().as_deref(), Some("<strong>ld</strong> te"));
+    assert_eq!(copy_of("plain", None, true)?.html(), None);
+    assert_eq!(copy_of("---", None, true)?.plain_text(), "");
+    Ok(())
+}

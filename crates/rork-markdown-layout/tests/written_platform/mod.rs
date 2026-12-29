@@ -131,7 +131,7 @@ impl font_state::Host for NoOtherFonts {
 }
 
 /// The platform, which can put the cells of every table at some places.
-struct Platform {
+pub struct Platform {
     state: Arc<FontState>,
     fonts: Fonts,
     cells: Option<Arc<[CellPlacement]>>,
@@ -192,30 +192,29 @@ impl ElementHost for Platform {
     }
 }
 
-/// Lays out a document that is 100 points wide, with the cells of its tables at `cells`.
-///
-/// The text of an unfinished document can go on, as after a formula without its closing delimiter.
-/// Each formula shows its source, because the font has no `MATH` table.
-pub fn lay_out(
-    markdown: &str,
-    is_finished: bool,
-    cells: Option<&[CellPlacement]>,
-) -> Result<DocumentLayout<Shown>> {
-    let state = FontState::new();
-    state.add_font(font_with(None)?);
-    let state = Arc::new(state);
-    let mut platform = Platform {
-        fonts: Fonts(Arc::clone(&state)),
-        state,
-        cells: cells.map(Arc::from),
-    };
+impl Platform {
+    /// Creates the platform, which puts the cells of every table at `cells`.
+    pub fn new(cells: Option<&[CellPlacement]>) -> Result<Self> {
+        let state = FontState::new();
+        state.add_font(font_with(None)?);
+        let state = Arc::new(state);
+        Ok(Self {
+            fonts: Fonts(Arc::clone(&state)),
+            state,
+            cells: cells.map(Arc::from),
+        })
+    }
+}
+
+/// Returns the style of every document.
+pub fn document_style() -> Arc<DocumentStyle> {
     let text = TextMetrics {
         point_size: 10.0,
         line_height: 10.0,
         paragraph_spacing: 6.0,
         block_spacing: 6.0,
     };
-    let style = DocumentStyle {
+    Arc::new(DocumentStyle {
         body: text,
         table: text,
         quoted_table: text,
@@ -231,7 +230,19 @@ pub fn lay_out(
         code_header_baseline: None,
         drawing_shift: 0.0,
         point_length: 1.0,
-    };
+    })
+}
+
+/// Lays out a document that is 100 points wide, with the cells of its tables at `cells`.
+///
+/// The text of an unfinished document can go on, as after a formula without its closing delimiter.
+/// Each formula shows its source, because the font has no `MATH` table.
+pub fn lay_out(
+    markdown: &str,
+    is_finished: bool,
+    cells: Option<&[CellPlacement]>,
+) -> Result<DocumentLayout<Shown>> {
+    let mut platform = Platform::new(cells)?;
     let mut parser = Parser::with_math(MathDelimiters::ALL);
     let _ = parser.push(markdown.as_bytes());
     if is_finished {
@@ -239,7 +250,7 @@ pub fn lay_out(
     }
     let mut content = DocumentContent::new();
     let change = content.update(&mut parser);
-    let mut layout = DocumentLayout::new(100.0, Arc::new(style));
+    let mut layout = DocumentLayout::new(100.0, document_style());
     let mut elements = ElementLayouts::new(&mut platform);
     layout.apply(&content, &change, false, true, &mut elements);
     while let Some(job) = layout.take_job(&mut elements) {
