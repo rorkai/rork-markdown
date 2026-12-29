@@ -226,7 +226,11 @@ fn a_selection_covers_only_the_shown_heights_and_marks_its_ends() -> Result {
         [first_line, second, last]
     );
     assert_eq!(areas(without_end, all.clone()), [first, second, last_line]);
-    let whole = areas(TextSelection::default(), all);
+    let without_ends = TextSelection {
+        start: None,
+        end: None,
+    };
+    let whole = areas(without_ends, all);
     assert_eq!(whole, [first_line, second, last_line]);
     for selection in [selection, without_start, without_end] {
         assert_eq!(text.whole_characters(&selection), Some(selection));
@@ -445,6 +449,21 @@ fn a_point_that_is_not_finite_finds_nothing() -> Result {
         let below = text.caret_below(first, number).ok_or("no line")?;
         assert_eq!(text.caret_above(below, -1000.0), Some(first));
         assert_eq!(text.selection_areas(&whole, number..number), []);
+    }
+    Ok(())
+}
+
+/// The formula lies between the offsets 2 and 7 of the first text.
+#[test]
+fn a_selection_without_text_gets_none_from_the_character_around_it() -> Result {
+    for (markdown, offset, kept) in [("a $x+y$ b", 4, 2), ("ae\u{301}", 2, 1), ("aaa", 2, 2)] {
+        let layout = lay_out(markdown, true, None)?;
+        let mut kept_text = KeptText(&layout);
+        let mut text = DocumentText::new(&layout, &[], &mut kept_text);
+        let place = caret(&layout, 0, offset)?.position;
+        let whole = text.whole_characters(&(place..place).into());
+        let expected = caret(&layout, 0, kept)?.position;
+        assert_eq!(whole, Some((expected..expected).into()), "{markdown:?}");
     }
     Ok(())
 }

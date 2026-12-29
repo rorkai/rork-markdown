@@ -5,11 +5,11 @@
 //! can start inside bold text or below the header row of its table, and would then mean something
 //! else. Plain text is written from the text that the elements show.
 //!
-//! For Markdown and HTML, a selection is the elements that it touches, in the order of the document, with a range of
-//! UTF-16 offsets in the source. The first element of a table or a code block always comes with the
-//! others of its block, because only that element holds the header row or the language. The range
-//! holds the marker of a list item if it holds the start of the item. The work grows with the
-//! length of the elements and with the depth of their lists and quotes.
+//! For Markdown and HTML, a selection is the elements that it touches, in the order of the
+//! document, with a range of UTF-16 offsets in the source. The first element of a table or a code
+//! block always comes with the others of its block, because only that element holds the header row
+//! or the language. The range holds the marker of a list item if it holds the start of the item.
+//! The work grows with the length of the elements and with the depth of their lists and quotes.
 
 mod escape;
 mod html;

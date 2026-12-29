@@ -7,7 +7,7 @@ mod written_platform;
 use std::ops::Range;
 
 use rork_markdown_layout::document::Frame;
-use rork_markdown_layout::element_geometry::ElementGeometry;
+use rork_markdown_layout::element_geometry::{ElementGeometry, SelectionArea};
 use rork_markdown_layout::font_state::CellPlacement;
 use rork_markdown_layout::geometry::{Affinity, Position};
 
@@ -81,6 +81,35 @@ fn the_end_of_a_wrapped_line_and_the_start_of_the_next_are_two_places() -> Resul
         assert_eq!(wrapped, [(25.0, 0.0, 100.0, 10.0), (0.0, 10.0, 10.0, 20.0)]);
         assert_eq!(areas(geometry, 5..20), [(25.0, 0.0, 100.0, 10.0)]);
         assert_eq!(areas(geometry, 5..5), []);
+    })
+}
+
+/// The text has two lines of 20 characters and one of 3, and both ends are on lines of their own.
+#[test]
+fn a_selection_has_areas_only_on_the_lines_that_show() -> Result {
+    with_element(
+        "aaaaaaaaa aaaaaaaaa aaaaaaaaa aaaaaaaaa aaa",
+        None,
+        |geometry| {
+            let shown = |heights: Range<f64>| -> Vec<_> {
+                let areas = geometry.selection_areas(&(5..42), &heights);
+                let ends =
+                    |area: &SelectionArea| (area.line, area.contains_start, area.contains_end);
+                areas.iter().map(ends).collect()
+            };
+            assert_eq!(shown(2.0..8.0), [(0, true, false)]);
+            assert_eq!(shown(12.0..18.0), [(1, false, false)]);
+            assert_eq!(shown(22.0..28.0), [(2, false, true)]);
+        },
+    )
+}
+
+/// The first line ends inside the formula, which lies between the offsets 16 and 25.
+#[test]
+fn a_line_holds_all_of_a_formula_that_wraps() -> Result {
+    with_element("aaaaaaaaa aaaaa $aa + aa$ aa", None, |geometry| {
+        assert_eq!(geometry.line_range(after(0)), Some(0..25));
+        assert_eq!(geometry.line_range(after(28)), Some(16..28));
     })
 }
 

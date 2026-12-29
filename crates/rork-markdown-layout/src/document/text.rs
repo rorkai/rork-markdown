@@ -47,7 +47,7 @@ pub struct TextPosition {
 /// A selection can go on in another document. The end on that side is then `None`, and the selection
 /// covers all text up to that edge of this document, also the text that arrives there later. A
 /// selection inside one document has both ends, as `(start..end).into()` gives them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextSelection {
     /// Where the selection starts, or `None` when it starts above the document.
     pub start: Option<TextPosition>,
@@ -304,6 +304,8 @@ impl<'a, T> DocumentText<'a, T> {
 
     /// Returns a selection that holds each character and each formula that it touches as a whole, or
     /// `None` when the document no longer has an end that lies inside it.
+    ///
+    /// A selection without text stays without text. Inside a character, it moves to its start.
     pub fn whole_characters(&mut self, selection: &TextSelection) -> Option<TextSelection> {
         if !self.has_ends(selection) {
             return None;
@@ -324,7 +326,8 @@ impl<'a, T> DocumentText<'a, T> {
             Some(TextPosition { offset, ..position })
         };
         let mut moved = *selection;
-        for (end, is_end) in [(&mut moved.start, false), (&mut moved.end, true)] {
+        let has_text = selection.start != selection.end;
+        for (end, is_end) in [(&mut moved.start, false), (&mut moved.end, has_text)] {
             if let Some(position) = end {
                 *position = edge(*position, is_end)?;
             }

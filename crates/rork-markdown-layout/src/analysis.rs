@@ -151,8 +151,8 @@ impl std::error::Error for Error {}
 /// are written without spaces between words, such as Thai, Lao, Khmer and Burmese, which takes a
 /// dictionary.
 ///
-/// An [`Analyzer`] and the [`TextUnits`](crate::text_units::TextUnits) of a text call it on the thread that they
-/// run on, and several threads can call it at the same time.
+/// An [`Analyzer`] and the [`TextUnits`](crate::text_units::TextUnits) of a text call it on the
+/// thread that they run on, and several threads can call it at the same time.
 pub trait BreakIterator: Send + Sync {
     /// Adds to `breaks`, which is empty, the byte offsets in `text` where a line can start, in
     /// increasing order.

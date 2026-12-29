@@ -3,9 +3,9 @@
 //!
 //! A character is a grapheme cluster. The rules of UAX #29 say where words start and end, and a word
 //! here also has a letter or a digit. A formula is one character and one word, whatever stands
-//! beside it, because the letters of its source are not what the reader sees. Six languages write no spaces between words. For Thai, Lao, Khmer,
-//! Burmese, Chinese and Japanese, the platform's [`BreakIterator`] finds the words with its
-//! dictionaries.
+//! beside it, because the letters of its source are not what the reader sees. Six languages write
+//! no spaces between words. For Thai, Lao, Khmer, Burmese, Chinese and Japanese, the platform's
+//! [`BreakIterator`] finds the words with its dictionaries.
 
 use std::fmt;
 use std::ops::Range;

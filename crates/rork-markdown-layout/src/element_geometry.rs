@@ -189,6 +189,9 @@ impl<'a> ElementGeometry<'a> {
 
     /// Returns the text on the line that the caret of a position lies on, without the character that
     /// ends the line, or `None` without lines.
+    ///
+    /// A formula that wraps lies on several lines, and the range holds all of it, as it does for a
+    /// grapheme cluster that is longer than a line.
     #[must_use]
     pub fn line_range(&self, position: Position) -> Option<Range<u32>> {
         let line = self.line_of(position)?;
@@ -197,7 +200,11 @@ impl<'a> ElementGeometry<'a> {
         let next = Some(line + 1).filter(|next| stack.lines.contains(next));
         let end = next.map_or(stack.text.end, |next| self.lines()[next].text_start);
         let ends_line = end > start && self.ends_line(end - 1);
-        Some(start..if ends_line { end - 1 } else { end })
+        let end = if ends_line { end - 1 } else { end };
+        let character = |offset| self.units.character_with(offset);
+        let start = character(start).map_or(start, |held| held.start);
+        let held = character(end).filter(|held| held.start < end);
+        Some(start..held.map_or(end, |held| held.end))
     }
 
     /// Returns the line below another one, or above it, or `None` where the element or the cell of
@@ -531,6 +538,9 @@ impl<'a> ElementGeometry<'a> {
     }
 
     /// Returns the parts of a selection on the shown lines of one paragraph.
+    ///
+    /// The geometry of a paragraph also returns the lines of the two ends when they do not show, and
+    /// those are left out here.
     fn parts_of(
         &self,
         index: usize,
@@ -575,6 +585,9 @@ impl<'a> ElementGeometry<'a> {
             .into_iter()
             .filter_map(|selected| {
                 let middle = selected.rect.y + selected.rect.height / 2.0;
+                if middle >= last.2 {
+                    return None;
+                }
                 let next = rows.partition_point(|row| row.1 <= middle);
                 let &(line, ..) = rows.get(next.checked_sub(1)?)?;
                 let left = f64::from(selected.rect.x) + lines[line].x_offset;
