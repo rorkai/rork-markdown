@@ -476,7 +476,7 @@ An app that draws behind the system bars gives its scrolling view padding at the
 
 A paragraph with more than 8,192 UTF-16 code units of source takes too long for one frame, so its place stays empty until its job is done. On emulators with Android 14 and 16, where jobs took 4 and 12 times as long as usual, no frame of a fling, a far jump or a turn had an empty place in a text with paragraphs of 2,500 or 5,000 characters. With paragraphs of 20,000 characters, a far jump left it empty for 16 frames or more (2026-12-27). The limit of 8,192 comes from these emulators too, and a slow phone can need a lower one.
 
-The view does not do everything yet. In a scrolling layout of Jetpack Compose, the text on the screen moves when text above it gets another height. An image shows its alternative text. A table or a formula that scrolls sideways has no scroll bar and does not stretch at its ends. TalkBack cannot read the text, and a reader cannot select it.
+The view does not do everything yet. In a scrolling layout of Jetpack Compose, the text on the screen moves when text above it gets another height. An image shows its alternative text. A table or a formula that scrolls sideways has no scroll bar and does not stretch at its ends. TalkBack cannot read the text.
 
 ## Selection, hit testing and accessibility
 
@@ -489,6 +489,8 @@ A selection has rules of its own in the core too, so that it covers and copies t
 A selection can go on in the document above or below, as it can in a list of documents. It then has no end on that side, and it covers all text up to the edge of the document, also the text that arrives there later. The copy of such a document keeps the marks of its blocks even when it has only one. `> Later` between two other documents is copied as `> Later`, while the same block selected alone gives `Later`, which pastes into a line.
 
 A platform need not keep the lines of a document for this. `DocumentText` asks for the lines of an element only when a selection or a caret reaches it, so a platform can lay the element out again at that moment. A copy of a whole document takes only the texts of its elements, without a line of any of them.
+
+On Android, a selection works as in a `TextView`. A long press or a double tap selects a word or a whole link, and the reader then goes on with the same finger or drags one of the two handles. A mouse selects by dragging. A finger that rests at the edge of the screen scrolls the views around the text. The selection ends with a tap, the back gesture, a copy or another text, and when another view takes the focus. Text that arrives after it leaves it alone.
 
 VoiceOver reads a document through elements that the document owns and keeps. An element's identity follows the block and the paragraph it reads, so it survives appends and new layouts. The document updates an element's text and frame in place, and VoiceOver keeps its place while text streams in. The elements follow the rules of [Engineering.md](Engineering.md#accessibility).
 
