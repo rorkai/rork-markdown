@@ -52,6 +52,12 @@ pub fn source_range(selection: &[SelectedText<'_>]) -> Option<Range<u32>> {
     (start < end).then_some(start..end)
 }
 
+/// Returns the offset in the source that each code unit of the text of an element comes from, as
+/// [`SourceOffsets`] describes.
+pub(crate) fn source_offsets(element: &SelectedText<'_>) -> Vec<i64> {
+    SourceOffsets::new(element).sources
+}
+
 /// The offset in the source that each code unit of a text comes from.
 ///
 /// The offsets never decrease. The marker of a list item comes from the start of the item, as does

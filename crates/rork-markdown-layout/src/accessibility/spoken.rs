@@ -50,11 +50,8 @@ pub fn spoken_text(
     for Mark {
         range: marked,
         kind,
-    } in marks(text)
+    } in marks(text, range)
     {
-        if marked.end <= start || marked.start >= range.end {
-            continue;
-        }
         let run = match kind {
             MarkKind::Heading { .. } | MarkKind::Link { .. } => continue,
             MarkKind::Formula(index) => {

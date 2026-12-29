@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use super::marks::{Mark, MarkKind, marks};
+use super::marks::{Mark, MarkKind, images_in, marks};
 use crate::block_text::{BlockText, TextMarkerKind};
 use crate::content::{PartContent, TextElement};
 use crate::excerpt::SelectedText;
@@ -96,7 +96,7 @@ pub fn parts(element: &TextElement, text: &BlockText) -> Vec<AccessibilityPart> 
         end: 0,
         paragraph: (0, 0),
     };
-    let mut marks = marks(text).into_iter().peekable();
+    let mut marks = marks(text, &(0..length(text))).into_iter().peekable();
     for section in sections(element, text) {
         let first = cutter.parts.len();
         cutter.start(&section);
@@ -299,10 +299,10 @@ impl Cutter<'_> {
 
     /// Returns whether a range of only silent characters has an image with an alternative text.
     fn has_words(&self, range: &Range<u32>) -> bool {
-        let mut images = self.whole.text.attachments.iter();
-        images.any(|image| {
-            range.contains(&image.offset) && !self.whole.alternative_text(image).is_empty()
-        })
+        let images = &self.whole.text.attachments[images_in(self.whole.text, range)];
+        images
+            .iter()
+            .any(|image| !self.whole.alternative_text(image).is_empty())
     }
 }
 

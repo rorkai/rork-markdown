@@ -5,12 +5,13 @@ use std::sync::Arc;
 
 use rork_markdown_core::{Block as CoreBlock, Record, RecordKind};
 
-use super::parts::{AccessibilityKind, AccessibilityPart, parts, slice};
+use super::marks::images_in;
+use super::parts::{AccessibilityKind, AccessibilityPart, characters, parts, slice};
 use super::words::{FormulaLanguage, WordCounts};
 use crate::block_text::BlockText;
 use crate::content::{PART_BLOCK_BITS, PartContent, TextElement};
 use crate::document::{DocumentLayout, FragmentId, LaidOutText};
-use crate::excerpt::SelectedText;
+use crate::excerpt::{SelectedText, source_offsets};
 
 /// How many rows of a table tell the language of a document without other text. One row often has
 /// too few words for that.
@@ -72,7 +73,8 @@ pub enum AccessibilityContainerKind {
 ///
 /// The number of a part stands for one text. While text arrives at the end, a part keeps its number,
 /// also as its own text grows. After a text that starts over, the parts whose text is the same as
-/// before keep their numbers in the order that they had, and every other part gets a new one. A
+/// before keep their numbers in the order that they had, unless several parts read the same and
+/// nobody can tell which is which. Every other part gets a new one. A
 /// paragraph that turned into a table, or that an edit changed, is therefore gone with its number.
 /// `update` then names the part in its place, so that a host can move the focus there and have it
 /// read. The focus never jumps to other text without a word.
@@ -102,27 +104,16 @@ struct Fragment {
 #[derive(Clone, Debug)]
 struct NumberedPart {
     element: AccessibilityElement,
-    /// What tells the part from the others of its fragment while text arrives.
-    name: Name,
+    /// A hash of what tells the part from the others of its fragment while text arrives.
+    ///
+    /// That is its kind and its place in the source, which no text behind it can move. The place in
+    /// the shown text can move, because the definition of a link makes the text of the link shorter.
+    /// The first part of a paragraph has the place of the paragraph, whose marks can still turn into
+    /// formatting. A cell has its column, and a link also has its address.
+    name: u64,
     /// A hash of the text and the kind, which finds the part after a text that starts over.
     text_hash: u64,
 }
-
-/// What names a part in its fragment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Name {
-    kind: u8,
-    /// The column of a cell, or the start of any other part. The first text or formula has
-    /// [`FIRST`] in place of its start, because the marker before it can still change. The start of
-    /// every other part stays, because text only arrives behind it.
-    place: u32,
-    /// A hash of the address of a link. Text that arrives can give a link another address, and then
-    /// it is another link.
-    address: u64,
-}
-
-/// The place of the first text or formula of a fragment.
-const FIRST: u32 = u32::MAX;
 
 /// The number of a part until it gets its own.
 const UNNUMBERED: u32 = u32::MAX;
@@ -252,21 +243,19 @@ impl AccessibilityTree {
             is_row: !text.cells.is_empty(),
             part_count: parts.len(),
         });
-        let mut next = first;
-        let mut is_first = true;
+        let known = Places::new(gone[first..].iter().map(|part| part.name).collect());
+        let whole = SelectedText::whole(element, text);
+        let sources = source_offsets(&whole);
+        let mut paragraph = None;
         for part in parts {
-            let name = Name::new(&part, element, &mut is_first);
-            let mut places = (next..gone.len()).chain(first..next);
-            let found = places.find(|&place| {
-                gone[place].name == name && gone[place].element.number != UNNUMBERED
-            });
+            let name = name(&part, element, &sources, &mut paragraph);
+            let found = known.find(name, 0).map(|found| first + found);
             let number = found.map_or(UNNUMBERED, |found| {
-                next = found + 1;
                 std::mem::replace(&mut gone[found].element.number, UNNUMBERED)
             });
             self.parts.push(NumberedPart {
                 name,
-                text_hash: text_hash(&part, element, text),
+                text_hash: text_hash(&part, &whole),
                 element: AccessibilityElement {
                     number,
                     fragment: id,
@@ -282,33 +271,48 @@ impl AccessibilityTree {
 
     /// Gives the parts without a number those of earlier parts with the same text.
     ///
-    /// The parts at the end of the document match first, so an insertion of text that the document
-    /// already has moves no number to it.
+    /// The parts at both ends of the change match first, and then those whose text comes only once
+    /// before and only once now. From each of these, the match goes on to the parts beside it. A text
+    /// that comes more often and has no match beside it gets a new number, because nobody can tell
+    /// which of the parts it was.
     fn find_moved_parts(&mut self, gone: &[NumberedPart]) {
         let new = self.parts.iter_mut();
         let mut new: Vec<&mut NumberedPart> = new
             .filter(|part| part.element.number == UNNUMBERED)
             .collect();
-        let mut end = gone.len();
-        while let Some(part) = new.last_mut()
-            && let Some(known) = end.checked_sub(1)
-            && gone[known].text_hash == part.text_hash
-        {
-            part.element.number = gone[known].element.number;
-            new.pop();
-            end = known;
-        }
-        if new.is_empty() || end == 0 {
+        if new.is_empty() || gone.is_empty() {
             return;
         }
-        let places = Places::new(gone[..end].iter().map(|part| part.text_hash).collect());
-        let mut next = 0;
-        for part in new {
-            let found = places.find(part.text_hash, next);
-            if let Some(found) = found {
-                part.element.number = gone[found].element.number;
-                next = found + 1;
+        let before: Vec<u64> = gone.iter().map(|part| part.text_hash).collect();
+        let now: Vec<u64> = new.iter().map(|part| part.text_hash).collect();
+        let is_same = |(before, now): &(&u64, &u64)| before == now;
+        let pairs = before.iter().rev().zip(now.iter().rev());
+        let end = pairs.take_while(is_same).count();
+        let (before, now) = (
+            Places::new(before[..before.len() - end].to_vec()),
+            Places::new(now[..now.len() - end].to_vec()),
+        );
+        let mut take = |new_place: usize, known: usize| {
+            new[new_place].element.number = gone[known].element.number;
+        };
+        for from_end in 1..=end {
+            take(now.values.len() + end - from_end, gone.len() - from_end);
+        }
+        let mut next = (0, 0);
+        for (place, &hash) in now.values.iter().enumerate() {
+            let goes_on = place == next.0 && before.values.get(next.1) == Some(&hash);
+            let only = before.only(hash).filter(|_| now.only(hash).is_some());
+            let found = if goes_on { Some(next.1) } else { only };
+            let Some(found) = found.filter(|&found| found >= next.1) else {
+                continue;
+            };
+            take(place, found);
+            let above = now.values[next.0..place].iter().rev();
+            let pairs = above.zip(before.values[next.1..found].iter().rev());
+            for back in 1..=pairs.take_while(is_same).count() {
+                take(place - back, found - back);
             }
+            next = (place + 1, found + 1);
         }
     }
 
@@ -427,6 +431,12 @@ impl Places {
         let mut places = same.map(|&(_, place)| place as usize);
         places.find(|&place| self.values[place] == value)
     }
+
+    /// Returns the place of a value that stands in the list only once.
+    fn only(&self, value: u64) -> Option<usize> {
+        let place = self.find(value, 0)?;
+        self.find(value, place + 1).is_none().then_some(place)
+    }
 }
 
 fn lower_half(value: u64) -> u32 {
@@ -509,34 +519,47 @@ const CELL: u8 = 4;
 const LIST: u8 = 5;
 const TABLE: u8 = 6;
 
-impl Name {
-    /// Returns the name of a part, where `is_first` tells whether no text and no formula came
-    /// before it.
-    fn new(part: &AccessibilityPart, element: &TextElement, is_first: &mut bool) -> Self {
-        let mut place = part.range.start;
-        let mut address = 0;
-        let kind = match part.kind {
-            AccessibilityKind::Text => TEXT,
-            AccessibilityKind::Formula => FORMULA,
-            AccessibilityKind::Link { destination } => {
-                address = hash(LINK, address_of(element, Some(destination)), &[]);
-                LINK
+/// Returns the [`name`](NumberedPart::name) of a part.
+///
+/// `sources` are the places in the source of each code unit of the text. `paragraph` is the start of
+/// the paragraph of the text or the formula before the part.
+fn name(
+    part: &AccessibilityPart,
+    element: &TextElement,
+    sources: &[i64],
+    paragraph: &mut Option<u32>,
+) -> u64 {
+    let source_at = |offset: u32| sources.get(offset as usize).copied().unwrap_or(0);
+    let mut place = source_at(part.range.start);
+    let mut destination = None;
+    let kind = match part.kind {
+        AccessibilityKind::Text | AccessibilityKind::Formula => {
+            let start = part.copied.as_ref().map_or(0, |copied| copied.start);
+            if paragraph.replace(start) != Some(start) {
+                let before = start.checked_sub(1).map(|before| source_at(before) + 1);
+                place = before.unwrap_or_else(|| element.text_start.into());
             }
-            AccessibilityKind::Image => IMAGE,
-            AccessibilityKind::Cell { column, .. } => {
-                place = column;
-                CELL
+            if part.kind == AccessibilityKind::Text {
+                TEXT
+            } else {
+                FORMULA
             }
-        };
-        if kind <= FORMULA && std::mem::replace(is_first, false) {
-            place = FIRST;
         }
-        Self {
-            kind,
-            place,
-            address,
+        AccessibilityKind::Link { destination: link } => {
+            destination = Some(link);
+            LINK
         }
-    }
+        AccessibilityKind::Image => IMAGE,
+        AccessibilityKind::Cell { column, .. } => {
+            place = column.into();
+            CELL
+        }
+    };
+    hash(
+        kind,
+        address_of(element, destination),
+        &[place.cast_unsigned()],
+    )
 }
 
 fn address_of(element: &TextElement, destination: Option<u32>) -> &[u8] {
@@ -547,9 +570,8 @@ fn address_of(element: &TextElement, destination: Option<u32>) -> &[u8] {
 /// Returns a hash of what the part reads and of its kind.
 ///
 /// It leaves out the number of a list item, which changes when an item above it goes.
-fn text_hash(part: &AccessibilityPart, element: &TextElement, text: &BlockText) -> u64 {
-    let mut units = slice(text, &part.range);
-    let words;
+fn text_hash(part: &AccessibilityPart, whole: &SelectedText<'_>) -> u64 {
+    let mut units = slice(whole.text, &part.range);
     let mut column = 0;
     let (kind, destination) = match part.kind {
         AccessibilityKind::Text => {
@@ -561,15 +583,7 @@ fn text_hash(part: &AccessibilityPart, element: &TextElement, text: &BlockText) 
         }
         AccessibilityKind::Formula => (FORMULA, None),
         AccessibilityKind::Link { destination } => (LINK, Some(destination)),
-        AccessibilityKind::Image => {
-            let images = &text.attachments;
-            let image = images.partition_point(|image| image.offset < part.range.start);
-            if let Some(image) = images.get(image) {
-                words = SelectedText::whole(element, text).alternative_text(image);
-                units = &words;
-            }
-            (IMAGE, None)
-        }
+        AccessibilityKind::Image => (IMAGE, None),
         AccessibilityKind::Cell {
             column: index,
             destination,
@@ -578,10 +592,16 @@ fn text_hash(part: &AccessibilityPart, element: &TextElement, text: &BlockText) 
             (CELL, destination)
         }
     };
-    let words = String::from_utf16_lossy(units);
-    let address = address_of(element, destination);
-    let numbers = [column.into(), hash(kind, address, &[])];
-    hash(kind, words.as_bytes(), &numbers)
+    let mut words = String::from_utf16_lossy(units);
+    for image in &whole.text.attachments[images_in(whole.text, &part.range)] {
+        words.extend(characters(&whole.alternative_text(image)));
+    }
+    let address = address_of(whole.element, destination);
+    hash(
+        kind,
+        words.as_bytes(),
+        &[column.into(), hash(kind, address, &[])],
+    )
 }
 
 fn hash(kind: u8, text: &[u8], numbers: &[u64]) -> u64 {

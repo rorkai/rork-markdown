@@ -363,6 +363,58 @@ fn an_item_that_turns_into_a_table_gives_the_focus_to_its_number_or_to_the_table
     Ok(())
 }
 
+/// The definition makes the text before the formulas five characters shorter, so the second formula
+/// then stands right where the first one stood.
+#[test]
+fn a_formula_keeps_its_number_when_the_text_before_it_gets_shorter() -> Result {
+    let mut read = Read::new("[label][a] $x$  $y$\n\n", false)?;
+    let before = read.numbers();
+    read.push("[a]: /url", true);
+    let words = |word: &str| (word.to_owned(), word.to_owned());
+    let text = ("[label][a]".to_owned(), "label".to_owned());
+    let kept = kept(&before, &read.numbers());
+    assert_eq!(kept, [text, words("{x}"), words("{y}")]);
+    Ok(())
+}
+
+/// An image in a text is one character there, whatever its alternative text says.
+#[test]
+fn a_text_whose_image_says_something_else_gets_another_number() -> Result {
+    let mut read = Read::new("See ![a boat](/a)\n\n[![a gull](/b)](/c)", true)?;
+    let before = read.numbers();
+    read.replace("See ![a train](/a)\n\n[![a crow](/b)](/c)");
+    assert_eq!(kept(&before, &read.numbers()), []);
+    Ok(())
+}
+
+/// Two parts can read the same, and a number then goes to neither unless the parts beside it tell
+/// which one it is.
+#[test]
+fn a_part_that_reads_the_same_as_another_takes_no_number_from_it() -> Result {
+    let mut read = Read::new("A\n\nB\n\nC", true)?;
+    let before = read.numbers();
+    read.replace("B\n\nA\n\nB\n\nD");
+    let now = read.numbers();
+    assert_eq!((now[1].0, now[2].0), (before[0].0, before[1].0));
+    let mut read = Read::new("A\n\nB\n\nC", true)?;
+    let before = read.numbers();
+    read.replace("B\n\nX\n\nB\n\nD");
+    assert_eq!(kept(&before, &read.numbers()), []);
+
+    let mut read = Read::new("Yes\n\nOne\n\nYes\n\nTwo\n\nEnd", true)?;
+    let before = read.numbers();
+    read.replace("New\n\nYes\n\nTwo\n\nOther");
+    let now = read.numbers();
+    assert_eq!((now[1].0, now[2].0), (before[2].0, before[3].0));
+
+    let mut read = Read::new("Yes\n\nYes", true)?;
+    let before = read.numbers();
+    read.replace("New\n\nYes\n\nYes");
+    let now = read.numbers();
+    assert_eq!((now[1].0, now[2].0), (before[0].0, before[1].0));
+    Ok(())
+}
+
 /// The bullet of an item gives way to a box once its text starts with `[ ]`.
 #[test]
 fn an_item_that_turns_into_a_task_keeps_its_number() -> Result {
