@@ -1,0 +1,547 @@
+package com.rork.markdown.accessibility
+
+import android.annotation.TargetApi
+import android.content.Context
+import android.graphics.Rect
+import android.os.Build
+import android.os.Bundle
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ClickableSpan
+import android.view.MotionEvent
+import android.view.View
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
+import android.view.accessibility.AccessibilityNodeInfo.CollectionInfo
+import android.view.accessibility.AccessibilityNodeInfo.CollectionItemInfo
+import android.view.accessibility.AccessibilityNodeProvider
+import com.rork.markdown.MarkdownView
+import com.rork.markdown.R
+import com.rork.markdown.core.CoreDocument
+import com.rork.markdown.core.CoreLibrary
+import com.rork.markdown.drawing.DocumentPlaces
+import com.rork.markdown.selection.CopyFormat
+import com.rork.markdown.selection.SelectionUnit
+import com.rork.markdown.selection.copyText
+import com.rork.markdown.selection.frameOnScreen
+import com.rork.markdown.touch.TextTaps
+import kotlin.math.max
+
+/**
+ * Tells a screen reader such as TalkBack what a view shows, with a node for each stop of the text
+ * and one for each list and table around them.
+ *
+ * The core cuts the text into stops and numbers them, so the focus stays on its text while more
+ * arrives. Without a screen reader nobody asks for a node, and nothing runs.
+ */
+@TargetApi(Build.VERSION_CODES.S)
+internal class TextNodes(private val view: MarkdownView, private val taps: TextTaps) :
+    AccessibilityNodeProvider() {
+    private val manager = view.context.getSystemService(AccessibilityManager::class.java)
+    private val waitingReport = Runnable(::report)
+    private var isReportWaiting = false
+
+    /** The stops of the text, or `null` when nobody asked for them since the last change. */
+    private var stops: DocumentStops? = null
+
+    /**
+     * The id of the node whose stop has the number 0.
+     *
+     * It grows with each document, so the node of an earlier one that a screen reader still holds
+     * finds nothing and opens nothing.
+     */
+    private var firstId = 0
+
+    /** The largest number that the document gave a stop, a list or a table so far, or -1. */
+    private var lastNumber = -1
+
+    /** The number of the stop with the focus of the screen reader, or `null` without one. */
+    private var focused: Int? = null
+
+    /** The number of the stop that the screen reader knows to have the focus. */
+    private var reportedFocus: Int? = null
+
+    /** The number of the stop under the finger of a reader who explores the screen. */
+    private var hovered: Int? = null
+
+    /** Whether the task at the stop with the focus is done, as the screen reader knows it. */
+    private var reportedCheck: Boolean? = null
+
+    /** The stop that the reader goes through by letters or words, and the offset in what it says. */
+    private var cursor: Pair<Int, Int>? = null
+
+    private val core: CoreDocument?
+        get() = view.document?.core?.takeIf { view.drawsText }
+
+    /** Forgets the nodes, because the view shows another document from now on. */
+    fun leave() {
+        firstId += lastNumber + 1
+        lastNumber = -1
+        forgetFocus()
+        onChanged()
+    }
+
+    /** Forgets the focus and what waits, because the view leaves its window. */
+    fun onDetachedFromWindow() {
+        view.removeCallbacks(waitingReport)
+        isReportWaiting = false
+        stops = null
+        forgetFocus()
+    }
+
+    /**
+     * Tells the screen reader that the text changed or moved, or that it reacts to other clicks.
+     *
+     * The box of a task and an image can change in the layout some time after the text did, so the
+     * stops can change with the layout alone.
+     *
+     * Text can arrive many times in a second, and a screen reader reads its nodes again each time.
+     * It hears of all changes within [REPORT_DELAY] at once, as Android does for its own views.
+     */
+    fun onChanged() {
+        stops = null
+        if (isReportWaiting || !manager.isEnabled || !view.isAttachedToWindow) return
+        isReportWaiting = true
+        view.postDelayed(waitingReport, REPORT_DELAY)
+    }
+
+    /**
+     * Follows the finger of a reader who explores the screen, and returns whether it is on a stop.
+     *
+     * A mouse without a screen reader sends the same events, which belong to the view then.
+     */
+    fun onHoverEvent(event: MotionEvent): Boolean {
+        if (!manager.isEnabled || !manager.isTouchExplorationEnabled) return false
+        val (x, y) = view.textX(event.x) to view.textY(event.y)
+        val stops = if (event.actionMasked == MotionEvent.ACTION_HOVER_EXIT) null else stops()
+        val index = stops?.let { core?.stopAt(x, y, view.scrolledCards()) }
+        val found = index?.let { stops.number(it) }
+        val earlier = hovered
+        if (found != earlier) {
+            hovered = found
+            if (found != null) send(found, AccessibilityEvent.TYPE_VIEW_HOVER_ENTER)
+            if (earlier != null) send(earlier, AccessibilityEvent.TYPE_VIEW_HOVER_EXIT)
+        }
+        return found != null || earlier != null
+    }
+
+    override fun createAccessibilityNodeInfo(id: Int): AccessibilityNodeInfo? {
+        val stops = stops()
+        if (id == HOST_VIEW_ID) {
+            val node = AccessibilityNodeInfo(view)
+            view.onInitializeAccessibilityNodeInfo(node)
+            for (number in stops?.roots.orEmpty()) node.addChild(view, idOf(number))
+            return node
+        }
+        val number = numberOf(id)
+        val group = stops?.group(number)
+        if (stops == null || group == null && stops.index(number) == null) return null
+        val node = AccessibilityNodeInfo(view, id)
+        node.packageName = view.context.packageName
+        node.isEnabled = view.isEnabled
+        node.isImportantForAccessibility = true
+        val parent = stops.parent(number)
+        if (parent == null) node.setParent(view) else node.setParent(view, idOf(parent))
+        val isDescribed =
+            if (group != null) node.describe(group, stops) else node.describe(number, stops)
+        return node.takeIf { isDescribed }
+    }
+
+    /** Returns the id of the node with a number, which for a section is the number itself. */
+    private fun idOf(number: Int): Int = if (number < 0) number else firstId + number
+
+    private fun numberOf(id: Int): Int = if (id < 0) id else id - firstId
+
+    override fun findFocus(focus: Int): AccessibilityNodeInfo? {
+        val number = focused.takeIf { focus == AccessibilityNodeInfo.FOCUS_ACCESSIBILITY }
+        return number?.let { createAccessibilityNodeInfo(idOf(it)) }
+    }
+
+    override fun performAction(id: Int, action: Int, arguments: Bundle?): Boolean {
+        if (id == HOST_VIEW_ID) return view.performAccessibilityAction(action, arguments)
+        val number = numberOf(id)
+        if (stops()?.index(number) == null) return false
+        return when (action) {
+            AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> focus(number)
+            AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS -> clearFocus(number)
+            AccessibilityNodeInfo.ACTION_CLICK -> click(number)
+            AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY ->
+                step(number, action, arguments, isForward = true)
+            AccessibilityNodeInfo.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY ->
+                step(number, action, arguments, isForward = false)
+            android.R.id.accessibilityActionShowOnScreen -> show(number)
+            R.id.markdown_copy -> copy(number)
+            else -> false
+        }
+    }
+
+    /** Returns the stops of the text, where the focus moves on if its stop is gone. */
+    private fun stops(): DocumentStops? {
+        stops?.let { return it }
+        val found = core?.stops(focused) ?: return null
+        stops = found
+        focused = found.focused
+        lastNumber = max(lastNumber, found.last)
+        return found
+    }
+
+    private fun stop(number: Int): TextStop? =
+        stops()?.index(number)?.let { core?.stop(it) }
+
+    private fun stopPlace(number: Int): StopPlace? =
+        stops()?.index(number)?.let { core?.stopPlace(it) }
+
+    private fun report() {
+        isReportWaiting = false
+        stops()
+        val focused = focused
+        val isChecked = focused?.let(::stop)?.isChecked
+        if (focused != null && focused != reportedFocus) {
+            send(focused, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
+        } else if (focused != null && isChecked != reportedCheck) {
+            send(focused, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+                it.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
+            }
+        }
+        reportedFocus = focused
+        reportedCheck = isChecked
+        val event = AccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        event.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
+        view.sendAccessibilityEventUnchecked(event)
+    }
+
+    private fun forgetFocus() {
+        focused = null
+        reportedFocus = null
+        reportedCheck = null
+        hovered = null
+        cursor = null
+    }
+
+    /** Describes a list, a table or a section, which spans its first and its last stop. */
+    private fun AccessibilityNodeInfo.describe(
+        group: DocumentStops.Group,
+        stops: DocumentStops,
+    ): Boolean {
+        for (number in group.children) addChild(view, idOf(number))
+        when (group) {
+            is DocumentStops.TextList -> {
+                className = LIST
+                collectionInfo = CollectionInfo(group.itemCount, 1, true)
+            }
+            is DocumentStops.Table -> {
+                className = TABLE
+                collectionInfo = CollectionInfo(group.rowCount, group.columnCount, false)
+            }
+            is DocumentStops.Section -> className = SECTION
+        }
+        fun end(group: DocumentStops.Group, isLast: Boolean): Place? {
+            val number = if (isLast) group.children.last() else group.children.first()
+            return stops.group(number)?.let { end(it, isLast) } ?: place(number)
+        }
+        val first = end(group, isLast = false) ?: return false
+        val last = end(group, isLast = true) ?: return false
+        val left = view.viewX(0)
+        val right = view.width - view.paddingRight
+        setPlace(Rect(left, first.frame.top, right, max(first.frame.bottom, last.frame.bottom)))
+        return true
+    }
+
+    private fun AccessibilityNodeInfo.describe(number: Int, stops: DocumentStops): Boolean {
+        val stop = stop(number) ?: return false
+        val place = place(number) ?: return false
+        val words = stop.words.trimToParcel()
+        className = TEXT
+        text = words
+        isHeading = stop.isHeading
+        isScreenReaderFocusable = true
+        setPlace(place.frame)
+        when (val group = stops.groupAround(number)) {
+            is DocumentStops.TextList ->
+                if (stop.index != null) {
+                    collectionItemInfo = CollectionItemInfo(stop.index, 1, 0, 1, false)
+                }
+            is DocumentStops.Table ->
+                if (stop.index != null && stop.column != null) {
+                    collectionItemInfo = cellInfo(number, stop.index, stop.column, stops)
+                }
+            is DocumentStops.Section, null -> {}
+        }
+        if (stop.startsQuote) stateDescription = view.context.getString(R.string.markdown_blockquote)
+        if (stop.kind == TextStop.Kind.IMAGE) {
+            className = IMAGE
+            text = null
+            contentDescription = words
+        }
+        if (stop.isChecked != null) {
+            className = CHECK_BOX
+            isCheckable = true
+            @Suppress("DEPRECATION")
+            isChecked = stop.isChecked
+        }
+        if (stop.destination != null) {
+            text = words.asLink(stop.destination)
+            extras.putCharSequence(ROLE, view.context.getString(R.string.markdown_link))
+        }
+        if (reacts(stop, place)) {
+            isClickable = true
+            addAction(AccessibilityAction.ACTION_CLICK)
+        }
+        if (stop.canCopy && view.isTextSelectable) {
+            val label = view.context.getString(android.R.string.copy)
+            addAction(AccessibilityAction(R.id.markdown_copy, label))
+        }
+        if (words.isNotEmpty()) {
+            movementGranularities = units.keys.reduce(Int::or)
+            addAction(AccessibilityAction.ACTION_NEXT_AT_MOVEMENT_GRANULARITY)
+            addAction(AccessibilityAction.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY)
+        }
+        addAction(AccessibilityAction.ACTION_SHOW_ON_SCREEN)
+        isAccessibilityFocused = number == focused
+        addAction(
+            if (number == focused) {
+                AccessibilityAction.ACTION_CLEAR_ACCESSIBILITY_FOCUS
+            } else {
+                AccessibilityAction.ACTION_ACCESSIBILITY_FOCUS
+            },
+        )
+        return true
+    }
+
+    /** Returns the place of a cell in its table, with the text of its header from Android 13 on. */
+    private fun cellInfo(
+        number: Int,
+        row: Int,
+        column: Int,
+        stops: DocumentStops,
+    ): CollectionItemInfo {
+        val isHeading = row == 0
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return CollectionItemInfo(row, 1, column, 1, isHeading)
+        }
+        val header = if (isHeading) null else header(number, column, stops)
+        return CollectionItemInfo.Builder()
+            .setRowIndex(row)
+            .setRowSpan(1)
+            .setColumnIndex(column)
+            .setColumnSpan(1)
+            .setHeading(isHeading)
+            .setColumnTitle(header?.words?.toString())
+            .build()
+    }
+
+    /**
+     * Returns the cell at the head of a column of the table that has a cell.
+     *
+     * The first stops of a table are the cells of its header, each with the links in it.
+     */
+    private fun header(cell: Int, column: Int, stops: DocumentStops): TextStop? {
+        var table = cell
+        while (stops.group(table) !is DocumentStops.Table) table = stops.parent(table) ?: return null
+        var first = table
+        while (true) first = stops.group(first)?.children?.first() ?: break
+        val start = stops.index(first) ?: return null
+        val cells = generateSequence(start + column) { it + 1 }.map { core?.stop(it) }
+        return cells.takeWhile { it != null && it.index != 1 }.find { it?.column == column }
+    }
+
+    /**
+     * Sets the bounds of a node, and whether the reader sees it.
+     *
+     * A cell that its table scrolled away counts as seen too, because a screen reader leaves out
+     * what nobody sees. It comes into view once it gets the focus.
+     */
+    private fun AccessibilityNodeInfo.setPlace(frame: Rect) {
+        val visible = Rect()
+        val isShown = view.isShown && view.windowVisibility == View.VISIBLE
+        isVisibleToUser =
+            isShown && view.getLocalVisibleRect(visible) &&
+                frame.top < visible.bottom && visible.top < frame.bottom
+        val shown = Rect(visible)
+        if (!isVisibleToUser || !shown.intersect(frame)) shown.set(frame)
+        setBoundsInScreen(view.frameOnScreen(shown))
+    }
+
+    /**
+     * Where a stop lies in the view, and the card of the table that has it.
+     *
+     * The frame ends at the edges of the card. A cell that the card hides has a narrow frame at the
+     * edge past which it lies, because Android counts what lies outside of the window as not seen.
+     */
+    private class Place(val frame: Rect, val card: DocumentPlaces.Card?)
+
+    private fun place(number: Int): Place? {
+        val core = core ?: return null
+        val place = stopPlace(number) ?: return null
+        val frame = place.frame
+        val card = place.table?.let { table ->
+            val cards = core.places(frame.top, frame.bottom).cards
+            cards.find { it.id.block == table && it.id.formula < 0 }
+        }
+        if (card != null) {
+            frame.offset(-view.offset(card), 0)
+            val left = card.frame.left.toInt()
+            val right = max(card.frame.right.toInt(), left + 1)
+            frame.left = frame.left.coerceIn(left, right - 1)
+            frame.right = frame.right.coerceIn(frame.left + 1, right)
+        }
+        frame.offset(view.viewX(0), view.viewY(0))
+        return Place(frame, card)
+    }
+
+    private fun focus(number: Int): Boolean {
+        if (number == focused) return false
+        focused?.let(::clearFocus)
+        focused = number
+        reportedFocus = number
+        reportedCheck = stop(number)?.isChecked
+        scrollTable(number)
+        send(number, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
+        return true
+    }
+
+    private fun clearFocus(number: Int): Boolean {
+        if (number != focused) return false
+        forgetFocus()
+        send(number, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED)
+        return true
+    }
+
+    /** Returns whether a click on a stop does something, as a tap on its text would. */
+    private fun reacts(stop: TextStop, place: Place): Boolean =
+        view.isEnabled &&
+            when {
+                stop.destination != null -> true
+                stop.markerStart != null -> taps.taskListener != null
+                stop.kind == TextStop.Kind.IMAGE -> imageAt(place) != null
+                else -> false
+            }
+
+    private fun imageAt(place: Place) =
+        taps.imageAt(place.frame.exactCenterX(), place.frame.exactCenterY())
+
+    private fun click(number: Int): Boolean {
+        val stop = stop(number) ?: return false
+        val place = place(number) ?: return false
+        if (!reacts(stop, place)) return false
+        when {
+            stop.destination != null -> taps.openLink(stop.destination)
+            stop.markerStart != null -> taps.checkTask(stop.markerStart)
+            else -> imageAt(place)?.let(taps::openImage)
+        }
+        send(number, AccessibilityEvent.TYPE_VIEW_CLICKED)
+        return true
+    }
+
+    private fun copy(number: Int): Boolean {
+        val core = core?.takeIf { view.isTextSelectable } ?: return false
+        val index = stops()?.index(number) ?: return false
+        val text = core.copiedStop(index, CopyFormat.PLAIN_TEXT).ifEmpty { return false }
+        val html = core.copiedStop(index, CopyFormat.HTML).ifEmpty { null }
+        return view.context.copyText(text, html)
+    }
+
+    /** Scrolls the table of a cell and the views around this one until the reader sees the stop. */
+    private fun show(number: Int): Boolean {
+        scrollTable(number)
+        val frame = place(number)?.frame ?: return false
+        view.requestRectangleOnScreen(frame, true)
+        return true
+    }
+
+    /** Scrolls the table of a cell as little as it takes to show the cell. */
+    private fun scrollTable(number: Int) {
+        val card = place(number)?.card ?: return
+        val frame = stopPlace(number)?.frame ?: return
+        val offset = view.offset(card)
+        val atLeft = frame.left - card.frame.left.toInt()
+        val atRight = frame.right - card.frame.right.toInt()
+        val isRightToLeft = card.offsets.first < 0
+        val shown =
+            when {
+                atRight <= atLeft -> offset.coerceIn(atRight, atLeft)
+                isRightToLeft -> atRight
+                else -> atLeft
+            }
+        if (shown != offset) view.scroll(card, shown.coerceIn(card.offsets))
+    }
+
+    /** Goes to the next or the previous letter, word or paragraph of a stop, and has it read. */
+    private fun step(number: Int, action: Int, arguments: Bundle?, isForward: Boolean): Boolean {
+        val key = AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT
+        val granularity = arguments?.getInt(key) ?: return false
+        val unit = units[granularity] ?: return false
+        val words = stop(number)?.words?.trimToParcel()?.toString() ?: return false
+        val start = if (isForward) 0 else words.length
+        val offset = cursor?.takeIf { it.first == number }?.second ?: start
+        val place = offset.coerceAtMost(words.length)
+        val found =
+            CoreLibrary.textBeside(words.encodeToByteArray(), place, unit.ordinal, isForward)
+        if (found < 0) return false
+        val (from, to) = (found ushr Int.SIZE_BITS).toInt() to found.toInt()
+        cursor = number to if (isForward) to else from
+        send(number, AccessibilityEvent.TYPE_VIEW_TEXT_TRAVERSED_AT_MOVEMENT_GRANULARITY) {
+            it.fromIndex = from
+            it.toIndex = to
+            it.action = action
+            it.movementGranularity = granularity
+            it.text += words
+        }
+        return true
+    }
+
+    private fun send(number: Int, type: Int, describe: (AccessibilityEvent) -> Unit = {}) {
+        if (!manager.isEnabled) return
+        val event = AccessibilityEvent(type)
+        view.onInitializeAccessibilityEvent(event)
+        event.setSource(view, idOf(number))
+        event.className = TEXT
+        describe(event)
+        view.parent?.requestSendAccessibilityEvent(view, event)
+    }
+
+    /** Marks a text as a link, so that a screen reader finds it when the reader looks for links. */
+    private fun CharSequence.asLink(destination: String): CharSequence {
+        val link = SpannableString(this)
+        val span =
+            object : ClickableSpan() {
+                override fun onClick(widget: View) = taps.openLink(destination)
+            }
+        link.setSpan(span, 0, link.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return link
+    }
+
+    private companion object {
+        const val TEXT = "android.widget.TextView"
+        const val CHECK_BOX = "android.widget.CheckBox"
+        const val IMAGE = "android.widget.ImageView"
+        const val LIST = "android.widget.ListView"
+        const val TABLE = "android.widget.GridView"
+        const val SECTION = "android.view.ViewGroup"
+
+        /** The key for the word that a screen reader says for what a node is, as AndroidX has it. */
+        const val ROLE = "AccessibilityNodeInfo.roleDescription"
+
+        /** How long in milliseconds the changes of the text wait for each other. */
+        const val REPORT_DELAY = 100L
+
+        /** The most characters of a node, as in a `TextView`, because Android passes it on whole. */
+        const val LONGEST_TEXT = 100_000
+
+        /** The steps in a stop by the numbers that Android gives them. */
+        val units =
+            mapOf(
+                AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER to SelectionUnit.CHARACTER,
+                AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD to SelectionUnit.WORD,
+                AccessibilityNodeInfo.MOVEMENT_GRANULARITY_PARAGRAPH to SelectionUnit.PARAGRAPH,
+            )
+
+        fun CharSequence.trimToParcel(): CharSequence {
+            if (length <= LONGEST_TEXT) return this
+            val splitsPair = this[LONGEST_TEXT - 1].isHighSurrogate()
+            return subSequence(0, if (splitsPair) LONGEST_TEXT - 1 else LONGEST_TEXT)
+        }
+    }
+}

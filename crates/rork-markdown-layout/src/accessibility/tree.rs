@@ -116,7 +116,8 @@ struct NumberedPart {
     /// That is its kind and its place in the source, which no text behind it can move. The place in
     /// the shown text can move, because the definition of a link makes the text of the link shorter.
     /// A text has the place where its paragraph starts or where the formula before it ends, because
-    /// the marks at its own start can still turn into formatting or a link. A cell has its column, and a link also has its address.
+    /// the marks at its own start can still turn into formatting or a link. A cell has its column,
+    /// and a link also has its address.
     name: u64,
     /// A hash of the text and the kind, which finds the part after a text that starts over.
     text_hash: u64,
@@ -135,6 +136,14 @@ impl AccessibilityTree {
     /// Returns the parts in the order in which a screen reader reads them.
     pub fn elements(&self) -> impl ExactSizeIterator<Item = &AccessibilityElement> {
         self.parts.iter().map(|part| &part.element)
+    }
+
+    /// Returns the part at an index of [`elements`](Self::elements), or `None` past the last one.
+    ///
+    /// It takes the same time in a document of any length, unlike [`element`](Self::element).
+    #[must_use]
+    pub fn element_at(&self, index: usize) -> Option<&AccessibilityElement> {
+        self.parts.get(index).map(|part| &part.element)
     }
 
     /// Returns the part with a number, or `None` when the document no longer has it.

@@ -81,23 +81,39 @@ internal class TextTaps(private val view: MarkdownView) {
 
     /** Opens the link that the finger lifts from, or tells the app about the image or the task. */
     fun tap() {
-        val document = view.document ?: return
+        val core = view.document?.core ?: return
         val (link, image) = link to image
-        val markerStart = if (isOnTask) document.core.releaseTask() else null
+        val markerStart = if (isOnTask) core.releaseTask() else null
         isOnTask = false
         cancel()
         if (link != null) {
-            view.playSoundEffect(SoundEffectConstants.CLICK)
-            val uri = Uri.parse(link.destination)
-            if (linkListener?.onLinkClick(view, uri) != true) view.context.openLink(uri)
+            openLink(link.destination)
         } else if (image != null) {
-            view.playSoundEffect(SoundEffectConstants.CLICK)
-            imageListener?.onImageClick(view, image.image)
+            openImage(image)
         } else if (markerStart != null) {
-            view.playSoundEffect(SoundEffectConstants.CLICK)
-            val task = MarkdownTask(markerStart until markerStart + MARKER_LENGTH, document.text)
-            taskListener?.onTaskClick(view, task)
+            checkTask(markerStart)
         }
+    }
+
+    /** Lets the app open the address of a link, or opens it if the app does not. */
+    fun openLink(destination: String) {
+        view.playSoundEffect(SoundEffectConstants.CLICK)
+        val uri = Uri.parse(destination)
+        if (linkListener?.onLinkClick(view, uri) != true) view.context.openLink(uri)
+    }
+
+    /** Tells the app about a click on an image. */
+    fun openImage(image: PlacedImage) {
+        view.playSoundEffect(SoundEffectConstants.CLICK)
+        imageListener?.onImageClick(view, image.image)
+    }
+
+    /** Tells the app about a click on the task whose marker starts at an offset of the text. */
+    fun checkTask(markerStart: Int) {
+        val document = view.document ?: return
+        view.playSoundEffect(SoundEffectConstants.CLICK)
+        val task = MarkdownTask(markerStart until markerStart + MARKER_LENGTH, document.text)
+        taskListener?.onTaskClick(view, task)
     }
 
     /** Forgets what the finger is on, so that lifting it does nothing. */
@@ -185,7 +201,7 @@ internal class TextTaps(private val view: MarkdownView) {
      * The box has whole pixels and a link does not, so a point at the edge of an image can miss the
      * link around it. That image does not count.
      */
-    private fun imageAt(x: Float, y: Float): PlacedImage? {
+    fun imageAt(x: Float, y: Float): PlacedImage? {
         if (imageListener == null || !view.drawsText) return null
         val (textX, textY) = floor(view.textX(x)).toInt() to floor(view.textY(y)).toInt()
         val image = view.images.find { it.frame.contains(textX, textY) }

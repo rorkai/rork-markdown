@@ -148,6 +148,7 @@ android {
 
     sourceSets.named("androidTest") {
         assets.directories.add(repository.dir("crates/rork-markdown-android/tables").asFile.path)
+        assets.directories.add(repository.dir("fixtures").asFile.path)
     }
 
     testOptions {

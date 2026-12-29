@@ -20,7 +20,9 @@ import android.view.PointerIcon
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.FrameLayout
+import com.rork.markdown.accessibility.TextNodes
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.core.checkMainThread
 import com.rork.markdown.drawing.DocumentColors
@@ -106,7 +108,12 @@ import kotlin.math.min
  * for a picture when the image comes near the window, and lets go of it when the image is far away
  * again.
  *
- * TalkBack cannot read the text yet.
+ * TalkBack reads the text part by part, such as a paragraph, an item of a list, a cell of a table, a
+ * link or a formula. A double tap on a link, a task or an image does what a tap does without
+ * TalkBack, and every part with a text of its own has the action "Copy" while the reader can select
+ * text. The words "Link" and "Blockquote" come from the string resources `markdown_link` and
+ * `markdown_blockquote`, which an app can replace. A formula reads in Russian beside Russian text and
+ * in English beside any other.
  *
  * On Android 10 and 11 the view does not draw its text yet. It takes the room that the text needs
  * and stays empty there. The view draws single glyphs, which Android allows from version 12 on.
@@ -140,6 +147,10 @@ public class MarkdownView @JvmOverloads constructor(
     private val textTaps = TextTaps(this)
     private val documentImages = DocumentImages(ImageEvents())
     internal val textSelection = TextSelection(this)
+
+    /** What a screen reader reads, or `null` on Android 10 and 11, where the view draws no text. */
+    private val textNodes =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) TextNodes(this, textTaps) else null
     private val afterLayout = ViewTreeObserver.OnGlobalLayoutListener(::finishLayout)
     private val beforeDrawing = ViewTreeObserver.OnPreDrawListener(::prepareFrame)
 
@@ -213,6 +224,7 @@ public class MarkdownView @JvmOverloads constructor(
             textSelection.clear()
             field?.leave(this)
             field = value
+            textNodes?.leave()
             value?.moveTo(this)
             findStart()
             measureAgain()
@@ -276,6 +288,7 @@ public class MarkdownView @JvmOverloads constructor(
     public fun setOnTaskClickListener(listener: OnTaskClickListener?) {
         checkMainThread()
         textTaps.taskListener = listener
+        textNodes?.onChanged()
     }
 
     /**
@@ -289,6 +302,7 @@ public class MarkdownView @JvmOverloads constructor(
     public fun setOnImageClickListener(listener: OnImageClickListener?) {
         checkMainThread()
         textTaps.imageListener = listener
+        textNodes?.onChanged()
     }
 
     /**
@@ -303,6 +317,7 @@ public class MarkdownView @JvmOverloads constructor(
         set(value) {
             checkMainThread()
             textSelection.isEnabled = value
+            textNodes?.onChanged()
         }
 
     /** The selected text as Markdown, or `null` without a selection. */
@@ -687,6 +702,14 @@ public class MarkdownView @JvmOverloads constructor(
     override fun onGenericMotionEvent(event: MotionEvent): Boolean =
         cardScroll.onWheel(event) || super.onGenericMotionEvent(event)
 
+    /** Tells a screen reader which text a finger is on that explores the screen. */
+    override fun onHoverEvent(event: MotionEvent): Boolean =
+        textNodes?.onHoverEvent(event) == true || super.onHoverEvent(event)
+
+    /** Returns what tells a screen reader about the text, unless the app has a delegate for that. */
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? =
+        super.getAccessibilityNodeProvider() ?: textNodes
+
     /** Moves the card that a fling scrolls, because the view itself never scrolls. */
     override fun computeScroll() {
         cardScroll.continueFling()
@@ -756,6 +779,7 @@ public class MarkdownView @JvmOverloads constructor(
     /** Moves the content of a card in the next frame. */
     internal fun scroll(card: DocumentPlaces.Card, offset: Int) {
         document?.cardOffsets?.set(card, offset)
+        textNodes?.onChanged()
         invalidate()
     }
 
@@ -790,6 +814,7 @@ public class MarkdownView @JvmOverloads constructor(
         placeBeforeLayout = null
         scrollAnchor.reset()
         documentImages.clear()
+        textNodes?.onDetachedFromWindow()
         renderer = null
         isMeasured = false
         forceLayout()
@@ -1085,6 +1110,7 @@ public class MarkdownView @JvmOverloads constructor(
         if (core.revision == shownRevision && textTop == shownTop) return
         shownRevision = core.revision
         shownTop = textTop
+        textNodes?.onChanged()
         invalidate()
     }
 

@@ -76,14 +76,20 @@ impl Document {
         let shown = self.shown.as_ref()?;
         let cards = shown.cards_under(touch);
         let touched = shown.layout.task_box_at(touch.x, touch.y, reach, &cards)?;
-        let marker_start = touched.task_box.marker_start;
+        let task = touched.task_box;
+        let is_current = self.has_marker(task.marker_start, task.is_checked);
+        is_current.then_some(task.marker_start)
+    }
+
+    /// Returns whether the text has the marker of a task at an offset, which says whether the task is
+    /// done.
+    pub(super) fn has_marker(&self, marker_start: u32, is_checked: bool) -> bool {
         let end = self.marker_end(marker_start);
-        let is_checked = match self.parser.text().get(end - MARKER_LENGTH..end)? {
-            "[ ]" => false,
-            "[x]" | "[X]" => true,
-            _ => return None,
-        };
-        (is_checked == touched.task_box.is_checked).then_some(marker_start)
+        match self.parser.text().get(end - MARKER_LENGTH..end) {
+            Some("[ ]") => !is_checked,
+            Some("[x]" | "[X]") => is_checked,
+            _ => false,
+        }
     }
 
     /// Remembers a task that [`task_at`](Self::task_at) found until the finger lifts, or forgets the

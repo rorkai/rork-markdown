@@ -1,5 +1,6 @@
 //! The functions behind the Kotlin class `MarkdownDocument`, and the layout of its text.
 
+pub mod accessibility;
 pub mod images;
 pub mod selection;
 mod text;
@@ -33,6 +34,7 @@ use crate::style::{Color, Sizes};
 use crate::table;
 use crate::{Failure, borrow, call, free, give, share};
 
+use accessibility::Stops;
 use images::SentImages;
 use selection::{KeptTexts, Selected};
 use touch::PressedTask;
@@ -161,6 +163,8 @@ struct Shown {
     was_drawn: bool,
     /// The texts and the lines that a selection asked for last.
     kept: KeptTexts,
+    /// What a screen reader reads, which is nothing until one asks.
+    stops: Stops,
 }
 
 impl Document {
@@ -316,6 +320,7 @@ impl Document {
                 shift: 0.0,
                 was_drawn: false,
                 kept: KeptTexts::default(),
+                stops: Stops::default(),
             });
             self.apply(&all_parts(&self.content), true);
         }
