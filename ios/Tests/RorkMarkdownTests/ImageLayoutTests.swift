@@ -24,7 +24,7 @@ private func layoutFirstElement(
     isComplete: Bool = true
 ) throws -> CoreBlockLayout {
     try CoreBlockLayout.layout(
-        element: TestDocument(markdown: source, isComplete: isComplete).elements[0],
+        of: TestDocument(markdown: source, isComplete: isComplete),
         style: style,
         width: LayoutSample.width,
         fonts: CoreFontState(),

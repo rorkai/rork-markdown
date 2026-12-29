@@ -1,5 +1,6 @@
 mod line;
 mod next;
+mod touch;
 
 use std::sync::Arc;
 
@@ -9,8 +10,8 @@ use super::anchor::whole_shift;
 use super::block::whole_share;
 use super::{
     BlockLayoutResult, BlockPlace, BlockValues, CardInsets, CodeEvent, CodeViewKind,
-    DocumentLayout, DocumentLayoutChange, DocumentStyle, Fragment, FragmentMetrics, Host,
-    KeptFragments, TextElement,
+    DocumentLayout, DocumentLayoutChange, DocumentStyle, Fragment, FragmentId, FragmentMetrics,
+    Host, KeptFragments, TextElement, TextPosition, TextSelection,
 };
 use crate::block_text::ImageRequest;
 use crate::content::{DocumentContent, DocumentContentChange};
@@ -19,6 +20,15 @@ use crate::table::TableColumns;
 
 const LINE_HEIGHT: f64 = 20.0;
 const SPACING: f64 = 10.0;
+
+/// Selects text of one fragment.
+fn selection_of(fragment: FragmentId) -> TextSelection {
+    let place = TextPosition {
+        fragment,
+        offset: 0,
+    };
+    (place..place).into()
+}
 
 /// The lines of a fragment.
 #[derive(Clone, Debug, Default)]
@@ -53,6 +63,8 @@ impl FragmentLines for Lines {
 
 struct App {
     view: Option<CodeViewKind>,
+    /// The size of every image, or `None` to show its alternative text.
+    image: Option<(f64, f64)>,
     line_height: f64,
     /// Returns the lines of every table row at a width.
     row_lines: Option<fn(f64) -> Lines>,
@@ -75,7 +87,7 @@ impl Host for App {
     }
 
     fn image_size(&mut self, _: &Arc<TextElement>, _: &ImageRequest, _: u32) -> Option<(f64, f64)> {
-        None
+        self.image
     }
 
     fn has_code_views(&self) -> bool {
@@ -133,6 +145,7 @@ impl Page {
             layout: DocumentLayout::new(300.0, Arc::new(style)),
             app: App {
                 view: None,
+                image: None,
                 line_height: LINE_HEIGHT,
                 row_lines: None,
                 has_lines: true,
@@ -320,6 +333,24 @@ fn the_blocks_of_an_awaited_text_have_its_estimated_height() {
 }
 
 #[test]
+fn an_image_adds_to_an_estimated_height_only_with_a_positive_and_finite_size() {
+    let height = |image| {
+        let mut page = Page::new();
+        page.app.image = image;
+        page.push("![Rain](rain.png)\n");
+        page.layout.height()
+    };
+    let without_size = height(None);
+    assert_near(
+        height(Some((40.0, LINE_HEIGHT + 30.0))),
+        without_size + 30.0,
+    );
+    for (width, height_of_box) in [(40.0, f64::INFINITY), (f64::NAN, 50.0), (0.0, 50.0)] {
+        assert_near(height(Some((width, height_of_box))), without_size);
+    }
+}
+
+#[test]
 fn ink_below_a_line_moves_the_next_block_down_by_whole_points() {
     let mut page = Page::of("One\n\nTwo\n");
     let reaches = |bottom: f64| FragmentMetrics {
@@ -334,6 +365,23 @@ fn ink_below_a_line_moves_the_next_block_down_by_whole_points() {
     assert_eq!(page.tops(), [0.0, 30.0]);
     page.replace("One\n\nTwo\n");
     page.install(0, &reaches(34.7));
+    assert_eq!(page.tops(), [0.0, 33.0]);
+}
+
+#[test]
+fn room_below_ink_moves_the_next_block_down_but_does_not_make_the_document_higher() {
+    let mut page = Page::of("One\n\nTwo\n");
+    page.install_all();
+    let document_height = page.layout.height();
+    let with_room = FragmentMetrics {
+        clear_ink: Some((2.0, 34.7)),
+        ..height(LINE_HEIGHT)
+    };
+    page.replace("One\n\nTwo.\n");
+    page.install(1, &with_room);
+    assert_eq!(page.layout.height(), document_height);
+    page.replace("One.\n\nTwo.\n");
+    page.install(0, &with_room);
     assert_eq!(page.tops(), [0.0, 33.0]);
 }
 
@@ -389,6 +437,20 @@ fn a_block_has_no_fragments_until_it_is_laid_out() {
     assert_eq!(fragments.len(), 2);
     assert!(fragments[0].top < fragments[1].top);
     assert_eq!(page.layout.fragments_of(u64::MAX).count(), 0);
+}
+
+#[test]
+fn an_open_formula_that_showed_its_source_keeps_it_once_it_closes() {
+    let mut page = Page::of("$a$ $b");
+    let metrics = FragmentMetrics {
+        open_formulas: Box::from([4]),
+        ..height(LINE_HEIGHT)
+    };
+    page.install(0, &metrics);
+    page.push("$ c");
+    let job = page.layout.take_job(&mut page.app);
+    let source_formulas = job.map(|job| job.blocks()[0].source_formulas.to_vec());
+    assert_eq!(source_formulas, Some(vec![4]));
 }
 
 #[test]

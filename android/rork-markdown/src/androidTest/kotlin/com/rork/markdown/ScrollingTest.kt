@@ -1318,12 +1318,18 @@ internal class ScrollingTest {
         }
     }
 
+    /**
+     * Keeps the window from drawing until the test asks for it, because the system can ask for a
+     * drawing at any time, such as when the window gets the focus.
+     */
     @Test
     fun aWindowLeavesOutAtMostOneFrameInARow() {
         val first = viewOf("First")
         val second = viewOf("Second")
         TestScreen(first, second).use { screen ->
             screen.rest()
+            var canDraw = false
+            screen.onScreen { first.viewTreeObserver.addOnPreDrawListener { canDraw } }
             val answers = {
                 lateinit var answers: List<Boolean>
                 screen.frames {
@@ -1334,7 +1340,10 @@ internal class ScrollingTest {
             }
             assertEquals(listOf(true, true), answers())
             assertEquals(listOf(false, false), answers())
-            screen.frame { first.invalidate() }
+            screen.frame {
+                canDraw = true
+                first.invalidate()
+            }
             assertEquals(listOf(true, true), answers())
         }
     }

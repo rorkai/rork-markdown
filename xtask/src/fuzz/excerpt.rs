@@ -136,17 +136,26 @@ fn parse(text: &str) -> Parser {
 fn check(selection: &Selection) -> Result<(), String> {
     let mut parser = parse(&selection.text);
     let range = &selection.range;
-    let markdown = markdown(&mut parser, range);
-    let written = shown(&parse(&markdown), &(0..u32::MAX), true);
-    let outcome = compare(&shown(&parser, range, true), &written, range).or_else(|problem| {
-        let without_header = shown(&parser, range, false);
-        compare(&without_header, &written, range).map_err(|_| problem)
-    });
-    outcome.map_err(|problem| format!("{problem}\nThe Markdown is {markdown:?}"))
+    for goes_on in [false, true] {
+        let markdown = markdown(&mut parser, range, goes_on);
+        let written = shown(&parse(&markdown), &(0..u32::MAX), true);
+        let outcome =
+            compare(&shown(&parser, range, true), &written, range, goes_on).or_else(|problem| {
+                let without_header = shown(&parser, range, false);
+                compare(&without_header, &written, range, goes_on).map_err(|_| problem)
+            });
+        outcome.map_err(|problem| {
+            let place = if goes_on { " with an open end" } else { "" };
+            format!("{problem}\nThe Markdown{place} is {markdown:?}")
+        })?;
+    }
+    Ok(())
 }
 
 /// Writes a selection as the platform does, as Markdown and as HTML, and returns the Markdown.
-fn markdown(parser: &mut Parser, range: &Range<u32>) -> String {
+///
+/// `goes_on` tells whether the selection goes on in another document.
+fn markdown(parser: &mut Parser, range: &Range<u32>, goes_on: bool) -> String {
     let mut content = DocumentContent::new();
     let _ = content.update(parser);
     let mut selected: Vec<&TextElement> = Vec::new();
@@ -170,8 +179,8 @@ fn markdown(parser: &mut Parser, range: &Range<u32>) -> String {
         let elements = elements[first..].iter().map(|element| &**element);
         selected.extend(elements.take_while(|element| is_selected(element)));
     }
-    let _ = excerpt::html(&selected, range);
-    excerpt::markdown(&selected, range)
+    let _ = excerpt::html(&selected, range, goes_on);
+    excerpt::markdown(&selected, range, goes_on)
 }
 
 fn touches(record: &Record, range: &Range<u32>) -> bool {
@@ -182,7 +191,12 @@ fn touches(record: &Record, range: &Range<u32>) -> bool {
 ///
 /// The Markdown leaves out what is around everything that is selected, apart from a list whose
 /// marker the range holds. A cell alone is a paragraph, and so is a part of another block alone.
-fn compare(selected: &[Shown], written: &[Shown], range: &Range<u32>) -> Result<(), String> {
+fn compare(
+    selected: &[Shown],
+    written: &[Shown],
+    range: &Range<u32>,
+    goes_on: bool,
+) -> Result<(), String> {
     let texts = |blocks: &[Shown]| blocks.iter().map(Shown::text).collect::<Vec<_>>();
     if texts(selected) != texts(written) {
         return Err(format!(
@@ -194,6 +208,9 @@ fn compare(selected: &[Shown], written: &[Shown], range: &Range<u32>) -> Result<
     let depth = |blocks: &[Shown]| blocks.first().map_or(0, |block| block.containers.len());
     let left_out = depth(selected).saturating_sub(depth(written));
     let outer = selected.first().map_or(&[][..], |block| &block.containers);
+    if goes_on && left_out > 0 {
+        return Err(format!("the Markdown leaves out {:?}", outer[0].kind));
+    }
     let item = outer[..left_out].iter().find(|container| {
         matches!(container.kind, ContainerKind::Item { .. }) && range.contains(&container.start)
     });
@@ -201,7 +218,8 @@ fn compare(selected: &[Shown], written: &[Shown], range: &Range<u32>) -> Result<
         return Err(format!("the Markdown leaves out {:?}", item.kind));
     }
     for (before, after) in selected.iter().zip(written) {
-        let becomes_paragraph = selected.len() == 1
+        let becomes_paragraph = !goes_on
+            && selected.len() == 1
             && after.kind == BlockKind::Paragraph
             && (before.is_cut || matches!(before.kind, BlockKind::Cell { .. }));
         if before.kind != after.kind && !becomes_paragraph {
@@ -866,7 +884,7 @@ mod tests {
     }
 
     fn written(selection: &Selection) -> String {
-        markdown(&mut parse(&selection.text), &selection.range)
+        markdown(&mut parse(&selection.text), &selection.range, false)
     }
 
     #[test]

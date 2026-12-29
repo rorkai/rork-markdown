@@ -59,6 +59,24 @@ struct TestDocument: Sendable {
     private let mathDelimiters: MarkdownMathDelimiters
     private let isComplete: Bool
 
+    /// The parts that a layout stacks for the document, from top to bottom.
+    ///
+    /// A list or a quote with code blocks or tables inside can give several parts, and every other
+    /// block gives one.
+    var parts: [TextElements] {
+        elementsOfParts.map { TextElements($0) }
+    }
+
+    /// The elements of each part, from top to bottom.
+    ///
+    /// The parser reads the source again each time, so that the memory of a benchmark holds only
+    /// what the layout keeps.
+    private var elementsOfParts: [[TextElement]] {
+        let stream = self.stream()
+        _ = stream.reveal(upTo: .max)
+        return stream.parts()
+    }
+
     /// Creates a document from a tree of blocks.
     ///
     /// - Precondition: The parser reads the text of the tree back as it is, apart from spaces at the
@@ -103,43 +121,10 @@ struct TestDocument: Sendable {
     }
 
     /// Returns what an update of a layout from an earlier document to this one changes.
-    ///
-    /// The change leaves out the parts that only moved in the source, because a change to a
-    /// streamed document never moves the text after it.
     func change(since earlier: TestDocument) -> DocumentContentChange {
-        let (before, now) = (earlier.elementsByPart, elementsByPart)
         let stream = earlier.stream()
         _ = stream.reveal(upTo: .max)
-        var change = self.stream(after: stream).reveal(upTo: .max)
-        change.parts.removeAll { part in
-            guard let before = before[part.id], let now = now[part.id] else {
-                return false
-            }
-            return before.elementsEqual(now, by: Self.isSame)
-        }
-        return change
-    }
-
-    /// The elements of each part, by the id of the part.
-    private var elementsByPart: [UInt64: [TextElement]] {
-        Dictionary(uniqueKeysWithValues: change.parts.map { ($0.id, $0.elements) })
-    }
-
-    /// Returns whether two elements say the same, although they can lie at different offsets.
-    private static func isSame(_ first: TextElement, as second: TextElement) -> Bool {
-        let (records, others) = (first.records, second.records)
-        let strings = { (element: TextElement, record: ElementRecord) in
-            [0, 1].map { Array(element.string(at: record.values[$0]).unicodeScalars) }
-        }
-        let text = records.text(in: records.indices).unicodeScalars
-        return first.content == second.content
-            && text.elementsEqual(others.text(in: others.indices).unicodeScalars)
-            && records.elementsEqual(others) { record, other in
-                record.kind == other.kind && record.flags == other.flags
-                    && record.depth == other.depth && record.size == other.size
-                    && record.values == other.values
-                    && strings(first, record) == strings(second, other)
-            }
+        return self.stream(after: stream).reveal(upTo: .max)
     }
 
     private func stream(after earlier: StreamedDocument? = nil) -> StreamedDocument {
@@ -155,7 +140,7 @@ struct TestDocument: Sendable {
     private var shownTexts: [String] {
         var texts: [String] = []
         var block: UInt64?
-        for element in change.parts.flatMap(\.elements) {
+        for element in elementsOfParts.joined() {
             if element.block != block {
                 texts.append("")
                 block = element.block

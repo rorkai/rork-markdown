@@ -3,6 +3,7 @@ package com.rork.markdown.core
 import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
+import com.rork.markdown.touch.TouchedLink
 import java.lang.ref.Reference
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
@@ -42,11 +43,38 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
     /**
      * Reads more of the text.
      *
-     * @return Where the text at the end starts that the core hides because it can still become a
-     *   formula, in UTF-16 code units from the start of the whole text, or -1 when it hides none.
+     * @return The [hiddenStart] after it, which saves a stream another call for each piece.
      */
     fun append(text: String): Int =
         call { CoreLibrary.documentAppend(it, text.encodeToByteArray()) }
+
+    /** Returns the whole text, which is a new copy for each call. */
+    fun text(): String = call(CoreLibrary::documentText).decodeToString()
+
+    /**
+     * Shows a whole text in place of the one so far.
+     *
+     * The blocks keep their layout if the text only grew or only checks tasks.
+     *
+     * A shorter text can end above a reader who was in the one before. They would then count as
+     * below the document, and all that is added in the same frame would push them on. The document
+     * therefore forgets their place until the next frame notes it again.
+     *
+     * @return Whether the document starts over with blocks that take the ids of earlier ones.
+     */
+    fun setText(text: String): Boolean {
+        val earlierHeight = height
+        val startsOver = call { CoreLibrary.documentSetText(it, text.encodeToByteArray()) }
+        if (readerTop in height until earlierHeight) setVisibleArea(0, 0)
+        return startsOver
+    }
+
+    /**
+     * Where the text at the end starts that the core hides because it can still become a formula, in
+     * UTF-16 code units from the start of the whole text, or -1 when it hides none.
+     */
+    val hiddenStart: Int
+        get() = call(CoreLibrary::documentHiddenStart)
 
     /** Ends the text. */
     fun finish() {
@@ -134,7 +162,57 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
 
     /** Returns what a fragment of the latest layout draws. */
     fun drawing(fragment: DocumentPlaces.Fragment): ByteBuffer =
-        ByteBuffer.wrap(call { CoreLibrary.documentDrawing(it, fragment.serial, fragment.top) })
+        ByteBuffer.wrap(
+            call {
+                val (serial, line) = fragment.id
+                CoreLibrary.documentDrawing(it, serial, line, fragment.top)
+            },
+        )
+
+    /**
+     * Returns the link at a point of the text, or `null` without one.
+     *
+     * @param card The card at the point, whose content moved to the left by an offset.
+     */
+    fun linkAt(x: Float, y: Float, card: DocumentPlaces.Card?, offset: Int): TouchedLink? {
+        val (block, formula, part) = card?.id ?: NO_CARD
+        val bytes = call {
+            CoreLibrary.documentLinkAt(it, x, y, block, formula, part, offset)
+        }
+        return if (bytes.isEmpty()) null else TouchedLink(bytes)
+    }
+
+    /**
+     * Returns the offset of the marker of the task whose box a finger at a point means, or `null`
+     * without one.
+     *
+     * @param reach How far the finger can be from the box, as [CoreLibrary.documentTaskAt] reads
+     *   it.
+     */
+    fun taskAt(
+        x: Float,
+        y: Float,
+        reach: FloatArray,
+        card: DocumentPlaces.Card?,
+        offset: Int,
+    ): Int? {
+        val (block, formula, part) = card?.id ?: NO_CARD
+        val markerStart = call {
+            CoreLibrary.documentTaskAt(it, x, y, reach, block, formula, part, offset)
+        }
+        return markerStart.takeIf { it >= 0 }
+    }
+
+    /** Remembers a task that [taskAt] just found until [releaseTask], or forgets it for `null`. */
+    fun pressTask(markerStart: Int?) {
+        call { CoreLibrary.documentPressTask(it, markerStart ?: -1) }
+    }
+
+    /**
+     * Returns the offset of the marker of the pressed task, or `null` when the text changed so that
+     * the task can be another one.
+     */
+    fun releaseTask(): Int? = call(CoreLibrary::documentReleaseTask).takeIf { it >= 0 }
 
     /**
      * Lets the workers lay out the next part of the text, unless they do so already or nothing
@@ -178,5 +256,10 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
         } finally {
             Reference.reachabilityFence(this)
         }
+    }
+
+    private companion object {
+        /** The id that stands for no card. */
+        val NO_CARD = DocumentPlaces.Card.Id(block = -1, formula = -1, part = 0)
     }
 }

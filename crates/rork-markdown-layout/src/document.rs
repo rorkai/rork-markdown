@@ -101,6 +101,7 @@
 mod anchor;
 mod block;
 mod change;
+mod copy;
 mod elements;
 mod estimate;
 mod first;
@@ -113,9 +114,10 @@ mod resize;
 mod style;
 #[cfg(test)]
 mod tests;
+mod text;
+mod touch;
 mod view;
 mod visible;
-mod work;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -128,15 +130,20 @@ use crate::content::{PartContent, TextElement};
 
 pub use block::{CardInsets, CardKind, Fragment, FragmentMetrics, MeasuredTable};
 pub use change::DocumentUpdate;
+pub use copy::CopiedText;
 pub use first::RecentLayouts;
 pub use install::BlockLayoutResult;
 pub use queue::LayoutJob;
 pub use request::{BlockRequest, ElementRequest, FrameHost, LayoutElements};
 pub use resize::KeptFragments;
 pub use style::{BlockValues, DocumentStyle};
+pub use text::{Caret, DocumentText, LaidOutText, TextPosition, TextSelection, TextUnit};
+pub use touch::{
+    CardContent, Frame, PlacedCard, TaskBox, TaskReach, TouchTargets, Touchable, TouchedLink,
+    TouchedTaskBox,
+};
 pub use view::{CodeEvent, CodeViewKind};
 pub use visible::VisibleAreaOptions;
-pub use work::{BlockPlacement, BlockWork, MeasuredRows, TableWork};
 
 use anchor::{PlaceInElement, vertical_extent};
 use block::{Block, PlacedFragment};
@@ -165,7 +172,8 @@ pub trait Host {
     /// Returns the width and the height of the box of an image, or `None` when it shows its
     /// alternative text.
     ///
-    /// `text_size` is that of the [style](DocumentStyle::text_size) of the block.
+    /// A size that is not positive and finite counts as `None`. `text_size` is that of the
+    /// [style](DocumentStyle::text_size) of the block.
     fn image_size(
         &mut self,
         element: &Arc<TextElement>,
@@ -325,7 +333,7 @@ pub struct DocumentLayout<T> {
     /// width can hold the anchor and change its height later.
     reader_place: Option<PlaceInElement>,
     pixel_origin: f64,
-    selection: Option<(FragmentId, FragmentId)>,
+    selection: Option<TextSelection>,
     /// How far the ink of any fragment so far reaches past its box.
     ink_overflow: InkOverflow,
     /// The formulas that showed their source while they were open, by the offsets of their opening
@@ -408,27 +416,36 @@ impl<T> Dropped<T> {
         self.fragments.iter().chain(of_blocks).chain(of_results)
     }
 
-    /// Takes a fragment, or frees a block without fragments and returns `None`.
+    /// Returns about how many bytes of memory the elements that no fragment shows take.
+    #[must_use]
+    pub fn text_byte_count(&self) -> usize {
+        let hidden = self.blocks.iter().flat_map(|block| {
+            let elements = block.elements.items().iter().enumerate();
+            elements.filter(|(index, element)| {
+                let index = index.checked_sub(block.first_fragment);
+                let placed = index.and_then(|index| block.fragments.get(index));
+                !placed.is_some_and(|placed| Arc::ptr_eq(&placed.fragment.element, element))
+            })
+        });
+        hidden.map(|(_, element)| element.byte_count()).sum()
+    }
+
+    /// Takes the next piece, which is a fragment, a block with its fragments or what a job made of
+    /// one.
     ///
     /// A host that frees a long document piece by piece calls it until nothing is
     /// [left](Self::is_empty).
-    pub fn take_fragment(&mut self) -> Option<Fragment<T>> {
+    #[must_use]
+    pub fn take_next(&mut self) -> Self {
+        let mut next = Self::default();
         if let Some(fragment) = self.fragments.pop() {
-            return Some(fragment);
+            next.fragments.push(fragment);
+        } else if let Some(block) = self.blocks.pop() {
+            next.blocks.push(block);
+        } else {
+            next.results.extend(self.results.pop());
         }
-        if let Some(block) = self.blocks.last_mut() {
-            if let Some(placed) = block.fragments.pop() {
-                return Some(placed.fragment);
-            }
-            self.blocks.pop();
-            return None;
-        }
-        let result = self.results.last_mut()?;
-        let fragment = result.fragments.pop();
-        if fragment.is_none() {
-            self.results.pop();
-        }
-        fragment
+        next
     }
 }
 
@@ -520,12 +537,12 @@ impl<T> DocumentLayout<T> {
         self.pixel_origin
     }
 
-    /// Sets the first and the last fragment of the text that the reader selected.
+    /// Sets the text that the reader selected, of which only the blocks count.
     ///
     /// With [`KeptFragments::SelectedOrLong`], a document that a view [drew](Self::did_draw) keeps
     /// the fragments of their blocks and of those in between until the new ones are there. A copy
     /// meanwhile has all of its text.
-    pub const fn set_selection(&mut self, selection: Option<(FragmentId, FragmentId)>) {
+    pub const fn set_selection(&mut self, selection: Option<TextSelection>) {
         self.selection = selection;
     }
 
@@ -710,9 +727,8 @@ impl<T> DocumentLayout<T> {
             let index = self.index_of_version(id.block, id.version)?;
             let block = &self.blocks[index];
             let next = id.element.saturating_add(1);
-            let next = next.checked_sub(block.first_fragment);
-            let next = next.and_then(|next| Some((next, block.fragments.get(next)?)));
-            if let Some((next, placed)) = next {
+            let next = next.saturating_sub(block.first_fragment);
+            if let Some(placed) = block.fragments.get(next) {
                 return Some(place(block, next, placed));
             }
             first = index + 1;
@@ -731,10 +747,10 @@ impl<T> DocumentLayout<T> {
         if let Some(id) = id {
             let index = self.index_of_version(id.block, id.version)?;
             let block = &self.blocks[index];
-            let previous = id.element.checked_sub(block.first_fragment + 1);
-            let previous = previous.and_then(|last| Some((last, block.fragments.get(last)?)));
-            if let Some((previous, placed)) = previous {
-                return Some(place(block, previous, placed));
+            let above = id.element.saturating_sub(block.first_fragment);
+            let above = above.min(block.fragments.len());
+            if let Some(previous) = above.checked_sub(1) {
+                return Some(place(block, previous, &block.fragments[previous]));
             }
             end = index;
         }
@@ -749,13 +765,14 @@ impl<T> DocumentLayout<T> {
     /// bottom.
     ///
     /// Ink such as marks stacked on a letter can reach past the box of its fragment, so a view that
-    /// draws these heights draws these fragments.
+    /// draws these heights draws these fragments. The search among the boxes goes one step of `f64`
+    /// further on each side, because the sums can round to the edge of a box.
     pub fn fragments_drawing_in(
         &self,
         heights: Range<f64>,
     ) -> impl Iterator<Item = FragmentPlace<'_, T>> {
-        let start = heights.start - self.ink_overflow.below;
-        let end = heights.end + self.ink_overflow.above;
+        let start = (heights.start - self.ink_overflow.below).next_down();
+        let end = (heights.end + self.ink_overflow.above).next_up();
         self.fragments(start..end).filter(move |place| {
             let (top, bottom) = vertical_extent(place.top, &place.fragment.metrics);
             bottom > heights.start && top < heights.end

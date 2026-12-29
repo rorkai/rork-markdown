@@ -6,33 +6,6 @@ import android.graphics.RenderNode
 import android.os.Build
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.text.FontState
-import java.nio.ByteBuffer
-
-/**
- * Where the fragments in some heights of a document lie, and what it draws behind them.
- *
- * `Document::places` in `crates/rork-markdown-android/src/document.rs` describes the bytes.
- */
-internal class DocumentPlaces(bytes: ByteArray) {
-    /** A part of the text that draws on its own, with its place in pixels. */
-    class Fragment(val serial: Long, val top: Int, val height: Int) {
-        val heights: Heights
-            get() = Heights(top, top + height)
-    }
-
-    /** The fragments from top to bottom. */
-    val fragments: List<Fragment>
-
-    /** The cards of code and the rules of quotes beside them, as [DrawingPlayer] reads them. */
-    val background: ByteBuffer
-        get() = rest.duplicate()
-
-    private val rest: ByteBuffer = ByteBuffer.wrap(bytes)
-
-    init {
-        fragments = List(rest.getInt()) { Fragment(rest.getLong(), rest.getInt(), rest.getInt()) }
-    }
-}
 
 /**
  * Draws the part of a document near the window with one render node for each of its fragments.
@@ -44,7 +17,7 @@ internal class DocumentPlaces(bytes: ByteArray) {
 @TargetApi(Build.VERSION_CODES.S)
 internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
     private val player = DrawingPlayer(fonts, colors)
-    private var nodes = HashMap<Long, RenderNode>()
+    private var nodes = HashMap<DocumentPlaces.Fragment.Id, RenderNode>()
     private var window = Heights(0, 0)
 
     /** The heights whose fragments have nodes once the view drew. */
@@ -86,23 +59,27 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
      *
      * @return Whether the next frame has to draw what this one left out.
      */
-    fun draw(document: CoreDocument, width: Int, canvas: Canvas): Boolean {
+    fun draw(
+        document: CoreDocument,
+        offsets: CardOffsets,
+        width: Int,
+        canvas: Canvas,
+    ): Boolean {
         val places = document.places(recorded.top, recorded.bottom)
         val fragments = places.fragments
         nodes = keepNodes(fragments)
-        val shown = HashSet<Long>()
-        document.places(window.top, window.bottom).fragments.mapTo(shown) { it.serial }
+        val shown = HashSet<DocumentPlaces.Fragment.Id>()
+        document.places(window.top, window.bottom).fragments.mapTo(shown) { it.id }
         val isNew = shown.isNotEmpty() && shown.none(nodes::containsKey)
         val drawn =
             if (isNew) {
-                fragments.filter { it.serial in shown || it.serial in nodes }
+                fragments.filter { it.id in shown || it.id in nodes }
             } else {
                 fragments
             }
-        player.draw(places.background, canvas)
-        for (fragment in drawn) {
-            val node = nodes.getOrPut(fragment.serial) { record(fragment, document, width) }
-            canvas.drawAt(fragment) { drawRenderNode(node) }
+        draw(places, drawn, offsets, canvas) { fragment ->
+            val node = nodes.getOrPut(fragment.id) { record(fragment, document, width) }
+            canvas.drawRenderNode(node)
         }
         return drawn.size < fragments.size
     }
@@ -111,11 +88,44 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
      * Draws the glyphs in some heights of the text themselves, for a canvas without hardware
      * acceleration, such as that of a bitmap, which cannot draw render nodes.
      */
-    fun drawGlyphs(document: CoreDocument, heights: Heights, canvas: Canvas) {
+    fun drawGlyphs(
+        document: CoreDocument,
+        offsets: CardOffsets,
+        heights: Heights,
+        canvas: Canvas,
+    ) {
         val places = document.places(heights.top, heights.bottom)
+        draw(places, places.fragments, offsets, canvas) { fragment ->
+            player.draw(document.drawing(fragment), canvas)
+        }
+    }
+
+    /**
+     * Draws some of the fragments at their places, and all that lies behind them.
+     *
+     * Those on a card move with its offset, and nothing of them shows outside it.
+     */
+    private inline fun draw(
+        places: DocumentPlaces,
+        fragments: List<DocumentPlaces.Fragment>,
+        offsets: CardOffsets,
+        canvas: Canvas,
+        drawFragment: (DocumentPlaces.Fragment) -> Unit,
+    ) {
         player.draw(places.background, canvas)
-        for (fragment in places.fragments) {
-            canvas.drawAt(fragment) { player.draw(document.drawing(fragment), this) }
+        for ((card, group) in fragments.groupBy { it.card }) {
+            val outside = canvas.save()
+            if (card != null) {
+                canvas.clipPath(card.outline)
+                canvas.translate(-offsets[card].toFloat(), 0f)
+            }
+            for (fragment in group) {
+                val top = fragment.top.toFloat()
+                canvas.translate(0f, top)
+                drawFragment(fragment)
+                canvas.translate(0f, -top)
+            }
+            canvas.restoreToCount(outside)
         }
     }
 
@@ -124,11 +134,13 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
      *
      * Android empties the nodes of a window that no longer shows.
      */
-    private fun keepNodes(fragments: List<DocumentPlaces.Fragment>): HashMap<Long, RenderNode> {
-        val kept = HashMap<Long, RenderNode>()
+    private fun keepNodes(
+        fragments: List<DocumentPlaces.Fragment>,
+    ): HashMap<DocumentPlaces.Fragment.Id, RenderNode> {
+        val kept = HashMap<DocumentPlaces.Fragment.Id, RenderNode>()
         for (fragment in fragments) {
-            val node = nodes[fragment.serial] ?: continue
-            if (node.hasDisplayList()) kept[fragment.serial] = node
+            val node = nodes[fragment.id] ?: continue
+            if (node.hasDisplayList()) kept[fragment.id] = node
         }
         return kept
     }
@@ -148,12 +160,5 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
             node.endRecording()
         }
         return node
-    }
-
-    private inline fun Canvas.drawAt(fragment: DocumentPlaces.Fragment, draw: Canvas.() -> Unit) {
-        val save = save()
-        translate(0f, fragment.top.toFloat())
-        draw()
-        restoreToCount(save)
     }
 }

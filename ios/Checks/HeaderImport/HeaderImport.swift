@@ -32,14 +32,6 @@ func callEveryExport(text: [UInt8], generation: UInt64) -> [RmdStatus] {
     var message = [UInt8](repeating: 0, count: 64)
     let messageCapacity: Int = message.count
     var counts = RmdTextCounts(half_ems: 0, lines: 0, paragraphs: 0)
-    let textMetrics = RmdTextMetrics(
-        point_size: 17,
-        line_height: 22,
-        paragraph_spacing: 0,
-        block_spacing: 12
-    )
-    let width: Double = 370
-    var height: Double = 0
     return [
         version == RMD_ABI_VERSION ? RMD_OK : RMD_UNSUPPORTED,
         rmd_parser_create(flags, &parser),
@@ -50,7 +42,6 @@ func callEveryExport(text: [UInt8], generation: UInt64) -> [RmdStatus] {
         rmd_buffer_bytes(buffer, &bytes, &length),
         rmd_parser_last_error(parser, &message, messageCapacity, &length),
         rmd_text_counts(text, textCount, &counts),
-        rmd_estimated_height(textMetrics, counts, width, height, &height),
         rmd_buffer_free(&buffer),
         rmd_parser_free(&parser),
     ]
@@ -276,11 +267,7 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
     }
 }
 
-func measuredRows() -> [RmdMeasuredRows] {
-    [RMD_MEASURED_ROWS_EVERY, RMD_MEASURED_ROWS_FILLING, RMD_MEASURED_ROWS_SHORT]
-}
-
-/// Lays out an element as a row of a table, and keeps the lines that the core gives.
+/// Answers what the core asks for a layout, and keeps the text and the lines that it gives.
 final class LayoutHost {
     let state: OpaquePointer?
     let style: OpaquePointer?
@@ -298,73 +285,11 @@ final class LayoutHost {
         self.codeColors = codeColors
     }
 
-    func callEveryJobExport(elements: [OpaquePointer?], shownHeights: [Double]) -> [RmdStatus] {
-        let padding = RmdPadding(top: 8, left: 12, bottom: 8, right: 12)
-        let nothing = RmdSpan(start: .infinity, end: -.infinity)
-        let neighbor = RmdFragmentMetrics(
-            height: 40,
-            advance: 40,
-            leading_spacing: 0,
-            ink: nothing,
-            clear_ink: nothing,
-            first_baseline: .nan,
-            can_overflow: true,
-            is_wide: false
-        )
-        var job: OpaquePointer?
-        var statuses: [RmdStatus] = [rmd_layout_job_create(370, &job)]
-        statuses += measuredRows().map { measuredRows in
-            withPointers(to: elements, shownHeights, neighbor) { elements, shownHeights, neighbor in
-                let table = RmdLayoutJobTable(
-                    left: 0,
-                    right: 370,
-                    direction: RMD_WRITING_DIRECTION_NATURAL,
-                    point_size: 17,
-                    row_height: 36,
-                    cell_padding: padding,
-                    border_width: 1,
-                    earlier: nil,
-                    unchanged_row_count: 0,
-                    shown: nil,
-                    shown_heights: shownHeights.baseAddress,
-                    shown_height_count: shownHeights.count,
-                    first_shown_row: 0,
-                    measured_rows: measuredRows,
-                    filled_height: .infinity
-                )
-                return withUnsafePointer(to: table) { table in
-                    var block = RmdLayoutJobBlock(
-                        elements: elements.baseAddress,
-                        element_count: elements.count,
-                        first_element: 0,
-                        end_element: elements.count,
-                        inset: 0,
-                        source_formulas: nil,
-                        source_formula_count: 0,
-                        table: table,
-                        neighbor: neighbor,
-                        start: 0,
-                        end: .infinity,
-                        frame_row_count: 0,
-                        is_right_to_left: false,
-                        goes_up: false,
-                        has_time: true,
-                        asks_host: true
-                    )
-                    return rmd_layout_job_add_block(job, &block)
-                }
-            }
-        }
+    func callEveryJobExport(_ job: OpaquePointer?) -> [RmdStatus] {
+        var job = job
         var callbacks = makeCallbacks()
-        var block = RmdLaidOutBlock()
-        statuses += [
-            rmd_layout_job_run(job, &callbacks),
-            rmd_layout_job_block(job, 0, &block),
-            block.first_element + block.fragment_count == elements.count
-                && block.fragments?.pointee == nil ? RMD_OK : RMD_INVALID_ARGUMENT,
-        ]
-        return statuses + callEveryTableExport(block.table) + callEveryFragmentExport()
-            + [rmd_layout_job_free(&job), rmd_attributed_text_free(&text)]
+        return [rmd_layout_job_run(job, &callbacks), rmd_layout_job_free(&job)]
+            + callEveryFragmentExport() + [rmd_attributed_text_free(&text)]
     }
 
     func makeCallbacks() -> RmdLayoutCallbacks {
@@ -393,15 +318,17 @@ final class LayoutHost {
                 return nil
             }
             byteCount?.pointee = 0
-            let index: Int = element.request.index + element.open_formula_count
-            let formula: UInt32 = element.open_formulas?.pointee ?? 0
-            let isKnown = element.simplification == RMD_SIMPLIFICATION_NONE && index >= 0
+            let isKnown = element.simplification == RMD_SIMPLIFICATION_NONE
             _ = rmd_attributed_text_free(&host.text)
             _ = rmd_layout_fragment_free(&host.fragment)
             host.text = element.text
             host.fragment = element.fragment
-            let hasHeight = isKnown && element.metrics.height > Double(formula)
-            return element.table == nil && hasHeight ? context : nil
+            let sizes: [Double] = [
+                element.metrics.height, element.metrics.advance, element.metrics.leading_spacing,
+                element.metrics.ink.start, element.metrics.ink.end,
+            ]
+            let hasColumns = element.table.map(callTableExport) == RMD_OK
+            return isKnown && hasColumns && sizes.allSatisfy(\.isFinite) ? context : nil
         }
         return RmdLayoutCallbacks(
             context: Unmanaged.passUnretained(self).toOpaque(),
@@ -444,36 +371,14 @@ final class LayoutHost {
     }
 }
 
-private func withPointers(
-    to elements: [OpaquePointer?],
-    _ heights: [Double],
-    _ neighbor: RmdFragmentMetrics,
-    _ body: (
-        UnsafeBufferPointer<OpaquePointer?>, UnsafeBufferPointer<Double>,
-        UnsafePointer<RmdFragmentMetrics>
-    ) -> RmdStatus
-) -> RmdStatus {
-    elements.withUnsafeBufferPointer { elements in
-        heights.withUnsafeBufferPointer { heights in
-            withUnsafePointer(to: neighbor) { body(elements, heights, $0) }
-        }
-    }
-}
-
-func callEveryTableExport(_ table: OpaquePointer?) -> [RmdStatus] {
-    var measures = table
+func callTableExport(_ measures: OpaquePointer) -> RmdStatus {
     var contents = RmdTableContents()
     let status = rmd_table_measures_contents(measures, &contents)
     let column: RmdColumn? = contents.columns?.pointee
     let edges: [Double] = [contents.left, contents.right, column?.left ?? 0, column?.width ?? 0]
-    let counts: [Int] = [contents.column_count, contents.largest_frame_row_count]
-    let isPlain = !contents.scrolls && !contents.is_estimate && !contents.is_right_to_left
-    let isKnown = isPlain && edges.allSatisfy(\.isFinite) && counts.allSatisfy { $0 >= 0 }
-    return [
-        status,
-        isKnown ? RMD_OK : RMD_INVALID_ARGUMENT,
-        rmd_table_measures_free(&measures),
-    ]
+    let count: Int = contents.column_count
+    let isPlain = !contents.scrolls && !contents.is_right_to_left
+    return isPlain && count > 0 && edges.allSatisfy(\.isFinite) ? status : RMD_INVALID_ARGUMENT
 }
 
 func mathExpressionKinds() -> [RmdMathExpressionKind] {
@@ -626,8 +531,6 @@ func callEveryTextExport(state: OpaquePointer?, element: OpaquePointer?) -> [Rmd
     var style: OpaquePointer?
     var attributedText: OpaquePointer?
     var contents = RmdAttributedTextContents()
-    var insets = [Double](repeating: 0, count: Int(RMD_MAXIMUM_TEXT_DEPTH))
-    var insetCount = 0
     let created = rmd_layout_style_create(&values, &style)
     var options = RmdAttributedTextOptions(
         width: 370,
@@ -642,16 +545,7 @@ func callEveryTextExport(state: OpaquePointer?, element: OpaquePointer?) -> [Rmd
         locates_records: true
     )
     let statuses: [RmdStatus] = [
-        rmd_attributed_text_create(state, style, element, &options, &attributedText),
-        rmd_text_element_card_insets(
-            element,
-            state,
-            style,
-            &options,
-            &insets,
-            insets.count,
-            &insetCount
-        ),
+        rmd_attributed_text_create(state, style, element, &options, &attributedText)
     ]
     let read = rmd_attributed_text_contents(attributedText, &contents)
     let rule: RmdThematicBreak? =
@@ -882,7 +776,7 @@ private func callEveryDocumentLayoutExport(update: OpaquePointer?) -> [RmdStatus
         rmd_document_layout_create(370, style, &callbacks, &layout),
     ]
     statuses += changeEveryPart(of: layout, update: update, style: style)
-    statuses += layOutBlocks(of: layout) + callEveryCodeExport(layout)
+    statuses += layOutBlocks(of: layout, host: host) + callEveryCodeExport(layout)
     statuses += readEveryBlock(of: layout) + readEveryFragment(of: layout)
     return statuses + [
         rmd_document_layout_free(&layout),
@@ -928,7 +822,7 @@ private func changeEveryPart(
     return widths + statuses + [isKnown ? RMD_OK : RMD_INVALID_ARGUMENT]
 }
 
-private func layOutBlocks(of layout: OpaquePointer?) -> [RmdStatus] {
+private func layOutBlocks(of layout: OpaquePointer?, host: LayoutHost) -> [RmdStatus] {
     var change = RmdDocumentLayoutChange()
     var options = RmdVisibleAreaOptions(
         longest_element: 2_048,
@@ -950,9 +844,9 @@ private func layOutBlocks(of layout: OpaquePointer?) -> [RmdStatus] {
         rmd_document_layout_did_draw(layout),
         rmd_document_layout_take_job(layout, false, &job),
         rmd_document_layout_install(layout, job, &change),
-        rmd_layout_job_free(&job),
         rmd_document_layout_did_show_first_screen(layout, readState(of: layout).generation),
         rmd_document_layout_is_height_estimated(layout, &isEstimated),
+        rmd_document_layout_awaits_heights_for_width(layout, &isEstimated),
         rmd_document_layout_share_blocks(layout, other, &byteCount),
         rmd_recent_layouts_add(recent, other),
         rmd_recent_layouts_free(&other),
@@ -960,7 +854,7 @@ private func layOutBlocks(of layout: OpaquePointer?) -> [RmdStatus] {
         rmd_document_layout_take_dropped(layout, &dropped, &byteCount),
         rmd_dropped_layouts_release_next(dropped, &byteCount, &isEmpty),
         rmd_dropped_layouts_free(&dropped),
-    ]
+    ] + host.callEveryJobExport(job)
 }
 
 private func readState(of layout: OpaquePointer?) -> RmdDocumentLayoutState {

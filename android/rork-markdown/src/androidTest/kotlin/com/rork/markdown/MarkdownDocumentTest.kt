@@ -90,7 +90,7 @@ internal class MarkdownDocumentTest {
         assertTrue(view.layoutAt().height > line)
     }
 
-    /** Looks at the line below the header row, which is as wide as the table. */
+    /** Looks at the border of the table, which is as wide as its columns. */
     @Test
     fun aColumnGrowsInStepsOfTheSameSizeAtEveryDensity() = onMainThread {
         assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)

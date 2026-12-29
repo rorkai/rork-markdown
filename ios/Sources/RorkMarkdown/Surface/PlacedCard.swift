@@ -1,3 +1,4 @@
+import CRorkMarkdown
 package import UIKit
 
 /// Names a card of a document across its layouts.
@@ -35,6 +36,16 @@ package enum CardKind: Sendable {
 
     /// A part of a formula in a paragraph, a list or a quote that is wider than its line.
     case formulaPiece
+
+    /// Creates the kind of a block's card, or `nil` for a block without a card.
+    init?(_ kind: RmdCardKind) {
+        switch kind {
+        case RMD_CARD_CODE: self = .code
+        case RMD_CARD_TABLE: self = .table
+        case RMD_CARD_FORMULA: self = .displayFormula
+        default: return nil
+        }
+    }
 
     /// Returns the color, the corners and the border that a style gives the card, or `nil` for a
     /// card without them.

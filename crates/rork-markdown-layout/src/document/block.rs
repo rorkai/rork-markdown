@@ -25,7 +25,9 @@ pub struct FragmentMetrics {
     pub ink: Option<(f64, f64)>,
     /// The heights of the ink that other fragments stay clear of, or `None` without such ink.
     ///
-    /// It leaves out what glyphs draw past their line to join the lines around it.
+    /// It leaves out what glyphs draw past their line to join the lines around it. Below the
+    /// underline of a formula, it goes on past the ink by the [room](crate::fragment::Line::room)
+    /// of the line.
     pub clear_ink: Option<(f64, f64)>,
     /// Whether ink can reach past the lines that draw it, which is so for all text but that of a
     /// table row.
@@ -243,6 +245,17 @@ impl<T> Block<T> {
 
     pub(super) fn is_marker(&self) -> bool {
         self.elements.is_marker()
+    }
+
+    /// Returns the number of elements with a text, those of the latest text and those that the
+    /// fragments still show after an edit removed them. A block that a view of the app shows has
+    /// none.
+    pub(super) fn text_element_count(&self) -> usize {
+        if self.is_in_view() {
+            return 0;
+        }
+        let shown = self.first_fragment + self.fragments.len();
+        self.elements.len().max(shown)
     }
 
     /// Returns the columns of the table that the block shows.

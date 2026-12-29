@@ -12,8 +12,8 @@ use rork_markdown_core::{MathDelimiters, Parser, TextMetrics};
 use rork_markdown_layout::block_text::{self, Bounds, ImageRequest, MeasuredLine};
 use rork_markdown_layout::content::DocumentContent;
 use rork_markdown_layout::document::{
-    BlockValues, DocumentLayout, DocumentStyle, ElementRequest, Fragment, FragmentMetrics,
-    LayoutElements, LayoutJob,
+    BlockValues, DocumentLayout, DocumentStyle, ElementRequest, Fragment, FragmentMetrics, Frame,
+    LayoutElements, LayoutJob, TaskReach, TouchTargets, Touchable,
 };
 use rork_markdown_layout::element_layout::{
     ElementHost, ElementLayouts, LaidOutElement, Simplification, TextSources,
@@ -191,7 +191,13 @@ impl Platform {
 }
 
 /// What a test keeps for an element.
-struct Shown(Option<LaidOutElement>);
+struct Shown(Option<LaidOutElement>, TouchTargets);
+
+impl Touchable for Shown {
+    fn touch_targets(&self) -> &TouchTargets {
+        &self.1
+    }
+}
 
 impl FragmentLines for Shown {
     fn line_starts(&self) -> impl Iterator<Item = LineStart> {
@@ -250,7 +256,10 @@ impl ElementHost for Platform {
         laid_out: Option<LaidOutElement>,
         _: &FragmentMetrics,
     ) -> Shown {
-        Shown(laid_out)
+        let targets = laid_out
+            .as_ref()
+            .map(|laid_out| TouchTargets::from_layout(&laid_out.text, &laid_out.layout));
+        Shown(laid_out, targets.unwrap_or_default())
     }
 
     fn ends_layout(panic: &(dyn Any + Send)) -> bool {
@@ -258,8 +267,8 @@ impl ElementHost for Platform {
     }
 }
 
-/// Returns the job that lays out a whole document.
-fn job(platform: &mut Platform, markdown: &str) -> Result<LayoutJob> {
+/// Returns a document that is not laid out.
+fn document(platform: &mut Platform, markdown: &str) -> DocumentLayout<Shown> {
     let text = TextMetrics {
         point_size: 10.0,
         line_height: 10.0,
@@ -287,7 +296,7 @@ fn job(platform: &mut Platform, markdown: &str) -> Result<LayoutJob> {
     let _ = parser.push(markdown.as_bytes());
     let mut content = DocumentContent::new();
     let change = content.update(&mut parser);
-    let mut layout: DocumentLayout<Shown> = DocumentLayout::new(100.0, Arc::new(style));
+    let mut layout = DocumentLayout::new(100.0, Arc::new(style));
     layout.apply(
         &content,
         &change,
@@ -295,6 +304,12 @@ fn job(platform: &mut Platform, markdown: &str) -> Result<LayoutJob> {
         true,
         &mut ElementLayouts::new(platform),
     );
+    layout
+}
+
+/// Returns the job that lays out a whole document.
+fn job(platform: &mut Platform, markdown: &str) -> Result<LayoutJob> {
+    let mut layout = document(platform, markdown);
     let job = layout.take_job(&mut ElementLayouts::new(platform));
     Ok(job.ok_or_else(|| format!("{markdown:?} needs no job"))?)
 }
@@ -417,9 +432,14 @@ fn lines_of_code_wrap_only_at_the_width_that_the_style_gives_them() -> Result {
 #[test]
 fn an_open_formula_that_shows_its_source_is_named_by_its_start() -> Result {
     let mut platform = Platform::new()?;
-    for (markdown, expected) in [("$$\na", &[0][..]), ("$$\na\n$$\n", &[])] {
-        let fragment = fragment(&mut platform, markdown)?;
-        assert_eq!(&*fragment.metrics.open_formulas, expected, "{markdown:?}");
+    for (markdown, expected) in [
+        ("$$\na", &[0][..]),
+        ("$$\na\n$$\n", &[]),
+        ("|\u{1f9ed}|T|\n|-|-|\n|$a$|\\(T", &[18]),
+    ] {
+        let fragments = fragments(&mut platform, markdown)?;
+        let last = fragments.last().ok_or("the document has no element")?;
+        assert_eq!(&*last.metrics.open_formulas, expected, "{markdown:?}");
     }
     Ok(())
 }
@@ -533,5 +553,86 @@ fn estimated_columns_narrower_than_2_em_have_room_only_for_text_on_one_line() ->
     assert_eq!(placed.line_starts().count(), 2);
     let cells = placed.0.ok_or("the row is refused")?.cells;
     assert_eq!(&*cells, [place]);
+    Ok(())
+}
+
+/// The letters and the spaces are 5 points wide. The text of an item starts 19 points from its edge,
+/// 4 points after a box of 10 points.
+#[test]
+fn a_document_finds_the_links_and_the_boxes_in_its_text() -> Result {
+    let mut platform = Platform::new()?;
+    let markdown = "- [ ] a [aaa aaaaaaaaaaaaaaa](/a\\_b)\n- [x] \u{5D0}\n";
+    let mut layout = document(&mut platform, markdown);
+    let mut elements = ElementLayouts::new(&mut platform);
+    let job = layout.take_job(&mut elements).ok_or("no job")?;
+    let generation = job.generation();
+    layout.install(job.run(&mut elements), generation, &mut elements);
+
+    let link = layout.link_at(35.0, 5.0, &[]).ok_or("no link")?;
+    assert_eq!(link.destination, "/a_b");
+    let frames = [(29.0, 0.0, 49.0), (19.0, 10.0, 94.0)];
+    let frames = frames.map(|(left, top, right)| Frame {
+        left,
+        top,
+        right,
+        bottom: top + 10.0,
+    });
+    assert_eq!(link.frames, frames);
+    assert_eq!(layout.link_at(28.0, 5.0, &[]), None);
+    assert_eq!(layout.link_at(18.0, 15.0, &[]), None);
+
+    let reach = TaskReach {
+        shortest_side: 20.0,
+        ..TaskReach::default()
+    };
+    let open = layout.task_box_at(10.0, 5.0, &reach, &[]).ok_or("no box")?;
+    assert_eq!(
+        (open.task_box.marker_start, open.task_box.is_checked),
+        (2, false)
+    );
+    assert_eq!((open.frame.left, open.frame.right), (5.0, 15.0));
+    assert_eq!((open.frame.top, open.frame.bottom), (1.0, 11.0));
+    let last = layout.fragments(0.0..100.0).last().ok_or("no item")?.top;
+    let done = layout
+        .task_box_at(90.0, last + 5.0, &reach, &[])
+        .ok_or("no box")?;
+    let marker = markdown.find("[x]").ok_or("no marker")?;
+    assert_eq!(usize::try_from(done.task_box.marker_start)?, marker);
+    assert!(done.task_box.is_checked && done.task_box.is_right_to_left);
+    assert_eq!((done.frame.left, done.frame.right), (85.0, 95.0));
+    assert_eq!(done.task_box.text_edge, 81.0);
+    Ok(())
+}
+
+#[test]
+fn a_task_reacts_on_all_of_its_box_and_not_on_ink_above_a_line() -> Result {
+    let mut platform = Platform::new()?;
+    let mut layout = document(&mut platform, "- [ ] a\n\nT\n");
+    let mut elements = ElementLayouts::new(&mut platform);
+    let job = layout.take_job(&mut elements).ok_or("no job")?;
+    let generation = job.generation();
+    layout.install(job.run(&mut elements), generation, &mut elements);
+    let below = layout.fragments(0.0..100.0).last().ok_or("no text")?.top;
+
+    let small = TaskReach::default();
+    assert!(layout.task_box_at(10.0, 10.9, &small, &[]).is_some());
+    assert!(layout.task_box_at(10.0, 11.0, &small, &[]).is_none());
+    let large = TaskReach {
+        shortest_side: 40.0,
+        past_left: 40.0,
+        past_right: 0.0,
+    };
+    let at = |x, y| layout.task_box_at(x, y, &large, &[]).is_some();
+    assert!(at(2.0, below - 4.1) && !at(2.0, below - 4.0));
+    assert!(at(-1.0, below - 4.0));
+
+    let mut layout = document(&mut platform, "- [ ] a\n\naaa\n");
+    let mut elements = ElementLayouts::new(&mut platform);
+    let job = layout.take_job(&mut elements).ok_or("no job")?;
+    let generation = job.generation();
+    layout.install(job.run(&mut elements), generation, &mut elements);
+    let below = layout.fragments(0.0..100.0).last().ok_or("no text")?.top;
+    assert_eq!(below, 10.0);
+    assert!(layout.task_box_at(10.0, 10.5, &small, &[]).is_some());
     Ok(())
 }

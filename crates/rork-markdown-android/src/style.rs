@@ -30,9 +30,11 @@ pub enum Color {
     TaskBox,
     CheckMark,
     QuoteRule,
-    /// Thematic breaks and the lines between the rows of a table.
+    /// Thematic breaks.
     Rule,
+    /// The background of code blocks and of the header rows of tables.
     Card,
+    /// The border of code blocks and tables, and the lines in a table.
     CardBorder,
     /// Characters that draw nothing, because a shape stands in their place.
     Hidden,
@@ -85,11 +87,16 @@ pub struct Sizes {
     pub task_line: f64,
     quote_indent: f64,
     pub quote_rule: f64,
-    /// The height of thematic breaks and of the lines between the rows of a table.
+    /// The height of thematic breaks.
     pub rule: f64,
     thematic_break_padding: f64,
     code_padding: Padding,
+    /// The space above and below a display formula.
+    formula_padding: f64,
+    /// The radius of the corners of a code block.
     pub card_radius: f64,
+    pub table_radius: f64,
+    /// The width of the border of a code block or a table, and of the lines in a table.
     pub card_border: f64,
     pub cell_padding: Padding,
     /// The number of pixels in a density-independent pixel (dp).
@@ -138,7 +145,9 @@ impl Sizes {
             rule: length()?,
             thematic_break_padding: length()?,
             code_padding: Padding::default(),
+            formula_padding: length()?,
             card_radius: length()?,
+            table_radius: length()?,
             card_border: length()?,
             cell_padding: Padding::default(),
             density: 1.0,
@@ -230,7 +239,7 @@ impl Sizes {
             },
             link: LinkStyle {
                 color: Some(Color::Link.number()),
-                is_underlined: false,
+                is_underlined: true,
             },
             quote: QuoteStyle {
                 text: TextStyle {
@@ -250,7 +259,7 @@ impl Sizes {
             heading_padding: [Padding::default(); 6],
             code_padding: self.code_padding,
             code_line_width: None,
-            formula_padding: Padding::default(),
+            formula_padding: self.formula_padding(),
             thematic_break_padding: self.thematic_break_padding(),
             code_tab_interval,
             tab_interval: self.tab_interval,
@@ -288,6 +297,7 @@ impl Sizes {
             },
             padding: BlockValues {
                 code: self.code_padding,
+                math: self.formula_padding(),
                 thematic_break: self.thematic_break_padding(),
                 ..BlockValues::default()
             },
@@ -299,6 +309,14 @@ impl Sizes {
             drawing_shift: DRAWING_SHIFT,
             point_length: self.density,
         })
+    }
+
+    fn formula_padding(&self) -> Padding {
+        Padding {
+            top: self.formula_padding,
+            bottom: self.formula_padding,
+            ..Padding::default()
+        }
     }
 
     fn thematic_break_padding(&self) -> Padding {

@@ -27,6 +27,14 @@ codegen-units = 1
 lto = "fat"
 panic = "unwind"
 
+# This crate holds the generic code of the document layout, which takes 190 KB more in an app at level 3.
+[profile.release.package.rork-markdown-ffi]
+opt-level = "s"
+
+# This crate holds the same generic code for Android, which takes 115 KB more there at level 2.
+[profile.release.package.rork-markdown-android]
+opt-level = "s"
+
 [profile.fuzz]
 inherits = "release"
 debug-assertions = true

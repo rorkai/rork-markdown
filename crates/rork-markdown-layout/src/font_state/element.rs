@@ -302,6 +302,7 @@ impl FontState {
             runs: &runs,
             fonts: &fonts,
             scrolls_formulas: text.scrolls_formulas,
+            formulas_with_lower_row: &typeset.formulas_with_lower_row,
         };
         let mut cache = mem::take(&mut *lock(&self.glyph_ink));
         let fragment = fragment::layout(&input, &mut cache);

@@ -71,7 +71,7 @@ internal class FontStateTest {
                     sample.clusters.filter { cluster ->
                         val expected = SystemFont.pick(face.family, face.weight, face.isItalic, languages, cluster)
                         val actual = state.font(layout(cluster, face, sample.language).glyphs.first().font)
-                        actual.size != SIZE || properties(actual.font) != properties(expected)
+                        actual.size != SIZE || properties(actual.font!!) != properties(expected)
                     }
                 if (changed.isEmpty()) null else "$changed"
             }
@@ -304,7 +304,7 @@ internal class FontStateTest {
         listOf(font.file, font.collectionIndex, font.axes, font.isMadeBolder, font.isSlanted)
 
     private fun name(state: FontState, index: Int): String =
-        state.font(index).font.let { "${it.file.name} ${it.collectionIndex}" }
+        state.font(index).font!!.let { "${it.file.name} ${it.collectionIndex}" }
 
     private companion object {
         const val SIZE = 100f

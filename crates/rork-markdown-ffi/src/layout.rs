@@ -50,15 +50,14 @@ pub use block_text::{
     RMD_FONT_TRAIT_BOLD, RMD_FONT_TRAIT_ITALIC, RMD_FONT_TRAIT_MONOSPACED_DIGITS,
     RMD_LINE_HEIGHT_EXACT, RMD_LINE_HEIGHT_LEADING, RMD_LINE_HEIGHT_MULTIPLE,
     RMD_LINE_HEIGHT_NATURAL, RMD_LIST_MARKER_CIRCLE, RMD_LIST_MARKER_COMPLETED_TASK,
-    RMD_LIST_MARKER_DISC, RMD_LIST_MARKER_SQUARE, RMD_LIST_MARKER_TASK, RMD_MAXIMUM_TEXT_DEPTH,
-    RmdAttributedText, RmdAttributedTextContents, RmdAttributedTextOptions,
-    RmdBulletBoundsCallback, RmdCodeColor, RmdFontTraits, RmdFormulaDelimiters,
-    RmdFormulaFontsCallback, RmdGlyphBounds, RmdImageSizeCallback, RmdLayoutStyle,
-    RmdLayoutStyleValues, RmdLineHeightRule, RmdListItemStart, RmdListMarker, RmdListMarkerKind,
-    RmdListStyle, RmdPadding, RmdQuote, RmdQuoteStyle, RmdQuotedText, RmdStyleFontCallback,
-    RmdTextHeading, RmdTextLink, RmdTextRange, RmdTextStyle, RmdThematicBreak,
-    rmd_attributed_text_contents, rmd_attributed_text_create, rmd_attributed_text_free,
-    rmd_layout_style_create, rmd_layout_style_free, rmd_text_element_card_insets,
+    RMD_LIST_MARKER_DISC, RMD_LIST_MARKER_SQUARE, RMD_LIST_MARKER_TASK, RmdAttributedText,
+    RmdAttributedTextContents, RmdAttributedTextOptions, RmdBulletBoundsCallback, RmdCodeColor,
+    RmdFontTraits, RmdFormulaDelimiters, RmdFormulaFontsCallback, RmdGlyphBounds,
+    RmdImageSizeCallback, RmdLayoutStyle, RmdLayoutStyleValues, RmdLineHeightRule,
+    RmdListItemStart, RmdListMarker, RmdListMarkerKind, RmdListStyle, RmdPadding, RmdQuote,
+    RmdQuoteStyle, RmdQuotedText, RmdStyleFontCallback, RmdTextHeading, RmdTextLink, RmdTextRange,
+    RmdTextStyle, RmdThematicBreak, rmd_attributed_text_contents, rmd_attributed_text_create,
+    rmd_attributed_text_free, rmd_layout_style_create, rmd_layout_style_free,
 };
 pub use document::{
     RMD_CARD_CODE, RMD_CARD_FORMULA, RMD_CARD_NONE, RMD_CARD_TABLE, RMD_CODE_EVENT_CLOSED,
@@ -68,12 +67,12 @@ pub use document::{
     RmdDocumentLayout, RmdDocumentLayoutChange, RmdDocumentLayoutState, RmdDroppedLayouts,
     RmdFragmentId, RmdKeptFragments, RmdPlacedBlock, RmdPlacedFragment, RmdQuoteRule,
     RmdRecentLayouts, RmdViewHeight, RmdVisibleArea, RmdVisibleAreaOptions,
-    rmd_document_layout_apply, rmd_document_layout_block, rmd_document_layout_block_fragments,
-    rmd_document_layout_blocks, rmd_document_layout_card_place,
-    rmd_document_layout_code_colors_changed, rmd_document_layout_code_views_changed,
-    rmd_document_layout_create, rmd_document_layout_did_draw,
-    rmd_document_layout_did_show_first_screen, rmd_document_layout_element,
-    rmd_document_layout_fragment, rmd_document_layout_fragment_above,
+    rmd_document_layout_apply, rmd_document_layout_awaits_heights_for_width,
+    rmd_document_layout_block, rmd_document_layout_block_fragments, rmd_document_layout_blocks,
+    rmd_document_layout_card_place, rmd_document_layout_code_colors_changed,
+    rmd_document_layout_code_views_changed, rmd_document_layout_create,
+    rmd_document_layout_did_draw, rmd_document_layout_did_show_first_screen,
+    rmd_document_layout_element, rmd_document_layout_fragment, rmd_document_layout_fragment_above,
     rmd_document_layout_fragment_below, rmd_document_layout_fragments, rmd_document_layout_free,
     rmd_document_layout_has_current_layout, rmd_document_layout_height_at_width,
     rmd_document_layout_images_changed, rmd_document_layout_install,
@@ -110,11 +109,7 @@ pub use host::{
     RmdMakeFragmentCallback, RmdShouldContinueCallback, RmdSimplification, RmdTextSources,
     RmdTextSourcesCallback,
 };
-pub use job::{
-    RMD_MEASURED_ROWS_EVERY, RMD_MEASURED_ROWS_FILLING, RMD_MEASURED_ROWS_SHORT, RmdLaidOutBlock,
-    RmdLayoutJob, RmdLayoutJobBlock, RmdLayoutJobTable, RmdMeasuredRows, rmd_layout_job_add_block,
-    rmd_layout_job_block, rmd_layout_job_create, rmd_layout_job_free, rmd_layout_job_run,
-};
+pub use job::{RmdLayoutJob, rmd_layout_job_free, rmd_layout_job_run};
 
 use crate::{
     Function, RMD_INVALID_ARGUMENT, RMD_LAYOUT_FAILED, RMD_OK, RMD_PANIC, RmdStatus, clear,
@@ -453,12 +448,12 @@ pub type RmdCascadeFontCallback = Option<
 ///
 /// The core calls `fallback_font` and `cascade_font` during `rmd_display_list_create`,
 /// `rmd_layout_job_run` and the calls on a document that lay it out, and for the width of a list's
-/// marker during `rmd_attributed_text_create` and `rmd_text_element_card_insets`, on the thread
-/// that runs that call. Layouts on several threads can call them at the same time, so each one must
-/// be safe to call while either runs on another thread. A callback may call
-/// `rmd_font_state_add_font` on the same state, such as to add the font it picked and give that
-/// font's index, and the core holds no lock of the state while a callback runs. Either callback may
-/// be null when the provider has nothing to give that way.
+/// marker during `rmd_attributed_text_create`, on the thread that runs that call. Layouts on
+/// several threads can call them at the same time, so each one must be safe to call while either
+/// runs on another thread. A callback may call `rmd_font_state_add_font` on the same state, such as
+/// to add the font it picked and give that font's index, and the core holds no lock of the state
+/// while a callback runs. Either callback may be null when the provider has nothing to give that
+/// way.
 ///
 /// The core calls `release_context` exactly once, after the last call of either callback has
 /// returned. It runs on whichever thread ends the last use of the provider, which is the thread

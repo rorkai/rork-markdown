@@ -1,0 +1,329 @@
+package com.rork.markdown
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.os.Build
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.widget.ArrayAdapter
+import android.widget.ListView
+import androidx.test.platform.app.InstrumentationRegistry
+import com.rork.markdown.drawing.DocumentPlaces.Card
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+
+/** Scrolls tables that are wider than the text around them with a finger. */
+internal class TableCardsTest {
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private var time = SystemClock.uptimeMillis()
+    private var downTime = time
+
+    @Before
+    fun skipVersionsWithoutText() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+    }
+
+    /**
+     * The steps of a slow finger are shorter than what a scrolling view waits for. Those of a fast
+     * one are longer in both directions, so a scrolling view that looked first would take them.
+     */
+    @Test
+    fun aDragSidewaysScrollsTheTableAndOneUpwardsThePage() {
+        val slop = ViewConfiguration.get(context).scaledTouchSlop
+        for ((hasRows, steps) in listOf(false to 10, true to 10, false to 3, true to 3)) {
+            val view = viewOf(TABLE + "\n\nText".repeat(60))
+            val screen =
+                TestScreen<ViewGroup> { if (hasRows) it.listViewOf(view) else it.scrollViewOf(view) }
+            screen.use {
+                fun top() = IntArray(2).also(view::getLocationInWindow).last()
+                val top = screen.onScreen(::top)
+                screen.drag(-9f * slop, -7f * slop, steps)
+                screen.rest()
+                val offset = screen.onScreen { view.offset() }
+                assertTrue(offset > 0)
+                assertEquals(top, screen.onScreen(::top))
+
+                screen.drag(-7f * slop, -9f * slop, steps)
+                screen.rest()
+                assertTrue(screen.onScreen(::top) < top)
+                assertEquals(offset, screen.onScreen { view.offset() })
+            }
+        }
+    }
+
+    @Test
+    fun theTableFollowsTheFingerFromItsFirstStep() {
+        val slop = ViewConfiguration.get(context).scaledTouchSlop
+        val view = viewOf(TABLE)
+        TestScreen(view).use { screen ->
+            screen.touch(MotionEvent.ACTION_DOWN, 500f, 40f)
+            screen.touch(MotionEvent.ACTION_MOVE, 380f, 40f)
+            assertEquals(120 - slop, screen.onScreen { view.offset() })
+            screen.touch(MotionEvent.ACTION_MOVE, 370f, 40f)
+            assertEquals(130 - slop, screen.onScreen { view.offset() })
+        }
+    }
+
+    /** The first step is too short for the scrolling view, so the view also gets the next ones. */
+    @Test
+    fun aFingerThatFirstMovesUpwardsNeverScrollsTheTable() {
+        val slop = ViewConfiguration.get(context).scaledTouchSlop
+        val view = viewOf(TABLE)
+        TestScreen(view).use { screen ->
+            screen.touch(MotionEvent.ACTION_DOWN, 500f, 100f)
+            for (step in 1..5) {
+                screen.touch(MotionEvent.ACTION_MOVE, 500f - step * 0.8f * slop, 100f - 0.9f * slop)
+            }
+            assertEquals(0, screen.onScreen { view.offset() })
+        }
+    }
+
+    @Test
+    fun aTableThatGrowsKeepsWhatTheReaderSees() {
+        for ((table, direction) in listOf(TABLE to 1, ARABIC_TABLE to -1)) {
+            val view = viewOf(table)
+            TestScreen(view).use { screen ->
+                screen.drag(-200f * direction, 0f)
+                screen.rest()
+                val offset = screen.onScreen { view.offset() }
+                val range = screen.onScreen { view.card().offsets }
+                assertTrue(offset * direction > 0)
+                val seen = screen.onScreen { view.picture().rowsOf(view.card()) }
+
+                screen.frame { view.document!!.append("| | | | | | ${"A long last cell ".repeat(3)}") }
+                screen.rest()
+                screen.onScreen {
+                    assertNotEquals(range, view.card().offsets)
+                    assertEquals(offset, view.offset())
+                    val now = view.picture()
+                    assertTrue(seen.sameAs(Bitmap.createBitmap(now, 0, 0, seen.width, seen.height)))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aFlingGoesOnAndATouchStopsIt() {
+        val view = viewOf(TABLE)
+        TestScreen(view).use { screen ->
+            screen.drag(-60f, 0f, steps = 3)
+            val lifted = screen.onScreen { view.offset() }
+            screen.frames { it < 5 }
+            screen.touch(MotionEvent.ACTION_DOWN, 300f, 40f)
+            val stopped = screen.onScreen { view.offset() }
+            assertTrue(stopped > lifted)
+            screen.frames { it < 5 }
+            assertEquals(stopped, screen.onScreen { view.offset() })
+            screen.touch(MotionEvent.ACTION_UP, 300f, 40f)
+
+            repeat(10) { screen.drag(-400f, 0f, steps = 3) }
+            screen.rest()
+            screen.onScreen { assertEquals(view.card().offsets.last, view.offset()) }
+        }
+    }
+
+    @Test
+    fun aTouchThatStopsTheTableCanScrollThePageButIsNoClick() {
+        var clicks = 0
+        val view = viewOf(TABLE + "\n\nText".repeat(60))
+        onMainThread { view.setOnClickListener { clicks++ } }
+        TestScreen(view).use { screen ->
+            screen.drag(-60f, 0f, steps = 3)
+            screen.drag(0f, 0f)
+            screen.rest()
+            assertEquals(0, clicks)
+
+            screen.drag(-60f, 0f, steps = 3)
+            screen.drag(0f, -200f)
+            assertTrue(screen.onScreen { screen.scrollView.scrollY } > 0)
+        }
+    }
+
+    @Test
+    fun aTouchOnATableThatWentAwayScrollsThePage() {
+        val text = TABLE + "\n\nText".repeat(60)
+        val view = viewOf(text)
+        TestScreen(view).use { screen ->
+            screen.touch(MotionEvent.ACTION_DOWN, 360f, 240f)
+            screen.frame { view.document = MarkdownDocument(text) }
+            for (y in listOf(160f, 80f, 10f)) screen.touch(MotionEvent.ACTION_MOVE, 360f, y)
+            assertTrue(screen.onScreen { screen.scrollView.scrollY } > 0)
+        }
+    }
+
+    @Test
+    fun aFlingEndsWithItsDocument() {
+        val view = viewOf(TABLE)
+        TestScreen(view).use { screen ->
+            screen.drag(-60f, 0f, steps = 3)
+            screen.frame { view.document = MarkdownDocument(TABLE) }
+            screen.frames { it < 5 }
+            assertEquals(0, screen.onScreen { view.offset() })
+        }
+    }
+
+    /** The blocks of a text that starts over have the same ids as those of the text before. */
+    @Test
+    fun onlyATextThatStartsOverForgetsWhereItsTableIs() {
+        val view = viewOf("")
+        val text = "$TABLE\n- [ ] Pack"
+        TestScreen(view).use { screen ->
+            val document = screen.onScreen { view.document!! }
+            screen.frame { text.chunked(7).forEach(document::append) }
+            screen.drag(-200f, 0f)
+            screen.rest()
+            val offset = screen.onScreen { view.offset() }
+            assertTrue(offset > 0)
+            val changes =
+                listOf<() -> Unit>(
+                    { document.text += " and leave" },
+                    { document.finish() },
+                    { document.text = document.text.replace("[ ]", "[x]") },
+                    { document.append(" soon") },
+                    { document.finish() },
+                    { document.text = document.text.replace("[x]", "[ ]") },
+                    { document.text += " or later" },
+                )
+            for (change in changes) {
+                screen.frame(change)
+                assertEquals(offset, screen.onScreen { view.offset() })
+            }
+
+            screen.drag(-60f, 0f, steps = 3)
+            val id = screen.onScreen { view.card().id }
+            screen.frame { document.text = TABLE.replace("Rapid", "Night") }
+            screen.frames { it < 5 }
+            assertEquals(id to 0, screen.onScreen { view.card().id to view.offset() })
+        }
+    }
+
+    @Test
+    fun onlyATouchThatDoesNotScrollIsAClick() {
+        var clicks = 0
+        val view = viewOf(TABLE)
+        onMainThread { view.setOnClickListener { clicks++ } }
+        TestScreen(view).use { screen ->
+            screen.touch(MotionEvent.ACTION_DOWN, 500f, 40f)
+            screen.frames { !view.isPressed }
+            screen.touch(MotionEvent.ACTION_MOVE, 300f, 40f)
+            assertFalse(screen.onScreen(view::isPressed))
+            screen.touch(MotionEvent.ACTION_UP, 300f, 40f)
+            screen.rest()
+            screen.drag(0f, -100f, steps = 1)
+            screen.rest()
+            assertEquals(0, clicks)
+
+            screen.drag(0f, 0f)
+            screen.rest()
+            assertEquals(1, clicks)
+        }
+    }
+
+    @Test
+    fun theNextViewOfADocumentShowsTheTableAtItsPlace() {
+        val view = viewOf(TABLE)
+        TestScreen(view).use { screen ->
+            screen.drag(-200f, 0f)
+            screen.rest()
+            val offset = screen.onScreen { view.offset() }
+            val next = viewOf("")
+            screen.onScreen { next.document = view.document }
+            screen.show(width = 500) { it.scrollViewOf(next) }
+            assertEquals(offset, screen.onScreen { next.offset() })
+        }
+    }
+
+    /** The color of the lines lets the background through, so it is darker where two overlap. */
+    @Test
+    fun theLinesOfATableNeverOverlap() = onMainThread {
+        val table = "| | |\n| - | - |\n| | |\n| | |"
+        val inAnItem = "- Item\n\n" + table.prependIndent("  ")
+        for (text in listOf(table, inAnItem, table.prependIndent("> "))) {
+            val view = brightView()
+            view.document = MarkdownDocument(text).apply { finish() }
+            val picture = view.layoutAt().picture()
+            val places = view.document!!.core.places(0, view.height)
+            val card = places.cards.single().frame
+            val (left, right) = card.left.toInt() - 1 to card.right.toInt() + 1
+            val border = picture.getPixel((left + right) / 2, card.top.toInt() - 1)
+            val firstRow = places.fragments.first { it.card != null && it.top > card.top }
+            val colors = (firstRow.top until view.height).flatMap { y ->
+                (left until right).map { x -> picture.getPixel(x, y) }
+            }
+            assertNotEquals(Color.WHITE, border)
+            assertEquals(border, colors.minBy(Color::red))
+        }
+    }
+
+    private fun viewOf(text: String): MarkdownView {
+        lateinit var view: MarkdownView
+        onMainThread { view = brightView().apply { document = MarkdownDocument(text) } }
+        return view
+    }
+
+    private fun MarkdownView.card(): Card = document!!.core.places(0, height).cards.first()
+
+    private fun MarkdownView.offset(): Int = offset(card())
+
+    /** Returns the rows of a table that a picture shows, without the last one. */
+    private fun Bitmap.rowsOf(card: Card): Bitmap =
+        Bitmap.createBitmap(this, 0, 0, width, (card.frame.bottom - 60).toInt())
+
+    private fun Context.listViewOf(view: View): ListView {
+        val rows =
+            object : ArrayAdapter<View>(this, 0, listOf(view)) {
+                override fun getView(position: Int, row: View?, parent: ViewGroup): View = view
+            }
+        return ListView(this).apply { adapter = rows }
+    }
+
+    /** Moves a finger from the first row of the table by a distance, a step in each frame. */
+    private fun TestScreen<*>.drag(right: Float, down: Float, steps: Int = 10) {
+        val (left, top) = 360f - right / 2 to 40f + abs(down)
+        touch(MotionEvent.ACTION_DOWN, left, top)
+        for (step in 1..steps) {
+            val part = step.toFloat() / steps
+            touch(MotionEvent.ACTION_MOVE, left + right * part, top + down * part)
+        }
+        touch(MotionEvent.ACTION_UP, left + right, top + down)
+    }
+
+    /** Touches the screen 10 ms after the touch before, however long the frames of the test take. */
+    private fun TestScreen<*>.touch(action: Int, x: Float, y: Float) = frame {
+        time += 10
+        if (action == MotionEvent.ACTION_DOWN) downTime = time
+        val event = MotionEvent.obtain(downTime, time, action, x, y, 0)
+        scrollView.dispatchTouchEvent(event)
+        event.recycle()
+    }
+
+    private companion object {
+        val TABLE =
+            """
+            | Train | Platform | Leaves Kyoto | Arrives in Osaka | Stops | What to know |
+            | --- | --- | --- | --- | --- | --- |
+            | Rapid | 5 | 17:05 | 17:34 | 6 | It is full after work. |
+            | Local | 7 | 19:10 | 20:02 | 21 | It runs until midnight. |
+
+            """.trimIndent()
+
+        val ARABIC_TABLE =
+            """
+            | القطار | الرصيف | المغادرة من الجيزة | الوصول إلى القاهرة | المحطات | ملاحظات |
+            | --- | --- | --- | --- | --- | --- |
+            | السريع | 5 | 17:05 | 17:34 | 6 | يزدحم بعد العمل. |
+            | المحلي | 7 | 19:10 | 20:02 | 21 | يعمل حتى منتصف الليل. |
+
+            """.trimIndent()
+    }
+}

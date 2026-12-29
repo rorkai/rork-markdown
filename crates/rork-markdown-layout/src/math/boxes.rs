@@ -22,6 +22,12 @@ pub(super) struct MathBox {
     /// The rules, each before the rules of the parts it holds, in the order of the elements
     /// that the math crate's MathML writes for them.
     pub(super) rules: Vec<PlacedRule>,
+    /// How far below this box's baseline the small letters of its lowest row under another part
+    /// start, or `None` without such a row.
+    ///
+    /// A denominator, a limit below its nucleus and the second row of a matrix are such rows. A
+    /// subscript is none, because it stands beside its nucleus.
+    pub(super) lower_row: Option<f64>,
 }
 
 /// A glyph with its position in `f64`.
@@ -83,6 +89,23 @@ impl MathBox {
             placed.y += shift;
             placed
         }));
+        if let Some(top) = other.lower_row {
+            self.add_lower_row(top + shift);
+        }
+    }
+
+    /// Places `other` as [`Self::place`] does, as a row under another part of this box, whose small
+    /// letters are `x_height` high. A row that draws nothing does not count as one.
+    pub(super) fn place_lower_row(&mut self, other: Self, x: f64, shift: f64, x_height: f64) {
+        if !(other.glyphs.is_empty() && other.rules.is_empty()) {
+            self.add_lower_row(shift - x_height);
+        }
+        self.place(other, x, shift);
+    }
+
+    /// Notes that something under another part of this box starts `top` below its baseline.
+    pub(super) fn add_lower_row(&mut self, top: f64) {
+        self.lower_row = Some(self.lower_row.map_or(top, |lowest| lowest.max(top)));
     }
 
     /// Returns the leftmost and the rightmost x that the box reaches from `x` to its width, with

@@ -22,7 +22,7 @@ use std::sync::Arc;
 use rork_markdown_core::TextCounts;
 use rork_markdown_layout::document::{
     CodeEvent, DocumentLayout, DocumentLayoutChange, Dropped, FragmentId, KeptFragments,
-    RecentLayouts, VisibleAreaOptions,
+    RecentLayouts, TextPosition, VisibleAreaOptions,
 };
 use rork_markdown_layout::element_layout::ElementLayouts;
 
@@ -589,8 +589,11 @@ pub unsafe extern "C" fn rmd_document_layout_set_visible_area(
         let has_end = area.scroll_end_start <= area.scroll_end_end;
         let end = has_end.then_some(area.scroll_end_start..area.scroll_end_end);
         let selection = area.has_selection.then(|| {
-            let ids = (area.first_selected, area.last_selected);
-            (FragmentId::from(ids.0), FragmentId::from(ids.1))
+            let place = |fragment: RmdFragmentId| TextPosition {
+                fragment: fragment.into(),
+                offset: 0,
+            };
+            (place(area.first_selected)..place(area.last_selected)).into()
         });
         state.layout.set_visible_area(area.anchor, area.height);
         state.layout.set_scroll_end_area(end);
@@ -751,6 +754,31 @@ pub unsafe extern "C" fn rmd_document_layout_is_height_estimated(
     })
 }
 
+/// Returns whether a block still has an estimated height, or one of an earlier width or style.
+///
+/// The document then takes another height without new text. A layout job for new text does not count.
+/// Neither does a view of the app without a measurement, because one far from the visible area waits
+/// until the reader scrolls there.
+///
+/// The call returns the same statuses as `rmd_document_layout_state`.
+///
+/// # Safety
+///
+/// As for `rmd_document_layout_is_height_estimated`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_document_layout_awaits_heights_for_width(
+    layout: Option<&RmdDocumentLayout>,
+    out_awaits_heights: Option<&mut MaybeUninit<bool>>,
+) -> RmdStatus {
+    read(
+        Function::DocumentLayoutAwaitsHeightsForWidth,
+        layout,
+        out_awaits_heights,
+        false,
+        |state| state.layout.awaits_heights_for_width(),
+    )
+}
+
 /// Takes the next job, which the host runs on any thread with `rmd_layout_job_run`.
 ///
 /// With `is_first_screen`, it is the job that lays out the first screen ahead of the rest. A host
@@ -791,7 +819,7 @@ pub unsafe extern "C" fn rmd_document_layout_take_job(
             })?;
             let style = Arc::clone(&job.blocks().first()?.style);
             let style = RmdDocumentStyle::find(&state.styles, &style)?.clone();
-            Some(RmdLayoutJob::of_document(job, style, is_first_screen))
+            Some(RmdLayoutJob::new(job, style, is_first_screen))
         });
         match job {
             Ok(job) => {
@@ -811,8 +839,7 @@ pub unsafe extern "C" fn rmd_document_layout_take_job(
 /// left after `RMD_OK`, and the host frees it. After `RMD_RECURSIVE_CALL`, the job still has them,
 /// and the host calls again once the other call has returned.
 ///
-/// The call returns the same statuses as `rmd_document_layout_apply`, and `RMD_INVALID_ARGUMENT`
-/// also for a job from `rmd_layout_job_create`.
+/// The call returns the same statuses as `rmd_document_layout_apply`.
 ///
 /// # Safety
 ///
@@ -830,18 +857,17 @@ pub unsafe extern "C" fn rmd_document_layout_install(
             return RMD_INVALID_ARGUMENT;
         };
         let change = layout.change(Function::DocumentLayoutInstall, |state| {
-            let (results, generation, is_first_screen) = job.take_results()?;
+            let (results, generation) = (job.take_results(), job.generation());
             let change = state.with_platform(|layout, platform| {
-                if is_first_screen {
+                if job.is_first_screen() {
                     layout.install_first_screen(results, generation, platform)
                 } else {
                     layout.install(results, generation, platform)
                 }
             });
             state.styles.retain(|style| !style.is_unused());
-            Some(change)
+            change
         });
-        let change = change.and_then(|change| change.ok_or(RMD_INVALID_ARGUMENT));
         write_change(change, out_change)
     })
 }
@@ -869,8 +895,9 @@ pub unsafe extern "C" fn rmd_document_layout_did_show_first_screen(
 ///
 /// On `RMD_OK`, `*out_dropped` holds what the caller owns and frees with
 /// `rmd_dropped_layouts_free`, or null when there is nothing. `*out_byte_count` is the sum of the
-/// bytes that `make_fragment` gave for the objects in it. The call returns the same statuses as
-/// `rmd_document_layout_state`, and any other status than `RMD_OK` leaves both outputs empty.
+/// bytes that `make_fragment` gave for the objects in it, and about how many bytes the elements
+/// that no fragment shows take. The call returns the same statuses as `rmd_document_layout_state`,
+/// and any other status than `RMD_OK` leaves both outputs empty.
 ///
 /// # Safety
 ///
@@ -897,8 +924,7 @@ pub unsafe extern "C" fn rmd_document_layout_take_dropped(
         match dropped {
             Ok(dropped) => {
                 if !dropped.is_empty() {
-                    let fragments = dropped.fragments();
-                    *out_byte_count = byte_count(fragments.map(|fragment| &fragment.value));
+                    *out_byte_count = dropped_byte_count(&dropped);
                     *out_dropped = Box::into_raw(Box::new(RmdDroppedLayouts { dropped }));
                 }
                 RMD_OK
@@ -908,14 +934,16 @@ pub unsafe extern "C" fn rmd_document_layout_take_dropped(
     })
 }
 
-/// Lets go of the next fragment or block that a document dropped.
+/// Lets go of the next piece of what a document dropped, which is a fragment, a block with its
+/// fragments or what a job made of a block.
 ///
 /// A host calls it until `*out_is_empty` is true, and can stop in between while other work needs
-/// the processor. `*out_byte_count` is what `make_fragment` gave for the object of the fragment, or
-/// 0. The call releases the object only if nothing else has it, such as a store, another document
-/// or what that one dropped. A null argument returns `RMD_INVALID_ARGUMENT`. A panic returns
-/// `RMD_PANIC` and can leave the object released. Every other status than `RMD_OK` leaves the
-/// outputs at 0 and false. The call may run on any thread, and calls `release` there.
+/// the processor. `*out_byte_count` is the share of the piece in the byte count of
+/// `rmd_document_layout_take_dropped`. The call releases an object only if nothing else has it,
+/// such as a store, another document or what that one dropped. A null argument returns
+/// `RMD_INVALID_ARGUMENT`. A panic returns `RMD_PANIC` and can leave the objects released. Every
+/// other status than `RMD_OK` leaves the outputs at 0 and false. The call may run on any thread,
+/// and calls `release` there.
 ///
 /// # Safety
 ///
@@ -937,8 +965,10 @@ pub unsafe extern "C" fn rmd_dropped_layouts_release_next(
             return RMD_INVALID_ARGUMENT;
         };
         panic_if_selected(Function::DroppedLayoutsReleaseNext);
-        let fragment = dropped.dropped.take_fragment();
-        *out_byte_count = byte_count(fragment.iter().map(|fragment| &fragment.value));
+        let next = dropped.dropped.take_next();
+        let byte_count = dropped_byte_count(&next);
+        drop(next);
+        *out_byte_count = byte_count;
         *out_is_empty = dropped.dropped.is_empty();
         RMD_OK
     })
@@ -1206,6 +1236,12 @@ impl Drop for FreedStore {
         // SAFETY: As above, and every callback has returned.
         drop(unsafe { Box::from_raw(self.0) });
     }
+}
+
+/// Returns about how many bytes the objects and the other elements in `dropped` take.
+fn dropped_byte_count(dropped: &Dropped<Fragment>) -> usize {
+    let objects = byte_count(dropped.fragments().map(|fragment| &fragment.value));
+    objects.saturating_add(dropped.text_byte_count())
 }
 
 /// Returns the sum of the bytes that the host gave for the objects of some fragments.

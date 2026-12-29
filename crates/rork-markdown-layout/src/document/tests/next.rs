@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use rork_markdown_core::{RecordKind, TextCounts};
 
-use super::{App, LINE_HEIGHT, Lines, Page, assert_near, height};
+use super::{App, LINE_HEIGHT, Lines, Page, assert_near, height, selection_of};
 use crate::document::{
-    DocumentLayoutChange, ElementRequest, FragmentMetrics, KeptFragments, LayoutElements,
-    LayoutJob, RecentLayouts, VisibleAreaOptions,
+    CodeViewKind, DocumentLayoutChange, ElementRequest, FragmentId, FragmentMetrics, KeptFragments,
+    LayoutElements, LayoutJob, RecentLayouts, TextSelection, VisibleAreaOptions,
 };
 use crate::table::{CellWidths, RowWidths, TableMeasures};
 
@@ -258,12 +258,16 @@ fn a_document_shares_no_layout_in_an_earlier_style() {
 
 #[test]
 fn a_new_style_drops_the_fragments_that_the_host_does_not_keep() {
-    let kept_blocks = |kept| {
+    let kept_blocks = |kept, has_ends: [bool; 2]| {
         let mut page = Page::drawn(&paragraphs(4));
         page.finish_every_job();
         let second = page.layout.fragments(0.0..f64::INFINITY).nth(1);
-        let second = second.map(|place| (place.id, place.id));
-        page.layout.set_selection(second);
+        let second = second.map(|place| selection_of(place.id));
+        page.layout
+            .set_selection(second.map(|second| TextSelection {
+                start: second.start.filter(|_| has_ends[0]),
+                end: second.end.filter(|_| has_ends[1]),
+            }));
         let earlier_height = page.blocks()[0].height;
         page.change_style(kept, |style| style.body.line_height *= 2.0);
         let blocks = page.blocks().into_iter().enumerate();
@@ -275,9 +279,13 @@ fn a_new_style_drops_the_fragments_that_the_host_does_not_keep() {
         });
         kept.map(|(index, _)| index).collect::<Vec<_>>()
     };
-    assert_eq!(kept_blocks(KeptFragments::All), [0, 1, 2, 3]);
-    assert_eq!(kept_blocks(KeptFragments::SelectedOrLong), [1]);
-    assert_eq!(kept_blocks(KeptFragments::None), [0; 0]);
+    let selected = KeptFragments::SelectedOrLong;
+    assert_eq!(kept_blocks(KeptFragments::All, [true, true]), [0, 1, 2, 3]);
+    assert_eq!(kept_blocks(selected, [true, true]), [1]);
+    assert_eq!(kept_blocks(selected, [false, true]), [0, 1]);
+    assert_eq!(kept_blocks(selected, [true, false]), [1, 2, 3]);
+    assert_eq!(kept_blocks(selected, [false, false]), [0, 1, 2, 3]);
+    assert_eq!(kept_blocks(KeptFragments::None, [false, false]), [0; 0]);
 }
 
 #[test]
@@ -309,6 +317,48 @@ fn a_height_that_a_block_keeps_off_screen_belongs_to_the_width_of_its_fragments(
     page.layout.update_heights_off_screen(&mut page.app);
     assert_eq!(page.blocks()[200].fragment_count, 0);
     assert_near(page.layout.height(), earlier_height);
+}
+
+#[test]
+fn a_document_awaits_its_heights_until_every_block_has_the_current_width_and_style() {
+    let table = format!("| a | b |\n|---|---|\n{}", "| c | d |\n".repeat(200));
+    for text in [paragraphs(40), "- Item\n".repeat(400), table] {
+        let mut page = Page::of(&text);
+        page.show(page.layout.height() - SCREEN);
+        assert!(page.layout.awaits_heights_for_width());
+        page.finish_every_job();
+        assert!(!page.layout.awaits_heights_for_width());
+
+        page.set_width(200.0, KeptFragments::All);
+        assert!(page.layout.awaits_heights_for_width());
+        page.finish_every_job();
+        page.change_style(KeptFragments::All, |style| style.spacing.other += 4.0);
+        assert!(page.layout.awaits_heights_for_width());
+        page.finish_every_job();
+        assert!(!page.layout.awaits_heights_for_width());
+
+        page.push("\nMore text");
+        page.show(0.0);
+        page.finish_every_job();
+        page.layout.keep_heights_off_screen();
+        assert!(page.layout.awaits_heights_for_width());
+        page.layout.update_heights_off_screen(&mut page.app);
+        assert!(!page.layout.awaits_heights_for_width());
+    }
+}
+
+#[test]
+fn a_document_does_not_await_the_height_of_a_view_of_the_app() {
+    let mut page = Page::new();
+    page.app.view = Some(CodeViewKind::Live);
+    page.push("```\ncode\n```\n\nText\n");
+    page.finish_every_job();
+    assert!(page.layout.is_height_estimated(&mut page.app));
+    assert!(!page.layout.awaits_heights_for_width());
+    let _ = page
+        .layout
+        .wait_for_blocks(TextCounts::from_bytes(b"Text"), &mut page.app);
+    assert!(page.layout.awaits_heights_for_width());
 }
 
 #[test]
@@ -432,6 +482,31 @@ fn a_scroll_up_ends_when_the_estimated_places_of_elements_overlap() {
         page.show_area(shown..shown + 100.0);
         assert!(page.has_layout_at(shown), "{shown} after {top}");
     }
+}
+
+#[test]
+fn elements_without_a_layout_have_neighbors_in_their_block() {
+    let mut page = Page::of(&format!("Above\n\n{}\nBelow\n", "- Item\n".repeat(200)));
+    page.show(page.layout.height() / 2.0);
+    let block = page.blocks()[1];
+    let shown: Vec<_> = page.layout.fragments_of(block.id).collect();
+    let (first, last) = (shown[0].id, shown[shown.len() - 1].id);
+    assert!(
+        first.element > 1 && last.element < 198,
+        "{first:?} {last:?}"
+    );
+
+    let element = |element| Some(FragmentId { element, ..first });
+    let above = |id| page.layout.fragment_above(id).map(|place| place.id);
+    let below = |id| page.layout.fragment_below(id).map(|place| place.id);
+    assert_eq!(above(element(199)), Some(last));
+    assert_eq!(above(element(last.element + 1)), Some(last));
+    assert_eq!(above(element(0)), None);
+    assert_eq!(above(Some(first)), None);
+    assert_eq!(below(element(0)), Some(first));
+    assert_eq!(below(element(first.element - 1)), Some(first));
+    assert_eq!(below(element(199)), None);
+    assert_eq!(below(Some(last)), None);
 }
 
 #[test]

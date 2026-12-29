@@ -1,3 +1,4 @@
+import CRorkMarkdown
 import Dispatch
 import Synchronization
 
@@ -106,10 +107,41 @@ package final class BackgroundRelease: Sendable {
         }
         let costs = elements.map(cost)
         let total = costs.reduce(0, +)
-        let parcel = Parcel(consume elements, costs: costs)
+        release(Parcel(consume elements, costs: costs), cost: total)
+    }
+
+    /// Frees what a document of the core no longer shows on the queue, one block or replaced
+    /// fragment at a time.
+    ///
+    /// - Parameters:
+    ///   - layouts: The layouts from `rmd_document_layout_take_dropped`, which the queue owns now.
+    ///   - byteCount: The number of bytes that they keep.
+    func release(_ layouts: OpaquePointer, byteCount: Int) {
+        release(DroppedLayouts(layouts, cost: byteCount), cost: byteCount)
+    }
+
+    /// Frees a layout job whose results no document shows on the queue.
+    ///
+    /// - Parameters:
+    ///   - job: The job from `rmd_document_layout_take_job`, which the queue owns now.
+    ///   - byteCount: The number of bytes that its results keep.
+    func release(job: OpaquePointer, byteCount: Int) {
+        release(UnusedJob(job, cost: byteCount), cost: byteCount)
+    }
+
+    /// Frees the layouts that documents shared before their first frame on the queue.
+    ///
+    /// - Parameters:
+    ///   - layouts: The layouts from `rmd_recent_layouts_create`, which the queue owns now.
+    ///   - byteCount: The number of bytes that they keep.
+    func release(recentLayouts layouts: OpaquePointer, byteCount: Int) {
+        release(RecentLayouts(layouts, cost: byteCount), cost: byteCount)
+    }
+
+    private func release(_ parcel: any Droppable, cost: Int) {
         let startsDrain = state.withLock { state in
             state.parcels.append(parcel)
-            state.heldCost += total
+            state.heldCost += cost
             return state.startsDrain()
         }
         if startsDrain {
@@ -212,5 +244,68 @@ private final class Parcel<Element>: Droppable, @unchecked Sendable {
     func dropLast() -> (cost: Int, isEmpty: Bool) {
         elements.removeLast()
         return (costs.removeLast(), elements.isEmpty)
+    }
+}
+
+/// Layouts that a document of the core no longer shows.
+///
+/// It is `@unchecked Sendable` because only the drain frees them, and one drain runs at a time.
+private final class DroppedLayouts: Droppable, @unchecked Sendable {
+    private var layouts: OpaquePointer?
+
+    /// The number of bytes that the layouts still keep.
+    private var cost: Int
+
+    init(_ layouts: OpaquePointer, cost: Int) {
+        self.layouts = layouts
+        self.cost = cost
+    }
+
+    func dropLast() -> (cost: Int, isEmpty: Bool) {
+        var byteCount = 0
+        var isEmpty = false
+        let status = rmd_dropped_layouts_release_next(layouts, &byteCount, &isEmpty)
+        guard status == RMD_OK, !isEmpty else {
+            _ = rmd_dropped_layouts_free(&layouts)
+            return (cost, true)
+        }
+        cost -= byteCount
+        return (byteCount, false)
+    }
+}
+
+/// A layout job whose document is gone or changed before the job ended.
+///
+/// It is `@unchecked Sendable` because only the drain frees the job, and one drain runs at a time.
+private final class UnusedJob: Droppable, @unchecked Sendable {
+    private var job: OpaquePointer?
+    private let cost: Int
+
+    init(_ job: OpaquePointer, cost: Int) {
+        self.job = job
+        self.cost = cost
+    }
+
+    func dropLast() -> (cost: Int, isEmpty: Bool) {
+        _ = rmd_layout_job_free(&job)
+        return (cost, true)
+    }
+}
+
+/// The layouts that documents shared before their first frame.
+///
+/// It is `@unchecked Sendable` because only the drain frees them, and one drain runs at a time.
+private final class RecentLayouts: Droppable, @unchecked Sendable {
+    private var layouts: OpaquePointer?
+    private let cost: Int
+
+    init(_ layouts: OpaquePointer, cost: Int) {
+        self.layouts = layouts
+        self.cost = cost
+    }
+
+    func dropLast() -> (cost: Int, isEmpty: Bool) {
+        _ = rmd_recent_layouts_free(&layouts)
+        return (cost, true)
     }
 }

@@ -102,6 +102,7 @@ pub(super) fn typeset<'a>(
     let width = narrow(formula_box.width);
     let height = narrow(formula_box.height);
     let depth = narrow(formula_box.depth);
+    let has_lower_row = formula_box.lower_row.is_some_and(|top| top >= 0.0);
     let em = typesetter.points(MathSize::Text);
     let pieces = parts.into_iter().map(BrokenPart::into_piece).collect();
     let (mut glyphs, mut rules) = formula_box.into_parts();
@@ -117,6 +118,7 @@ pub(super) fn typeset<'a>(
         rules,
         pieces,
         rows,
+        has_lower_row,
     };
     if is_finite(&layout) {
         Ok(layout)

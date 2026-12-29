@@ -286,7 +286,8 @@ impl<T> DocumentLayout<T> {
         })
     }
 
-    /// Returns the lowest ink of a block, or `None` when its last element has no fragment.
+    /// Returns the lowest ink of a block with the room below it, or `None` when its last element has
+    /// no fragment.
     fn bottom_ink(&self, block: &Block<T>) -> Option<InkEdge> {
         if self.frames_ink(block) {
             return Some(InkEdge {
@@ -296,6 +297,8 @@ impl<T> DocumentLayout<T> {
         }
         let last = block.fragments.last()?;
         let (_, ink) = last.metrics().ink?;
+        let clear_ink = last.metrics().clear_ink;
+        let ink = clear_ink.map_or(ink, |(_, bottom)| bottom.max(ink));
         (block.fragments_end() == block.elements.len()).then_some(InkEdge {
             y: block.top + last.offset + ink,
             can_overflow: last.metrics().can_overflow,
@@ -351,7 +354,7 @@ impl<T> DocumentLayout<T> {
             && let Some((_, ink)) = last.metrics().ink
         {
             let clear_ink = last.metrics().clear_ink;
-            let clear_ink = clear_ink.map_or(f64::NEG_INFINITY, |(_, bottom)| bottom);
+            let clear_ink = clear_ink.map_or(f64::NEG_INFINITY, |(_, bottom)| bottom.min(ink));
             let height = block.height();
             let overlap = last.offset + ink - height;
             padding.bottom += clearance(last.offset + clear_ink - height)
@@ -363,6 +366,13 @@ impl<T> DocumentLayout<T> {
     /// Returns the style that places a block, which is that of its fragments.
     pub(super) fn style_of<'a>(&'a self, block: &'a Block<T>) -> &'a Arc<DocumentStyle> {
         block.fragments_style().unwrap_or(&self.style)
+    }
+
+    /// Returns whether the fragments of a block are those of an earlier width or style.
+    pub(super) fn has_earlier_layout(&self, block: &Block<T>) -> bool {
+        let width = block.fragments_width;
+        width.is_some_and(|width| width.total_cmp(&self.width).is_ne())
+            || !Arc::ptr_eq(self.style_of(block), &self.style)
     }
 
     /// Returns the distance from the top of the document to the end of the padding of a block, or to
@@ -414,7 +424,7 @@ impl<T> DocumentLayout<T> {
 
     /// Returns where the card lies that the fragments of a block were laid out for, or where the card
     /// of a block without fragments will lie.
-    fn shown_insets(&self, block: &Block<T>, host: &mut dyn Host) -> CardInsets {
+    pub(super) fn shown_insets(&self, block: &Block<T>, host: &mut dyn Host) -> CardInsets {
         if block.fragments.is_empty() {
             Self::insets(block, &self.style, self.width, host)
         } else {

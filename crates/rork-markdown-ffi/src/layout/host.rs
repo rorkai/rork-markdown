@@ -10,9 +10,7 @@ use std::sync::Arc;
 
 use rork_markdown_layout::block_text::{CodeColor, ImageRequest};
 use rork_markdown_layout::content::TextElement;
-use rork_markdown_layout::document::{
-    BlockRequest, CodeViewKind, DocumentStyle, ElementRequest, FragmentMetrics,
-};
+use rork_markdown_layout::document::{BlockRequest, CodeViewKind, ElementRequest, FragmentMetrics};
 use rork_markdown_layout::element_layout::{
     ElementHost, LaidOutElement, Simplification, TextSources,
 };
@@ -25,7 +23,7 @@ use super::{
     Callbacks, RmdAttributedText, RmdBulletBoundsCallback, RmdCodeColor, RmdFontState,
     RmdFormulaFontsCallback, RmdFragmentLine, RmdImageSizeCallback, RmdLayoutFragment,
     RmdLayoutStyle, RmdReleaseCallback, RmdSizedFontCallback, RmdSpan, RmdSplitsLigatureCallback,
-    RmdStyleFontCallback, pointer, values,
+    RmdStyleFontCallback, values,
 };
 use crate::content::RmdTextElement;
 use crate::table::RmdTableMeasures;
@@ -48,25 +46,23 @@ pub const RMD_SIMPLIFICATION_PLAIN_TEXT: RmdSimplification = 2_u32;
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct RmdElementRequest {
-    /// The id of the block that holds the element, or the index of the block in a job from
-    /// `rmd_layout_job_create`.
+    /// The id of the block that holds the element.
     pub block: u64,
-    /// Tells the block apart from an earlier one of the document with the same id, or 0 without a
-    /// document.
+    /// Tells the block apart from an earlier one of the document with the same id.
     pub version: u64,
     /// The index of the element in the block.
     pub index: usize,
     /// The element, which the callback can keep with `rmd_text_element_copy`.
     pub element: *const RmdTextElement,
     /// What the host keeps for the style of the block, as it gave it to
-    /// `rmd_document_style_create`, or null without a document. It stays valid until the callback
-    /// returns, so an object that needs it longer keeps a reference of its own.
+    /// `rmd_document_style_create`. It stays valid until the callback returns, so an object that
+    /// needs it longer keeps a reference of its own.
     pub style: *mut c_void,
     /// The distance in points from the left edge of the document to where the block ends, which
     /// lists and quotes that start at the right make smaller than the width of the document.
     pub width: f64,
     /// Whether the element is a row of a table inside a quote, whose text can take the font of the
-    /// quote. It is false in a job from `rmd_layout_job_create`.
+    /// quote.
     pub is_quoted_row: bool,
     /// Whether a job lays out the element, which can also do what its first draw would do.
     pub is_in_job: bool,
@@ -122,8 +118,7 @@ pub type RmdTextSourcesCallback = Option<
 /// `rmd_document_layout_take_job` tells when a job of a document may stop.
 pub type RmdShouldContinueCallback = Option<unsafe extern "C" fn(context: *mut c_void) -> bool>;
 
-/// The sizes of an element that decide where it and its neighbors go, in points from the top of its
-/// box.
+/// The sizes of an element, in points from the top of its box.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct RmdFragmentMetrics {
@@ -135,18 +130,6 @@ pub struct RmdFragmentMetrics {
     pub leading_spacing: f64,
     /// The heights of the ink, where the start exceeds the end without ink.
     pub ink: RmdSpan,
-    /// The heights of the ink that other elements stay clear of, where the start exceeds the end
-    /// without such ink.
-    ///
-    /// It leaves out what glyphs draw past their line to join the lines around it.
-    pub clear_ink: RmdSpan,
-    /// The baseline of the first line, or not a number without lines.
-    pub first_baseline: f64,
-    /// Whether ink can reach past the lines that draw it, which is so for all text but that of a
-    /// table row.
-    pub can_overflow: bool,
-    /// Whether the content is wider than the document, so that a display formula scrolls on a card.
-    pub is_wide: bool,
 }
 
 /// An element that the core laid out.
@@ -165,11 +148,6 @@ pub struct RmdLaidOutElement {
     /// The columns that a table row lies in, which stay valid until the callback returns, or null
     /// for any other element.
     pub table: *const RmdTableMeasures,
-    /// The formulas that show their source although they have not closed, by the offsets of their
-    /// opening delimiters in the source. They stay valid until the callback returns.
-    pub open_formulas: *const u32,
-    /// The number of `open_formulas`.
-    pub open_formula_count: usize,
     /// The sizes of the element.
     pub metrics: RmdFragmentMetrics,
     /// What the text gave up of its style. The latest sources with this simplification are those
@@ -235,8 +213,9 @@ pub struct RmdLayoutCallbacks {
 /// image in it. The lines of the paragraph are `maximum_width` points wide, and a line of letters is
 /// `line_height` points high. `text_size` is that of the style of the block. `out_width` and
 /// `out_height` point to numbers that are 0. The callback writes there the size in points and
-/// returns true, or returns false when the image shows its alternative text. The core asks only for
-/// images that share their lines with no text.
+/// returns true, or returns false when the image shows its alternative text. A size that is not
+/// positive and finite counts as false. The core asks only for images that share their lines with no
+/// text.
 pub type RmdEstimatedImageSizeCallback = Option<
     unsafe extern "C" fn(
         context: *mut c_void,
@@ -449,40 +428,6 @@ impl DocumentFunctions {
     }
 }
 
-/// What a layout takes from the blocks around its elements.
-#[derive(Clone, Copy)]
-pub(super) enum Styles<'a> {
-    /// The styles of a document, or that of a job of one.
-    OfDocument(&'a [RmdDocumentStyle]),
-    /// The space around the cells of the rows of each block of a job, without the side that the
-    /// table starts at.
-    OfBlocks(&'a [RowMetrics]),
-}
-
-impl Styles<'_> {
-    /// Returns what the host keeps for a style of a document.
-    fn host_style(&self, style: &Arc<DocumentStyle>) -> *mut c_void {
-        match self {
-            Self::OfDocument(styles) => RmdDocumentStyle::find(styles, style)
-                .map_or(ptr::null_mut(), RmdDocumentStyle::pointer),
-            Self::OfBlocks(_) => ptr::null_mut(),
-        }
-    }
-
-    fn row(&self, request: &BlockRequest<'_>) -> RowMetrics {
-        let row = match self {
-            Self::OfDocument(styles) => {
-                RmdDocumentStyle::find(styles, &request.style).map(RmdDocumentStyle::row)
-            }
-            Self::OfBlocks(rows) => {
-                let index = usize::try_from(request.block).ok();
-                index.and_then(|index| rows.get(index).copied())
-            }
-        };
-        row.unwrap_or_default()
-    }
-}
-
 /// The host behind its callbacks, for one call that lays out or for one run of a job.
 pub(super) struct Platform<'a> {
     functions: LayoutFunctions,
@@ -490,7 +435,8 @@ pub(super) struct Platform<'a> {
     document: Option<DocumentFunctions>,
     /// Whether views of the app show any code blocks.
     has_code_views: bool,
-    styles: Styles<'a>,
+    /// The styles of the document, or that of the job.
+    styles: &'a [RmdDocumentStyle],
     /// Whether `should_continue` returned false.
     has_stopped: bool,
     layout: Callbacks,
@@ -503,7 +449,7 @@ pub(super) struct Platform<'a> {
 
 impl<'a> Platform<'a> {
     /// Returns the host of a job.
-    pub(super) fn of_job(functions: LayoutFunctions, styles: Styles<'a>) -> Self {
+    pub(super) fn of_job(functions: LayoutFunctions, styles: &'a [RmdDocumentStyle]) -> Self {
         Self {
             functions,
             document: None,
@@ -530,18 +476,8 @@ impl<'a> Platform<'a> {
         Self {
             document: Some(functions),
             has_code_views,
-            ..Self::of_job(functions.layout, Styles::OfDocument(styles))
+            ..Self::of_job(functions.layout, styles)
         }
-    }
-
-    /// Asks the host whether to go on, unless it stopped this call already.
-    pub(super) fn may_continue(&mut self) -> bool {
-        let callback = self.functions.should_continue.filter(|_| !self.has_stopped);
-        let context = self.functions.context;
-        // SAFETY: The caller of the export that got the callbacks guarantees that they keep the
-        // promises of their types with their context during the call.
-        self.has_stopped |= callback.is_some_and(|callback| unsafe { !callback(context) });
-        !self.has_stopped
     }
 
     /// Returns the measures of a table in the form that the host reads.
@@ -555,12 +491,13 @@ impl<'a> Platform<'a> {
     /// Returns what a callback is about, where `lent` is the element for as long as it runs.
     fn request(&self, element: &ElementRequest<'_>, lent: &RmdTextElement) -> RmdElementRequest {
         let block = element.block;
+        let style = RmdDocumentStyle::find(self.styles, &block.style);
         RmdElementRequest {
             block: block.block,
             version: block.version,
             index: element.index,
             element: lent,
-            style: self.styles.host_style(&block.style),
+            style: style.map_or(ptr::null_mut(), RmdDocumentStyle::pointer),
             width: block.width - block.card_insets.right(),
             is_quoted_row: block.is_quoted_table(),
             is_in_job: block.is_in_job,
@@ -621,9 +558,10 @@ impl ElementHost for Platform<'_> {
     }
 
     fn row_metrics(&self, row: &ElementRequest<'_>, table: &TableMeasures) -> RowMetrics {
+        let style = RmdDocumentStyle::find(self.styles, &row.block.style);
         RowMetrics {
             is_right_to_left: table.columns().is_right_to_left,
-            ..self.styles.row(row.block)
+            ..style.map_or_else(RowMetrics::default, RmdDocumentStyle::row)
         }
     }
 
@@ -651,8 +589,6 @@ impl ElementHost for Platform<'_> {
             text,
             fragment,
             table,
-            open_formulas: pointer(&metrics.open_formulas),
-            open_formula_count: metrics.open_formulas.len(),
             metrics: RmdFragmentMetrics::from(metrics),
             simplification: number(simplification),
         };
@@ -726,8 +662,14 @@ impl ElementHost for Platform<'_> {
         })
     }
 
+    /// Asks the host, unless it stopped this call already.
     fn should_continue(&mut self) -> bool {
-        self.may_continue()
+        let callback = self.functions.should_continue.filter(|_| !self.has_stopped);
+        let context = self.functions.context;
+        // SAFETY: The caller of the export that got the callbacks guarantees that they keep the
+        // promises of their types with their context during the call.
+        self.has_stopped |= callback.is_some_and(|callback| unsafe { !callback(context) });
+        !self.has_stopped
     }
 }
 
@@ -757,33 +699,6 @@ impl From<&FragmentMetrics> for RmdFragmentMetrics {
             advance: metrics.advance,
             leading_spacing: metrics.leading_spacing,
             ink: metrics.ink.into(),
-            clear_ink: metrics.clear_ink.into(),
-            first_baseline: metrics.first_baseline.unwrap_or(f64::NAN),
-            can_overflow: metrics.can_overflow,
-            is_wide: metrics.is_wide,
         }
-    }
-}
-
-impl RmdFragmentMetrics {
-    /// Returns what decides the distance to the element beside a block, or `None` when one of these
-    /// sizes is not finite.
-    pub(super) fn beside(&self) -> Option<FragmentMetrics> {
-        let span = |span: RmdSpan| {
-            let is_empty = span.start > span.end;
-            let is_valid = is_empty || span.start.is_finite() && span.end.is_finite();
-            is_valid.then(|| (!is_empty).then_some((span.start, span.end)))
-        };
-        let sizes = [self.height, self.advance, self.leading_spacing];
-        let metrics = FragmentMetrics {
-            height: self.height,
-            advance: self.advance,
-            leading_spacing: self.leading_spacing,
-            ink: span(self.ink)?,
-            clear_ink: span(self.clear_ink)?,
-            can_overflow: self.can_overflow,
-            ..FragmentMetrics::default()
-        };
-        sizes.into_iter().all(f64::is_finite).then_some(metrics)
     }
 }

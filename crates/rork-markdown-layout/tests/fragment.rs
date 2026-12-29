@@ -85,6 +85,7 @@ fn with_fragment<T>(
         runs,
         fonts: &fonts,
         scrolls_formulas: false,
+        formulas_with_lower_row: &[],
     };
     Ok(read(&input))
 }
@@ -258,8 +259,8 @@ fn assert_breaks_around_the_last_glyph_of_a_formula(id: u16, y: f32) -> Result {
             ..FormulaPiece::default()
         }],
         rows: Vec::new(),
+        has_lower_row: false,
     };
-    let text = "\u{2066}x\u{2069}a";
     let script = FontInstance {
         point_size: 9.0,
         ..font()?
@@ -269,51 +270,129 @@ fn assert_breaks_around_the_last_glyph_of_a_formula(id: u16, y: f32) -> Result {
         ([script, font()?], [1, 0]),
     ];
     for (fonts, glyph_fonts) in orders {
-        let object = InlineObject::Formula(InlineFormula {
-            range: 0..7,
-            closed: true,
-            identity: 1,
-            layout: &formula,
-            glyph_fonts: &glyph_fonts,
-            style: 0,
-            error_style: 0,
-            rule_color: 0,
-        });
-        let run = StyleRun {
-            range: 0..8,
-            font: glyph_fonts[0],
-            style: 0,
-        };
         let style = ParagraphStyle {
             first_line_head_indent: 5.03,
             ..ParagraphStyle::default()
         };
-        let mut groups = Vec::new();
-        Typesetter::new().layout(text, &[run], &[object], &fonts, &style, &mut groups)?;
-        let bytes = groups[0].to_bytes()?;
-        let paragraph = Paragraph {
-            line_groups: &[LineGroup::new(&bytes)?][..],
-            text: &text.encode_utf16().collect::<Vec<_>>(),
-            style: &style,
-        };
-        let text_run = TextRun {
-            font: glyph_fonts[0],
-            is_underlined: true,
-            ..plain(4)
-        };
-        let input = LayoutInput {
-            paragraphs: &[paragraph],
-            runs: &[text_run],
-            fonts: &fonts,
-            scrolls_formulas: false,
-        };
-        let fragment = layout(&input, &mut GlyphInkCache::default());
+        let fragment = fragment_with_formula(
+            "\u{2066}x\u{2069}a",
+            (&formula, &glyph_fonts),
+            (&fonts, glyph_fonts[0]),
+            &style,
+        )?;
         let drawn = edges(&fragment.decorations(0..1, 1.0));
         let [(_, [.., end, _]), (_, [start, ..])] = drawn.as_slice() else {
             return Err(format!("{drawn:?} is not an underline in two").into());
         };
         assert!(*end < 11.0 && 12.0 < *start, "{glyph_fonts:?}");
     }
+    Ok(())
+}
+
+/// Lays out one underlined paragraph in one of `fonts` with a formula, which the text holds between
+/// isolates.
+fn fragment_with_formula(
+    text: &str,
+    (formula, glyph_fonts): (&FormulaLayout, &[u16]),
+    (fonts, font): (&[FontInstance], u16),
+    style: &ParagraphStyle,
+) -> Result<LayoutFragment> {
+    let start = text.find('\u{2066}').ok_or("The text has no formula.")?;
+    let end = text.find('\u{2069}').ok_or("The formula does not end.")? + '\u{2069}'.len_utf8();
+    let object = InlineObject::Formula(InlineFormula {
+        range: u32::try_from(start)?..u32::try_from(end)?,
+        closed: true,
+        identity: 1,
+        layout: formula,
+        glyph_fonts,
+        style: 0,
+        error_style: 0,
+        rule_color: 0,
+    });
+    let run = StyleRun {
+        range: 0..u32::try_from(text.len())?,
+        font,
+        style: 0,
+    };
+    let mut groups = Vec::new();
+    Typesetter::new().layout(text, &[run], &[object], fonts, style, &mut groups)?;
+    let bytes: std::result::Result<Vec<_>, _> =
+        groups.iter().map(LineGroupContents::to_bytes).collect();
+    let bytes = bytes?;
+    let readers: std::result::Result<Vec<_>, _> =
+        bytes.iter().map(|bytes| LineGroup::new(bytes)).collect();
+    let characters = text.encode_utf16().collect::<Vec<_>>();
+    let text_run = TextRun {
+        font,
+        is_underlined: true,
+        ..plain(u32::try_from(characters.len())?)
+    };
+    let input = LayoutInput {
+        paragraphs: &[Paragraph {
+            line_groups: &readers?[..],
+            text: &characters,
+            style,
+        }],
+        runs: &[text_run],
+        fonts,
+        scrolls_formulas: false,
+        formulas_with_lower_row: if formula.has_lower_row { &[1] } else { &[] },
+    };
+    Ok(layout(&input, &mut GlyphInkCache::default()))
+}
+
+#[test]
+fn the_underline_of_a_fraction_lies_between_its_denominator_and_the_next_line() -> Result {
+    let row = |y| MathGlyph {
+        id: 3,
+        point_size: 10.0,
+        y,
+        advance: 5.0,
+        ..MathGlyph::default()
+    };
+    let fraction = FormulaLayout {
+        width: 5.0,
+        height: 13.0,
+        depth: 7.0,
+        glyphs: vec![row(-6.0), row(8.0)],
+        rules: Vec::new(),
+        pieces: vec![FormulaPiece {
+            glyphs: 0..2,
+            right: 5.0,
+            height: 13.0,
+            depth: 7.0,
+            ..FormulaPiece::default()
+        }],
+        rows: Vec::new(),
+        has_lower_row: true,
+    };
+    let formula_font = font()?;
+    let mut text_font = formula_font.clone();
+    if let Some(metrics) = &mut text_font.metrics {
+        metrics.background_descent = 4.0;
+    }
+    let fragment = fragment_with_formula(
+        "a\u{2066}x\u{2069}a\u{2028}a",
+        (&fraction, &[1, 1]),
+        (&[text_font, formula_font], 0),
+        &ParagraphStyle::default(),
+    )?;
+    let baseline = fragment.lines[0].baseline;
+    let drawn = edges(&fragment.decorations(0..1, 1.0));
+    let underline = |left, top, right| {
+        let top = baseline + top;
+        (RectangleKind::Underline, [left, top, right, top + 1.0])
+    };
+    assert_eq!(
+        drawn,
+        [
+            underline(0.0, 1.0, 5.0),
+            underline(5.0, 9.0, 10.0),
+            underline(10.0, 1.0, 15.0),
+        ]
+    );
+    let next_ink = fragment.lines[1].ink.map(|(top, _)| top);
+    assert_eq!(next_ink, Some(baseline + 14.0));
     Ok(())
 }
 
@@ -331,6 +410,47 @@ fn decorations_of_some_lines_leave_out_the_others() -> Result {
     assert_eq!(lines(0..4), [0, 1, 2]);
     assert_eq!(lines(1..2), [1]);
     assert_eq!(lines(3..usize::MAX), [0; 0]);
+    Ok(())
+}
+
+#[test]
+fn a_strikethrough_keeps_its_height_where_another_font_draws_a_letter() -> Result {
+    let mut other = font()?;
+    if let Some(metrics) = &mut other.metrics {
+        metrics.x_height += 6.0;
+        metrics.underline_thickness += 4.0;
+    }
+    let struck = |letter_font: u16| -> Result<Vec<Rectangle>> {
+        let text = "aaa";
+        let fonts = [font()?, other.clone()];
+        let style = ParagraphStyle::default();
+        let runs = [(0..1, 0), (1..2, letter_font), (2..3, 0)].map(|(range, font)| StyleRun {
+            range,
+            font,
+            style: 0,
+        });
+        let mut groups = Vec::new();
+        Typesetter::new().layout(text, &runs, &[], &fonts, &style, &mut groups)?;
+        let bytes = groups[0].to_bytes()?;
+        let input = LayoutInput {
+            paragraphs: &[Paragraph {
+                line_groups: &[LineGroup::new(&bytes)?][..],
+                text: &text.encode_utf16().collect::<Vec<_>>(),
+                style: &style,
+            }],
+            runs: &[TextRun {
+                is_struck: true,
+                ..plain(3)
+            }],
+            fonts: &fonts,
+            scrolls_formulas: false,
+            formulas_with_lower_row: &[],
+        };
+        let fragment = layout(&input, &mut GlyphInkCache::default());
+        Ok(fragment.decorations(0..1, 1.0))
+    };
+    assert_eq!(struck(0)?.len(), 1);
+    assert_eq!(edges(&struck(1)?), edges(&struck(0)?));
     Ok(())
 }
 

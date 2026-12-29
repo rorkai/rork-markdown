@@ -1,3 +1,4 @@
+import CRorkMarkdown
 package import UIKit
 
 /// The blocks that documents laid out before their first frame, for other views of the same text,
@@ -8,9 +9,9 @@ package import UIKit
 /// so the first view can leave no time for the second. The second view takes the finished blocks
 /// from here instead of estimating their heights, so both views have the same height.
 ///
-/// A document finds only blocks that its own layout would give it, as ``Conditions`` and
-/// ``Blocks/block(elements:codeColors:cardInsets:availableTableWidth:)`` describe. The next frame
-/// drops them all, so a view that goes away frees its text as soon as it does without them.
+/// A document finds only blocks that its own layout would give it. They have the same elements and
+/// colors, and their documents were laid out under the same ``Conditions``. The next frame drops
+/// them all, so a view that goes away frees its text as soon as it does without them.
 ///
 /// A document that was laid out ahead stays until it is on screen, because a collection view can
 /// create a cell some frames before it shows the row, and then show another cell. The documents
@@ -34,116 +35,63 @@ package final class RecentBlockLayouts {
         let width: CGFloat
         let style: LayoutStyle
 
-        /// The formulas that keep their source, by the offsets of their opening delimiters.
-        let sourceFormulas: Set<UInt32>
-
         /// The renderer that gives the boxes of images their sizes.
         let imageRenderer: ImageRenderer?
 
         @MainActor
         fileprivate func isSame(as other: Conditions) -> Bool {
-            width == other.width && sourceFormulas == other.sourceFormulas
-                && ImageRenderer.isSame(imageRenderer, other.imageRenderer) && style == other.style
+            width == other.width && ImageRenderer.isSame(imageRenderer, other.imageRenderer)
+                && style == other.style
         }
     }
 
-    /// A block whose every element is laid out.
-    struct Block {
-        let fragments: [DocumentLayout.ElementLayoutResult]
-
-        /// The columns of a table, or `nil` for another block.
-        let table: MeasuredTable?
-
-        /// The part of the document's width that a table could take, or `nil` for another block.
-        let availableTableWidth: AvailableTableWidth?
-
-        /// The colors of the lines of a code block.
-        let codeColors: CodeColors
-
-        /// Where the card of a code block or a table inside lists and quotes lies.
-        let cardInsets: CardInsets
-    }
-
-    /// The blocks that were laid out under the same conditions.
+    /// The blocks that were laid out under the same conditions, which the core keeps.
     @MainActor
     final class Blocks {
         fileprivate let conditions: Conditions
 
-        /// The place of a block in its text, which is the same in every view of the text.
-        private struct Place: Hashable {
-            /// The identifier of the block.
-            let block: UInt64
+        /// The core's store of the blocks, or `nil` when the core gave none and once the blocks are
+        /// released.
+        private(set) var pointer: OpaquePointer?
 
-            /// The number of the first record, because the code blocks and tables inside a list or
-            /// a quote have the identifier of that list or quote.
-            let firstRecord: Int
-
-            init(_ element: TextElement) {
-                block = element.block
-                firstRecord = element.firstRecord
-            }
-        }
-
-        /// The blocks by their places.
-        private var blocks: [Place: [Block]] = [:]
+        /// About how many bytes of memory the blocks keep.
+        fileprivate private(set) var byteCount = 0
 
         fileprivate init(_ conditions: Conditions) {
             self.conditions = conditions
+            _ = rmd_recent_layouts_create(&pointer)
         }
 
         /// Creates blocks that a document laid out ahead under the same conditions.
-        init(_ preparedBlocks: [Block], under conditions: Conditions) {
+        ///
+        /// - Parameters:
+        ///   - conditions: The conditions.
+        ///   - share: Adds the blocks to the core's store, and returns the bytes that they keep.
+        init(under conditions: Conditions, share: (OpaquePointer?) -> Int) {
             self.conditions = conditions
-            preparedBlocks.forEach(keep)
+            _ = rmd_recent_layouts_create(&pointer)
+            byteCount = share(pointer)
         }
 
-        /// About how many bytes of memory the blocks keep.
-        fileprivate var byteCount: Int {
-            blocks.values.joined().reduce(0) { bytes, block in
-                block.fragments.reduce(bytes) {
-                    $0 + $1.shown.retainedBytes + $1.layout.retainedBytes
-                }
-            }
+        isolated deinit {
+            release()
         }
 
         fileprivate func share(_ other: Blocks) {
-            blocks.merge(other.blocks) { $0 + $1 }
+            _ = rmd_recent_layouts_add(pointer, other.pointer)
+            byteCount += other.byteCount
         }
 
-        /// Adds a block that a document laid out under these conditions.
-        func keep(_ block: Block) {
-            if let first = block.fragments.first?.shown {
-                blocks[Place(first), default: []].append(block)
-            }
-        }
-
-        /// Finds a block whose layout depended on equal values.
-        ///
-        /// - Parameters:
-        ///   - elements: Every element of the block.
-        ///   - codeColors: The colors of the lines of a code block.
-        ///   - cardInsets: Where the card of the block lies.
-        ///   - availableTableWidth: The part of the document's width that a table can take, or
-        ///     `nil` for another block.
-        /// - Returns: The block, or `nil` if no view laid out such a block in this frame.
-        func block(
-            elements: ArraySlice<TextElement>,
-            codeColors: CodeColors,
-            cardInsets: CardInsets,
-            availableTableWidth: AvailableTableWidth?
-        ) -> Block? {
-            elements.first.flatMap { blocks[Place($0)] }?.first { block in
-                block.fragments.count == elements.count && block.cardInsets == cardInsets
-                    && block.availableTableWidth == availableTableWidth
-                    && zip(block.fragments, elements).allSatisfy { $0.shown == $1 }
-                    && block.codeColors == codeColors
-            }
+        /// Takes note that a document added blocks that keep some bytes of memory.
+        func didAdd(_ byteCount: Int) {
+            self.byteCount += byteCount
         }
 
         fileprivate func release() {
-            let layouts = blocks.values.joined().flatMap { $0.fragments.map(\.layout) }
-            blocks = [:]
-            DocumentLayout.release(layouts)
+            if let pointer {
+                self.pointer = nil
+                BackgroundRelease.shared.release(recentLayouts: pointer, byteCount: byteCount)
+            }
         }
     }
 

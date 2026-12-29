@@ -15,12 +15,14 @@
 //! [`mod@fragment`] module stacks the paragraphs and finds where their backgrounds, links,
 //! strikethroughs and underlines lie. The [`mod@document`] module places the blocks of a whole
 //! document while its text changes and is laid out. The [`excerpt`] module writes the selected part
-//! of some elements as Markdown or as HTML. The [`table`] module sets the widths of a table's
-//! columns from the measures of its cells. The [`mod@font_state`] module holds the fonts and the
-//! answers of the platform that every layout shares, and lays out a paragraph, the text of an
-//! element or a table row with them. The [`mod@element_layout`] module puts these together for the
-//! elements of a document. The [`math`] module typesets the formulas that the math crate
-//! reads, by TeX's rules and the math font's `MATH` table.
+//! of some elements as Markdown or as HTML. The [`text_units`] module finds the characters, the
+//! words and the paragraphs of a text. The [`table`] module sets the widths of a table's columns
+//! from the measures of its cells. The [`mod@font_state`] module holds the fonts and the answers of
+//! the platform that every layout shares, and lays out a paragraph, the text of an element or a
+//! table row with them. The [`mod@element_layout`] module puts these together for the elements of a
+//! document. The [`element_geometry`] module finds the carets and the selection of a laid-out
+//! element. The [`math`] module typesets the formulas that the math crate reads, by TeX's rules and
+//! the math font's `MATH` table.
 //!
 //! # Examples
 //!
@@ -46,6 +48,7 @@ pub mod block_text;
 pub mod content;
 pub mod display_list;
 pub mod document;
+pub mod element_geometry;
 pub mod element_layout;
 pub mod excerpt;
 pub mod fallback;
@@ -58,4 +61,5 @@ pub mod math;
 pub mod shape;
 pub mod style;
 pub mod table;
+pub mod text_units;
 pub mod typesetter;

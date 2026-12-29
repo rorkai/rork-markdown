@@ -43,6 +43,12 @@ pub(super) fn of_element(
             .chain(thematic_breaks(text, layout, style, width))
             .fold(ink, joined)
     });
+    let ink_and_room = ink.map(|(top, bottom)| {
+        let ends = lines
+            .iter()
+            .filter_map(|line| Some(line.painted?.1 + line.room));
+        (top, ends.fold(bottom, f64::max))
+    });
     let line_spacing = text
         .paragraphs()
         .next()
@@ -53,7 +59,7 @@ pub(super) fn of_element(
         advance: fragment.advance,
         leading_spacing: text.leading_spacing + line_spacing.unwrap_or(0.0),
         ink,
-        clear_ink: if joins_lines { clear_ink } else { ink },
+        clear_ink: if joins_lines { clear_ink } else { ink_and_room },
         can_overflow: true,
         first_baseline: lines.first().map(|line| line.baseline),
         is_wide: kind == Some(RecordKind::Math) && is_wide(lines, text.padding.right, width),

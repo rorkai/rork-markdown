@@ -5,6 +5,7 @@ import com.rork.markdown.drawing.DrawingPlayer
 import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
 import com.rork.markdown.text.SystemFont
+import com.rork.markdown.touch.TouchedLink
 
 /**
  * The functions of the Rust core.
@@ -78,6 +79,15 @@ internal object CoreLibrary {
      */
     external fun documentAppend(document: Long, text: ByteArray): Int
 
+    /** Returns the whole text of a document as UTF-8. */
+    external fun documentText(document: Long): ByteArray
+
+    /** Replaces the whole text of a document, and returns whether the document starts over. */
+    external fun documentSetText(document: Long, text: ByteArray): Boolean
+
+    /** Returns where text starts that stays hidden, as [documentAppend] does. */
+    external fun documentHiddenStart(document: Long): Int
+
     external fun documentFinish(document: Long)
 
     external fun documentShowWaitingText(document: Long)
@@ -120,6 +130,53 @@ internal object CoreLibrary {
     /** Returns a number that changes when the places of the fragments do. */
     external fun documentRevision(document: Long): Long
 
+    /**
+     * Returns the link at a point of the text, as [TouchedLink] reads it.
+     *
+     * @param block The first number of the id of the card at the point, or -1 without one. Its
+     *   other numbers follow.
+     * @param cardOffset How far the content of that card moved to the left.
+     */
+    external fun documentLinkAt(
+        document: Long,
+        x: Float,
+        y: Float,
+        block: Long,
+        formula: Int,
+        part: Int,
+        cardOffset: Int,
+    ): ByteArray
+
+    /**
+     * Returns the offset of the marker of the task whose box a finger at a point means, or -1
+     * without one.
+     *
+     * @param reach The shortest side of the area around a box, and how far the area can reach past
+     *   the left and the right edge of the text.
+     */
+    external fun documentTaskAt(
+        document: Long,
+        x: Float,
+        y: Float,
+        reach: FloatArray,
+        block: Long,
+        formula: Int,
+        part: Int,
+        cardOffset: Int,
+    ): Int
+
+    /**
+     * Remembers a task that [documentTaskAt] found until the next [documentReleaseTask], or forgets
+     * it for -1.
+     */
+    external fun documentPressTask(document: Long, markerStart: Int)
+
+    /**
+     * Forgets the task that a finger pressed, and returns the offset of its marker, or -1 when the
+     * task can be another one by now.
+     */
+    external fun documentReleaseTask(document: Long): Int
+
     /** Returns the address of a job for [LayoutJob], or 0 when the document needs none now. */
     external fun documentTakeJob(document: Long): Long
 
@@ -132,7 +189,7 @@ internal object CoreLibrary {
     external fun documentPlaces(document: Long, top: Int, bottom: Int): ByteArray
 
     /** Returns what a fragment draws, as [DrawingPlayer] reads it. */
-    external fun documentDrawing(document: Long, serial: Long, top: Int): ByteArray
+    external fun documentDrawing(document: Long, serial: Long, line: Int, top: Int): ByteArray
 
     external fun documentFree(document: Long)
 

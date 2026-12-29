@@ -182,9 +182,10 @@ pub struct RmdLayoutFragmentContents {
     pub shapes: *const RmdTextExtent,
     /// The number of `shapes`.
     pub shape_count: usize,
-    /// The identities of the formulas that lay out as their source, in the order of the text. A
-    /// host that finds an open formula here sets its `shows_source` in each later layout, as
-    /// `rmd_display_list_formulas_shown_as_source` describes.
+    /// The identities of the formulas that lay out as their source, in the order of the text.
+    ///
+    /// A document shows the source of each open one in its later layouts too, so its host does
+    /// nothing with them.
     pub source_formulas: *const u32,
     /// The number of `source_formulas`.
     pub source_formula_count: usize,

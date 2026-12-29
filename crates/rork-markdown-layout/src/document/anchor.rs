@@ -1,7 +1,6 @@
 //! The place of the reader, which a change keeps where it is.
 
 use std::ops::Range;
-use std::sync::Arc;
 
 use super::block::{Block, PlacedFragment};
 use super::{DocumentLayout, Fragment, FragmentMetrics, Host, INK_TOLERANCE};
@@ -179,11 +178,14 @@ impl<T: FragmentLines> DocumentLayout<T> {
     /// Returns where the anchor is, or `None` when it is at the top of the document or above it.
     ///
     /// If the anchor lies in estimated space, it follows the first fragment or view below it in the
-    /// visible area. That space is a block without fragments, the estimated end of a block, or the
-    /// space above a block whose top is estimated. Blocks that get their heights above that text then
-    /// grow or shrink at their top, so the text in view does not move.
+    /// visible area. That space is a block without fragments, the estimated start or end of a block,
+    /// or the space above a block whose top is estimated. Blocks that get their heights above that
+    /// text then grow or shrink at their top, so the text in view does not move. Without such text,
+    /// the anchor keeps its distance to the top of its block.
     ///
-    /// The visible area ends at `visible_bottom`, or at the height that the view set.
+    /// The visible area ends at `visible_bottom`, or at the height that the view set. If that height
+    /// is 0, nothing tells which text is in view. The anchor then follows the next fragment of its
+    /// block, however far below it lies.
     pub(super) fn locate_anchor(&self, visible_bottom: Option<f64>) -> Option<AnchorPlace> {
         let anchor = self.anchor;
         if let Some(place) = self.anchor_in_element
@@ -223,13 +225,18 @@ impl<T: FragmentLines> DocumentLayout<T> {
             return Some(text.unwrap_or_else(|| self.above_text(block)));
         }
         let position = block.first_fragment_below(anchor);
-        let placed = block.fragments.get(position);
-        if placed.is_none()
+        let next = block.fragments.get(position);
+        let starts_estimated = position == 0 && block.first_fragment > 0 && bottom > anchor;
+        let is_in_estimated_space =
+            next.is_none_or(|placed| starts_estimated && anchor < block.top + placed.offset);
+        if is_in_estimated_space
             && !block.is_in_view()
-            && let Some(text) = self.locate_anchor_above_text(index + 1, bottom)
+            && let Some(text) =
+                self.locate_anchor_above_text(index + usize::from(next.is_none()), bottom)
         {
             return Some(text);
         }
+        let placed = next.filter(|_| !is_in_estimated_space);
         Some(AnchorPlace::Inside(AnchorInBlock {
             block: BlockVersion::new(block),
             below_block: anchor - block.top,
@@ -341,12 +348,8 @@ impl<T: FragmentLines> DocumentLayout<T> {
         let index = self.index_of_version(place.block.id, place.block.version);
         let block = index.map(|index| &self.blocks[index]);
         block.is_some_and(|block| {
-            let is_current = block
-                .fragments_width
-                .is_some_and(|width| width.total_cmp(&self.width).is_eq())
-                && Arc::ptr_eq(self.style_of(block), &self.style);
             place.element < block.elements.len()
-                && (!is_current || block.fragment(place.element).is_none())
+                && (self.has_earlier_layout(block) || block.fragment(place.element).is_none())
         })
     }
 
@@ -375,9 +378,11 @@ impl<T: FragmentLines> DocumentLayout<T> {
                 if block.top + placed.offset >= end {
                     break;
                 }
-                let (top, bottom) = vertical_extent(block.top + placed.offset, placed.metrics());
-                let is_held =
-                    owner.is_some_and(|upper| upper_holds(anchor, upper, (block, index, placed)));
+                let place = (block.top + placed.offset, placed.metrics());
+                let (top, bottom) = vertical_extent(place.0, place.1);
+                let is_held = owner.is_some_and(|(block, _, upper)| {
+                    upper_holds(anchor, (block.top + upper.offset, upper.metrics()), place)
+                });
                 if bottom > anchor && top < anchor && !is_held {
                     owner = Some((block, index, placed));
                 }
@@ -552,21 +557,33 @@ pub(super) fn vertical_extent(top: f64, fragment: &FragmentMetrics) -> (f64, f64
 /// Returns whether a height that two fragments reach belongs to the upper one.
 ///
 /// The ink of each fragment belongs to it, and the rest of the heights that both reach go by their
-/// boxes. So do the heights where the ink of both overlaps by more than [`INK_TOLERANCE`], as that of
-/// box-drawing characters does.
-fn upper_holds<T>(height: f64, upper: Owned<'_, T>, lower: Owned<'_, T>) -> bool {
-    let (upper_top, upper_metrics) = (upper.0.top + upper.2.offset, upper.2.metrics());
-    let (lower_top, lower_metrics) = (lower.0.top + lower.2.offset, lower.2.metrics());
-    let box_bottom = upper_top + upper_metrics.height;
-    let upper_ink = upper_top
-        + upper_metrics
-            .ink
-            .map_or(upper_metrics.height, |(_, bottom)| bottom);
-    let lower_ink = lower_top + lower_metrics.ink.map_or(0.0, |(top, _)| top);
-    let bottom = if upper_ink <= lower_ink + INK_TOLERANCE {
-        box_bottom.max(upper_ink).min(lower_ink)
-    } else {
+/// boxes. So do the heights where the ink of both [overlaps](inks_overlap). Each fragment comes with
+/// the top of its box.
+pub(super) fn upper_holds(
+    height: f64,
+    upper: (f64, &FragmentMetrics),
+    lower: (f64, &FragmentMetrics),
+) -> bool {
+    let box_bottom = upper.0 + upper.1.height;
+    let (upper_ink, lower_ink) = ink_edges(upper, lower);
+    let bottom = if inks_overlap(upper, lower) {
         box_bottom.max(lower_ink).min(upper_ink)
+    } else {
+        box_bottom.max(upper_ink).min(lower_ink)
     };
     height < bottom
+}
+
+/// Returns whether the ink of two fragments overlaps by more than [`INK_TOLERANCE`], as that of
+/// box-drawing characters does.
+pub(super) fn inks_overlap(upper: (f64, &FragmentMetrics), lower: (f64, &FragmentMetrics)) -> bool {
+    let (upper_ink, lower_ink) = ink_edges(upper, lower);
+    upper_ink > lower_ink + INK_TOLERANCE
+}
+
+/// Returns the bottom of the upper fragment's ink and the top of the lower fragment's ink.
+fn ink_edges(upper: (f64, &FragmentMetrics), lower: (f64, &FragmentMetrics)) -> (f64, f64) {
+    let upper_ink = upper.1.ink.map_or(upper.1.height, |(_, bottom)| bottom);
+    let lower_ink = lower.1.ink.map_or(0.0, |(top, _)| top);
+    (upper.0 + upper_ink, lower.0 + lower_ink)
 }

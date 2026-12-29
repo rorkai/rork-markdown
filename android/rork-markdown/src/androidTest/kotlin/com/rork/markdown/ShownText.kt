@@ -29,7 +29,8 @@ internal fun onMainThread(test: () -> Unit) {
 }
 
 /**
- * Creates a view in a theme with blue text, red quotes, green links and a white background.
+ * Creates a view in a theme with blue text, red quotes, green links, a yellow highlight and a white
+ * background.
  *
  * It takes the density of the screen without a [densityDpi].
  */
@@ -112,4 +113,13 @@ internal fun Bitmap.colors(): Set<Int> {
     val pixels = IntArray(width * height)
     getPixels(pixels, 0, width, 0, 0, width, height)
     return pixels.toSet()
+}
+
+/** Returns the number of lines that run below or through all text in a color. */
+internal fun Bitmap.linesIn(color: Int): Int {
+    val rows = (0 until height).map { y -> (0 until width).filter { getPixel(it, y) == color } }
+    val columns = rows.flatten()
+    if (columns.isEmpty()) return 0
+    val isLine = rows.map { it.size > (columns.max() - columns.min()) * 9 / 10 }
+    return isLine.indices.count { isLine[it] && !isLine.getOrElse(it - 1) { false } }
 }

@@ -1,36 +1,52 @@
 //! The layout of the elements of a document in a style and in the fonts of the system.
 
 use std::any::Any;
-use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use rork_markdown_layout::attributed_text::StyledParagraphs;
 use rork_markdown_layout::block_text::{self, Bounds, ImageRequest, MeasuredLine};
-use rork_markdown_layout::document::{CardInsets, DocumentStyle, ElementRequest, FragmentMetrics};
+use rork_markdown_layout::document::{
+    CardInsets, DocumentStyle, ElementRequest, FragmentMetrics, TouchTargets, Touchable,
+};
 use rork_markdown_layout::element_layout::{
     ElementHost, LaidOutElement, Simplification, TextSources,
 };
-use rork_markdown_layout::font_state::{CellPlacement, ElementText, FormulaFonts};
+use rork_markdown_layout::font_state::{ElementText, FormulaFonts};
 use rork_markdown_layout::fragment::{FragmentLines, LineStart, RowMetrics, TextRun};
+use rork_markdown_layout::math::TextFonts;
 use rork_markdown_layout::style::{FontTraits, LayoutStyle, StyleFont};
 use rork_markdown_layout::table::{TableColumns, TableMeasures};
 use rork_markdown_layout::typesetter::ParagraphStyle;
 
 use crate::Failure;
-use crate::drawing::{self, Drawing, Frame};
+use crate::drawing::{self, Drawing};
 use crate::font_state::{FontState, FontStyle};
+use crate::formula::WideFormula;
 use crate::style::{self, Color, Sizes};
 
 /// What the document keeps for an element that is laid out.
 #[derive(Clone)]
 pub struct Fragment {
+    /// The text with the shapes in it.
     pub drawing: Drawing,
+    /// The columns of the table that the element is a row of, or `None` for any other element.
+    pub columns: Option<Arc<TableColumns>>,
+    /// The lines of the text that scroll on cards of their own.
+    pub formulas: Box<[WideFormula]>,
     /// Where the card that holds the element lies.
     pub card_insets: CardInsets,
     /// Where the lines of the element start, which takes 16 bytes for each line.
     line_starts: Box<[LineStart]>,
+    /// The links and the boxes of tasks, for the touches on them.
+    targets: TouchTargets,
+}
+
+impl Touchable for Fragment {
+    fn touch_targets(&self) -> &TouchTargets {
+        &self.targets
+    }
 }
 
 impl FragmentLines for Fragment {
@@ -60,7 +76,8 @@ pub struct Elements {
     quoted_style: LayoutStyle,
     document_style: Arc<DocumentStyle>,
     style_fonts: StyleFonts,
-    narrowed: Option<NarrowedColumns>,
+    /// The columns of the table whose row was laid out last, which its rows share.
+    columns: Option<Arc<TableColumns>>,
     stop: Stop,
 }
 
@@ -74,14 +91,8 @@ struct StyleFonts {
     sizes: Sizes,
     /// The fonts that some text took so far, by their numbers in the style.
     found: Vec<(u32, FontTraits, Option<StyleFont>)>,
-}
-
-/// The columns of the table that got narrower last, which each of its rows takes.
-#[derive(Clone)]
-struct NarrowedColumns {
-    columns: TableColumns,
-    room: Range<f64>,
-    places: Arc<[CellPlacement]>,
+    /// The fonts of the formulas in such text, which take more work to find.
+    formula_fonts: Vec<(u32, Option<FormulaFonts>)>,
 }
 
 impl Elements {
@@ -112,8 +123,9 @@ impl Elements {
                 fonts: fonts.clone(),
                 sizes: sizes.clone(),
                 found,
+                formula_fonts: Vec::new(),
             },
-            narrowed: None,
+            columns: None,
             stop: Stop::Never,
         })
     }
@@ -136,21 +148,32 @@ impl Elements {
         Arc::clone(&self.document_style)
     }
 
-    /// Returns the places of columns that are too wide for their room together.
-    fn narrowed(&mut self, columns: &TableColumns, room: &Range<f64>) -> Arc<[CellPlacement]> {
-        let known = self.narrowed.as_ref();
-        if let Some(known) = known.filter(|known| known.columns == *columns && known.room == *room)
-        {
-            return Arc::clone(&known.places);
+    /// Takes over what a finished job found, so that the next rows of its table share their columns
+    /// and the next formulas need not look for their fonts again.
+    pub fn share_findings_of(&mut self, job: &Self) {
+        if job.columns.is_some() {
+            self.columns.clone_from(&job.columns);
         }
-        let padding = self.sizes().cell_padding;
-        let places: Arc<[_]> = narrowed(columns, padding.left + padding.right, room).into();
-        self.narrowed = Some(NarrowedColumns {
-            columns: columns.clone(),
-            room: room.clone(),
-            places: Arc::clone(&places),
-        });
-        places
+        if job.is_for(&self.fonts, self.sizes()) {
+            let (known, found) = (&mut self.style_fonts, &job.style_fonts);
+            if known.found.len() < found.found.len() {
+                known.found.clone_from(&found.found);
+            }
+            if known.formula_fonts.len() < found.formula_fonts.len() {
+                known.formula_fonts.clone_from(&found.formula_fonts);
+            }
+        }
+    }
+
+    /// Returns the columns of a table, which are the same value for each of its rows.
+    fn shared_columns(&mut self, columns: &TableColumns) -> Arc<TableColumns> {
+        let known = self.columns.as_ref();
+        if let Some(known) = known.filter(|known| ***known == *columns) {
+            return Arc::clone(known);
+        }
+        let columns = Arc::new(columns.clone());
+        self.columns = Some(Arc::clone(&columns));
+        columns
     }
 }
 
@@ -183,6 +206,25 @@ fn style_font(
     })?;
     let instances = fonts.state.fonts();
     Some(StyleFont::new(index, instances.get(usize::from(index))?))
+}
+
+/// Returns the math font in the size that makes its lowercase x as tall as that of a text, or `None`
+/// when the app does not have it.
+///
+/// `font` is the font of the text and `size` its size.
+fn math_font(fonts: &FontState, font: u16, size: f32) -> Option<u16> {
+    let math = fonts.fonts.math_font(size)?;
+    let height = |font| ink(fonts, "x", font).height;
+    let (text_height, math_height) = (height(font), height(math));
+    if text_height <= 0.0 || math_height <= 0.0 {
+        return Some(math);
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "A font has a size of 32 bits."
+    )]
+    let scale = (text_height / math_height) as f32;
+    fonts.fonts.math_font(size * scale)
 }
 
 /// Returns where the ink of a text lies from its start on the baseline, or no place when it has
@@ -222,6 +264,46 @@ fn ink(fonts: &FontState, text: &str, font: u16) -> Bounds {
     }
 }
 
+impl StyleFonts {
+    /// Returns the fonts of the formulas in a text whose font has a number in the style, or `None`
+    /// when the app has no math font.
+    fn find_formula_fonts(&mut self, font: u32) -> Option<FormulaFonts> {
+        let (_, _, size) = self.sizes.font(font);
+        let mut face = |is_bold, is_italic| {
+            let traits = FontTraits {
+                is_bold,
+                is_italic,
+                ..FontTraits::default()
+            };
+            Some(block_text::Host::font(self, font, traits)?.index())
+        };
+        let regular = face(false, false)?;
+        let (bold, italic, bold_italic) =
+            (face(true, false)?, face(false, true)?, face(true, true)?);
+        let fonts = &self.fonts.fonts;
+        let plain = |family: &str| {
+            fonts.font(FontStyle {
+                family: family.into(),
+                weight: 400,
+                italic: false,
+                has_monospaced_digits: false,
+                size: size.to_bits(),
+            })
+        };
+        Some(FormulaFonts {
+            math: math_font(&self.fonts, regular, size)?,
+            text: TextFonts {
+                regular,
+                bold,
+                italic,
+                bold_italic,
+                sans_serif: plain("sans-serif")?,
+                monospace: plain("monospace")?,
+            },
+        })
+    }
+}
+
 impl block_text::Host for StyleFonts {
     fn font(&mut self, font: u32, traits: FontTraits) -> Option<StyleFont> {
         let known = |(number, face, _): &&(u32, FontTraits, Option<StyleFont>)| {
@@ -235,8 +317,13 @@ impl block_text::Host for StyleFonts {
         found
     }
 
-    fn formula_fonts(&mut self, _: u32) -> Option<FormulaFonts> {
-        None
+    fn formula_fonts(&mut self, font: u32) -> Option<FormulaFonts> {
+        if let Some((_, known)) = self.formula_fonts.iter().find(|known| known.0 == font) {
+            return *known;
+        }
+        let found = self.find_formula_fonts(font);
+        self.formula_fonts.push((font, found));
+        found
     }
 
     fn image_size(&mut self, _: &ImageRequest) -> Option<(f64, f64)> {
@@ -280,14 +367,11 @@ impl ElementHost for Elements {
         })
     }
 
-    /// Every row has a line above it, except the header row.
-    fn row_metrics(&self, row: &ElementRequest<'_>, table: &TableMeasures) -> RowMetrics {
+    /// The text of every row stays clear of the line above it, which is the border of the card above
+    /// the header row.
+    fn row_metrics(&self, _: &ElementRequest<'_>, table: &TableMeasures) -> RowMetrics {
         let padding = self.sizes().cell_padding;
-        let border_width = if row.index == 0 {
-            0.0
-        } else {
-            self.sizes().rule
-        };
+        let border_width = self.sizes().card_border;
         RowMetrics {
             top_padding: padding.top + border_width,
             bottom_padding: padding.bottom,
@@ -297,17 +381,6 @@ impl ElementHost for Elements {
         }
     }
 
-    /// Until tables scroll, the columns of a table that is wider than its room get narrower, so
-    /// that all of its text shows.
-    fn cell_places(
-        &mut self,
-        row: &ElementRequest<'_>,
-        table: &TableMeasures,
-    ) -> Option<Arc<[CellPlacement]>> {
-        let columns = table.columns();
-        columns.scrolls.then(|| self.narrowed(columns, &room(row)))
-    }
-
     fn fragment(
         &mut self,
         element: &ElementRequest<'_>,
@@ -315,36 +388,36 @@ impl ElementHost for Elements {
         laid_out: Option<LaidOutElement>,
         _: &FragmentMetrics,
     ) -> Fragment {
-        let sizes = self.sizes();
         let mut drawing = Drawing::default();
-        let mut width = room(element).end;
-        if let Some(table) = table {
-            width = element.block.width;
-            let columns = table.columns();
-            let edges = if columns.scrolls {
-                room(element)
-            } else {
-                columns.left..columns.right
-            };
-            if element.index > 0 {
-                let line = Frame {
-                    left: edges.start.round(),
-                    top: 0.0,
-                    right: edges.end.round(),
-                    bottom: sizes.rule,
-                };
-                drawing.fill(Color::Rule.number(), 0.0, line);
-            }
-        }
+        let mut formulas = Box::default();
         let mut line_starts = Box::default();
+        let mut targets = TouchTargets::default();
         if let Some(LaidOutElement { text, layout, .. }) = laid_out {
-            drawing::draw_text(&mut drawing, &text, &layout, sizes, width);
+            let insets = &element.block.card_insets;
+            let width = element.block.width - insets.right();
+            let groups = drawing::line_groups(&layout);
+            if table.is_none() {
+                formulas = WideFormula::all_in(&layout, &groups);
+            }
+            drawing::draw_text(
+                &mut drawing,
+                &mut formulas,
+                &text,
+                &layout,
+                &groups,
+                self.sizes(),
+                width,
+            );
             line_starts = layout.fragment.line_starts().collect();
+            targets = TouchTargets::from_layout(&text, &layout);
         }
         Fragment {
             drawing,
+            columns: table.map(|table| self.shared_columns(table.columns())),
+            formulas,
             card_insets: element.block.card_insets.clone(),
             line_starts,
+            targets,
         }
     }
 
@@ -361,43 +434,4 @@ impl ElementHost for Elements {
     fn ends_layout(panic: &(dyn Any + Send)) -> bool {
         panic.is::<Failure>()
     }
-}
-
-/// Returns where the content of a block can lie between its cards.
-fn room(element: &ElementRequest<'_>) -> Range<f64> {
-    let insets = &element.block.card_insets;
-    insets.left()..element.block.width - insets.right()
-}
-
-/// Returns the places of columns that are too wide for their room together.
-///
-/// A column that needs less than an equal share of the room keeps its width, and the others share
-/// what is left. `sides` is the space beside the text of a column, half of it on each side. It takes
-/// at most a third of an equal share, so that the text of many columns still has room.
-fn narrowed(columns: &TableColumns, sides: f64, room: &Range<f64>) -> Vec<CellPlacement> {
-    let columns = &columns.columns;
-    let count = |columns: usize| f64::from(u32::try_from(columns).unwrap_or(u32::MAX));
-    let mut order: Vec<usize> = (0..columns.len()).collect();
-    order.sort_by(|first, second| columns[*first].width.total_cmp(&columns[*second].width));
-    let mut places = vec![CellPlacement::default(); columns.len()];
-    let width = (room.end - room.start).max(1.0);
-    let sides = sides.min(width / count(columns.len()) / 3.0);
-    let mut rest = width - sides * count(columns.len());
-    for (index, column) in order.iter().enumerate() {
-        let share = rest / count(columns.len() - index);
-        let width = columns[*column].width.min(share);
-        rest -= width;
-        places[*column] = CellPlacement {
-            left: 0.0,
-            width,
-            text_width: f64::INFINITY,
-        };
-    }
-    order.sort_by(|first, second| columns[*first].left.total_cmp(&columns[*second].left));
-    let mut left = room.start + sides / 2.0;
-    for column in order {
-        places[column].left = left;
-        left += sides + places[column].width;
-    }
-    places
 }

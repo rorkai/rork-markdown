@@ -141,6 +141,19 @@ struct Extent<'a> {
 }
 
 impl TextElement {
+    /// Returns about how many bytes of memory the element takes.
+    pub(crate) fn byte_count(&self) -> usize {
+        size_of::<Self>()
+            + size_of_val(&*self.records)
+            + size_of_val(&*self.text)
+            + size_of_val(&*self.cuts)
+            + size_of_val(&*self.open_quotes)
+            + size_of_val(&*self.containers)
+            + size_of_val(&*self.card_containers)
+            + size_of_val(&*self.strings.text)
+            + size_of_val(&*self.strings.ends)
+    }
+
     fn new(block: &Block<'_>, part: Option<&Part>, extent: Extent<'_>) -> Self {
         let Extent {
             containers: places,

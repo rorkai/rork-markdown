@@ -91,7 +91,7 @@ func coreFragmentsKeepTheirInkApart() async throws {
     style.quoteIndent = 0
     style.quoteRuleWidth = 0
     let whole = try CoreBlockLayout.layout(
-        element: quote.elements[0],
+        of: quote,
         style: style,
         width: LayoutSample.width,
         fonts: CoreFontState()

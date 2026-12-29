@@ -1,6 +1,6 @@
 //! The exports that read the measures of a table.
 
-use std::mem::{self, MaybeUninit};
+use std::mem::MaybeUninit;
 use std::ptr;
 use std::sync::Arc;
 
@@ -22,8 +22,7 @@ pub struct RmdColumn {
 
 /// The columns of a table, which `rmd_table_measures_contents` gives.
 ///
-/// `columns` stays valid until the host frees the measures, and it is null when `column_count` is
-/// 0.
+/// `columns` stays valid for as long as the measures, and it is null when `column_count` is 0.
 #[derive(Debug)]
 #[repr(C)]
 pub struct RmdTableContents {
@@ -38,10 +37,6 @@ pub struct RmdTableContents {
     pub left: f64,
     /// The right edge of the rightmost column with its padding.
     pub right: f64,
-    /// The most rows that a frame lays out at once, which is at least 1.
-    pub largest_frame_row_count: usize,
-    /// Whether the columns were fitted to only some of the rows.
-    pub is_estimate: bool,
     /// Whether the columns run from right to left.
     pub is_right_to_left: bool,
     /// Whether the columns are wider together than their room, so that the table scrolls sideways.
@@ -50,9 +45,7 @@ pub struct RmdTableContents {
 
 /// The widths of the text in a table's cells and the columns that fit them.
 ///
-/// `rmd_layout_job_block` gives one, which the host frees with `rmd_table_measures_free`. It never
-/// changes, and every call that takes one, except the free call, may run on any thread at the same
-/// time as others.
+/// The core lends one with each row that it laid out, in `RmdLaidOutElement`. It never changes.
 #[derive(Debug)]
 pub struct RmdTableMeasures {
     measures: Arc<TableMeasures>,
@@ -65,7 +58,7 @@ pub struct RmdTableMeasures {
 ///
 /// # Safety
 ///
-/// `measures` is null or came from a job and is not being freed.
+/// `measures` is null or came with an element whose callback has not returned.
 /// `out_contents` is null or points to aligned storage for the contents, which may be uninitialized
 /// and which nothing else reads or writes until the call returns.
 #[unsafe(no_mangle)]
@@ -84,45 +77,12 @@ pub unsafe extern "C" fn rmd_table_measures_contents(
     })
 }
 
-/// Frees the measures of a table and sets the caller's pointer to null.
-///
-/// A null `measures` returns `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing
-/// and returns `RMD_OK`. If freeing them panics, the call returns `RMD_PANIC` and the pointer is
-/// null anyway. The call may run on any thread. Measures that were made with these as `earlier` stay
-/// valid.
-///
-/// # Safety
-///
-/// `measures` is null or points to a null pointer or to measures from a job that the caller owns
-/// and that no other call uses.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_table_measures_free(
-    measures: Option<&mut *mut RmdTableMeasures>,
-) -> RmdStatus {
-    guarded(RMD_PANIC, || {
-        let Some(slot) = measures else {
-            return RMD_INVALID_ARGUMENT;
-        };
-        let raw = mem::replace(slot, ptr::null_mut());
-        if !raw.is_null() {
-            // SAFETY: The caller guarantees that `raw` came from `Box::into_raw` in this library
-            // and that nothing else frees or uses it. The caller's pointer is already null.
-            let measures = unsafe { Box::from_raw(raw) };
-            panic_if_selected(Function::TableMeasuresFree);
-            drop(measures);
-        }
-        RMD_OK
-    })
-}
-
 impl RmdTableContents {
     const EMPTY: Self = Self {
         columns: ptr::null(),
         column_count: 0,
         left: 0.0,
         right: 0.0,
-        largest_frame_row_count: 1,
-        is_estimate: false,
         is_right_to_left: false,
         scrolls: false,
     };
@@ -156,8 +116,6 @@ impl RmdTableMeasures {
             column_count: self.columns.len(),
             left: columns.left,
             right: columns.right,
-            largest_frame_row_count: self.measures.largest_frame_row_count(),
-            is_estimate: self.measures.is_estimate(),
             is_right_to_left: columns.is_right_to_left,
             scrolls: columns.scrolls,
         }

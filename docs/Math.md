@@ -1,6 +1,6 @@
 # Math
 
-This document designs TeX math in rork-markdown, from the parser to what each platform draws, reads aloud and copies. iOS typesets the first tier of its commands. The second tier, which holds macros, `\cancel` and chemistry, and math on the web and on Android are not built yet, as [Next steps](#next-steps) lists. It builds on the text engine that [TextEngine.md](TextEngine.md) designs in [#76](https://github.com/rorkai/rork-markdown/pull/76), the display list that [DisplayList.md](DisplayList.md) specifies, and the first formula parser in [#82](https://github.com/rorkai/rork-markdown/pull/82).
+This document designs TeX math in rork-markdown, from the parser to what each platform draws, reads aloud and copies. iOS and Android draw the first tier of its commands. The second tier, which holds macros, `\cancel` and chemistry, and math on the web are not built yet, as [Next steps](#next-steps) lists. It builds on the text engine that [TextEngine.md](TextEngine.md) designs in [#76](https://github.com/rorkai/rork-markdown/pull/76), the display list that [DisplayList.md](DisplayList.md) specifies, and the first formula parser in [#82](https://github.com/rorkai/rork-markdown/pull/82).
 
 It is written for a reader who knows TeX and how math fonts work but does not know this repository. Each section states a decision and the alternatives it rejects. Every observation of another project or of a platform carries the date it was made.
 
@@ -24,7 +24,7 @@ It is written for a reader who knows TeX and how math fonts work but does not kn
 
 ## What readers see today
 
-On iOS, a document typesets its formulas by default, and they select, copy and read aloud as this design describes. A formula shows its source where the core cannot typeset it, such as a display formula with a `\tag` that starts a list item. The web and Android do not draw math yet, and the view on Android shows the source of a formula. A caller of the parser turns math on through `Parser::with_math` in Rust or the flags of `rmd_parser_create` in C.
+On iOS, a document typesets its formulas by default, and they select, copy and read aloud as this design describes. A formula shows its source where the core cannot typeset it, such as a display formula with a `\tag` that starts a list item. Android draws the same formulas on version 12 and later, but a reader cannot select them there yet and TalkBack does not read them. The web does not draw math yet. A caller of the parser turns math on through `Parser::with_math` in Rust or the flags of `rmd_parser_create` in C.
 
 With math off, a formula reads as ordinary Markdown, so `\(x\)` shows as (x), and `$a*b*c$` shows b in emphasis.
 
@@ -314,7 +314,7 @@ The W3C's [`unicode.xml`](https://github.com/w3c/xml-entities/blob/0f766d761eebd
 
 ### Limits
 
-These limits bound the work of one formula, whatever its input. A formula past a limit lays out its rendered text as ordinary text, so its TeX shows without delimiters. The TeX of a display formula keeps its lines, takes the font of code and wraps at the edge. While the formula streams, it stays so for the rest of its parser's generation, so a reader never sees it flip between the two. Each display list names the formulas that show their source, and the platform marks each one that was still open, so the core shows its source in every later layout of that generation without reading it.
+These limits bound the work of one formula, whatever its input. A formula past a limit lays out its rendered text as ordinary text, so its TeX shows without delimiters. The TeX of a display formula keeps its lines, takes the font of code and wraps at the edge. While the formula streams, it stays so for the rest of its parser's generation, so a reader never sees it flip between the two. A document remembers each formula that showed its source while it was open, so the core shows its source in every later layout of that generation without reading it. A platform that lays out display lists itself gets these formulas from each list and marks the open ones.
 
 | Limit | Bound |
 | --- | ---: |
@@ -465,6 +465,8 @@ The library uses STIX Two Math 2.13 build 171 by default. It is licensed under t
 
 iOS and macOS ship this exact file as a system font, whose SHA-256 matches the tag's ([Apple](https://developer.apple.com/fonts/system-fonts/), read 2026-12-15). On iOS 26.5 and 27.2 simulators, an app's `CTFontCreateWithName` returned `STIXTwoMath-Regular`, and `CTFontCopyTable` returned its 27,408-byte MATH table (2026-12-15). The iOS library therefore takes the font from the system and adds no bytes to an app. The iOS tests lay formulas out with it on each new runtime. If a future iOS lacks the font or ships another build, the library bundles build 171 from then on. On an iOS without the font, formulas show their source. Android ships no math font ([fonts.xml](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/data/fonts/fonts.xml), read 2026-12-15), so the Android library bundles the same file, and every native platform lays out with the same metrics.
 
+The Android library carries the font as an asset. Gradle calls Make for it, which downloads the file of the tag and checks its SHA-256, so the repository holds no copy. The first formula opens the font, and a text without formulas never does. Kotlin draws with that font, and the core reads its tables from the same memory, so there is no second copy. The build tools compress font files by default, so Android unpacks the file into 838,652 bytes of memory. An app that sets `noCompress` for `otf` files has a larger package instead, and Android maps the file (2026-12-28). An app that shows no formulas can leave the file out of its package. A formula that comes up anyway then shows its source.
+
 On iOS, the first document with math on starts to create the font off the main thread, together with the faces of the text around its formulas. Without that, the first layout with a formula would create them, which runs on the main thread for a finished document that opens with a formula on screen and for a display formula that begins a new block. A layout on the main thread that comes before the font is there waits for the rest of its creation. Showing the formula's source in the meantime was rejected, because the source would flash and then move the text below it. On an iPhone 17 Pro the font took 0.6 to 0.7 ms to create, and 4.6 ms in the first launch after the app was installed, as [Budgets](#budgets) records. In the demo on an iOS 27.2 simulator, a layout on the main thread took about 2 ms to create the fonts before and found them ready afterwards, both when a finished document opened and when a document began with a display formula (2026-12-22).
 
 The tests and references set the text of formulas in STIX Two Text 2.13 build 171, whose Regular, Bold, Italic and Bold Italic files the Makefile downloads from the same tag at their pinned SHA-256. They are licensed under the SIL Open Font License 1.1 with the same Reserved Font Name and trademark notice as STIX Two Math (2026-12-18). The library ships none of them, because the text of a formula takes the paragraph's own fonts.
@@ -514,7 +516,7 @@ Math needs a new kind of input to the engine and new items in the display list. 
 
 ## Drawing
 
-iOS draws a formula with no path of its own. Core Graphics draws its glyphs from the system's STIX Two Math and its rules like the rectangles of other text, as [TextEngine.md](TextEngine.md#drawing-on-ios) describes. Core Graphics moves each glyph down to a whole pixel and draws a rule at its exact place, so iOS moves the bar of a radical down as far as its sign. Android draws the same display list once the library bundles the font.
+iOS draws a formula with no path of its own. Core Graphics draws its glyphs from the system's STIX Two Math and its rules like the rectangles of other text, as [TextEngine.md](TextEngine.md#drawing-on-ios) describes. Core Graphics moves each glyph down to a whole pixel and draws a rule at its exact place, so iOS moves the bar of a radical down as far as its sign. Android draws the same display list with a `Canvas`, which also moves glyphs to whole pixels, so the bar of a radical moves with its sign there too. Hinting would also move the upper edge of the sign, by up to half a pixel, so Android draws the glyphs of the math font without it (2026-12-28).
 
 A display formula with a `\tag` that starts a list item shows its source on iOS, because a tag needs the edge of a line that the formula has to itself. A display formula starts a list item 9 times among 12,392, in 3 of the 31,482 replies (2026-12-22). A formula that passes a limit of the core shows its source too, in the font of code. Such a source wraps like the text around it, so none of it runs past the edge.
 
@@ -704,7 +706,7 @@ On iOS, formulas of the first tier typeset, select, copy and read aloud, and mat
 
 - The second tier of the commands.
 - The web, once the web build exists.
-- Android, whose renderer draws only text so far.
+- Selecting, copying and reading formulas aloud on Android.
 
 ## Alternatives
 

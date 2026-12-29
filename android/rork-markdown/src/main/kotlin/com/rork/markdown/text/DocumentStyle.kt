@@ -50,10 +50,16 @@ internal class DocumentStyle(resources: Resources) {
     private val quoteIndent = indent(16f)
     private val quoteRule = line(3f)
 
-    /** The height of thematic breaks and of the lines between the rows of a table. */
+    /** The height of thematic breaks. */
     private val rule = line(1f)
     private val thematicBreakPadding = grown(12f)
+
+    /** The space above and below a display formula. */
+    private val formulaPadding = line(4f)
     private val cardRadius = line(16f)
+    private val tableRadius = line(12f)
+
+    /** The width of the border of a code block or a table, and of the lines in a table. */
     private val cardBorder = line(1f)
 
     /** The space between a card and its code, first above and below it and then beside it. */
@@ -84,7 +90,9 @@ internal class DocumentStyle(resources: Resources) {
                 quoteRule,
                 rule,
                 thematicBreakPadding,
+                formulaPadding,
                 cardRadius,
+                tableRadius,
                 cardBorder,
             ) +
             codePadding +

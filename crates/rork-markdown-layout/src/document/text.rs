@@ -1,0 +1,858 @@
+//! The places in the text of a document, for a selection and for the moves of a caret.
+
+use std::cmp::Ordering;
+use std::fmt;
+use std::ops::Range;
+use std::sync::Arc;
+
+use rork_markdown_core::RecordKind;
+
+use super::anchor::{upper_holds, vertical_extent};
+use super::block::Block;
+use super::{
+    CardContent, DocumentLayout, ElementRequest, FragmentId, FragmentPlace, Frame, FrameHost,
+    PlacedCard,
+};
+use crate::analysis::BreakIterator;
+use crate::block_text::BlockText;
+use crate::element_geometry::{ElementGeometry, SelectionArea};
+use crate::element_layout::LaidOutElement;
+use crate::geometry::{Affinity, Position};
+use crate::text_units::TextUnits;
+
+/// How far in points from a height the search for the closest fragment starts.
+const FIRST_REACH: f64 = 64.0;
+
+/// How far apart in points the places are where a point beside a card looks for text that shows.
+const STEP_BESIDE_CARD: f64 = 4.0;
+
+/// How far a caret can lie past the edge of a card that shows it, because the edges of glyphs are
+/// rounded.
+const TOLERANCE: f64 = 0.01;
+
+/// The width in points of a character that has to show for a point beside a card to find it, unless
+/// half of the character is less.
+const SHOWN_WIDTH: f64 = 8.0;
+
+/// A place between two characters of a document.
+///
+/// A line break stands between two elements, so the end of one and the start of the next are two
+/// places.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TextPosition {
+    /// The element that holds the place.
+    pub fragment: FragmentId,
+    /// The offset in UTF-16 code units in the text that the element shows.
+    pub offset: u32,
+}
+
+/// The selected part of a document.
+///
+/// A selection can go on in another document. The end on that side is then `None`, and the selection
+/// covers all text up to that edge of this document, also the text that arrives there later. A
+/// selection inside one document has both ends, as `(start..end).into()` gives them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextSelection {
+    /// Where the selection starts, or `None` when it starts above the document.
+    pub start: Option<TextPosition>,
+    /// Where the selection ends, or `None` when it ends below the document.
+    pub end: Option<TextPosition>,
+}
+
+impl TextSelection {
+    /// Returns whether the selection goes on above or below the document.
+    #[must_use]
+    pub const fn goes_on(&self) -> bool {
+        self.start.is_none() || self.end.is_none()
+    }
+}
+
+impl From<Range<TextPosition>> for TextSelection {
+    fn from(range: Range<TextPosition>) -> Self {
+        Self {
+            start: Some(range.start),
+            end: Some(range.end),
+        }
+    }
+}
+
+/// A place in the text with the line that its caret lies on.
+///
+/// The end of a wrapped line and the start of the next line are the same place. The caret after the
+/// text of the first line is upstream, and the one before the text of the next line is downstream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Caret {
+    /// The place.
+    pub position: TextPosition,
+    /// The side of the place that the caret belongs to.
+    pub affinity: Affinity,
+}
+
+/// What a selection grows by and a caret moves by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TextUnit {
+    /// A grapheme cluster, or a formula.
+    Character,
+    /// A word, as [`TextUnits`] finds it.
+    Word,
+    /// The text on one line, which can be a part of a paragraph.
+    Line,
+    /// The text between two line feeds, or that of a table cell.
+    Paragraph,
+    /// All text.
+    Document,
+}
+
+/// Gives the text of the elements of a document with their lines.
+///
+/// A host that keeps no lines lays the element out with
+/// [`lay_out_again`](DocumentLayout::lay_out_again). The answers for the elements on the screen
+/// are asked for again and again while a finger moves, so such a host keeps those for a while.
+pub trait LaidOutText {
+    /// Returns an element as the document shows it, or `None` when it shows no text or when the
+    /// platform has no lines for it.
+    fn laid_out(&mut self, element: FragmentId) -> Option<Arc<LaidOutElement>>;
+
+    /// Returns the text of an element alone, with [what each record shows](BlockText::record_ranges),
+    /// or `None` when it shows none.
+    ///
+    /// Every element has a text, also one that is not laid out yet, so a selection can reach the end
+    /// of a long document at once. A copy asks for the text of every selected element.
+    fn text(&mut self, element: FragmentId) -> Option<Arc<BlockText>>;
+
+    /// Returns what finds the words of a text such as Thai, or `None` without a dictionary.
+    fn break_iterator(&self) -> Option<Arc<dyn BreakIterator>> {
+        None
+    }
+}
+
+/// Finds the carets, the selection and the units of text in a document.
+///
+/// Distances count from the top left corner of the document. `cards` holds the cards on the screen,
+/// whose content lies where the reader scrolled it.
+pub struct DocumentText<'a, T> {
+    pub(super) document: &'a DocumentLayout<T>,
+    cards: &'a [PlacedCard],
+    pub(super) texts: &'a mut dyn LaidOutText,
+}
+
+impl<T> fmt::Debug for DocumentText<'_, T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("DocumentText")
+            .field("cards", &self.cards.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a, T> DocumentText<'a, T> {
+    /// Takes a document with the cards on the screen and the texts of its elements.
+    pub fn new(
+        document: &'a DocumentLayout<T>,
+        cards: &'a [PlacedCard],
+        texts: &'a mut dyn LaidOutText,
+    ) -> Self {
+        Self {
+            document,
+            cards,
+            texts,
+        }
+    }
+
+    /// Returns the caret that lies closest to a point.
+    ///
+    /// The result is `None` in a document that shows no text and for a point that is not finite.
+    pub fn caret_at(&mut self, x: f64, y: f64) -> Option<Caret> {
+        let place = self.closest_fragment(x, y)?;
+        let element = self.texts.laid_out(place.id)?;
+        let geometry = self.geometry(place.id, &element);
+        let y = y - place.top;
+        let position = geometry.position_at(self.shown_x(place.id, &geometry, x, y), y);
+        Some(caret(place.id, position))
+    }
+
+    /// Returns the unit of text under a point, or the closest one on the line that the height of the
+    /// point finds. The result is `None` when the closest element has no text and for a point that is
+    /// not finite.
+    ///
+    /// For a word, a point on a space finds the word at the closer end of the space. A point on
+    /// other text without a word finds only the character there.
+    pub fn range_at(&mut self, x: f64, y: f64, unit: TextUnit) -> Option<Range<TextPosition>> {
+        let place = self.closest_fragment(x, y)?;
+        if unit == TextUnit::Document {
+            return self.whole_text();
+        }
+        let element = self.texts.laid_out(place.id)?;
+        let geometry = self.geometry(place.id, &element);
+        let y = y - place.top;
+        let point = (self.shown_x(place.id, &geometry, x, y), y);
+        let character = geometry.character_at(point.0, point.1)?;
+        let iterator = self.texts.break_iterator();
+        let units = TextUnits::new(&element.text, iterator.as_deref());
+        let range = match unit {
+            TextUnit::Character | TextUnit::Document => character,
+            TextUnit::Word => {
+                let closest = geometry.position_at(point.0, point.1).offset;
+                let under = units.word_at(character.start);
+                under
+                    .filter(|word| word.contains(&character.start))
+                    .or_else(|| {
+                        let is_space = is_white_space(&element.text, &character);
+                        is_space.then(|| units.word_at(closest)).flatten()
+                    })
+                    .unwrap_or(character)
+            }
+            TextUnit::Line => geometry.line_range(geometry.line_closest_to(point.0, point.1)?)?,
+            TextUnit::Paragraph => units.paragraph_at(character.start),
+        };
+        Some(positions(place.id, &range))
+    }
+
+    /// Returns the caret of a place as a frame without width, or `None` when its element is not laid
+    /// out in the document.
+    ///
+    /// On a card, the frame lies where the reader scrolled the text, also when the card hides it.
+    pub fn caret_frame(&mut self, caret: Caret) -> Option<Frame> {
+        let place = self.document.fragment(caret.position.fragment)?;
+        let element = self.texts.laid_out(place.id)?;
+        let geometry = self.geometry(place.id, &element);
+        let frame = geometry.caret_frame(position(caret))?;
+        let line = geometry.line_of(position(caret));
+        let shift = self.card_of(place.id, line).map_or(0.0, |card| card.offset);
+        Some(frame.moved(-shift, place.top))
+    }
+
+    /// Returns the end of the unit of text after a caret, or `None` at the end of the document.
+    ///
+    /// A move by characters goes from the end of an element to the start of the next. A move by words
+    /// goes to the end of the next word, and a move by paragraphs to the end of the next paragraph
+    /// that has one. A move by lines goes to the end of the line, where it stays.
+    pub fn caret_after(&mut self, caret: Caret, unit: TextUnit) -> Option<Caret> {
+        self.moved(caret, unit, true)
+    }
+
+    /// Returns the start of the unit of text before a caret, or `None` at the start of the document.
+    ///
+    /// The moves are those of [`caret_after`](Self::caret_after) in the other direction.
+    pub fn caret_before(&mut self, caret: Caret, unit: TextUnit) -> Option<Caret> {
+        self.moved(caret, unit, false)
+    }
+
+    /// Returns the caret on the line below that lies closest to a distance from the left edge, or
+    /// `None` on the last line of the document.
+    ///
+    /// A caller that moves several times passes the same `x` each time, so that a short line between
+    /// two long ones does not move the caret aside. In a table, the line below the last line of a
+    /// cell is in the next row.
+    pub fn caret_below(&mut self, caret: Caret, x: f64) -> Option<Caret> {
+        self.on_next_line(caret, x, true)
+    }
+
+    /// Returns the caret on the line above, as [`caret_below`](Self::caret_below) does.
+    pub fn caret_above(&mut self, caret: Caret, x: f64) -> Option<Caret> {
+        self.on_next_line(caret, x, false)
+    }
+
+    /// Returns what a selection covers in some heights of the document.
+    ///
+    /// The areas come element by element from top to bottom, and those of a table row cell by cell.
+    /// The areas on a card end at its edges, and those that the card hides are left out. The space
+    /// between two elements has no area. No area holds an end of the selection that lies outside the
+    /// document or that the card hides. The result is empty when the document no longer has an end
+    /// that lies inside it.
+    pub fn selection_areas(
+        &mut self,
+        selection: &TextSelection,
+        heights: Range<f64>,
+    ) -> Vec<SelectionArea> {
+        let mut areas = Vec::new();
+        if !self.has_ends(selection) {
+            return areas;
+        }
+        for place in self.document.fragments_drawing_in(heights.clone()) {
+            let order = |position: Option<TextPosition>| {
+                let position = position?;
+                self.document.fragment_order(place.id, position.fragment)
+            };
+            let after_start = order(selection.start).unwrap_or(Ordering::Greater);
+            let before_end = order(selection.end).unwrap_or(Ordering::Less);
+            if after_start.is_lt() || before_end.is_gt() {
+                continue;
+            }
+            let Some(element) = self.texts.laid_out(place.id) else {
+                continue;
+            };
+            let start = selection.start.filter(|_| after_start.is_eq());
+            let end = selection.end.filter(|_| before_end.is_eq());
+            let first = start.map_or(0, |start| start.offset);
+            let last = end.map_or(u32::MAX, |end| end.offset);
+            let geometry = self.geometry(place.id, &element);
+            let shown = heights.start - place.top..heights.end - place.top;
+            let is_row = !element.text.cells.is_empty();
+            let found = geometry.selection_areas(&(first..last), &shown);
+            areas.extend(found.into_iter().filter_map(|area| {
+                let mut frame = area.frame.moved(0.0, place.top);
+                let card = self.card_of(place.id, Some(area.line));
+                let is_seen = |end: Option<TextPosition>, affinity| {
+                    let caret = end.and_then(|end| {
+                        let offset = end.offset;
+                        geometry.caret_frame(Position { offset, affinity })
+                    });
+                    caret.is_some_and(|caret| {
+                        card.is_none_or(|card| {
+                            let Range { start, end } = card.columns;
+                            let x = caret.left - card.offset;
+                            (start - TOLERANCE..=end + TOLERANCE).contains(&x)
+                        })
+                    })
+                };
+                if let Some(card) = card {
+                    frame = frame.moved(-card.offset, 0.0).within(&card.columns);
+                } else if !is_row {
+                    frame.right = frame.right.min(self.document.width()).max(frame.left);
+                }
+                (frame.left <= frame.right).then_some(SelectionArea {
+                    frame,
+                    contains_start: area.contains_start && is_seen(start, Affinity::Downstream),
+                    contains_end: area.contains_end && is_seen(end, Affinity::Upstream),
+                    ..area
+                })
+            }));
+        }
+        areas
+    }
+
+    /// Returns a selection that holds each character and each formula that it touches as a whole, or
+    /// `None` when the document no longer has an end that lies inside it.
+    ///
+    /// A selection without text stays without text. Inside a character, it moves to its start.
+    pub fn whole_characters(&mut self, selection: &TextSelection) -> Option<TextSelection> {
+        if !self.has_ends(selection) {
+            return None;
+        }
+        let mut edge = |position: TextPosition, is_end: bool| {
+            let text = self.texts.text(position.fragment)?;
+            let units = TextUnits::new(&text, None);
+            let character = units.character_with(position.offset);
+            let offset = character.map_or(length(&text), |character| {
+                if character.start == position.offset {
+                    position.offset
+                } else if is_end {
+                    character.end
+                } else {
+                    character.start
+                }
+            });
+            Some(TextPosition { offset, ..position })
+        };
+        let mut moved = *selection;
+        let has_text = selection.start != selection.end;
+        for (end, is_end) in [(&mut moved.start, false), (&mut moved.end, has_text)] {
+            if let Some(position) = end {
+                *position = edge(*position, is_end)?;
+            }
+        }
+        Some(moved)
+    }
+
+    /// Returns a selection after the text changed, or `None` when it ended with the change.
+    ///
+    /// `earlier` holds the texts that the elements at its start and at its end showed before. A
+    /// selection goes on while each of these elements still shows the same text before the end that it
+    /// holds. Text that arrives in a stream therefore leaves a selection alone, and so does the box of
+    /// a task that changes. When the new text joins the last selected character, such as an accent
+    /// after a letter, the selection holds all of it.
+    ///
+    /// An end outside the document has no element here. Its text in `earlier` is `None`, nothing in
+    /// this document can end the selection there, and the text that arrives at that edge is selected.
+    pub fn kept_selection(
+        &mut self,
+        selection: &TextSelection,
+        earlier: [Option<&BlockText>; 2],
+    ) -> Option<TextSelection> {
+        for (position, earlier) in [selection.start, selection.end].into_iter().zip(earlier) {
+            let Some(position) = position else {
+                continue;
+            };
+            let text = self.texts.text(position.fragment)?;
+            let end = position.offset as usize;
+            if text.text.get(..end)? != earlier?.text.get(..end)? {
+                return None;
+            }
+        }
+        self.whole_characters(selection)
+    }
+
+    /// Returns whether the document has the text of each end that lies inside it.
+    fn has_ends(&self, selection: &TextSelection) -> bool {
+        let ends = [selection.start, selection.end];
+        ends.into_iter()
+            .flatten()
+            .all(|end| self.document.has_text_element(end.fragment))
+    }
+
+    /// Returns the first and the last selected place in the document, or `None` when it shows no
+    /// text or no longer has an end that lies inside it.
+    pub(super) fn selected_range(
+        &mut self,
+        selection: &TextSelection,
+    ) -> Option<Range<TextPosition>> {
+        let start = match selection.start {
+            Some(start) => start,
+            None => self.end_of_document(false)?,
+        };
+        let end = match selection.end {
+            Some(end) => end,
+            None => self.end_of_document(true)?,
+        };
+        self.has_ends(selection).then_some(start..end)
+    }
+
+    /// Returns all text of the document, or `None` when it shows none.
+    pub fn whole_text(&mut self) -> Option<Range<TextPosition>> {
+        let start = self.end_of_document(false)?;
+        Some(start..self.end_of_document(true)?)
+    }
+
+    /// Returns the end or the start of the text of the document.
+    fn end_of_document(&mut self, is_end: bool) -> Option<TextPosition> {
+        let mut next = None;
+        loop {
+            let fragment = self.document.element_beside(next, !is_end)?;
+            if let Some(text) = self.texts.text(fragment) {
+                let offset = if is_end { length(&text) } else { 0 };
+                return Some(TextPosition { fragment, offset });
+            }
+            next = Some(fragment);
+        }
+    }
+
+    fn moved(&mut self, from: Caret, unit: TextUnit, is_forward: bool) -> Option<Caret> {
+        let TextPosition { fragment, offset } = from.position;
+        if unit == TextUnit::Line {
+            let element = self.texts.laid_out(fragment)?;
+            let geometry = self.geometry(fragment, &element);
+            let line = geometry.line_range(geometry.line_of(position(from))?)?;
+            let place = if is_forward {
+                Position {
+                    offset: line.end,
+                    affinity: Affinity::Upstream,
+                }
+            } else {
+                Position {
+                    offset: line.start,
+                    affinity: Affinity::Downstream,
+                }
+            };
+            return Some(caret(fragment, place));
+        }
+        let edge = self.end_of_document(is_forward)?;
+        if edge == from.position {
+            return None;
+        }
+        if unit == TextUnit::Document {
+            return Some(downstream(edge));
+        }
+        let text = self.texts.text(fragment)?;
+        let iterator = self.texts.break_iterator();
+        let found = stop(&text, iterator.as_deref(), offset, unit, is_forward);
+        if let Some(offset) = found {
+            return Some(downstream(TextPosition { fragment, offset }));
+        }
+        let mut last = fragment;
+        while let Some(fragment) = self.document.element_beside(Some(last), is_forward) {
+            last = fragment;
+            let Some(text) = self.texts.text(fragment) else {
+                continue;
+            };
+            let offset = if is_forward { 0 } else { length(&text) };
+            let found = if unit == TextUnit::Character {
+                Some(offset)
+            } else {
+                stop(&text, iterator.as_deref(), offset, unit, is_forward)
+            };
+            if let Some(offset) = found {
+                return Some(downstream(TextPosition { fragment, offset }));
+            }
+        }
+        Some(downstream(edge))
+    }
+
+    /// Returns the caret on the next line that a caret can move to.
+    ///
+    /// A formula that wraps has carets only at its two ends, so a line in the middle of it can give
+    /// one on the line that the caret came from. The search then goes on to the line after it. So it
+    /// does from the marker of a list item beside a card, whose first line is at the same height.
+    fn on_next_line(&mut self, from: Caret, x: f64, is_below: bool) -> Option<Caret> {
+        let fragment = from.position.fragment;
+        let element = self.texts.laid_out(fragment)?;
+        let geometry = self.geometry(fragment, &element);
+        let start = geometry.line_of(position(from))?;
+        let is_marker = self.document.is_marker(fragment);
+        let beside = is_marker.then(|| {
+            let frame = geometry.caret_frame(position(from))?;
+            Some(frame.moved(0.0, self.document.fragment(fragment)?.top))
+        });
+        let beside = beside.flatten();
+        let mut next = geometry.line_beside(start, is_below);
+        while let Some(line) = next {
+            let found = geometry.position_on_line(line, self.moved_x(fragment, Some(line), x));
+            let goes_on = geometry.line_of(found).is_some_and(|reached| {
+                if is_below {
+                    reached > start
+                } else {
+                    reached < start
+                }
+            });
+            if goes_on {
+                return Some(caret(fragment, found));
+            }
+            next = geometry.line_beside(line, is_below);
+        }
+        let mut last = fragment;
+        while let Some(fragment) = self.document.element_beside(Some(last), is_below) {
+            last = fragment;
+            let is_marker = self.document.is_marker(fragment);
+            let Some(element) = self.texts.laid_out(fragment).filter(|_| !is_marker) else {
+                continue;
+            };
+            let geometry = self.geometry(fragment, &element);
+            let mut entered = geometry.line_entered(is_below, self.moved_x(fragment, None, x));
+            while let Some(line) = entered {
+                let found = geometry.position_on_line(line, self.moved_x(fragment, entered, x));
+                let is_beside =
+                    beside
+                        .zip(geometry.caret_frame(found))
+                        .is_some_and(|(marker, caret)| {
+                            let top = self
+                                .document
+                                .fragment(fragment)
+                                .map_or(0.0, |place| place.top);
+                            let middle = top + f64::midpoint(caret.top, caret.bottom);
+                            marker.top <= middle && middle < marker.bottom
+                        });
+                if !is_beside {
+                    return Some(caret(fragment, found));
+                }
+                entered = geometry.line_beside(line, is_below);
+            }
+        }
+        None
+    }
+
+    /// Returns the fragment whose box or ink holds a height, or the closest one, and `None` for a
+    /// point that is not finite, whose search would never end.
+    ///
+    /// The markers beside a card count only for a point beside the card.
+    fn closest_fragment(&self, x: f64, y: f64) -> Option<FragmentPlace<'a, T>> {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        let distance = |place: &FragmentPlace<'_, T>| {
+            let (top, bottom) = vertical_extent(place.top, &place.fragment.metrics);
+            (top - y).max(y - bottom).max(0.0)
+        };
+        let is_on_card = self.cards.iter().any(|card| card.frame.contains(x, y));
+        let mut reach = FIRST_REACH;
+        loop {
+            let heights = y - reach..y + reach;
+            let mut closest: Option<FragmentPlace<'a, T>> = None;
+            for place in self.document.fragments_drawing_in(heights) {
+                if place.is_marker && is_on_card {
+                    continue;
+                }
+                let is_closer = closest.as_ref().is_none_or(|upper| {
+                    match distance(&place).total_cmp(&distance(upper)) {
+                        Ordering::Less => true,
+                        Ordering::Greater => false,
+                        Ordering::Equal => {
+                            let upper_metrics = (upper.top, &upper.fragment.metrics);
+                            let metrics = (place.top, &place.fragment.metrics);
+                            distance(upper) == 0.0
+                                && !upper.is_marker
+                                && !upper_holds(y, upper_metrics, metrics)
+                        }
+                    }
+                });
+                if is_closer {
+                    closest = Some(place);
+                }
+            }
+            if closest.is_some() {
+                return closest;
+            }
+            if y - reach < 0.0 && y + reach > self.document.height() {
+                return None;
+            }
+            reach *= 4.0;
+        }
+    }
+
+    /// Returns the geometry of an element, which has no right edge when its text scrolls on a card.
+    fn geometry<'e>(
+        &self,
+        fragment: FragmentId,
+        element: &'e LaidOutElement,
+    ) -> ElementGeometry<'e> {
+        let scrolls = self.cards.iter().any(|card| match card.content {
+            CardContent::Block(block) => block == fragment.block,
+            CardContent::Line { fragment: of, .. } => of == fragment,
+        });
+        let width = if scrolls {
+            f64::INFINITY
+        } else {
+            self.document.width()
+        };
+        ElementGeometry::new(element, width)
+    }
+
+    /// Returns the card that a line of an element lies on, which is that of the line itself or that
+    /// of the whole block.
+    fn card_of(&self, fragment: FragmentId, line: Option<usize>) -> Option<&'a PlacedCard> {
+        let card_with = |content| self.cards.iter().find(|card| card.content == content);
+        line.and_then(|line| card_with(CardContent::Line { fragment, line }))
+            .or_else(|| card_with(CardContent::Block(fragment.block)))
+    }
+
+    /// Returns the distance from the left edge of an element to what shows at a point.
+    ///
+    /// A point beside a card means the edge of the card. The closest character there can be one that
+    /// the card hides, for example when only the space around the cells of a table shows at the
+    /// edge. The distance then goes on to the first character that shows, if the line has one.
+    fn shown_x(&self, fragment: FragmentId, geometry: &ElementGeometry<'_>, x: f64, y: f64) -> f64 {
+        let Some(card) = self.card_of(fragment, geometry.line_closest_to(x, y)) else {
+            return x;
+        };
+        let shown = card.columns.start + card.offset..card.columns.end + card.offset;
+        let is_left = x < card.columns.start;
+        if !is_left && x <= card.columns.end {
+            return x + card.offset;
+        }
+        let edge = if is_left { shown.start } else { shown.end };
+        let steps = ((shown.end - shown.start) / STEP_BESIDE_CARD)
+            .ceil()
+            .max(0.0);
+        if !steps.is_finite() {
+            return edge;
+        }
+        let mut step = 0.0;
+        while step <= steps {
+            let distance = (step * STEP_BESIDE_CARD).min(shown.end - shown.start);
+            let x = if is_left {
+                edge + distance
+            } else {
+                edge - distance
+            };
+            if shows_character(geometry, x, y, &shown) {
+                return x;
+            }
+            step += 1.0;
+        }
+        edge
+    }
+
+    /// Returns the distance from the left edge of an element to what lies at `x`, on or beside the
+    /// card of a line.
+    fn moved_x(&self, fragment: FragmentId, line: Option<usize>, x: f64) -> f64 {
+        self.card_of(fragment, line)
+            .map_or(x, |card| x + card.offset)
+    }
+}
+
+impl<T> DocumentLayout<T> {
+    /// Returns the order of two places in the text, or `None` when the document no longer has the
+    /// text of one of them.
+    #[must_use]
+    pub fn position_order(&self, first: TextPosition, second: TextPosition) -> Option<Ordering> {
+        if !self.has_text_element(first.fragment) || !self.has_text_element(second.fragment) {
+            return None;
+        }
+        let order = self.fragment_order(first.fragment, second.fragment)?;
+        Some(order.then(first.offset.cmp(&second.offset)))
+    }
+
+    /// Lays out an element again, as the document shows it, and returns what the host makes of it.
+    ///
+    /// This is for a host that keeps no lines and gets a selection on the element. The document
+    /// itself stays as it is. An element that the document did not lay out yet lays out like its
+    /// latest text. The result is `None` for a row of a table without columns so far, and when the
+    /// document no longer has the element.
+    pub fn lay_out_again<U>(&self, id: FragmentId, host: &mut dyn FrameHost<U>) -> Option<U> {
+        let index = self.index_of_version(id.block, id.version)?;
+        let block = &self.blocks[index];
+        let shown = self.element(id)?;
+        let style = self.style_of(block);
+        let mut request = self.request(index, id.element..id.element + 1, style, host);
+        request.width = block.fragments_width.unwrap_or(self.width);
+        request.card_insets = self.shown_insets(block, host);
+        let element = ElementRequest {
+            block: &request,
+            index: id.element,
+            element: shown,
+        };
+        let (_, laid_out) = match &block.table {
+            Some(table) => {
+                let place = self.fragment(id);
+                let height = place.map_or(0.0, |place| place.fragment.metrics.height);
+                host.row(&element, &table.measures, height)
+            }
+            None if block.elements.kind() == Some(RecordKind::Table) => return None,
+            None => host.element(&element),
+        };
+        Some(laid_out)
+    }
+
+    /// Returns whether the document has the text of an element.
+    fn has_text_element(&self, id: FragmentId) -> bool {
+        let index = self.index_of_version(id.block, id.version);
+        index.is_some_and(|index| id.element < self.blocks[index].text_element_count())
+    }
+
+    fn fragment_order(&self, first: FragmentId, second: FragmentId) -> Option<Ordering> {
+        let index = |id: FragmentId| {
+            let block = self.index_of_version(id.block, id.version)?;
+            Some((block, id.element))
+        };
+        Some(index(first)?.cmp(&index(second)?))
+    }
+
+    pub(super) fn is_marker(&self, id: FragmentId) -> bool {
+        self.index_of_version(id.block, id.version)
+            .is_some_and(|index| self.blocks[index].is_marker())
+    }
+
+    /// Returns the element below another one, or above it, laid out or not. For `None`, it is the
+    /// first or the last one of the document.
+    ///
+    /// A block that a view of the app shows has none, because its text is not that of the document.
+    pub(super) fn element_beside(
+        &self,
+        id: Option<FragmentId>,
+        is_below: bool,
+    ) -> Option<FragmentId> {
+        let mut rest = &self.blocks[..];
+        if let Some(id) = id {
+            let index = self.index_of_version(id.block, id.version)?;
+            let block = &self.blocks[index];
+            let next = if is_below {
+                id.element.checked_add(1)
+            } else {
+                id.element.checked_sub(1)
+            };
+            if let Some(element) = next.filter(|&next| next < block.text_element_count()) {
+                return Some(FragmentId { element, ..id });
+            }
+            rest = if is_below {
+                &self.blocks[index + 1..]
+            } else {
+                &self.blocks[..index]
+            };
+        }
+        let has_text = |block: &&Block<T>| block.text_element_count() > 0;
+        let block = if is_below {
+            rest.iter().find(has_text)
+        } else {
+            rest.iter().rfind(has_text)
+        }?;
+        Some(FragmentId {
+            block: block.id,
+            version: block.version,
+            element: if is_below {
+                0
+            } else {
+                block.text_element_count() - 1
+            },
+        })
+    }
+}
+
+/// Returns whether a range of a text holds only white space.
+fn is_white_space(text: &BlockText, range: &Range<u32>) -> bool {
+    let units = text.text.get(range.start as usize..range.end as usize);
+    let units = units.unwrap_or_default().iter().copied();
+    char::decode_utf16(units).all(|character| character.is_ok_and(char::is_whitespace))
+}
+
+/// Returns whether the character closest to a point shows between the edges of a card.
+fn shows_character(geometry: &ElementGeometry<'_>, x: f64, y: f64, shown: &Range<f64>) -> bool {
+    let all = f64::NEG_INFINITY..f64::INFINITY;
+    geometry.character_at(x, y).is_some_and(|character| {
+        let areas = geometry.selection_areas(&character, &all);
+        areas.iter().any(|area| {
+            let width = area.frame.right.min(shown.end) - area.frame.left.max(shown.start);
+            let whole = area.frame.right - area.frame.left;
+            width > 0.0 && width >= (whole / 2.0).min(SHOWN_WIDTH)
+        })
+    })
+}
+
+/// Returns where a move by a character, a word or a paragraph stops in an element, or `None` when it
+/// leaves the element.
+fn stop(
+    text: &BlockText,
+    break_iterator: Option<&dyn BreakIterator>,
+    offset: u32,
+    unit: TextUnit,
+    is_forward: bool,
+) -> Option<u32> {
+    let units = TextUnits::new(text, break_iterator);
+    match (unit, is_forward) {
+        (TextUnit::Word, true) => units.word_end_after(offset),
+        (TextUnit::Word, false) => units.word_start_before(offset),
+        (TextUnit::Paragraph, true) => {
+            let mut offset = offset;
+            loop {
+                let end = units.paragraph_at(offset).end;
+                if end > offset {
+                    return Some(end);
+                }
+                offset = units.character_with(offset)?.end;
+            }
+        }
+        (TextUnit::Paragraph, false) => {
+            let mut offset = offset;
+            loop {
+                let start = units.paragraph_at(offset).start;
+                if start < offset {
+                    return Some(start);
+                }
+                offset = units.character_with(offset.checked_sub(1)?)?.start;
+            }
+        }
+        (_, true) => Some(units.character_with(offset)?.end),
+        (_, false) => Some(units.character_with(offset.checked_sub(1)?)?.start),
+    }
+}
+
+fn length(text: &BlockText) -> u32 {
+    u32::try_from(text.text.len()).unwrap_or(u32::MAX)
+}
+
+fn caret(fragment: FragmentId, position: Position) -> Caret {
+    Caret {
+        position: TextPosition {
+            fragment,
+            offset: position.offset,
+        },
+        affinity: position.affinity,
+    }
+}
+
+fn downstream(position: TextPosition) -> Caret {
+    Caret {
+        position,
+        affinity: Affinity::Downstream,
+    }
+}
+
+fn position(caret: Caret) -> Position {
+    Position {
+        offset: caret.position.offset,
+        affinity: caret.affinity,
+    }
+}
+
+fn positions(fragment: FragmentId, range: &Range<u32>) -> Range<TextPosition> {
+    let position = |offset| TextPosition { fragment, offset };
+    position(range.start)..position(range.end)
+}

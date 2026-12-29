@@ -186,8 +186,8 @@ final class CustomBlockViews {
         guard let view = views[serial], let code = document.codeBlock(view.block) else {
             return
         }
-        let elements = code.plan.elements(from: 0)
-        let lineCount = code.plan.codeLineCounts.all
+        let elements = code.elements.elements(from: 0)
+        let lineCount = code.elements.codeLineCounts.all
         runningCustomBuilds += 1
         schedule { [weak self, weak document] in
             Task { [weak self, weak document] in
@@ -233,10 +233,9 @@ final class CustomBlockViews {
         lines.firstStaleLine = nil
         lines.isBuilding = true
         views[serial]?.content = .streaming(code, view, lines)
-        let plan = block.plan
-        let firstElement = min(first / TextElements.linesPerElement, plan.count - 1)
-        let elements = plan.elements(from: firstElement)
-        let lineCount = plan.codeLineCounts.all
+        let firstElement = min(first / TextElements.linesPerElement, block.elements.count - 1)
+        let elements = block.elements.elements(from: firstElement)
+        let lineCount = block.elements.codeLineCounts.all
         let colors = block.colors.lines
         let style = CodeLineStyle(document.style.code)
         runningCustomBuilds += 1

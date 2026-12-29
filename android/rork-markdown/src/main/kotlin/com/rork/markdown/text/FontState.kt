@@ -49,7 +49,7 @@ internal class FontState(languages: LocaleList) {
     fun font(index: Int): SizedFont =
         fonts.getOrPut(index) {
             val font = ByteBuffer.wrap(call { CoreLibrary.fontStateFont(it, index) })
-            SizedFont(font.getFloat(), SystemFont.read(font))
+            SizedFont(font.getFloat(), if (font.hasRemaining()) SystemFont.read(font) else null)
         }
 
     /**
@@ -107,10 +107,10 @@ internal class FontState(languages: LocaleList) {
     }
 }
 
-/** A font of the system in a size in pixels. */
-internal class SizedFont(val size: Float, val font: SystemFont) {
+/** A font of the system, or the math font when [font] is `null`, in a size in pixels. */
+internal class SizedFont(val size: Float, val font: SystemFont?) {
     /** The font to draw glyphs with. */
-    val opened: Font by lazy(font::open)
+    val opened: Font by lazy { font?.open() ?: checkNotNull(MathFont.font) }
 }
 
 /**
