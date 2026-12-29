@@ -146,6 +146,7 @@ Language models stream about 300 to 530 characters per second, in updates about 
   - An append to an open paragraph lays out the whole paragraph, or the whole list item or quote that holds it, because [real ones are short](TextEngine.md#streaming).
   - An append to an open formula parses and lays out the whole formula, because an append can change all of it. [Math.md's limits](Math.md#limits) bound that work at 8,192 UTF-16 code units of source, and a formula past a limit lays out as text.
   - Closing a display formula that interrupted a paragraph or a table reads the formula's lines again once, because the parser keeps that block open in case the formula falls back, as [Math.md's known gaps](Math.md#known-gaps) describe.
+  - While a screen reader is on, an append to an open list or table goes over all the parts of that block that the screen reader stops at, because a new item changes how many the list has. It reads the text of the changed ones only. A list of 321 KB with 6,000 items takes 0.75 ms on a Mac with an M5 Max, and the 1,000 rows of `table-1000` take 0.11 ms (2026-12-29).
 - Time and memory grow linearly with the input. Ten times the input takes about ten times as long.
 - Memory from an earlier render is released once a newer render replaces it.
 - On the shared benchmark documents, rork-markdown is never slower than the renderers the benchmark compares it with, measured the same way on the same device.

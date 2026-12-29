@@ -1,7 +1,8 @@
 //! Remembers which blocks changed, for a reader that goes over the document again after a change.
 
-/// How many changes a document tells apart, so that a document without a reader keeps few of them.
-const LIMIT: usize = 8;
+/// How many changes a document tells apart. A reader that missed more goes over the whole document,
+/// and a document without a reader keeps no more than these.
+const LIMIT: usize = 32;
 
 /// Where the blocks of a document changed.
 #[derive(Debug, Default)]
