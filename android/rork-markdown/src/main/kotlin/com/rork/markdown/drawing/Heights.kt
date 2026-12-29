@@ -4,7 +4,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** Some heights of a document in pixels, from [top] to [bottom]. */
-internal class Heights(val top: Int, val bottom: Int) {
+internal data class Heights(val top: Int, val bottom: Int) {
     val size: Int
         get() = bottom - top
 

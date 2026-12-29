@@ -3,11 +3,13 @@ package com.rork.markdown
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.view.Choreographer
+import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -220,6 +222,25 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
         var answer: Result<T>? = null
         onMainThread { answer = runCatching(question) }
         return answer!!.getOrThrow()
+    }
+
+    /** Returns what the window shows of a view, as the device drew it. */
+    fun pictureOf(view: View): Bitmap {
+        val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        val end = CountDownLatch(1)
+        var result = PixelCopy.ERROR_UNKNOWN
+        onMainThread {
+            val (left, top) = IntArray(2).also(view::getLocationInWindow)
+            val part = Rect(left, top, left + view.width, top + view.height)
+            val onEnd = PixelCopy.OnPixelCopyFinishedListener {
+                result = it
+                end.countDown()
+            }
+            PixelCopy.request(activity.window, part, picture, onEnd, Handler(Looper.getMainLooper()))
+        }
+        end.await()
+        check(result == PixelCopy.SUCCESS) { "The device gives no picture, for the reason $result." }
+        return picture
     }
 
     /** Gives the views another width. */
