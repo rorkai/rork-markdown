@@ -144,8 +144,8 @@ internal class TextSelectionTest {
         assertEquals("aaaa bbbbbbbb", drag(10f))
         assertEquals("aaaa bbbbb", drag(7f))
         assertEquals(1, drag(-20f)?.length)
-        assertEquals("aaaa ", drag(6f))
-        repeat(2) { assertEquals("aaaa bbbbbbbb", drag(12.7f)) }
+        assertEquals("aaaa ", drag(4f))
+        repeat(2) { assertEquals("aaaa bbbbbbbb", drag(10.7f)) }
         core.grabHandle(isEnd = false)
         assertEquals(1, drag(40f)?.length)
     }
