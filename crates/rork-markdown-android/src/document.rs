@@ -1,6 +1,6 @@
 //! The functions behind the Kotlin class `MarkdownDocument`, and the layout of its text.
 
-mod selection;
+pub mod selection;
 mod text;
 mod touch;
 
@@ -35,7 +35,7 @@ use selection::{KeptTexts, Selected};
 use touch::PressedTask;
 
 /// Returns the functions that `CoreLibrary` declares for a document.
-pub fn functions() -> [NativeMethod; 35] {
+pub fn functions() -> [NativeMethod; 28] {
     [
         NativeMethod::new(c"documentCreate", c"()J", create as *const _),
         NativeMethod::new(c"documentAppend", c"(J[B)I", append as *const _),
@@ -99,41 +99,6 @@ pub fn functions() -> [NativeMethod; 35] {
             c"documentReleaseTask",
             c"(J)I",
             touch::release_task as *const _,
-        ),
-        NativeMethod::new(
-            c"documentSelect",
-            c"(JFFI[B)Z",
-            selection::select as *const _,
-        ),
-        NativeMethod::new(
-            c"documentDragSelection",
-            c"(JFF[B)V",
-            selection::drag as *const _,
-        ),
-        NativeMethod::new(
-            c"documentGrabHandle",
-            c"(JZ)V",
-            selection::grab_handle as *const _,
-        ),
-        NativeMethod::new(
-            c"documentClearSelection",
-            c"(J)V",
-            selection::clear as *const _,
-        ),
-        NativeMethod::new(
-            c"documentSelectedPart",
-            c"(J)I",
-            selection::selected_part as *const _,
-        ),
-        NativeMethod::new(
-            c"documentSelectionAreas",
-            c"(JII[B)[B",
-            selection::areas as *const _,
-        ),
-        NativeMethod::new(
-            c"documentSelectedText",
-            c"(JI)[B",
-            selection::copy as *const _,
         ),
         NativeMethod::new(c"documentFree", c"(J)V", free_document as *const _),
     ]

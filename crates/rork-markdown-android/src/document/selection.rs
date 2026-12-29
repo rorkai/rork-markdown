@@ -17,13 +17,26 @@ use super::{Document, Shown, with_document};
 use crate::card::CardId;
 use crate::drawing::whole;
 use crate::elements::Fragment;
-use crate::jni::{RawEnvironment, Reference};
+use crate::jni::{NativeMethod, RawEnvironment, Reference};
 use crate::{Failure, call};
 
 use gestures::{Handle, caret, joined};
 use texts::SelectedTexts;
 
 pub(super) use texts::KeptTexts;
+
+/// Returns the functions that `CoreLibrary` declares for the selection in a document.
+pub fn functions() -> [NativeMethod; 7] {
+    [
+        NativeMethod::new(c"documentSelect", c"(JFFI[B)Z", select as *const _),
+        NativeMethod::new(c"documentDragSelection", c"(JFF[B)V", drag as *const _),
+        NativeMethod::new(c"documentGrabHandle", c"(JZ)V", grab_handle as *const _),
+        NativeMethod::new(c"documentClearSelection", c"(J)V", clear as *const _),
+        NativeMethod::new(c"documentSelectedPart", c"(J)I", selected_part as *const _),
+        NativeMethod::new(c"documentSelectionAreas", c"(JII[B)[B", areas as *const _),
+        NativeMethod::new(c"documentSelectedText", c"(JI)[B", copy as *const _),
+    ]
+}
 
 /// How many bytes name a card and how far it is scrolled.
 const SCROLLED_CARD: usize = 20;
