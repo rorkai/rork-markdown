@@ -93,21 +93,19 @@ impl FontState {
         typeset: &[Option<Arc<TypesetFormula>>],
         style: &ParagraphStyle<'_>,
     ) -> Result<Vec<LineGroupContents>, Error> {
-        let (line_groups, ()) =
-            self.line_groups_reading(fonts, paragraph, typeset, style, |_| ())?;
-        Ok(line_groups)
+        self.line_groups_reading(fonts, paragraph, typeset, style, &mut |_| ())
     }
 
-    /// Lays out a paragraph as [`Self::line_groups`] does, and also returns what `read` finds in
-    /// the analysis of its text.
-    pub(super) fn line_groups_reading<T>(
+    /// Lays out a paragraph as [`Self::line_groups`] does, and also calls `read` with the analysis of
+    /// its text.
+    pub(super) fn line_groups_reading(
         &self,
         fonts: &mut LayoutFonts<'_>,
         paragraph: &ParagraphText<'_>,
         typeset: &[Option<Arc<TypesetFormula>>],
         style: &ParagraphStyle<'_>,
-        read: impl FnOnce(&Analysis) -> T,
-    ) -> Result<(Vec<LineGroupContents>, T), Error> {
+        read: &mut dyn FnMut(&Analysis),
+    ) -> Result<Vec<LineGroupContents>, Error> {
         let mut typesetter = self.typesetter();
         let mut contents = Vec::new();
         let result = fonts
@@ -119,7 +117,8 @@ impl FontState {
             .map(|typeset| typeset.layout.glyphs.len() + typeset.layout.rules.len())
             .sum();
         self.give_back(typesetter, paragraph.text.len() + math_items);
-        Ok((contents, result?))
+        result?;
+        Ok(contents)
     }
 }
 

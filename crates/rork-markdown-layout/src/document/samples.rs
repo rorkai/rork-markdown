@@ -142,7 +142,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
         let shown = std::mem::take(&mut self.samples.shown);
         let unknown = shown.without(self.samples.asked);
         let mut has_learned = false;
-        for index in self.find_unlearned(unknown, |_, _| true) {
+        for index in self.find_unlearned(unknown, &|_, _| true) {
             let block = &self.blocks[index];
             let element = block.elements.items().first();
             let Some((script, element)) = block.elements.script().zip(element) else {
@@ -206,7 +206,7 @@ impl<T> DocumentLayout<T> {
     pub(super) fn add_sentences(
         &mut self,
         blocks: &mut [BlockRequest<'_>],
-        is_outside: impl Fn(&Self, &Block<T>) -> bool,
+        is_outside: &dyn Fn(&Self, &Block<T>) -> bool,
     ) {
         let mut unknown = ScriptSet::default();
         for request in &mut *blocks {
@@ -239,7 +239,7 @@ impl<T> DocumentLayout<T> {
     fn find_unlearned(
         &mut self,
         scripts: ScriptSet,
-        accepts: impl Fn(&Self, &Block<T>) -> bool,
+        accepts: &dyn Fn(&Self, &Block<T>) -> bool,
     ) -> Vec<usize> {
         let mut found = Vec::new();
         if !self.samples.has_unlearned {

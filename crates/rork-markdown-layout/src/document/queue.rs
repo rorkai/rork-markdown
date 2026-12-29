@@ -189,7 +189,7 @@ impl<T> DocumentLayout<T> {
                 request.for_job()
             })
             .collect();
-        self.add_sentences(&mut blocks, |document, block| {
+        self.add_sentences(&mut blocks, &|document, block| {
             document.queue.first(block.id).is_some()
         });
         (!blocks.is_empty()).then_some(LayoutJob {

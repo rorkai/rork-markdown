@@ -173,7 +173,7 @@ pub struct ScriptSample {
     /// The distance between the tops of two lines.
     line_height: f64,
     /// The parts of the sentence between two places where a line can break, at least one.
-    parts: Box<[Part]>,
+    parts: Vec<Part>,
     /// The width of all parts.
     width: f64,
 }
@@ -220,7 +220,7 @@ impl ScriptSample {
     ) -> Option<Self> {
         let sentence = script.sentence();
         let widths = widths(lines, sentence.encode_utf16().count());
-        let mut parts = Vec::with_capacity(breaks.len() + 1);
+        let mut parts = Vec::new();
         let (mut part, mut unit) = (Part::EMPTY, 0);
         let mut breaks = breaks.iter().copied().peekable();
         for (offset, character) in sentence.char_indices() {
@@ -242,13 +242,15 @@ impl ScriptSample {
         }
         let width = parts.iter().map(|part| part.width).sum::<f64>();
         let half_ems = u32::try_from(TextCounts::from_bytes(sentence.as_bytes()).half_ems).ok()?;
-        let heights = lines.iter().flat_map(|group| &group.lines);
-        let heights: Vec<f64> = heights.map(|line| f64::from(line.height)).collect();
-        let line_count = u32::try_from(heights.len()).ok()?;
-        (width > 0.0 && line_count > 0).then(|| Self {
+        let (mut height, mut line_count) = (0.0, 0.0);
+        for line in lines.iter().flat_map(|group| &group.lines) {
+            height += f64::from(line.height);
+            line_count += 1.0;
+        }
+        (width > 0.0 && line_count > 0.0).then(|| Self {
             half_em: width / f64::from(half_ems.max(1)),
-            line_height: heights.iter().sum::<f64>() / f64::from(line_count) + line_spacing,
-            parts: parts.into(),
+            line_height: height / line_count + line_spacing,
+            parts,
             width,
         })
     }
@@ -263,7 +265,7 @@ impl ScriptSample {
         Self {
             half_em,
             line_height,
-            parts: Box::new([letter]),
+            parts: vec![letter],
             width: half_em,
         }
     }

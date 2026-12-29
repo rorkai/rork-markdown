@@ -479,7 +479,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
                 block.first_shown_revision = block.revision;
             }
         }
-        self.add_sentences(&mut blocks, |_, _| true);
+        self.add_sentences(&mut blocks, &|_, _| true);
         self.first_screen.awaited = Some(self.generation);
         self.first_screen.job = Some(LayoutJob {
             generation: self.generation,

@@ -46,7 +46,6 @@ mod row;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -210,7 +209,11 @@ pub struct FontState {
     math: MathState,
     glyph_ink: Mutex<GlyphInkCache>,
     marker_widths: Mutex<Arc<MarkerWidths>>,
-    samples: Mutex<Samples>,
+    /// The samples of scripts by the font and the line height of their text.
+    ///
+    /// A call holds the lock while it measures, so a new fallback or break iterator also clears what
+    /// a call with the earlier one adds.
+    samples: Mutex<Vec<(SampleKey, Arc<ScriptSample>)>>,
 }
 
 impl fmt::Debug for FontState {
@@ -223,11 +226,8 @@ impl fmt::Debug for FontState {
     }
 }
 
-/// The samples of scripts by the font and the line height of their text.
-///
-/// A new fallback or break iterator starts another map, so a call that measures with the earlier one
-/// never writes into the new map.
-type Samples = Arc<Mutex<HashMap<(SampledScript, u16, [u64; 2]), Arc<ScriptSample>>>>;
+/// A script, the place of a font in its state, and the bits of the line height and line spacing.
+type SampleKey = (SampledScript, u16, [u64; 2]);
 
 /// Locks what a state holds, also after a layout panicked while it held the lock.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -270,7 +270,7 @@ impl FontState {
         let earlier = std::mem::replace(&mut *lock(&self.fallback), fallback);
         self.math.clear_boxes();
         *lock(&self.marker_widths) = Arc::default();
-        *lock(&self.samples) = Arc::default();
+        lock(&self.samples).clear();
         drop(earlier);
     }
 
@@ -280,7 +280,7 @@ impl FontState {
     /// rest of its text. The earlier one goes away with the last layout that uses it.
     pub fn set_break_iterator(&self, break_iterator: Option<Arc<dyn BreakIterator>>) {
         let earlier = std::mem::replace(&mut *lock(&self.break_iterator), break_iterator);
-        *lock(&self.samples) = Arc::default();
+        lock(&self.samples).clear();
         drop(earlier);
     }
 
@@ -313,17 +313,16 @@ impl FontState {
         };
         text.set_line_height(font, &mut style);
         let heights = [style.minimum_line_height, style.line_spacing].map(f64::to_bits);
-        let key = (script, font.index(), heights);
-        let known = Arc::clone(&lock(&self.samples));
-        if let Some(sample) = lock(&known).get(&key) {
+        let key: SampleKey = (script, font.index(), heights);
+        let mut samples = lock(&self.samples);
+        if let Some((_, sample)) = samples.iter().find(|(known, _)| *known == key) {
             return Some(Arc::clone(sample));
         }
         let sample = Arc::new(self.measure_sample(script, font.index(), &style)?);
-        let mut samples = lock(&known);
         if samples.len() >= SAMPLE_LIMIT {
             samples.clear();
         }
-        samples.insert(key, Arc::clone(&sample));
+        samples.push((key, Arc::clone(&sample)));
         Some(sample)
     }
 
@@ -333,25 +332,11 @@ impl FontState {
         font: u16,
         style: &ParagraphStyle<'_>,
     ) -> Option<ScriptSample> {
-        let text = script.sentence();
-        let runs = [StyleRun {
-            range: 0..u32::try_from(text.len()).ok()?,
-            font,
-            style: 0,
-        }];
-        let paragraph = ParagraphText {
-            text,
-            runs: &runs,
-            ..ParagraphText::default()
-        };
-        let fallback = self.fallback();
-        let mut fonts = self.layout_fonts(fallback.as_deref());
-        let read = |analysis: &Analysis| -> Vec<usize> {
-            let breaks = analysis.break_opportunities().iter();
-            breaks.map(|place| place.offset as usize).collect()
-        };
-        let lines = self.line_groups_reading(&mut fonts, &paragraph, &[], style, read);
-        let (lines, breaks) = lines.ok()?;
+        let mut breaks = Vec::new();
+        let lines = self.lines_in_font(script.sentence(), font, style, &mut |analysis| {
+            let places = analysis.break_opportunities().iter();
+            breaks.extend(places.map(|place| place.offset as usize));
+        })?;
         ScriptSample::new(script, &lines, &breaks, style.line_spacing)
     }
 
@@ -361,6 +346,23 @@ impl FontState {
     /// The text has neither a tab nor a character that ends a line, such as a line feed.
     #[must_use]
     pub fn measure(&self, text: &str, font: u16) -> Option<MeasuredLine> {
+        let style = ParagraphStyle {
+            width: f64::INFINITY,
+            ..ParagraphStyle::default()
+        };
+        let lines = self.lines_in_font(text, font, &style, &mut |_| ())?;
+        Some(MeasuredLine::new(&lines, text.encode_utf16().count()))
+    }
+
+    /// Lays out a text whose characters all have the font at `font`, and calls `read` with the
+    /// analysis of the text.
+    fn lines_in_font(
+        &self,
+        text: &str,
+        font: u16,
+        style: &ParagraphStyle<'_>,
+        read: &mut dyn FnMut(&Analysis),
+    ) -> Option<Vec<line_group::LineGroupContents>> {
         let runs = [StyleRun {
             range: 0..u32::try_from(text.len()).ok()?,
             font,
@@ -371,14 +373,10 @@ impl FontState {
             runs: &runs,
             ..ParagraphText::default()
         };
-        let style = ParagraphStyle {
-            width: f64::INFINITY,
-            ..ParagraphStyle::default()
-        };
         let fallback = self.fallback();
         let mut fonts = self.layout_fonts(fallback.as_deref());
-        let line_groups = self.line_groups(&mut fonts, &paragraph, &[], &style).ok()?;
-        Some(MeasuredLine::new(&line_groups, text.encode_utf16().count()))
+        let lines = self.line_groups_reading(&mut fonts, &paragraph, &[], style, read);
+        lines.ok()
     }
 
     /// Returns the fallback for a layout.
