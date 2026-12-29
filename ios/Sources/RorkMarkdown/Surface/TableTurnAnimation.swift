@@ -189,6 +189,7 @@ extension CALayer {
     ///
     /// UIKit and SwiftUI also animate the views inside a row to their new places, not only the row. A
     /// scroll view in the row takes its new content offset at once too, because its content does.
+    @MainActor
     fileprivate func endVerticalMovesOfContent() {
         guard !(delegate is MarkdownSurfaceView) else {
             return
