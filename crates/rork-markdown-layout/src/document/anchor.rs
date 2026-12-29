@@ -196,7 +196,35 @@ impl<T: FragmentLines> DocumentLayout<T> {
     /// The visible area ends at `visible_bottom`, or at the height that the view set. If that height
     /// is 0, nothing tells which text is in view. The anchor then follows the next fragment of its
     /// block, however far below it lies.
+    ///
+    /// In an element whose images wait for other boxes, the anchor follows the first line that
+    /// starts below it, or else the end of the element.
     pub(super) fn locate_anchor(&self, visible_bottom: Option<f64>) -> Option<AnchorPlace> {
+        let place = self.locate_anchor_by_fragment(visible_bottom);
+        if let Some(AnchorPlace::Inside(AnchorInBlock { block, element, .. })) = place
+            && let Some(element) = element
+            && self.awaits_images(block, element)
+            && let Some(place) = self.place_in_element(block, element, self.anchor, None)
+        {
+            return Some(AnchorPlace::InElement(place));
+        }
+        place
+    }
+
+    /// Returns whether an element shows the boxes that its images had before the last change of
+    /// them.
+    fn awaits_images(&self, block: BlockVersion, element: usize) -> bool {
+        let Some(index) = self.index_of_version(block.id, block.version) else {
+            return false;
+        };
+        let block = &self.blocks[index];
+        let element = block.elements.items().get(element);
+        element.is_some_and(|element| element.has_images)
+            && block.shown_revision < block.images_revision
+    }
+
+    /// Returns what [`locate_anchor`](Self::locate_anchor) does for images that keep their boxes.
+    fn locate_anchor_by_fragment(&self, visible_bottom: Option<f64>) -> Option<AnchorPlace> {
         let anchor = self.anchor;
         if let Some(place) = self.anchor_in_element
             && place.holds(anchor)

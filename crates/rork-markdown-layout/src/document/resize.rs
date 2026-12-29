@@ -355,6 +355,8 @@ impl<T: FragmentLines> DocumentLayout<T> {
     ///
     /// Until then they keep the boxes that they show. Elements without a fragment get new estimated
     /// heights at once.
+    ///
+    /// A box across the anchor grows or shrinks above it, so the text below it stays in place.
     pub fn images_changed(&mut self, host: &mut dyn Host) -> DocumentLayoutChange {
         let anchor = self.locate_anchor(None);
         let mut first_changed = self.blocks.len();
@@ -373,6 +375,8 @@ impl<T: FragmentLines> DocumentLayout<T> {
                 first_changed = first_changed.min(index);
             }
             self.invalidate(index, first);
+            let block = &mut self.blocks[index];
+            block.images_revision = Some(block.revision);
         }
         self.restack(first_changed);
         self.report(anchor, host);

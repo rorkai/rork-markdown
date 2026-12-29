@@ -24,7 +24,9 @@ internal class ImageReader(bytes: ByteArray, link: String? = null) {
         List(rest.getInt()) {
             val id = PlacedImage.Id(rest.getLong(), rest.getInt())
             val frame = Rect(rest.getInt(), rest.getInt(), rest.getInt(), rest.getInt())
-            PlacedImage(id, frame, image(known[id]))
+            val (largestWidth, largestHeight) = rest.getInt() to rest.getInt()
+            val shape = PlacedImage.Shape.entries[rest.get().toInt()]
+            PlacedImage(id, frame, largestWidth, largestHeight, shape, image(known[id]))
         }
 
     /**

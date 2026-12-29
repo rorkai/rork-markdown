@@ -20,7 +20,9 @@ import android.util.Size
  *         val request = ImageRequest.Builder(context)
  *             .data(image.source)
  *             .size(target.maxWidth, target.maxHeight)
+ *             .precision(Precision.INEXACT)
  *             .target(
+ *                 onStart = { target.placeholder = it?.asDrawable(context.resources) },
  *                 onSuccess = { target.drawable = it.asDrawable(context.resources) },
  *                 onError = { target.showAlternativeText() },
  *             )
@@ -36,6 +38,9 @@ import android.util.Size
  *
  * markdownView.imageLoader = CoilImages(context, coil)
  * ```
+ *
+ * A picture can have fewer pixels than its place. Coil enlarges it then unless the precision is
+ * `INEXACT` (Coil 3.3.0, 2026-12-29), and it would show as wide as the text.
  *
  * The text decides which images it has, and an app may show text that it did not write. A request
  * tells the server that the text was opened, and the address can carry data to that server. The app
@@ -55,7 +60,10 @@ public fun interface MarkdownImageLoader {
      *
      * The result is `null` when the app does not know the size, for which it needs no code of its
      * own. An image that is alone then gets a box in the shape 3:2, as wide as its line but at most
-     * 480 dp wide and 320 dp high. One between words gets a square as high as the letters.
+     * 480 dp wide and 320 dp high. One between words gets a square as high as the letters. Once the
+     * picture is there, the box takes its shape. An image that is alone gets at most twice as high
+     * as its line is wide, and one between words at most as high as the letters. The text on the
+     * screen stays in its place when a box above it changes.
      *
      * An empty size, such as `Size(0, 0)`, stands for an image that the app does not show. Its
      * alternative text shows, and [load] is not called.
@@ -80,7 +88,7 @@ public fun interface MarkdownImageLoader {
      *
      * The call runs on the main thread and must not wait for the picture, which goes to the
      * [target] later. A picture that the app has in memory can go there within the call. The next
-     * frame then shows it, without an empty box before.
+     * frame then shows it, without an empty box before, unless the box first has to take its shape.
      *
      * The view closes the result on the main thread once the image is far from the window, the view
      * leaves its window or another document takes the place of this one. It does so in a task of its
@@ -88,12 +96,18 @@ public fun interface MarkdownImageLoader {
      * image again when that comes back. A target gets nothing after that, so a late answer does no
      * harm.
      *
-     * Glide takes its pictures back, so its target empties the box when it does.
+     * Glide takes its pictures back, so its target empties the box when it does. With
+     * `centerInside`, it does not enlarge a picture with fewer pixels than its place (Glide 5.0.10,
+     * 2026-12-29).
      *
      * ```kotlin
      * val glideTarget = object : CustomTarget<Drawable>(target.maxWidth, target.maxHeight) {
      *     override fun onResourceReady(picture: Drawable, transition: Transition<in Drawable>?) {
      *         target.drawable = picture
+     *     }
+     *
+     *     override fun onLoadStarted(placeholder: Drawable?) {
+     *         target.placeholder = placeholder
      *     }
      *
      *     override fun onLoadFailed(errorDrawable: Drawable?) = target.showAlternativeText()
@@ -102,7 +116,7 @@ public fun interface MarkdownImageLoader {
      *         target.drawable = null
      *     }
      * }
-     * glide.load(image.source).into(glideTarget)
+     * glide.load(image.source).centerInside().into(glideTarget)
      * return AutoCloseable { glide.clear(glideTarget) }
      * ```
      *
