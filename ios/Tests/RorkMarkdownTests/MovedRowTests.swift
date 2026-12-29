@@ -17,7 +17,7 @@ private func drawnFrames(of surface: MarkdownSurfaceView) -> Set<CGRect> {
 
 /// Returns whether each paragraph of a view's document on screen has a layer that drew it.
 @MainActor
-private func showsTextOnScreen(_ surface: MarkdownSurfaceView) -> Bool {
+func showsTextOnScreen(_ surface: MarkdownSurfaceView) -> Bool {
     guard let window = surface.window, let layout = surface.layout else {
         return false
     }
