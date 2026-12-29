@@ -209,11 +209,7 @@ pub struct FontState {
     math: MathState,
     glyph_ink: Mutex<GlyphInkCache>,
     marker_widths: Mutex<Arc<MarkerWidths>>,
-    /// The samples of scripts by the font and the line height of their text.
-    ///
-    /// A call holds the lock while it measures, so a new fallback or break iterator also clears what
-    /// a call with the earlier one adds.
-    samples: Mutex<Vec<(SampleKey, Arc<ScriptSample>)>>,
+    samples: Mutex<Samples>,
 }
 
 impl fmt::Debug for FontState {
@@ -223,6 +219,25 @@ impl fmt::Debug for FontState {
             .field("fonts", &self.fonts().len())
             .field("math", &self.math)
             .finish_non_exhaustive()
+    }
+}
+
+/// The samples of scripts by the font and the line height of their text.
+///
+/// No call holds their lock while it measures, because a frame would then wait for the fonts of a
+/// job.
+#[derive(Default)]
+struct Samples {
+    known: Vec<(SampleKey, Arc<ScriptSample>)>,
+    /// The number of times that a new fallback or break iterator cleared the samples, so that a call
+    /// that measured with an earlier one adds nothing.
+    clear_count: usize,
+}
+
+impl Samples {
+    fn clear(&mut self) {
+        self.known.clear();
+        self.clear_count += 1;
     }
 }
 
@@ -314,15 +329,20 @@ impl FontState {
         text.set_line_height(font, &mut style);
         let heights = [style.minimum_line_height, style.line_spacing].map(f64::to_bits);
         let key: SampleKey = (script, font.index(), heights);
-        let mut samples = lock(&self.samples);
-        if let Some((_, sample)) = samples.iter().find(|(known, _)| *known == key) {
+        let samples = lock(&self.samples);
+        if let Some((_, sample)) = samples.known.iter().find(|(known, _)| *known == key) {
             return Some(Arc::clone(sample));
         }
+        let clear_count = samples.clear_count;
+        drop(samples);
         let sample = Arc::new(self.measure_sample(script, font.index(), &style)?);
-        if samples.len() >= SAMPLE_LIMIT {
-            samples.clear();
+        let mut samples = lock(&self.samples);
+        if samples.clear_count == clear_count {
+            if samples.known.len() >= SAMPLE_LIMIT {
+                samples.known.clear();
+            }
+            samples.known.push((key, Arc::clone(&sample)));
         }
-        samples.push((key, Arc::clone(&sample)));
         Some(sample)
     }
 
