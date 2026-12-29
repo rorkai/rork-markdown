@@ -439,7 +439,8 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// A card keeps its offset while it leaves the visible area and comes back. The offsets of
     /// blocks and parts of formulas that no longer have a card stay until the view shows another
-    /// document or the document resets.
+    /// document or the document resets. A card that ``PlacedCard/lacksLines`` leaves its offset as
+    /// it is, because its content can be too narrow for it.
     private(set) var cardOffsets: [CardID: CGFloat] = [:]
 
     /// The waits that end the check marks of copy buttons, by the ids of their blocks.
@@ -3001,7 +3002,7 @@ package final class MarkdownSurfaceView: UIView {
                     contentOffset: cardOffsets[placed.id] ?? 0,
                     traits: traitCollection
                 )
-                if offset != cardOffsets[placed.id] ?? 0 {
+                if !placed.lacksLines, offset != cardOffsets[placed.id] ?? 0 {
                     cardOffsets[placed.id] = offset
                 }
             }

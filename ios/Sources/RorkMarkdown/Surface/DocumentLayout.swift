@@ -226,7 +226,7 @@ package final class DocumentLayout {
     /// it as well. So can a renderer's view that has no measurement at the current width, or new
     /// lines that wait for the next frame to reach it.
     package var isHeightEstimated: Bool {
-        isRunningJobWithWork || customBlockViews.isBuilding || customBlockViews.hasChanges
+        customBlockViews.isBuilding || customBlockViews.hasChanges
             || firstScreenGeneration != nil
             || core.read(true) { rmd_document_layout_is_height_estimated($0, $1) }
     }
@@ -401,11 +401,6 @@ package final class DocumentLayout {
     /// A new ``layoutGeneration`` cancels it, and the job then stops after the fragment that it
     /// lays out, because the document drops its results.
     private var job: Task<Void, Never>?
-
-    /// Whether a layout job runs off the main actor with blocks to lay out.
-    ///
-    /// A job that starts after the main actor laid out all of its blocks has nothing to change.
-    private var isRunningJobWithWork = false
 
     /// The generation of the job that lays out the visible blocks ahead of the rest, or `nil` when
     /// no such job runs.
@@ -836,6 +831,30 @@ package final class DocumentLayout {
         endChange()
     }
 
+    /// Lets go of the lines of the text to free their memory while no view shows the document.
+    ///
+    /// Every height and every place stays. The next ``ensureLayout(in:followsAnchor:)`` brings back
+    /// the lines that it needs, and ``restoreLines()`` all of them. The lines of selected text, of
+    /// text that a frame has no time for and of text that waits for a layout job stay.
+    package func discardLines() {
+        guard !putsAside({ $0.discardLines() }) else {
+            return
+        }
+        core.record(rmd_document_layout_discard_lines)
+        core.releaseDroppedLayouts()
+        endChange()
+    }
+
+    /// Lays out the lines that ``discardLines()`` let go of in a layout job, before a view shows the
+    /// document.
+    package func restoreLines() {
+        guard !putsAside({ $0.restoreLines() }) else {
+            return
+        }
+        core.record(rmd_document_layout_restore_lines)
+        endChange()
+    }
+
     /// Records that a view drew the document.
     ///
     /// From then on, a new width keeps the layouts on screen until the new ones are ready.
@@ -1056,6 +1075,7 @@ package final class DocumentLayout {
                     content: card.content,
                     language: card.language,
                     hasCode: card.hasCode,
+                    lacksLines: card.lacksLines,
                     style: style.text.style
                 )
             )
@@ -1086,6 +1106,7 @@ package final class DocumentLayout {
                     content: card.content,
                     language: nil,
                     hasCode: false,
+                    lacksLines: false,
                     style: style.text.style
                 )
             }
@@ -1106,6 +1127,9 @@ package final class DocumentLayout {
 
         /// Whether the card shows the first line of a code block.
         let hasCode: Bool
+
+        /// Whether the card lacks lines that ``content`` depends on.
+        let lacksLines: Bool
     }
 
     /// The cards that a view asked for since the document last changed, by the ids of their blocks.
@@ -1125,14 +1149,13 @@ package final class DocumentLayout {
 
     private func makeCard(of block: RmdPlacedBlock) -> Card {
         let columns = cardColumns(of: block)
-        let first = core.laidOutElement(
-            LayoutFragmentID(block: block.id, version: block.version, index: block.first_fragment)
-        )
-        let formula = block.card == RMD_CARD_FORMULA ? first?.layout as? CoreBlockLayout : nil
+        let table = tableColumns(of: block)
+        let fragments = table == nil ? core.fragments(ofBlock: block.id) : []
+        let isFormula = block.card == RMD_CARD_FORMULA
+        let formula = isFormula ? fragments.first?.layout as? CoreBlockLayout : nil
         let left = formula?.drawingBounds.minX ?? columns.lowerBound
         let content =
-            (first?.layout as? TableRowLayout)?.columns.extent
-            ?? left..<max(columns.upperBound, contentWidth(of: block))
+            table ?? left..<fragments.reduce(columns.upperBound) { max($0, $1.layout.contentWidth) }
         let showsInkBesideDocument =
             formula != nil && block.coreStyle?.text.style.mathBlockBackground == nil
         let edge = showsInkBesideDocument ? content.lowerBound : columns.lowerBound
@@ -1141,13 +1164,34 @@ package final class DocumentLayout {
             content: content,
             extent: content.clamped(to: edge..<columns.upperBound),
             language: isCode ? core.elements(of: block)?.codeLanguage : nil,
-            hasCode: isCode && block.first_fragment == 0
-                && (first?.element.records.count ?? 0) > 1
+            hasCode: isCode && (shownFirstElement(of: block)?.records.count ?? 0) > 1,
+            lacksLines: table == nil && fragments.count < block.fragment_count
         )
     }
 
-    private func contentWidth(of block: RmdPlacedBlock) -> CGFloat {
-        core.fragments(ofBlock: block.id).reduce(0) { max($0, $1.layout.contentWidth) }
+    /// Returns the first element of a block, or `nil` before it has a place in the document.
+    private func shownFirstElement(of block: RmdPlacedBlock) -> TextElement? {
+        guard block.first_fragment == 0, block.fragment_count > 0 else {
+            return nil
+        }
+        let id = LayoutFragmentID(block: block.id, version: block.version, index: 0)
+        return core.laidOutElement(id)?.element ?? core.element(0, ofBlock: block.id)
+    }
+
+    /// Returns where the columns of a table lie, or `nil` for another block and for a table that has
+    /// no row with its lines.
+    private func tableColumns(of block: RmdPlacedBlock) -> Range<CGFloat>? {
+        guard block.card == RMD_CARD_TABLE else {
+            return nil
+        }
+        let first = LayoutFragmentID(
+            block: block.id,
+            version: block.version,
+            index: block.first_fragment
+        )
+        let row =
+            core.laidOutElement(first)?.layout ?? core.fragments(ofBlock: block.id).first?.layout
+        return (row as? TableRowLayout)?.columns.extent
     }
 
     /// Returns the part of the document's width that the card of a block can take, in points from
@@ -1893,7 +1937,6 @@ package final class DocumentLayout {
             }
             return
         }
-        isRunningJobWithWork = true
         job = Task { [weak self] in
             await BackgroundRelease.shared.pausing { await layoutJob.run() }
             self?.finish(layoutJob, of: core)
@@ -1916,7 +1959,6 @@ package final class DocumentLayout {
         }
         job = nil
         isPerformingLayout = false
-        isRunningJobWithWork = false
         install(layoutJob)
         endChange()
         resumeIdleWaiters()
@@ -1987,7 +2029,6 @@ package final class DocumentLayout {
         job?.cancel()
         job = nil
         isPerformingLayout = false
-        isRunningJobWithWork = false
         firstScreenGeneration = nil
         readyFirstScreenGeneration = nil
         waitingChanges = []

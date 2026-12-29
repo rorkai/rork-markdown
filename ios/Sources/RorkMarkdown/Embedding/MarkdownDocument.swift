@@ -298,8 +298,9 @@ public import UIKit
     /// differs lays the document out again. If a view in a window has already laid the document out,
     /// the document keeps the width and the look of that view.
     ///
-    /// The layout stays in the document as long as the app keeps the document. If the task is
-    /// canceled, the call returns early, and the document goes on with the work that it has started.
+    /// The layout stays in the document until the app lets go of the document or calls
+    /// ``discardContentIfPossible()``. If the task is canceled, the call returns early, and the
+    /// document goes on with the work that it has started.
     ///
     /// The call can also prepare a document whose text still grows. Text after a single `$` can then
     /// show a moment after the call returns, as ``isHeightEstimated`` describes. A code block that a
@@ -320,6 +321,7 @@ public import UIKit
             self.width = width
             let appearance = configuration.appearance(compatibleWith: traitCollection)
             setAppearance(appearance, parsesOffMainActor: true)
+            storage?.layout.restoreLines()
         }
         await storage?.layout.waitForLayout()
     }
@@ -451,6 +453,25 @@ public import UIKit
         for view in views {
             view.surface?.onSizeInvalidation?()
         }
+    }
+
+    /// Frees the laid-out lines of the document, unless a view in a window shows it.
+    ///
+    /// Call it for the rows of a long list that are some screens away. The document keeps its text and
+    /// its ``height``, so the list does not move. A cell that just left the screen can still be in the
+    /// window with its document, and the call then does nothing.
+    ///
+    /// A view that shows the document again lays out what is on the screen before it draws, on the
+    /// main thread. Call ``prepareForDisplay(width:configuration:compatibleWith:)`` before the row
+    /// comes back to do that work away from the main thread.
+    ///
+    /// A paragraph or a table too large to lay out in one frame keeps its lines, and so does the text
+    /// that the reader selected. A document without a layout stays as it is.
+    public func discardContentIfPossible() {
+        guard frontView == nil else {
+            return
+        }
+        storage?.layout.discardLines()
     }
 
     /// The height of the laid-out text in points, with estimates for blocks that are not laid out.

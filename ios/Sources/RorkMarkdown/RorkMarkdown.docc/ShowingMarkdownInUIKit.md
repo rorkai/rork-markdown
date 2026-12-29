@@ -124,6 +124,33 @@ width the row lays its text out once more.
 
 The document keeps its layout, so a row that comes back to the screen has the exact height at once.
 
+### Free memory in a long list
+
+The layout of a row takes several times the memory of its text. In a list of hundreds of rows, call
+``MarkdownDocument/discardContentIfPossible()`` for the rows that are far from the screen. The
+document keeps its height, so the list does not move.
+
+```swift
+func collectionView(
+    _ collectionView: UICollectionView,
+    didEndDisplaying cell: UICollectionViewCell,
+    forItemAt indexPath: IndexPath
+) {
+    let first = collectionView.indexPathsForVisibleItems.map(\.item).min() ?? 0
+    let distance = indexPath.item < first ? -20 : 20
+    let far = indexPath.item + distance
+    if notes.indices.contains(far) {
+        notes[far].document.discardContentIfPossible()
+    }
+}
+```
+
+The example frees the row that is 20 rows behind the one that just left the screen. The call would do
+nothing for the row that just left, because its cell keeps the document until the collection view
+reuses the cell. A distance also helps a reader who scrolls back a little, because each row that comes
+back without its layout has to be laid out again. The `prefetchDataSource` above does that away from
+the main thread. Otherwise the row does it on the main thread before it shows.
+
 ### Set the heights of the rows yourself
 
 If your layout knows the height of each row, read it from ``MarkdownDocument/height`` once the
