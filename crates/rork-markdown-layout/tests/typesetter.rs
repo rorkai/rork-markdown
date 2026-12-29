@@ -9679,6 +9679,7 @@ fn formula_of_glyphs(count: u16) -> FormulaLayout {
             ..math::FormulaPiece::default()
         }],
         rows: Vec::new(),
+        has_lower_row: false,
     }
 }
 
@@ -10107,6 +10108,7 @@ fn sum_of_two_pieces() -> FormulaLayout {
         rules: Vec::new(),
         pieces: vec![piece(0, 0..2, (0.0, 10.0)), piece(2, 2..3, (12.0, 17.0))],
         rows: Vec::new(),
+        has_lower_row: false,
     }
 }
 

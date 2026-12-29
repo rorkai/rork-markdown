@@ -1174,6 +1174,7 @@ fn shape_range(
     let Input { text, range, .. } = input;
     let base = u32::try_from(range.start).map_err(|_| Error::InvalidRange)?;
     let mut buffer = Buffer::new();
+    buffer.reserve(text[range.clone()].chars().count());
     for (offset, character) in text[range.clone()].char_indices() {
         let offset = u32::try_from(offset).map_err(|_| Error::InvalidRange)?;
         buffer.push(u32::from(character), base + offset);
@@ -4721,19 +4722,16 @@ impl FontFuncs for FontFunctions<'_> {
     }
 
     fn glyph_h_advance(&self, font: &ShaperFont<'_, '_>, glyph: GlyphId) -> i32 {
-        match font.default_glyph_h_advance(glyph) {
+        let read = || font.default_glyph_h_advance(glyph);
+        match self.font.advance(glyph.to_u32(), read) {
             0 => 0,
             advance => advance.saturating_add(self.tracking),
         }
     }
 
     fn glyph_h_advances(&self, font: &ShaperFont<'_, '_>, advances: Advances<'_>) {
-        if self.tracking == 0 {
-            font.default_glyph_h_advances(advances);
-        } else {
-            for (glyph, advance) in advances {
-                *advance = self.glyph_h_advance(font, glyph);
-            }
+        for (glyph, advance) in advances {
+            *advance = self.glyph_h_advance(font, glyph);
         }
     }
 

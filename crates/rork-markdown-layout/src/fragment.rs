@@ -147,6 +147,11 @@ pub struct LayoutInput<'a, G: ?Sized> {
     /// Whether a part of a formula that is wider than its line scrolls on a card of its own, so
     /// that the ink of the fragment leaves that line out.
     pub scrolls_formulas: bool,
+    /// The [identities](crate::display_list::InlineBox::object_id) of the formulas with a
+    /// [lower row](crate::math::FormulaLayout::has_lower_row), in ascending order.
+    ///
+    /// Their underlines lie below them.
+    pub formulas_with_lower_row: &'a [u32],
 }
 
 /// A fragment that knows where its lines start.
@@ -203,6 +208,11 @@ pub struct Line {
     /// The heights that the backgrounds, the strikethroughs, the underlines and the shapes of the
     /// line span at the scales of [`PREPARED_SCALES`], or `None` when it has none of them.
     pub painted: Option<(f64, f64)>,
+    /// How far below what the line paints the ink of the next line may start.
+    ///
+    /// This is 0 unless an underline lies below a formula. Right above another formula, it would
+    /// look like the bar of a fraction.
+    pub room: f64,
     /// The heights where a point finds the line.
     ///
     /// They hold the line's ink and the rest of its box. Where the ink of a line reaches into the
@@ -351,7 +361,12 @@ pub fn layout<G: LineGroups + ?Sized>(
     let stack = Stack::new(input.paragraphs, input.runs);
     let mut fragment = stack.measure(&[]);
     let mut text = Text::new(input, fragment.lines.len());
-    let mut decorations = Decorations::find(&mut text, &fragment.lines, cache);
+    let mut decorations = Decorations::find(
+        &mut text,
+        &fragment.lines,
+        input.formulas_with_lower_row,
+        cache,
+    );
     place(&mut text, &mut fragment, &decorations);
     if paint_reaches_ink(&fragment.lines) {
         let painted: Vec<_> = fragment
@@ -359,7 +374,7 @@ pub fn layout<G: LineGroups + ?Sized>(
             .iter()
             .map(|line| {
                 let (top, bottom) = line.painted?;
-                Some((top - line.baseline, bottom - line.baseline))
+                Some((top - line.baseline, bottom + line.room - line.baseline))
             })
             .collect();
         fragment = stack.measure(&painted);
@@ -383,7 +398,8 @@ pub fn layout<G: LineGroups + ?Sized>(
     fragment
 }
 
-/// Places the backgrounds and the shapes on the lines and finds the heights that each line paints.
+/// Places the backgrounds and the shapes on the lines and finds the heights that each line paints and
+/// the room below them.
 fn place<G: LineGroups + ?Sized>(
     text: &mut Text<'_, G>,
     fragment: &mut LayoutFragment,
@@ -392,8 +408,12 @@ fn place<G: LineGroups + ?Sized>(
     let lines = &mut fragment.lines;
     fragment.backgrounds = backgrounds(text, lines);
     fragment.shapes = shapes(text, lines);
-    let mut painted: Vec<Option<(f64, f64)>> = (0..lines.len())
+    let decorated: Vec<_> = (0..lines.len())
         .map(|index| decorations.heights(index, lines[index].baseline))
+        .collect();
+    let mut painted: Vec<_> = decorated
+        .iter()
+        .map(|heights| heights.map(|(top, bottom, _)| (top, bottom)))
         .collect();
     let mut add = |line: usize, (top, bottom): (f64, f64)| {
         let span = painted[line].get_or_insert((top, bottom));
@@ -411,8 +431,12 @@ fn place<G: LineGroups + ?Sized>(
             add(extent.line, shape.heights(lines[extent.line].baseline));
         }
     }
-    for (line, painted) in lines.iter_mut().zip(painted) {
+    for ((line, painted), decorated) in lines.iter_mut().zip(painted).zip(decorated) {
         line.painted = painted;
+        let room = painted
+            .zip(decorated)
+            .map_or(0.0, |((_, bottom), (.., room_end))| room_end - bottom);
+        line.room = room.max(0.0);
     }
 }
 
@@ -435,7 +459,7 @@ fn paint_reaches_ink(lines: &[Line]) -> bool {
             lowest_ink = lowest_ink.max(bottom);
         }
         if let Some((_, bottom)) = line.painted {
-            lowest_paint = lowest_paint.max(bottom);
+            lowest_paint = lowest_paint.max(bottom + line.room);
         }
     }
     false

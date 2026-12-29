@@ -123,6 +123,7 @@ impl LayoutFragment {
                 baseline: line.baseline + top,
                 ink: line.ink.map(down),
                 painted: line.painted.map(down),
+                room: line.room,
                 held: down(line.held),
                 drawn,
                 x_offset: x,
@@ -200,6 +201,7 @@ fn line_places<G: LineGroups + ?Sized>(cell: &RowCell<'_, G>, is_right_to_left: 
         runs: &[],
         fonts: &[],
         scrolls_formulas: false,
+        formulas_with_lower_row: &[],
     };
     let mut text = Text::new(&input, lines.len());
     (0..lines.len())
