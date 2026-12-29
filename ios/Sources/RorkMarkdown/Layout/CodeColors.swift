@@ -224,13 +224,14 @@ extension TextElements {
         return word.isEmpty ? nil : String(word)
     }
 
-    /// The number of lines of a code block, and the number of them that end with a line break.
+    /// The number of lines of a code block, and the number of them that end with a line break, or
+    /// `nil` if the core no longer gives the last element.
     ///
     /// The time this takes grows with the last element, not with the block, because every other
     /// element holds ``linesPerElement`` lines.
-    package var codeLineCounts: (all: Int, ended: Int) {
+    package var codeLineCounts: (all: Int, ended: Int)? {
         guard let last = self[count - 1] else {
-            return (0, 0)
+            return nil
         }
         var ended = 0
         var isLastLineOpen = false
@@ -263,7 +264,7 @@ extension TextElements {
                 length += element.codeLength(of: record)
             }
         }
-        return CodeSize(lineCount: codeLineCounts.all, length: length)
+        return CodeSize(lineCount: codeLineCounts?.all ?? 0, length: length)
     }
 
     /// Returns a run of the lines of a code block as its layout shows them.

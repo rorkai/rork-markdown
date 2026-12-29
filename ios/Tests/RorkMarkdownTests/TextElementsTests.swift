@@ -41,7 +41,7 @@ func codeEndsWhereTheCoreStops() throws {
     let shown = (0..<2).flatMap { elements[$0].codeLines() }
     #expect(code.elements(from: 0).count == 2)
     #expect(code.codeLines(0..<lines.count) == shown)
-    #expect(code.codeLineCounts.all == 0 && code.codeLineCounts.ended == 0)
+    #expect(code.codeLineCounts == nil)
     #expect(code.codeSize.length < whole.text.utf16.count)
     #expect(code.code(after: .start) == nil)
     #expect(code.code(after: whole.end) == nil)
