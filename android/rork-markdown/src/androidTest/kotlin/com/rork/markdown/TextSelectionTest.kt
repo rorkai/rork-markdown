@@ -524,6 +524,7 @@ internal class TextSelectionTest {
             assertTrue(screen.onScreen { callback.click(QUOTE) })
             assertEquals(1, callback.quotes)
             screen.onScreen { callback.click(android.R.id.copy) }
+            screen.waitForFocus()
             screen.onScreen {
                 val clipboard = view.context.getSystemService(ClipboardManager::class.java)
                 val copy = assertNotNull(clipboard.primaryClip)
@@ -565,6 +566,7 @@ internal class TextSelectionTest {
     fun aTextThatIsTooLongLeavesTheClipboardAlone() {
         val view = viewInWindow("One")
         TestScreen(view).use { screen ->
+            screen.waitForFocus()
             screen.onScreen {
                 val context = view.context
                 assertTrue(context.copyText("One", "<b>One</b>"))

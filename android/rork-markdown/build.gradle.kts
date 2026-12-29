@@ -143,7 +143,7 @@ android {
     defaultConfig {
         minSdk = 29
         consumerProguardFiles("consumer-rules.pro")
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "com.rork.markdown.TestRunner"
     }
 
     sourceSets.named("androidTest") {
