@@ -106,6 +106,33 @@ pub fn html(elements: &[&TextElement], range: &Range<u32>, goes_on: bool) -> Opt
     html.contains('<').then_some(html)
 }
 
+/// Writes text that is no Markdown as paragraphs that show it as it is.
+pub(crate) fn markdown_of_text(text: &str) -> String {
+    let paragraphs: Vec<String> = paragraphs(text)
+        .map(|lines| escape::escaped_lines(&lines))
+        .collect();
+    paragraphs.join("\n\n")
+}
+
+/// Writes text that is no Markdown as paragraphs of HTML.
+pub(crate) fn html_of_text(text: &str) -> String {
+    let mut html = String::new();
+    for lines in paragraphs(text) {
+        html.push_str("<p>");
+        html::escape(&lines, "<br>", &mut html);
+        html.push_str("</p>");
+    }
+    html
+}
+
+/// Returns the parts of a text that empty lines divide.
+fn paragraphs(text: &str) -> impl Iterator<Item = String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let paragraphs = lines.split(|line| line.trim().is_empty());
+    let paragraphs: Vec<String> = paragraphs.map(|lines| lines.join("\n")).collect();
+    paragraphs.into_iter().filter(|lines| !lines.is_empty())
+}
+
 /// Returns the records of each block, and whether the document shows its source as it is.
 fn joined_blocks<'a>(elements: &[&'a TextElement]) -> Vec<(JoinedRecords<'a>, bool)> {
     elements

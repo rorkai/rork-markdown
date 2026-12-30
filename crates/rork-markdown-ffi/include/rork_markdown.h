@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 44u
+#define RMD_ABI_VERSION 45u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -104,6 +104,16 @@ typedef struct RmdBuffer RmdBuffer;
  * `rmd_collection_layout_free`. Its calls may run on any thread, but only one at a time.
  */
 typedef struct RmdCollectionLayout RmdCollectionLayout;
+
+/**
+ * The selected text of several items for the clipboard.
+ *
+ * Create one with `rmd_copied_items_create`, add the items of the selection from top to bottom,
+ * write it in each format and free it with `rmd_copied_items_free`. It keeps the text of its
+ * moment, also after the documents changed. Its calls may run on any thread, but only one at a
+ * time.
+ */
+typedef struct RmdCopiedItems RmdCopiedItems;
 
 /**
  * The layout of one paragraph, as the line groups of its display list.
@@ -2760,6 +2770,115 @@ typedef struct {
 } RmdSectionPlace;
 
 /**
+ * The element of a block that a fragment shows.
+ */
+typedef struct {
+  /**
+   * The id of the block.
+   */
+  uint64_t block;
+  /**
+   * Tells the block apart from an earlier one with the same id.
+   */
+  uint64_t version;
+  /**
+   * The index of the element in the block.
+   */
+  size_t element;
+} RmdFragmentId;
+
+/**
+ * A place between two characters of a document.
+ */
+typedef struct {
+  /**
+   * The element that holds the place.
+   */
+  RmdFragmentId fragment;
+  /**
+   * The offset in UTF-16 code units in the text that the element shows.
+   */
+  uint32_t offset;
+} RmdDocumentPosition;
+
+/**
+ * The selected part of a document.
+ */
+typedef struct {
+  /**
+   * Where the selection starts, which counts only with `has_start`.
+   */
+  RmdDocumentPosition start;
+  /**
+   * Where the selection ends, which counts only with `has_end`.
+   */
+  RmdDocumentPosition end;
+  /**
+   * Whether the selection starts in the document and not above it.
+   */
+  bool has_start;
+  /**
+   * Whether the selection ends in the document and not below it.
+   */
+  bool has_end;
+} RmdDocumentSelection;
+
+/**
+ * Which place in an item a position is.
+ */
+typedef uint8_t RmdItemPositionKind;
+
+/**
+ * A place in a collection.
+ *
+ * A view of the app has only the two places at its edges, so a selection holds all of it or
+ * nothing.
+ */
+typedef struct {
+  /**
+   * The id of the item.
+   */
+  uint64_t item;
+  /**
+   * The place in the text, which counts only for `RMD_ITEM_POSITION_TEXT`.
+   */
+  RmdDocumentPosition text;
+  /**
+   * Which place it is. Any other number than those of `RmdItemPositionKind` counts as
+   * `RMD_ITEM_POSITION_END`.
+   */
+  RmdItemPositionKind kind;
+} RmdCollectionPosition;
+
+/**
+ * The selected part of a collection, from its start to its end.
+ */
+typedef struct {
+  /**
+   * Where the selection starts.
+   */
+  RmdCollectionPosition start;
+  /**
+   * Where the selection ends.
+   */
+  RmdCollectionPosition end;
+} RmdCollectionSelection;
+
+/**
+ * The selected part of an item.
+ */
+typedef struct {
+  /**
+   * The id of the item.
+   */
+  uint64_t id;
+  /**
+   * The part, which in a view of the app has no ends.
+   */
+  RmdDocumentSelection selection;
+} RmdSelectedItem;
+
+/**
  * An element that a callback is about.
  */
 typedef struct {
@@ -3147,24 +3266,6 @@ typedef struct {
 typedef uint32_t RmdKeptFragments;
 
 /**
- * The element of a block that a fragment shows.
- */
-typedef struct {
-  /**
-   * The id of the block.
-   */
-  uint64_t block;
-  /**
-   * Tells the block apart from an earlier one with the same id.
-   */
-  uint64_t version;
-  /**
-   * The index of the element in the block.
-   */
-  size_t element;
-} RmdFragmentId;
-
-/**
  * What a view shows of a document.
  */
 typedef struct {
@@ -3323,8 +3424,9 @@ typedef struct {
   /**
    * Whether a part of the document takes its whole width.
    *
-   * Code blocks, tables, thematic breaks and views of the app do. So does text without a layout
-   * that is estimated at more than a line.
+   * Code blocks, tables, thematic breaks, blocks with a background and views of the app do. So
+   * does text that still has the layout of another width, and text without a layout that is
+   * estimated at more than a line.
    */
   bool fills_width;
 } RmdDocumentExtent;
@@ -4617,6 +4719,28 @@ typedef struct {
  * The bottom of the item is at the bottom of the part that no bar covers.
  */
 #define RMD_SCROLL_POSITION_BOTTOM 2
+
+/**
+ * The text as a reader sees it, without its formatting.
+ *
+ * Only `rmd_copied_items_export` writes it.
+ */
+#define RMD_EXPORT_PLAIN_TEXT 2u
+
+/**
+ * The place above everything that the item shows, now and later.
+ */
+#define RMD_ITEM_POSITION_START 0
+
+/**
+ * A place in the text of a document.
+ */
+#define RMD_ITEM_POSITION_TEXT 1
+
+/**
+ * The place below everything that the item shows, now and later.
+ */
+#define RMD_ITEM_POSITION_END 2
 
 /**
  * Every one, so that the views go on showing the earlier layout.
@@ -6299,6 +6423,222 @@ RmdStatus rmd_collection_layout_far_items(const RmdCollectionLayout *layout,
                                           RmdItemPlace *out_places,
                                           size_t capacity,
                                           size_t *out_count);
+
+/**
+ * Creates a copy without items.
+ *
+ * On `RMD_OK`, `*out_copy` holds a copy that the caller owns and frees with
+ * `rmd_copied_items_free`. The call returns `RMD_INVALID_ARGUMENT` when `out_copy` is null. Any
+ * other status than `RMD_OK` leaves `*out_copy` null.
+ *
+ * # Safety
+ *
+ * `out_copy` is null or points to aligned storage for a pointer, which may be uninitialized.
+ */
+RmdStatus rmd_copied_items_create(RmdCopiedItems **out_copy);
+
+/**
+ * Frees a copy and sets the caller's pointer to null.
+ *
+ * A null `copy` returns `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing and
+ * returns `RMD_OK`. During another call on the copy, such as from a callback of a document whose text
+ * it takes, the call returns `RMD_RECURSIVE_CALL` and leaves the copy and the pointer as they are.
+ *
+ * # Safety
+ *
+ * `copy` is null or points to a null pointer or to a copy from `rmd_copied_items_create` that no
+ * other thread uses and nothing else frees.
+ */
+RmdStatus rmd_copied_items_free(RmdCopiedItems **copy);
+
+/**
+ * Adds the selected part of a document.
+ *
+ * The core builds the text of each selected element again and asks the callbacks of the document
+ * for it, so a document that is not laid out has all of its text too. The call returns
+ * `RMD_INVALID_ARGUMENT` for a null argument, `RMD_RECURSIVE_CALL` while a call on the document or
+ * the copy runs, and `RMD_POISONED` when an earlier call on the document panicked. Any other status
+ * than `RMD_OK` leaves the copy as it was.
+ *
+ * # Safety
+ *
+ * `copy` is null or a copy from `rmd_copied_items_create`, and `document` is null or a layout from
+ * `rmd_document_layout_create`. No other thread uses either of them. `selection` is null or points
+ * to a readable selection.
+ */
+RmdStatus rmd_copied_items_push_document(const RmdCopiedItems *copy,
+                                         const RmdDocumentLayout *document,
+                                         const RmdDocumentSelection *selection);
+
+/**
+ * Adds the text that stands for a view of the app, which is UTF-8.
+ *
+ * Bytes that are no UTF-8 show as replacement characters. The call returns `RMD_INVALID_ARGUMENT`
+ * when `copy` is null and when `text` is null with a nonzero `length`, and `RMD_RECURSIVE_CALL`
+ * while another call on the copy runs.
+ *
+ * # Safety
+ *
+ * `copy` is null or a copy from `rmd_copied_items_create` that no other thread uses. `text` points
+ * to `length` readable bytes unless `length` is 0.
+ */
+RmdStatus rmd_copied_items_push_view(const RmdCopiedItems *copy,
+                                     const uint8_t *text,
+                                     size_t length);
+
+/**
+ * Writes the copy in a format.
+ *
+ * `format` is `RMD_EXPORT_MARKDOWN`, `RMD_EXPORT_HTML` or `RMD_EXPORT_PLAIN_TEXT`. An empty line
+ * stands between two items in Markdown and plain text. HTML is empty when the text has no
+ * formatting.
+ *
+ * On `RMD_OK`, `*out_buffer` holds a buffer of UTF-8 that the caller owns and frees with
+ * `rmd_buffer_free`. A null argument and another format return `RMD_INVALID_ARGUMENT`, and a call
+ * while another one on the copy runs returns `RMD_RECURSIVE_CALL`. Any other status than `RMD_OK`
+ * leaves `*out_buffer` null.
+ *
+ * # Safety
+ *
+ * `copy` is null or a copy from `rmd_copied_items_create` that no other thread uses. `out_buffer` is
+ * null or points to aligned storage for a pointer, which may be uninitialized.
+ */
+RmdStatus rmd_copied_items_export(const RmdCopiedItems *copy,
+                                  RmdExportFormat format,
+                                  RmdBuffer **out_buffer);
+
+/**
+ * Selects everything between two places, in whichever order they come.
+ *
+ * `document` is the document of the item that both places lie in. It is null when they lie in
+ * different items or when either is at an edge of its item. When the collection or the document no
+ * longer has one of the places, the selection ends and `*out_has_selection` is false.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `layout` or an output is null. It returns
+ * `RMD_RECURSIVE_CALL` while a call on the document runs and `RMD_POISONED` after a panic in either
+ * of the two. Any other status than `RMD_OK` leaves zeros in the outputs and the selection as it was.
+ *
+ * # Safety
+ *
+ * `layout` is null or a layout from `rmd_collection_layout_create` that no other thread uses.
+ * `document` is null or a layout from `rmd_document_layout_create` that no other thread uses.
+ * `out_selection` and `out_has_selection` are null or point to aligned storage, which may be
+ * uninitialized.
+ */
+RmdStatus rmd_collection_layout_select(const RmdCollectionLayout *layout,
+                                       RmdCollectionPosition first,
+                                       RmdCollectionPosition second,
+                                       const RmdDocumentLayout *document,
+                                       RmdCollectionSelection *out_selection,
+                                       bool *out_has_selection);
+
+/**
+ * Selects everything, from the start of the first item to the end of the last one.
+ *
+ * The selection holds the text that arrives in the last item later, and not the items that come
+ * below it. It returns the same statuses as `rmd_collection_layout_select`.
+ *
+ * # Safety
+ *
+ * As for `rmd_collection_layout_select`.
+ */
+RmdStatus rmd_collection_layout_select_all(const RmdCollectionLayout *layout,
+                                           RmdCollectionSelection *out_selection,
+                                           bool *out_has_selection);
+
+/**
+ * Ends the selection.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `layout` is null and `RMD_POISONED` after a panic.
+ *
+ * # Safety
+ *
+ * `layout` is null or a layout from `rmd_collection_layout_create` that no other thread uses.
+ */
+RmdStatus rmd_collection_layout_end_selection(const RmdCollectionLayout *layout);
+
+/**
+ * Returns the selection, which moves its ends when their items go away.
+ *
+ * It returns the same statuses as `rmd_collection_layout_select`.
+ *
+ * # Safety
+ *
+ * As for `rmd_collection_layout_select`.
+ */
+RmdStatus rmd_collection_layout_selection(const RmdCollectionLayout *layout,
+                                          RmdCollectionSelection *out_selection,
+                                          bool *out_has_selection);
+
+/**
+ * Returns the part of an item in a selection, where `*out_has_selection` is false when the
+ * selection leaves the item out.
+ *
+ * `selection` is null for the one of the layout. A platform that moves an end under a finger before
+ * it sets the selection passes the one of the moment. The call returns the same statuses as
+ * `rmd_collection_layout_select`.
+ *
+ * # Safety
+ *
+ * As for `rmd_collection_layout_select`. `selection` is null or points to a readable selection.
+ */
+RmdStatus rmd_collection_layout_selection_in_item(const RmdCollectionLayout *layout,
+                                                  const RmdCollectionSelection *selection,
+                                                  uint64_t id,
+                                                  RmdDocumentSelection *out_selection,
+                                                  bool *out_has_selection);
+
+/**
+ * Lists the items that the selection reaches with their selected parts, from top to bottom.
+ *
+ * The call writes at most `capacity` items to `out_items` and the number of all of them to
+ * `*out_count`. It returns `RMD_INVALID_ARGUMENT` when `layout` or `out_count` is null, and when
+ * `out_items` is null with a nonzero `capacity`. It returns `RMD_POISONED` after a panic. Any other
+ * status than `RMD_OK` leaves 0 in `*out_count`.
+ *
+ * # Safety
+ *
+ * `layout` is null or a layout from `rmd_collection_layout_create` that no other thread uses.
+ * `out_items` points to aligned storage for `capacity` items unless `capacity` is 0. `out_count` is
+ * null or points to aligned storage for a number. The storage may be uninitialized.
+ */
+RmdStatus rmd_collection_layout_selected_items(const RmdCollectionLayout *layout,
+                                               RmdSelectedItem *out_items,
+                                               size_t capacity,
+                                               size_t *out_count);
+
+/**
+ * Takes what a document kept of its selected part after its text changed.
+ *
+ * `kept` is null when the text changed before an end of the selection, and the whole selection then
+ * ends. The call changes nothing for an item that the selection leaves out. It returns
+ * `RMD_INVALID_ARGUMENT` when `layout` is null and `RMD_POISONED` after a panic.
+ *
+ * # Safety
+ *
+ * `layout` is null or a layout from `rmd_collection_layout_create` that no other thread uses.
+ * `kept` is null or points to a readable selection.
+ */
+RmdStatus rmd_collection_layout_keep_selection(const RmdCollectionLayout *layout,
+                                               uint64_t id,
+                                               const RmdDocumentSelection *kept);
+
+/**
+ * Returns the order of two places as -1, 0 or 1, where `*out_has_order` is false when the
+ * collection or the document no longer has one of them.
+ *
+ * `document` is that of `rmd_collection_layout_select`. The call also returns the same statuses.
+ *
+ * # Safety
+ *
+ * As for `rmd_collection_layout_select`.
+ */
+RmdStatus rmd_collection_layout_position_order(const RmdCollectionLayout *layout,
+                                               RmdCollectionPosition first,
+                                               RmdCollectionPosition second,
+                                               const RmdDocumentLayout *document,
+                                               int8_t *out_order,
+                                               bool *out_has_order);
 
 /**
  * Creates an empty document whose text wraps at a width in points.

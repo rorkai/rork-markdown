@@ -9,6 +9,7 @@
 //! an app can call the same document from there. Such a call finds the document in use and returns
 //! `RMD_RECURSIVE_CALL`.
 
+mod copy;
 pub(super) mod places;
 mod views;
 
@@ -131,8 +132,9 @@ pub struct RmdDocumentExtent {
     pub right: f64,
     /// Whether a part of the document takes its whole width.
     ///
-    /// Code blocks, tables, thematic breaks and views of the app do. So does text without a layout
-    /// that is estimated at more than a line.
+    /// Code blocks, tables, thematic breaks, blocks with a background and views of the app do. So
+    /// does text that still has the layout of another width, and text without a layout that is
+    /// estimated at more than a line.
     pub fills_width: bool,
 }
 

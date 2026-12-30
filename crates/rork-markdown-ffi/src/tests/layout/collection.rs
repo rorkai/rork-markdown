@@ -1,3 +1,5 @@
+mod selection;
+
 use std::mem::MaybeUninit;
 use std::ptr;
 
