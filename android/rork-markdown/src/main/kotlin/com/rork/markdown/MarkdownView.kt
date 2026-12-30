@@ -124,11 +124,11 @@ import kotlin.math.min
  * again.
  *
  * TalkBack reads the text part by part, such as a paragraph, an item of a list, a cell of a table, a
- * link or a formula. A double tap on a link, a task or an image does what a tap does without
- * TalkBack, and every part with a text of its own has the action "Copy" while the reader can select
- * text. The words "Link" and "Blockquote" come from the string resources `markdown_link` and
- * `markdown_blockquote`, which an app can replace. A formula reads in Russian beside Russian text and
- * in English beside any other.
+ * link or a formula. A double tap on a link, a task, an image or the button above code does what a
+ * tap does without TalkBack, and every part with a text of its own has the action "Copy" while the
+ * reader can select text. The words "Link", "Blockquote" and "Copied" come from the string resources
+ * `markdown_link`, `markdown_blockquote` and `markdown_copied`, which an app can replace. A formula
+ * reads in Russian beside Russian text and in English beside any other.
  *
  * On Android 10 and 11 the view does not draw its text yet. It takes the room that the text needs
  * and stays empty there. The view draws single glyphs, which Android allows from version 12 on.

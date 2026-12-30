@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="markdown_blockquote">Blokksitat</string>
+    <string name="markdown_copied">Kopiert</string>
     <string name="markdown_link">Lenke</string>
     <string name="markdown_text_too_long_to_copy">Denne teksten er for lang til å kopieres.</string>
 </resources>

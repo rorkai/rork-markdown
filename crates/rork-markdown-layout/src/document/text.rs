@@ -795,6 +795,11 @@ impl<T> DocumentLayout<T> {
         (self.fragment(id).map(|place| place.serial), images)
     }
 
+    /// Returns whether a code block shows a row above its code.
+    pub(crate) fn has_code_headers(&self) -> bool {
+        self.style.code_header_baseline.is_some()
+    }
+
     /// Returns whether the document has the text of an element.
     pub(crate) fn has_text_element(&self, id: FragmentId) -> bool {
         let index = self.index_of_version(id.block, id.version);

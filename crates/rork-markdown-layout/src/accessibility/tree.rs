@@ -90,6 +90,8 @@ pub struct AccessibilityTree {
     next: u32,
     /// How many changes of the document the tree has followed.
     change_count: u64,
+    /// Whether the style of the document had a row above code at the latest of them.
+    has_code_rows: bool,
 }
 
 /// An element of the document.
@@ -101,6 +103,8 @@ struct Fragment {
     version: (Option<u64>, Option<u64>),
     /// The words of the text outside of formulas, or none for code.
     words: WordCounts,
+    /// A hash of the text with all its spaces, or `None` for anything but code.
+    code_hash: Option<u64>,
     is_row: bool,
     part_count: usize,
     /// How many containers come with the element, which is the first one of a table or of a block with
@@ -124,6 +128,9 @@ struct NumberedPart {
     /// It is no part of the name, because text can still arrive after the link.
     cell_address: Option<u64>,
     /// A hash of the text and the kind, which finds the part after a text that starts over.
+    ///
+    /// For a button, the text is all code of its block, because the button is the same as before only
+    /// when it copies the same code.
     text_hash: u64,
 }
 
@@ -207,7 +214,11 @@ impl AccessibilityTree {
         texts: &mut dyn LaidOutText,
         focused: Option<u32>,
     ) -> Option<u32> {
+        let has_code_rows = layout.has_code_headers();
+        let are_rows_known = has_code_rows == self.has_code_rows;
+        self.has_code_rows = has_code_rows;
         let unchanged = layout.unchanged_block_count(self.change_count);
+        let unchanged = if are_rows_known { unchanged } else { 0 };
         self.change_count = layout.change_count();
         let mut above = self.fragments.iter();
         let above = above.rposition(|held| layout.is_among_first(held.id.block, unchanged));
@@ -240,7 +251,8 @@ impl AccessibilityTree {
             match known {
                 Some(known)
                     if element.is_some_and(|element| Arc::ptr_eq(&known.element, element))
-                        && known.version == version =>
+                        && known.version == version
+                        && (are_rows_known || !starts_code(id, &known.element)) =>
                 {
                     self.parts.extend(known_parts);
                     self.fragments.push(known);
@@ -257,6 +269,7 @@ impl AccessibilityTree {
             }
         }
         gone.extend(parts);
+        self.hash_copied_code(above, first_part);
         find_moved_parts(&gone, &mut self.parts[first_part..]);
         let row_count = |block| layout.elements_of(block).len();
         self.place_in_containers(above, first_part, containers, blocks, &row_count);
@@ -280,12 +293,17 @@ impl AccessibilityTree {
         gone: &mut Vec<NumberedPart>,
         first: usize,
     ) {
-        let parts = parts(element, text);
+        let has_code_row = self.has_code_rows && starts_code(id, element);
+        let parts = parts(element, text, has_code_row);
         self.fragments.push(Fragment {
             id,
             element: Arc::clone(element),
             version,
             words: words_beside_formulas(element, text),
+            code_hash: is_code(element).then(|| {
+                let code = String::from_utf16_lossy(&text.text);
+                hash(COPY_BUTTON, code.as_bytes(), &[])
+            }),
             is_row: !text.cells.is_empty(),
             part_count: parts.len(),
             container_count: 0,
@@ -326,6 +344,36 @@ impl AccessibilityTree {
         }
         let left = gone.split_off(first).into_iter();
         gone.extend(left.filter(|part| part.element.number != UNNUMBERED));
+    }
+
+    /// Gives each button of the elements from an index on the hash of the code that it copies, which
+    /// a long block has in several elements.
+    ///
+    /// `first_part` is the index of the first part of these elements.
+    fn hash_copied_code(&mut self, first: usize, first_part: usize) {
+        let mut button = None;
+        let mut rest = &mut self.parts[first_part..];
+        for fragment in &self.fragments[first..] {
+            let (parts, below) = rest.split_at_mut(fragment.part_count);
+            rest = below;
+            let block = fragment.id.block;
+            if fragment.id.element == 0 {
+                let is_button = |part: &&mut NumberedPart| {
+                    part.element.part.kind == AccessibilityKind::CopyButton
+                };
+                let found = parts.iter_mut().find(is_button);
+                button = found.map(|part| {
+                    part.text_hash = 0;
+                    (block, &mut part.text_hash)
+                });
+            }
+            if let Some((around, text_hash)) = &mut button
+                && let Some(code) = fragment.code_hash
+                && *around == block
+            {
+                **text_hash = hash(COPY_BUTTON, &[], &[**text_hash, code]);
+            }
+        }
     }
 
     /// Finds the lists and the tables of the elements from an index on, and the place of each part
@@ -613,6 +661,8 @@ const LIST: u8 = 5;
 const TABLE: u8 = 6;
 /// The marker beside a card, which stands where the paragraph stood that turned into the card.
 const MARKER: u8 = 7;
+const CODE_LANGUAGE: u8 = 8;
+const COPY_BUTTON: u8 = 9;
 
 /// The markers that a hash tells apart in the text of a list item.
 const BULLET: u8 = 1;
@@ -663,6 +713,14 @@ fn name(
             place = column.into();
             CELL
         }
+        AccessibilityKind::CodeLanguage | AccessibilityKind::CopyButton => {
+            place = 0;
+            if part.kind == AccessibilityKind::CopyButton {
+                COPY_BUTTON
+            } else {
+                CODE_LANGUAGE
+            }
+        }
     };
     let has_box = matches!(kind, LINK | IMAGE) && part.task.is_some();
     hash(
@@ -702,13 +760,20 @@ fn text_hash(part: &AccessibilityPart, whole: &SelectedText<'_>) -> u64 {
         AccessibilityKind::Link { destination } => (LINK, Some(destination)),
         AccessibilityKind::Image => (IMAGE, None),
         AccessibilityKind::Cell { destination, .. } => (CELL, destination),
+        AccessibilityKind::CodeLanguage => (CODE_LANGUAGE, None),
+        AccessibilityKind::CopyButton => (COPY_BUTTON, None),
     };
     let mut images = 0;
     for image in &whole.text.attachments[images_in(whole.text, &part.range)] {
         let words = String::from_utf16_lossy(&whole.alternative_text(image));
         images = hash(IMAGE, words.as_bytes(), &[images]);
     }
-    let address = address_of(whole.element, destination);
+    let address = if part.kind == AccessibilityKind::CodeLanguage {
+        let name = whole.element.code_language_name();
+        name.unwrap_or_default().as_bytes()
+    } else {
+        address_of(whole.element, destination)
+    };
     hash(
         kind,
         String::from_utf16_lossy(units).as_bytes(),
@@ -734,12 +799,20 @@ fn hash(kind: u8, text: &[u8], numbers: &[u64]) -> u64 {
     hasher.finish()
 }
 
+/// Returns whether an element is the first one of a code block.
+fn starts_code(id: FragmentId, element: &TextElement) -> bool {
+    id.element == 0 && element.content != PartContent::Marker && is_code(element)
+}
+
+fn is_code(element: &TextElement) -> bool {
+    element.records.first().map(|root| root.kind) == Some(RecordKind::Code)
+}
+
 /// Counts the words of a text outside of formulas, or none for code and for the markers beside a
 /// card.
 fn words_beside_formulas(element: &TextElement, text: &BlockText) -> WordCounts {
     let mut counts = WordCounts::default();
-    let is_code = element.records.first().map(|root| root.kind) == Some(RecordKind::Code);
-    if is_code || element.content == PartContent::Marker {
+    if is_code(element) || element.content == PartContent::Marker {
         return counts;
     }
     let mut start = 0;

@@ -22,6 +22,7 @@ import com.rork.markdown.MarkdownTask
 import com.rork.markdown.MarkdownView
 import com.rork.markdown.R
 import com.rork.markdown.TestScreen
+import com.rork.markdown.VIEW_WIDTH
 import com.rork.markdown.accessibility.FormulaToken.Kind
 import com.rork.markdown.brightView
 import com.rork.markdown.onMainThread
@@ -263,6 +264,27 @@ internal class TextNodesTest {
     }
 
     @Test
+    fun aClickOnTheButtonAboveCodeCopiesItAndTellsSoForAWhile() {
+        val view = viewInWindow("```js\none\n```")
+        TestScreen(view).use { screen ->
+            screen.waitForFocus()
+            val (name, button) = screen.stops()
+            assertFalse(name.isClickable)
+            assertNull(button.stateDescription)
+            assertTrue(button.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS))
+            val change = AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
+            val event =
+                eventAfter(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, change) {
+                    button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                }
+            assertEquals("Copied", event.source?.stateDescription)
+            val clipboard = view.context.getSystemService(ClipboardManager::class.java)
+            assertEquals("one", screen.onScreen { clipboard.primaryClip?.getItemAt(0)?.text })
+            screen.waitUntil { button.apply { refresh() }.stateDescription == null }
+        }
+    }
+
+    @Test
     fun aTaskAtTheStartOfAQuoteTellsWhetherItIsDone() {
         val view = viewInWindow("> - [ ] Water\n> - [x] Book")
         TestScreen(view).use { screen ->
@@ -288,6 +310,16 @@ internal class TextNodesTest {
             val text = link.text as Spanned
             text.getSpans(0, text.length, ClickableSpan::class.java).single().onClick(view)
             assertEquals(listOf("/photo", "/photo"), screen.onScreen { addresses.toList() })
+        }
+    }
+
+    @Test
+    fun aLanguageHasAFrameOnACardWithoutRoomForItsName() {
+        val view = viewInWindow("```js\none\n```") { setPadding(100, 0, VIEW_WIDTH - 150, 0) }
+        TestScreen(view).use { screen ->
+            val frames = screen.stops().map { stop -> Rect().also(stop::getBoundsInScreen) }
+            assertEquals(3, frames.size)
+            assertFalse(frames.any { it.isEmpty }, "$frames")
         }
     }
 
@@ -381,7 +413,7 @@ internal class TextNodesTest {
     /** A mouse sends the same events, which find no stop while nobody explores by touch. */
     @Test
     fun aFingerThatExploresFindsTheStopUnderIt() {
-        val view = viewInWindow("One [two](/two) three\n\n> - [ ] Four\n> - [ ] Five")
+        val view = viewInWindow("One [two](/two) three\n\n> - [ ] Four\n\n1. ```js\n   Five\n   ```")
         TestScreen(view).use { screen ->
             val stops = screen.stops()
             val two = stops[1]
@@ -441,11 +473,13 @@ internal class TextNodesTest {
      * Returns a line of a fixture as the nodes of Android have it.
      *
      * TalkBack tells the place of an item itself, so its bullet is left out. Android has no level
-     * for a heading. The node of a list also has the code and the tables between its items, so only
+     * for a heading, and the name of a language is text there. The node of a list also has the code and the tables between its items, so only
      * an item tells its list here.
      */
     private fun expected(line: String): String {
         val (kind, words, place) = (line + "\t\t").split('\t')
+        if (kind == "language") return "text\t$words\t"
+        if (kind == "copy button") return "copy button\tCopy\t"
         val spoken =
             if (kind == "text") {
                 words.removePrefix("•")
@@ -509,6 +543,7 @@ internal class TextNodesTest {
                 node.isHeading -> "heading"
                 isLink -> "link"
                 node.className == "android.widget.ImageView" -> "image"
+                node.className == "android.widget.Button" -> "copy button"
                 spans?.any { words.getSpanEnd(it) == words.length } == true -> "formula"
                 else -> "text"
             }

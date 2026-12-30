@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="markdown_blockquote">ブロック引用</string>
+    <string name="markdown_copied">コピー済み</string>
     <string name="markdown_link">リンク</string>
     <string name="markdown_text_too_long_to_copy">このテキストは長すぎてコピーできません。</string>
 </resources>

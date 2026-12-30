@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="markdown_blockquote">Блок цитати</string>
+    <string name="markdown_copied">Скопійовано</string>
     <string name="markdown_link">Посилання</string>
     <string name="markdown_text_too_long_to_copy">Цей текст задовгий для копіювання.</string>
 </resources>

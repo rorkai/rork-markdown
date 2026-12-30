@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="markdown_blockquote">Khối trích dẫn</string>
+    <string name="markdown_copied">Đã sao chép</string>
     <string name="markdown_link">Liên kết</string>
     <string name="markdown_text_too_long_to_copy">Văn bản này quá dài để sao chép.</string>
 </resources>

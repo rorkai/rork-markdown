@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="markdown_blockquote">בלוק ציטוט</string>
+    <string name="markdown_copied">הועתק</string>
     <string name="markdown_link">קישור</string>
     <string name="markdown_text_too_long_to_copy">הטקסט הזה ארוך מדי להעתקה.</string>
 </resources>

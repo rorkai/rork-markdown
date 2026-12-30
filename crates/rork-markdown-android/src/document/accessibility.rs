@@ -134,8 +134,8 @@ impl Document {
     ///
     /// These numbers come first.
     ///
-    /// 1. What the stop is: 0 for text, 1 for a formula, 2 for a link, 3 for an image and 4 for a
-    ///    cell.
+    /// 1. What the stop is: 0 for text, 1 for a formula, 2 for a link, 3 for an image, 4 for a
+    ///    cell, 5 for the name of the language in the row above code and 6 for the button there.
     /// 2. The level of the heading that it is, or -1.
     /// 3. The place in its list of the item that it starts, or the row of a cell, or -1.
     /// 4. The column of a cell, or -1.
@@ -148,7 +148,8 @@ impl Document {
     ///
     /// The address of its link follows, which is empty without one, and then the count of the parts
     /// of its text. A part is 0 and a text, or 1 for a bullet, or 2, the count of the tokens of a
-    /// formula and the tokens. [`token`] tells what a token has.
+    /// formula and the tokens. [`token`] tells what a token has. For a button, the id and the version
+    /// of its block come last, in 64 bits each.
     fn stop(&mut self, index: i32) -> Vec<u8> {
         let Some((element, source)) = self.stop_with_source(index) else {
             return Vec::new();
@@ -173,6 +174,8 @@ impl Document {
             AccessibilityKind::Link { destination } => (2, Some(destination)),
             AccessibilityKind::Image => (3, None),
             AccessibilityKind::Cell { destination, .. } => (4, destination),
+            AccessibilityKind::CodeLanguage => (5, None),
+            AccessibilityKind::CopyButton => (6, None),
         };
         answer.number(kind);
         answer.count(part.heading_level);
@@ -210,6 +213,12 @@ impl Document {
                     }
                 }
             }
+        }
+        if part.kind == AccessibilityKind::CopyButton {
+            let FragmentId { block, version, .. } = element.fragment;
+            answer
+                .0
+                .extend([block, version].map(u64::to_be_bytes).concat());
         }
         answer.0
     }
@@ -265,9 +274,20 @@ impl Document {
     /// Returns the index of the stop under a finger, or of the closest one on the line that the
     /// height of the finger finds.
     ///
-    /// A finger on a link or an image finds that and not the text around it.
+    /// A finger on a link or an image finds that and not the text around it. In the row above code,
+    /// it finds the button or else the name of the language.
     fn stop_at(&mut self, x: f64, y: f64, cards: &ScrolledCards) -> Option<usize> {
         let shown = self.shown.as_mut()?;
+        let button = shown.button_at(x, y).map(|(block, _)| block);
+        if let Some(block) = button.or_else(|| shown.row_at(x, y)) {
+            let is_meant = |element: &AccessibilityElement| match element.part.kind {
+                AccessibilityKind::CodeLanguage => button.is_none(),
+                AccessibilityKind::CopyButton => true,
+                _ => false,
+            };
+            let mut stops = shown.stops.tree.elements();
+            return stops.position(|stop| stop.fragment.block == block && is_meant(stop));
+        }
         let placed = shown.cards_beside(cards, Some(y));
         let Stops { tree, kept } = &mut shown.stops;
         kept.start_frame();
@@ -286,7 +306,9 @@ impl Document {
             let Range { start, end } = element.part.range;
             start < line.end && line.start < end.max(start.saturating_add(1))
         };
-        let beside = |(_, element): &Found<'_>| element.fragment == place.fragment;
+        let beside = |(_, element): &Found<'_>| {
+            element.fragment == place.fragment && !is_in_code_row(element.part.kind)
+        };
         let holds = |(_, element): &Found<'_>| {
             let Range { start, end } = element.part.range;
             start <= character.start.offset && character.end.offset <= end
@@ -363,6 +385,14 @@ impl Shown {
     fn frame_of(&mut self, element: &AccessibilityElement) -> Option<Frame> {
         let id = element.fragment;
         let range = &element.part.range;
+        if is_in_code_row(element.part.kind) {
+            let button = self.button_of(id.block)?;
+            return Some(if element.part.kind == AccessibilityKind::CopyButton {
+                button.area
+            } else {
+                button.name
+            });
+        }
         let place = self.layout.fragment(id)?;
         let fragment = place.fragment.value.as_ref()?;
         let heights = place.top..place.top + place.fragment.metrics.height;
@@ -415,6 +445,14 @@ impl Shown {
         }
         Some(lines)
     }
+}
+
+/// Returns whether a stop is in the row above some code, which is no part of its text.
+fn is_in_code_row(kind: AccessibilityKind) -> bool {
+    matches!(
+        kind,
+        AccessibilityKind::CodeLanguage | AccessibilityKind::CopyButton
+    )
 }
 
 /// Returns the text of the line at a height of the document, whose end is open for the last line.

@@ -1,4 +1,6 @@
 kind	words	place
 text	Code with Chinese.
+language	Swift
+copy button
 text	// 读取配置文件\nfunc load(path: String) -> Config {\n    // 如果文件不存在,返回默认值\n    guard exists(path) else {\n        return .default\n    }\n    let 名称 = "示例项目"\n    print("正在加载:\\(名称)")\n    return parse(path)\n}
 text	Text below.

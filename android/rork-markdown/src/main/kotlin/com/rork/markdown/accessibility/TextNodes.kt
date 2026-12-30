@@ -77,8 +77,8 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     /** The number of the stop under the finger of a reader who explores the screen. */
     private var hovered: Int? = null
 
-    /** Whether the task at the stop with the focus is done, as the screen reader knows it. */
-    private var reportedCheck: Boolean? = null
+    /** The [mark] of the stop with the focus, as the screen reader knows it. */
+    private var reportedMark: Boolean? = null
 
     /** The place of a reader who goes through a stop by letters or words. */
     private var cursor: Cursor? = null
@@ -96,6 +96,10 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
 
     private val core: CoreDocument?
         get() = view.document?.core?.takeIf { view.drawsText }
+
+    init {
+        taps.codeButtons.onChange = ::onChanged
+    }
 
     /** Forgets the nodes, because the view shows another document from now on. */
     fun leave() {
@@ -122,7 +126,8 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     }
 
     /**
-     * Tells the screen reader that the text changed or moved, or that it reacts to other clicks.
+     * Tells the screen reader that the text changed or moved, that it reacts to other clicks or that
+     * a button above code shows a check mark or lost it.
      *
      * The box of a task and an image can change in the layout some time after the text did, so the
      * stops can change with the layout alone.
@@ -231,6 +236,13 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     private fun stop(number: Int): TextStop? =
         stops()?.index(number)?.let { core?.stop(it) }
 
+    /**
+     * Whether the task of a stop is done or its button shows a check mark, or `null` for a stop with
+     * neither.
+     */
+    private val TextStop.mark: Boolean?
+        get() = isChecked ?: button?.let(taps.codeButtons::isCopied)
+
     private fun stopPlace(number: Int): StopPlace? =
         stops()?.index(number)?.let { core?.stopPlace(it) }
 
@@ -243,16 +255,16 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         if (!manager.isEnabled) return
         if (focused != null) stops()
         val focused = focused
-        val isChecked = focused?.let(::stop)?.isChecked
+        val mark = focused?.let(::stop)?.mark
         if (focused != reportedFocus || textWidth != seenWidth) isScrollWaiting = true
         if (focused != null && isScrollWaiting) isScrollWaiting = !scrollTable(focused)
         seenWidth = textWidth
-        val (earlierFocus, earlierCheck) = reportedFocus to reportedCheck
+        val (earlierFocus, earlierMark) = reportedFocus to reportedMark
         reportedFocus = focused
-        reportedCheck = isChecked
+        reportedMark = mark
         if (focused != null && focused != earlierFocus) {
             send(focused, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
-        } else if (focused != null && isChecked != earlierCheck) {
+        } else if (focused != null && mark != earlierMark) {
             send(focused, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
                 it.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
             }
@@ -265,7 +277,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     private fun forgetFocus() {
         focused = null
         reportedFocus = null
-        reportedCheck = null
+        reportedMark = null
         cursor = null
     }
 
@@ -323,7 +335,12 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
                 }
             is DocumentStops.Section, null -> {}
         }
-        if (stop.startsQuote) stateDescription = quoteState(stop.isChecked)
+        stateDescription = state(stop)
+        if (stop.button != null) {
+            className = BUTTON
+            text = null
+            contentDescription = view.context.getString(android.R.string.copy)
+        }
         if (stop.kind == TextStop.Kind.IMAGE) {
             className = IMAGE
             text = null
@@ -387,17 +404,25 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     }
 
     /**
-     * Returns the state of a stop that starts a quote, which can be a task.
+     * Returns the state of a stop that starts a quote or whose button shows a check mark, or `null`
+     * for any other stop.
      *
-     * TalkBack leaves out its own words for a box when a node describes its state, so they come from
-     * a check box of Android here.
+     * TalkBack leaves out its own words for a box when a node describes its state, so in a quote they
+     * come from a check box of Android here.
      */
-    private fun quoteState(isChecked: Boolean?): String {
-        val quote = view.context.getString(R.string.markdown_blockquote)
-        if (isChecked == null) return quote
-        val box = CheckBox(view.context)
-        box.isChecked = isChecked
-        return listOfNotNull(box.stateDescription, quote).joinToString()
+    private fun state(stop: TextStop): String? {
+        val context = view.context
+        val states = ArrayList<CharSequence?>()
+        if (stop.startsQuote && stop.isChecked != null) {
+            val box = CheckBox(context)
+            box.isChecked = stop.isChecked
+            states += box.stateDescription
+        }
+        if (stop.button != null && stop.mark == true) {
+            states += context.getString(R.string.markdown_copied)
+        }
+        if (stop.startsQuote) states += context.getString(R.string.markdown_blockquote)
+        return states.filterNotNull().joinToString().ifEmpty { null }
     }
 
     /**
@@ -444,6 +469,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
      *
      * The frame ends at the edges of the card. A cell that the card hides has a narrow frame at the
      * edge past which it lies, because Android counts what lies outside of the window as not seen.
+     * The name of a language has a narrow frame too where a card has no room for it.
      */
     private class Place(
         val frame: Rect,
@@ -466,6 +492,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             frame.left = frame.left.coerceIn(left, right - 1)
             frame.right = frame.right.coerceIn(frame.left + 1, right)
         }
+        frame.right = max(frame.right, frame.left + 1)
         frame.offset(view.viewX(0), view.viewY(0))
         return Place(frame, card, place.isLaidOut)
     }
@@ -475,7 +502,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         focused?.let(::clearFocus)
         focused = number
         reportedFocus = number
-        reportedCheck = stop(number)?.isChecked
+        reportedMark = stop(number)?.mark
         isScrollWaiting = !scrollTable(number)
         seenWidth = textWidth
         send(number, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
@@ -505,6 +532,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             return stop.markerStart?.let { { taps.checkTask(it) } }
         }
         if (stop.destination != null) return { taps.openLink(stop.destination) }
+        if (stop.button != null) return { taps.codeButtons.copy(stop.button) }
         if (stop.kind != TextStop.Kind.IMAGE || !place.isLaidOut) return null
         return taps.imageIn(place.frame)?.let { { taps.openImage(it) } }
     }
@@ -624,6 +652,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         const val TEXT = "android.widget.TextView"
         const val CHECK_BOX = "android.widget.CheckBox"
         const val IMAGE = "android.widget.ImageView"
+        const val BUTTON = "android.widget.Button"
         const val LIST = "android.widget.ListView"
         const val TABLE = "android.widget.GridView"
         const val SECTION = "android.view.ViewGroup"

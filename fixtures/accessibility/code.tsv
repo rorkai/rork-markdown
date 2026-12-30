@@ -1,9 +1,20 @@
 kind	words	place
 text	A fence with a language:
+language	Swift
+copy button
 text	/// Counts the boats in the harbor.\nfunc count(_ boats: [Boat]) -> Int {\n\tguard !boats.isEmpty else { return 0 }\n\n    let moored = boats.filter { $0.isMoored }\n    return moored.count + 12\n}
 text	A fence without one:
+copy button
 text	one\ntwo\n\nfour with a line that goes on for much longer than a phone is wide, so that the card scrolls sideways
+copy button
 text	An indented block\n    with more space
+language	JSON
+copy button
 text	{ "name": "Acme", "boats": 3 }
+copy button
+language	Text
+copy button
 text	Tildes
+language	Python
+copy button
 text	print("The fence does not close")
