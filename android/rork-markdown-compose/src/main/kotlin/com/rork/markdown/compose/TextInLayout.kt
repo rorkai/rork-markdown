@@ -58,9 +58,14 @@ internal abstract class TextInLayout(final override val id: ScrollableState) : S
      */
     fun onPlaced(coordinates: LayoutCoordinates) {
         this.coordinates = coordinates
-        viewport = Snapshot.withoutReadObservation {
-            if (isReversed()) null else parents().find(::shows)?.outer ?: viewport
+        Snapshot.withoutReadObservation {
+            if (isReversed()) viewport = null else parents().find(::shows)?.let(::notePlace)
         }
+    }
+
+    /** Notes the scrolling layout with the part of its content that holds the text. */
+    protected open fun notePlace(content: LayoutPair) {
+        viewport = content.outer
     }
 
     /** Returns whether the layout counts its offset from its end, which the view cannot follow. */
@@ -236,8 +241,7 @@ private class TextInList(private val state: LazyListState) : TextInLayout(state)
     }
 
     override fun scrollTo(height: Int, viewHeight: Int) {
-        val pair = parents().find(::shows) ?: return
-        val item = itemOf(pair) ?: return
+        val item = findItem() ?: return
         val text = coordinates ?: return
         val distance = text.topInWindow() + height - (readerTop() ?: return)
         val growth = viewHeight - text.size.height
@@ -258,7 +262,22 @@ private class TextInList(private val state: LazyListState) : TextInLayout(state)
         state.requestScrollToItem(index, offset)
     }
 
-    private fun findItem(): LazyListItemInfo? = parents().find(::shows)?.let(::itemOf)
+    /** The key of the item that holds the text, or `null` before its first layout. */
+    private var itemKey: Any? = null
+
+    override fun notePlace(content: LayoutPair) {
+        super.notePlace(content)
+        itemKey = itemOf(content)?.key
+    }
+
+    /**
+     * Returns the item that holds the text, or `null` when the list no longer shows it.
+     *
+     * The place of the text does not tell it. The list knows its new items before the pass places
+     * them, and the text of an item that went away is still where another one goes.
+     */
+    private fun findItem(): LazyListItemInfo? =
+        state.layoutInfo.visibleItemsInfo.find { it.key == itemKey }
 }
 
 /** A text in a layout with the modifier `verticalScroll`. */
