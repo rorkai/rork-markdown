@@ -220,22 +220,36 @@ impl Elements {
 
     /// Returns a run of the lines of a code block, without the indexes past the last line.
     pub(super) fn code_lines(&self, range: Range<usize>) -> Vec<Box<[u16]>> {
-        let mut result = Vec::new();
-        if range.is_empty() {
-            return result;
+        code_lines(&self.items, range)
+    }
+
+    /// Returns the number of lines of a code block that a highlighter can color.
+    ///
+    /// The last line counts only once it has ended or the text is complete. The time this takes grows
+    /// with the last element, because every other element holds [`LINES_PER_ELEMENT`] lines.
+    pub(super) fn ended_line_count(&self, is_complete: bool) -> usize {
+        let Some((last, before)) = self.items.split_last() else {
+            return 0;
+        };
+        let records = last.records.iter().skip(1);
+        let mut ended = before.len() * LINES_PER_ELEMENT;
+        let mut is_open = false;
+        for unit in records.filter_map(|record| last_unit(last, record)) {
+            is_open = !is_line_end(unit);
+            ended += usize::from(!is_open);
         }
-        let first = range.start / LINES_PER_ELEMENT;
-        for (index, element) in self.items.iter().enumerate().skip(first) {
-            let start = index * LINES_PER_ELEMENT;
-            if start >= range.end {
-                break;
+        ended + usize::from(is_open && is_complete)
+    }
+
+    /// Returns the first lines of a code block, or `None` for another block.
+    pub(super) fn first_lines(&self, line_count: usize) -> Option<CodeLines> {
+        (self.kind() == Some(RecordKind::Code)).then(|| {
+            let count = line_count.div_ceil(LINES_PER_ELEMENT).max(1);
+            CodeLines {
+                elements: self.items.iter().take(count).cloned().collect(),
+                line_count,
             }
-            let text = segment_text(element, element.records.get(1..).unwrap_or_default());
-            let skipped = range.start.saturating_sub(start);
-            let shown = lines(&text).take(range.end - start).skip(skipped);
-            result.extend(shown.map(Box::from));
-        }
-        result
+        })
     }
 
     /// Returns the lines of a code block joined by line feeds, or `None` for another block.
@@ -243,6 +257,47 @@ impl Elements {
         let is_code = self.kind() == Some(RecordKind::Code);
         is_code.then(|| self.code_lines(0..usize::MAX).join(&LINE_FEED))
     }
+}
+
+/// The first lines of a code block, which another thread can read while the document changes.
+#[derive(Clone, Debug)]
+pub struct CodeLines {
+    elements: Box<[Arc<TextElement>]>,
+    line_count: usize,
+}
+
+impl CodeLines {
+    /// Returns the word that names the language of the block.
+    #[must_use]
+    pub fn language(&self) -> Option<&str> {
+        self.elements.first()?.code_language()
+    }
+
+    /// Returns the lines in UTF-16 as the layout shows them, without what ends them in the source.
+    #[must_use]
+    pub fn lines(&self) -> Vec<Box<[u16]>> {
+        code_lines(&self.elements, 0..self.line_count)
+    }
+}
+
+/// Returns a run of the lines of a code block, without the indexes past the last line.
+fn code_lines(items: &[Arc<TextElement>], range: Range<usize>) -> Vec<Box<[u16]>> {
+    let mut result = Vec::new();
+    if range.is_empty() {
+        return result;
+    }
+    let first = range.start / LINES_PER_ELEMENT;
+    for (index, element) in items.iter().enumerate().skip(first) {
+        let start = index * LINES_PER_ELEMENT;
+        if start >= range.end {
+            break;
+        }
+        let text = segment_text(element, element.records.get(1..).unwrap_or_default());
+        let skipped = range.start.saturating_sub(start);
+        let shown = lines(&text).take(range.end - start).skip(skipped);
+        result.extend(shown.map(Box::from));
+    }
+    result
 }
 
 /// Returns the script of a few characters that are spread over the text of some elements, or `None`

@@ -268,6 +268,35 @@ fn assert_near(value: f64, expected: f64) {
 }
 
 #[test]
+fn a_highlighter_gets_the_lines_that_have_ended() {
+    let lines = |page: &Page, count| -> Vec<String> {
+        let lines = page.layout.first_lines(page.layout.blocks[0].id, count);
+        let lines = lines.unwrap().lines();
+        lines
+            .iter()
+            .map(|line| String::from_utf16_lossy(line))
+            .collect()
+    };
+    let count = |page: &Page| page.layout.ended_line_count(page.layout.blocks[0].id);
+    let mut page = Page::of("```swift\n");
+    assert_eq!(count(&page), Some(0));
+    page.push("let a = 1\nlet");
+    assert_eq!(count(&page), Some(1));
+    assert_eq!(lines(&page, 1), ["let a = 1"]);
+    let _ = page.parser.finish();
+    page.update(true);
+    assert_eq!(count(&page), Some(2));
+    assert_eq!(lines(&page, 2), ["let a = 1", "let"]);
+
+    let mut page = Page::of(&format!("```\n{}", "a\n".repeat(40)));
+    assert_eq!(count(&page), Some(40));
+    assert_eq!(lines(&page, 33).len(), 33);
+    page.push("```\n\nText");
+    assert_eq!(count(&page), Some(40));
+    assert_eq!(page.layout.ended_line_count(page.layout.blocks[1].id), None);
+}
+
+#[test]
 fn text_that_waits_for_its_layout_takes_the_width_when_it_wraps() {
     let mut page = Page::of("One\n\nTwo\n");
     let lines = Extent {
