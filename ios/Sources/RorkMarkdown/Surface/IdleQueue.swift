@@ -30,9 +30,13 @@ extension IdleWork {
 /// ``turnLimit`` has passed, so a long turn does only the pieces of urgent work. If work is still
 /// waiting after that, the queue goes on in the next frame.
 ///
-/// All turns of a frame share the limit. The main run loop can wake up again in the same frame, as
-/// when a layout job ends, and with a limit for each turn, their work together could take longer than
-/// the frame. After a turn with work, the time therefore counts on until the next frame starts.
+/// All turns in the time of a frame at 120 Hz share the limit. The main run loop can wake up again in
+/// the same frame, as when a layout job ends, and with a limit for each turn, their work together could
+/// take longer than the frame. The queue counts this time itself and does not wait for a display
+/// link. On an iPhone, a link fires at 60 Hz at most unless the app sets
+/// `CADisableMinimumFrameDurationOnPhone` in its Info.plist, but UIKit still scrolls at 120 Hz there.
+/// On a display at 60 Hz, the queue gets the limit twice in each frame, and a timer wakes it for the
+/// second time.
 ///
 /// Frames can also leave no time for seconds, as when an animation of the app takes most of each
 /// one. The queue then does a single piece after every ``longestPause``.
@@ -52,14 +56,17 @@ package final class IdleQueue {
     /// million.
     static let turnLimit: CFTimeInterval = 0.004
 
-    /// How long after the start of a frame a turn starts another one, although the queue still waits
-    /// for the next frame.
+    /// How long after the start of a frame a turn starts the next one.
     ///
-    /// The display link that wakes the queue fires at 60 Hz at most on an iPhone, unless the app sets
-    /// `CADisableMinimumFrameDurationOnPhone` in its Info.plist. UIKit still scrolls at 120 Hz there,
-    /// and every second frame of the scroll would get no time. The value is a little less than a
-    /// frame at 120 Hz, because a frame's first turn can start late.
-    private static let shortestFrame: CFTimeInterval = 0.0075
+    /// The value is less than a frame at 120 Hz, because a frame's first turn can start late.
+    private static let shortestFrame: CFTimeInterval = 0.0065
+
+    /// How long after the start of a turn the queue wakes the main run loop if work still waits.
+    ///
+    /// The value is a little more than a frame at 120 Hz. In a scroll at that rate, the next frame
+    /// then comes first, and the queue works after it and not before. On a display at 60 Hz, the rest
+    /// of the display's frame is still longer than ``shortestFrame``, so its next frame gets time too.
+    private static let wakeUpDelay: CFTimeInterval = 0.0095
 
     /// How long work waits without a piece before the queue does one in a frame that has no time
     /// left.
@@ -78,24 +85,16 @@ package final class IdleQueue {
     /// Whether the turns of the main run loop start and end the queue's turns.
     private let followsMainRunLoop: Bool
 
-    /// Runs an action at the start of the next frame, or `nil` if every turn is a frame of its own.
-    private let nextFrame: DocumentLayout.FrameScheduler?
-
     private var waiting: [any IdleWork] = []
     private var queued: Set<ObjectIdentifier> = []
     private var turnStart: CFTimeInterval
 
-    /// When the first turn of the current frame started, or the current turn if the queue does not
-    /// wait for the next frame.
+    /// When the first turn of the current frame at 120 Hz started.
     private var frameStart: CFTimeInterval
 
     /// When the queue last did a piece that was not urgent, or when work came into the empty queue
     /// if that was later.
     private var pauseStart: CFTimeInterval
-
-    /// Whether the next frame wakes the queue, because work waits or because the queue has worked in
-    /// the current frame.
-    private var waitsForNextFrame = false
 
     /// Counts the turns that started.
     private(set) var turn: UInt64 = 0
@@ -112,10 +111,12 @@ package final class IdleQueue {
     /// They observe only the main run loop, so their handlers run on the main actor.
     private var observers: [CFRunLoopObserver] = []
 
+    /// The timer that wakes the main run loop if no other event starts a turn before.
+    private var wakeUp: Timer?
+
     private init() {
         now = CACurrentMediaTime
         followsMainRunLoop = true
-        nextFrame = { NextFrame.main.schedule($0) }
         turnStart = CACurrentMediaTime()
         frameStart = turnStart
         pauseStart = turnStart
@@ -124,16 +125,9 @@ package final class IdleQueue {
     /// Creates a queue whose turns start only when you call ``startTurn()`` and end only when you
     /// call ``doWaitingWork()``.
     ///
-    /// - Parameters:
-    ///   - now: Returns the current time in seconds.
-    ///   - nextFrame: Runs an action at the start of the next frame. If it is `nil`, every turn is a
-    ///     frame of its own.
-    package init(
-        now: @escaping @MainActor () -> Double,
-        nextFrame: DocumentLayout.FrameScheduler? = nil
-    ) {
+    /// - Parameter now: Returns the current time in seconds.
+    package init(now: @escaping @MainActor () -> Double) {
         self.now = now
-        self.nextFrame = nextFrame
         followsMainRunLoop = false
         turnStart = now()
         frameStart = turnStart
@@ -175,8 +169,8 @@ package final class IdleQueue {
     ///
     /// Work that arrives just before the main run loop sleeps can miss the current turn. That
     /// happens when the queue installs its observers in Core Animation's commit, and when the work
-    /// arrives after the queue's observer has run. The queue therefore also waits for the next
-    /// frame, so the work never waits for an unrelated event.
+    /// arrives after the queue's observer has run. The queue therefore also wakes the main run loop
+    /// for the next frame, so the work never waits for an unrelated event.
     func add(_ work: any IdleWork) {
         guard queued.insert(ObjectIdentifier(work)).inserted else {
             return
@@ -186,13 +180,18 @@ package final class IdleQueue {
         }
         waiting.append(work)
         observeRunLoop()
-        waitForNextFrame()
+        wakeForNextFrame()
     }
 
     /// Starts a turn.
+    ///
+    /// The turn cancels the timer, which could otherwise come due during the turn. The main run loop
+    /// would then wake up again right after the queue's work, and that could count as a new frame.
     package func startTurn() {
+        wakeUp?.invalidate()
+        wakeUp = nil
         turnStart = now()
-        if !waitsForNextFrame || turnStart - frameStart > Self.shortestFrame {
+        if turnStart - frameStart > Self.shortestFrame {
             frameStart = turnStart
         }
         turn &+= 1
@@ -236,8 +235,8 @@ package final class IdleQueue {
         if isWorking {
             CATransaction.commit()
         }
-        if isWorking || !waiting.isEmpty {
-            waitForNextFrame()
+        if !waiting.isEmpty {
+            wakeForNextFrame()
         }
     }
 
@@ -276,20 +275,16 @@ package final class IdleQueue {
         }
     }
 
-    /// Starts a frame when the display shows the next one, which also wakes the main run loop.
-    ///
-    /// The frame starts with the turn, because other work for the frame can run before this action.
-    private func waitForNextFrame() {
-        guard let nextFrame, !waitsForNextFrame else {
+    /// Wakes the main run loop for the next frame, unless another event wakes it first.
+    private func wakeForNextFrame() {
+        guard followsMainRunLoop, wakeUp?.isValid != true else {
             return
         }
-        waitsForNextFrame = true
-        nextFrame { [weak self] in
-            guard let self else {
-                return
-            }
-            waitsForNextFrame = false
-            frameStart = turnStart
-        }
+        let timer = Timer(
+            timeInterval: max(0, turnStart + Self.wakeUpDelay - now()),
+            repeats: false
+        ) { _ in }
+        RunLoop.main.add(timer, forMode: .common)
+        wakeUp = timer
     }
 }
