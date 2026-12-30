@@ -1450,6 +1450,9 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Asks for a layout pass, which draws the tiles once the view has its new size and place.
     ///
+    /// New text gets its pass once its lines are ready. A pass before that would only show the earlier
+    /// lines again.
+    ///
     /// A collection view sets a cell's document before it gives the cell its frame, so drawing here
     /// would lay out the first screen of the wrong area.
     ///
@@ -1459,7 +1462,6 @@ package final class MarkdownSurfaceView: UIView {
     ///     reader's place. A reset that removes the text at the place starts over too.
     private func documentDidChange(anchorShift: CGFloat, startsOver: Bool = false) {
         cachedElements = nil
-        setNeedsLayout()
         selectionDidMove()
         let resets = layout?.resets ?? shownResets
         let startsOver =
@@ -1477,6 +1479,10 @@ package final class MarkdownSurfaceView: UIView {
         shownUpdateCount = updateCount
         if isUpdate {
             rowHeightCheck.requests = 0
+        }
+        let awaitsLines = isUpdate && layout?.isComplete == false && layout?.awaitsJob == true
+        if !awaitsLines {
+            setNeedsLayout()
         }
         if keepsVisibleContentInPlace, let scrollView, let scrollAnchor {
             scrollAnchor.changeDidArrive(
