@@ -27,7 +27,7 @@ private func table(_ text: String, cells: [String]) -> String {
 /// Returns the word that UIKit selects for a long press at a point (iOS 26.5 and 27.2 simulators,
 /// 2026-12-30).
 @MainActor
-private func word(atPress point: CGPoint, in view: any UITextInput) throws -> UITextRange {
+func word(atPress point: CGPoint, in view: any UITextInput) throws -> UITextRange {
     let position = try #require(view.closestPosition(to: point))
     let words = view.tokenizer
     for direction in [UITextStorageDirection.forward, .backward] {
