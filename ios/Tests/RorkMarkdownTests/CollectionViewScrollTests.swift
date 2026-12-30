@@ -1488,8 +1488,10 @@ func appPutsItsOffsetBackWhileARemovedRowFadesOut() async throws {
     await list.stream(titled(40))
     list.scrollToEnd()
     await list.stream(titled(41))
+    list.slowAnimationsDown()
     list.addRowAndRemoveAnother(growingRowOfDocumentBy: 52)
     await showFrames(2)
+    try #require(list.showsRemovedRow)
     let offset = list.view.contentOffset.y
 
     UIView.animate(withDuration: 0.4) {
@@ -1967,6 +1969,21 @@ private final class ListWithRowsAroundADocument {
             snapshot.appendItems(Array(first..<layout.heights.count))
             source.apply(snapshot, animatingDifferences: true)
         }
+    }
+
+    /// Whether the collection view still shows the cell of a row that is gone.
+    var showsRemovedRow: Bool {
+        view.subviews.contains {
+            guard let cell = $0 as? UICollectionViewCell else {
+                return false
+            }
+            return !cell.isHidden && view.indexPath(for: cell) == nil
+        }
+    }
+
+    /// Makes every animation of the window last much longer, so that none ends during a test.
+    func slowAnimationsDown() {
+        window.layer.speed = 0.01
     }
 
     /// Adds an empty row below the others and then removes the one below the document, each in an
