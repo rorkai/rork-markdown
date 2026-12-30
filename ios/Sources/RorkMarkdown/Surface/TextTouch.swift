@@ -99,7 +99,7 @@ final class TextTouch: UIGestureRecognizer {
     /// Ends the wait at the next turn of the main queue.
     ///
     /// UIKit sets the final selection after the gesture, and the view becomes the first responder then.
-    /// It does not set one after a gesture that the system canceled.
+    /// A gesture that selected nothing sets none.
     func gestureDidEnd() {
         DispatchQueue.main.async { [weak self] in
             self?.becomeFirstResponderAfterGesture()
