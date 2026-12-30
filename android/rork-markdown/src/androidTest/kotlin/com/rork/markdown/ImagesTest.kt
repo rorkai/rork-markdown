@@ -181,7 +181,9 @@ internal class ImagesTest {
     fun aRowThatShowsAnotherTextNeverShowsTheImageOfTheFirst() {
         val view = viewInWindow("![](first)")
         TestScreen(view).use { screen ->
-            screen.frame { view.document = MarkdownDocument("![](second)") }
+            screen.frame {
+                view.document = MarkdownDocument("![](second)").withWorkers(ThreadedWorkers)
+            }
             screen.rest()
             screen.onScreen {
                 val (first, second) = loader.loads
