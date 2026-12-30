@@ -10,7 +10,8 @@ extension MarkdownScrollView {
     /// each end of it.
     ///
     /// UIKit asks for the range that a finger changes, and sets the selection when the finger lifts.
-    /// A view of the app has a rectangle if the app gave it a text. The copy leaves out the others.
+    /// The view then draws that range. A view of the app has a rectangle if the app gave it a text. The
+    /// copy leaves out the others.
     func rects(for range: UITextRange) -> [CollectionSelectionRect] {
         guard let range = range as? CollectionTextRange else {
             return []
@@ -19,40 +20,72 @@ extension MarkdownScrollView {
             start: range.startPosition.position,
             end: range.endPosition.position
         )
-        if !isUpdatingSelectionDisplay || shownSelection?.selection != selection {
-            show(selectionRects(of: selection), of: selection)
+        if isUpdatingSelectionDisplay, let shownSelection, shownSelection.selection == selection {
+            return shownSelection.rects
         }
-        return shownSelection?.rects ?? []
+        guard isInTextInteraction else {
+            var known: [UInt64: KnownSelectionRects] = [:]
+            return selectionRects(of: selection, in: areaNearScreen, known: &known)
+        }
+        let rects = latestSelectionRects(of: selection)
+        show(rects, of: selection)
+        return rects
     }
 
-    /// Returns the rectangles of a selection near the screen, with those of its ends first and last.
-    func selectionRects(
+    /// The visible part of the view and half a screen above and below it.
+    private var areaNearScreen: CGRect {
+        bounds.insetBy(dx: 0, dy: -bounds.height / 2)
+    }
+
+    /// Returns the rectangles of a selection near the screen for the display, and finds only those that
+    /// changed since the latest call.
+    private func latestSelectionRects(
         of selection: CoreCollectionLayout.Selection
+    ) -> [CollectionSelectionRect] {
+        selectionArea = areaNearScreen
+        var known = knownSelectionRects
+        let rects = selectionRects(of: selection, in: selectionArea, known: &known)
+        knownSelectionRects = known
+        return rects
+    }
+
+    /// Returns the rectangles of a selection in an area, with those of its ends first and last.
+    ///
+    /// An end at an item without a rectangle there, such as the upper edge of a view, lies at the
+    /// closest rectangle inside the selection.
+    func selectionRects(
+        of selection: CoreCollectionLayout.Selection,
+        in area: CGRect,
+        known: inout [UInt64: KnownSelectionRects]
     ) -> [CollectionSelectionRect] {
         let start = selection.start
         let end = selection.end
-        selectionArea = bounds.insetBy(dx: 0, dy: -bounds.height / 2)
         var rects: [CollectionSelectionRect] = []
-        let earlier = knownSelectionRects
-        knownSelectionRects = [:]
-        for place in layout.items(in: selectionArea.minY..<selectionArea.maxY) {
+        let earlier = known
+        known = [:]
+        let places = layout.items(in: area.minY..<area.maxY)
+        for place in places {
             guard let part = layout.part(of: selection, in: place.id) else {
                 continue
             }
-            var known = earlier[place.id] ?? KnownSelectionRects()
-            rects += self.rects(of: part, at: place, known: &known)
-            knownSelectionRects[place.id] = known
+            var knownInItem = earlier[place.id] ?? KnownSelectionRects()
+            rects += self.rects(of: part, at: place, in: area, known: &knownInItem)
+            known[place.id] = knownInItem
         }
-        if rects.first?.item == start.item {
+        func isNear(_ end: CoreCollectionLayout.Position) -> Bool {
+            places.contains { $0.id == end.item }
+        }
+        if let first = rects.first, first.item == start.item || isNear(start) {
             rects[0].isStart = true
         } else {
-            let rect = CollectionSelectionRect(start.item, edge(of: start), isStart: true)
-            rects.insert(rect, at: 0)
+            let rect = isNear(start) ? caret(at: start) : edge(of: start)
+            rects.insert(CollectionSelectionRect(start.item, rect, isStart: true), at: 0)
         }
-        if rects.last?.item == end.item {
+        if let last = rects.last, last.item == end.item || isNear(end) {
             rects[rects.count - 1].isEnd = true
         } else {
-            rects.append(CollectionSelectionRect(end.item, edge(of: end), isEnd: true))
+            let rect = isNear(end) ? caret(at: end) : edge(of: end)
+            rects.append(CollectionSelectionRect(end.item, rect, isEnd: true))
         }
         return joined(rects)
     }
@@ -75,6 +108,7 @@ extension MarkdownScrollView {
     private func rects(
         of part: CoreCollectionLayout.SelectedItem,
         at place: CoreCollectionLayout.Place,
+        in area: CGRect,
         known: inout KnownSelectionRects
     ) -> [CollectionSelectionRect] {
         let color = highlightColors[place.section]
@@ -89,17 +123,16 @@ extension MarkdownScrollView {
             return []
         }
         let origin = origin(of: place)
-        let area = selectionArea.offsetBy(dx: -origin.x, dy: -origin.y)
         return document.selectionRects(
             from: start,
             to: end,
-            in: area,
+            in: area.offsetBy(dx: -origin.x, dy: -origin.y),
             scrolledBy: documentViews[place.id]?.cardOffsets ?? [:],
             known: &known
         ).map {
             CollectionSelectionRect(
                 place.id,
-                $0.rect.offsetBy(dx: origin.x, dy: origin.y),
+                $0.rect.offsetBy(dx: origin.x, dy: origin.y).limited(toWidthOf: place.frame),
                 color: color,
                 isRightToLeft: $0.isRightToLeft
             )
@@ -117,7 +150,8 @@ extension MarkdownScrollView {
     }
 
     func layoutOfDocument(_ item: UInt64) -> DocumentLayout? {
-        items[item]?.content.document?.storage?.layout
+        let document = items[item]?.content.document
+        return document?.scrollView === self ? document?.storage?.layout : nil
     }
 
     func sharedDocument(
@@ -190,6 +224,12 @@ extension MarkdownScrollView {
         inputDelegate?.selectionDidChange(self)
     }
 
+    /// Returns whether the selection starts or ends at a place.
+    func isEndOfSelection(_ position: UITextPosition) -> Bool {
+        let position = (position as? CollectionTextPosition)?.position
+        return layout.selection.map { $0.start == position || $0.end == position } ?? false
+    }
+
     /// Shows the menu for the selection, which UIKit does only after its own gestures.
     func showEditMenu() {
         guard let selection = layout.selection, selection.start != selection.end else {
@@ -212,13 +252,23 @@ extension MarkdownScrollView {
         return rects.reduce(CGRect.null) { $0.union($1) }.intersection(visible)
     }
 
+    /// Where the handles are, or `nil` without a selection.
+    var handles: (start: CGRect, end: CGRect)? {
+        guard let shownSelection, shownSelection.selection.start != shownSelection.selection.end,
+            let first = shownSelection.rects.first, let last = shownSelection.rects.last
+        else {
+            return nil
+        }
+        return (first.edge(ofStart: true).rect, last.edge(ofStart: false).rect)
+    }
+
     /// Returns whether a point lies where a finger takes a handle of the selection.
     func isAtHandle(_ point: CGPoint) -> Bool {
-        guard let selection = layout.selection, selection.start != selection.end else {
+        guard let handles else {
             return false
         }
-        return [selection.start, selection.end].contains { end in
-            caret(at: end).insetBy(dx: -22, dy: -22).contains(point)
+        return [handles.start, handles.end].contains {
+            $0.insetBy(dx: -22, dy: -22).contains(point)
         }
     }
 
@@ -340,7 +390,7 @@ extension MarkdownScrollView {
         }
         needsSelectionLayout = false
         let selection = layout.selection
-        let rects = selection.map(selectionRects(of:)) ?? []
+        let rects = selection.map(latestSelectionRects(of:)) ?? []
         if let shownSelection, shownSelection.selection == selection,
             shownSelection.rects.elementsEqual(rects, by: { $0.isSame(as: $1) })
         {
@@ -354,12 +404,13 @@ extension MarkdownScrollView {
     }
 
     /// Draws the rectangles of a selection.
-    private func show(
+    func show(
         _ rects: [CollectionSelectionRect],
         of selection: CoreCollectionLayout.Selection?
     ) {
         shownSelection = selection.map { ($0, rects) }
         guard let highlightView: UIView = selectionDisplay?.highlightView else {
+            highlight.show([])
             return
         }
         if highlight.superview == nil {
@@ -387,7 +438,7 @@ extension MarkdownScrollView {
         guard layout.selection != nil, !selectionArea.contains(bounds) else {
             return false
         }
-        let area = bounds.insetBy(dx: 0, dy: -bounds.height / 2)
+        let area = areaNearScreen
         return !knownSelectionRects.isEmpty
             || layout.items(in: area.minY..<area.maxY).contains {
                 layout.selection(in: $0.id) != nil
@@ -471,5 +522,16 @@ extension MarkdownScrollView {
         Task {
             showEditMenu()
         }
+    }
+}
+
+extension CGRect {
+    /// Returns the rectangle without the parts to the left and to the right of another one.
+    ///
+    /// A selected line reaches to the end of the layout, which a narrower background does not hold.
+    fileprivate func limited(toWidthOf other: CGRect) -> CGRect {
+        let left = min(max(minX, other.minX), other.maxX)
+        let right = max(left, min(maxX, other.maxX))
+        return CGRect(x: left, y: minY, width: right - left, height: height)
     }
 }

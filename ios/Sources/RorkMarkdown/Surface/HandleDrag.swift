@@ -77,25 +77,25 @@ final class HandleDrag: NSObject {
     }
 
     private func start() {
-        guard let scrollView, let range = scrollView.selectedTextRange else {
+        guard let scrollView, let range = scrollView.selectedTextRange,
+            let handles = scrollView.handles
+        else {
             return
         }
         let moved = gesture.translation(in: scrollView)
         let finger = gesture.location(in: scrollView)
         let touch = CGPoint(x: finger.x - moved.x, y: finger.y - moved.y)
-        let first = scrollView.caretRect(for: range.start)
-        let last = scrollView.caretRect(for: range.end)
-        let movesStart = distance(touch, first) < distance(touch, last)
-        let caret = movesStart ? first : last
+        let movesStart = distance(touch, handles.start) < distance(touch, handles.end)
+        let caret = movesStart ? handles.start : handles.end
         drag = (
             fixed: movesStart ? range.end : range.start,
             moving: movesStart ? range.start : range.end,
             grip: CGVector(dx: caret.midX - touch.x, dy: caret.midY - touch.y)
         )
-        let handles = scrollView.selectionDisplay?.handleViews ?? []
+        let handleViews = scrollView.selectionDisplay?.handleViews ?? []
         loupe = UITextLoupeSession.begin(
             at: CGPoint(x: caret.midX, y: caret.midY),
-            fromSelectionWidgetView: movesStart ? handles.first : handles.last,
+            fromSelectionWidgetView: movesStart ? handleViews.first : handleViews.last,
             in: scrollView
         )
         moveEnd()
@@ -106,8 +106,14 @@ final class HandleDrag: NSObject {
     }
 
     /// Moves the end to the text under the finger.
+    ///
+    /// The drag ends when the text before the other end changed, because the selection has ended then.
     func moveEnd() {
         guard let scrollView, let drag else {
+            return
+        }
+        guard scrollView.isEndOfSelection(drag.fixed) else {
+            stop()
             return
         }
         let finger = gesture.location(in: scrollView)

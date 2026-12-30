@@ -55,15 +55,12 @@ extension ListScreen {
         else {
             return nil
         }
-        let known = list.knownSelectionRects
-        defer {
-            list.knownSelectionRects = known
-        }
         let area = list.selectionArea
         func near(_ rects: [CGRect]) -> [CGRect] {
             rects.filter { $0.maxY > area.minY && $0.minY < area.maxY }
         }
-        let expected = list.selectionRects(of: selection)
+        var known: [UInt64: KnownSelectionRects] = [:]
+        let expected = list.selectionRects(of: selection, in: area, known: &known)
         let edges = [expected.first?.edge(ofStart: true), expected.last?.edge(ofStart: false)]
         let handles = near(view.selectionRects.map(\.rect))
         let areAtEdges = zip(handles, near(edges.compactMap { $0?.rect })).allSatisfy {
@@ -232,4 +229,67 @@ func selectionEndsWithItsDocument() async throws {
         screen.item(0), screen.item(1), .init(id: 2, document: MarkdownDocument("Last")),
     ])
     #expect(screen.list.selectedTextRange == nil)
+}
+
+@MainActor
+@Test("Another document in the middle of a selection gets its own highlight")
+func highlightFollowsAnotherDocument() async throws {
+    let screen = try ListScreen(items: ["One", "iiii", "Three"])
+    await screen.settle()
+    try screen.select(from: screen.position(1, in: 0), to: screen.position(2, in: 2))
+    screen.list.apply([
+        screen.item(0), .init(id: 1, document: MarkdownDocument("WWWW")), screen.item(2),
+    ])
+    screen.window.layoutIfNeeded()
+    #expect(screen.selectedText == "ne\n\nWWWW\n\nTh")
+    #expect(screen.highlightCount == 3)
+}
+
+@MainActor
+@Test("The highlight goes away with the selection, and a question about other text leaves it")
+func highlightShowsOnlyTheSelection() async throws {
+    let screen = try ListScreen(items: ["One", "Two"])
+    await screen.settle()
+    try screen.select(from: screen.position(0, in: 0), to: screen.position(3, in: 0))
+    let other = screen.list.textRange(
+        from: try screen.position(0, in: 1),
+        to: try screen.position(3, in: 1)
+    )
+    let frame = try #require(screen.list.frame(ofItem: 1))
+    #expect(try screen.list.firstRect(for: #require(other)).minY == frame.minY)
+    #expect(screen.highlightCount == 1)
+    screen.list.isSelectable = false
+    screen.window.layoutIfNeeded()
+    #expect(screen.list.highlight.parts.isEmpty && screen.list.selectedTextRange == nil)
+}
+
+@MainActor
+@Test("The highlight and the handles stay in a narrow section and at the text beside a view")
+func highlightStaysInTheSection() async throws {
+    let screen = try ListScreen(items: [])
+    var section = MarkdownScrollView.Section(
+        id: 1,
+        items: [screen.item(1, text: "Yes.\\\nAt noon.")]
+    )
+    section.hugsContent = true
+    let view = UIHostingConfiguration { Color.orange.frame(height: 80) }.margins(.all, 0)
+    let picture = MarkdownScrollView.Section(
+        id: 2,
+        items: [.init(id: 2, view: view, estimatedHeight: 80, text: "Orange")]
+    )
+    screen.list.apply([section, picture])
+    screen.window.layoutIfNeeded()
+    await screen.settle()
+    let text = try #require(screen.list.frame(ofItem: 1))
+    let start = try screen.position(0, in: 1)
+    let picturePlace = try #require(screen.list.frame(ofItem: 2))
+    let edge = try #require(
+        screen.list.closestPosition(to: CGPoint(x: 100, y: picturePlace.minY + 10))
+    )
+    screen.select(from: start, to: edge)
+    #expect(screen.highlightCount == 2)
+    #expect(screen.list.highlight.parts.allSatisfy { $0.rect.maxX <= text.maxX + 0.01 })
+    let handles = try #require(screen.list.handles)
+    #expect(handles.end.maxY <= text.maxY && handles.end.height > 10)
+    #expect(screen.selectedText == "Yes.\nAt noon.")
 }

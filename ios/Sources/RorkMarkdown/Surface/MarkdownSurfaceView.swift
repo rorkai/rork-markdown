@@ -1430,7 +1430,16 @@ package final class MarkdownSurfaceView: UIView {
     /// The view that gets the touches on the text in place of this one, or `nil` if this one does.
     ///
     /// The gestures that scroll the content of cards then belong to that view.
-    weak var touchView: UIView?
+    weak var touchView: UIView? {
+        didSet {
+            guard touchView !== oldValue else {
+                return
+            }
+            for card in cardViews.values {
+                addGestures(of: card)
+            }
+        }
+    }
 
     /// Called after the content of a card scrolls sideways, which moves the selected text there.
     var onCardScroll: (() -> Void)?
@@ -3243,10 +3252,17 @@ package final class MarkdownSurfaceView: UIView {
         card.fadeStart =
             id.formulaPiece.map { fadeStart(at: $0.formula) }
             ?? fadeStart(ofBlock: id.block)
-        (touchView ?? self).addGestureRecognizer(card.scrollView.panGestureRecognizer)
-        (touchView ?? self).addGestureRecognizer(card.touchRecognizer)
+        addGestures(of: card)
         cardViews[id] = card
         return card
+    }
+
+    /// Gives the gestures of a card to the view that gets the touches on the text, which takes them
+    /// from the one that had them.
+    private func addGestures(of card: CardView) {
+        let view = touchView ?? self
+        view.addGestureRecognizer(card.scrollView.panGestureRecognizer)
+        view.addGestureRecognizer(card.touchRecognizer)
     }
 
     /// Draws the columns that a sideways scroll of a card brings near the visible area, and moves

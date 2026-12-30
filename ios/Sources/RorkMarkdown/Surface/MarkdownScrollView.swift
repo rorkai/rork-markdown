@@ -53,13 +53,16 @@ package final class MarkdownScrollView: UIScrollView {
                 textInteraction = interaction
                 handleDrag = HandleDrag(self)
             } else if let textInteraction {
+                _ = resignFirstResponder()
+                layout.endSelection()
+                selectionDidChange()
+                show([], of: nil)
                 removeInteraction(textInteraction)
                 self.textInteraction = nil
                 isInTextInteraction = false
                 removeInteraction(editMenu)
                 handleDrag?.remove()
                 handleDrag = nil
-                _ = resignFirstResponder()
             }
         }
     }
@@ -300,7 +303,9 @@ package final class MarkdownScrollView: UIScrollView {
     /// Leaves a document to another list.
     private func giveUp(_ document: MarkdownDocument) {
         for (number, item) in items where item.content.document === document {
+            endSelection(in: number)
             letGo(of: document, number)
+            selectionDidChange()
         }
     }
 
@@ -308,6 +313,7 @@ package final class MarkdownScrollView: UIScrollView {
     private func letGo(of document: MarkdownDocument, _ number: UInt64) {
         putAwayDocumentView(of: number)
         documentsWithoutLines.remove(number)
+        knownSelectionRects[number] = nil
         layout.setNeedsLayout(false, of: number)
         newDocuments.remove(number)
         configurations[number] = nil
