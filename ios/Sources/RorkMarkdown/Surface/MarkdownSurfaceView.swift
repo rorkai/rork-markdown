@@ -261,15 +261,15 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// When the content that the document gained fades in, or `nil` before the view shows the
-    /// document.
-    var fades: FadeSchedule?
+    /// When the content that the document gained fades in.
+    let fades = CoreFades()
 
-    /// The changes and the resets of the document that ``fades`` counts in.
-    var fadesVersion: (revision: UInt64, resets: UInt64) = (0, 0)
-
-    /// The texts of the fragments that fade in.
-    var sourceMappedTexts: [LayoutFragmentID: LocatedText] = [:]
+    /// The changes and the resets of the document that ``fades`` knows, or `nil` before the view shows
+    /// the document.
+    ///
+    /// The core counts the resets of its own document. A layout that starts over with another one
+    /// counts that too.
+    var fadesVersion: (revision: UInt64, resets: UInt64)?
 
     var fadeEndTimer: Timer?
 
@@ -542,17 +542,6 @@ package final class MarkdownSurfaceView: UIView {
     /// The visible part of the view from before an animation that resizes the scroll view, or `nil`
     /// once a layout pass has run after the animation.
     var areaBeforeResize: CGRect?
-
-    /// The text of a fragment with its places in the source.
-    struct LocatedText {
-        /// The layout that the text belongs to.
-        var layout: any LayoutFragment
-
-        var text: SourceMappedText
-
-        /// The part of the source that the fragment covers.
-        var source: Range<Int>
-    }
 
     /// Creates an empty view.
     package override init(frame: CGRect) {

@@ -8,130 +8,6 @@ struct FadeArea: Equatable {
     /// The time at which the part starts to fade in.
     var start: CFTimeInterval
 
-    /// Returns the areas of a fragment that fade in.
-    ///
-    /// The area of a word is as tall as its line. If a line is new, the areas at its ends reach to
-    /// the sides, and all of them reach up to the line above. The rule of a quote, a thematic break
-    /// or the box of a task then fades in with the text beside it. The first line is as old as the
-    /// fragment, and the first line of a paragraph as the break before it, because an empty
-    /// paragraph shows these already.
-    ///
-    /// - Parameters:
-    ///   - ranges: The parts of the text that fade in, in order, with their starts.
-    ///   - elementStart: The time at which everything else in the fragment starts to fade in, or
-    ///     `nil` when it shows already.
-    ///   - layout: The fragment's layout.
-    ///   - lines: The indices of the lines to look at, which a table row does not need.
-    ///   - text: The text of the layout.
-    /// - Returns: The areas in the coordinates of the fragment.
-    @MainActor
-    static func areas(
-        of ranges: [(range: Range<Int>, start: CFTimeInterval)],
-        elementStart: CFTimeInterval?,
-        in layout: any LayoutFragment,
-        lines: RangeSet<Int>,
-        text: SourceMappedText
-    ) -> [FadeArea] {
-        let ranges = ranges.filter { $0.start != elementStart }
-        var areas: [FadeArea] = []
-        if layout is TableRowLayout {
-            for (piece, frames) in zip(ranges, layout.frames(of: ranges.map(\.range))) {
-                areas += frames.map { FadeArea(frame: $0, start: piece.start) }
-            }
-        } else {
-            for line in lines.ranges.joined() {
-                let start = layout.start(ofLine: line)
-                let end = line + 1 < layout.lines.count ? layout.start(ofLine: line + 1) : .max
-                let onLine = ranges.filter {
-                    $0.range.lowerBound < end && $0.range.upperBound > start
-                }
-                guard !onLine.isEmpty else {
-                    continue
-                }
-                let startsParagraph = start > 0 && text.isParagraphBreak(at: start - 1)
-                let firstNew = startsParagraph ? start - 1 : start
-                let isNew = line > 0 && onLine[0].range.lowerBound <= firstNew
-                append(
-                    onLine,
-                    onLine: line,
-                    from: start..<end,
-                    isNew: isNew,
-                    of: layout,
-                    to: &areas
-                )
-            }
-        }
-        if let elementStart {
-            areas += frames(of: everywhere, around: areas.map(\.frame)).map {
-                FadeArea(frame: $0, start: elementStart)
-            }
-        }
-        return areas
-    }
-
-    /// Adds the areas of the text on one line.
-    @MainActor
-    private static func append(
-        _ ranges: [(range: Range<Int>, start: CFTimeInterval)],
-        onLine line: Int,
-        from text: Range<Int>,
-        isNew: Bool,
-        of layout: any LayoutFragment,
-        to areas: inout [FadeArea]
-    ) {
-        var heights = layout.heights(ofLine: line)
-        if isNew {
-            let bottom = layout.heights(ofLine: line - 1).upperBound
-            heights = min(bottom, heights.lowerBound)..<heights.upperBound
-        }
-        func area(_ extent: ClosedRange<CGFloat>, start: CFTimeInterval) -> FadeArea {
-            FadeArea(
-                frame: CGRect(
-                    x: extent.lowerBound,
-                    y: heights.lowerBound,
-                    width: extent.upperBound - extent.lowerBound,
-                    height: heights.upperBound - heights.lowerBound
-                ),
-                start: start
-            )
-        }
-        let extents = layout.extents(of: ranges.map { $0.range.clamped(to: text) }, onLine: line)
-        var pieces: [(extent: ClosedRange<CGFloat>, start: CFTimeInterval)] = []
-        for piece in zip(ranges, extents).flatMap({ range, extents in
-            extents.filter { $0.lowerBound < $0.upperBound }
-                .map { (extent: $0, start: range.start) }
-        }).sorted(by: { $0.extent.lowerBound < $1.extent.lowerBound }) {
-            if let last = pieces.last, last.start == piece.start,
-                piece.extent.lowerBound <= last.extent.upperBound + touchingDistance
-            {
-                let right = max(last.extent.upperBound, piece.extent.upperBound)
-                pieces[pieces.count - 1].extent = last.extent.lowerBound...right
-            } else {
-                pieces.append(piece)
-            }
-        }
-        guard isNew else {
-            areas += pieces.map { area($0.extent, start: $0.start) }
-            return
-        }
-        guard pieces.count > 1 else {
-            let whole = area(everywhere.minX...everywhere.maxX, start: ranges[0].start)
-            if let last = areas.last, last.start == whole.start,
-                last.frame.width == whole.frame.width
-            {
-                areas[areas.count - 1].frame = last.frame.union(whole.frame)
-            } else {
-                areas.append(whole)
-            }
-            return
-        }
-        let last = pieces.count - 1
-        let (first, right) = (pieces[0].extent, pieces[last].extent)
-        pieces[0].extent = min(everywhere.minX, first.lowerBound)...first.upperBound
-        pieces[last].extent = right.lowerBound...max(everywhere.maxX, right.upperBound)
-        areas += pieces.map { area($0.extent, start: $0.start) }
-    }
-
     /// Returns rectangles that cover a box except for some frames.
     ///
     /// The rectangles lie between the tops and bottoms of the frames. The search goes down through
@@ -166,17 +42,35 @@ struct FadeArea: Equatable {
         }
         return rest
     }
+}
 
-    /// A box around everything that a fragment can draw, in the coordinates of the fragment.
-    private static let everywhere = CGRect(
-        x: -1_000_000,
-        y: -1_000_000,
-        width: 2_000_000,
-        height: 2_000_000
-    )
+/// The parts of a layer that fade in.
+struct FadingAreas: Equatable {
+    /// The parts, which do not overlap.
+    var areas: [FadeArea] = []
 
-    /// The largest gap in points between two characters that still count as next to each other.
-    private static let touchingDistance: CGFloat = 0.5
+    /// The time at which everything outside the parts starts to fade in, or `nil` when it shows.
+    var rest: CFTimeInterval?
+
+    /// Whether the whole layer shows.
+    var isEmpty: Bool {
+        areas.isEmpty && rest == nil
+    }
+
+    /// The time at which the last part starts to fade in, or `nil` when the whole layer shows.
+    var lastStart: CFTimeInterval? {
+        (areas.map(\.start) + [rest].compactMap(\.self)).max()
+    }
+
+    /// Returns the parts in the coordinates of a layer whose origin lies at a point of these.
+    func offsetBy(dx: CGFloat, dy: CGFloat) -> FadingAreas {
+        FadingAreas(
+            areas: areas.map {
+                FadeArea(frame: $0.frame.offsetBy(dx: dx, dy: dy), start: $0.start)
+            },
+            rest: rest
+        )
+    }
 }
 
 extension CALayer {
@@ -202,24 +96,24 @@ extension CALayer {
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0
         fade.beginTime = begin
-        fade.duration = FadeSchedule.duration
+        fade.duration = CoreFades.duration
         fade.fillMode = .backwards
         fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
         fade.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
         add(fade, forKey: Self.fadeKey)
     }
 
-    /// Fades some areas of the layer in, while the rest of it shows.
+    /// Fades some areas of the layer in, and the rest of it on its own.
     ///
     /// - Parameters:
-    ///   - areas: The areas in the coordinates of the layer, or none to show all of the layer.
+    ///   - fading: The areas in the coordinates of the layer, or none to show all of the layer.
     ///   - scale: The number of pixels in a point.
-    func fadeIn(_ areas: [FadeArea], scale: CGFloat) {
+    func fadeIn(_ fading: FadingAreas, scale: CGFloat) {
         CATransaction.begin()
         defer { CATransaction.commit() }
         CATransaction.setDisableActions(true)
         let bounds = bounds
-        let areas = areas.compactMap { area -> FadeArea? in
+        let areas = fading.areas.compactMap { area -> FadeArea? in
             let frame = area.frame.intersection(bounds)
             guard !frame.isNull else {
                 return nil
@@ -238,7 +132,7 @@ extension CALayer {
         }
         guard !areas.isEmpty else {
             mask = nil
-            fadeIn(from: nil)
+            fadeIn(from: fading.rest)
             return
         }
         if areas.count == 1, areas[0].frame.contains(bounds) {
@@ -249,16 +143,16 @@ extension CALayer {
         fadeIn(from: nil)
         let mask = mask as? FadeMask ?? FadeMask()
         mask.frame = bounds
-        mask.setAreas(areas)
+        mask.setAreas(areas, rest: fading.rest)
         self.mask = mask
     }
 }
 
-/// A mask with areas that fade in one after another, which is opaque everywhere else.
+/// A mask with areas that fade in one after another, around which it is opaque or fades in too.
 private final class FadeMask: CALayer {
     /// The layers that draw the mask, by the time at which they start to fade in.
     ///
-    /// The opaque ones have no start.
+    /// Those of areas that show already have no start.
     private var parts: [CFTimeInterval?: [CALayer]] = [:]
 
     private static let opaque = CGColor(gray: 0, alpha: 1)
@@ -267,8 +161,10 @@ private final class FadeMask: CALayer {
     ///
     /// The mask uses its layers again for areas with the same start, so their animations go on.
     ///
-    /// - Parameter areas: Areas inside the bounds of the mask.
-    func setAreas(_ areas: [FadeArea]) {
+    /// - Parameters:
+    ///   - areas: Areas inside the bounds of the mask.
+    ///   - rest: The time at which everything around them starts to fade in, or `nil` when it shows.
+    func setAreas(_ areas: [FadeArea], rest: CFTimeInterval?) {
         var unused = parts.mapValues { $0[...] }
         parts = [:]
         func setPart(_ frame: CGRect, start: CFTimeInterval?) {
@@ -282,7 +178,7 @@ private final class FadeMask: CALayer {
             setPart(area.frame, start: area.start)
         }
         for frame in FadeArea.frames(of: bounds, around: areas.map(\.frame)) {
-            setPart(frame, start: nil)
+            setPart(frame, start: rest)
         }
         for part in unused.values.joined() {
             part.removeFromSuperlayer()

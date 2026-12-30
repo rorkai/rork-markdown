@@ -23,8 +23,8 @@ use std::ops::Range;
 use crate::content::{PLAIN_TEXT_PART, TextElement};
 
 pub use plain::{SelectedText, plain_text};
-pub(crate) use source::source_offsets;
 pub use source::source_range;
+pub(crate) use source::{SourceOffsets, source_offsets};
 
 use html::HtmlWriter;
 use joined::JoinedRecords;

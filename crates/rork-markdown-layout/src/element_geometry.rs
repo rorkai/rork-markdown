@@ -10,7 +10,7 @@ use std::ops::Range;
 use crate::attributed_text::ends_line;
 use crate::block_text::BlockText;
 use crate::display_list::WritingDirection;
-use crate::document::Frame;
+use crate::document::{FadingLine, FadingLines, Frame};
 use crate::element_layout::LaidOutElement;
 use crate::font_state::{CheckedLineGroups, ParagraphLayout};
 use crate::fragment::Line;
@@ -303,15 +303,8 @@ impl<'a> ElementGeometry<'a> {
         self.stacks.iter().find(|stack| stack.lines.contains(&line))
     }
 
-    /// Returns the heights that the carets and the selection cover on a line, which are those that
-    /// the line holds, or its box when other lines hold all of it.
     fn heights(&self, line: usize) -> (f64, f64) {
-        let line = &self.lines()[line];
-        if line.held.0 < line.held.1 {
-            line.held
-        } else {
-            (line.top, line.bottom())
-        }
+        heights_of(&self.lines()[line])
     }
 
     /// Returns the line that holds a height, or the closest one.
@@ -395,23 +388,7 @@ impl<'a> ElementGeometry<'a> {
 
     /// Returns the clusters of a line in the order of the text.
     fn clusters(&self, line: usize) -> Vec<Cluster> {
-        let line = &self.lines()[line];
-        let Some(paragraph) = self.element.layout.paragraphs.get(line.paragraph) else {
-            return Vec::new();
-        };
-        let start = paragraph.range.start;
-        let mut edges: Vec<GraphemeEdges> = Vec::new();
-        CheckedLineGroups::new(&paragraph.display_list)
-            .geometry()
-            .grapheme_edges(line.line_group, line.line, &mut edges);
-        edges
-            .into_iter()
-            .map(|cluster| Cluster {
-                text: start + cluster.text.start..start + cluster.text.end,
-                left: f64::from(cluster.start.min(cluster.end)) + line.x_offset,
-                right: f64::from(cluster.start.max(cluster.end)) + line.x_offset,
-            })
-            .collect()
+        clusters_of(self.element, line)
     }
 
     /// Returns the caret position on a line of a cell or an element that lies closest to a distance
@@ -733,6 +710,60 @@ impl<'a> ElementGeometry<'a> {
             (left, right)
         }
     }
+}
+
+impl FadingLines for LaidOutElement {
+    fn count(&self) -> usize {
+        self.layout.fragment.lines.len()
+    }
+
+    fn line(&self, index: usize) -> FadingLine {
+        let line = &self.layout.fragment.lines[index];
+        let (top, bottom) = heights_of(line);
+        FadingLine {
+            text_start: line.text_start,
+            top,
+            bottom,
+        }
+    }
+
+    fn clusters(&self, index: usize) -> Vec<(Range<u32>, Range<f64>)> {
+        clusters_of(self, index)
+            .into_iter()
+            .map(|cluster| (cluster.text, cluster.left..cluster.right))
+            .collect()
+    }
+}
+
+/// Returns the heights that the carets and the selection cover on a line, which are those that the
+/// line holds, or its box when other lines hold all of it.
+fn heights_of(line: &Line) -> (f64, f64) {
+    if line.held.0 < line.held.1 {
+        line.held
+    } else {
+        (line.top, line.bottom())
+    }
+}
+
+/// Returns the clusters of a line of an element in the order of the text.
+fn clusters_of(element: &LaidOutElement, line: usize) -> Vec<Cluster> {
+    let line = &element.layout.fragment.lines[line];
+    let Some(paragraph) = element.layout.paragraphs.get(line.paragraph) else {
+        return Vec::new();
+    };
+    let start = paragraph.range.start;
+    let mut edges: Vec<GraphemeEdges> = Vec::new();
+    CheckedLineGroups::new(&paragraph.display_list)
+        .geometry()
+        .grapheme_edges(line.line_group, line.line, &mut edges);
+    edges
+        .into_iter()
+        .map(|cluster| Cluster {
+            text: start + cluster.text.start..start + cluster.text.end,
+            left: f64::from(cluster.start.min(cluster.end)) + line.x_offset,
+            right: f64::from(cluster.start.max(cluster.end)) + line.x_offset,
+        })
+        .collect()
 }
 
 /// Returns the lines of each cell of a table row, or all lines of any other element.

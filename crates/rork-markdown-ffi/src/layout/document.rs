@@ -10,6 +10,7 @@
 //! `RMD_RECURSIVE_CALL`.
 
 mod copy;
+mod fades;
 pub(super) mod places;
 mod views;
 
@@ -36,6 +37,11 @@ use crate::{
     RmdTextCounts, clear, discard, guarded, panic_if_selected,
 };
 
+pub use fades::{
+    RMD_FADE_DURATION, RMD_FADING_BLOCK, RMD_FADING_FORMULA, RMD_FADING_IMAGE, RmdFadeArea,
+    RmdFades, RmdFadesUpdate, RmdFadingKind, rmd_fades_areas, rmd_fades_create, rmd_fades_forget,
+    rmd_fades_free, rmd_fades_start, rmd_fades_update,
+};
 pub use places::{
     RMD_CARD_CODE, RMD_CARD_FORMULA, RMD_CARD_NONE, RMD_CARD_TABLE, RmdCardKind, RmdCardPlace,
     RmdPlacedBlock, RmdPlacedFragment, RmdQuoteRule, rmd_document_layout_block,

@@ -19,6 +19,7 @@ use rork_markdown_layout::table::TableMeasures;
 
 use super::block_text::{TextCallbacks, TextFunctions};
 use super::document_style::RmdDocumentStyle;
+use super::fragment::OwnedParagraph;
 use super::{
     Callbacks, RmdAttributedText, RmdBulletBoundsCallback, RmdCodeColor, RmdFontState,
     RmdFormulaFontsCallback, RmdFragmentLine, RmdImageSizeCallback, RmdLayoutFragment,
@@ -319,7 +320,19 @@ struct Object {
     pointer: *mut c_void,
     release: RmdReleaseCallback,
     byte_count: usize,
-    lines: Arc<[RmdFragmentLine]>,
+    drawn: Arc<Drawn>,
+}
+
+/// The lines that an object of the host draws.
+///
+/// They share the storage of the fragment that the host gets, so they take no memory of their own.
+#[derive(Debug)]
+pub(super) struct Drawn {
+    pub(super) lines: Arc<[RmdFragmentLine]>,
+    pub(super) paragraphs: Arc<[OwnedParagraph]>,
+    /// The number of UTF-16 code units in the text of the lines.
+    pub(super) text_length: usize,
+    pub(super) simplification: Simplification,
 }
 
 // SAFETY: `make_fragment` promises that `release` takes its objects on any thread. The core reads
@@ -345,11 +358,16 @@ impl Fragment {
     pub(super) fn byte_count(&self) -> usize {
         self.0.byte_count
     }
+
+    /// Returns the lines that the object of the host draws.
+    pub(super) fn drawn(&self) -> &Arc<Drawn> {
+        &self.0.drawn
+    }
 }
 
 impl FragmentLines for Fragment {
     fn line_starts(&self) -> impl Iterator<Item = LineStart> {
-        self.0.lines.iter().map(|line| LineStart {
+        self.0.drawn.lines.iter().map(|line| LineStart {
             top: line.top,
             text_start: line.text_start,
         })
@@ -573,13 +591,21 @@ impl ElementHost for Platform<'_> {
         metrics: &FragmentMetrics,
     ) -> Fragment {
         let table = table.map_or(ptr::null(), |table| ptr::from_ref(self.table(table)));
-        let mut lines: Arc<[RmdFragmentLine]> = Arc::default();
-        let mut simplification = Simplification::PlainText;
+        let mut drawn = Drawn {
+            lines: Arc::default(),
+            paragraphs: Arc::default(),
+            text_length: 0,
+            simplification: Simplification::PlainText,
+        };
         let (mut text, mut fragment) = (ptr::null_mut(), ptr::null_mut());
         if let Some(laid_out) = laid_out {
-            simplification = laid_out.simplification;
             let layout = RmdLayoutFragment::new(laid_out.layout);
-            lines = Arc::clone(layout.lines());
+            drawn = Drawn {
+                lines: Arc::clone(layout.lines()),
+                paragraphs: Arc::clone(layout.paragraphs()),
+                text_length: laid_out.text.text.len(),
+                simplification: laid_out.simplification,
+            };
             text = Box::into_raw(Box::new(RmdAttributedText::new(laid_out.text)));
             fragment = Box::into_raw(Box::new(layout));
         }
@@ -590,7 +616,7 @@ impl ElementHost for Platform<'_> {
             fragment,
             table,
             metrics: RmdFragmentMetrics::from(metrics),
-            simplification: number(simplification),
+            simplification: number(drawn.simplification),
         };
         let mut byte_count = 0;
         // SAFETY: The caller of the export that got the callbacks guarantees that they keep the
@@ -607,7 +633,7 @@ impl ElementHost for Platform<'_> {
             pointer,
             release: self.functions.release,
             byte_count,
-            lines,
+            drawn: Arc::new(drawn),
         }))
     }
 

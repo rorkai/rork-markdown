@@ -286,16 +286,6 @@ package final class TableRowLayout: LayoutFragment {
         return block.textRange(onLinesIn: heights, of: cell).contains(offset)
     }
 
-    package func extents(
-        of ranges: [Range<Int>],
-        onLine line: Int
-    ) -> [[ClosedRange<CGFloat>]] {
-        guard let cell = cell(ofLine: line) else {
-            return ranges.map { _ in [] }
-        }
-        return block.extents(of: ranges.map { $0.clamped(to: cell.text) }, onLine: line)
-    }
-
     package func selectionRects(
         in range: Range<Int>,
         onLinesIn heights: Range<CGFloat>

@@ -82,28 +82,6 @@ extension MarkdownSurfaceView {
         )
     }
 
-    /// Returns the text of a fragment with its places in the source, or `nil` while a new style
-    /// waits for the layout.
-    func sourceMappedText(of fragment: PlacedFragment, in layout: DocumentLayout)
-        -> SourceMappedText?
-    {
-        if let known = sourceMappedTexts[fragment.id], known.layout === fragment.layout {
-            return known.text
-        }
-        guard let (shown, ranges) = layout.locatedRecords(of: fragment),
-            let root = shown.records.first
-        else {
-            return nil
-        }
-        let text = SourceMappedText(fragment.layout.text, of: shown, ranges: ranges)
-        sourceMappedTexts[fragment.id] = LocatedText(
-            layout: fragment.layout,
-            text: text,
-            source: Int(root.start)..<Int(max(root.start, root.end))
-        )
-        return text
-    }
-
     func updateTextInteraction() {
         if allowsTextSelection {
             if window != nil, !waitsToAddTextInteraction {

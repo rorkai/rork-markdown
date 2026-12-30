@@ -287,16 +287,6 @@ package protocol LayoutFragment: AnyObject {
     /// - Returns: `false` also when `offset` is outside ``text``.
     func holdsCharacter(at offset: Int, onLinesIn heights: Range<CGFloat>) -> Bool
 
-    /// Returns where some ranges of ``text`` lie on a line.
-    ///
-    /// - Parameters:
-    ///   - ranges: Ranges on the line that do not overlap, in the order of the text.
-    ///   - line: An index in ``lines``.
-    /// - Returns: The parts of each range in the order of the text, as distances in points from the
-    ///   left edge of the fragment. Two parts can touch, or have other text between them when the
-    ///   range holds text of both directions. A range without width can have no part.
-    func extents(of ranges: [Range<Int>], onLine line: Int) -> [[ClosedRange<CGFloat>]]
-
     /// Returns the rectangles that each of some ranges of ``text`` covers.
     ///
     /// - Parameter ranges: UTF-16 offsets of ``text``.

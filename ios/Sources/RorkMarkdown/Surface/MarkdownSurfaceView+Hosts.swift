@@ -180,7 +180,7 @@ extension MarkdownSurfaceView {
 
     private func makeImageHost(for image: PlacedImage) -> ImageHost {
         let host = ImageHost(image, environment: rendererEnvironment)
-        if let start = fadeStart(at: SourceMappedText.imageStart(at: Int(image.id))) {
+        if let start = fadeStart(of: .image(Int(image.id))) {
             host.view.layer.fadeIn(from: start)
         }
         addHidden(host.view, of: host.controller)
@@ -281,7 +281,7 @@ extension MarkdownSurfaceView {
             box = existing
         } else {
             box = BackgroundLayer()
-            box.fadeIn(from: fadeStart(ofBlock: id))
+            box.fadeIn(from: fadeStart(of: .block(id)))
             backgroundContainer.addSublayer(box)
             placeholders[id] = box
         }
@@ -446,7 +446,7 @@ extension MarkdownSurfaceView {
             serial: block.serial,
             environment: rendererEnvironment
         )
-        if let start = fadeStart(ofBlock: block.id) {
+        if let start = fadeStart(of: .block(block.id)) {
             host.view.layer.fadeIn(from: start)
         }
         addHidden(host.view, of: host.controller)
