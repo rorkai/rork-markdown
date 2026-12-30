@@ -181,6 +181,13 @@ func listTellsWhetherItIsTheFirstResponder() async throws {
     canceled.beginSelecting()
     canceled.list.interactionDidEnd(canceled.interaction)
     await Task.yield()
+    #expect(!canceled.list.isFirstResponder)
+    #expect(canceled.typesInField)
+
+    canceled.beginSelecting()
+    canceled.list.selectAll(nil)
+    canceled.list.interactionDidEnd(canceled.interaction)
+    await Task.yield()
     #expect(canceled.list.isFirstResponder)
     #expect(!canceled.typesInField)
 

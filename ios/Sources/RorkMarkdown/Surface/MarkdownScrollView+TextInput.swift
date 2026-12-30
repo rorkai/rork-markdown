@@ -353,8 +353,14 @@ extension MarkdownScrollView: UITextInput, TouchedTextView, UITextInteractionDel
         }
     }
 
+    /// Leaves the keyboard to a text field if the gesture selected nothing.
     private func becomeFirstResponderAfterGesture() {
-        if !isInTextInteraction {
+        if isInTextInteraction {
+            return
+        }
+        if layout.selection == nil {
+            textTouch?.stopWaiting()
+        } else {
             textTouch?.becomeFirstResponderIfWaiting()
         }
     }
