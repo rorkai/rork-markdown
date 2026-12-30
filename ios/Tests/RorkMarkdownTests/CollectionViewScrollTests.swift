@@ -1381,8 +1381,11 @@ func readerKeepsTheirTextWhenALineAboveGoesAway(isCentered: Bool) async throws {
 
 /// The list puts its offset back in every layout pass, so the views must give way at some point.
 @MainActor
-@Test("A list that holds its offset wins while the app adds rows with an animation")
-func listThatHoldsItsOffsetWinsWhileRowsArrive() async throws {
+@Test(
+    "A list that holds its offset wins while the app adds rows with an animation",
+    arguments: [2, 500]
+)
+func listThatHoldsItsOffsetWinsWhileRowsArrive(count: Int) async throws {
     let list = try await ListWithRowsAroundADocument()
     await list.stream(titled(40))
     list.scrollToEnd()
@@ -1391,7 +1394,7 @@ func listThatHoldsItsOffsetWinsWhileRowsArrive() async throws {
 
     list.view.heldOffset = offset
     UIView.animate(withDuration: 0.4) {
-        list.addRowsWithAnimation(2, growingRowOfDocumentBy: 52)
+        list.addRowsWithAnimation(count, atOnce: true, growingRowOfDocumentBy: 52)
         list.view.layoutIfNeeded()
     }
     await showFrames(2)
@@ -1914,15 +1917,21 @@ private final class ListWithRowsAroundADocument {
         window.layoutIfNeeded()
     }
 
-    /// Adds empty rows below the others, each with an animation, as the row of the document gets taller
-    /// for other content.
-    func addRowsWithAnimation(_ count: Int, growingRowOfDocumentBy growth: CGFloat) {
+    /// Adds empty rows below the others with an animation, one after the other or all at once, as the
+    /// row of the document gets taller for other content.
+    func addRowsWithAnimation(
+        _ count: Int,
+        atOnce: Bool = false,
+        growingRowOfDocumentBy growth: CGFloat
+    ) {
         heightAroundDocument += growth
         layout.heights[2] += growth
-        for _ in 0..<count {
+        let updates = atOnce ? 1 : count
+        for _ in 0..<updates {
             var snapshot = source.snapshot()
-            snapshot.appendItems([layout.heights.count])
-            layout.heights.append(100)
+            let first = layout.heights.count
+            layout.heights += Array(repeating: 100, count: count / updates)
+            snapshot.appendItems(Array(first..<layout.heights.count))
             source.apply(snapshot, animatingDifferences: true)
         }
     }
