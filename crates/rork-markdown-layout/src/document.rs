@@ -536,7 +536,7 @@ impl<T> DocumentLayout<T> {
                 .is_some_and(|width| width.total_cmp(&self.width).is_ne());
             let waits = block.first_fragment > 0 || block.estimate() >= longest_estimate;
             let kind = block.elements.kind().filter(|_| !block.is_plain_text());
-            let crosses = matches!(kind, Some(RecordKind::Table | RecordKind::ThematicBreak));
+            let crosses = kind == Some(RecordKind::Table) || block.waits_for_thematic_break();
             if self.frames_ink(block) || crosses || has_other_width || waits {
                 return None;
             }
@@ -546,7 +546,14 @@ impl<T> DocumentLayout<T> {
                 extent = Some(extent.map_or(lines, |extent| extent.joined(lines)));
             }
         }
-        extent
+        extent.map(|extent| {
+            let is_empty = extent.left > extent.right;
+            let nothing = Extent {
+                left: 0.0,
+                right: 0.0,
+            };
+            if is_empty { nothing } else { extent }
+        })
     }
 
     /// Returns the width in points that the text wraps at.

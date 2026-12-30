@@ -11,6 +11,11 @@ package final class MarkdownScrollView: UIScrollView {
     /// How many screens above and below the visible one documents keep their lines.
     private static let screensWithLines: CGFloat = 2
 
+    /// The most views of the app that wait for another item.
+    ///
+    /// A view can refuse the configurations of all other items, and it would then wait for good.
+    private static let maximumSpareContentViews = 16
+
     /// The look of the documents whose items have none of their own.
     ///
     /// Another look lays these documents out again.
@@ -51,6 +56,9 @@ package final class MarkdownScrollView: UIScrollView {
 
     /// The views of the documents on the screen.
     private var documentViews: [UInt64: MarkdownSurfaceView] = [:]
+
+    /// The items whose documents came since the view last gave its documents their widths.
+    private var newDocuments: Set<UInt64> = []
 
     /// The documents that gave up their lines while they were far from the screen.
     private var documentsWithoutLines: Set<UInt64> = []
@@ -173,6 +181,7 @@ package final class MarkdownScrollView: UIScrollView {
                 putAwayContentView(of: number)
             }
         }
+        takeDocuments(replacing: earlier)
         follow(layout.setSections(placed))
         for (number, item) in earlier where item.content.document != nil {
             if case .view(_, let estimatedHeight) = items[number]?.content {
@@ -183,10 +192,26 @@ package final class MarkdownScrollView: UIScrollView {
         updateDocuments(measuring: huggedItems.subtracting(earlierHuggedItems))
     }
 
+    /// Takes the documents of new items, also from another list that has them.
+    ///
+    /// A document that another list took in the meantime stays there, although an item still has it.
+    private func takeDocuments(replacing earlier: [UInt64: Item]) {
+        for (number, item) in items {
+            guard let document = item.content.document, document.scrollView !== self,
+                document.scrollView == nil || document !== earlier[number]?.content.document
+            else {
+                continue
+            }
+            document.scrollView = self
+            newDocuments.insert(number)
+        }
+    }
+
     /// Forgets a document whose item is gone or shows another one.
     private func letGo(of document: MarkdownDocument, _ number: UInt64) {
         putAwayDocumentView(of: number)
         documentsWithoutLines.remove(number)
+        newDocuments.remove(number)
         configurations[number] = nil
         if document.scrollView === self {
             document.scrollView = nil
@@ -274,10 +299,13 @@ package final class MarkdownScrollView: UIScrollView {
                 }
                 continue
             }
+            guard document.scrollView === self else {
+                layout.setNeedsLayout(false, of: number)
+                continue
+            }
             document.width = place.contentFrame.width
             updateLook(of: document, number, to: configuration ?? self.configuration, in: traits)
-            if document.scrollView !== self {
-                document.scrollView = self
+            if newDocuments.remove(number) != nil {
                 document.storage?.layout.onChange = { [weak self, unowned document] shift in
                     self?.documentDidChange(document, number, movedBy: shift)
                 }
@@ -706,6 +734,9 @@ package final class MarkdownScrollView: UIScrollView {
         view.isHidden = true
         view.onHeightChange = nil
         spareContentViews.append(view)
+        if spareContentViews.count > Self.maximumSpareContentViews {
+            spareContentViews.removeFirst().removeFromSuperview()
+        }
         layout.setNeedsLayout(true, of: number)
     }
 }
