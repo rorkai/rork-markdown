@@ -655,6 +655,9 @@ public class MarkdownView @JvmOverloads constructor(
     /**
      * Draws the text on Android 12 and later.
      *
+     * If the app limits the height, the text ends at the lower edge of the view. A layout of Compose
+     * does not cut off what a view draws below that, so the view does it itself.
+     *
      * On Android 10 and 11 the view stays empty, but it asks the core for places all the same, so
      * that the document counts as drawn. Until then the document takes the width of every
      * measurement, and a parent that measures the view at two widths would cause layouts without
@@ -673,6 +676,9 @@ public class MarkdownView @JvmOverloads constructor(
         if (!isMeasured) layoutVisibleText(core)
         val renderer = renderer()
         val save = canvas.save()
+        if (height < core.height + paddingTop + paddingBottom) {
+            canvas.clipRect(scrollX, scrollY, scrollX + this.width, scrollY + height)
+        }
         canvas.translate(paddingLeft.toFloat(), textTop.toFloat())
         val stretch = if (picture == null && cardScroll.hasMoved) cardScroll.stretch else null
         val drawHighlight = { target: Canvas ->
