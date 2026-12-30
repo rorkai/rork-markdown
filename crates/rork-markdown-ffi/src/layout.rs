@@ -14,6 +14,7 @@
 
 mod attributed_text;
 mod block_text;
+mod collection;
 mod document;
 mod document_style;
 pub(crate) mod formulas;
@@ -58,6 +59,20 @@ pub use block_text::{
     RmdQuoteStyle, RmdQuotedText, RmdStyleFontCallback, RmdTextHeading, RmdTextLink, RmdTextRange,
     RmdTextStyle, RmdThematicBreak, rmd_attributed_text_contents, rmd_attributed_text_create,
     rmd_attributed_text_free, rmd_layout_style_create, rmd_layout_style_free,
+};
+pub use collection::{
+    RMD_HORIZONTAL_ALIGNMENT_CENTER, RMD_HORIZONTAL_ALIGNMENT_LEADING,
+    RMD_HORIZONTAL_ALIGNMENT_TRAILING, RMD_SCROLL_POSITION_BOTTOM, RMD_SCROLL_POSITION_CENTER,
+    RMD_SCROLL_POSITION_TOP, RmdCollectionLayout, RmdCollectionLayoutChange,
+    RmdHorizontalAlignment, RmdItem, RmdItemPlace, RmdItemSize, RmdMargins, RmdScrollPosition,
+    RmdSection, RmdSectionPlace, RmdViewport, rmd_collection_layout_create,
+    rmd_collection_layout_far_items, rmd_collection_layout_free, rmd_collection_layout_items_in,
+    rmd_collection_layout_next_item, rmd_collection_layout_offset,
+    rmd_collection_layout_offset_of_item, rmd_collection_layout_place,
+    rmd_collection_layout_scroll, rmd_collection_layout_sections_in,
+    rmd_collection_layout_set_follows_end, rmd_collection_layout_set_needs_layout,
+    rmd_collection_layout_set_sections, rmd_collection_layout_set_sizes,
+    rmd_collection_layout_set_viewport,
 };
 pub use document::{
     RMD_CARD_CODE, RMD_CARD_FORMULA, RMD_CARD_NONE, RMD_CARD_TABLE, RMD_CODE_EVENT_CLOSED,

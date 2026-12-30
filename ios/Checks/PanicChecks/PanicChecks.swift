@@ -46,7 +46,7 @@ enum PanicChecks {
             + [formulaAccessibilitySpokenForm(), formulaAccessibilityText()]
             + [formulaAccessibilityFree(), textCounts()]
             + [tableMeasuresContents()]
-            + documentLayoutChecks()
+            + documentLayoutChecks() + collectionLayoutChecks()
     }
 
     private typealias ParserCall = (OpaquePointer?, inout OpaquePointer?) -> RmdStatus

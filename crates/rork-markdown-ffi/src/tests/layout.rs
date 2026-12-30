@@ -10,6 +10,7 @@ use rork_markdown_layout::display_list::{HEADER_LENGTH, LINE_LENGTH, RUN_LENGTH}
 use super::*;
 
 mod block_text;
+mod collection;
 mod document;
 mod formulas;
 mod fragment;
