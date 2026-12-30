@@ -79,7 +79,7 @@ The sample documents are invented, and their links point only to example.com.
 
 `StreamingDocument.swift` is the example that the overview of the DocC documentation quotes and the README links to. It is a file of the app so that it always compiles. A change to it goes into the overview as well.
 
-The demo app for Android in `android/demo` shows a `MarkdownView` in a `ScrollView`, with texts that show whole or in pieces, in the look of the theme or in a style with typefaces, sizes and colors of its own. `make demo-android` builds it in Release, where R8 shrinks it as in an app from a store, and installs it on every device and emulator that adb finds. On Android 10 and 11, where the view draws no text yet, the app says so above it. A button opens the same texts as the rows of a `LazyColumn`, for the composable of the library.
+The demo app for Android in `android/demo` shows a `MarkdownView` in a `ScrollView`, with texts that show whole or in pieces, in the look of the theme or in a style with typefaces, sizes and colors of its own. `make demo-android` builds it in Release, where R8 shrinks it as in an app from a store, and installs it on every device and emulator that adb finds. A button opens the same texts as the rows of a `LazyColumn`, for the composable of the library.
 
 ## Benchmarks
 
@@ -193,7 +193,7 @@ The benchmark app's `core-appends` scenario streams the same documents on a phon
 
 ### The benchmark app for Android
 
-`make benchmark-android` measures the Android library on a phone. It builds the app in `android/benchmark` in Release, where R8 shrinks it as in an app from a store, and runs `android/scripts/benchmark.sh`. The script installs the app, starts it and prints one `BENCHMARK` line of JSON for each result. At the end it removes the app again, also when the run fails. `ANDROID_SERIAL` names the phone when adb finds more than one device. The phone needs Android 12 or later, because the view draws no text on earlier versions. It has to stay unlocked, and nobody may touch its screen during the run.
+`make benchmark-android` measures the Android library on a phone. It builds the app in `android/benchmark` in Release, where R8 shrinks it as in an app from a store, and runs `android/scripts/benchmark.sh`. The script installs the app, starts it and prints one `BENCHMARK` line of JSON for each result. At the end it removes the app again, also when the run fails. `ANDROID_SERIAL` names the phone when adb finds more than one device. The phone needs Android 12 or later, because earlier versions do not tell the app the deadline of a frame. It has to stay unlocked, and nobody may touch its screen during the run.
 
 The app measures these groups in this order.
 

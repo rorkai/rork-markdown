@@ -9,6 +9,9 @@ use std::ptr;
 /// The protection of memory that a program only reads.
 pub const PROT_READ: c_int = 1;
 
+/// The protection of memory that a program also changes, together with [`PROT_READ`].
+pub const PROT_WRITE: c_int = 2;
+
 /// The flag for a mapping whose changes no other program sees.
 pub const MAP_PRIVATE: c_int = 2;
 

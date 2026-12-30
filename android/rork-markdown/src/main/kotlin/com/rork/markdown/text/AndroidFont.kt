@@ -50,6 +50,11 @@ internal class AndroidFont private constructor(
             .build()
     }
 
+    /** The typeface to draw glyphs with as [GlyphFonts] does, or `null` for a font of the app. */
+    val glyphs: Typeface? by lazy {
+        file?.let { GlyphFonts.typeface(it.path, collectionIndex, axes) }
+    }
+
     /**
      * Writes the font for the core, which gives it back to [read].
      *

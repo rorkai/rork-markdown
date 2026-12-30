@@ -23,18 +23,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import org.junit.Assume.assumeTrue
-import org.junit.Before
 
 /** Scrolls tables that are wider than the text around them with a finger. */
 internal class TableCardsTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private var time = SystemClock.uptimeMillis()
     private var downTime = time
-
-    @Before
-    fun skipVersionsWithoutText() {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-    }
 
     /**
      * The steps of a slow finger are shorter than what a scrolling view waits for. Those of a fast
@@ -319,6 +313,7 @@ internal class TableCardsTest {
      */
     @Test
     fun aDragPastTheEndStretchesTheTableUntilTheFingerLetsGo() = withAnimations {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
         val longTable = TABLE.trimEnd() + "\n| Local | 7 | 19:10 | 20:02 | 21 | Yes |".repeat(400)
         for ((table, direction) in listOf(TABLE to 1, ARABIC_TABLE to -1, longTable to 1)) {
             val view = viewOf(table)
@@ -397,6 +392,7 @@ internal class TableCardsTest {
      */
     @Test
     fun theHighlightStretchesWithTheTable() = withAnimations {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
         val view = viewOf(TABLE)
         TestScreen(view).use { screen ->
             fun highlight(): List<Int> {

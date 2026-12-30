@@ -1,6 +1,5 @@
 package com.example.markdown.demo
 
-import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -23,8 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import com.rork.markdown.MarkdownContentTransition
@@ -99,15 +95,6 @@ private fun DocumentList(documents: List<MarkdownDocument>, isFromEnd: Boolean) 
         reverseLayout = isFromEnd,
         verticalArrangement = Arrangement.spacedBy(48.dp),
     ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            item {
-                BasicText(
-                    text = stringResource(R.string.no_text_yet),
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    style = TextStyle(colorResource(R.color.ink)),
-                )
-            }
-        }
         items(if (isFromEnd) documents.asReversed() else documents) { document ->
             Markdown(
                 document = document,

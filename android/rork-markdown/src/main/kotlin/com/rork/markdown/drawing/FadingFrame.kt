@@ -1,9 +1,7 @@
 package com.rork.markdown.drawing
 
-import android.annotation.TargetApi
 import android.graphics.Canvas
 import android.graphics.Rect
-import android.os.Build
 import android.view.animation.PathInterpolator
 import com.rork.markdown.drawing.Drawing.Layer
 import com.rork.markdown.images.PlacedImage
@@ -14,7 +12,6 @@ import com.rork.markdown.images.PlacedImage
  * @param pieces What the frames before recorded of the same parts.
  * @param now The time of the frame in seconds.
  */
-@TargetApi(Build.VERSION_CODES.S)
 internal class FadingFrame(
     private val parts: FadingParts,
     private val pieces: FadingPieces,

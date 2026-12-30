@@ -7,7 +7,6 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.os.SystemClock
 import android.util.Size
 import android.view.MotionEvent
@@ -22,8 +21,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
-import org.junit.Assume.assumeTrue
-import org.junit.Before
 
 /** Boxes that take the shape of a picture, whose size nobody knows until it is there. */
 internal class ImageShapesTest {
@@ -31,9 +28,6 @@ internal class ImageShapesTest {
     private val workers = TestWorkers()
 
     /** The view draws nothing before Android 12. */
-    @Before
-    fun requireDrawing() = assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-
     @Test
     fun aBoxTakesTheShapeOfItsPicture() {
         loader.sizes["known"] = Size(50, 40)

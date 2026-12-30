@@ -1,31 +1,51 @@
 package com.rork.markdown.drawing
 
-import android.annotation.TargetApi
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.os.Build
 import com.rork.markdown.text.AndroidFont
 import com.rork.markdown.text.FontState
+import com.rork.markdown.text.GlyphFonts
+import com.rork.markdown.text.MathFont
 import java.nio.ByteBuffer
 
-/** Draws what a [Drawing] holds. */
-@TargetApi(Build.VERSION_CODES.S)
-internal class DrawingPlayer(private val fonts: FontState, private val colors: DocumentColors) {
+/**
+ * Draws what a [Drawing] holds.
+ *
+ * @param drawsText Whether it draws each glyph as a text of one character of [GlyphFonts], because
+ *   the canvas takes glyphs only from Android 12 on. Both ways give the same pixels.
+ */
+internal class DrawingPlayer(
+    private val fonts: FontState,
+    private val colors: DocumentColors,
+    private val drawsText: Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.S,
+) {
+    /** With linear metrics, Android leaves out the hints of a font for a text, but not for a glyph. */
     private val glyphPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG)
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply { isLinearText = !drawsText }
     private val shapePaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         }
     private val uprightLinePaint = Paint()
+    private val character = CharArray(2)
 
-    /** Draws a layer, whose bytes go from the position of the buffer to its end. */
-    fun draw(drawing: ByteBuffer, canvas: Canvas) {
+    /**
+     * Draws a layer, whose bytes go from the position of the buffer to its end.
+     *
+     * A window does not wait for the font of formulas on Android 10 and 11, so that the text around
+     * them shows at once. A picture waits, because nothing draws it again.
+     *
+     * @return Whether everything is drawn. If not, [MathFont.openGlyphs] tells when the formulas can
+     *   follow.
+     */
+    fun draw(drawing: ByteBuffer, canvas: Canvas): Boolean {
+        var isWhole = true
         while (drawing.hasRemaining()) {
             when (val kind = drawing.getInt()) {
-                GLYPHS -> drawGlyphs(drawing, canvas)
+                GLYPHS -> if (!drawGlyphs(drawing, canvas)) isWhole = false
                 RECTANGLE -> drawRectangle(drawing, canvas)
                 LINE -> drawLine(drawing, canvas)
                 UPRIGHT_LINES -> drawUprightLines(drawing, canvas)
@@ -33,9 +53,11 @@ internal class DrawingPlayer(private val fonts: FontState, private val colors: D
                 else -> error("The core drew something of the unknown kind $kind.")
             }
         }
+        return isWhole
     }
 
-    private fun drawGlyphs(drawing: ByteBuffer, canvas: Canvas) {
+    /** Draws the glyphs of one font, and returns whether the font was there. */
+    private fun drawGlyphs(drawing: ByteBuffer, canvas: Canvas): Boolean {
         glyphPaint.color = colors[drawing.getInt()]
         val font = fonts.font(drawing.getInt())
         val count = drawing.getInt()
@@ -45,7 +67,19 @@ internal class DrawingPlayer(private val fonts: FontState, private val colors: D
         glyphPaint.hinting = if (font.font == null) Paint.HINTING_OFF else Paint.HINTING_ON
         glyphPaint.isFakeBoldText = font.font?.isMadeBolder == true
         glyphPaint.textSkewX = if (font.font?.isSlanted == true) AndroidFont.SLANT else 0f
-        canvas.drawGlyphs(ids, 0, places, 0, count, font.opened, glyphPaint)
+        if (!drawsText && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            canvas.drawGlyphs(ids, 0, places, 0, count, font.opened, glyphPaint)
+            return true
+        }
+        if (font.font == null && canvas.isHardwareAccelerated && !MathFont.hasGlyphs) return false
+        glyphPaint.typeface = font.glyphs ?: return true
+        for (index in ids.indices) {
+            Character.toChars(GlyphFonts.FIRST_CHARACTER + ids[index], character, 0)
+            val x = places[2 * index]
+            val y = places[2 * index + 1]
+            canvas.drawTextRun(character, 0, 2, 0, 2, x, y, false, glyphPaint)
+        }
+        return true
     }
 
     private fun drawRectangle(drawing: ByteBuffer, canvas: Canvas) {

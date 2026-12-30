@@ -40,11 +40,6 @@ import org.junit.Before
 
 /** Selections with a finger, whose text has blue letters and a yellow highlight. */
 internal class TextSelectionTest {
-    @Before
-    fun skipVersionsWithoutText() {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-    }
-
     @Test
     fun aLongPressSelectsAWordAndTheFingerGoesOnByWords() {
         val view = viewInWindow("One two three\n\nfour five")

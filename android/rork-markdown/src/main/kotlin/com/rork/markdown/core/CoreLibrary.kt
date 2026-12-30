@@ -16,7 +16,9 @@ import com.rork.markdown.selection.scrolledCards
 import com.rork.markdown.text.AndroidFont
 import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
+import com.rork.markdown.text.GlyphFonts
 import com.rork.markdown.touch.TouchedLink
+import java.nio.ByteBuffer
 
 /**
  * The functions of the Rust core.
@@ -57,6 +59,9 @@ internal object CoreLibrary {
         languages: ByteArray,
         text: ByteArray,
     ): ByteArray
+
+    /** Returns the file of a font whose glyphs have characters of their own, for [GlyphFonts]. */
+    external fun glyphFont(path: ByteArray, index: Int): ByteBuffer?
 
     external fun fontStateCreate(languages: ByteArray): Long
 

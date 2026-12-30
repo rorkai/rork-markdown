@@ -1,13 +1,11 @@
 package com.rork.markdown
 
-import android.os.Build
 import android.util.DisplayMetrics
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import org.junit.Assume.assumeTrue
 
 internal class MarkdownDocumentTest {
     /**
@@ -93,7 +91,6 @@ internal class MarkdownDocumentTest {
     /** Looks at the border of the table, which is as wide as its columns. */
     @Test
     fun aColumnGrowsInStepsOfTheSameSizeAtEveryDensity() = onMainThread {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
         val padding = 2 * 12 * 3
         val step = 8 * 3
         val widths = (1..16).map { length ->

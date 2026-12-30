@@ -9,7 +9,7 @@ This document holds the standards that every change meets. It records what is se
 - Text keeps the platform's selection, Dynamic Type and accessibility.
 - A code block of thousands of lines scrolls without stalling the main thread.
 - TeX math is typeset in place, next to the text around it.
-- Every platform shares the core, so a document reads the same on all of them. iOS has the only complete renderer today. The one for Android draws text on Android 12 and later, and renderers for the web and the desktop are planned.
+- Every platform shares the core, so a document reads the same on all of them. iOS has the only complete renderer today. The one for Android still lacks parts of it, and renderers for the web and the desktop are planned.
 
 ## Language and platform
 

@@ -448,7 +448,11 @@ The drawing of a document on Android does not keep its lines, but the places of 
 
 ## Drawing on Android
 
-A `MarkdownView` draws single glyphs, which the `Canvas` of Android can do from version 12 on. On Android 10 and 11 the view takes the room that the text needs and stays empty for now.
+A `MarkdownView` draws single glyphs at the places that the core gives them. The `Canvas` of Android takes glyphs only from version 12 on, and before that nothing but text. On Android 10 and 11 the view therefore draws each glyph as a text of one character, from a font in which every glyph has a character of its own. U+F0000 stands for the first glyph, the character after it for the second one, and so on. The core makes this font from the file of the real one, which it maps into memory once more, and writes only over the table of characters and the lengths of two others. The system copies the pages that change and leaves the rest in the file, so the 20 MB of the Chinese font take a few pages of memory. Android draws such a character with the hints of its font, as it draws a glyph, so both ways give the same pixels.
+
+A frame on Android 10 and 11 does not wait for this font of the formulas, which come out of the assets of the app. The text around them shows first, and they follow as soon as another thread has opened the font.
+
+Two things differ on these versions. They do not tell which font a typeface has, so a font of the app shows as the sans-serif font of the system. A table or a line of code stops at its end where later versions stretch it, because Android has that effect only since version 12.
 
 The Android crate turns the lines of a [fragment](#text-elements-and-layout-fragments) into a list of glyphs, rectangles and lines, and Kotlin draws that list into a `RenderNode`. The system keeps what is in a node, so when the text grows, the view draws only the fragments that are new or changed.
 
@@ -562,7 +566,9 @@ The core also finds where a screen reader stops and what it reads there, so that
 
 The files in `fixtures/accessibility` hold what a screen reader reads in each short document, so that each platform can check itself against them.
 
-The Android library gives TalkBack one node for each part, with the nodes of a list or a table inside that of the list or the table. TalkBack then tells the place of an item, the header of a cell and the state of a task in its own words. The library adds only the words "Link", "Blockquote" and "Copied", which is the state of a button above code while it shows a check mark. It leaves out the bullet of an item, which TalkBack would read before its place. Nothing runs until TalkBack asks for a node. The view tells it of changes at most ten times in a second while text arrives. TalkBack cannot select text in the view, so "Copy" and the entries that the app adds to the menu of selected text are custom actions of each part with a text of its own. The app's action gets that text as if the reader had selected it. A link in a sentence has none of them, because the part with the sentence does.
+The Android library gives TalkBack one node for each part, with the nodes of a list or a table inside that of the list or the table. TalkBack then tells the place of an item, the header of a cell and the state of a task in its own words. The library adds only the words "Link", "Blockquote" and "Copied", which is the state of a button above code while it shows a check mark. A node has no state on Android 10, so there "Copied" goes after the words of the button. It leaves out the bullet of an item, which TalkBack would read before its place. Nothing runs until TalkBack asks for a node. The view tells it of changes at most ten times in a second while text arrives. TalkBack cannot select text in the view, so "Copy" and the entries that the app adds to the menu of selected text are custom actions of each part with a text of its own. The app's action gets that text as if the reader had selected it. A link in a sentence has none of them, because the part with the sentence does.
+
+Android draws a frame around the node with the focus, but only when the window draws again. The view therefore asks for a frame each time the focus moves.
 
 Two things follow from how Android treats nodes (TalkBack 15 on Android 15, 2026-12-29). A node outside the window counts as unseen, and TalkBack leaves it out. A cell that its table scrolled away therefore has a narrow place at the edge of the table, and the table scrolls to it once it has the focus. A node also compares each new child with all others, so a document, a list or a table with more than 200 of them has sections in between, which say nothing.
 

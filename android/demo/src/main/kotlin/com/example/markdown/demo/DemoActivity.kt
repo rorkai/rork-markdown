@@ -2,7 +2,6 @@ package com.example.markdown.demo
 
 import android.app.Activity
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -10,7 +9,6 @@ import android.widget.Button
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
 import android.widget.Toast
 import com.rork.markdown.MarkdownContentTransition
 import com.rork.markdown.MarkdownDocument
@@ -60,12 +58,6 @@ class DemoActivity : Activity() {
         }
         val content = LinearLayout(this)
         content.orientation = LinearLayout.VERTICAL
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            val notice = TextView(this)
-            notice.setText(R.string.no_text_yet)
-            notice.setPadding(margin, margin, margin, 0)
-            content.addView(notice)
-        }
         content.addView(view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         val scrollView = ScrollView(this)
         scrollView.addView(content)

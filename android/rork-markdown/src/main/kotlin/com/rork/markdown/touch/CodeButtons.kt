@@ -1,7 +1,6 @@
 package com.rork.markdown.touch
 
 import android.animation.ValueAnimator
-import android.annotation.TargetApi
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
@@ -108,7 +107,6 @@ internal class CodeButtons(private val view: MarkdownView) {
      *
      * @param fades How much of the new content shows, or `null` when all of it does.
      */
-    @TargetApi(Build.VERSION_CODES.S)
     fun draw(heights: Heights, player: DrawingPlayer, fades: FadingFrame?, canvas: Canvas) {
         val rows = rows(heights) ?: return
         val now = SystemClock.uptimeMillis()

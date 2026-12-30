@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.RectF
-import android.os.Build
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -21,16 +20,9 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import org.junit.Assume.assumeTrue
-import org.junit.Before
 
 /** The row above code, with the name of its language and the button that copies it. */
 internal class CodeButtonsTest {
-    @Before
-    fun skipVersionsWithoutText() {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-    }
-
     @Test
     fun aTapOnTheButtonCopiesTheCodeAndShowsACheckMarkForAWhile() {
         lateinit var view: MarkdownView
@@ -103,7 +95,8 @@ internal class CodeButtonsTest {
                 return view.frame(view.row().symbol).apply { offset(left, top) }
             }
             screen.frame {
-                val bar = window.rootWindowInsets.getInsets(WindowInsets.Type.systemBars()).bottom
+                @Suppress("DEPRECATION")
+                val bar = window.rootWindowInsets.systemWindowInsetBottom
                 screen.scrollView.scrollTo(0, symbol().bottom + 20 - (window.height - bar))
             }
             val colors = screen.pictureOf(window).pixelsIn(screen.onScreen(::symbol))
