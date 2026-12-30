@@ -56,8 +56,8 @@ final class TextTouch: UIGestureRecognizer {
         guard touch != nil, let text, let textView, let finger = textView.point(on: text) else {
             return point
         }
-        let place = textView.convert(point, to: nil)
-        return CGPoint(x: finger.x + place.x - start.x, y: finger.y + place.y - start.y)
+        let start = textView.convert(start, from: nil)
+        return CGPoint(x: finger.x + point.x - start.x, y: finger.y + point.y - start.y)
     }
 
     /// Whether the view waits to become the first responder, and another view still is.
@@ -91,7 +91,7 @@ final class TextTouch: UIGestureRecognizer {
             return
         }
         isWaiting = false
-        if textView.selectedTextRange != nil {
+        if textView.selectedTextRange?.isEmpty == false {
             _ = textView.becomeFirstResponder()
         }
     }

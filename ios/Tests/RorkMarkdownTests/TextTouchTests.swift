@@ -162,6 +162,11 @@ private func pressSelectsTheWordOfTheFinger(in view: TextView) async throws {
     #expect(try pressed.word() == "rain")
     #expect(try pressed.word(movedBy: 40) == "gauge")
 
+    pressed.scrollView.transform = CGAffineTransform(scaleX: 2, y: 2)
+    #expect(try pressed.word(movedBy: 40) == "rain")
+    #expect(try pressed.word(movedBy: 80) == "gauge")
+    pressed.scrollView.transform = .identity
+
     let earlier = try pressed.place(of: "rain")
     await pressed.change(table, to: table + "\n| a longer first cell | d |")
     #expect(try pressed.place(of: "rain").x > earlier.x + 60)
@@ -277,6 +282,12 @@ private func viewTellsWhetherItIsTheFirstResponder(in view: TextView) async thro
     canceled.endSelecting()
     await Task.yield()
     #expect(!canceled.view.isFirstResponder)
+    #expect(canceled.field.isFirstResponder)
+    canceled.beginSelecting()
+    let start = canceled.view.beginningOfDocument
+    canceled.view.selectedTextRange = canceled.view.textRange(from: start, to: start)
+    canceled.endSelecting()
+    await Task.yield()
     #expect(canceled.field.isFirstResponder)
     canceled.beginSelecting()
     try canceled.selectWord()
