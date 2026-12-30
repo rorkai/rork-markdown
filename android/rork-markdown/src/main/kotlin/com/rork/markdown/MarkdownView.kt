@@ -474,7 +474,10 @@ public class MarkdownView @JvmOverloads constructor(
      *
      * The view copies the list. An open menu runs the actions of the newest list, and it changes only
      * when a title does. Android then lays the toolbar out again, which closes the list of entries that
-     * had no room in it. TalkBack does not offer the entries yet.
+     * had no room in it.
+     *
+     * TalkBack cannot select text in the view. It offers the first 16 entries in its menu of actions
+     * instead, for each part that has the action "Copy". The action then gets the text of that part.
      */
     public var selectionActions: List<MarkdownSelectionAction>
         get() {
@@ -484,6 +487,7 @@ public class MarkdownView @JvmOverloads constructor(
         set(value) {
             checkMainThread()
             textSelection.actions = value
+            textNodes?.onActionsChanged()
         }
 
     /**

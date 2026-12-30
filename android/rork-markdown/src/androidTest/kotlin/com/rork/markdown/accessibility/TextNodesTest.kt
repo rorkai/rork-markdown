@@ -18,6 +18,8 @@ import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownImage
 import com.rork.markdown.MarkdownImageLoader
 import com.rork.markdown.MarkdownImageTarget
+import com.rork.markdown.MarkdownSelection
+import com.rork.markdown.MarkdownSelectionAction
 import com.rork.markdown.MarkdownTask
 import com.rork.markdown.MarkdownView
 import com.rork.markdown.R
@@ -216,6 +218,44 @@ internal class TextNodesTest {
             screen.waitUntil { !screen.stops()[0].canCopy }
             assertFalse(stops[0].performAction(R.id.markdown_copy))
         }
+    }
+
+    @Test
+    fun theActionsOfTheAppGetTheTextOfAStop() {
+        val chosen = mutableListOf<Pair<String, MarkdownSelection>>()
+        fun action(title: String, name: String = title) =
+            MarkdownSelectionAction(title) { chosen += name to it }
+        val view = viewInWindow("One **two** [three](/three)")
+        TestScreen(view).use { screen ->
+            screen.onScreen { view.selectionActions = listOf(action("Quote"), action("Reply")) }
+            screen.waitUntil { screen.stops()[0].actionOf("Reply") != null }
+            val (sentence, link) = screen.stops()
+            assertNull(link.actionOf("Quote"))
+
+            val quote = checkNotNull(sentence.actionOf("Quote"))
+            val reply = checkNotNull(sentence.actionOf("Reply"))
+            screen.onScreen { view.selectionActions = listOf(action("Reply", "newest"), action("Ask")) }
+            assertFalse(sentence.performAction(quote), "An action that is gone ran another one.")
+            assertTrue(sentence.performAction(reply))
+            val selection = MarkdownSelection("One two three", "One **two** [three](/three)")
+            assertEquals(listOf("newest" to selection), chosen)
+
+            screen.waitUntil { screen.stops()[0].actionOf("Ask") != null }
+            screen.onScreen { view.isTextSelectable = false }
+            assertFalse(sentence.performAction(reply))
+        }
+    }
+
+    @Test
+    fun theIdOfAnActionThatIsGoneNamesNoOther() {
+        val ids = ActionIds()
+        fun follow(titles: List<String>) = ids.follow(titles.map { MarkdownSelectionAction(it) {} })
+        val titles = List(ActionIds.MOST_ACTIONS) { "Action $it" }
+        follow(titles)
+        val gone = ids.ids.last()
+        follow(listOf("New") + titles.dropLast(1))
+        assertEquals(ActionIds.MOST_ACTIONS, ids.ids.toSet().size)
+        assertFalse(gone in ids.ids)
     }
 
     @Test
@@ -606,6 +646,10 @@ private val AccessibilityNodeInfo.words: String
 
 private val AccessibilityNodeInfo.canCopy: Boolean
     get() = actionList.any { it.id == R.id.markdown_copy }
+
+/** Returns the id of the action with a title, or `null` when the node does not offer it. */
+private fun AccessibilityNodeInfo.actionOf(title: String): Int? =
+    actionList.find { it.label == title }?.id
 
 private fun TestScreen<*>.focusedText(): String? =
     scrollNode().findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)?.words
