@@ -723,12 +723,11 @@ package final class DocumentLayout {
         RecentBlockLayouts.Conditions(width: width, style: style, imageRenderer: imageRenderer)
     }
 
-    /// Whether a layout job runs or a block waits for one.
+    /// Whether a block waits for the next layout job.
     ///
-    /// The document reports another change once the job ends.
-    var awaitsJob: Bool {
-        isPerformingLayout || state.needs_job
-    }
+    /// The document reports another change once the block has its lines, or earlier if a new text,
+    /// width or style comes first.
+    var awaitsJob: Bool { state.needs_job }
 
     /// Whether no layout job, highlighter call or build for a renderer runs or waits.
     var isIdle: Bool {

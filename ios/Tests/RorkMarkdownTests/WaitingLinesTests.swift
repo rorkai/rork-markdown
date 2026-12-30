@@ -41,13 +41,21 @@ struct WaitingLinesTests {
         #expect(streamed.surface.layer.needsLayout())
     }
 
-    @Test("A new code block that a renderer draws asks for a layout pass at once")
+    @Test("A new code block that a renderer draws asks for a layout pass while an earlier job ends")
     func codeOfRendererAsksAtOnce() async throws {
-        let text = "Take the path along the lake"
+        let jobs = HeldJobs(isHolding: false)
         let streamed = try await StreamedView(
-            text: text,
-            renderers: [CodeBlockRenderer(PlainCodeRenderer())]
+            text: "Take the path along the lake",
+            renderers: [CodeBlockRenderer(PlainCodeRenderer())],
+            jobs: jobs
         )
+        jobs.isHolding = true
+        streamed.document.update(text: "Follow the road along the river", isComplete: false)
+        jobs.startNext()
+        let text = "Stay at the mill"
+        streamed.document.update(text: text, isComplete: false)
+        CATransaction.flush()
+
         streamed.document.update(text: text + "\n\n```swift\nlet mill = 1", isComplete: false)
         #expect(streamed.surface.layer.needsLayout())
     }
@@ -63,15 +71,24 @@ private struct PlainCodeRenderer: MarkdownStreamingCodeBlockRenderer {
 /// A view that shows a document whose text has not ended.
 @MainActor
 private struct StreamedView {
-    let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
+    let document: DocumentStorage
     let surface: MarkdownSurfaceView
     private let window: UIWindow
 
-    init(text: String, renderers: [CodeBlockRenderer] = []) async throws {
+    init(
+        text: String,
+        renderers: [CodeBlockRenderer] = [],
+        jobs: HeldJobs = HeldJobs(isHolding: false)
+    ) async throws {
+        document = DocumentStorage(
+            width: LayoutSample.width,
+            style: TextSize.standard.style,
+            schedule: { jobs.schedule($0) }
+        )
+        document.layout.codeBlockRenderers = renderers
         window = try makeWindow()
         surface = MarkdownSurfaceView(frame: window.bounds)
         surface.layout = document.layout
-        document.layout.codeBlockRenderers = renderers
         window.addSubview(surface)
         window.isHidden = false
         document.update(text: text, isComplete: false)
