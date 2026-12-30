@@ -314,6 +314,20 @@ func readerFollowsTheEndAsARowAboveGrowsAndContentComesBelow(addsRow: Bool) asyn
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
 }
 
+/// The row is not on screen, but the rows on screen stay in place as the list moves its offset for it.
+@MainActor
+@Test("A reader follows the end of an answer as a row far above grows and a footer comes below")
+func readerFollowsTheEndAsARowFarAboveGrowsAndAFooterComesBelow() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    await list.stream(titled(16))
+    list.grow([0: 44], addingBelow: 52)
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+
+    await list.stream(titled(24))
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
 @MainActor
 @Test("A reader who scrolls away from the end of a collection view stays there as rows grow")
 func readerWhoLeftTheEndStaysAsRowsGrow() async throws {
@@ -1556,6 +1570,19 @@ func readerKeepsTheirTextWhenARowGetsButtonsWhileItMoves() async throws {
     #expect(abs(list.distanceOfDocumentFromTop - distance) < 1)
 }
 
+/// The offset is past the old end then, because the content takes its new size only afterwards.
+@MainActor
+@Test("An app that scrolls to the top of a row that just got long gets there")
+func appScrollsPastTheOldEndToALongRow() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    await list.stream(titled(16))
+    let offset = list.scrollToTop(ofRow: 3, afterItGrowsBy: 1_000)
+    try #require(offset > list.end + 1)
+    list.grow([:], andMoveOffsetBy: 0)
+    #expect(list.view.contentOffset.y == offset)
+}
+
 /// The list moves to the end of its estimates, and then puts its rows back where they were on screen.
 @MainActor
 @Test("A reader at the end stays there when a list estimates a row and learns a larger height")
@@ -2142,6 +2169,15 @@ private final class ListWithRowsAroundADocument {
         offsetToRestore = putsOffsetBack ? view.contentOffset.y : nil
         layout.invalidateLayout(with: context)
         window.layoutIfNeeded()
+    }
+
+    /// Makes a row taller and scrolls to its top before the content has its new size.
+    ///
+    /// - Returns: The content offset after the scroll.
+    func scrollToTop(ofRow row: Int, afterItGrowsBy growth: CGFloat) -> CGFloat {
+        layout.heights[row] += growth
+        view.contentOffset.y = layout.top(ofRow: row)
+        return view.contentOffset.y
     }
 
     /// Takes points from the height of the last row, and moves the offset to the new end before the
