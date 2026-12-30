@@ -33,6 +33,37 @@ package final class MarkdownScrollView: UIScrollView {
     /// The queue that prepares the items near the screen, and what the documents do in idle time.
     package var idleQueue = IdleQueue.main
 
+    /// Whether the reader can select the text of the documents.
+    ///
+    /// One selection can go over several items.
+    package var isSelectable = false {
+        didSet {
+            guard isSelectable != oldValue else {
+                return
+            }
+            for view in documentViews.values {
+                view.touchView = isSelectable ? self : nil
+            }
+            if isSelectable {
+                let interaction = UITextInteraction(for: .nonEditable)
+                interaction.textInput = self
+                interaction.delegate = self
+                addInteraction(interaction)
+                addInteraction(editMenu)
+                textInteraction = interaction
+                handleDrag = HandleDrag(self)
+            } else if let textInteraction {
+                removeInteraction(textInteraction)
+                self.textInteraction = nil
+                isInTextInteraction = false
+                removeInteraction(editMenu)
+                handleDrag?.remove()
+                handleDrag = nil
+                _ = resignFirstResponder()
+            }
+        }
+    }
+
     let layout = CoreCollectionLayout()
 
     /// The numbers that the core knows the items by.
@@ -43,7 +74,10 @@ package final class MarkdownScrollView: UIScrollView {
     private var latestNumber: UInt64 = 0
 
     /// The items by their numbers.
-    private var items: [UInt64: Item] = [:]
+    private(set) var items: [UInt64: Item] = [:]
+
+    /// The numbers of the items from top to bottom.
+    private(set) var order: [UInt64] = []
 
     /// The configurations that gave the documents their looks, by the numbers of the items.
     private var configurations: [UInt64: MarkdownView.Configuration] = [:]
@@ -51,11 +85,14 @@ package final class MarkdownScrollView: UIScrollView {
     /// The backgrounds of the sections that have one, by the numbers of the sections.
     private var backgrounds: [UInt64: UIBackgroundConfiguration] = [:]
 
+    /// The colors of the highlight in the sections that have their own, by their numbers.
+    private(set) var highlightColors: [UInt64: UIColor] = [:]
+
     /// The items of sections that are as wide as the widest line in them.
     private var huggedItems: Set<UInt64> = []
 
     /// The views of the documents on the screen.
-    private var documentViews: [UInt64: MarkdownSurfaceView] = [:]
+    private(set) var documentViews: [UInt64: MarkdownSurfaceView] = [:]
 
     /// The items whose documents came since the view last gave its documents their widths.
     private var newDocuments: Set<UInt64> = []
@@ -92,13 +129,50 @@ package final class MarkdownScrollView: UIScrollView {
     /// Any other one comes from a scroll.
     private var knownOffset: CGFloat = 0
 
-    /// Whether a finger holds the content, so that a reader at the end does not follow it.
+    /// Whether a finger holds the content or an end of the selection, so that a reader at the end does
+    /// not follow it.
     private var isHeld = false
 
     /// Whether the first items on the screen have their sizes.
     ///
     /// Until then all of them can fit on the screen, where the reader would count as one at the end.
     private var hasOpened = false
+
+    private var textInteraction: UITextInteraction?
+    private var handleDrag: HandleDrag?
+    private(set) lazy var editMenu = UIEditMenuInteraction(delegate: self)
+
+    /// Whether a gesture of UIKit selects text, which keeps the new range to itself until it ends.
+    var isInTextInteraction = false
+
+    /// The object that UIKit tells when the selection changes.
+    package weak var inputDelegate: (any UITextInputDelegate)?
+
+    package private(set) lazy var tokenizer: any UITextInputTokenizer = CollectionTokenizer(self)
+
+    /// Whether the selected text moved or changed since the latest layout pass.
+    var needsSelectionLayout = false
+
+    /// The part of the view that the latest rectangles of the selection cover.
+    var selectionArea = CGRect.null
+
+    /// The latest rectangles of the selection near the screen, by the items that they lie in.
+    var knownSelectionRects: [UInt64: KnownSelectionRects] = [:]
+
+    /// The selection that the view drew last, with its rectangles near the screen.
+    var shownSelection:
+        (selection: CoreCollectionLayout.Selection, rects: [CollectionSelectionRect])?
+
+    let highlight = SelectionHighlightView()
+
+    /// Whether UIKit draws ``shownSelection`` now.
+    var isUpdatingSelectionDisplay = false
+
+    /// Whether UIKit asks which entries the menu gets.
+    var isCheckingMenu = false
+
+    /// The texts of the fragments with the ends of the selection, by the items that hold them.
+    var textsOfEnds: [UInt64: (start: FragmentText?, end: FragmentText?)] = [:]
 
     /// The height of all items after text below the screen grew, until the scroll view needs it.
     private var laterContentHeight: CGFloat?
@@ -166,6 +240,7 @@ package final class MarkdownScrollView: UIScrollView {
             layout.setFollowsEnd(false)
         }
         let earlierHuggedItems = huggedItems
+        let hadSelection = layout.selection != nil
         let placed = takeSections(sections)
         for (number, item) in earlier {
             if case .view = item.content, case .view = items[number]?.content {
@@ -175,6 +250,9 @@ package final class MarkdownScrollView: UIScrollView {
         for (number, item) in earlier {
             if let document = item.content.document {
                 if document !== items[number]?.content.document {
+                    if items[number] != nil {
+                        endSelection(in: number)
+                    }
                     letGo(of: document, number)
                 }
             } else if items[number] == nil || items[number]?.content.document != nil {
@@ -184,12 +262,17 @@ package final class MarkdownScrollView: UIScrollView {
         takeDocuments(replacing: earlier)
         follow(layout.setSections(placed))
         for (number, item) in earlier where item.content.document != nil {
-            if case .view(_, let estimatedHeight) = items[number]?.content {
+            if case .view(_, let estimatedHeight, _) = items[number]?.content {
                 setHeight(ofViewIn: number, to: estimatedHeight)
                 layout.setNeedsLayout(true, of: number)
             }
         }
         updateDocuments(measuring: huggedItems.subtracting(earlierHuggedItems))
+        if hadSelection {
+            inputDelegate?.selectionWillChange(self)
+            selectionDidChange()
+            inputDelegate?.selectionDidChange(self)
+        }
     }
 
     /// Takes the documents of new items, also from another list that has them.
@@ -235,19 +318,21 @@ package final class MarkdownScrollView: UIScrollView {
         sectionNumbers = [:]
         items = [:]
         backgrounds = [:]
+        highlightColors = [:]
         huggedItems = []
         var placed: [CoreCollectionLayout.Section] = []
         for section in sections where sectionNumbers[section.id] == nil {
             let sectionNumber = earlierSectionNumbers[section.id] ?? nextNumber()
             sectionNumbers[section.id] = sectionNumber
             backgrounds[sectionNumber] = section.background
+            highlightColors[sectionNumber] = section.selectionHighlightColor
             var placedItems: [CoreCollectionLayout.Item] = []
             for item in section.items where numbers[item.id] == nil {
                 let number = earlierNumbers[item.id] ?? nextNumber()
                 numbers[item.id] = number
                 items[number] = item
                 var height: CGFloat = 0
-                if case .view(_, let estimatedHeight) = item.content {
+                if case .view(_, let estimatedHeight, _) = item.content {
                     height = inPixels(estimatedHeight)
                 }
                 placedItems.append(
@@ -274,6 +359,7 @@ package final class MarkdownScrollView: UIScrollView {
                 )
             )
         }
+        order = placed.flatMap { $0.items.map(\.id) }
         return placed
     }
 
@@ -334,6 +420,9 @@ package final class MarkdownScrollView: UIScrollView {
         }
         noteScroll()
         follow(layout.setSizes(sizes))
+        if layout.selection != nil {
+            setNeedsSelectionLayout()
+        }
         if opensAtEnd, !hasOpened {
             open()
             layout.scroll(to: .greatestFiniteMagnitude)
@@ -386,6 +475,7 @@ package final class MarkdownScrollView: UIScrollView {
         _ number: UInt64,
         movedBy shift: CGFloat
     ) {
+        keepSelection(afterChangeOf: number)
         if collectedShifts != nil {
             collectedShifts?[number, default: 0] += shift
             return
@@ -434,6 +524,11 @@ package final class MarkdownScrollView: UIScrollView {
         } else {
             follow(change)
         }
+        if let end = layout.selection?.end.item, let last = layout.place(of: end)?.index,
+            place.index <= last
+        {
+            setNeedsSelectionLayout()
+        }
     }
 
     private var pixelScale: CGFloat {
@@ -455,7 +550,7 @@ package final class MarkdownScrollView: UIScrollView {
     }
 
     /// Returns a frame whose left edge lies at a pixel, which the middle of the view need not do.
-    private func atPixels(_ frame: CGRect) -> CGRect {
+    func atPixels(_ frame: CGRect) -> CGRect {
         var frame = frame
         frame.origin.x = (frame.origin.x * pixelScale).rounded() / pixelScale
         return frame
@@ -496,8 +591,9 @@ package final class MarkdownScrollView: UIScrollView {
 
     /// Tells the layout where a scroll went since the last call.
     private func noteScroll() {
-        if isHeld != isTracking {
-            isHeld = isTracking
+        let isHeldNow = isTracking || isInTextInteraction || handleDrag?.isActive == true
+        if isHeld != isHeldNow {
+            isHeld = isHeldNow
             layout.setFollowsEnd(hasOpened && !isHeld)
         }
         if contentOffset.y != knownOffset {
@@ -572,12 +668,66 @@ package final class MarkdownScrollView: UIScrollView {
         for view in documentViews.values {
             view.updateAfterMove()
         }
+        updateSelectionDisplay()
     }
 
-    /// Gives the scroll view the latest height before a touch that can scroll it.
+    /// Has the next layout pass put the highlights and the handles where the selected text is then.
+    func setNeedsSelectionLayout() {
+        needsSelectionLayout = true
+        setNeedsLayout()
+    }
+
+    package override func tintColorDidChange() {
+        super.tintColorDidChange()
+        updateHighlightColor()
+    }
+
+    /// Leaves a finger on a handle to the gesture that moves the end of the selection.
+    package override func gestureRecognizerShouldBegin(
+        _ gestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        if handleDrag?.keepsTouch(from: gestureRecognizer) == true {
+            return false
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    /// Returns the view for a touch, which is this one over text that the reader can select and at a
+    /// handle of the selection.
+    ///
+    /// UIKit starts a selection only for a touch on the view of the text interaction, and not on a view
+    /// inside it (iOS 27.2, 2026-12-29). Touches on links, boxes of tasks, buttons and views of the app
+    /// go to those. A touch can also scroll the view, which gets its latest height first.
     package override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         showLaterContentHeight()
-        return super.hitTest(point, with: event)
+        let view = super.hitTest(point, with: event)
+        guard let view, view !== self, isSelectable else {
+            return view
+        }
+        if let document = view as? MarkdownSurfaceView, documentViews.values.contains(document),
+            !document.reactsToTouch(at: convert(point, to: document))
+        {
+            return self
+        }
+        return isAtHandle(point) ? self : view
+    }
+
+    /// Whether the view can become the first responder, which it can while the reader can select
+    /// its text.
+    package override var canBecomeFirstResponder: Bool {
+        isSelectable
+    }
+
+    /// Stops being the first responder and ends the selection.
+    package override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned, layout.selection != nil {
+            inputDelegate?.selectionWillChange(self)
+            layout.endSelection()
+            selectionDidChange()
+            inputDelegate?.selectionDidChange(self)
+        }
+        return resigned
     }
 
     /// Shows the backgrounds of the sections on the screen behind all other views.
@@ -634,7 +784,7 @@ package final class MarkdownScrollView: UIScrollView {
     private func showView(of number: UInt64) {
         switch items[number]?.content {
         case .document(let document, _): showDocument(document, of: number)
-        case .view(let configuration, _): showView(configuration, of: number)
+        case .view(let configuration, _, _): showView(configuration, of: number)
         case nil: break
         }
     }
@@ -681,6 +831,12 @@ package final class MarkdownScrollView: UIScrollView {
         view.watchesScrollView = false
         view.idleQueue = idleQueue
         view.appearance = document.appearance
+        view.touchView = isSelectable ? self : nil
+        view.onCardScroll = { [weak self] in
+            if let self, layout.selection != nil {
+                setNeedsSelectionLayout()
+            }
+        }
         place(view, of: number)
         add(view)
         view.document = document
@@ -699,11 +855,14 @@ package final class MarkdownScrollView: UIScrollView {
 
     /// Frees the lines of a document that is some screens away, which keeps its size and its text.
     ///
-    /// One that still grows keeps them, because it would need them again for its next text.
+    /// One that still grows keeps them, because it would need them again for its next text. So does one
+    /// with an end of the selection, which lies in one of the lines.
     private func discardLines(of document: MarkdownDocument, at place: CoreCollectionLayout.Place) {
         let near = bounds.insetBy(dx: 0, dy: -Self.screensWithLines * bounds.height)
         let isFar = place.frame.minY > near.maxY || place.frame.maxY < near.minY
-        guard isFar, document.isComplete, !document.isHeightEstimated else {
+        let ends = [layout.selection?.start.item, layout.selection?.end.item]
+        guard isFar, document.isComplete, !document.isHeightEstimated, !ends.contains(place.id)
+        else {
             return
         }
         documentsWithoutLines.insert(place.id)

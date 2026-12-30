@@ -290,6 +290,12 @@ final class CoreDocumentLayout {
         return note(export(layout, &value)) == RMD_OK ? value : empty
     }
 
+    /// Returns what a call finds that takes the document beside other arguments.
+    func withPointer<Result>(_ body: (OpaquePointer?) -> Result) -> Result {
+        updateVisibleArea()
+        return body(layout)
+    }
+
     /// Calls an export that reads the document and can ask the app, such as for the size of an
     /// image.
     ///

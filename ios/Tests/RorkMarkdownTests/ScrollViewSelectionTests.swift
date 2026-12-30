@@ -1,0 +1,235 @@
+import SwiftUI
+import Testing
+import UIKit
+
+@_spi(TextEngine) @testable import RorkMarkdown
+
+extension ListScreen {
+    /// Shows documents and views of the app, where a text that starts with `@` is that of a view.
+    convenience init(items: [String]) throws {
+        try self.init([])
+        list.isSelectable = true
+        show(items: items)
+    }
+
+    func show(items: [String]) {
+        list.apply(
+            items.enumerated().map { id, text in
+                if text.hasPrefix("@") {
+                    let view = UIHostingConfiguration { Text(text).frame(height: 40) }
+                    let copied = String(text.dropFirst())
+                    return .init(
+                        id: id,
+                        view: view,
+                        estimatedHeight: 40,
+                        text: copied,
+                        margins: .init(top: 10, leading: 10, bottom: 0, trailing: 10)
+                    )
+                }
+                return item(id, text: text)
+            }
+        )
+        window.layoutIfNeeded()
+    }
+
+    /// Returns the place a number of characters after the first one of an item.
+    func position(_ offset: Int, in item: Int) throws -> UITextPosition {
+        let frame = try #require(list.frame(ofItem: item))
+        let corner = CGPoint(x: frame.minX, y: frame.minY + 1)
+        let start = try #require(list.closestPosition(to: corner))
+        return try #require(list.position(from: start, offset: offset))
+    }
+
+    func select(from start: UITextPosition, to end: UITextPosition) {
+        list.selectionDisplay?.isActivated = true
+        list.inputDelegate?.selectionWillChange(list)
+        list.selectedTextRange = list.textRange(from: start, to: end)
+        list.inputDelegate?.selectionDidChange(list)
+        window.layoutIfNeeded()
+    }
+
+    /// The number of rectangles of the highlight near the screen, or `nil` if one of them or a handle
+    /// there is not at the selected text.
+    var highlightCount: Int? {
+        guard let view = list.selectionDisplay?.highlightView, let selection = list.layout.selection
+        else {
+            return nil
+        }
+        let known = list.knownSelectionRects
+        defer {
+            list.knownSelectionRects = known
+        }
+        let area = list.selectionArea
+        func near(_ rects: [CGRect]) -> [CGRect] {
+            rects.filter { $0.maxY > area.minY && $0.minY < area.maxY }
+        }
+        let expected = list.selectionRects(of: selection)
+        let edges = [expected.first?.edge(ofStart: true), expected.last?.edge(ofStart: false)]
+        let handles = near(view.selectionRects.map(\.rect))
+        let areAtEdges = zip(handles, near(edges.compactMap { $0?.rect })).allSatisfy {
+            abs($0.minX - $1.minX) < 0.5 && $0.minY == $1.minY && $0.width < 0.5
+        }
+        let shown = near(expected.map(\.rect))
+        guard areAtEdges, near(list.highlight.parts.map(\.rect)) == shown else {
+            return nil
+        }
+        return shown.count { !$0.isEmpty }
+    }
+
+    var selectedText: String? {
+        list.selectedTextRange.flatMap(list.text(in:))
+    }
+}
+
+@MainActor
+@Test("A selection goes over documents and a view, and the copy keeps their structure")
+func selectionGoesOverItems() async throws {
+    let screen = try ListScreen(items: [
+        "## Plan\n\nOne *two*", "> Later", "@Is it *new*?", "- a\n- b",
+    ])
+    await screen.settle()
+    try screen.select(from: screen.position(6, in: 3), to: screen.position(1, in: 0))
+    #expect(screen.selectedText == "lan\n\nOne two\n\nLater\n\nIs it *new*?\n\n•\ta\n•\t")
+    #expect(
+        screen.list.selectedMarkdown
+            == "## lan\n\nOne *two*\n\n> Later\n\nIs it \\*new\\*?\n\n- a"
+    )
+    #expect(screen.highlightCount == 6)
+
+    screen.list.selectAll(nil)
+    #expect(screen.selectedText?.hasPrefix("Plan") == true)
+    #expect(screen.selectedText?.hasSuffix("•\tb") == true)
+    #expect(
+        screen.list.copiedItems().html
+            == DocumentExcerpt.opening + """
+                <h2>Plan</h2><p>One <em>two</em></p><blockquote><p>Later</p></blockquote>\
+                <p>Is it *new*?</p><ul><li>a</li><li>b</li></ul>
+                """
+    )
+}
+
+@MainActor
+@Test("A selection stays on its text while documents above, inside and below it grow")
+func selectionStaysWhileTextStreams() async throws {
+    let screen = try ListScreen(items: (0..<6).map { ListScreen.text($0, paragraphs: 3) })
+    await screen.settle()
+    screen.scroll(to: 300)
+    try screen.select(from: screen.position(5, in: 1), to: screen.position(12, in: 3))
+    let earlier = try #require(screen.selectedText)
+    for item in [0, 5] {
+        for _ in 0..<4 {
+            screen.documents[item]?.append("\n\n" + ListScreen.text(item, paragraphs: 2))
+            screen.window.layoutIfNeeded()
+            #expect(screen.highlightCount != nil)
+            #expect(screen.selectedText == earlier)
+        }
+        await screen.settle()
+        #expect(screen.highlightCount != nil)
+        #expect(screen.selectedText == earlier)
+    }
+    screen.documents[2]?.append(" And more.")
+    await screen.settle()
+    #expect(screen.highlightCount != nil)
+    #expect(screen.selectedText?.contains("And more.\n\nItem 3") == true)
+
+    screen.list.selectAll(nil)
+    screen.window.layoutIfNeeded()
+    #expect(screen.highlightCount != nil)
+    screen.documents[5]?.append(" The end.")
+    await screen.settle()
+    #expect(screen.selectedText?.hasSuffix("The end.") == true)
+    #expect(screen.highlightCount != nil)
+}
+
+@MainActor
+@Test("A selection ends when the text before an end of it changes, and moves with a lost item")
+func selectionEndsWithItsText() async throws {
+    let screen = try ListScreen(items: ["One", "b&am", "Three", "Four"])
+    await screen.settle()
+    try screen.select(from: screen.position(1, in: 0), to: screen.position(4, in: 1))
+    screen.documents[1]?.append("p; c")
+    await screen.settle()
+    #expect(screen.list.selectedTextRange == nil)
+    #expect(screen.list.highlight.parts.isEmpty)
+    #expect(screen.list.selectionDisplay?.highlightView.isHidden == true)
+
+    try screen.select(from: screen.position(1, in: 0), to: screen.position(2, in: 3))
+    screen.show(items: ["One", "b&amp; c", "Three"])
+    #expect(screen.selectedText == "ne\n\nb& c\n\nThree")
+    #expect(screen.highlightCount == 3)
+}
+
+@MainActor
+@Test("A selection reaches into a document that is not laid out yet, and so does its copy")
+func selectionReachesDocumentWithoutLayout() async throws {
+    let screen = try ListScreen(items: (0..<8).map { ListScreen.text($0, paragraphs: 12) })
+    let last = try #require(screen.documents[7]?.storage?.layout)
+    #expect(last.textEnd == nil)
+    screen.list.selectionDisplay?.isActivated = true
+    screen.list.selectAll(nil)
+    screen.window.layoutIfNeeded()
+    #expect(screen.highlightCount != nil)
+    let end = "7 part 11 with words that fill more than one line on a phone."
+    #expect(screen.selectedText?.hasSuffix(end) == true)
+    let range = try #require(screen.list.selectedTextRange)
+    let edge = screen.list.caretRect(for: range.end)
+    #expect(abs(edge.maxY - screen.list.contentSize.height) < 1)
+
+    await screen.settle()
+    screen.scroll(to: screen.list.contentSize.height - 600)
+    let caret = screen.list.caretRect(for: range.end)
+    #expect(caret.height < 30 && abs(caret.maxY - screen.list.contentSize.height) < 1)
+    #expect(screen.highlightCount != nil)
+    let handle = try #require(screen.list.selectionDisplay?.handleViews.last)
+    #expect(handle.convert(handle.bounds, to: screen.list).intersects(caret))
+}
+
+@MainActor
+@Test("The highlight lies inside the background of a section and has the color of the section")
+func highlightHasTheColorOfTheSection() async throws {
+    let screen = try ListScreen(items: [])
+    let sections = [(1, UIColor.white), (2, nil)].map { id, color in
+        var section = MarkdownScrollView.Section(
+            id: id,
+            items: [screen.item(id, text: "Yes, at noon.\n\n- At the gate")]
+        )
+        section.maximumWidth = 300
+        section.alignment = .trailing
+        section.hugsContent = true
+        section.background = .clear()
+        section.selectionHighlightColor = color
+        return section
+    }
+    screen.list.apply(sections)
+    screen.window.layoutIfNeeded()
+    await screen.settle()
+    screen.list.selectionDisplay?.isActivated = true
+    screen.list.selectAll(nil)
+    screen.window.layoutIfNeeded()
+    #expect(screen.highlightCount == 4)
+    let parts = screen.list.highlight.parts
+    #expect(parts.map(\.color) == [.white, .white, nil, nil])
+    #expect(screen.backgrounds.count == 2)
+    for (background, own) in zip(screen.backgrounds, [parts.prefix(2), parts.suffix(2)]) {
+        #expect(background.frame.minX > 150)
+        #expect(own.allSatisfy { background.frame.contains($0.rect) })
+    }
+    let text = try #require(screen.list.selectedTextRange.flatMap(screen.list.text(in:)))
+    #expect(text == "Yes, at noon.\n\n•\tAt the gate\n\nYes, at noon.\n\n•\tAt the gate")
+}
+
+@MainActor
+@Test("A selection ends when another document takes the place of the one with its end")
+func selectionEndsWithItsDocument() async throws {
+    let screen = try ListScreen(items: ["One", "Two", "Three"])
+    await screen.settle()
+    try screen.select(from: screen.position(1, in: 0), to: screen.position(2, in: 2))
+    screen.list.apply([
+        screen.item(0), .init(id: 1, document: MarkdownDocument("Middle")), screen.item(2),
+    ])
+    #expect(screen.selectedText == "ne\n\nMiddle\n\nTh")
+    screen.list.apply([
+        screen.item(0), screen.item(1), .init(id: 2, document: MarkdownDocument("Last")),
+    ])
+    #expect(screen.list.selectedTextRange == nil)
+}

@@ -5,109 +5,10 @@ import UIKit
 
 @_spi(TextEngine) @testable import RorkMarkdown
 
-extension MarkdownScrollView {
-    /// The heights of the items from top to bottom.
-    fileprivate var heights: [CGFloat] {
-        layout.items(in: -.infinity ..< .infinity).map(\.frame.height)
-    }
-}
-
-/// A scroll view with documents in a window, whose paragraphs a test finds by their numbers.
-@MainActor
-private final class Screen {
-    let window: UIWindow
-    let list = MarkdownScrollView(frame: .zero)
-    private(set) var documents: [Int: MarkdownDocument] = [:]
-
-    init(_ ids: [Int], size: CGSize = CGSize(width: 360, height: 600)) throws {
-        window = try makeWindow()
-        window.frame = CGRect(origin: .zero, size: size)
-        list.contentInsetAdjustmentBehavior = .never
-        list.frame = window.bounds
-        window.addSubview(list)
-        window.isHidden = false
-        show(ids)
-    }
-
-    static func text(_ id: Int, paragraphs: Int = 6) -> String {
-        (0..<paragraphs)
-            .map { "Item \(id) part \($0) with words that fill more than one line on a phone." }
-            .joined(separator: "\n\n")
-    }
-
-    func show(_ ids: [Int]) {
-        list.apply(ids.map { item($0) })
-        window.layoutIfNeeded()
-    }
-
-    /// Returns an item with the document that a test finds by the same id.
-    func item(
-        _ id: Int,
-        text: String? = nil,
-        configuration: MarkdownView.Configuration? = nil,
-        margins: NSDirectionalEdgeInsets = .init(top: 10, leading: 10, bottom: 0, trailing: 10)
-    ) -> MarkdownScrollView.Item {
-        let text = text ?? Self.text(id)
-        let document = documents[id] ?? MarkdownDocument(text, isComplete: false)
-        documents[id] = document
-        return .init(
-            id: id,
-            document: document,
-            configuration: configuration,
-            margins: margins
-        )
-    }
-
-    /// The backgrounds on the screen from top to bottom.
-    var backgrounds: [SectionBackgroundView] {
-        list.subviews.flatMap(\.subviews).compactMap { $0 as? SectionBackgroundView }
-            .filter { !$0.isHidden }
-            .sorted { $0.frame.minY < $1.frame.minY }
-    }
-
-    /// Waits until every document has its exact height.
-    func settle() async {
-        for document in documents.values {
-            await document.storage?.layout.waitForLayout()
-        }
-        window.layoutIfNeeded()
-    }
-
-    func scroll(to offset: CGFloat) {
-        list.contentOffset.y = offset
-        window.layoutIfNeeded()
-    }
-
-    /// Returns the item at the top of the screen, or below the bar there, the block at that place,
-    /// and how far below the place it starts.
-    func top() throws -> (item: Int, block: UInt64, distance: CGFloat) {
-        for view in list.subviews.compactMap({ $0 as? MarkdownSurfaceView }) where !view.isHidden {
-            let place = list.contentOffset.y + list.adjustedContentInset.top
-            let top = view.convert(CGPoint(x: 0, y: place), from: list).y
-            guard top < view.bounds.maxY, top >= 0, let layout = view.layout,
-                let item = documents.first(where: { $0.value.storage?.layout === layout })?.key,
-                let place = layout.fragments(
-                    in: CGRect(x: 0, y: top, width: 1, height: 100)
-                ).first
-            else {
-                continue
-            }
-            return (item, place.id.block, place.top - top)
-        }
-        throw NoItem()
-    }
-
-    struct NoItem: Error {}
-
-    var restBelow: CGFloat {
-        list.contentSize.height - list.contentOffset.y - list.bounds.height
-    }
-}
-
 @MainActor
 @Test("Text on screen stays where it is while documents above and below come, go and grow")
 func textStaysWhileItemsChange() async throws {
-    let screen = try Screen(Array(10...20))
+    let screen = try ListScreen(Array(10...20))
     await screen.settle()
     screen.scroll(to: 1_500)
     let earlier = try screen.top()
@@ -120,13 +21,13 @@ func textStaysWhileItemsChange() async throws {
     try expectSamePlace("older items above")
     await screen.settle()
     try expectSamePlace("exact heights above")
-    screen.documents[3]?.append("\n\n" + Screen.text(3, paragraphs: 20))
+    screen.documents[3]?.append("\n\n" + ListScreen.text(3, paragraphs: 20))
     screen.window.layoutIfNeeded()
     try expectSamePlace("a document above grew")
     screen.show(Array(5...30))
     await screen.settle()
     try expectSamePlace("items above went away and new ones came below")
-    screen.documents[30]?.append("\n\n" + Screen.text(30))
+    screen.documents[30]?.append("\n\n" + ListScreen.text(30))
     await screen.settle()
     try expectSamePlace("the last document grew")
 }
@@ -134,13 +35,13 @@ func textStaysWhileItemsChange() async throws {
 @MainActor
 @Test("A reader at the end follows the last document until they scroll up")
 func readerAtTheEndFollows() async throws {
-    let screen = try Screen(Array(1...8))
+    let screen = try ListScreen(Array(1...8))
     screen.scroll(to: screen.list.contentSize.height - 600)
     await screen.settle()
     #expect(abs(screen.restBelow) < 1)
     let last = try #require(screen.documents[8])
     for _ in 0..<5 {
-        last.append("\n\n" + Screen.text(8, paragraphs: 1))
+        last.append("\n\n" + ListScreen.text(8, paragraphs: 1))
         screen.window.layoutIfNeeded()
         #expect(abs(screen.restBelow) < 1)
     }
@@ -149,7 +50,7 @@ func readerAtTheEndFollows() async throws {
     #expect(abs(screen.restBelow) < 1)
     screen.scroll(to: screen.list.contentOffset.y - 50)
     let earlier = try screen.top()
-    screen.documents[9]?.append("\n\n" + Screen.text(9))
+    screen.documents[9]?.append("\n\n" + ListScreen.text(9))
     await screen.settle()
     let now = try screen.top()
     #expect(now.item == earlier.item && abs(now.distance - earlier.distance) < 0.5)
@@ -163,9 +64,9 @@ func readerAtTheEndFollows() async throws {
     [0.0, 300.0]
 )
 func newWidthKeepsTheParagraph(width: CGFloat, bar: CGFloat) async throws {
-    let screen = try Screen(Array(1...20))
+    let screen = try ListScreen(Array(1...20))
     screen.list.contentInset.top = bar
-    screen.documents[5]?.append("\n\n" + Screen.text(5, paragraphs: 40))
+    screen.documents[5]?.append("\n\n" + ListScreen.text(5, paragraphs: 40))
     await screen.settle()
     screen.scroll(to: 3_000)
     let earlier = try screen.top()
@@ -180,7 +81,7 @@ func newWidthKeepsTheParagraph(width: CGFloat, bar: CGFloat) async throws {
 @MainActor
 @Test("The view keeps views only for the documents on the screen and uses them again")
 func viewsAreUsedAgain() async throws {
-    let screen = try Screen(Array(1...60))
+    let screen = try ListScreen(Array(1...60))
     await screen.settle()
     for offset in stride(from: 0, to: screen.list.contentSize.height - 600, by: 400) {
         screen.scroll(to: offset)
@@ -200,9 +101,9 @@ func viewsAreUsedAgain() async throws {
 @MainActor
 @Test("Text that comes onto the screen is drawn in the same frame")
 func textIsDrawnInTheSameFrame() async throws {
-    let screen = try Screen([])
+    let screen = try ListScreen([])
     screen.list.apply(
-        (0..<4).map { screen.item($0, text: Screen.text($0, paragraphs: 40)) }
+        (0..<4).map { screen.item($0, text: ListScreen.text($0, paragraphs: 40)) }
     )
     await screen.settle()
     for offset in [0, 1_500, 4_000, 700, 750] {
@@ -217,7 +118,7 @@ func textIsDrawnInTheSameFrame() async throws {
 @MainActor
 @Test("Documents far from the screen give up their lines, and have them back before they show")
 func farDocumentsHaveNoLines() async throws {
-    let screen = try Screen(Array(1...40))
+    let screen = try ListScreen(Array(1...40))
     let queue = IdleQueue(now: { 0 })
     screen.list.idleQueue = queue
     screen.documents.values.forEach { $0.isComplete = true }
@@ -378,7 +279,7 @@ private let textMargins = NSDirectionalEdgeInsets(top: 8, leading: 12, bottom: 8
 @Test("A list opens at its first item, or at its last one, also before it has a size")
 func listOpensAtItsStartOrEnd() async throws {
     for (opensAtEnd, hasSize) in [(false, true), (false, false), (true, true), (true, false)] {
-        let screen = try Screen([])
+        let screen = try ListScreen([])
         screen.list.opensAtEnd = opensAtEnd
         if !hasSize {
             screen.list.frame = .zero
@@ -398,7 +299,7 @@ func listOpensAtItsStartOrEnd() async throws {
 @MainActor
 @Test("A list opens at its top although its views are higher than their estimates")
 func listOfHigherViewsOpensAtItsTop() throws {
-    let screen = try Screen([])
+    let screen = try ListScreen([])
     screen.list.apply(
         (1...5).map { id in
             let row = UIHostingConfiguration { Color.orange.frame(height: 200) }.margins(.all, 0)
@@ -413,7 +314,7 @@ func listOfHigherViewsOpensAtItsTop() throws {
 @MainActor
 @Test("A list without a width does no work")
 func listWithoutAWidthIsIdle() async throws {
-    let screen = try Screen([])
+    let screen = try ListScreen([])
     screen.list.frame.size.width = 0
     screen.show([1, 2])
     #expect(!screen.list.isWaiting)
@@ -431,7 +332,7 @@ func listStaysAtItsEndUnderNewBars(opensBeforeWindow: Bool) async throws {
     let controller = UIViewController()
     let list = MarkdownScrollView(frame: CGRect(x: 0, y: 0, width: 360, height: 600))
     list.opensAtEnd = true
-    let documents = (0..<20).map { MarkdownDocument(Screen.text($0), isComplete: false) }
+    let documents = (0..<20).map { MarkdownDocument(ListScreen.text($0), isComplete: false) }
     func open() {
         list.apply(documents.enumerated().map { .init(id: $0, document: $1) })
         list.layoutIfNeeded()
@@ -465,7 +366,7 @@ func listStaysAtItsEndUnderNewBars(opensBeforeWindow: Bool) async throws {
 @MainActor
 @Test("The text on the screen stays below a bar that gets taller")
 func textStaysBelowATallerBar() async throws {
-    let screen = try Screen(Array(1...20))
+    let screen = try ListScreen(Array(1...20))
     screen.list.contentInsetAdjustmentBehavior = .always
     let controller = UIViewController()
     screen.window.rootViewController = controller
@@ -486,7 +387,7 @@ func textStaysBelowATallerBar() async throws {
 @MainActor
 @Test("The background of a section lies around its longest line at the side of the section")
 func backgroundLiesAroundTheText() async throws {
-    let screen = try Screen([])
+    let screen = try ListScreen([])
     let text = "Yes, at noon."
     screen.list.apply([section(1, [screen.item(1, text: text, margins: textMargins)])])
     screen.window.layoutIfNeeded()
@@ -517,7 +418,7 @@ func backgroundLiesAroundTheText() async throws {
 @MainActor
 @Test("Items change their sections and their content under the same id")
 func itemsChangeInPlace() async throws {
-    let screen = try Screen([])
+    let screen = try ListScreen([])
     let item = screen.item(1, text: "Yes, at noon.", margins: textMargins)
     screen.list.apply([section(1, [item], hugsContent: false)])
     screen.window.layoutIfNeeded()
@@ -557,8 +458,8 @@ func itemsChangeInPlace() async throws {
 @MainActor
 @Test("A shorter document in place of the one at the top stays at the top")
 func shorterDocumentTakesThePlace() async throws {
-    let screen = try Screen(Array(1...20))
-    screen.documents[5]?.append("\n\n" + Screen.text(5, paragraphs: 40))
+    let screen = try ListScreen(Array(1...20))
+    screen.documents[5]?.append("\n\n" + ListScreen.text(5, paragraphs: 40))
     await screen.settle()
     screen.scroll(to: 3_000)
     #expect(try screen.top().item == 5)
@@ -574,10 +475,10 @@ func shorterDocumentTakesThePlace() async throws {
 @MainActor
 @Test("A document can move to another list and keeps its size up to date there")
 func documentMovesToAnotherList() async throws {
-    let first = try Screen([1])
+    let first = try ListScreen([1])
     await first.settle()
     let document = try #require(first.documents[1])
-    let second = try Screen([])
+    let second = try ListScreen([])
     second.list.apply([.init(id: 7, document: document)])
     second.window.layoutIfNeeded()
     first.list.frame.size.width = 250
@@ -597,7 +498,7 @@ func documentMovesToAnotherList() async throws {
 @MainActor
 @Test("A background gets wider with the text that streams in and never narrower")
 func backgroundGrowsWithTheText() async throws {
-    let screen = try Screen([])
+    let screen = try ListScreen([])
     screen.list.apply([section(1, [screen.item(1, text: "", margins: textMargins)])])
     screen.window.layoutIfNeeded()
     let document = try #require(screen.documents[1])
@@ -623,7 +524,7 @@ func backgroundGrowsWithTheText() async throws {
 @MainActor
 @Test("A background follows the text on the screen when text below the screen makes it wider")
 func backgroundGrowsWithTextBelowTheScreen() async throws {
-    let screen = try Screen([])
+    let screen = try ListScreen([])
     let long = Array(repeating: "Yes.", count: 40).joined(separator: "\n\n")
     let items = [long, "No."].enumerated().map {
         screen.item($0.offset, text: $0.element, margins: textMargins)
@@ -644,7 +545,7 @@ func backgroundGrowsWithTextBelowTheScreen() async throws {
 @MainActor
 @Test("One background holds a view of the app and the text below it")
 func backgroundHoldsSeveralItems() async throws {
-    let screen = try Screen([])
+    let screen = try ListScreen([])
     let picture = UIHostingConfiguration { Color.orange.frame(height: 80) }.margins(.all, 0)
     let items = [
         MarkdownScrollView.Item(id: 1, view: picture, estimatedHeight: 50),
@@ -664,13 +565,13 @@ func backgroundHoldsSeveralItems() async throws {
 @MainActor
 @Test("A list without backgrounds makes no view for them, and others use theirs again")
 func backgroundsAreUsedAgain() async throws {
-    let plain = try Screen(Array(1...10))
+    let plain = try ListScreen(Array(1...10))
     await plain.settle()
     plain.scroll(to: 500)
     #expect(!plain.list.subviews.flatMap(\.subviews).contains { $0 is SectionBackgroundView })
 
-    let screen = try Screen([])
-    screen.list.apply((1...60).map { section($0, [screen.item($0, text: Screen.text($0))]) })
+    let screen = try ListScreen([])
+    screen.list.apply((1...60).map { section($0, [screen.item($0, text: ListScreen.text($0))]) })
     screen.window.layoutIfNeeded()
     await screen.settle()
     for offset in stride(from: 0, to: screen.list.contentSize.height - 600, by: 400) {
@@ -695,11 +596,11 @@ func backgroundsAreUsedAgain() async throws {
 @MainActor
 @Test("A document of a list can have a look of its own")
 func documentHasItsOwnLook() async throws {
-    let screen = try Screen([])
+    let screen = try ListScreen([])
     var small = MarkdownView.Configuration()
     small.font = .systemFont(ofSize: 10)
     screen.list.apply([
-        screen.item(1), screen.item(2, text: Screen.text(1), configuration: small),
+        screen.item(1), screen.item(2, text: ListScreen.text(1), configuration: small),
     ])
     screen.window.layoutIfNeeded()
     await screen.settle()

@@ -1,0 +1,475 @@
+import UIKit
+import UniformTypeIdentifiers
+
+/// The selection over all items, with its highlight and its copy.
+///
+/// The core orders the ends and knows the part of each item. The rectangles of a part come from the
+/// layout of its document.
+extension MarkdownScrollView {
+    /// Returns the rectangles that a range covers near the visible part of the view, and one at
+    /// each end of it.
+    ///
+    /// UIKit asks for the range that a finger changes, and sets the selection when the finger lifts.
+    /// A view of the app has a rectangle if the app gave it a text. The copy leaves out the others.
+    func rects(for range: UITextRange) -> [CollectionSelectionRect] {
+        guard let range = range as? CollectionTextRange else {
+            return []
+        }
+        let selection = CoreCollectionLayout.Selection(
+            start: range.startPosition.position,
+            end: range.endPosition.position
+        )
+        if !isUpdatingSelectionDisplay || shownSelection?.selection != selection {
+            show(selectionRects(of: selection), of: selection)
+        }
+        return shownSelection?.rects ?? []
+    }
+
+    /// Returns the rectangles of a selection near the screen, with those of its ends first and last.
+    func selectionRects(
+        of selection: CoreCollectionLayout.Selection
+    ) -> [CollectionSelectionRect] {
+        let start = selection.start
+        let end = selection.end
+        selectionArea = bounds.insetBy(dx: 0, dy: -bounds.height / 2)
+        var rects: [CollectionSelectionRect] = []
+        let earlier = knownSelectionRects
+        knownSelectionRects = [:]
+        for place in layout.items(in: selectionArea.minY..<selectionArea.maxY) {
+            guard let part = layout.part(of: selection, in: place.id) else {
+                continue
+            }
+            var known = earlier[place.id] ?? KnownSelectionRects()
+            rects += self.rects(of: part, at: place, known: &known)
+            knownSelectionRects[place.id] = known
+        }
+        if rects.first?.item == start.item {
+            rects[0].isStart = true
+        } else {
+            let rect = CollectionSelectionRect(start.item, edge(of: start), isStart: true)
+            rects.insert(rect, at: 0)
+        }
+        if rects.last?.item == end.item {
+            rects[rects.count - 1].isEnd = true
+        } else {
+            rects.append(CollectionSelectionRect(end.item, edge(of: end), isEnd: true))
+        }
+        return joined(rects)
+    }
+
+    /// Returns rectangles with those of whole lines joined that lie one right below the other.
+    ///
+    /// The handles are as tall as the first and the last one, so those stay as they are.
+    private func joined(_ rects: [CollectionSelectionRect]) -> [CollectionSelectionRect] {
+        var joined: [CollectionSelectionRect] = []
+        for rect in rects {
+            if let last = joined.last?.joined(with: rect) {
+                joined[joined.count - 1] = last
+            } else {
+                joined.append(rect)
+            }
+        }
+        return joined
+    }
+
+    private func rects(
+        of part: CoreCollectionLayout.SelectedItem,
+        at place: CoreCollectionLayout.Place,
+        known: inout KnownSelectionRects
+    ) -> [CollectionSelectionRect] {
+        let color = highlightColors[place.section]
+        guard let document = layoutOfDocument(place.id) else {
+            guard case .view(_, _, _?) = items[place.id]?.content else {
+                return []
+            }
+            return [CollectionSelectionRect(place.id, place.frame, color: color)]
+        }
+        guard let start = part.start ?? document.textStart, let end = part.end ?? document.textEnd
+        else {
+            return []
+        }
+        let origin = origin(of: place)
+        let area = selectionArea.offsetBy(dx: -origin.x, dy: -origin.y)
+        return document.selectionRects(
+            from: start,
+            to: end,
+            in: area,
+            scrolledBy: documentViews[place.id]?.cardOffsets ?? [:],
+            known: &known
+        ).map {
+            CollectionSelectionRect(
+                place.id,
+                $0.rect.offsetBy(dx: origin.x, dy: origin.y),
+                color: color,
+                isRightToLeft: $0.isRightToLeft
+            )
+        }
+    }
+
+    /// Returns the item that lies closest to a point.
+    func item(nearestTo point: CGPoint) -> CoreCollectionLayout.Place? {
+        func distance(_ place: CoreCollectionLayout.Place) -> CGFloat {
+            max(place.frame.minY - point.y, point.y - place.frame.maxY, 0)
+        }
+        let near = layout.items(in: point.y - bounds.height..<point.y + bounds.height)
+        return near.min { distance($0) < distance($1) }
+            ?? (point.y < 0 ? order.first : order.last).flatMap(layout.place)
+    }
+
+    func layoutOfDocument(_ item: UInt64) -> DocumentLayout? {
+        items[item]?.content.document?.storage?.layout
+    }
+
+    func sharedDocument(
+        of first: CoreCollectionLayout.Position,
+        and second: CoreCollectionLayout.Position
+    ) -> DocumentLayout? {
+        first.item == second.item ? layoutOfDocument(first.item) : nil
+    }
+
+    /// Returns the place in the laid-out text of a document that a position stands for.
+    func place(
+        of position: CoreCollectionLayout.Position,
+        in document: DocumentLayout
+    ) -> DocumentTextPosition? {
+        switch position.position {
+        case .start: document.textStart
+        case .text(let place): place
+        case .end: document.textEnd
+        }
+    }
+
+    /// Returns where the view of a document has its top left corner.
+    private func origin(of place: CoreCollectionLayout.Place) -> CGPoint {
+        atPixels(place.contentFrame).origin
+    }
+
+    /// Returns a point of the view in the text of an item.
+    func local(_ point: CGPoint, in place: CoreCollectionLayout.Place) -> CGPoint {
+        let origin = origin(of: place)
+        return CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+    }
+
+    func caret(at position: CoreCollectionLayout.Position) -> CGRect {
+        guard let place = layout.place(of: position.item) else {
+            return .null
+        }
+        if let document = layoutOfDocument(position.item),
+            let text = self.place(of: position, in: document),
+            let caret = document.caretRect(
+                at: text,
+                scrolledBy: documentViews[position.item]?.cardOffsets ?? [:]
+            )
+        {
+            let origin = origin(of: place)
+            return caret.offsetBy(dx: origin.x, dy: origin.y)
+        }
+        let frame = place.frame
+        let x = position.position == .start ? frame.minX : frame.maxX
+        return CGRect(x: x, y: frame.minY, width: 0, height: frame.height)
+    }
+
+    /// Returns the place of an end of the selection that is far from the screen, where the reader sees
+    /// no handle.
+    private func edge(of end: CoreCollectionLayout.Position) -> CGRect {
+        guard let place = layout.place(of: end.item) else {
+            return .null
+        }
+        return CGRect(origin: place.frame.origin, size: .zero)
+    }
+
+    /// Selects the text between two places and tells UIKit, which draws the handles.
+    func moveSelection(from fixed: UITextPosition, to end: UITextPosition) {
+        guard let fixed = fixed as? CollectionTextPosition, let end = end as? CollectionTextPosition
+        else {
+            return
+        }
+        inputDelegate?.selectionWillChange(self)
+        select(from: fixed.position, to: end.position)
+        selectionDidChange()
+        inputDelegate?.selectionDidChange(self)
+    }
+
+    /// Shows the menu for the selection, which UIKit does only after its own gestures.
+    func showEditMenu() {
+        guard let selection = layout.selection, selection.start != selection.end else {
+            return
+        }
+        layoutIfNeeded()
+        let rect = visibleSelectionRect
+        editMenu.presentEditMenu(
+            with: UIEditMenuConfiguration(
+                identifier: nil,
+                sourcePoint: CGPoint(x: rect.midX, y: rect.midY)
+            )
+        )
+    }
+
+    /// The part of the screen with selected text.
+    var visibleSelectionRect: CGRect {
+        let visible = bounds.inset(by: adjustedContentInset)
+        let rects = (shownSelection?.rects ?? []).map(\.rect).filter { $0.intersects(visible) }
+        return rects.reduce(CGRect.null) { $0.union($1) }.intersection(visible)
+    }
+
+    /// Returns whether a point lies where a finger takes a handle of the selection.
+    func isAtHandle(_ point: CGPoint) -> Bool {
+        guard let selection = layout.selection, selection.start != selection.end else {
+            return false
+        }
+        return [selection.start, selection.end].contains { end in
+            caret(at: end).insetBy(dx: -22, dy: -22).contains(point)
+        }
+    }
+
+    func select(
+        from first: CoreCollectionLayout.Position,
+        to second: CoreCollectionLayout.Position
+    ) {
+        layout.select(from: first, to: second, in: sharedDocument(of: first, and: second))
+        guard let selection = layout.selection else {
+            return
+        }
+        for item in Set([selection.start.item, selection.end.item]) {
+            keepWholeCharacters(in: item)
+        }
+    }
+
+    /// Moves the ends of the selection in a document to the edges of their characters, and remembers
+    /// the texts that hold them.
+    ///
+    /// The selection ends if the document no longer has one of the places.
+    private func keepWholeCharacters(in item: UInt64) {
+        guard let document = layoutOfDocument(item), let part = layout.selection(in: item),
+            part.start != nil || part.end != nil
+        else {
+            return
+        }
+        guard let start = part.start ?? document.textStart, let end = part.end ?? document.textEnd,
+            let range = document.characterAlignedRange(from: start, to: end)
+        else {
+            layout.keepSelection(nil, in: item)
+            return
+        }
+        let kept = CoreCollectionLayout.SelectedItem(
+            id: item,
+            start: part.start.map { _ in range.start },
+            end: part.end.map { _ in range.end }
+        )
+        if kept != part {
+            layout.keepSelection(kept, in: item)
+        }
+        textsOfEnds[item] = (
+            kept.start.flatMap(document.fragmentText(at:)),
+            kept.end.flatMap(document.fragmentText(at:))
+        )
+    }
+
+    /// Returns whether a document has laid out other text near the screen since UIKit got the
+    /// rectangles of the selection.
+    ///
+    /// New text of a long paragraph changes the document twice, once when it arrives and once when it
+    /// is laid out.
+    private func showsOtherText(_ item: UInt64) -> Bool {
+        guard let known = knownSelectionRects[item], let document = layoutOfDocument(item),
+            let place = layout.place(of: item)
+        else {
+            return false
+        }
+        let origin = origin(of: place)
+        let area = selectionArea.offsetBy(dx: -origin.x, dy: -origin.y)
+        return document.hasOtherFragments(than: known, in: area)
+    }
+
+    /// Ends the selection if a document changed the text before an end of it, and otherwise keeps it
+    /// on the same text.
+    func keepSelection(afterChangeOf item: UInt64) {
+        guard let part = layout.selection(in: item) else {
+            return
+        }
+        if showsOtherText(item) {
+            setNeedsSelectionLayout()
+        }
+        guard part.start != nil || part.end != nil, let document = layoutOfDocument(item) else {
+            return
+        }
+        let texts = textsOfEnds[item]
+        let isSame = [(part.start, texts?.start), (part.end, texts?.end)].allSatisfy { end, text in
+            guard let end else {
+                return true
+            }
+            return text.map { document.hasSameText(before: end, as: $0) } ?? false
+        }
+        if isSame {
+            keepWholeCharacters(in: item)
+        } else {
+            inputDelegate?.selectionWillChange(self)
+            layout.keepSelection(nil, in: item)
+            selectionDidChange()
+            inputDelegate?.selectionDidChange(self)
+        }
+    }
+
+    /// Ends the selection if one of its ends lies in the text of an item.
+    func endSelection(in item: UInt64) {
+        if let part = layout.selection(in: item), part.start != nil || part.end != nil {
+            layout.keepSelection(nil, in: item)
+        }
+    }
+
+    /// Takes a new selection for the display and forgets what belonged to the last one.
+    func selectionDidChange() {
+        if layout.selection == nil {
+            textsOfEnds = [:]
+        }
+        setNeedsSelectionLayout()
+    }
+
+    var selectionDisplay: UITextSelectionDisplayInteraction? {
+        interactions.lazy.compactMap { $0 as? UITextSelectionDisplayInteraction }.first
+    }
+
+    /// Puts the highlights and the handles where the selected text is now.
+    ///
+    /// `setNeedsSelectionUpdate()` of UIKit would do so in a later frame than the one that moves the
+    /// text (iOS 27.2, 2026-12-29). While a gesture of UIKit selects text, only that gesture knows the
+    /// new range, so the drawing waits for its end.
+    func updateSelectionDisplay() {
+        guard needsSelectionLayout || scrolledToOtherSelectedText, !isInTextInteraction else {
+            return
+        }
+        needsSelectionLayout = false
+        let selection = layout.selection
+        let rects = selection.map(selectionRects(of:)) ?? []
+        if let shownSelection, shownSelection.selection == selection,
+            shownSelection.rects.elementsEqual(rects, by: { $0.isSame(as: $1) })
+        {
+            return
+        }
+        show(rects, of: selection)
+        isUpdatingSelectionDisplay = true
+        selectionDisplay?.layoutManagedSubviews()
+        isUpdatingSelectionDisplay = false
+        updateHighlightColor()
+    }
+
+    /// Draws the rectangles of a selection.
+    private func show(
+        _ rects: [CollectionSelectionRect],
+        of selection: CoreCollectionLayout.Selection?
+    ) {
+        shownSelection = selection.map { ($0, rects) }
+        guard let highlightView: UIView = selectionDisplay?.highlightView else {
+            return
+        }
+        if highlight.superview == nil {
+            let views = sequence(first: highlightView, next: \.superview)
+            if let container = views.first(where: { $0.superview === self }) {
+                insertSubview(highlight, belowSubview: container)
+            } else {
+                addSubview(highlight)
+            }
+        }
+        updateHighlightColor()
+        highlight.show(rects.map { ($0.rect, $0.color) })
+    }
+
+    /// Takes the color that UIKit gives its highlight, which is opaque until it draws one.
+    func updateHighlightColor() {
+        if let color = selectionDisplay?.highlightView.tintColor, color.cgColor.alpha < 1 {
+            highlight.color = color
+        }
+    }
+
+    /// Whether a scroll brought selected text close to the screen, or took the last of it away, since
+    /// UIKit got the rectangles of the selection.
+    private var scrolledToOtherSelectedText: Bool {
+        guard layout.selection != nil, !selectionArea.contains(bounds) else {
+            return false
+        }
+        let area = bounds.insetBy(dx: 0, dy: -bounds.height / 2)
+        return !knownSelectionRects.isEmpty
+            || layout.items(in: area.minY..<area.maxY).contains {
+                layout.selection(in: $0.id) != nil
+            }
+    }
+
+    /// Returns the selected text of all items.
+    func copiedItems() -> CopiedItems {
+        let copy = CopiedItems()
+        for part in layout.selectedItems {
+            append(part, to: copy)
+        }
+        return copy
+    }
+
+    /// The selected text of the first item that has some.
+    var firstSelectedText: String {
+        for part in layout.selectedItems {
+            let copy = CopiedItems()
+            append(part, to: copy)
+            let text = copy.plainText
+            if !text.isEmpty {
+                return text
+            }
+        }
+        return ""
+    }
+
+    private func append(_ part: CoreCollectionLayout.SelectedItem, to copy: CopiedItems) {
+        switch items[part.id]?.content {
+        case .document(let document, _):
+            if let layout = document.storage?.layout {
+                copy.append(part, of: layout)
+            }
+        case .view(_, _, let text): copy.append(text ?? "")
+        case nil: break
+        }
+    }
+
+    /// Returns the selected text as HTML and as plain text, or `nil` when there is none.
+    func copiedSelection() -> NSItemProvider? {
+        let copy = copiedItems()
+        let text = copy.plainText
+        guard !text.isEmpty else {
+            return nil
+        }
+        let provider = NSItemProvider()
+        if let html = copy.html {
+            provider.registerDataRepresentation(for: .html) { completion in
+                completion(Data(html.utf8), nil)
+                return nil
+            }
+        }
+        provider.registerObject(text as NSString, visibility: .all)
+        return provider
+    }
+
+    /// The selected text of all items as Markdown.
+    var selectedMarkdown: String {
+        copiedItems().markdown
+    }
+
+    /// Copies the selected text to the general pasteboard, as HTML and as plain text.
+    package override func copy(_ sender: Any?) {
+        layoutIfNeeded()
+        if let provider = copiedSelection() {
+            UIPasteboard.general.setItemProviders(
+                [provider],
+                localOnly: false,
+                expirationDate: nil
+            )
+        }
+    }
+
+    /// Selects the text of all items.
+    package override func selectAll(_ sender: Any?) {
+        inputDelegate?.selectionWillChange(self)
+        layout.selectAll()
+        selectionDidChange()
+        inputDelegate?.selectionDidChange(self)
+        Task {
+            showEditMenu()
+        }
+    }
+}

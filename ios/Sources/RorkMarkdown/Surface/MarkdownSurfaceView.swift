@@ -1427,6 +1427,19 @@ package final class MarkdownSurfaceView: UIView {
         return view
     }
 
+    /// The view that gets the touches on the text in place of this one, or `nil` if this one does.
+    ///
+    /// The gestures that scroll the content of cards then belong to that view.
+    weak var touchView: UIView?
+
+    /// Called after the content of a card scrolls sideways, which moves the selected text there.
+    var onCardScroll: (() -> Void)?
+
+    /// Returns whether a touch at a point is for a link or the box of a task and not for the text.
+    func reactsToTouch(at point: CGPoint) -> Bool {
+        link(at: point) != nil || reactingTaskBox(at: point) != nil
+    }
+
     /// Returns the link that the reader sees at a point of the view.
     ///
     /// - Parameter point: The point in the view's coordinates.
@@ -3230,8 +3243,8 @@ package final class MarkdownSurfaceView: UIView {
         card.fadeStart =
             id.formulaPiece.map { fadeStart(at: $0.formula) }
             ?? fadeStart(ofBlock: id.block)
-        addGestureRecognizer(card.scrollView.panGestureRecognizer)
-        addGestureRecognizer(card.touchRecognizer)
+        (touchView ?? self).addGestureRecognizer(card.scrollView.panGestureRecognizer)
+        (touchView ?? self).addGestureRecognizer(card.touchRecognizer)
         cardViews[id] = card
         return card
     }
@@ -3247,6 +3260,7 @@ package final class MarkdownSurfaceView: UIView {
         if selection != nil {
             updateSelectionDisplay()
         }
+        onCardScroll?()
     }
 
     /// Copies the code of a block to the general pasteboard and shows a check mark on its copy

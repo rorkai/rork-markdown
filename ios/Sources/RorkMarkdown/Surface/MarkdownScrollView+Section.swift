@@ -40,6 +40,13 @@ extension MarkdownScrollView {
         /// A `customView` of the configuration can draw anything. Touches go through it.
         package var background: UIBackgroundConfiguration?
 
+        /// The color of the highlight of selected text, or `nil` for the one that UIKit makes from the
+        /// tint color of the view.
+        ///
+        /// Nobody sees the highlight on a background of nearly its color. The color covers the text,
+        /// so it needs transparency.
+        package var selectionHighlightColor: UIColor?
+
         package init(id: AnyHashable, items: [Item]) {
             self.id = id
             self.items = items
@@ -56,7 +63,7 @@ extension MarkdownScrollView {
         /// The content of an item.
         enum Content {
             case document(MarkdownDocument, configuration: MarkdownView.Configuration?)
-            case view(any UIContentConfiguration, estimatedHeight: CGFloat)
+            case view(any UIContentConfiguration, estimatedHeight: CGFloat, text: String?)
 
             var document: MarkdownDocument? {
                 if case .document(let document, _) = self { document } else { nil }
@@ -95,16 +102,19 @@ extension MarkdownScrollView {
         ///   - id: The id of the item. A view takes a new configuration only with a new id.
         ///   - view: The configuration that makes the view, for example a `UIHostingConfiguration`.
         ///   - estimatedHeight: The height that the item has until the view measured itself.
+        ///   - text: The text that stands for the view in a copy, or `nil` to leave the view out. A
+        ///     selection that goes over the view shows it as selected only with a text.
         ///   - margins: The space around the view.
         package init(
             id: AnyHashable,
             view: any UIContentConfiguration,
             estimatedHeight: CGFloat,
+            text: String? = nil,
             margins: NSDirectionalEdgeInsets = .zero
         ) {
             self.id = id
             self.margins = margins
-            content = .view(view, estimatedHeight: estimatedHeight)
+            content = .view(view, estimatedHeight: estimatedHeight, text: text)
         }
     }
 }

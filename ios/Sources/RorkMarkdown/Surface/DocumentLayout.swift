@@ -384,6 +384,16 @@ package final class DocumentLayout {
     /// The document in the core.
     private var core: CoreDocumentLayout
 
+    /// Returns what a call finds that needs the document in the core and changes nothing there.
+    func withCore<Result>(_ body: (OpaquePointer?) -> Result) -> Result {
+        core.withPointer(body)
+    }
+
+    /// Calls an export that reads the document and can ask the app.
+    func ask(_ export: (OpaquePointer?) -> RmdStatus) {
+        core.ask(()) { document, _ in export(document) }
+    }
+
     /// The answers to what the core asks on the main actor.
     private let callbacks: LayoutCallbacks
 

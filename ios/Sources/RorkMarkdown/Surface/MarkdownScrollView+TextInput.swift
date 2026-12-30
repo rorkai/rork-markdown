@@ -1,0 +1,336 @@
+package import UIKit
+
+/// One text input over all items, so that a selection goes from one document into the next.
+///
+/// The core orders the ends of the selection and knows the part of each item. The places in the text
+/// of one document come from its layout.
+extension MarkdownScrollView: UITextInput, UITextInteractionDelegate {
+    package var selectedTextRange: UITextRange? {
+        get {
+            layout.selection.map(CollectionTextRange.init)
+        }
+        set {
+            if let range = newValue as? CollectionTextRange {
+                select(from: range.startPosition.position, to: range.endPosition.position)
+            } else {
+                layout.endSelection()
+            }
+            selectionDidChange()
+        }
+    }
+
+    /// No range, because the text cannot be edited.
+    package var markedTextRange: UITextRange? {
+        nil
+    }
+
+    /// No style, because the text cannot be edited.
+    package var markedTextStyle: [NSAttributedString.Key: Any]? {
+        get { nil }
+        set {}
+    }
+
+    package var beginningOfDocument: UITextPosition {
+        order.first.map { CollectionTextPosition(.init(item: $0, position: .start)) }
+            ?? UITextPosition()
+    }
+
+    package var endOfDocument: UITextPosition {
+        order.last.map { CollectionTextPosition(.init(item: $0, position: .end)) }
+            ?? UITextPosition()
+    }
+
+    package var hasText: Bool {
+        !items.isEmpty
+    }
+
+    /// Always `false`, which keeps the keyboard hidden while the view is the first responder.
+    package var isEditable: Bool {
+        false
+    }
+
+    /// All of the content, which lets a finger take a handle by its round end anywhere in it.
+    @objc package var unobscuredContentRect: CGRect {
+        CGRect(x: 0, y: -bounds.height, width: bounds.width, height: contentSize.height)
+            .insetBy(dx: 0, dy: -bounds.height)
+    }
+
+    /// Returns the text of a range, with an empty line between two items.
+    ///
+    /// While UIKit checks the entries of the menu, it asks for the selected text several times, and
+    /// needs to know only whether there is any (iOS 27.2, 2026-12-29). It then gets the text of the
+    /// first item, because joining the text of a thousand documents takes longer than a frame.
+    package func text(in range: UITextRange) -> String? {
+        guard let range = range as? CollectionTextRange else {
+            return nil
+        }
+        let start = range.startPosition.position
+        let end = range.endPosition.position
+        if layout.selection == .init(start: start, end: end) {
+            return isCheckingMenu ? firstSelectedText : copiedItems().plainText
+        }
+        guard start.item == end.item, let document = layoutOfDocument(start.item),
+            let first = place(of: start, in: document), let last = place(of: end, in: document)
+        else {
+            return nil
+        }
+        return document.text(from: first, to: last)
+    }
+
+    /// Does nothing, because the text cannot be edited.
+    package func replace(_ range: UITextRange, withText text: String) {}
+
+    /// Does nothing, because the text cannot be edited.
+    package func setMarkedText(_ markedText: String?, selectedRange: NSRange) {}
+
+    /// Does nothing, because the text cannot be edited.
+    package func unmarkText() {}
+
+    /// Does nothing, because the text cannot be edited.
+    package func insertText(_ text: String) {}
+
+    /// Does nothing, because the text cannot be edited.
+    package func deleteBackward() {}
+
+    package func textRange(
+        from fromPosition: UITextPosition,
+        to toPosition: UITextPosition
+    ) -> UITextRange? {
+        guard let start = fromPosition as? CollectionTextPosition,
+            let end = toPosition as? CollectionTextPosition
+        else {
+            return nil
+        }
+        return compare(start, to: end) == .orderedDescending
+            ? CollectionTextRange(end.position, start.position)
+            : CollectionTextRange(start.position, end.position)
+    }
+
+    /// Returns the position a number of UTF-16 code units away, or the edge of the item when the
+    /// position lies in another one.
+    package func position(from position: UITextPosition, offset: Int) -> UITextPosition? {
+        moved(position, isForward: offset > 0) { $0.position($1, movedBy: offset) }
+    }
+
+    package func position(
+        from position: UITextPosition,
+        in direction: UITextLayoutDirection,
+        offset: Int
+    ) -> UITextPosition? {
+        let isForward = direction == .right || direction == .down
+        let count = isForward ? offset : -offset
+        return moved(position, isForward: isForward) { layout, place in
+            direction == .up || direction == .down
+                ? layout.position(place, movedByLines: count)
+                : layout.position(place, movedByCharacters: count)
+        }
+    }
+
+    private func moved(
+        _ position: UITextPosition,
+        isForward: Bool,
+        by move: (DocumentLayout, DocumentTextPosition) -> DocumentTextPosition?
+    ) -> UITextPosition? {
+        guard let position = (position as? CollectionTextPosition)?.position else {
+            return nil
+        }
+        if let document = layoutOfDocument(position.item),
+            let place = place(of: position, in: document), let moved = move(document, place)
+        {
+            return CollectionTextPosition(.init(item: position.item, position: .text(moved)))
+        }
+        guard let index = layout.place(of: position.item)?.index else {
+            return nil
+        }
+        let next = index + (isForward ? 1 : -1)
+        guard order.indices.contains(next) else {
+            return nil
+        }
+        return CollectionTextPosition(
+            .init(item: order[next], position: isForward ? .start : .end)
+        )
+    }
+
+    package func compare(
+        _ position: UITextPosition,
+        to other: UITextPosition
+    ) -> ComparisonResult {
+        guard let first = (position as? CollectionTextPosition)?.position,
+            let second = (other as? CollectionTextPosition)?.position
+        else {
+            return .orderedSame
+        }
+        return layout.compare(first, second, in: sharedDocument(of: first, and: second))
+            ?? .orderedSame
+    }
+
+    /// Returns the number of UTF-16 code units between two positions of one document.
+    ///
+    /// For two items, the result is only the direction, because a count would need the texts of
+    /// all items between them.
+    package func offset(from: UITextPosition, to toPosition: UITextPosition) -> Int {
+        guard let first = (from as? CollectionTextPosition)?.position,
+            let second = (toPosition as? CollectionTextPosition)?.position
+        else {
+            return 0
+        }
+        if let document = sharedDocument(of: first, and: second),
+            let start = place(of: first, in: document), let end = place(of: second, in: document)
+        {
+            return document.distance(from: start, to: end)
+        }
+        return -compare(from, to: toPosition).rawValue
+    }
+
+    package func position(
+        within range: UITextRange,
+        farthestIn direction: UITextLayoutDirection
+    ) -> UITextPosition? {
+        direction == .left || direction == .up ? range.start : range.end
+    }
+
+    package func characterRange(
+        byExtending position: UITextPosition,
+        in direction: UITextLayoutDirection
+    ) -> UITextRange? {
+        self.position(from: position, in: direction, offset: 1).flatMap {
+            textRange(from: position, to: $0)
+        }
+    }
+
+    package func baseWritingDirection(
+        for position: UITextPosition,
+        in direction: UITextStorageDirection
+    ) -> NSWritingDirection {
+        guard let position = (position as? CollectionTextPosition)?.position,
+            let document = layoutOfDocument(position.item),
+            let place = place(of: position, in: document)
+        else {
+            return .natural
+        }
+        return document.isRightToLeft(at: place) ? .rightToLeft : .leftToRight
+    }
+
+    /// Does nothing, because the text cannot be edited.
+    package func setBaseWritingDirection(
+        _ writingDirection: NSWritingDirection,
+        for range: UITextRange
+    ) {}
+
+    package func firstRect(for range: UITextRange) -> CGRect {
+        rects(for: range).first { !$0.rect.isEmpty }?.rect ?? caretRect(for: range.start)
+    }
+
+    package func caretRect(for position: UITextPosition) -> CGRect {
+        (position as? CollectionTextPosition).map { caret(at: $0.position) } ?? .null
+    }
+
+    /// Returns a rectangle without a width at each end of a range, where UIKit puts the handles.
+    ///
+    /// UIKit draws its highlight in one color, and each section can have its own. So the view draws all
+    /// of the highlight itself.
+    package func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
+        let rects = rects(for: range)
+        guard let first = rects.first, let last = rects.last else {
+            return []
+        }
+        return [first.edge(ofStart: true), last.edge(ofStart: false)]
+    }
+
+    /// Returns the place in the text nearest to a point.
+    ///
+    /// Over a view of the app, that is the edge of the view that is closer. A document without any
+    /// laid-out text also has only its edges.
+    package func closestPosition(to point: CGPoint) -> UITextPosition? {
+        guard let place = item(nearestTo: point) else {
+            return nil
+        }
+        if let document = layoutOfDocument(place.id),
+            let position = document.closestPosition(
+                to: local(point, in: place),
+                scrolledBy: documentViews[place.id]?.cardOffsets ?? [:]
+            )
+        {
+            return CollectionTextPosition(.init(item: place.id, position: .text(position)))
+        }
+        return CollectionTextPosition(
+            .init(item: place.id, position: point.y < place.frame.midY ? .start : .end)
+        )
+    }
+
+    package func closestPosition(to point: CGPoint, within range: UITextRange) -> UITextPosition? {
+        guard let closest = closestPosition(to: point) else {
+            return nil
+        }
+        if compare(closest, to: range.start) == .orderedAscending {
+            return range.start
+        }
+        return compare(closest, to: range.end) == .orderedDescending ? range.end : closest
+    }
+
+    package func characterRange(at point: CGPoint) -> UITextRange? {
+        guard let place = item(nearestTo: point), let document = layoutOfDocument(place.id),
+            let character = document.character(
+                at: local(point, in: place),
+                scrolledBy: documentViews[place.id]?.cardOffsets ?? [:]
+            )
+        else {
+            return nil
+        }
+        return CollectionTextRange(
+            .init(item: place.id, position: .text(character.start)),
+            .init(item: place.id, position: .text(character.end))
+        )
+    }
+
+    package override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        isCheckingMenu = true
+        defer {
+            isCheckingMenu = false
+        }
+        return switch action {
+        case #selector(copy(_:)):
+            layout.selection.map { $0.start != $0.end } ?? false
+        case #selector(selectAll(_:)):
+            !items.isEmpty
+        default:
+            super.canPerformAction(action, withSender: sender)
+        }
+    }
+
+    /// Returns whether a selection can start at a point, which it cannot over a view of the app.
+    package func interactionShouldBegin(
+        _ interaction: UITextInteraction,
+        at point: CGPoint
+    ) -> Bool {
+        documentViews.contains { number, view in
+            layout.place(of: number)?.frame.contains(point) == true
+                && view.interactionShouldBegin(interaction, at: convert(point, to: view))
+        }
+    }
+
+    /// Shows the latest layout and makes the view the first responder, which lets the edit menu copy
+    /// the selection.
+    package func interactionWillBegin(_ interaction: UITextInteraction) {
+        layoutIfNeeded()
+        isInTextInteraction = true
+        if !isFirstResponder {
+            _ = becomeFirstResponder()
+        }
+    }
+
+    /// Draws the selection where its text is now.
+    package func interactionDidEnd(_ interaction: UITextInteraction) {
+        isInTextInteraction = false
+        setNeedsSelectionLayout()
+    }
+}
+
+extension MarkdownScrollView: @MainActor UIEditMenuInteractionDelegate {
+    package func editMenuInteraction(
+        _ interaction: UIEditMenuInteraction,
+        targetRectFor configuration: UIEditMenuConfiguration
+    ) -> CGRect {
+        visibleSelectionRect
+    }
+}

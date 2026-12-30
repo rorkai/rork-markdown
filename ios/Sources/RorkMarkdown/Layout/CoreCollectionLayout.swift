@@ -69,6 +69,9 @@ final class CoreCollectionLayout {
         var id: UInt64
         var index: Int
 
+        /// The id of the section that holds the item.
+        var section: UInt64
+
         /// The frame in the box of the section, without the margins of the item.
         var frame: CGRect
 
@@ -93,7 +96,7 @@ final class CoreCollectionLayout {
         case scaled
     }
 
-    private var layout: OpaquePointer?
+    private(set) var layout: OpaquePointer?
 
     /// Creates a layout without items, whose reader starts at the top of the first ones.
     init() {
@@ -235,7 +238,7 @@ final class CoreCollectionLayout {
     }
 
     /// Returns what an export writes to an array, which gets a larger one if it has more.
-    private func all<Element>(
+    func all<Element>(
         _ export: (UnsafeMutablePointer<Element>?, Int, inout Int) -> RmdStatus
     ) -> [Element] {
         var capacity = 16
@@ -283,6 +286,7 @@ extension CoreCollectionLayout.Place {
         self.init(
             id: place.id,
             index: place.index,
+            section: place.section_id,
             frame: CGRect(x: place.left, y: place.top, width: place.width, height: place.height),
             contentFrame: CGRect(
                 x: place.content_left,
