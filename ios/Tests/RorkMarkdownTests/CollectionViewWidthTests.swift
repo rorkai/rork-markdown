@@ -319,6 +319,40 @@ struct CollectionViewWidthTests {
         let newDistance = try #require(list.distanceFromTop(of: line)).atEnd
         #expect(abs(newDistance - distance - barHeight) < 1)
     }
+
+    /// Without the keyboard, the list is too tall for the line, so the end of the content is at the bottom
+    /// and the line is lower on the screen.
+    @Test(
+        "A line near the end is back at its place once a keyboard has left and come back in a turn",
+        arguments: Keyboard.allCases,
+        [0, 2]
+    )
+    private func lineNearTheEndIsBackWithTheKeyboard(
+        keyboard: Keyboard,
+        framesWithoutKeyboard: Int
+    ) async throws {
+        let list = try await ListOfDocuments(isWide: true)
+        try await list.scrollNearEnd(above: keyboard)
+        let line = try #require(list.firstLineBelowBar(inRow: 5))
+        let distance = try #require(list.distanceFromTop(of: line)).atEnd
+        try await list.turnWithAnimation(toWidth: 320) {
+            await list.settle()
+            list.hide(keyboard)
+            await showFrames(framesWithoutKeyboard)
+            try #require(abs(list.view.contentOffset.y - list.end) < 1)
+            list.show(keyboard)
+        }
+        #expect(abs(try #require(list.distanceFromTop(of: line)).atEnd - distance) < 1)
+    }
+}
+
+/// How a collection view makes room for a keyboard.
+private enum Keyboard: CaseIterable {
+    /// The collection view gets shorter.
+    case height
+
+    /// The collection view gets a larger bottom inset.
+    case inset
 }
 
 /// What ends the turn of a collection view for a document before the animation is over.
@@ -584,7 +618,7 @@ private final class ListOfDocuments {
 
     /// The largest content offset at which the collection view rests.
     var end: CGFloat {
-        view.contentSize.height - view.bounds.height
+        view.contentSize.height + view.contentInset.bottom - view.bounds.height
     }
 
     private var shownSurfaces: [MarkdownSurfaceView] {
@@ -765,6 +799,54 @@ private final class ListOfDocuments {
             check()
         }
         await mainRunLoopSleeps(times: 2)
+    }
+
+    /// Gives the collection view another width with an animation, and returns once it has ended and
+    /// every view has taken note of that.
+    ///
+    /// - Parameters:
+    ///   - width: The new width.
+    ///   - change: Runs while the animation does.
+    /// - Throws: The error of `change`.
+    func turnWithAnimation(toWidth width: CGFloat, change: () async throws -> Void) async throws {
+        let animator = UIViewPropertyAnimator(duration: 0.5, curve: .easeInOut) {
+            self.view.frame.size.width = width
+            self.window.layoutIfNeeded()
+        }
+        animator.startAnimation()
+        try await change()
+        while animator.isRunning {
+            await mainRunLoopSleeps(times: 1)
+        }
+        await mainRunLoopSleeps(times: 2)
+    }
+
+    private static let keyboardHeight: CGFloat = 440
+
+    /// Shows a keyboard below the content and scrolls to 40 points above the end.
+    func scrollNearEnd(above keyboard: Keyboard) async throws {
+        view.frame.size.height = 640
+        show(keyboard)
+        try await scroll(toRow: rows - 1, distanceFromTop: 0)
+        await scrollToEnd(distance: 40)
+    }
+
+    /// Makes room for a keyboard below the content.
+    func show(_ keyboard: Keyboard) {
+        switch keyboard {
+        case .height: view.frame.size.height -= Self.keyboardHeight
+        case .inset: view.contentInset.bottom += Self.keyboardHeight
+        }
+        window.layoutIfNeeded()
+    }
+
+    /// Takes the room of a keyboard back.
+    func hide(_ keyboard: Keyboard) {
+        switch keyboard {
+        case .height: view.frame.size.height += Self.keyboardHeight
+        case .inset: view.contentInset.bottom -= Self.keyboardHeight
+        }
+        window.layoutIfNeeded()
     }
 
     /// Scrolls to a distance below the top of a row's document, which has its exact height then.

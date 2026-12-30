@@ -52,6 +52,25 @@ struct PlaceInRowTests {
         }
     }
 
+    @Test("A reader at the end stays in place if a message below the documents grows in a turn")
+    func readerAtTheEndStaysIfAMessageGrowsInATurn() async throws {
+        let list = try await ListOfMessages(paragraphs: 1)
+        for row in (ListOfMessages.row + 1)..<ListOfMessages.rowCount {
+            list.removeRow(row)
+        }
+        await list.settle()
+        list.view.contentOffset.y = list.end
+        await list.settle()
+        await list.startTurn()
+        await list.settle()
+        let place = list.view.contentOffset.y
+        let end = list.end
+        list.change { $0.message += "\n" + ListOfMessages.message(paragraphs: 2) }
+        await list.settle()
+        try #require(list.end > end + 20)
+        #expect(abs(list.view.contentOffset.y - place) < 1)
+    }
+
     @Test("A message without Markdown that starts below the top is as far below it after a turn")
     func messageStaysAtItsDistanceFromTheTop() async throws {
         let list = try await ListOfMessages()
@@ -368,11 +387,12 @@ private final class ListOfMessages {
     private func takeNewSize(change: (ListOfMessages) -> Void) {
         view.frame.size = CGSize(width: view.frame.height, height: view.frame.width)
         view.contentInset.top = view.frame.width > view.frame.height ? 0 : barHeight
-        apply(change)
+        self.change(change)
         window.layoutIfNeeded()
     }
 
-    private func apply(_ change: (ListOfMessages) -> Void) {
+    /// Changes the list and shows the message again if its text is another one then.
+    func change(_ change: (ListOfMessages) -> Void) {
         let text = message
         change(self)
         if message != text, var snapshot = source?.snapshot() {
@@ -406,7 +426,7 @@ private final class ListOfMessages {
         return distance
     }
 
-    private func startTurn() async {
+    func startTurn() async {
         UIView.animate(withDuration: 3_600) {
             self.takeNewSize { _ in }
         }

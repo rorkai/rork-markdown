@@ -4339,6 +4339,11 @@ private final class ScrollAnchor {
     /// The frames that are left until the host has its end back.
     private var framesLeftInTurn = 0
 
+    /// The largest height of the scroll view above its bottom inset since the latest frame of a turn.
+    ///
+    /// A keyboard can go away and come back between two frames.
+    private var largestHeight: CGFloat = 0
+
     /// The end of the content when the reader was last at it or past it.
     ///
     /// The content can grow later, before a view has scrolled for it. A growth under a finger does
@@ -4540,6 +4545,9 @@ private final class ScrollAnchor {
 
     /// The height of the scroll view that the place belongs to.
     private var height: CGFloat = 0
+
+    /// The height of the scroll view above its bottom inset that the place belongs to.
+    private var heightAboveInset: CGFloat = 0
 
     /// Whether a list or a table view was at the end of its content when the place last saw it at
     /// ``width``, or `nil` if all of the content fits.
@@ -5116,6 +5124,7 @@ private final class ScrollAnchor {
             return
         }
         isInTurn = true
+        largestHeight = Self.heightAboveInset(of: scrollView)
         endTurn(of: scrollView)
     }
 
@@ -5135,6 +5144,13 @@ private final class ScrollAnchor {
 
     private func endTurnOrWait(in scrollView: UIScrollView?) {
         framesLeftInTurn -= 1
+        if let scrollView {
+            let height = Self.heightAboveInset(of: scrollView)
+            if height < largestHeight {
+                returnToPlaceBelowEnd(in: scrollView)
+            }
+            largestHeight = height
+        }
         if let scrollView, scrollView.animatesWidth {
             framesLeftInTurn = Self.mostFramesAfterTurn
             endTurn(of: scrollView)
@@ -5148,6 +5164,19 @@ private final class ScrollAnchor {
                 placeInRow = nil
                 offset = scrollView.contentOffset.y
             }
+        }
+    }
+
+    /// Scrolls down to the place in a turn if the end of the content held the scroll view above it and the
+    /// scroll view has got shorter.
+    ///
+    /// A keyboard goes away for a moment in a turn. The scroll view is too tall then for a place near the
+    /// end. It gets shorter again without a change of a document, so no view would scroll.
+    private func returnToPlaceBelowEnd(in scrollView: UIScrollView) {
+        let hasSelection = views.anyObject?.hasSelection(in: scrollView) ?? false
+        let target = target(in: scrollView, shift: 0, growth: 0, hasSelection: hasSelection)
+        if target > scrollView.contentOffset.y + 1 {
+            scroll(scrollView, by: 0, hasSelection: hasSelection)
         }
     }
 
@@ -5359,6 +5388,7 @@ private final class ScrollAnchor {
             observedOffset = scrollView.contentOffset.y
             noteWhetherAtEnd(of: scrollView)
         }
+        largestHeight = max(largestHeight, Self.heightAboveInset(of: scrollView))
         lookForPlaceInRow(of: scrollView)
         noteMoveToEarlyEnd(in: scrollView)
         guard !isResizing, !isScrolling, !isAtOtherWidth(than: scrollView),
@@ -5402,19 +5432,21 @@ private final class ScrollAnchor {
     ///
     /// If the layout asks for another pass at a new size, UIKit moves the offset by half of the change, so
     /// the middle of the visible area stays, and rounds it to whole points. If the list gets taller at its
-    /// end, UIKit first moves the offset to the new end (iOS 26.5 and 27.2 simulators, 2026-12-28). A
-    /// keyboard that goes away in a turn changes the height in every frame, also after the new width. A
-    /// reader would lose the first line then, and a reader at the end would leave it.
+    /// end or gets a smaller bottom inset there, UIKit first moves the offset to the new end (iOS 26.5 and
+    /// 27.2 simulators, 2026-12-29). A keyboard that goes away in a turn changes the height in every
+    /// frame, also after the new width. A reader would lose the first line then, and a reader at the end
+    /// would leave it.
     private func movedWithNewHeight(of scrollView: UIScrollView) -> Bool {
         let growth = scrollView.bounds.height - height
-        guard isInTurn, growth != 0, !takesNextChange, let observedOffset,
+        let isTaller = Self.heightAboveInset(of: scrollView) > heightAboveInset
+        guard isInTurn, growth != 0 || isTaller, !takesNextChange, let observedOffset,
             scrollView is UICollectionView, !isTouched(scrollView), !scrollView.isDecelerating
         else {
             return false
         }
         let end = Self.end(of: scrollView, growth: 0)
         let distance = scrollView.contentOffset.y - min(observedOffset, end)
-        let isMoveToNewEnd = growth > 0 && observedOffset > end && abs(distance) < 0.5
+        let isMoveToNewEnd = movedToNewEnd(scrollView)
         guard isMoveToNewEnd || distance * growth < 0 && abs(distance + growth / 2) < 1 else {
             return false
         }
@@ -5427,12 +5459,28 @@ private final class ScrollAnchor {
         return true
     }
 
+    /// Returns whether UIKit has moved the offset up to the new end of a collection view that got taller.
+    private func movedToNewEnd(_ scrollView: UIScrollView) -> Bool {
+        guard scrollView is UICollectionView, let observedOffset,
+            Self.heightAboveInset(of: scrollView) > heightAboveInset
+        else {
+            return false
+        }
+        let end = Self.end(of: scrollView, growth: 0)
+        return observedOffset > end && abs(scrollView.contentOffset.y - end) < 0.5
+    }
+
     /// Notes the size of the scroll view that the place belongs to.
     ///
     /// UIKit has finished its moves for a new size once a view lays out.
     private func noteSize(of scrollView: UIScrollView) {
         width = scrollView.bounds.width
         height = scrollView.bounds.height
+        heightAboveInset = Self.heightAboveInset(of: scrollView)
+    }
+
+    private static func heightAboveInset(of scrollView: UIScrollView) -> CGFloat {
+        scrollView.bounds.height - scrollView.adjustedContentInset.bottom
     }
 
     /// Returns whether a collection view or a table view that the reader does not hold has its offset
