@@ -1023,6 +1023,33 @@ func readerAtTheEndOfATableViewSeesTheFirstLineOfAReply() async throws {
     #expect(abs(table.view.contentOffset.y - table.end) < 1)
 }
 
+/// The row has its height before its new view has one, and the reader comes back to the end after that.
+///
+/// The row above can get taller meanwhile, which changes the height of the content.
+@MainActor
+@Test(
+    "A reader at the end of a table view sees the first line of a reply that has got a new view",
+    arguments: [false, true]
+)
+func readerAtTheEndOfATableViewSeesTheFirstLineInANewView(rowAboveGrows: Bool) async throws {
+    let table = try await TableWithLines(
+        texts: (0..<8).map { "Row \($0)\n\n" + paragraphs(6) } + [""],
+        isLastComplete: false,
+        bottomInset: 100
+    )
+    table.view.contentOffset.y -= 50
+    await table.showLastRowInNewView()
+    if rowAboveGrows {
+        await table.add("\n\nAnother line", toRow: 7)
+    }
+    let end = table.end
+    table.view.contentOffset.y = end
+    await table.addToLastRow("The first words")
+
+    #expect(table.end > end)
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+}
+
 @MainActor
 @Test("A reader at the end of a table view sees a line that the app adds to a finished document")
 func readerAtTheEndOfATableViewSeesANewLineOfAFinishedDocument() async throws {
@@ -1116,7 +1143,18 @@ private final class TableWithLines: NSObject, UITableViewDataSource {
 
     /// Adds text to the end of the document in the last row.
     func addToLastRow(_ text: String) async {
-        documents.last?.text += text
+        await add(text, toRow: documents.count - 1)
+    }
+
+    /// Adds text to the end of the document in a row.
+    func add(_ text: String, toRow row: Int) async {
+        documents[row].text += text
+        await settle()
+    }
+
+    /// Lets the cell of the last row show its document in a new view.
+    func showLastRowInNewView() async {
+        (view.cellForRow(at: lastRow) as? Cell)?.replaceView()
         await settle()
     }
 
@@ -1164,12 +1202,29 @@ private final class TableWithLines: NSObject, UITableViewDataSource {
 
     /// A cell whose view keeps to the edges of the content with Auto Layout.
     private final class Cell: UITableViewCell {
-        let markdownView = MarkdownView()
+        private(set) var markdownView = MarkdownView()
 
         override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
             super.init(style: style, reuseIdentifier: reuseIdentifier)
+            addView()
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("The cell is created in code only.")
+        }
+
+        /// Shows the document in a new view, which has no height yet.
+        func replaceView() {
+            let document = markdownView.document
+            markdownView.removeFromSuperview()
+            markdownView = MarkdownView()
+            markdownView.document = document
+            addView()
+        }
+
+        private func addView() {
             markdownView.preferredMaxLayoutWidth = 320
-            markdownView.frame = contentView.bounds
             markdownView.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(markdownView)
             NSLayoutConstraint.activate([
@@ -1178,11 +1233,6 @@ private final class TableWithLines: NSObject, UITableViewDataSource {
                 markdownView.topAnchor.constraint(equalTo: contentView.topAnchor),
                 markdownView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             ])
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) {
-            fatalError("The cell is created in code only.")
         }
     }
 }

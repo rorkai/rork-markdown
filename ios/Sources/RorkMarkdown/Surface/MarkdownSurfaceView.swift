@@ -390,6 +390,13 @@ package final class MarkdownSurfaceView: UIView {
     /// or `nil` if no change waits for a scroll.
     private var pendingShift: CGFloat?
 
+    /// The height of the scroll view's content before the latest change of the document, or `nil` if the
+    /// view had no layout pass with its document before that change.
+    ///
+    /// The view of a new row takes its first height then, which is no growth of a document. A later change
+    /// does not always replace ``anchorBeforeGrowth``, because the row can have its height before the view.
+    private var contentHeightBeforeChange: CGFloat?
+
     /// Where the view was before a document in its cell got a height that the cell has not taken
     /// yet, or `nil` before a document has changed in a cell.
     private var anchorBeforeGrowth: AnchorBeforeGrowth?
@@ -399,12 +406,6 @@ package final class MarkdownSurfaceView: UIView {
         let cellHeight: CGFloat
         let height: CGFloat
         let top: CGFloat
-
-        /// The height of the scroll view's content, which can take the growth after the view and the cell,
-        /// or `nil` if the view had no layout pass with its document yet.
-        ///
-        /// The view of a new row takes its first height then, which is no growth of a document.
-        let contentHeight: CGFloat?
         var scrolledDistance: CGFloat = 0
     }
 
@@ -1451,12 +1452,14 @@ package final class MarkdownSurfaceView: UIView {
     /// With Auto Layout, a table view gives a new height to the cell and to the view in one layout pass, and
     /// adds it to its content after that (iOS 26.5 and 27.2 simulators, 2026-12-30).
     private var hasGrowthBeforeContent: Bool {
-        guard let anchorBeforeGrowth else {
+        guard growthBeforeCell == 0 else {
+            return true
+        }
+        guard let anchorBeforeGrowth, let table = scrollView as? UITableView else {
             return false
         }
-        return growthBeforeCell != 0
-            || scrollView is UITableView && bounds.height != anchorBeforeGrowth.height
-                && scrollView?.contentSize.height == anchorBeforeGrowth.contentHeight
+        return bounds.height != anchorBeforeGrowth.height
+            && table.contentSize.height == contentHeightBeforeChange
     }
 
     /// The distance that the view has scrolled for changes whose growth its cell has not taken yet.
@@ -1469,8 +1472,7 @@ package final class MarkdownSurfaceView: UIView {
         anchorBeforeGrowth = AnchorBeforeGrowth(
             cellHeight: cell.bounds.height,
             height: bounds.height,
-            top: convert(CGPoint.zero, to: cell).y,
-            contentHeight: heightAfterLatestPass == nil ? nil : scrollView?.contentSize.height
+            top: convert(CGPoint.zero, to: cell).y
         )
     }
 
@@ -1726,6 +1728,8 @@ package final class MarkdownSurfaceView: UIView {
             if startsOver || isUpdate && layout?.isComplete == false {
                 scrollAnchor.stopMovingWithText(of: self)
             }
+            contentHeightBeforeChange =
+                heightAfterLatestPass == nil ? nil : scrollView.contentSize.height
             if let cell = enclosingCell {
                 scrollAnchor.noteAnchorsBeforeGrowth(in: cell)
             }
