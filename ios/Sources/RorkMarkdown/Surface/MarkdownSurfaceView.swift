@@ -1175,7 +1175,8 @@ package final class MarkdownSurfaceView: UIView {
     /// has the document's height.
     ///
     /// Until the host gives the view its new height, the content below the view has not moved, so
-    /// scrolling earlier would move the visible text for a frame. A collection view that scrolled
+    /// scrolling earlier would move the visible text for a frame. ``scrollsBeforeRowHasHeight(by:)`` is the
+    /// exception, because the visible text is in this view then. A collection view that scrolled
     /// for the new height itself also has to take the height into its content first, because the
     /// end of the content is not known before.
     ///
@@ -1185,10 +1186,10 @@ package final class MarkdownSurfaceView: UIView {
     /// for another layout pass.
     private func performPendingScroll() {
         let scale = max(1, traitCollection.displayScale)
-        guard abs(bounds.height - intrinsicContentSize.height) <= 1.01 / scale,
-            scrollAnchor?.awaitsContentSize != true,
-            let shift = pendingShift
-        else {
+        let hasHeight =
+            abs(bounds.height - intrinsicContentSize.height) <= 1.01 / scale
+            && scrollAnchor?.awaitsContentSize != true
+        guard let shift = pendingShift, hasHeight || scrollsBeforeRowHasHeight(by: shift) else {
             return
         }
         pendingShift = nil
@@ -1204,6 +1205,21 @@ package final class MarkdownSurfaceView: UIView {
                 scrollAnchor.scrollsAfterContentGrows = true
             }
         }
+    }
+
+    /// Returns whether the view scrolls in a turn of a collection view before its row has the document's
+    /// height.
+    ///
+    /// The place moves with the text of this document, also if the row centers the view until it has the
+    /// height. UIKit does not always measure the row again in the frame of the new width (iOS 26.5 and 27.2
+    /// simulators, 2026-12-30). A scroll in the next frame would be part of UIKit's animation, and the text
+    /// would slide in from far away.
+    private func scrollsBeforeRowHasHeight(by shift: CGFloat) -> Bool {
+        guard let list = scrollView as? UICollectionView, let scrollAnchor else {
+            return false
+        }
+        return scrollAnchor.isInTurn && scrollAnchor.movesWithText(of: self)
+            && scrollAnchor.reachesPlace(in: list, shift: shift)
     }
 
     /// Whether the view is in a cell that a collection view hides and keeps for another row, or that
@@ -4322,7 +4338,7 @@ private final class ScrollAnchor {
     ///
     /// The documents take their exact heights for the width in several steps, and some of them only
     /// after UIKit has animated the turn. All of these steps belong to the turn.
-    private var isInTurn = false
+    private(set) var isInTurn = false
 
     /// Whether the views keep a reader at the end there in a turn, although the host scrolls to the end
     /// otherwise.
@@ -6296,6 +6312,14 @@ private final class ScrollAnchor {
         }
         let offset = offsetWithRowOnScreen(in: scrollView, closestTo: offset + shift)
         return max(-scrollView.adjustedContentInset.top, min(offset, end))
+    }
+
+    /// Returns whether the content and the row with the text of the place are tall enough to show the place
+    /// at the top after it moved by a distance.
+    func reachesPlace(in scrollView: UIScrollView, shift: CGFloat) -> Bool {
+        let place = offset + shift
+        return place <= Self.end(of: scrollView, growth: 0)
+            && offsetWithRowOnScreen(in: scrollView, closestTo: place) == place
     }
 
     /// Returns the content offset closest to another one at which the row with the text of the place is

@@ -32,6 +32,75 @@ func readerInsideAGrowingDocumentKeepsTheirText() async throws {
     #expect(abs(list.view.contentOffset.y - offset - (list.end - end)) < 1)
 }
 
+/// UIKit does not always measure a row again in the frame of a new width.
+///
+/// The row then has a height that the document no longer needs.
+@MainActor
+@Test("A reader keeps their paragraph at a new width before and after the row has its height")
+func readerKeepsTheirParagraphBeforeTheRowHasItsHeight() async throws {
+    let list = try await ListWithDocument()
+    let paragraph = try await list.showLongParagraph(at: 12)
+    list.setWidthOnly(240)
+    let place = try #require(list.top(of: paragraph))
+    try #require(place > paragraph.top + 100)
+    #expect(abs(list.view.contentOffset.y - place) < 1)
+
+    await list.giveRowItsHeight()
+    let latestPlace = try #require(list.top(of: paragraph))
+    #expect(abs(list.view.contentOffset.y - latestPlace) < 1)
+}
+
+/// The row is too short for the paragraph until it has its new height.
+@MainActor
+@Test(
+    "A reader near the end keeps their paragraph once its row is tall enough at a new width",
+    arguments: [0, 2_000]
+)
+func readerNearTheEndKeepsTheirParagraphOnceTheRowIsTallEnough(heightBelow: CGFloat) async throws {
+    let list = try await ListWithDocument()
+    list.addSpaceBelowTheDocument(height: heightBelow)
+    let paragraph = try await list.showLongParagraph(at: 34)
+    list.setWidthOnly(240)
+    #expect(abs(list.view.contentOffset.y - paragraph.top) < 1)
+
+    await list.giveRowItsHeight()
+    let place = try #require(list.top(of: paragraph))
+    #expect(abs(list.view.contentOffset.y - place) < 1)
+}
+
+@MainActor
+@Test("A list stays at its row if text arrives at a new width before the row is tall enough")
+func listStaysAtItsRowIfTextArrivesBeforeTheRowIsTallEnough() async throws {
+    let list = try await ListWithDocument()
+    list.addSpaceBelowTheDocument(height: 2_000)
+    let paragraph = try await list.showLongParagraph(at: 34)
+    list.setWidthOnly(240)
+    await list.update { $0.update(text: longParagraphs(41), isComplete: false) }
+    #expect(abs(list.view.contentOffset.y - paragraph.top) < 1)
+
+    await list.giveRowItsHeight()
+    let place = try #require(list.top(of: paragraph))
+    #expect(abs(list.view.contentOffset.y - place) < 1)
+}
+
+/// The document starts below the top of the screen, so its growth moves no text at the place.
+@MainActor
+@Test("A reader at the end is there again once the row below the top has its height at a new width")
+func readerAtTheEndIsThereAgainOnceTheRowHasItsHeight() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(longParagraphs(2))
+    list.scrollToEnd()
+    try #require(list.distanceFromTop(ofRow: 2) > 0)
+    list.view.touchDown()
+    list.view.isTouched = false
+    list.setWidth(240)
+    await showFrames(2)
+    let end = list.end
+    list.resizeDocument()
+    try #require(list.end > end + 20)
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
 @MainActor
 @Test("A reader at the end of a collection view follows it as a document grows")
 func readerAtTheEndOfACollectionViewFollowsIt() async throws {
@@ -1304,6 +1373,12 @@ extension SelectionTests {
     }
 }
 
+/// Returns text with a number of paragraphs that take more lines at a smaller width.
+private func longParagraphs(_ count: Int) -> String {
+    let sentence = String(repeating: "The path along the lake is dry again. ", count: 4)
+    return (0..<count).map { "Day \($0). \(sentence)" }.joined(separator: "\n\n")
+}
+
 /// Returns text with a title and a number of short paragraphs.
 private func titled(_ count: Int) -> String {
     "# Title\n\n" + (0..<count).map { "Paragraph \($0)" }.joined(separator: "\n\n")
@@ -1371,6 +1446,13 @@ private final class ListWithDocument {
         window.layoutIfNeeded()
     }
 
+    /// Changes the document, but gives neither its view nor its row the new height.
+    func update(_ update: (DocumentStorage) -> Void) async {
+        update(document)
+        await document.layout.waitForLayout()
+        window.layoutIfNeeded()
+    }
+
     /// Changes the document and gives its view the new height, but not its row.
     func changeView(_ update: (DocumentStorage) -> Void) async {
         update(document)
@@ -1394,6 +1476,41 @@ private final class ListWithDocument {
         let cell = UICollectionViewCell(frame: CGRect(origin: .zero, size: layout.itemSize))
         view.addSubview(cell)
         cell.contentView.addSubview(surface)
+        window.layoutIfNeeded()
+    }
+
+    func addSpaceBelowTheDocument(height: CGFloat) {
+        layout.sectionInset.bottom = height
+        window.layoutIfNeeded()
+    }
+
+    /// Gives the document 40 long paragraphs and scrolls to one of them.
+    func showLongParagraph(at index: Int) async throws -> PlacedFragment {
+        await change { $0.update(text: longParagraphs(40), isComplete: false) }
+        let paragraph = try #require(document.layout.allFragments().dropFirst(index).first)
+        view.contentOffset.y = paragraph.top
+        window.layoutIfNeeded()
+        return paragraph
+    }
+
+    /// Returns the top of a paragraph in the content, or `nil` if the document no longer has it.
+    func top(of paragraph: PlacedFragment) -> CGFloat? {
+        document.layout.fragment(paragraph.id)?.top
+    }
+
+    /// Gives the collection view, its row and the document another width, but the row no other height.
+    func setWidthOnly(_ width: CGFloat) {
+        view.frame.size.width = width
+        surface.frame.size.width = width
+        layout.itemSize.width = width
+        window.layoutIfNeeded()
+    }
+
+    /// Gives the row and the view the height that the document needs.
+    func giveRowItsHeight() async {
+        await document.layout.waitForLayout()
+        surface.frame.size.height = document.layout.height
+        layout.itemSize.height = document.layout.height
         window.layoutIfNeeded()
     }
 
