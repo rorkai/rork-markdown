@@ -27,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
+import com.rork.markdown.MarkdownContentTransition
 import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownStyle
 import com.rork.markdown.compose.Markdown
@@ -114,6 +115,7 @@ private fun DocumentList(documents: List<MarkdownDocument>, isFromEnd: Boolean) 
                 style = style,
                 scrollState = state,
                 imageLoader = images,
+                contentTransition = MarkdownContentTransition.FADE_IN,
                 onTaskClick = { task ->
                     val isFinished = document.isFinished
                     document.text = task.toggleIn(document.text)

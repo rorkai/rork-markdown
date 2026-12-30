@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.viewinterop.AndroidView
 import com.rork.markdown.InternalMarkdownApi
 import com.rork.markdown.MarkdownCodeHighlighter
+import com.rork.markdown.MarkdownContentTransition
 import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownImage
 import com.rork.markdown.MarkdownImageLoader
@@ -106,6 +107,8 @@ import com.rork.markdown.MarkdownView
  * @param codeHighlighter Colors the blocks of code by their syntax, or `null` to show them in the
  *   color of the style. An app keeps the same highlighter with `remember`, because each new one that
  *   differs colors all code again.
+ * @param contentTransition How the content that the text gains shows. With
+ *   [MarkdownContentTransition.FADE_IN], the words of an answer fade in while it arrives.
  * @param onLinkClick Runs first when the reader taps a link, and returns whether the app handled
  *   it. If not, an address that is relative or starts with `file:` or `content:` does nothing, and
  *   any other goes to the `LocalUriHandler` of the app. If that handler throws an
@@ -125,6 +128,7 @@ public fun Markdown(
     selectionActions: List<MarkdownSelectionAction> = emptyList(),
     imageLoader: MarkdownImageLoader? = null,
     codeHighlighter: MarkdownCodeHighlighter? = null,
+    contentTransition: MarkdownContentTransition = MarkdownContentTransition.NONE,
     onLinkClick: ((Uri) -> Boolean)? = null,
     onTaskClick: ((MarkdownTask) -> Unit)? = null,
     onImageClick: ((MarkdownImage) -> Unit)? = null,
@@ -144,6 +148,7 @@ public fun Markdown(
             view.selectionActions = selectionActions
             view.imageLoader = imageLoader
             view.codeHighlighter = codeHighlighter
+            view.contentTransition = contentTransition
             view.openLinksWith(linkOpener)
             view.follow(layout)
             view.setOnLinkClickListener(onLinkClick?.let { { _, uri -> it(uri) } })
@@ -188,6 +193,8 @@ public fun Markdown(
  * @param codeHighlighter Colors the blocks of code by their syntax, or `null` to show them in the
  *   color of the style. An app keeps the same highlighter with `remember`, because each new one that
  *   differs colors all code again.
+ * @param contentTransition How the content that the text gains shows. With
+ *   [MarkdownContentTransition.FADE_IN], the words of an answer fade in while it arrives.
  * @param onLinkClick Runs when the reader taps a link, and returns whether the app handled it. The
  *   other variant describes what happens to a link that it did not handle.
  * @param onTaskClick Runs when the reader taps the box of a task, or `null` for boxes that do not
@@ -206,6 +213,7 @@ public fun Markdown(
     selectionActions: List<MarkdownSelectionAction> = emptyList(),
     imageLoader: MarkdownImageLoader? = null,
     codeHighlighter: MarkdownCodeHighlighter? = null,
+    contentTransition: MarkdownContentTransition = MarkdownContentTransition.NONE,
     onLinkClick: ((Uri) -> Boolean)? = null,
     onTaskClick: ((MarkdownTask) -> Unit)? = null,
     onImageClick: ((MarkdownImage) -> Unit)? = null,
@@ -226,6 +234,7 @@ public fun Markdown(
         selectionActions = selectionActions,
         imageLoader = imageLoader,
         codeHighlighter = codeHighlighter,
+        contentTransition = contentTransition,
         onLinkClick = onLinkClick,
         onTaskClick = onTaskClick,
         onImageClick = onImageClick,
