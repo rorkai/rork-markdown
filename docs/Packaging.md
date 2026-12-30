@@ -41,7 +41,7 @@ The script also sets `LLD_VERSION`. The linker otherwise writes its own version 
 - A library is missing, or the AAR has one for another processor.
 - A library exports anything beyond `JNI_OnLoad`, or needs a library of the system other than `libc`, `libdl`, `libm` and `libandroid`, which picks fonts.
 - A 64-bit library has a segment that is not aligned to 16 KB. Devices with memory pages of that size cannot load it, and Google Play asks for such pages in every update from February 2027 ([Android's documentation](https://developer.android.com/guide/practices/page-sizes), read 2026-12-26).
-- The library for arm64 is larger than 3.6 MB. A pull request that needs more raises the limit in the script and says why.
+- The library for arm64 is larger than 3.7 MB. A pull request that needs more raises the limit in the script and says why.
 
 ## Releasing
 
