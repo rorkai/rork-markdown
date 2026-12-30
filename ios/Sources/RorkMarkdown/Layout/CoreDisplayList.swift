@@ -74,6 +74,11 @@ package struct CoreDisplayList: Sendable {
 
         /// The left and right edges of the cluster.
         package var extent: ClosedRange<CGFloat> { min(start, end)...max(start, end) }
+
+        /// Returns how far a horizontal place is from the cluster, or 0 for one on it.
+        package func distance(to x: CGFloat) -> CGFloat {
+            max(0, extent.lowerBound - x, x - extent.upperBound)
+        }
     }
 
     /// The line groups of a paragraph from the top, each read where the core keeps it.

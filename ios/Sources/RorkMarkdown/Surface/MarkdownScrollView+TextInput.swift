@@ -258,13 +258,17 @@ extension MarkdownScrollView: UITextInput, UITextInteractionDelegate {
         guard let place = item(nearestTo: point) else {
             return nil
         }
+        let touch = local(point, in: place)
         if let document = layoutOfDocument(place.id),
             let position = document.closestPosition(
-                to: local(point, in: place),
+                to: touch,
                 scrolledBy: documentViews[place.id]?.cardOffsets ?? [:]
             )
         {
-            return CollectionTextPosition(.init(item: place.id, position: .text(position)))
+            return CollectionTextPosition(
+                .init(item: place.id, position: .text(position)),
+                touch: touch
+            )
         }
         return CollectionTextPosition(
             .init(item: place.id, position: point.y < place.frame.midY ? .start : .end)
