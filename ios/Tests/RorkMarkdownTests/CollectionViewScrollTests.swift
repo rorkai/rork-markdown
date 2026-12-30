@@ -314,6 +314,20 @@ func readerFollowsTheEndAsARowAboveGrowsAndContentComesBelow(addsRow: Bool) asyn
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
 }
 
+/// The row is not on screen, but the rows on screen stay in place as the list moves its offset for it.
+@MainActor
+@Test("A reader follows the end of an answer as a row far above grows and a footer comes below")
+func readerFollowsTheEndAsARowFarAboveGrowsAndAFooterComesBelow() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    await list.stream(titled(16))
+    list.grow([0: 44], addingBelow: 52)
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+
+    await list.stream(titled(24))
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
 @MainActor
 @Test("A reader who scrolls away from the end of a collection view stays there as rows grow")
 func readerWhoLeftTheEndStaysAsRowsGrow() async throws {

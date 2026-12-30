@@ -1462,18 +1462,31 @@ final class ScrollAnchor {
     /// yet.
     ///
     /// UIKit goes past the old end by itself only as far as the new end of the layout, or by the growth of
-    /// rows above the reader. A scroll that stops anywhere else is the app's.
+    /// rows above the reader, which keeps the rows on screen in place. Any other scroll is the app's.
     private func isScrollToNewRow(_ scrollView: UIScrollView) -> Bool {
         guard let list = scrollView as? UICollectionView, let observedOffset else {
             return false
         }
         let growth = Self.growthOfLayout(of: list)
         return growth >= 1 && list.contentOffset.y < Self.end(of: list, growth: growth) - 1
-            && !Self.isGrowth(
-                list.contentOffset.y - observedOffset,
-                ofRowsAbove: observedOffset + list.adjustedContentInset.top,
-                among: Self.changedRows(in: list)
-            )
+            && !Self.keepsRowInPlace(in: list, from: observedOffset)
+    }
+
+    /// Returns whether a collection view has moved from an offset so that a row on screen stays in place.
+    ///
+    /// The layout has the new frames of the rows already, and the cells still have the earlier ones. The row
+    /// at the top can grow itself, and then only its lower edge stays in place.
+    private static func keepsRowInPlace(in list: UICollectionView, from offset: CGFloat) -> Bool {
+        let distance = list.contentOffset.y - offset
+        return list.subviews.lazy.compactMap { $0 as? UICollectionViewCell }.contains { cell in
+            guard !cell.isHidden, let indexPath = list.indexPath(for: cell),
+                let frame = list.collectionViewLayout.layoutAttributesForItem(at: indexPath)?.frame
+            else {
+                return false
+            }
+            return abs(frame.minY - cell.frame.minY - distance) < 1
+                || abs(frame.maxY - cell.frame.maxY - distance) < 1
+        }
     }
 
     /// Returns by how much the layout of a collection view is taller than its content, which takes its new
