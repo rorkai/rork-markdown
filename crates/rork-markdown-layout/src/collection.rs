@@ -215,6 +215,11 @@ impl CollectionLayout {
                 top + distance - self.viewport.top_inset
             }
         };
+        self.between_ends(offset)
+    }
+
+    /// Returns the closest offset between both ends of the content.
+    fn between_ends(&self, offset: f64) -> f64 {
         offset
             .min(self.largest_offset())
             .max(self.smallest_offset())
@@ -325,8 +330,7 @@ impl CollectionLayout {
             }
             ScrollPosition::Bottom => item.end + bottom_inset - height,
         };
-        let offset = offset.min(self.largest_offset());
-        Some(offset.max(self.smallest_offset()))
+        Some(self.between_ends(offset))
     }
 
     /// Takes the sections with their items in their order.
@@ -463,8 +467,9 @@ impl CollectionLayout {
 
     /// Takes the offset after a scroll by the reader or the app, which chooses another place.
     ///
-    /// The host does not call this for the moves that the layout asked for. An offset that is not a
-    /// finite number leaves the place as it is.
+    /// The host does not call this for the moves that the layout asked for. An offset past an end of
+    /// the content, as in a bounce, chooses the place at that end. An offset that is not a finite
+    /// number leaves the place as it is.
     pub fn scroll(&mut self, offset: f64) {
         if !offset.is_finite() {
             return;
@@ -496,7 +501,7 @@ impl CollectionLayout {
         if self.follows_end && offset >= self.largest_offset() - END_TOLERANCE {
             return Some(Place::End);
         }
-        let place = offset + self.viewport.top_inset;
+        let place = self.between_ends(offset) + self.viewport.top_inset;
         let index = if place > 0.0 {
             self.first_below(place).min(last)
         } else {

@@ -153,6 +153,23 @@ fn a_finger_at_the_end_keeps_the_text_in_place() {
 }
 
 #[test]
+fn a_bounce_past_the_end_does_not_move_the_text() {
+    let end = 9.0 * 110.0 - 300.0;
+    let mut screen = Screen::new(1..=9, end);
+    screen.layout.set_follows_end(false);
+    screen.layout.scroll(end + 50.0);
+    let change = screen
+        .layout
+        .set_size(9, size(200.0, ContentChange::Moved(0.0)));
+    assert_near(change.offset_shift, 0.0);
+    screen.layout.scroll(-50.0);
+    let change = screen
+        .layout
+        .set_size(1, size(200.0, ContentChange::Moved(0.0)));
+    assert_near(change.offset_shift, 0.0);
+}
+
+#[test]
 fn text_moves_inside_the_document_at_the_place() {
     let mut screen = Screen::new(1..=9, 260.0);
     let top = screen.top(3);

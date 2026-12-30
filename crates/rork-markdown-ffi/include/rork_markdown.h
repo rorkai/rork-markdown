@@ -5984,8 +5984,9 @@ RmdStatus rmd_collection_layout_set_viewport(const RmdCollectionLayout *layout,
 /**
  * Takes the offset after a scroll by the reader or the app, which chooses another place.
  *
- * The host does not call it for the moves that a change asked for. An offset that is not a finite
- * number leaves the place as it is. The call returns `RMD_INVALID_ARGUMENT` when `layout` is null
+ * The host does not call it for the moves that a change asked for. An offset past an end of the
+ * content, as in a bounce, chooses the place at that end. An offset that is not a finite number
+ * leaves the place as it is. The call returns `RMD_INVALID_ARGUMENT` when `layout` is null
  * and `RMD_POISONED` after a panic.
  *
  * # Safety
