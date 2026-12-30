@@ -31,7 +31,10 @@ package import UIKit
 @MainActor
 package final class DocumentLayout {
     /// The largest height in points of a run of lines that draws as one tile.
-    package nonisolated static let maximumTileHeight: CGFloat = 512
+    ///
+    /// A tile draws in one piece on the main thread, so its height limits how long a frame can take
+    /// for text that is not on screen yet.
+    package nonisolated static let maximumTileHeight: CGFloat = 192
 
     /// How far a line's box may lie outside a tile for it to draw the line, in points, because a
     /// line's ink can reach past its box.
