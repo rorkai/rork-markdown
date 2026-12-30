@@ -342,7 +342,37 @@ internal object CoreLibrary {
     /** Returns the images with a box in some heights, as [ImageReader] reads them. */
     external fun documentImages(document: Long, top: Int, bottom: Int): ByteArray
 
+    /**
+     * Lets [documentTakeHighlight] give calls for another highlighter, or shows all code in the color
+     * of the style. Code keeps its colors until the other highlighter gives new ones.
+     */
+    external fun documentHighlightCode(document: Long, isOn: Boolean)
+
+    /** Returns the address of a call for [HighlightCall], or 0 when no code needs one now. */
+    external fun documentTakeHighlight(document: Long): Long
+
+    /** Gives a block the colors of a call, and returns whether it needs another layout. */
+    external fun documentShowHighlight(document: Long, highlight: Long): Boolean
+
+    /** Lets the block of a call have the next one if it needs one. */
+    external fun documentEndPause(document: Long, highlight: Long)
+
     external fun documentFree(document: Long)
+
+    /** Returns the lines that the highlighter gets, as UTF-8. */
+    external fun highlightCode(highlight: Long): ByteArray
+
+    /** Returns the word that names the language as UTF-8, or nothing without one. */
+    external fun highlightLanguage(highlight: Long): ByteArray
+
+    /**
+     * Takes the colors of the highlighter, after [highlightCode].
+     *
+     * @param colors The start, the end and the ARGB color of each part, with 32 bits each.
+     */
+    external fun highlightColor(highlight: Long, colors: ByteArray)
+
+    external fun highlightFree(highlight: Long)
 
     external fun jobRun(job: Long)
 

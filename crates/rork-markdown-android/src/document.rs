@@ -2,6 +2,7 @@
 
 pub mod accessibility;
 pub mod code;
+pub mod highlights;
 pub mod images;
 pub mod selection;
 mod text;
@@ -38,6 +39,7 @@ use crate::table;
 use crate::{Failure, borrow, call, free, give, share};
 
 use accessibility::Stops;
+use highlights::Highlights;
 use images::SentImages;
 use selection::{KeptTexts, Selected};
 use touch::PressedTask;
@@ -151,6 +153,7 @@ struct Document {
     image_loader: u32,
     /// The images whose boxes Kotlin read last.
     sent_images: SentImages,
+    highlights: Highlights,
 }
 
 /// The layout of a document at one width and in one style.
@@ -197,6 +200,7 @@ impl Document {
             images: None,
             image_loader: 0,
             sent_images: SentImages::default(),
+            highlights: Highlights::default(),
         }
     }
 
@@ -226,8 +230,11 @@ impl Document {
                 elements, layout, ..
             } = shown;
             let host = &mut ElementLayouts::new(elements);
-            let change = layout.apply(&self.content, change, starts_over, is_complete, host);
-            shown.follow(change);
+            let shown_change = layout.apply(&self.content, change, starts_over, is_complete, host);
+            self.note_changed_code(change, starts_over);
+            if let Some(shown) = &mut self.shown {
+                shown.follow(shown_change);
+            }
         }
     }
 
@@ -322,10 +329,11 @@ impl Document {
 
     /// Drops the layout for one in a style, which the first layout of the document does at a width.
     fn start_over(&mut self, fonts: &FontState, sizes: &Sizes, width: f64) -> Result<(), Failure> {
-        let elements = Elements::new(fonts, sizes, self.images_to_size()).ok_or_else(|| {
+        let mut elements = Elements::new(fonts, sizes, self.images_to_size()).ok_or_else(|| {
             Failure::IllegalState("The core cannot read the fonts of the system.".to_owned())
         })?;
         if let Some(shown) = &mut self.shown {
+            elements.set_code_colors(Arc::clone(shown.elements.code_colors()));
             shown.elements = elements;
             let width = shown.layout.width();
             self.set_width_and_style(width);

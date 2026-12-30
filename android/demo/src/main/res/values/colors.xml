@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="accent">#B3261E</color>
+    <color name="code_keyword">#7A1FA2</color>
+    <color name="code_string">#1B6E3C</color>
     <color name="ink">#33272A</color>
     <color name="link">#0B57D0</color>
     <color name="soft">#FBEDEA</color>

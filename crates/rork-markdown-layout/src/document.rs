@@ -141,6 +141,7 @@ use crate::content::{PartContent, TextElement};
 pub use block::{CardInsets, CardKind, Fragment, FragmentMetrics, MeasuredTable};
 pub use change::DocumentUpdate;
 pub use copy::CopiedText;
+pub use elements::CodeLines;
 pub use first::RecentLayouts;
 pub use install::BlockLayoutResult;
 pub use queue::LayoutJob;
@@ -737,6 +738,27 @@ impl<T> DocumentLayout<T> {
     #[must_use]
     pub fn code(&self, id: u64) -> Option<Vec<u16>> {
         self.blocks[self.index(id)?].elements.code()
+    }
+
+    /// Returns the number of lines of a code block that a highlighter can color, or `None` when the
+    /// document has no code block with the id.
+    ///
+    /// The line that still arrives does not count, unless the text is complete. The time that the call
+    /// takes does not grow with the length of the block.
+    #[must_use]
+    pub fn ended_line_count(&self, id: u64) -> Option<usize> {
+        let elements = &self.blocks[self.index(id)?].elements;
+        (elements.kind() == Some(RecordKind::Code))
+            .then(|| elements.ended_line_count(self.text.is_complete))
+    }
+
+    /// Returns the first lines of a code block, or `None` when the document has no code block with the
+    /// id.
+    #[must_use]
+    pub fn first_lines(&self, id: u64, line_count: usize) -> Option<CodeLines> {
+        self.blocks[self.index(id)?]
+            .elements
+            .first_lines(line_count)
     }
 
     /// Returns the style that places a block, which is that of its fragments.
