@@ -383,9 +383,10 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
         public var blockSpacing: Float? by values.distance()
     }
 
-    internal companion object {
-        /** The style that sets nothing. */
-        val DEFAULT = Builder().build()
+    public companion object {
+        /** The style that sets nothing, which every view has at first. */
+        @JvmField
+        public val DEFAULT: MarkdownStyle = Builder().build()
     }
 }
 
