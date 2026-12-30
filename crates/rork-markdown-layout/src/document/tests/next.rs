@@ -189,6 +189,38 @@ fn a_scroll_lays_out_only_what_it_shows_and_keeps_the_text_there() {
 }
 
 #[test]
+fn a_frame_at_the_end_fills_the_screen_if_the_text_is_shorter_than_its_estimate() {
+    let item = format!("- {}\n", "words ".repeat(30));
+    let table = format!("| a | b |\n|---|---|\n{}", "| c | d |\n".repeat(200));
+    let list = format!("{}\n{}", paragraphs(9), item.repeat(9));
+    for text in [paragraphs(100), item.repeat(100), table, list] {
+        let mut page = Page::of(&text);
+        page.app.line_height = LINE_HEIGHT * 0.7;
+        page.app.row_lines = Some(|_| Lines::default());
+        let end = page.layout.height();
+        page.show(end - SCREEN);
+        let raised = page.layout.height();
+        assert!(raised < end - LINE_HEIGHT, "{raised} after {end}");
+        assert!(page.layout.has_current_layout(raised - SCREEN..raised));
+    }
+}
+
+#[test]
+fn blocks_have_their_places_after_a_raised_end_brings_the_start_into_view() {
+    let mut page = Page::of(&paragraphs(30));
+    page.app.line_height = LINE_HEIGHT * 0.7;
+    let end = page.layout.height();
+    page.show_area(end - 10.0..end);
+    let visible = page.tops()[3] + 10.0..page.layout.height();
+    let options = VisibleAreaOptions::default();
+    page.layout.layout_visible(visible, options, &mut page.app);
+    assert!(page.has_layout_at(0.0));
+    let places = page.tops();
+    page.layout.restack(0);
+    assert_eq!(page.tops(), places);
+}
+
+#[test]
 fn the_first_screen_of_an_awaited_text_shows_in_one_frame() {
     let mut page = Page::new();
     let text = paragraphs(300);

@@ -10,7 +10,7 @@ use crate::fragment::{FragmentLines, LineStart};
 ///
 /// Hosts round the offsets of their scroll views, so a line at the anchor can also start this much
 /// above it.
-const ANCHOR_TOLERANCE: f64 = 1.0;
+pub(super) const ANCHOR_TOLERANCE: f64 = 1.0;
 
 /// Where the anchor is before a change.
 #[derive(Clone, Copy, Debug)]

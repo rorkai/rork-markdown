@@ -432,9 +432,15 @@ func longTextKeepsItsHeightWithAnyLineEnding(lineEnding: String) async {
     #expect(abs(document.layout.height - waiting) < 0.5)
 }
 
+/// The estimate of this code is too tall.
+///
+/// With 2,002 lines, the elements at its estimated end are 29 points shorter than the view.
 @MainActor
-@Test("A long code block from a parse lays out its visible end where its estimate places it")
-func longCodeBlockLaysOutItsVisibleEnd() async throws {
+@Test(
+    "A long code block from a parse fills a view at its end when it is shorter than its estimate",
+    arguments: [2_000, 2_002]
+)
+func longCodeBlockFillsAViewAtItsEnd(lineCount: Int) async throws {
     let jobs = HeldJobs()
     let document = DocumentStorage(
         width: LayoutSample.width,
@@ -442,17 +448,18 @@ func longCodeBlockLaysOutItsVisibleEnd() async throws {
         schedule: jobs.schedule,
         largeTextLength: 64
     )
-    let code = (0..<2_000).map { "let value\($0) = \($0)" }.joined(separator: "\n")
+    let code = (0..<lineCount).map { "let value\($0) = \($0)" }.joined(separator: "\n")
     document.update(text: "```\n\(code)\n```", isComplete: true)
-    document.layout.visibleHeight = 500
-    document.layout.anchor = document.layout.height - 500
+    let estimate = document.layout.height
+    document.layout.visibleHeight = 400
+    document.layout.anchor = estimate - 400
     await jobs.held()
+    document.layout.ensureLayout(in: (estimate - 400)..<estimate)
     let end = document.layout.height
-    let visible = (end - 500)..<end
-    document.layout.ensureLayout(in: visible)
+    try #require(end < estimate)
     let first = try #require(document.layout.allFragments().first)
-    #expect(first.top <= visible.lowerBound)
-    #expect(first.top + first.layout.height > visible.lowerBound)
+    #expect(first.top <= end - 400)
+    #expect(first.top + first.layout.height > end - 400)
 }
 
 @MainActor

@@ -46,6 +46,11 @@ impl<T> DocumentLayout<T> {
         for index in first - usize::from(follows_marker)..self.blocks.len() {
             self.place(index);
         }
+        self.update_height();
+    }
+
+    /// Sets the height of the document from the places of its blocks.
+    pub(super) fn update_height(&mut self) {
         let Some(last) = self.blocks.last() else {
             let awaited = self.text.awaited.as_ref();
             self.height = awaited.map_or(0.0, |text| self.awaited_height(text, self.width));

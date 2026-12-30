@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use super::anchor::AnchorPlace;
+use super::anchor::{ANCHOR_TOLERANCE, AnchorPlace};
 use super::block::{Block, PlacedFragment, distance};
 use super::request::{Limit, TableMeasuring};
 use super::{
@@ -178,6 +178,10 @@ impl<T: FragmentLines> DocumentLayout<T> {
     /// takes the difference instead. The text in view then stays where it was, so the anchor cannot
     /// cross the estimated space to text above it before a job lays it out.
     ///
+    /// If the visible area reaches the end of the document and the text there comes out shorter than
+    /// its estimate, the end moves up. The same call then also lays out the text above, as far as a
+    /// view at the new end shows it. A long element or a long table still waits for a job there.
+    ///
     /// After [`discard_lines`](Self::discard_lines), this also brings back the lines in the visible
     /// area. They come back whatever the options say, so no text stays blank, and the rest of them
     /// waits for the next jobs.
@@ -209,28 +213,11 @@ impl<T: FragmentLines> DocumentLayout<T> {
             first_change: is_first.then_some(0),
             rows: HashMap::new(),
         };
-        let anchored = followed
-            .and_then(|place| place.block())
-            .and_then(|block| self.index(block));
-        let first_shown = self.first_block_below(visible.start);
-        let start = anchored.map_or(first_shown, |anchored| anchored.max(first_shown));
-        let mut shown = visible.clone();
-        self.layout_blocks_down(start, &mut shown, &mut pass, host);
-        let moves_shown = self.layout_blocks_up(start, &mut shown, &mut pass, host);
-        let grown = (shown.start < visible.start)
-            .then(|| self.grow_estimate(start, &shown, visible.start - shown.start, pass.is_shared))
-            .flatten();
-        if let Some(grown) = grown {
-            pass.change(grown);
-            shown = visible.clone();
-        }
-        if (moves_shown || grown.is_some())
-            && let Some(first) = pass.first_change
-        {
-            for index in first + 1..start {
-                self.place(index);
-            }
-            self.layout_blocks_down(start, &mut shown, &mut pass, host);
+        let end = self.height;
+        let mut shown = self.layout_area(&visible, &mut pass, host);
+        let at_end = self.area_at_raised_end(&visible, end, &mut pass);
+        if let Some(at_end) = &at_end {
+            shown = self.layout_area(at_end, &mut pass, host);
         }
         if is_first && !self.first_layout.arrived_with_estimates {
             self.layout_rest(options.longest_element.min(LARGEST_FRAME_ELEMENT), host);
@@ -242,11 +229,77 @@ impl<T: FragmentLines> DocumentLayout<T> {
         if let Some(first) = estimated {
             self.restack(first);
         }
-        let has_restored = self.restore_visible_lines(&visible, followed, host);
+        let (drawn, followed) = match at_end {
+            Some(_) => (&shown, None),
+            None => (&visible, followed),
+        };
+        let has_restored = self.restore_visible_lines(drawn, followed, host);
         if pass.first_change.is_some() || estimated.is_some() || has_restored {
             self.report(anchor, host);
         }
         self.take_change()
+    }
+
+    /// Lays out the elements of an area that have only an estimated height, and returns the area
+    /// where it lies once it has moved with the text.
+    fn layout_area(
+        &mut self,
+        area: &Range<f64>,
+        pass: &mut Pass,
+        host: &mut dyn FrameHost<T>,
+    ) -> Range<f64> {
+        let anchored = pass
+            .anchor
+            .and_then(|place| place.block())
+            .and_then(|block| self.index(block));
+        let first_shown = self.first_block_below(area.start);
+        let start = anchored.map_or(first_shown, |anchored| anchored.max(first_shown));
+        let mut shown = area.clone();
+        self.layout_blocks_down(start, &mut shown, pass, host);
+        let moves_shown = self.layout_blocks_up(start, &mut shown, pass, host);
+        let grown = (shown.start < area.start)
+            .then(|| self.grow_estimate(start, &shown, area.start - shown.start, pass.is_shared))
+            .flatten();
+        if let Some(grown) = grown {
+            pass.change(grown);
+            shown = area.clone();
+        }
+        if (moves_shown || grown.is_some())
+            && let Some(first) = pass.first_change
+        {
+            for index in first + 1..start {
+                self.place(index);
+            }
+            self.layout_blocks_down(start, &mut shown, pass, host);
+        }
+        shown
+    }
+
+    /// Returns what a view that shows the end of the document shows after a pass that raised the end
+    /// from `end`, or `None` if the pass did not raise it or the visible area ends above it.
+    ///
+    /// Text that is shorter than its estimate raises the end, and a scroll view at its end then shows
+    /// more of the text above. The pass follows the text that is already laid out there from now on,
+    /// so what it adds goes above that text and leaves it in place.
+    fn area_at_raised_end(
+        &mut self,
+        visible: &Range<f64>,
+        end: f64,
+        pass: &mut Pass,
+    ) -> Option<Range<f64>> {
+        if pass.first_change.is_none() || visible.end + ANCHOR_TOLERANCE <= end {
+            return None;
+        }
+        self.update_height();
+        let rise = end - self.height;
+        if rise <= 0.0 {
+            return None;
+        }
+        let area = (visible.start - rise).max(0.0)..visible.end - rise;
+        let anchor = std::mem::replace(&mut self.anchor, area.start);
+        pass.anchor = self.locate_anchor(Some(area.end));
+        self.anchor = anchor;
+        Some(area)
     }
 
     /// Lays out the blocks that wait from the top on while the host goes on, but no element with
@@ -291,7 +344,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
                 break;
             }
             if self.layout_visible_elements(index, visible, pass, host) {
-                pass.first_change = pass.first_change.or(Some(index));
+                pass.change(index);
             }
         }
     }
