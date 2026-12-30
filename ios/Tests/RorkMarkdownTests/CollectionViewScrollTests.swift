@@ -1379,6 +1379,18 @@ func readerKeepsTheirTextWhenALineAboveGoesAway(isCentered: Bool) async throws {
     #expect(abs(list.distanceOfDocumentFromTop - distance) < 1)
 }
 
+@MainActor
+@Test("A list with finished documents does not scroll through content that opens at its end")
+func listStaysAboveContentThatOpensAtItsEnd() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    let offset = list.view.contentOffset.y
+
+    list.grow([1: 50, 3: 80])
+    list.view.layoutIfNeeded()
+    #expect(abs(list.view.contentOffset.y - offset - 50) < 1)
+}
+
 /// The place moves with the text after the first change and becomes an offset again when the document
 /// gets more text.
 @MainActor

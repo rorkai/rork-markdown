@@ -6450,6 +6450,9 @@ private final class ScrollAnchor {
     /// show, and at a new width a view can already show the document of another row. If the place does
     /// not move with a text yet, it does so from here on, because an offset does not tell how much of
     /// the growth lies above the reader. A ``placeInRow`` tells it by itself.
+    ///
+    /// The views return to the end only while they follow other content too. If the reader has opened
+    /// a section with a tap, the list stays where UIKit leaves it.
     private func movedWithRows(
         _ resizedRows: [(cell: UICollectionViewCell, growth: CGFloat)],
         from top: CGFloat,
@@ -6464,7 +6467,7 @@ private final class ScrollAnchor {
             return false
         }
         startMovingWithVisibleText(in: list)
-        guard followsEnd || viewWithText != nil else {
+        guard viewWithText != nil || followsEnd && followsOtherContent else {
             return false
         }
         awaitsContentSize = true
