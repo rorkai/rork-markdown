@@ -288,6 +288,16 @@ final class ScrollAnchor {
         }
     }
 
+    /// A row of a collection view, and how far its top is below the content offset.
+    private struct RowOnScreen: Equatable {
+        let indexPath: IndexPath
+        let distanceFromTop: CGFloat
+    }
+
+    /// The first row on screen before a list moved its offset up to the end of its estimated rows, or
+    /// `nil` if it has moved since or two frames have passed.
+    private var firstRowBeforeEstimates: RowOnScreen?
+
     /// UIKit's scroll back to the end that runs, or `nil` if none does.
     private var returnToEndOfUIKit: ReturnToEnd?
 
@@ -1269,7 +1279,7 @@ final class ScrollAnchor {
         guard !isResizing, !isScrolling, !isAtOtherWidth(than: scrollView),
             !movedWithNewHeight(of: scrollView), !movedWithPlaceInRow(scrollView),
             !movedWithRowHeights(scrollView),
-            !undidMove(scrollView, isReported: true)
+            !undidMove(scrollView, isReported: true), !movedWithEstimates(scrollView)
         else {
             return
         }
@@ -1917,6 +1927,88 @@ final class ScrollAnchor {
             view.returnToScrollAnchor()
         }
         return true
+    }
+
+    /// Returns whether a list has moved its offset itself because it estimates rows again, and scrolls to
+    /// the end then.
+    ///
+    /// A SwiftUI `List` estimates a row that takes the place of another one with an animation, and every
+    /// row if the app adds one without an animation. It first moves the offset up to the end of these
+    /// estimates. Once it knows the heights, it puts the rows back where they were on screen, and that is
+    /// above the end if a row has grown (iOS 27.2 simulator, 2026-12-30). If the app has scrolled, the rows
+    /// are somewhere else.
+    private func movedWithEstimates(_ scrollView: UIScrollView) -> Bool {
+        let earlierRow = firstRowBeforeEstimates
+        firstRowBeforeEstimates = nil
+        guard followsEnd, followsOtherContent, let list = scrollView as? UICollectionView,
+            let observedOffset, !isTouched(list), !list.isDecelerating
+        else {
+            return false
+        }
+        if let earlierRow {
+            guard Self.isInPlace(earlierRow, in: list) else {
+                return false
+            }
+        } else {
+            guard list.contentOffset.y < observedOffset, Self.isAtEndOfEstimates(list),
+                let row = Self.firstRow(below: observedOffset, in: list)
+            else {
+                return false
+            }
+            firstRowBeforeEstimates = row
+            forgetAfterNextFrame(row)
+        }
+        offset = list.contentOffset.y
+        returnToEnd()
+        return true
+    }
+
+    /// Returns whether a collection view is at the end that its layout has now, and its content still has
+    /// another height.
+    private static func isAtEndOfEstimates(_ list: UICollectionView) -> Bool {
+        let growth =
+            list.collectionViewLayout.collectionViewContentSize.height - list.contentSize.height
+        return abs(growth) >= 1 && abs(list.contentOffset.y - end(of: list, growth: growth)) < 1
+    }
+
+    /// Returns the first row that a collection view showed at a content offset, or `nil` if the row has
+    /// gone.
+    ///
+    /// The cells still have their frames from before the estimates.
+    private static func firstRow(below offset: CGFloat, in list: UICollectionView) -> RowOnScreen? {
+        let cell = list.subviews.lazy
+            .compactMap { $0 as? UICollectionViewCell }
+            .filter { !$0.isHidden && $0.frame.maxY > offset + 1 }
+            .min { $0.frame.minY < $1.frame.minY }
+        guard let cell, let indexPath = list.indexPath(for: cell) else {
+            return nil
+        }
+        return RowOnScreen(indexPath: indexPath, distanceFromTop: cell.frame.minY - offset)
+    }
+
+    /// Returns whether the layout of a collection view has a row at the same place on screen as before.
+    private static func isInPlace(_ row: RowOnScreen, in list: UICollectionView) -> Bool {
+        guard hasRow(at: row.indexPath, in: list),
+            let frame = list.collectionViewLayout.layoutAttributesForItem(at: row.indexPath)?.frame
+        else {
+            return false
+        }
+        return abs(frame.minY - list.contentOffset.y - row.distanceFromTop) < 1
+    }
+
+    /// Clears ``firstRowBeforeEstimates`` after the layout pass of the next frame, because a list can put its
+    /// rows back in that pass.
+    ///
+    /// The pass runs after the display links of its frame, so the row stays for one frame more.
+    private func forgetAfterNextFrame(_ row: RowOnScreen) {
+        NextFrame.main.schedule { [weak self] in
+            NextFrame.main.schedule { [weak self] in
+                guard let self, firstRowBeforeEstimates == row else {
+                    return
+                }
+                firstRowBeforeEstimates = nil
+            }
+        }
     }
 
     /// Notes the distance if a collection view that takes a new width has moved its offset up to the
