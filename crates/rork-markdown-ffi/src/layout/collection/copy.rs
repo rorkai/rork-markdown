@@ -27,7 +27,7 @@ pub const RMD_EXPORT_PLAIN_TEXT: RmdExportFormat = 2_u32;
 /// time.
 #[derive(Debug, Default)]
 pub struct RmdCopiedItems {
-    items: RefCell<CopiedItems>,
+    pub(crate) items: RefCell<CopiedItems>,
 }
 
 /// Creates a copy without items.
@@ -56,7 +56,8 @@ pub unsafe extern "C" fn rmd_copied_items_create(
 /// Frees a copy and sets the caller's pointer to null.
 ///
 /// A null `copy` returns `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing and
-/// returns `RMD_OK`.
+/// returns `RMD_OK`. During another call on the copy, such as from a callback of a document whose text
+/// it takes, the call returns `RMD_RECURSIVE_CALL` and leaves the copy and the pointer as they are.
 ///
 /// # Safety
 ///
@@ -70,10 +71,16 @@ pub unsafe extern "C" fn rmd_copied_items_free(
         let Some(slot) = copy else {
             return RMD_INVALID_ARGUMENT;
         };
+        // SAFETY: The caller guarantees that the pointer is null or from this library and that
+        // nothing has freed the copy. A call that runs now has only a shared reference too.
+        let copy = unsafe { slot.as_ref() };
+        if copy.is_some_and(|copy| copy.items.try_borrow_mut().is_err()) {
+            return RMD_RECURSIVE_CALL;
+        }
         let raw = mem::replace(slot, ptr::null_mut());
         if !raw.is_null() {
             // SAFETY: The caller guarantees that the pointer is from this library and that nothing
-            // else uses or frees the copy.
+            // else frees the copy, and no call on it runs.
             let _freed = unsafe { Box::from_raw(raw) };
             panic_if_selected(Function::CopiedItemsFree);
         }

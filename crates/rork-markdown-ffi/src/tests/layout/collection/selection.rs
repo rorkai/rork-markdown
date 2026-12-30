@@ -4,9 +4,9 @@ use std::slice;
 use super::{Items, found, output};
 use crate::{
     RMD_EXPORT_HTML, RMD_EXPORT_MARKDOWN, RMD_EXPORT_PLAIN_TEXT, RMD_ITEM_POSITION_END,
-    RMD_ITEM_POSITION_START, RMD_ITEM_POSITION_TEXT, RMD_OK, RmdCollectionPosition,
-    RmdCollectionSelection, RmdDocumentPosition, RmdDocumentSelection, RmdExportFormat,
-    RmdFragmentId, RmdSelectedItem, rmd_buffer_bytes, rmd_buffer_free,
+    RMD_ITEM_POSITION_START, RMD_ITEM_POSITION_TEXT, RMD_OK, RMD_RECURSIVE_CALL,
+    RmdCollectionPosition, RmdCollectionSelection, RmdDocumentPosition, RmdDocumentSelection,
+    RmdExportFormat, RmdFragmentId, RmdSelectedItem, rmd_buffer_bytes, rmd_buffer_free,
     rmd_collection_layout_end_selection, rmd_collection_layout_keep_selection,
     rmd_collection_layout_position_order, rmd_collection_layout_select,
     rmd_collection_layout_select_all, rmd_collection_layout_selected_items,
@@ -159,4 +159,19 @@ fn the_texts_of_views_are_copied_with_an_empty_line_between_them() {
     assert_eq!(copied(&texts, RMD_EXPORT_MARKDOWN), b"One\n\n2 \\* 3");
     assert_eq!(copied(&texts, RMD_EXPORT_HTML), b"<p>One</p><p>2 * 3</p>");
     assert_eq!(copied(&[], RMD_EXPORT_HTML), b"");
+}
+
+#[test]
+fn a_copy_that_a_call_uses_is_not_freed() {
+    // SAFETY: The output points to storage for a pointer.
+    let mut copy = output(|copy| unsafe { rmd_copied_items_create(Some(copy)) });
+    // SAFETY: The copy is from this library, and nothing frees it before the last call.
+    let items = unsafe { copy.as_ref() }.map(|copy| copy.items.borrow_mut());
+    // SAFETY: The copy is from this library.
+    let status = unsafe { rmd_copied_items_free(Some(&mut copy)) };
+    assert_eq!(status, RMD_RECURSIVE_CALL);
+    drop(items);
+    // SAFETY: The copy is from this library, and nothing uses it anymore.
+    let status = unsafe { rmd_copied_items_free(Some(&mut copy)) };
+    assert_eq!((status, copy.is_null()), (RMD_OK, true));
 }

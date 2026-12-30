@@ -12,7 +12,7 @@ use super::super::document::places::write_all;
 use super::super::document::{RmdDocumentLayout, RmdFragmentId};
 use super::super::outputs;
 use super::{RmdCollectionLayout, find, list, record};
-use crate::{Function, RmdStatus};
+use crate::{Function, RMD_PANIC, RmdStatus, clear, guarded};
 
 /// Which place in an item a position is.
 pub type RmdItemPositionKind = u8;
@@ -93,7 +93,8 @@ pub struct RmdSelectedItem {
 /// longer has one of the places, the selection ends and `*out_has_selection` is false.
 ///
 /// The call returns `RMD_INVALID_ARGUMENT` when `layout` or an output is null. It returns
-/// `RMD_POISONED` after a panic. Any other status than `RMD_OK` leaves zeros in the outputs.
+/// `RMD_RECURSIVE_CALL` while a call on the document runs and `RMD_POISONED` after a panic in either
+/// of the two. Any other status than `RMD_OK` leaves zeros in the outputs and the selection as it was.
 ///
 /// # Safety
 ///
@@ -110,18 +111,24 @@ pub unsafe extern "C" fn rmd_collection_layout_select(
     out_selection: Option<&mut MaybeUninit<RmdCollectionSelection>>,
     out_has_selection: Option<&mut MaybeUninit<bool>>,
 ) -> RmdStatus {
-    find(
-        Function::CollectionLayoutSelect,
-        layout,
-        out_selection,
-        RmdCollectionSelection::default(),
-        out_has_selection,
-        |layout| {
-            let order = |first, second| document?.position_order(first, second);
-            let selection = layout.select(first.into(), second.into(), order);
-            selection.map(RmdCollectionSelection::from)
-        },
-    )
+    let empty = RmdCollectionSelection::default();
+    guarded(RMD_PANIC, || {
+        let order = match text_order(document, first, second) {
+            Ok(order) => order,
+            Err(status) => return fail(status, out_selection, empty, out_has_selection),
+        };
+        find(
+            Function::CollectionLayoutSelect,
+            layout,
+            out_selection,
+            empty,
+            out_has_selection,
+            |layout| {
+                let selection = layout.select(first.into(), second.into(), |_, _| order);
+                selection.map(RmdCollectionSelection::from)
+            },
+        )
+    })
 }
 
 /// Selects everything, from the start of the first item to the end of the last one.
@@ -297,22 +304,56 @@ pub unsafe extern "C" fn rmd_collection_layout_position_order(
     out_order: Option<&mut MaybeUninit<i8>>,
     out_has_order: Option<&mut MaybeUninit<bool>>,
 ) -> RmdStatus {
-    find(
-        Function::CollectionLayoutPositionOrder,
-        layout,
-        out_order,
-        0,
-        out_has_order,
-        |layout| {
-            let order = |first, second| document?.position_order(first, second);
-            let order = layout.position_order(first.into(), second.into(), order);
-            order.map(|order| match order {
-                Ordering::Less => -1,
-                Ordering::Equal => 0,
-                Ordering::Greater => 1,
-            })
-        },
-    )
+    guarded(RMD_PANIC, || {
+        let text_order = match text_order(document, first, second) {
+            Ok(order) => order,
+            Err(status) => return fail(status, out_order, 0, out_has_order),
+        };
+        find(
+            Function::CollectionLayoutPositionOrder,
+            layout,
+            out_order,
+            0,
+            out_has_order,
+            |layout| {
+                let order = layout.position_order(first.into(), second.into(), |_, _| text_order);
+                order.map(|order| match order {
+                    Ordering::Less => -1,
+                    Ordering::Equal => 0,
+                    Ordering::Greater => 1,
+                })
+            },
+        )
+    })
+}
+
+/// Returns the order of two places in the text of a document, or `None` without a document and when
+/// it no longer has one of them.
+fn text_order(
+    document: Option<&RmdDocumentLayout>,
+    first: RmdCollectionPosition,
+    second: RmdCollectionPosition,
+) -> Result<Option<Ordering>, RmdStatus> {
+    let places = CollectionPosition::from(first)
+        .position
+        .text()
+        .zip(CollectionPosition::from(second).position.text());
+    match (document, places) {
+        (Some(document), Some((first, second))) => document.position_order(first, second),
+        _ => Ok(None),
+    }
+}
+
+/// Empties the outputs of a call that fails, and returns its status.
+fn fail<T>(
+    status: RmdStatus,
+    out_value: Option<&mut MaybeUninit<T>>,
+    empty: T,
+    out_has_value: Option<&mut MaybeUninit<bool>>,
+) -> RmdStatus {
+    clear(out_value, empty);
+    clear(out_has_value, false);
+    status
 }
 
 impl From<RmdDocumentPosition> for TextPosition {

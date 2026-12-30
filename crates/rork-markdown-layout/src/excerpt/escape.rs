@@ -86,9 +86,10 @@ pub(super) fn escaped(text: &str) -> String {
 /// Returns a paragraph that shows text as it is.
 pub(super) fn escaped_lines(text: &str) -> String {
     let text = escaped(text);
-    let lines = text
-        .split('\n')
-        .map(|line| escaping_block_start(line.trim(), false));
+    let lines = text.split('\n').enumerate().map(|(index, line)| {
+        let line = line.trim();
+        escaping_block_start(line, index > 0 && line.starts_with('='))
+    });
     lines.collect::<Vec<_>>().join("\n")
 }
 

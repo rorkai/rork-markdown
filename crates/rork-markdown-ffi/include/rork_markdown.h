@@ -6317,7 +6317,8 @@ RmdStatus rmd_copied_items_create(RmdCopiedItems **out_copy);
  * Frees a copy and sets the caller's pointer to null.
  *
  * A null `copy` returns `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing and
- * returns `RMD_OK`.
+ * returns `RMD_OK`. During another call on the copy, such as from a callback of a document whose text
+ * it takes, the call returns `RMD_RECURSIVE_CALL` and leaves the copy and the pointer as they are.
  *
  * # Safety
  *
@@ -6390,7 +6391,8 @@ RmdStatus rmd_copied_items_export(const RmdCopiedItems *copy,
  * longer has one of the places, the selection ends and `*out_has_selection` is false.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when `layout` or an output is null. It returns
- * `RMD_POISONED` after a panic. Any other status than `RMD_OK` leaves zeros in the outputs.
+ * `RMD_RECURSIVE_CALL` while a call on the document runs and `RMD_POISONED` after a panic in either
+ * of the two. Any other status than `RMD_OK` leaves zeros in the outputs and the selection as it was.
  *
  * # Safety
  *
