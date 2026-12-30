@@ -2492,9 +2492,10 @@ typedef struct {
   /**
    * Whether the box is only as wide as its widest item.
    *
-   * An item that fills its width makes the box as wide as it can be. A box does not get narrower
-   * while the text in it grows. When a word moves from the longest line to the next one, the box
-   * keeps its width, because the next line can be as long soon.
+   * An item that fills its width makes the box as wide as it can be. The box keeps its width when
+   * an item gets taller. A word that moves from the longest line to the next one makes the text
+   * narrower, and the next line can soon be as long. Text that gets narrower on the lines that it
+   * has takes the box with it, as it does when its markup closes.
    */
   bool hugs_content;
 } RmdSection;

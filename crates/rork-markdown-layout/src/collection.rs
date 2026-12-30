@@ -420,7 +420,9 @@ impl CollectionLayout {
             let earlier_height = item.height;
             item.set_size(&size);
             changed_sections.insert(item.section);
-            first = first.min(index);
+            if earlier_height.total_cmp(&size.height).is_ne() {
+                first = first.min(index);
+            }
             if let Some(Place::Item {
                 id: place,
                 distance,
@@ -496,10 +498,11 @@ impl CollectionLayout {
     /// Returns what the reader sees at an offset, or `None` without items.
     fn place_of(&self, offset: f64) -> Option<Place> {
         let last = self.items.len().checked_sub(1)?;
+        let offset = self.between_ends(offset);
         if self.follows_end && offset >= self.largest_offset() - END_TOLERANCE {
             return Some(Place::End);
         }
-        let place = self.between_ends(offset) + self.viewport.top_inset;
+        let place = offset + self.viewport.top_inset;
         let index = if place > 0.0 {
             self.first_below(place).min(last)
         } else {
