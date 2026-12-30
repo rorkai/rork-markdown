@@ -6,6 +6,7 @@ mod written_platform;
 
 use std::ops::Range;
 
+use rork_markdown_layout::collection::CopiedItems;
 use rork_markdown_layout::document::{
     CopiedText, DocumentLayout, DocumentText, TextPosition, TextSelection,
 };
@@ -337,5 +338,64 @@ fn a_copy_of_text_that_arrives_leaves_out_what_does_not_show() -> Result {
     assert_eq!(copied.html().as_deref(), Some("<strong>ld</strong> te"));
     assert_eq!(copy_of("plain", None, true)?.html(), None);
     assert_eq!(copy_of("---", None, true)?.plain_text(), "");
+    Ok(())
+}
+
+/// Copies whole documents and the texts of views, where a text that starts with `@` is a view.
+fn copied_together(items: &[&str]) -> Result<CopiedItems> {
+    let mut copied = CopiedItems::new();
+    for item in items {
+        if let Some(view) = item.strip_prefix('@') {
+            copied.push_view(view);
+            continue;
+        }
+        let layout = lay_out(item, true, None)?;
+        let mut kept = KeptText(&layout);
+        let mut text = DocumentText::new(&layout, &[], &mut kept);
+        let whole = TextSelection {
+            start: None,
+            end: None,
+        };
+        copied.push_document(text.copied(&whole));
+    }
+    Ok(copied)
+}
+
+#[test]
+fn documents_and_views_are_copied_together_with_their_structure() -> Result {
+    for (items, plain, markdown, html) in [
+        (
+            &["## Plan", "> Later", "- a\n- b"][..],
+            "Plan\n\nLater\n\n•\ta\n•\tb",
+            "## Plan\n\n> Later\n\n- a\n- b",
+            Some("<h2>Plan</h2><blockquote><p>Later</p></blockquote><ul><li>a</li><li>b</li></ul>"),
+        ),
+        (
+            &["One", "@Is 1*2*3 < 7?\nYes\n\n# No", "Two"],
+            "One\n\nIs 1*2*3 < 7?\nYes\n\n# No\n\nTwo",
+            "One\n\nIs 1\\*2\\*3 \\< 7?\nYes\n\n\\# No\n\nTwo",
+            Some("<p>One</p><p>Is 1*2*3 &lt; 7?<br>Yes</p><p># No</p><p>Two</p>"),
+        ),
+        (&["", "@ ", "> Later"], "Later", "Later", None),
+        (&["@a *b*"], "a *b*", "a \\*b\\*", None),
+        (
+            &["One", "---", "Two"],
+            "One\n\nTwo",
+            "One\n\n---\n\nTwo",
+            Some("<p>One</p><p>Two</p>"),
+        ),
+        (
+            &["1. a", "1. b", "@c", "1. d"],
+            "1.\ta\n\n1.\tb\n\nc\n\n1.\td",
+            "1. a\n\n<!-- -->\n\n1. b\n\nc\n\n1. d",
+            Some("<ol><li>a</li></ol><ol><li>b</li></ol><p>c</p><ol><li>d</li></ol>"),
+        ),
+        (&[], "", "", None),
+    ] {
+        let copied = copied_together(items)?;
+        assert_eq!(copied.plain_text(), plain, "{items:?}");
+        assert_eq!(copied.markdown(), markdown, "{items:?}");
+        assert_eq!(copied.html().as_deref(), html, "{items:?}");
+    }
     Ok(())
 }

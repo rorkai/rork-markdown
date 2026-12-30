@@ -1,10 +1,10 @@
 import CRorkMarkdown
 
-/// Panics in the exports that place the items of a scroll view.
+/// Panics in the exports that place the items of a scroll view and select over them.
 extension PanicChecks {
     static func collectionLayoutChecks() -> [PanicCheck] {
         [collectionLayoutCreate()] + collectionCalls.map { poisoningCall($0) }
-            + [collectionLayoutFree()]
+            + [collectionLayoutFree()] + copyCalls.map { copyCall($0.name, $0.call) }
     }
 
     /// An export that takes a collection.
@@ -122,7 +122,117 @@ extension PanicChecks {
             list("far_items", of: RmdItemPlace()) {
                 rmd_collection_layout_far_items($0, 100, $1, 1, $2)
             },
+        ] + selectionCalls
+    }
+
+    private static func selection(
+        _ name: String,
+        _ call:
+            @escaping (
+                OpaquePointer?, UnsafeMutablePointer<RmdCollectionSelection>,
+                UnsafeMutablePointer<Bool>
+            ) -> RmdStatus
+    ) -> CollectionCall {
+        CollectionCall(name) { layout in
+            var selection = RmdCollectionSelection()
+            selection.end.item = 1
+            var hasSelection = true
+            let status = call(layout, &selection, &hasSelection)
+            return (status, selection.end.item == 0 && !hasSelection)
+        }
+    }
+
+    private static var selectionCalls: [CollectionCall] {
+        let position = RmdCollectionPosition()
+        return [
+            selection("select") {
+                rmd_collection_layout_select($0, position, position, nil, $1, $2)
+            },
+            selection("select_all") { rmd_collection_layout_select_all($0, $1, $2) },
+            selection("selection") { rmd_collection_layout_selection($0, $1, $2) },
+            CollectionCall("end_selection") { (rmd_collection_layout_end_selection($0), true) },
+            CollectionCall("selection_in_item") { layout in
+                var selection = RmdDocumentSelection()
+                selection.has_end = true
+                var hasSelection = true
+                let status = rmd_collection_layout_selection_in_item(
+                    layout,
+                    nil,
+                    0,
+                    &selection,
+                    &hasSelection
+                )
+                return (status, !selection.has_end && !hasSelection)
+            },
+            list("selected_items", of: RmdSelectedItem()) {
+                rmd_collection_layout_selected_items($0, $1, 1, $2)
+            },
+            CollectionCall("keep_selection") {
+                (rmd_collection_layout_keep_selection($0, 0, nil), true)
+            },
+            CollectionCall("position_order") { layout in
+                var order: Int8 = 1
+                var hasOrder = true
+                let status = rmd_collection_layout_position_order(
+                    layout,
+                    position,
+                    position,
+                    nil,
+                    &order,
+                    &hasOrder
+                )
+                return (status, order == 0 && !hasOrder)
+            },
         ]
+    }
+
+    private typealias CopyCall = (
+        _ copy: OpaquePointer?, _ document: OpaquePointer?, _ buffer: inout OpaquePointer?
+    ) -> RmdStatus
+
+    private static var copyCalls: [(name: String, call: CopyCall)] {
+        [
+            (
+                "rmd_copied_items_push_document",
+                { copy, document, _ in
+                    var selection = RmdDocumentSelection()
+                    return rmd_copied_items_push_document(copy, document, &selection)
+                }
+            ),
+            (
+                "rmd_copied_items_push_view",
+                { copy, _, _ in rmd_copied_items_push_view(copy, [0x41], 1) }
+            ),
+            (
+                "rmd_copied_items_export",
+                { copy, _, buffer in
+                    rmd_copied_items_export(copy, RMD_EXPORT_PLAIN_TEXT, &buffer)
+                }
+            ),
+        ]
+    }
+
+    /// Checks that a panic of a call leaves the copy as it was, so that the call works afterward.
+    private static func copyCall(_ name: String, _ call: CopyCall) -> PanicCheck {
+        var check = Expectations(export: name)
+        var copy: OpaquePointer?
+        guard rmd_copied_items_create(&copy) == RMD_OK else {
+            return check.failing("could not create a copy before the check")
+        }
+        defer { _ = rmd_copied_items_free(&copy) }
+        var buffer: OpaquePointer?
+        let documents = [DocumentSample(), DocumentSample()]
+        withExtendedLifetime(documents) {
+            let status = panicking(in: name) { call(copy, documents[0].layout, &buffer) }
+            check.expect(status, RMD_PANIC)
+            check.expect(buffer == nil, "left a buffer in its output")
+            check.expect(
+                call(copy, documents[1].layout, &buffer) == RMD_OK,
+                "failed once the panic was over"
+            )
+        }
+        _ = rmd_buffer_free(&buffer)
+        return check.result
     }
 
     /// Checks that a panic of a call poisons its collection for every other call.

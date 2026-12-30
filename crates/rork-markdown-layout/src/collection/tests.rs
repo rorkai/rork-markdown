@@ -1,3 +1,5 @@
+mod selection;
+
 use super::{
     CollectionLayout, CollectionLayoutChange, ContentChange, Extent, HorizontalAlignment, Item,
     ItemSize, Margins, ScrollPosition, Section, Viewport,

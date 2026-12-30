@@ -9,6 +9,7 @@
 //! an app can call the same document from there. Such a call finds the document in use and returns
 //! `RMD_RECURSIVE_CALL`.
 
+mod copy;
 pub(super) mod places;
 mod views;
 

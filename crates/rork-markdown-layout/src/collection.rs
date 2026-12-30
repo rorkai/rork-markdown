@@ -13,6 +13,9 @@
 //! heights, and the view can change its size, while the reader sees the same text. Each call that
 //! can move the content returns how far the host has to move its offset with it.
 //!
+//! A [selection](CollectionLayout::select) can go over several items. The layout knows the order of
+//! its ends and the part of each item, and [`CopiedItems`] joins the texts of these parts.
+//!
 //! # Examples
 //!
 //! ```
@@ -33,14 +36,18 @@
 //! assert_eq!(layout.offset(), 150.0);
 //! ```
 
+mod copy;
 mod section;
+mod selection;
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
+pub use copy::CopiedItems;
 pub use section::{Extent, HorizontalAlignment, Item, Margins, Section, SectionPlace};
 use section::{PlacedItem, PlacedSection};
+pub use selection::{CollectionPosition, CollectionSelection, ItemPosition};
 
 /// How far in points an offset can be from the end and still count as the end.
 ///
@@ -168,6 +175,7 @@ pub struct CollectionLayout {
     follows_end: bool,
     /// Whether the last scroll went up.
     scrolls_up: bool,
+    selection: Option<CollectionSelection>,
 }
 
 impl Default for CollectionLayout {
@@ -190,6 +198,7 @@ impl CollectionLayout {
             place: None,
             follows_end: true,
             scrolls_up: false,
+            selection: None,
         }
     }
 
@@ -339,7 +348,8 @@ impl CollectionLayout {
     /// without items takes no space. A section whose id comes again is left out with its items, and
     /// so is an item whose id comes again. An estimated height that is not a finite number from 0 on
     /// counts as 0. If the item at the reader's place is gone, the reader goes on with the next one
-    /// that is still there, or at the end of the content without one.
+    /// that is still there, or at the end of the content without one. An end of the selection whose
+    /// item is gone moves to the edge of the closest item in the selection that is still there.
     pub fn set_sections<'a>(
         &mut self,
         sections: impl IntoIterator<Item = Section<'a>>,
@@ -372,6 +382,7 @@ impl CollectionLayout {
         }
         self.fit_sections();
         self.stack(0);
+        self.keep_ends(&earlier_items, &earlier_indexes);
         if let Some(Place::Item { id, .. }) = self.place
             && !self.indexes.contains_key(&id)
         {

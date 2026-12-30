@@ -1,5 +1,8 @@
 //! The exports that place the items of a scrolling collection and keep the reader's place in it.
 
+mod copy;
+mod selection;
+
 use std::cell::{Cell, RefCell};
 use std::mem::{self, MaybeUninit};
 use std::panic::{self, AssertUnwindSafe};
@@ -16,6 +19,19 @@ use super::{outputs, values};
 use crate::{
     Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RMD_POISONED, RMD_RECURSIVE_CALL, RmdStatus,
     clear, discard, guarded, panic_if_selected,
+};
+
+pub use copy::{
+    RMD_EXPORT_PLAIN_TEXT, RmdCopiedItems, rmd_copied_items_create, rmd_copied_items_export,
+    rmd_copied_items_free, rmd_copied_items_push_document, rmd_copied_items_push_view,
+};
+pub use selection::{
+    RMD_ITEM_POSITION_END, RMD_ITEM_POSITION_START, RMD_ITEM_POSITION_TEXT, RmdCollectionPosition,
+    RmdCollectionSelection, RmdDocumentPosition, RmdDocumentSelection, RmdItemPositionKind,
+    RmdSelectedItem, rmd_collection_layout_end_selection, rmd_collection_layout_keep_selection,
+    rmd_collection_layout_position_order, rmd_collection_layout_select,
+    rmd_collection_layout_select_all, rmd_collection_layout_selected_items,
+    rmd_collection_layout_selection, rmd_collection_layout_selection_in_item,
 };
 
 /// The items of a scroll view with their places, and the place of its reader.

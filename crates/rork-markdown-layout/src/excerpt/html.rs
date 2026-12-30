@@ -491,7 +491,7 @@ fn opens_elsewhere(address: &str) -> bool {
 }
 
 /// Adds text that stands for itself between tags and in an attribute.
-fn escape(text: &str, line_break: &str, html: &mut String) {
+pub(super) fn escape(text: &str, line_break: &str, html: &mut String) {
     for character in text.chars() {
         match character {
             '&' => html.push_str("&amp;"),

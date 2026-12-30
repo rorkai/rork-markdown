@@ -270,6 +270,12 @@ extension PanicChecks {
                 make: { rmd_recent_layouts_create(&$1) },
                 release: { rmd_recent_layouts_free(&$0) }
             ),
+            ObjectCalls(
+                create: "rmd_copied_items_create",
+                free: "rmd_copied_items_free",
+                make: { rmd_copied_items_create(&$1) },
+                release: { rmd_copied_items_free(&$0) }
+            ),
         ]
     }
 
