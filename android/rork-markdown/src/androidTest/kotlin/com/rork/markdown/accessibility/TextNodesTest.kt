@@ -118,16 +118,21 @@ internal class TextNodesTest {
         }
     }
 
+    /** A long document has its nodes in sections, whose ids are negative. */
     @Test
     fun aNodeOfAnEarlierDocumentIsGone() {
-        val view = viewInWindow("[One](/one)")
-        TestScreen(view).use { screen ->
-            val (text, link) = screen.stops()
-            screen.onScreen { view.document = MarkdownDocument("[Two](/two)\n\n".repeat(300)) }
-            assertFalse(link.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            assertFalse(link.refresh())
-            assertFalse(text.refresh())
-            assertEquals(emptyList(), screen.onScreen { addresses.toList() })
+        val next = "[Two](/two)\n\n".repeat(300)
+        for (text in listOf("[One](/one)", next)) {
+            val view = viewInWindow(text)
+            TestScreen(view).use { screen ->
+                val (paragraph, link) = screen.stops()
+                val section = if (text == next) paragraph.parent else link
+                assertTrue(section.refresh())
+                screen.onScreen { view.document = MarkdownDocument(next) }
+                assertFalse(link.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                for (node in listOf(section, paragraph, link)) assertFalse(node.refresh())
+                assertEquals(emptyList(), screen.onScreen { addresses.toList() })
+            }
         }
     }
 

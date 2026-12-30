@@ -47,7 +47,8 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     private var stops: DocumentStops? = null
 
     /**
-     * The id of the node whose stop has the number 0.
+     * The id of the node whose stop has the number 0, and how far the id of a section lies below its
+     * number.
      *
      * It grows with each document, so the node of an earlier one that a screen reader still holds
      * finds nothing and opens nothing.
@@ -171,11 +172,13 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         return node.takeIf { isDescribed }
     }
 
-    /** Returns the id of the node with a number, which for a section is the number itself. */
-    private fun idOf(number: Int): Int = if (number < 0) number else firstId + number
+    /** Returns the id of the node with a number, which is negative for a section. */
+    private fun idOf(number: Int): Int = if (number < 0) number - firstId else number + firstId
 
     /** Returns the number of the node with an id, or `null` for one of an earlier document. */
-    private fun numberOf(id: Int): Int? = if (id < 0) id else (id - firstId).takeIf { it >= 0 }
+    private fun numberOf(id: Int): Int? =
+        if (id < 0) (id + firstId).takeIf { it < HOST_VIEW_ID }
+        else (id - firstId).takeIf { it >= 0 }
 
     override fun findFocus(focus: Int): AccessibilityNodeInfo? {
         if (focus != AccessibilityNodeInfo.FOCUS_ACCESSIBILITY || stops() == null) return null
