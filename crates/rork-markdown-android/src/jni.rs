@@ -94,7 +94,8 @@ pub struct Functions {
         unsafe extern "system" fn(*mut RawEnvironment, Reference, *const NativeMethod, i32) -> i32,
     after_register_natives: [Unused; 12],
     exception_check: unsafe extern "system" fn(*mut RawEnvironment) -> u8,
-    after_exception_check: [Unused; 1],
+    new_direct_byte_buffer:
+        unsafe extern "system" fn(*mut RawEnvironment, *mut c_void, i64) -> Reference,
     get_direct_buffer_address:
         unsafe extern "system" fn(*mut RawEnvironment, Reference) -> *const c_void,
     get_direct_buffer_capacity: unsafe extern "system" fn(*mut RawEnvironment, Reference) -> i64,
@@ -125,6 +126,7 @@ const _: () = {
     assert!(offset_of!(Functions, set_byte_array_region) == 208 * place);
     assert!(offset_of!(Functions, register_natives) == 215 * place);
     assert!(offset_of!(Functions, exception_check) == 228 * place);
+    assert!(offset_of!(Functions, new_direct_byte_buffer) == 229 * place);
     assert!(offset_of!(Functions, get_direct_buffer_address) == 230 * place);
     assert!(offset_of!(Functions, get_direct_buffer_capacity) == 231 * place);
     assert!(offset_of!(MachineFunctions, get_environment) == 6 * place);
@@ -355,6 +357,19 @@ impl Environment {
             let length = usize::try_from(capacity).ok()?;
             (!address.is_null()).then(|| slice::from_raw_parts(address.cast(), length))
         }
+    }
+
+    /// Returns a direct `ByteBuffer` of bytes that only Kotlin uses from now on, or fails after the
+    /// virtual machine threw an `OutOfMemoryError`.
+    pub fn direct_buffer(&self, bytes: &'static mut [u8]) -> Result<Reference, Failure> {
+        let length = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
+        // SAFETY: The bytes stay in memory until the process ends, and nothing else borrows them.
+        let buffer = unsafe {
+            let create = self.functions().new_direct_byte_buffer;
+            create(self.0, bytes.as_mut_ptr().cast(), length)
+        };
+        self.check()?;
+        Ok(buffer)
     }
 
     /// Copies a whole array of integers.

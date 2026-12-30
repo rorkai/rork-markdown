@@ -1,10 +1,8 @@
 package com.rork.markdown.drawing
 
-import android.annotation.TargetApi
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.graphics.RenderNode
-import android.os.Build
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.drawing.Drawing.Layer
 import com.rork.markdown.text.FontState
@@ -17,7 +15,6 @@ import com.rork.markdown.text.FontState
  * a text grows, those are the ones at its end. The nodes reach one window further up and down than
  * the window itself, and a scroll records nothing until it comes within half a window of their end.
  */
-@TargetApi(Build.VERSION_CODES.S)
 internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
     /** What draws the layers of a fragment, on a canvas that starts at its top left corner. */
     private interface Layers {
@@ -27,14 +24,22 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
         fun draw(layer: Layer, canvas: Canvas)
     }
 
-    /** The recorded layers of a fragment, without a node for a background that draws nothing. */
-    private class Nodes(private val background: RenderNode?, private val content: RenderNode) : Layers {
+    /**
+     * The recorded layers of a fragment, without a node for a background that draws nothing.
+     *
+     * @property isWhole Whether they have everything, also the formulas.
+     */
+    private class Nodes(
+        private val background: RenderNode?,
+        private val content: RenderNode,
+        val isWhole: Boolean,
+    ) : Layers {
         override val hasBackground: Boolean
             get() = background != null
 
-        /** Whether the nodes still have what was recorded. */
+        /** Whether the nodes have all of the fragment, and still do. */
         val isComplete: Boolean
-            get() = content.hasDisplayList() && background?.hasDisplayList() != false
+            get() = isWhole && content.hasDisplayList() && background?.hasDisplayList() != false
 
         override fun draw(layer: Layer, canvas: Canvas) {
             val node = if (layer == Layer.BACKGROUND) background else content
@@ -59,6 +64,10 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
      */
     val nodeCount: Int
         get() = nodes.size
+
+    /** Whether the latest drawing left out formulas, whose font was not open yet. */
+    val lacksFormulas: Boolean
+        get() = nodes.values.any { !it.isWhole }
 
     /**
      * Follows the window to other heights of a text.
@@ -144,8 +153,9 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
             object : Layers {
                 override val hasBackground = true
 
-                override fun draw(layer: Layer, canvas: Canvas) =
+                override fun draw(layer: Layer, canvas: Canvas) {
                     player.draw(document.drawing(fragment)[layer], canvas)
+                }
             }
         }
     }
@@ -266,7 +276,7 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
     }
 
     /**
-     * Returns the nodes of some fragments that still have their glyphs.
+     * Returns the nodes of some fragments that have all of their glyphs.
      *
      * Android empties the nodes of a window that no longer shows.
      */
@@ -287,19 +297,21 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
         width: Int,
     ): Nodes {
         val drawing = document.drawing(fragment)
+        var isWhole = true
         fun record(layer: Layer): RenderNode {
             val node = RenderNode("MarkdownFragment")
             node.clipToBounds = false
             node.setPosition(0, 0, width, fragment.height)
             val recording = node.beginRecording()
             try {
-                player.draw(drawing[layer], recording)
+                if (!player.draw(drawing[layer], recording)) isWhole = false
             } finally {
                 node.endRecording()
             }
             return node
         }
         val background = if (drawing.hasBackground) record(Layer.BACKGROUND) else null
-        return Nodes(background, record(Layer.CONTENT))
+        val content = record(Layer.CONTENT)
+        return Nodes(background, content, isWhole)
     }
 }

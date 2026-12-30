@@ -1,5 +1,6 @@
 package com.rork.markdown.text
 
+import android.graphics.Typeface
 import android.graphics.fonts.Font
 import android.os.LocaleList
 import com.rork.markdown.core.CoreLibrary
@@ -145,6 +146,10 @@ internal class SizedFont(val size: Float, val font: AndroidFont?) {
     /** The font to draw glyphs with. */
     val opened: Font
         get() = font?.opened ?: checkNotNull(MathFont.font)
+
+    /** The typeface to draw glyphs with as [GlyphFonts] does, or `null` when there is none. */
+    val glyphs: Typeface?
+        get() = if (font == null) MathFont.glyphs else font.glyphs
 }
 
 /**

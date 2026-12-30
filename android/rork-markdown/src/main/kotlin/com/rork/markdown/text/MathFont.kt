@@ -1,7 +1,9 @@
 package com.rork.markdown.text
 
 import android.content.res.AssetManager
+import android.graphics.Typeface
 import android.graphics.fonts.Font
+import android.os.Build
 import com.rork.markdown.core.SharedLayoutWorkers
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -44,6 +46,18 @@ internal object MathFont {
     /** The file of the font. */
     val bytes: ByteBuffer? by lazy { font?.buffer }
 
+    private val openedGlyphs = lazy { GlyphFonts.typeface(GlyphFonts.MATH_FONT, 0, emptyList()) }
+
+    /** The typeface to draw glyphs with as [GlyphFonts] does, or `null` without the font. */
+    val glyphs: Typeface? by openedGlyphs
+
+    /** Whether [glyphs] is there, so that a frame does not wait for it. */
+    val hasGlyphs: Boolean
+        get() = openedGlyphs.isInitialized()
+
+    /** Opens the [glyphs] on another thread, and then runs something on the main thread. */
+    fun openGlyphs(followUp: () -> Unit) = SharedLayoutWorkers.run({ glyphs }, followUp)
+
     /**
      * Opens the font on another thread, now or once a view gives the [assets].
      *
@@ -59,6 +73,8 @@ internal object MathFont {
     private fun openAhead() {
         if (!isExpected || isOpening || assets == null) return
         isOpening = true
-        SharedLayoutWorkers.run { bytes }
+        SharedLayoutWorkers.run {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) glyphs else bytes
+        }
     }
 }

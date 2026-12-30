@@ -1,5 +1,6 @@
 //! The font files of the system and the fonts in memory, which the layout reads in place.
 
+use std::ffi::c_int;
 use std::fs::File;
 use std::ops::Range;
 use std::os::fd::AsRawFd;
@@ -108,7 +109,7 @@ impl AsRef<[u8]> for FontFile {
 /// The files of the system never change while an app runs. They lie on a partition that is mounted
 /// for reading only, and an updated font is a new file.
 pub struct MappedFile {
-    start: *const u8,
+    start: *mut u8,
     length: usize,
 }
 
@@ -120,29 +121,40 @@ unsafe impl Sync for MappedFile {}
 impl MappedFile {
     /// Maps a file, or returns `None` when the system cannot open or map it.
     pub fn open(path: &Path) -> Option<Self> {
-        let file = File::open(path).ok()?;
-        let length = usize::try_from(file.metadata().ok()?.len()).ok()?;
-        // SAFETY: The file is open, and the system picks an address that nothing else uses. The
-        // mapping stays valid after the file is closed.
-        let start = unsafe {
-            let descriptor = file.as_raw_fd();
-            ndk::mmap(
-                ptr::null_mut(),
-                length,
-                ndk::PROT_READ,
-                ndk::MAP_PRIVATE,
-                descriptor,
-                0,
-            )
-        };
-        if start == ndk::MAP_FAILED {
-            return None;
-        }
-        Some(Self {
-            start: start.cast(),
-            length,
-        })
+        let (start, length) = map(path, ndk::PROT_READ)?;
+        Some(Self { start, length })
     }
+}
+
+/// Maps a file of the system for changes that only this process sees, or returns `None` when the
+/// system cannot open or map it.
+///
+/// The bytes stay until the process ends. The system copies a page at the first change in it, so
+/// the rest of a large font takes no memory of its own.
+pub fn changeable(path: &Path) -> Option<&'static mut [u8]> {
+    let (start, length) = map(path, ndk::PROT_READ | ndk::PROT_WRITE)?;
+    // SAFETY: The new mapping holds `length` bytes, which nothing else uses and nothing unmaps.
+    Some(unsafe { slice::from_raw_parts_mut(start, length) })
+}
+
+/// Returns the address and the length of a new mapping of a whole file.
+fn map(path: &Path, protection: c_int) -> Option<(*mut u8, usize)> {
+    let file = File::open(path).ok()?;
+    let length = usize::try_from(file.metadata().ok()?.len()).ok()?;
+    // SAFETY: The file is open, and the system picks an address that nothing else uses. The mapping
+    // stays valid after the file is closed.
+    let start = unsafe {
+        let descriptor = file.as_raw_fd();
+        ndk::mmap(
+            ptr::null_mut(),
+            length,
+            protection,
+            ndk::MAP_PRIVATE,
+            descriptor,
+            0,
+        )
+    };
+    (start != ndk::MAP_FAILED).then_some((start.cast(), length))
 }
 
 impl AsRef<[u8]> for MappedFile {
@@ -156,7 +168,7 @@ impl Drop for MappedFile {
     fn drop(&mut self) {
         // SAFETY: `open` mapped the bytes, and nothing borrows them any more.
         unsafe {
-            ndk::munmap(self.start.cast_mut().cast(), self.length);
+            ndk::munmap(self.start.cast(), self.length);
         }
     }
 }
