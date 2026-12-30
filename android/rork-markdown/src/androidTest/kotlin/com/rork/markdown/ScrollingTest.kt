@@ -1243,18 +1243,32 @@ internal class ScrollingTest {
         }
     }
 
-    /** A list brings its rows back itself, also those whose text was in a scroll view before. */
     @Test
-    fun aTurnThatShowsTheTextInAListMovesNoRow() {
-        val document = documentOf(numberedText())
-        val viewIn = { context: Context ->
-            MarkdownView(context).also { it.document = document }
-        }
-        TestScreen<ViewGroup> { it.scrollViewOf(viewIn(it)) }.use { screen ->
-            screen.frame { screen.scrollView.scrollTo(0, 500) }
-            screen.turn(VIEW_WIDTH / 2) { it.listOf(viewIn(it)) }
-            screen.runJobs()
-            screen.onScreen { assertEquals(0, screen.scrollView.getChildAt(0).top) }
+    fun aTurnKeepsTheLineInAListAndInANestedScrollView() {
+        for (isList in listOf(false, true)) {
+            val document = documentOf(numberedText())
+            lateinit var view: MarkdownView
+            val create = { context: Context ->
+                view = MarkdownView(context)
+                view.document = document
+                if (isList) {
+                    context.listOf(view)
+                } else {
+                    NestedScrollView(context).apply { addView(view, MATCH_PARENT, WRAP_CONTENT) }
+                }
+            }
+            TestScreen<ViewGroup>(create).use { screen ->
+                val word = screen.scrollToWord(view)
+                val distance = screen.onScreen { view.distanceToTop(word) }
+                for (width in listOf(VIEW_WIDTH / 2, VIEW_WIDTH)) {
+                    screen.afterDrawing = {
+                        val case = "In a list: $isList, width $width"
+                        assertEquals(distance, view.distanceToTop(word), case)
+                    }
+                    screen.turn(width, create)
+                    screen.runJobs()
+                }
+            }
         }
     }
 

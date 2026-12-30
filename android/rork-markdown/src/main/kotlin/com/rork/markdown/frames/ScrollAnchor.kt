@@ -54,6 +54,9 @@ internal class ScrollAnchor(private val view: View) {
      */
     private var notedPlace: Int? = null
 
+    /** The rows of the list around the view at the latest [noteList]. */
+    private var rows: ListRows? = null
+
     /** The time of the first frame since which the screen shows the view, or `null` if it does not. */
     private var shownSince: Long? = null
 
@@ -175,6 +178,31 @@ internal class ScrollAnchor(private val view: View) {
         notedPlace = parent?.let(::contentTopIn)
         notedInset = parent?.let(::insetOf)
         shownSince = shownSince ?: AnimationUtils.currentAnimationTimeMillis()
+    }
+
+    /**
+     * Notes what the list around the view shows in this frame.
+     *
+     * A list takes its rows out while it lays them out, so this is the last time to look.
+     */
+    fun noteList() {
+        rows = scrollingParent()?.let(ListRows::of)
+    }
+
+    /** Whether the list around the view got another width since the latest frame. */
+    val hasNewListWidth: Boolean
+        get() = rows?.hasNewWidth == true
+
+    /**
+     * Returns how many pixels the view started below where the reader reads from in the frame before,
+     * or `null` when it did not show.
+     */
+    fun latestStart(): Int? = notedInset?.let { inset -> notedPlace?.minus(inset) }
+
+    /** Returns the rows of a list before the layout that measures the view now. */
+    fun rowsIn(list: ViewGroup): ListRows? {
+        val noted = notedPlace ?: return null
+        return rows?.movedBy(contentTopIn(list) - noted)
     }
 
     /** Notes that the screen shows nothing of the view. */
@@ -299,6 +327,7 @@ internal class ScrollAnchor(private val view: View) {
         shownPlace = null
         notedPlace = null
         notedInset = null
+        rows = null
         shift = 0
     }
 
@@ -402,6 +431,12 @@ internal class ScrollAnchor(private val view: View) {
             it.shouldDelayChildPressedState() &&
                 (canScroll(it, 1) || canScroll(it, -1))
         }
+
+    /**
+     * Returns the nearest view around the text that delays the pressed state of its children, such
+     * as a list that does not know yet whether it can scroll, or `null` without any.
+     */
+    fun container(): ViewGroup? = parents().firstOrNull { it.shouldDelayChildPressedState() }
 
     private fun parents(): Sequence<ViewGroup> =
         generateSequence(view.parent as? ViewGroup) { it.parent as? ViewGroup }

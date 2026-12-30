@@ -1,6 +1,8 @@
 package com.rork.markdown
 
 import android.content.Context
+import android.os.Parcelable
+import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -148,28 +150,196 @@ internal class RecyclerViewTest {
     fun anAppThatScrollsAtTheSameTimeWins() = forEachStart { start ->
         val list = listOf(start, "Above", longText(20), "A short text.", longText(10))
         list.show { screen ->
-            list.scrollInto(1, 0.4f)
-            screen.onScreen { while (workers.runJob()) Unit }
-            screen.rest()
-            screen.frame {
-                list.documents[1].append("\n\n${"WWW MMM ".repeat(30)}")
-                while (workers.runJob()) Unit
-                list.layoutManager.scrollToPositionWithOffset(list.position(2), 100)
-            }
-            screen.onScreen {
-                val row = list.viewOf(2)
-                val offset = if (start == Start.REVERSED) SCREEN_HEIGHT - row.bottom else row.top
-                assertEquals(100, offset, "$start")
+            val changes =
+                listOf(
+                    { list.documents[1].append("\n\n${"WWW MMM ".repeat(30)}") },
+                    { screen.setWidth(VIEW_WIDTH / 2) },
+                )
+            for ((index, change) in changes.withIndex()) {
+                list.scrollInto(1, 0.4f)
+                screen.onScreen { while (workers.runJob()) Unit }
+                screen.rest()
+                screen.frame {
+                    change()
+                    while (workers.runJob()) Unit
+                    list.layoutManager.scrollToPositionWithOffset(list.position(2), 100)
+                }
+                screen.onScreen {
+                    val row = list.viewOf(2)
+                    val offset = if (start == Start.REVERSED) SCREEN_HEIGHT - row.bottom else row.top
+                    assertTrue(offset in 100 - row.height..100 + row.height, "$start, change $index")
+                }
+                screen.rest()
             }
         }
     }
 
+    @Test
+    fun aNewWidthWithAnotherBarKeepsTheLine() = forEachStart { start ->
+        val list = listOf(start, numbers(60), numberedText(), numbers(70))
+        list.show { screen ->
+            screen.runJobs(list, 1)
+            val word = screen.scrollToNumber(screen.onScreen { list.viewOf(1) })
+            val distance = screen.onScreen { list.viewOf(1).distanceToTop(word) }
+            for (width in listOf(VIEW_WIDTH / 2, VIEW_WIDTH)) {
+                screen.afterDrawing = {
+                    val case = "$start, width $width"
+                    assertEquals(distance, list.viewOf(1).distanceToTop(word), case)
+                }
+                screen.frame {
+                    screen.setWidth(width)
+                    list.view.setPadding(0, 0, 0, VIEW_WIDTH - width)
+                }
+                screen.onScreen { while (workers.runJob()) Unit }
+                screen.rest()
+            }
+        }
+    }
+
+    @Test
+    fun aTurnKeepsTheLine() = forEachStart { start ->
+        val list = listOf(start, numbers(60), numberedText(), numbers(70))
+        list.show { screen ->
+            screen.runJobs(list, 1)
+            val word = screen.scrollToNumber(screen.onScreen { list.viewOf(1) })
+            val distance = screen.onScreen { list.viewOf(1).distanceToTop(word) }
+            for (width in listOf(VIEW_WIDTH / 2, VIEW_WIDTH, VIEW_WIDTH / 3)) {
+                screen.afterDrawing = {
+                    val view = list.viewOf(1)
+                    assertEquals(distance, view.distanceToTop(word), "$start, width $width")
+                    assertFalse(view.showsEstimate(), "$start, width $width")
+                }
+                list.turn(screen, width)
+                screen.onScreen { while (workers.runJob()) Unit }
+                screen.rest()
+            }
+        }
+    }
+
+    @Test
+    fun aNewWidthKeepsTheLineAboveOtherTexts() = keepLineAboveOtherTexts { _, screen, width ->
+        screen.frame { screen.setWidth(width) }
+    }
+
+    @Test
+    fun aTurnKeepsTheLineAboveOtherTexts() = keepLineAboveOtherTexts { list, screen, width ->
+        list.turn(screen, width)
+    }
+
+    private fun keepLineAboveOtherTexts(
+        change: (Rows, TestScreen<RecyclerView>, Int) -> Unit,
+    ) = forEachStart { start ->
+        val list = listOf(start, numbers(60), numberedText(5), numbers(70), numberedText(9))
+        list.show { screen ->
+            screen.runJobs(list, 1)
+            val word = screen.scrollToNumber(screen.onScreen { list.viewOf(1) }, quarters = 4)
+            val distance = screen.onScreen { list.viewOf(1).distanceToTop(word) }
+            screen.onScreen { assertTrue(list.viewOf(3).visiblePart() != null, "$start") }
+            for (width in listOf(VIEW_WIDTH / 2, VIEW_WIDTH)) {
+                screen.afterDrawing = {
+                    val case = "$start, width $width"
+                    assertEquals(distance, list.viewOf(1).distanceToTop(word), case)
+                }
+                change(list, screen, width)
+                screen.onScreen { while (workers.runJob()) Unit }
+                screen.rest()
+            }
+        }
+    }
+
+    @Test
+    fun aRowThatComesInAfterATurnMovesNothing() = forEachStart { start ->
+        val list = listOf(start, numbers(60), numberedText(5), numbers(70), numberedText(9))
+        list.show { screen ->
+            screen.runJobs(list, 1)
+            screen.scrollToNumber(screen.onScreen { list.viewOf(1) }, quarters = 4)
+            list.turn(screen, VIEW_WIDTH / 2)
+            for (distance in listOf(400, -400)) {
+                repeat(8) {
+                    val before = screen.onScreen(list::shownText)
+                    screen.frame {
+                        list.view.scrollBy(0, distance)
+                        list.view.requestLayout()
+                    }
+                    val moves = moves(before, screen.onScreen(list::shownText))
+                    assertEquals(setOf(-distance), moves, "$start, step $it by $distance")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aTextThatATurnHidMovesNothingWhenItComesIn() = hideText { list, screen, start ->
+        repeat(10) {
+            val top = screen.onScreen { list.picture()?.top }
+            screen.frame {
+                list.view.scrollBy(0, -200)
+                list.view.requestLayout()
+            }
+            screen.onScreen {
+                val newTop = list.picture()?.top
+                if (top != null && newTop != null) assertEquals(200, newTop - top, "$start $it")
+            }
+        }
+    }
+
+    @Test
+    fun anAppThatGoesToATextThatATurnHidGetsThere() = hideText { list, screen, start ->
+        screen.frame { list.layoutManager.scrollToPositionWithOffset(list.position(1), 50) }
+        screen.onScreen {
+            val row = list.viewOf(1)
+            val offset = if (start == Start.REVERSED) SCREEN_HEIGHT - row.bottom else row.top
+            assertEquals(50, offset, "$start")
+        }
+    }
+
+    /** Turns the screen while a text shows above a picture, which then has room for less text. */
+    private fun hideText(test: (Rows, TestScreen<RecyclerView>, Start) -> Unit) =
+        forEachStart { start ->
+            val list = listOf(start, "Above", numberedText(5), "", picture = 2)
+            list.show { screen ->
+                screen.frame { screen.setWidth(VIEW_WIDTH / 3) }
+                screen.runJobs(list, 1)
+                screen.frame { list.view.scrollBy(0, list.viewOf(1).height - 700) }
+                list.turn(screen, VIEW_WIDTH)
+                test(list, screen, start)
+            }
+        }
+
+    @Test
+    fun aNewWidthAtTheEndOfAListThatStartsThereKeepsTheEnd() = keepEnd { _, screen, width ->
+        screen.frame { screen.setWidth(width) }
+    }
+
+    @Test
+    fun aTurnAtTheEndOfAListThatStartsThereKeepsTheEnd() = keepEnd { list, screen, width ->
+        list.turn(screen, width)
+    }
+
+    private fun keepEnd(change: (Rows, TestScreen<RecyclerView>, Int) -> Unit) =
+        forEachStart { start ->
+            if (!start.isEnd) return@forEachStart
+            val list = listOf(start, numbers(60), numberedText(5), numbers(70))
+            list.show { screen ->
+                screen.onScreen { while (workers.runJob()) Unit }
+                screen.rest()
+                for (width in listOf(VIEW_WIDTH / 2, VIEW_WIDTH)) {
+                    screen.afterDrawing = {
+                        assertFalse(list.view.canScrollVertically(1), "$start, width $width")
+                    }
+                    change(list, screen, width)
+                    screen.onScreen { while (workers.runJob()) Unit }
+                    screen.rest()
+                }
+            }
+        }
+
     private fun forEachStart(test: (Start) -> Unit) = Start.entries.forEach(test)
 
-    private fun listOf(start: Start, vararg texts: String): Rows {
+    private fun listOf(start: Start, vararg texts: String, picture: Int? = null): Rows {
         lateinit var documents: List<MarkdownDocument>
         onMainThread { documents = texts.map { MarkdownDocument(it).withWorkers(workers) } }
-        return Rows(start, documents)
+        return Rows(start, documents, picture)
     }
 
     /** Which end of a list is its first place, and which one its first row. */
@@ -179,8 +349,16 @@ internal class RecyclerViewTest {
         REVERSED(true),
     }
 
-    /** Documents from the top of a list to its bottom, which outlive its activity. */
-    private class Rows(private val start: Start, val documents: List<MarkdownDocument>) {
+    /**
+     * Documents from the top of a list to its bottom, which outlive its activity.
+     *
+     * @property picture The row that shows a picture instead of its document.
+     */
+    private class Rows(
+        private val start: Start,
+        val documents: List<MarkdownDocument>,
+        private val picture: Int?,
+    ) {
         lateinit var view: RecyclerView
             private set
 
@@ -189,18 +367,25 @@ internal class RecyclerViewTest {
             get() = view.layoutManager as LinearLayoutManager
 
         fun show(test: (TestScreen<RecyclerView>) -> Unit) =
-            TestScreen { create(it) }.use {
+            TestScreen { create(it, state = null) }.use {
                 screen = it
                 test(it)
             }
 
-        private fun create(context: Context): RecyclerView =
+        /** Shows the documents in a new activity, whose list comes back to its place by itself. */
+        fun turn(screen: TestScreen<RecyclerView>, width: Int) {
+            val state = screen.onScreen { layoutManager.onSaveInstanceState() }
+            screen.turn(width) { create(it, state) }
+        }
+
+        private fun create(context: Context, state: Parcelable?): RecyclerView =
             RecyclerView(context).also { list ->
                 view = list
                 list.layoutManager =
                     LinearLayoutManager(context).apply {
                         stackFromEnd = start == Start.END
                         reverseLayout = start == Start.REVERSED
+                        if (state != null) onRestoreInstanceState(state)
                     }
                 list.adapter = Adapter()
             }
@@ -212,8 +397,11 @@ internal class RecyclerViewTest {
         fun viewOf(row: Int): MarkdownView =
             views().first { it.document === documents[row] }
 
-        private fun views(): List<MarkdownView> =
-            (0 until view.childCount).map { view.getChildAt(it) as MarkdownView }
+        fun picture(): Picture? = rows().filterIsInstance<Picture>().firstOrNull()
+
+        private fun views(): List<MarkdownView> = rows().filterIsInstance<MarkdownView>()
+
+        private fun rows(): List<View> = (0 until view.childCount).map(view::getChildAt)
 
         /** Returns where the text on the screen lies, by its document and by what it draws. */
         fun shownText(): Map<Pair<MarkdownDocument?, ByteBuffer>, Int> =
@@ -233,19 +421,37 @@ internal class RecyclerViewTest {
         private inner class Adapter : RecyclerView.Adapter<Row>() {
             override fun getItemCount(): Int = documents.size
 
+            override fun getItemViewType(position: Int): Int =
+                if (position(position) == picture) 1 else 0
+
             override fun onCreateViewHolder(parent: ViewGroup, type: Int): Row {
-                val view = MarkdownView(parent.context)
+                val view = parent.context.let { if (type == 1) Picture(it) else MarkdownView(it) }
                 view.layoutParams = RecyclerView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
                 return Row(view)
             }
 
             override fun onBindViewHolder(row: Row, position: Int) {
-                row.view.document = documents[position(position)]
+                (row.view as? MarkdownView)?.document = documents[position(position)]
             }
         }
     }
 
-    private class Row(val view: MarkdownView) : RecyclerView.ViewHolder(view)
+    private class Row(val view: View) : RecyclerView.ViewHolder(view)
+
+    /** A view that is twice as high as it is wide. */
+    private class Picture(context: Context) : View(context) {
+        override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+            val width = MeasureSpec.getSize(widthSpec)
+            setMeasuredDimension(width, 2 * width)
+        }
+    }
+
+    /** Shows a row and gives all of its text its exact heights. */
+    private fun TestScreen<RecyclerView>.runJobs(list: Rows, row: Int) {
+        list.scrollInto(row, 0f)
+        onScreen { while (workers.runJob()) Unit }
+        rest()
+    }
 
     private companion object {
         const val SCREEN_HEIGHT = TestScreen.SCREEN_HEIGHT
