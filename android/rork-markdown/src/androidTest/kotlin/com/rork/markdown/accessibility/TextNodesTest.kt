@@ -160,14 +160,20 @@ internal class TextNodesTest {
     /** The address of a link arrives below its paragraph, which then loses the name of the link. */
     @Test
     fun aReaderMissesNoWordWhenTheTextGetsShorter() {
-        val view = viewInWindow("Read [one][id] two", isFinished = false)
-        TestScreen(view).use { screen ->
-            val stop = screen.stops().first()
-            val word = AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD
-            assertEquals(listOf("Read", "one", "id"), List(3) { stop.step(word) })
-            screen.onScreen { view.document!!.apply { append("\n\n[id]: /one") }.finish() }
-            screen.waitUntil { stop.refresh() && stop.words == "Read one two" }
-            assertEquals(listOf("one", "two"), List(2) { stop.step(word) })
+        val word = AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD
+        for ((isForward, read, rest) in
+            listOf(
+                Triple(true, listOf("Read", "one", "id"), listOf("one", "two")),
+                Triple(false, listOf("three"), listOf("two", "one")),
+            )) {
+            val view = viewInWindow("Read [one][id] two three", isFinished = false)
+            TestScreen(view).use { screen ->
+                val stop = screen.stops().first()
+                assertEquals(read, read.map { stop.step(word, isForward) })
+                screen.onScreen { view.document!!.apply { append("\n\n[id]: /one") }.finish() }
+                screen.waitUntil { stop.refresh() && stop.words == "Read one two three" }
+                assertEquals(rest, rest.map { stop.step(word, isForward) })
+            }
         }
     }
 

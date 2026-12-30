@@ -73,8 +73,8 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     /** Whether the task at the stop with the focus is done, as the screen reader knows it. */
     private var reportedCheck: Boolean? = null
 
-    /** The stop that the reader goes through by letters or words, and what it says up to there. */
-    private var cursor: Pair<Int, String>? = null
+    /** The place of a reader who goes through a stop by letters or words. */
+    private var cursor: Cursor? = null
 
     /**
      * The links that a screen reader found, by the number of their stop.
@@ -526,25 +526,33 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         return true
     }
 
-    /**
-     * Goes to the next or the previous letter, word or paragraph of a stop, and has it read.
-     *
-     * If the text changed before the place that the reader reached, the reader goes on from the
-     * change and misses nothing.
-     */
+    /** A place in what a stop says, between the text before it and the text after it. */
+    private class Cursor(val number: Int, val before: String, val after: String) {
+        /**
+         * Returns the offset of the place in the words that the stop says now.
+         *
+         * If they changed before the place, it moves to the change that the reader comes to first,
+         * so that the reader misses nothing.
+         */
+        fun placeIn(words: String, isForward: Boolean): Int =
+            if (isForward || words.startsWith(before)) before.commonPrefixWith(words).length
+            else words.length - after.commonSuffixWith(words).length
+    }
+
+    /** Goes to the next or the previous letter, word or paragraph of a stop, and has it read. */
     private fun step(number: Int, action: Int, arguments: Bundle?, isForward: Boolean): Boolean {
         val key = AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT
         val granularity = arguments?.getInt(key) ?: return false
         val unit = units[granularity] ?: return false
         val words = stop(number)?.words?.trimToParcel()?.toString() ?: return false
         val start = if (isForward) 0 else words.length
-        val read = cursor?.takeIf { it.first == number }?.second
-        val place = read?.commonPrefixWith(words)?.length ?: start
+        val place = cursor?.takeIf { it.number == number }?.placeIn(words, isForward) ?: start
         val found =
             CoreLibrary.textBeside(words.encodeToByteArray(), place, unit.ordinal, isForward)
         if (found < 0) return false
         val (from, to) = (found ushr Int.SIZE_BITS).toInt() to found.toInt()
-        cursor = number to words.substring(0, if (isForward) to else from)
+        val reached = if (isForward) to else from
+        cursor = Cursor(number, words.substring(0, reached), words.substring(reached))
         send(number, AccessibilityEvent.TYPE_VIEW_TEXT_TRAVERSED_AT_MOVEMENT_GRANULARITY) {
             it.fromIndex = from
             it.toIndex = to
