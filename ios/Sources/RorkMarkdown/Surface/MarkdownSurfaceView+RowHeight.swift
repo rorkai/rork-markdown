@@ -1,4 +1,4 @@
-package import UIKit
+import UIKit
 
 /// How the view tells a list or a table view that its row needs another height.
 extension MarkdownSurfaceView {
