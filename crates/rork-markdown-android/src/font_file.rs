@@ -1,4 +1,4 @@
-//! The font files of the system and the math font, which the layout reads in place.
+//! The font files of the system and the fonts in memory, which the layout reads in place.
 
 use std::fs::File;
 use std::ops::Range;
@@ -7,7 +7,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::{ptr, slice};
 
-use read_fonts::{FontRef, types::Tag};
+use read_fonts::tables::os2::{Os2, SelectionFlags};
+use read_fonts::{FontRef, TableProvider, types::Tag};
 use rork_markdown_layout::font::{Font, TableData};
 
 use crate::ndk;
@@ -15,13 +16,14 @@ use crate::ndk;
 /// Returns the font at `index` in a file, or `None` when the file holds no such font.
 ///
 /// The font keeps the file in memory for as long as it lives.
-pub fn font<File>(file: &Arc<File>, index: u32) -> Option<Font>
-where
-    File: AsRef<[u8]> + Send + Sync + 'static,
-{
+pub fn font(file: &Arc<FontFile>, index: u32) -> Option<Font> {
     let file = Arc::clone(file);
     let tables = tables((*file).as_ref(), index)?;
+    let line = line_table((*file).as_ref(), index);
     let table = move |tag: [u8; 4]| {
+        if let (b"hhea", Some(line)) = (&tag, &line) {
+            return Some(TableData::from_owner(line.clone()));
+        }
         let (_, range) = tables.iter().find(|(table, _)| *table == tag)?;
         Some(TableData::from_owner(Table {
             file: Arc::clone(&file),
@@ -29,6 +31,31 @@ where
         }))
     };
     Font::from_tables(table).ok()
+}
+
+/// Returns the `hhea` table of a font with the heights that Android gives to its lines, or `None`
+/// for a font without one.
+///
+/// Android leaves out the gap that a font asks for between its lines. It takes the heights from the
+/// `OS/2` table when the font says so there (Android 14 and 16, 2026-12-30).
+fn line_table(file: &[u8], index: u32) -> Option<Vec<u8>> {
+    let font = FontRef::from_index(file, index).ok()?;
+    let mut table = font.table_data(Tag::new(b"hhea"))?.as_bytes().to_vec();
+    let os2 = font.os2().ok();
+    let asks = |os2: &Os2<'_>| {
+        os2.fs_selection()
+            .contains(SelectionFlags::USE_TYPO_METRICS)
+    };
+    if let Some(os2) = os2.filter(asks) {
+        table
+            .get_mut(4..6)?
+            .copy_from_slice(&os2.s_typo_ascender().to_be_bytes());
+        table
+            .get_mut(6..8)?
+            .copy_from_slice(&os2.s_typo_descender().to_be_bytes());
+    }
+    table.get_mut(8..10)?.fill(0);
+    Some(table)
 }
 
 /// Returns the tag and the bytes of each table that lies inside the file.
@@ -45,17 +72,34 @@ fn tables(file: &[u8], index: u32) -> Option<Vec<([u8; 4], Range<usize>)>> {
 }
 
 /// One table of a file.
-struct Table<File> {
-    file: Arc<File>,
+struct Table {
+    file: Arc<FontFile>,
     range: Range<usize>,
 }
 
-impl<File: AsRef<[u8]>> AsRef<[u8]> for Table<File> {
+impl AsRef<[u8]> for Table {
     fn as_ref(&self) -> &[u8] {
         (*self.file)
             .as_ref()
             .get(self.range.clone())
             .unwrap_or_default()
+    }
+}
+
+/// The bytes of a font file.
+pub enum FontFile {
+    /// A file of the system.
+    Mapped(MappedFile),
+    /// Bytes that Kotlin keeps until the process ends.
+    Kept(&'static [u8]),
+}
+
+impl AsRef<[u8]> for FontFile {
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            Self::Mapped(file) => file.as_ref(),
+            Self::Kept(bytes) => bytes,
+        }
     }
 }
 

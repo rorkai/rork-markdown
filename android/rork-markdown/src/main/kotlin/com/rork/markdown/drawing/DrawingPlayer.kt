@@ -5,8 +5,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.os.Build
+import com.rork.markdown.text.AndroidFont
 import com.rork.markdown.text.FontState
-import com.rork.markdown.text.SystemFont
 import java.nio.ByteBuffer
 
 /** Draws what a [Drawing] holds. */
@@ -43,7 +43,7 @@ internal class DrawingPlayer(private val fonts: FontState, private val colors: D
         glyphPaint.textSize = font.size
         glyphPaint.hinting = if (font.font == null) Paint.HINTING_OFF else Paint.HINTING_ON
         glyphPaint.isFakeBoldText = font.font?.isMadeBolder == true
-        glyphPaint.textSkewX = if (font.font?.isSlanted == true) SystemFont.SLANT else 0f
+        glyphPaint.textSkewX = if (font.font?.isSlanted == true) AndroidFont.SLANT else 0f
         canvas.drawGlyphs(ids, 0, places, 0, count, font.opened, glyphPaint)
     }
 

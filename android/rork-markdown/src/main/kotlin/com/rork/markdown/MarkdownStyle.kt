@@ -1,15 +1,17 @@
 package com.rork.markdown
 
+import android.graphics.Typeface
 import com.rork.markdown.text.StyleValues
 
 /**
- * The sizes, the weights, the colors and the spacing of the text in a [MarkdownView].
+ * The typefaces, sizes, weights, colors and spacing of the text in a [MarkdownView].
  *
  * A style holds only what an app sets. Everything else keeps the look that a view has without a
  * style, with the colors of its Android theme.
  *
  * ```kotlin
  * markdownView.style = MarkdownStyle {
+ *     text.typeface = resources.getFont(R.font.acme)
  *     text.size = 17f
  *     heading(1).size = 28f
  *     link.color = context.getColor(R.color.link)
@@ -35,7 +37,8 @@ import com.rork.markdown.text.StyleValues
  * line height that is 0, negative or not a number counts as not set. The largest number is
  * 1,000,000, also for an infinite one, and a weight lies between 1 and 1000.
  *
- * The library keeps the fonts of every text size until the process ends, or until it has about a
+ * The library keeps every typeface until the process ends, so an app loads one once and not for
+ * each view. It also keeps the fonts of every text size until then, or until it has about a
  * thousand of them. Another size of a text with headings, code, formulas and five scripts added
  * about 50 KB on emulators with Android 14 and 16 (2026-12-29). It also lays out the text again, so
  * a style is not made to change the size in every frame, as while two fingers zoom.
@@ -65,7 +68,7 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
          * The text of the document.
          *
          * Lists, quotes and tables take from it what they do not set, except for the color of
-         * quotes. Headings and code take only its color.
+         * quotes. Headings take its typeface and its color, and code takes only its color.
          *
          * The size is 16 sp without a style, the weight 400 and the line height 1.5 times the size.
          */
@@ -149,6 +152,23 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
 
     /** The look of some text. */
     public open class TextStyle internal constructor(internal val values: StyleValues) {
+        /**
+         * The typeface, such as `Typeface.SERIF` or a font of the app from
+         * `resources.getFont(R.font.acme)`.
+         *
+         * Without a style, code has the monospaced font of the system and all other text its
+         * sans-serif font.
+         *
+         * How bold and how slanted the text is comes from [weight] and from the text itself, and not
+         * from the typeface. As in a `TextView`, Android draws the letters bolder or slanted when
+         * the typeface has no such face, and characters that it lacks come from the fonts of the
+         * system. The font of the system also takes the place of one that the library cannot read.
+         *
+         * An app that makes a font of bytes or of a file, as with `Font.Builder`, leaves them as they
+         * are from then on. Android and the library both draw with them.
+         */
+        public var typeface: Typeface? by values.any()
+
         /** The size in sp. */
         public var size: Float? by values.size()
 
@@ -211,6 +231,9 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
 
     /** The look of code between words. */
     public class CodeSpanStyle internal constructor(internal val values: StyleValues) {
+        /** The typeface, which is the monospaced one of the system without a style. */
+        public var typeface: Typeface? by values.any()
+
         /** The size in sp, which is 14.5 without a style. */
         public var size: Float? by values.size()
 
@@ -287,6 +310,9 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
 
     /** The look of tables. */
     public class TableStyle internal constructor(values: StyleValues) : TextStyle(values) {
+        /** The typeface of the header row, which is that of the table without a style. */
+        public var headerTypeface: Typeface? by values.any()
+
         /** The weight of the header row from 1 to 1000. The row is bold without a style. */
         public var headerWeight: Int? by values.weight()
 

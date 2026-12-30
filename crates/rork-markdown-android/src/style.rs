@@ -75,9 +75,20 @@ const QUOTED_TABLE: u32 = 13;
 const QUOTED_TABLE_HEADER: u32 = 14;
 const FORMULA: u32 = 15;
 
-/// The size, the weight and the line height of some text.
+/// The number of the sans-serif typeface of the system in the Kotlin object `Typefaces`.
+pub const SANS_SERIF: u32 = 0;
+
+/// The number of the monospaced typeface of the system there.
+pub const MONOSPACE: u32 = 1;
+
+/// The number of the first typeface there that can come from the app.
+pub const FIRST_OF_APP: u32 = 3;
+
+/// The typeface, the size, the weight and the line height of some text.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TextSizes {
+    /// The number of the typeface in the Kotlin object `Typefaces`.
+    pub typeface: u32,
     /// The size of the font.
     pub size: f32,
     /// The weight from 1 to 1000, where 400 is regular and 700 is bold.
@@ -184,8 +195,18 @@ impl Numbers<'_> {
         self.number().map(|number| number > 0.0)
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "Kotlin wrote a small integer."
+    )]
+    fn typeface(&mut self) -> Option<u32> {
+        self.number().map(|number| number as u32)
+    }
+
     fn text(&mut self) -> Option<TextSizes> {
         Some(TextSizes {
+            typeface: self.typeface()?,
             size: self.number()?,
             weight: self.number()?,
             line_height: self.number()?,
@@ -265,36 +286,35 @@ impl Sizes {
         numbers.0.next().is_none().then_some(sizes)
     }
 
-    /// Returns the family, the weight and the size of a font of the style, by its number.
-    pub fn font(&self, number: u32) -> (&'static str, f32, f32) {
-        const SANS: &str = "sans-serif";
-        const MONOSPACE: &str = "monospace";
-        let (family, text) = match number {
-            FIRST_HEADING..CODE => (SANS, self.headings[(number - FIRST_HEADING) as usize]),
-            CODE => (MONOSPACE, self.code),
-            CODE_SPAN => (MONOSPACE, self.code_span),
-            THEMATIC_BREAK => (SANS, self.thematic_break()),
-            QUOTE => (SANS, self.quote),
-            TABLE => (SANS, self.table),
-            TABLE_HEADER => (SANS, self.table_header),
-            QUOTED_TABLE => (SANS, self.quoted_table),
-            QUOTED_TABLE_HEADER => (SANS, self.quoted_table_header),
-            FORMULA => (SANS, self.formula()),
-            _ => (SANS, self.body),
-        };
-        (family, text.weight, text.size)
+    /// Returns the typeface, the weight and the size of a font of the style, by its number.
+    pub fn font(&self, number: u32) -> TextSizes {
+        match number {
+            FIRST_HEADING..CODE => self.headings[(number - FIRST_HEADING) as usize],
+            CODE => self.code,
+            CODE_SPAN => self.code_span,
+            THEMATIC_BREAK => self.thematic_break(),
+            QUOTE => self.quote,
+            TABLE => self.table,
+            TABLE_HEADER => self.table_header,
+            QUOTED_TABLE => self.quoted_table,
+            QUOTED_TABLE_HEADER => self.quoted_table_header,
+            FORMULA => self.formula(),
+            _ => self.body,
+        }
     }
 
     /// Returns the text on the line that holds a thematic break.
     ///
     /// The line is as high as the rule, so that the padding of the break is all the space around
-    /// it. The font is half that size, because a line is never lower than its font.
+    /// it. The font is one of the system in half that size, because a line is never lower than its
+    /// font.
     #[expect(
         clippy::cast_possible_truncation,
         reason = "Kotlin wrote the height as a number of 32 bits."
     )]
     fn thematic_break(&self) -> TextSizes {
         TextSizes {
+            typeface: SANS_SERIF,
             size: self.rule as f32 / 2.0,
             weight: self.body.weight,
             line_height: self.rule as f32,

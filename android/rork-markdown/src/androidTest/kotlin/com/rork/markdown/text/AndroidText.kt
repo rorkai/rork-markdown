@@ -25,6 +25,12 @@ internal object AndroidText {
         }
     }
 
+    /** Returns the name of a font of the system, or the number of the bytes of one of the app. */
+    fun name(font: Font): String {
+        val file = font.file?.takeIf(AndroidFont::isOfSystem)
+        return "${file?.name ?: font.sourceIdentifier} ${font.ttcIndex}"
+    }
+
     /** Returns the font and the id of each glyph of a text with several directions or styles, in no order. */
     fun glyphsOfAllRuns(text: CharSequence, paint: TextPaint): List<Pair<Font, Int>> = buildList {
         val direction = TextDirectionHeuristics.FIRSTSTRONG_LTR
