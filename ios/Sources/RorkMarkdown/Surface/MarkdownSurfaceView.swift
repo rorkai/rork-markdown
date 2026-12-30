@@ -800,10 +800,10 @@ package final class MarkdownSurfaceView: UIView {
         cachedElements = nil
         selectionDidMove()
         let resets = layout?.resets ?? shownResets
-        let startsOver =
-            startsOver
-            || (resets != shownResets && layout?.anchorOwner === self
-                && layout?.lastResetRemovedTextAtAnchor == true)
+        let replacesText =
+            resets != shownResets && layout?.anchorOwner === self
+            && layout?.lastResetRemovedTextAtAnchor == true
+        let startsOver = startsOver || replacesText
         if resets != shownResets {
             forgetElements()
             rowHeightCheck.requests = 0
@@ -826,6 +826,7 @@ package final class MarkdownSurfaceView: UIView {
                 startsOver: startsOver && !scrollAnchor.movesWithTextOfOtherView(than: self),
                 hasSelection: hasSelection(in: scrollView),
                 isUpdate: isUpdate,
+                replacesText: replacesText,
                 showsOpenDocument: showsNewDocument && layout?.isComplete == false,
                 waitsForRow: isInCellWithoutRow && !isInHeaderOrFooter
             )

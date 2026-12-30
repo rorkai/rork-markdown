@@ -102,7 +102,7 @@ func readerFollowsATableViewWhoseRowsTakeANewWidth(cellShowsAnotherDocument: Boo
 
     table.view.frame.size.width = 300
     if cellShowsAnotherDocument {
-        table.showAnotherDocumentAbove()
+        table.showAnotherDocument(inRow: 0)
     }
     table.resize(row: 0, to: 600)
     #expect(abs(table.view.contentOffset.y - table.end) < 1)
@@ -120,7 +120,7 @@ func readerFollowsATableViewWhoseCellGetsAnotherDocumentAtTheNewWidth() async th
     table.view.frame.size.width = 300
     table.resize(row: 0, to: 600)
     try #require(abs(table.view.contentOffset.y - table.end) < 1)
-    table.showAnotherDocumentAbove()
+    table.showAnotherDocument(inRow: 0)
     table.resize(row: 0, to: 700)
     #expect(abs(table.view.contentOffset.y - table.end) < 1)
 }
@@ -138,7 +138,7 @@ func readerAtTheEndOfATableViewStaysAtANewWidth(cellShowsAnotherDocument: Bool) 
 
     table.view.frame.size = CGSize(width: 300, height: 400)
     if cellShowsAnotherDocument {
-        table.showAnotherDocumentAbove()
+        table.showAnotherDocument(inRow: 0)
     }
     table.resize(row: 0, to: 600)
     #expect(abs(table.view.contentOffset.y - table.end) < 1)
@@ -358,6 +358,49 @@ func readerStaysAtTheEndOfATableViewThatMovesBeforeARowAboveGetsShorter() async 
     await Task {}.value
 
     #expect(abs(table.view.contentOffset.y - table.end) < 1)
+}
+
+/// The document fills the screen, so the reader's place is in the text that goes away.
+///
+/// The view scrolls once more for its new height, so only a second change above shows whether the views still
+/// follow the end.
+@MainActor
+@Test("A reader stays at the end of a table view if a row above gets shorter after a new text")
+func readerStaysAtTheEndOfATableViewAfterATextWasReplaced() async throws {
+    let table = try await TableWithDocumentInARow(text: paragraphs(30), documentFillsScreen: true)
+    table.view.estimatedRowHeight = 0
+    table.view.contentOffset.y = table.end
+    await Task {}.value
+    await table.stream("Another text\n\n" + paragraphs(20))
+    table.view.contentOffset.y = table.end
+    await Task {}.value
+    try #require(table.end > 400, "The first row must be above the visible area.")
+    for height in [370, 340] as [CGFloat] {
+        table.view.contentSize.height -= 30
+        table.resize(row: 0, to: height)
+        try #require(table.view.contentOffset.y < table.end - 1)
+        await Task {}.value
+    }
+
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+}
+
+/// A list shows another document in a cell that it uses again, as it does while the reader scrolls
+/// to the end of a feed.
+@MainActor
+@Test("A table view keeps its offset if the app adds a row after a cell has shown another document")
+func tableViewKeepsItsOffsetAfterACellShowedAnotherDocument() async throws {
+    let table = try await TableWithDocumentInARow(text: paragraphs(30), documentFillsScreen: true)
+    table.view.estimatedRowHeight = 0
+    table.view.contentOffset.y = table.end
+    await Task {}.value
+    table.showAnotherDocument(inRow: 1)
+    await table.stream("Another text\n\n" + paragraphs(20))
+    let offset = table.end
+    table.view.contentOffset.y = offset
+    await table.addRow(height: 100)
+
+    #expect(table.view.contentOffset.y == offset)
 }
 
 @MainActor
@@ -694,7 +737,7 @@ private final class StillTableView: UITableView {
 }
 
 /// A table view with a streaming document in its second row, which begins on the screen at the end
-/// of the table view.
+/// of the table view or fills the screen there.
 ///
 /// The first row is empty or holds another document.
 @MainActor
@@ -708,7 +751,11 @@ private final class TableWithDocumentInARow: NSObject, UITableViewDataSource, UI
     ]
     private var surfaces: [Int: MarkdownSurfaceView] = [:]
 
-    init(text: String, textAbove: String? = nil) async throws {
+    init(
+        text: String,
+        textAbove: String? = nil,
+        documentFillsScreen: Bool = false
+    ) async throws {
         window = try makeWindow()
         super.init()
         view.contentInsetAdjustmentBehavior = .never
@@ -729,7 +776,7 @@ private final class TableWithDocumentInARow: NSObject, UITableViewDataSource, UI
         window.addSubview(view)
         window.isHidden = false
         window.layoutIfNeeded()
-        try #require(end > 0 && end < 400)
+        try #require(end > 0 && (end < 400) != documentFillsScreen)
     }
 
     /// The largest content offset at which the table view rests.
@@ -749,11 +796,10 @@ private final class TableWithDocumentInARow: NSObject, UITableViewDataSource, UI
         await layoutDocument(row: row) { $0.update(text: text, isComplete: isComplete) }
     }
 
-    /// Shows another document in the first row, as a cell does that the table view gives to another
-    /// row.
-    func showAnotherDocumentAbove() {
-        documents[0] = DocumentStorage(width: 320, style: TextSize.standard.style)
-        surfaces[0]?.layout = documents[0].layout
+    /// Shows another document in a row, as a cell does that the table view gives to another row.
+    func showAnotherDocument(inRow row: Int) {
+        documents[row] = DocumentStorage(width: 320, style: TextSize.standard.style)
+        surfaces[row]?.layout = documents[row].layout
     }
 
     /// Changes a document and waits for its layout, but leaves its view and its row as they are.
