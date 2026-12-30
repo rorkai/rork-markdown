@@ -8,6 +8,8 @@ mod text;
 mod touch;
 
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::mem;
 use std::ops::Range;
 use std::sync::Arc;
@@ -167,6 +169,18 @@ struct Shown {
     kept: KeptTexts,
     /// What a screen reader reads, which is nothing until one asks.
     stops: Stops,
+    /// How far the lines of the blocks of code reach that a view asked for since the last change of
+    /// the layout.
+    code_reaches: RefCell<HashMap<u64, CodeReach>>,
+}
+
+/// How far the lines of a block of code reach.
+#[derive(Clone, Copy, Default)]
+struct CodeReach {
+    /// The right edge of the widest line with the space after it.
+    right: f64,
+    /// The number of fragments that have their lines.
+    fragment_count: usize,
 }
 
 impl Document {
@@ -326,6 +340,7 @@ impl Document {
                 was_drawn: false,
                 kept: KeptTexts::default(),
                 stops: Stops::default(),
+                code_reaches: RefCell::default(),
             });
             self.apply(&all_parts(&self.content), true);
         }
@@ -407,6 +422,7 @@ impl Document {
     fn discard_lines(&mut self) {
         if let Some(shown) = &mut self.shown {
             shown.layout.discard_lines();
+            shown.code_reaches.get_mut().clear();
             drop(shown.layout.take_dropped());
         }
     }
@@ -562,9 +578,10 @@ impl Document {
 }
 
 impl Shown {
-    /// Adds up how far the text of the reader moved.
+    /// Adds up how far the text of the reader moved, and forgets how far the code reached.
     fn follow(&mut self, change: DocumentLayoutChange) {
         self.shift += change.anchor_shift.unwrap_or(0.0);
+        self.code_reaches.get_mut().clear();
         let _ = self.layout.take_events();
     }
 
@@ -628,16 +645,10 @@ impl Shown {
     /// Returns the card of a block of code, which covers `outside` with its border.
     ///
     /// The code scrolls below the row above it, and inside the border unless a style has less space
-    /// around the code than that. The widest line can be in any fragment of the block.
+    /// around the code than that.
     fn code_card(&self, part: &Part<'_>, outside: Frame) -> Card {
         let sizes = self.elements.sizes();
-        let fragments = self.layout.fragments_of(part.place.id);
-        let fragments = fragments.filter_map(|place| place.fragment.value.as_ref());
-        let (mut right, mut count) = (0.0, 0);
-        for fragment in fragments {
-            right = fragment.code_right.max(right);
-            count += 1;
-        }
+        let reach = self.code_reach(part.place.id);
         let radius = (sizes.code_radius - sizes.code_border).max(0.0);
         let padding = sizes.code_padding(None);
         let mut frame = outside.inset(sizes.code_border);
@@ -659,9 +670,26 @@ impl Shown {
             frame,
             radius,
             top_radius: if header.is_some() { 0.0 } else { radius },
-            offsets: 0.0..(right - outside.right).max(0.0).ceil(),
-            lacks_lines: count < part.place.element_count,
+            offsets: 0.0..(reach.right - outside.right).max(0.0).ceil(),
+            lacks_lines: reach.fragment_count < part.place.element_count,
         }
+    }
+
+    /// Returns how far the lines of a block of code reach.
+    ///
+    /// The widest line can be in any fragment of the block, and a long block has thousands of them.
+    /// A view asks for the cards several times in each frame of a scroll, so this goes over the
+    /// fragments only once after each change of the layout.
+    fn code_reach(&self, block: u64) -> CodeReach {
+        let mut reaches = self.code_reaches.borrow_mut();
+        *reaches.entry(block).or_insert_with(|| {
+            let fragments = self.layout.fragments_of(block);
+            let fragments = fragments.filter_map(|place| place.fragment.value.as_ref());
+            fragments.fold(CodeReach::default(), |reach, fragment| CodeReach {
+                right: fragment.code_right.max(reach.right),
+                fragment_count: reach.fragment_count + 1,
+            })
+        })
     }
 
     /// Returns the part of the document that a card can take.
