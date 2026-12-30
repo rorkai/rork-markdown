@@ -53,9 +53,9 @@ abstract class BundleAssets @Inject constructor(
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val makefile: RegularFileProperty
 
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.NONE)
-    abstract val notice: RegularFileProperty
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val licenses: ConfigurableFileCollection
 
     @get:OutputDirectory
     abstract val assets: DirectoryProperty
@@ -173,7 +173,7 @@ androidComponents {
     val bundleAssets =
         tasks.register<BundleAssets>("bundleAssets") {
             makefile = repository.file("Makefile")
-            notice = repository.file("NOTICE")
+            licenses.from(repository.files("LICENSE", "NOTICE"))
         }
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(bundleAssets, BundleAssets::assets)
