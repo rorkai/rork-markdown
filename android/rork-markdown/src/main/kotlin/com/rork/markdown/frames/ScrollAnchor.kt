@@ -3,6 +3,7 @@ package com.rork.markdown.frames
 import android.graphics.Rect
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.AnimationUtils
 import android.widget.AbsListView
 import android.widget.FrameLayout
 import android.widget.ScrollView
@@ -52,9 +53,12 @@ internal class ScrollAnchor(private val view: View) {
      */
     private var notedPlace: Int? = null
 
+    /** The time of the first frame since which the screen shows the view, or `null` if it does not. */
+    private var shownSince: Long? = null
+
     /** Whether the screen showed something of the view in the frame before. */
-    var wasShown = false
-        private set
+    val wasShown: Boolean
+        get() = shownSince?.let { it < AnimationUtils.currentAnimationTimeMillis() } == true
 
     /**
      * How far below the top of the scrolling view the reader read from at the latest [noteReader].
@@ -92,42 +96,87 @@ internal class ScrollAnchor(private val view: View) {
     }
 
     /**
-     * Notes what a view on the screen shows of its text now.
+     * Ends the distance after a jump of a screen or more that ends near the start of the text.
      *
-     * After a jump of a screen or more, nothing that the reader saw is left there. When it ends
-     * near the start of the text, the distance ends with it, so that an app that scrolls to the
-     * start gets there. Farther down it stays, because a fast fling with a slow frame jumps too.
-     *
-     * The distance also never leaves empty room above the text. The start of the text stays at the
-     * top of the screen until the scrolling view has moved past the room.
+     * Nothing that the reader saw is left there, so an app that scrolls to the start gets there.
+     * Farther down the distance stays, because a fast fling with a slow frame jumps too.
      *
      * @param top The height from the start of the view's content down to its [readerTop].
      */
-    fun follow(top: Int) {
+    private fun followJump(top: Int) {
         val place = top()
         val moved = abs(place - (shownPlace ?: place))
         shownPlace = place
         val screen = scrollingParent()?.height ?: Int.MAX_VALUE
-        shift = if (moved >= screen && top < abs(shift)) 0 else max(shift, -max(top, 0))
+        if (moved >= screen && top < abs(shift)) shift = 0
+    }
+
+    /** Moves the text up to the reader when there would be empty room above it. */
+    private fun closeRoom(top: Int) {
+        shift = max(shift, -max(top, 0))
     }
 
     /**
-     * Follows the view like [follow], and remembers for which place the text of the reader is noted.
+     * Ends the distance once the reader comes to the start of the text, where they would see that
+     * text is missing or that there is empty room.
      *
-     * The reader can scroll on before a layout, and the noted text is then not the one they see.
+     * The view then gets its whole height at once, and the scrolling view moves with it. A
+     * [ScrollView] in a fling takes that move back, so there the start of the text stays at the top
+     * of the screen until the scrolling view has moved past the room.
+     *
+     * A jump from rest that puts the start at the top of the scrolling view comes from the app,
+     * because a finger needs several frames. The start of the text then stays there.
+     *
+     * @param readerTop Where the reader reads from in the view, as [readerTop] returns it.
+     * @return Whether the view needs another layout before it shows the start.
+     */
+    fun meetStart(readerTop: Int): Boolean {
+        val top = readerTop - view.paddingTop
+        followJump(top)
+        val lacksText = shift > 0 && readerTop == 0
+        val showsRoom = shift < 0 && top < -shift
+        if (getsHeight || !lacksText && !showsRoom) return getsHeight
+        val hasJumped = restingFrames > 1 && top() != latestTop
+        val isInFling = scrollingParent()?.let(Flings::moves) == true
+        when {
+            hasJumped && isStartAtTop() -> {
+                shift = 0
+                view.invalidate()
+            }
+            showsRoom && isInFling -> closeRoom(top)
+            else -> getsHeight = true
+        }
+        return getsHeight
+    }
+
+    /** Returns whether the scrolling view shows its own start, or that of the view at its top. */
+    private fun isStartAtTop(): Boolean {
+        val parent = scrollingParent() ?: return true
+        return !canScroll(parent, -1) || contentTopIn(parent) == insetOf(parent)
+    }
+
+    /**
+     * Remembers for which place of the view the text of the reader is noted.
+     *
+     * The reader can scroll on before a layout, and the noted text is then not the one they see. If
+     * they came to the start of the text, it moves up to them, unless the next layout ends the
+     * distance.
+     *
+     * @param top The height from the start of the view's content down to its [readerTop].
      */
     fun noteReader(top: Int) {
-        follow(top)
+        followJump(top)
+        if (!getsHeight) closeRoom(top)
         val parent = scrollingParent()
         notedPlace = parent?.let(::contentTopIn)
         notedInset = parent?.let(::insetOf)
-        wasShown = true
+        shownSince = shownSince ?: AnimationUtils.currentAnimationTimeMillis()
     }
 
     /** Notes that the screen shows nothing of the view. */
     fun forgetReader() {
         notedPlace = null
-        wasShown = false
+        shownSince = null
     }
 
     /**
@@ -173,11 +222,13 @@ internal class ScrollAnchor(private val view: View) {
      */
     fun finishScroll() {
         for (parent in parents()) {
+            val start = parent.scrollY
             for (call in 1..MOST_SCROLL_CALLS) {
                 val before = parent.scrollY
                 parent.computeScroll()
                 if (parent.scrollY == before) break
             }
+            Flings.note(parent, parent.scrollY != start)
         }
     }
 
@@ -237,7 +288,6 @@ internal class ScrollAnchor(private val view: View) {
         shownPlace = null
         notedPlace = null
         notedInset = null
-        wasShown = false
         shift = 0
     }
 
@@ -253,10 +303,8 @@ internal class ScrollAnchor(private val view: View) {
      * Looks whether the text rests, once in each frame.
      *
      * Only a distance keeps this going, and it draws nothing. The layout at the end asks for the
-     * frame that it needs. When the reader comes to the start of the view and text above the screen
-     * is missing there, the wait is over at once. The reader can then scroll on to the missing
-     * text. A jump from rest to the very start comes from the app, because a finger needs several
-     * frames, so the start of the text shows there instead.
+     * frame that it needs. The wait is over at once when the reader comes to the start of the text,
+     * as [meetStart] explains.
      *
      * The wait is also over at once without a scrolling view, where the text can only move. A list
      * does not know whether it can scroll while it lays out its rows, so this is the place to look.
@@ -265,20 +313,14 @@ internal class ScrollAnchor(private val view: View) {
      */
     private fun onFrame() {
         isWaiting = false
-        val readerTop = if (view.getLocalVisibleRect(visible)) readerTop(visible.top) else null
-        if (readerTop != null) follow(readerTop - view.paddingTop)
+        if (getsHeight) return
+        val isVisible = view.getLocalVisibleRect(visible)
+        val meetsStart = isVisible && meetStart(readerTop(visible.top))
         if (shift == 0) return
         val top = top()
-        val wasResting = restingFrames > 1
         restingFrames = if (top == latestTop) restingFrames + 1 else 0
         latestTop = top
-        val lacksText = shift > 0 && readerTop == 0
-        if (lacksText && wasResting && restingFrames == 0) {
-            shift = 0
-            view.invalidate()
-            return
-        }
-        val isOver = restingFrames >= RESTING_FRAMES || lacksText || scrollingParent() == null
+        val isOver = meetsStart || restingFrames >= RESTING_FRAMES || scrollingParent() == null
         if (isOver) {
             getsHeight = true
             view.requestLayout()
