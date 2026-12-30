@@ -288,10 +288,17 @@ final class ScrollAnchor {
         }
     }
 
-    /// A row of a collection view, and how far its top is below the content offset.
-    private struct RowOnScreen: Equatable {
+    /// A row of a collection view, and how far its top was below the content offset.
+    ///
+    /// It is a class, because a list can estimate rows twice while the same row stays in place.
+    private final class RowOnScreen {
         let indexPath: IndexPath
         let distanceFromTop: CGFloat
+
+        init(indexPath: IndexPath, distanceFromTop: CGFloat) {
+            self.indexPath = indexPath
+            self.distanceFromTop = distanceFromTop
+        }
     }
 
     /// The first row on screen before a list moved its offset up to the end of its estimated rows, or
@@ -1278,8 +1285,8 @@ final class ScrollAnchor {
         noteMoveToEarlyEnd(in: scrollView)
         guard !isResizing, !isScrolling, !isAtOtherWidth(than: scrollView),
             !movedWithNewHeight(of: scrollView), !movedWithPlaceInRow(scrollView),
-            !movedWithRowHeights(scrollView),
-            !undidMove(scrollView, isReported: true), !movedWithEstimates(scrollView)
+            !movedWithRowHeights(scrollView), !movedWithEstimates(scrollView),
+            !undidMove(scrollView, isReported: true)
         else {
             return
         }
@@ -1945,11 +1952,8 @@ final class ScrollAnchor {
         else {
             return false
         }
-        if let earlierRow {
-            guard Self.isInPlace(earlierRow, in: list) else {
-                return false
-            }
-        } else {
+        let hasPutRowsBack = earlierRow.map { Self.isInPlace($0, in: list) } ?? false
+        if !hasPutRowsBack {
             guard list.contentOffset.y < observedOffset, Self.isAtEndOfEstimates(list),
                 let row = Self.firstRow(below: observedOffset, in: list)
             else {
@@ -2003,7 +2007,7 @@ final class ScrollAnchor {
     private func forgetAfterNextFrame(_ row: RowOnScreen) {
         NextFrame.main.schedule { [weak self] in
             NextFrame.main.schedule { [weak self] in
-                guard let self, firstRowBeforeEstimates == row else {
+                guard let self, firstRowBeforeEstimates === row else {
                     return
                 }
                 firstRowBeforeEstimates = nil

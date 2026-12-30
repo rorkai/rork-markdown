@@ -1572,6 +1572,31 @@ func readerStaysAtTheEndWhenAListEstimatesARow() async throws {
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
 }
 
+/// The second update comes one frame after the first, and the list puts its rows back one frame later.
+@MainActor
+@Test("A reader at the end stays there when a list estimates a row again in the next frame")
+func readerStaysAtTheEndWhenAListEstimatesARowTwice() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    await list.stream(titled(16))
+    let offset = list.view.contentOffset.y
+    list.scrollToEndOfEstimates(losing: 40)
+    list.grow([3: 40], andMoveOffsetBy: 0)
+    list.view.contentOffset.y = offset
+    await withCheckedContinuation { continuation in
+        NextFrame.main.schedule {
+            list.scrollToEndOfEstimates(losing: 40)
+            list.grow([3: 100], andMoveOffsetBy: 0)
+            NextFrame.main.schedule {
+                list.view.contentOffset.y = offset
+                list.view.layoutIfNeeded()
+                continuation.resume()
+            }
+        }
+    }
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
 @MainActor
 @Test("An app that scrolls a list up while it only estimates a row gets there")
 func appScrollsAListUpThatEstimatesARow() async throws {
