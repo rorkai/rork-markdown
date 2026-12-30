@@ -15,6 +15,7 @@ use crate::drawing::{self, Frame, whole};
 
 thread_local! {
     /// The image that this thread asked the app about last, which Kotlin keeps too.
+    #[allow(clippy::missing_const_for_thread_local, reason = "It is const, which Android hides.")]
     static ASKED: RefCell<Option<Image>> = const { RefCell::new(None) };
 }
 
