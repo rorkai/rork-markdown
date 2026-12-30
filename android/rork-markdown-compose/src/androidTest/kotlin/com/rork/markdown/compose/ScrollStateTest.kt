@@ -43,6 +43,7 @@ import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -330,6 +331,56 @@ internal class ScrollStateTest {
     }
 
     /**
+     * The app goes from one text to another, and the upper one changes in the same moment. What the
+     * reader sees then is the same as without the change. A reversed list counts from the lower edge
+     * of a text, so a place in the upper text has other words after it changed.
+     */
+    @Test
+    fun anAppThatScrollsAndChangesATextGetsToItsPlace() = forEachLayout { layout ->
+        val texts = Array(3) { textOf(50, 50 * it) }
+        val more = textOf(50, 150)
+        val changes =
+            listOf<(MarkdownDocument) -> Unit>(
+                {},
+                { it.append(more) },
+                { it.text = "Other text\n\n${texts[0]}$more" },
+            )
+        for (row in if (layout == Layout.REVERSED_LIST) 1..1 else 0..1) {
+            val lines =
+                changes.map { change ->
+                    val reader = Reader(layout, *texts)
+                    var line = 0
+                    reader.show { screen ->
+                        reader.rest()
+                        screen.onScreen { reader.jump(1 - row, 500) }
+                        reader.rest()
+                        screen.onScreen {
+                            reader.jump(row, 500)
+                            change(reader.upperDocument)
+                        }
+                        reader.rest()
+                        line = reader.marks().keys.min()
+                    }
+                    line
+                }
+            for (line in lines) {
+                assertEquals(lines[0].toFloat(), line.toFloat(), 1f, "$layout, row $row, $lines")
+            }
+        }
+    }
+
+    @Test
+    fun aFarJumpShowsTextInItsFirstFrame() = forEachLayout { layout ->
+        val reader = Reader(layout, textOf(50), textOf(50, 50))
+        reader.show {
+            reader.rest()
+            val frames = reader.framesOf { screen.onScreen { reader.jump(1, 6_000) } }
+            for (marks in frames) assertNotEquals(emptyMap(), marks, "$layout")
+            assertTrue(frames.last().keys.min() >= 50, "$layout")
+        }
+    }
+
+    /**
      * An animation takes no time on a device that has them turned off, and the image loads in the
      * same frame. Otherwise it loads during the animation.
      */
@@ -480,6 +531,9 @@ internal class ScrollStateTest {
 
         /** Whether the layout starts at the end of the last text. */
         private val isFromEnd = layout == Layout.REVERSED_LIST
+
+        val upperDocument: MarkdownDocument
+            get() = documents.first()
 
         /** What the app does with the state when it shows the layout again. */
         var onStart: suspend (ScrollableState) -> Unit = {}

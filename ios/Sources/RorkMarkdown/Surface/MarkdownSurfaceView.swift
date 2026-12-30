@@ -72,6 +72,7 @@ package final class MarkdownSurfaceView: UIView {
             shownResets = layout?.resets ?? 0
             shownUpdateCount = layout?.updateCount ?? 0
             touchedTask = nil
+            showsNewDocument = true
             clearSelection()
             documentDidChange(anchorShift: change.shift, startsOver: change.removesAnchor)
         }
@@ -360,6 +361,10 @@ package final class MarkdownSurfaceView: UIView {
 
     /// The document's ``DocumentLayout/updateCount`` when the view last saw a change of it.
     private var shownUpdateCount: UInt64 = 0
+
+    /// Whether the views in the scroll view have not learned of the document yet, because it had no change
+    /// there since the view got it.
+    private var showsNewDocument = false
 
     /// Opens links and runs the action of tasks.
     private let tap = UITapGestureRecognizer()
@@ -821,8 +826,10 @@ package final class MarkdownSurfaceView: UIView {
                 startsOver: startsOver && !scrollAnchor.movesWithTextOfOtherView(than: self),
                 hasSelection: hasSelection(in: scrollView),
                 isUpdate: isUpdate,
+                showsOpenDocument: showsNewDocument && layout?.isComplete == false,
                 waitsForRow: isInCellWithoutRow && !isInHeaderOrFooter
             )
+            showsNewDocument = false
             if startsOver || isUpdate && layout?.isComplete == false {
                 scrollAnchor.stopMovingWithText(of: self)
             }

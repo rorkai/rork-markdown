@@ -10,6 +10,7 @@ import android.widget.ScrollView
 import com.rork.markdown.InternalMarkdownApi
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Keeps the text on the screen in its place while text above it gets another height.
@@ -603,10 +604,31 @@ internal class ScrollAnchor(private val view: View) {
             .takeWhile { it !== parent }
             .sumOf { it.top - ((it.parent as? View)?.scrollY ?: 0) }
 
-    /** Returns the top of the view in its window. */
+    /** Returns the top of the view in its window, where the next pass of a [layout] puts it. */
     private fun top(): Int {
         view.getLocationInWindow(place)
-        return place[1]
+        return place[1] - pendingScroll
+    }
+
+    /** How far the [layout] moves the view up in its next pass. */
+    val pendingScroll: Int
+        get() = if (isInLayout) layout?.pendingScroll ?: 0 else 0
+
+    /**
+     * Finds the part of the view that the screen shows, after the next pass of a [layout].
+     *
+     * @param part Gets the part, in the coordinates of the view.
+     * @return Whether the screen shows any of it.
+     */
+    fun findVisiblePart(part: Rect): Boolean {
+        val top = layoutTop
+        val height = layout?.height
+        if (top == null || height == null || pendingScroll == 0) return view.getLocalVisibleRect(part)
+        val place = top()
+        val start = max(top, 0) - place
+        val end = min(top + height, view.rootView.height) - place
+        part.set(0, max(start, 0), view.width, min(end, view.height))
+        return part.top < part.bottom
     }
 
     /** Returns the top of what the view shows in its window, because an app can scroll it itself. */
