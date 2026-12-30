@@ -245,7 +245,18 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
         call { CoreLibrary.documentLayoutArea(it, top, bottom) }
     }
 
-    /** Returns whether some heights show text that has only an estimated height. */
+    /**
+     * Frees the lines of the text, but keeps its height and all places.
+     *
+     * [layoutVisible] brings back those that the screen shows, and the workers then do the rest. Some
+     * long paragraphs and wide tables keep their lines, because a frame has no time for them. So does
+     * selected text. A closed document has no lines.
+     */
+    fun discardLines() {
+        if (document.isOpen) call(CoreLibrary::documentDiscardLines) else checkMainThread()
+    }
+
+    /** Returns whether some heights show text that has only an estimated height or no lines. */
     fun needsLayout(top: Int, bottom: Int): Boolean =
         call { CoreLibrary.documentNeedsLayout(it, top, bottom) }
 

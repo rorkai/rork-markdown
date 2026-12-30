@@ -641,6 +641,8 @@ The part of this type that sizes rows exists. Its initializer, `text`, `isComple
 
 The call keeps what a first frame has no time for, which is the lines of paragraphs of more than 2,048 UTF-16 code units and of tables whose screen of 40 rows has more than 256 cells. It also keeps the lines of selected text. In a list of 1,000 messages, it frees 40 of 68 MB. In a list whose rows each hold a paragraph of 3,115 code units and 60 lines of colored code, it frees 80 of 188 MB, and 70 MB of the rest are the lines of those paragraphs. Without preparation, the first frame of a message takes 2.0 million instructions in the median and 8.0 million at most (iPhone simulator with iOS 27.2, 2026-12-29).
 
+On Android, the call has the same name and the same rules. A document of plain paragraphs with 1,645 characters goes from 78 to 34 KB of native memory, and one of 1,840 characters with tables, quotes and code from 89 to 58 KB. The rest is the parsed text with its places. The call takes about 13 µs on the main thread and at most 0.14 ms. When a row comes back without its lines, layout and drawing take 1.4 to 2.1 ms of its frame in the median and at most 5.1 ms, against 0.9 to 1.7 ms and at most 4.7 ms with them (emulators with Android 14 and 16, 2026-12-30).
+
 `attachments` gives the frame of each code card, each view in which a formula scrolls and each of the app's own views, in the document's coordinates, so the host can place them. The library makes the view for a code card, which takes the card's sideways scroll and holds its controls and its code, as [Code blocks](#code-blocks) describes. An attachment also reports the card's sideways offset, which the geometry queries apply to the card's text.
 
 ### Keeping the reader's place

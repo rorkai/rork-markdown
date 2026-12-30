@@ -40,7 +40,7 @@ use selection::{KeptTexts, Selected};
 use touch::PressedTask;
 
 /// Returns the functions that `CoreLibrary` declares for a document.
-pub fn functions() -> [NativeMethod; 28] {
+pub fn functions() -> [NativeMethod; 29] {
     [
         NativeMethod::new(c"documentCreate", c"()J", create as *const _),
         NativeMethod::new(c"documentAppend", c"(J[B)I", append as *const _),
@@ -72,6 +72,7 @@ pub fn functions() -> [NativeMethod; 28] {
             layout_visible as *const _,
         ),
         NativeMethod::new(c"documentLayoutArea", c"(JII)V", layout_area as *const _),
+        NativeMethod::new(c"documentDiscardLines", c"(J)V", discard_lines as *const _),
         NativeMethod::new(
             c"documentNeedsFirstLayout",
             c"(J)Z",
@@ -279,6 +280,9 @@ impl Document {
             self.set_style(fonts, sizes, width)?;
         }
         self.set_width(width);
+        if let Some(shown) = &mut self.shown {
+            shown.layout.restore_lines();
+        }
         while let Some(mut job) = self.take_job() {
             job.elements.set_stop(Stop::Never);
             job.run();
@@ -395,6 +399,15 @@ impl Document {
         let mut elements = ElementLayouts::new(&mut shown.elements);
         let change = shown.layout.layout_visible(heights, options, &mut elements);
         shown.follow(change);
+    }
+
+    /// Frees the lines of the text, which [`layout_visible`](Self::layout_visible) and jobs bring
+    /// back.
+    fn discard_lines(&mut self) {
+        if let Some(shown) = &mut self.shown {
+            shown.layout.discard_lines();
+            drop(shown.layout.take_dropped());
+        }
     }
 
     /// Returns the next text to lay out on another thread, or `None` when a job runs already or
@@ -974,6 +987,22 @@ unsafe extern "system" fn layout_area(
         call(environment, |_| {
             with_document(document, |document| {
                 document.layout_area(f64::from(top)..f64::from(bottom));
+                Ok(())
+            })
+        });
+    }
+}
+
+unsafe extern "system" fn discard_lines(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+) {
+    // SAFETY: As in `append`.
+    unsafe {
+        call(environment, |_| {
+            with_document(document, |document| {
+                document.discard_lines();
                 Ok(())
             })
         });
