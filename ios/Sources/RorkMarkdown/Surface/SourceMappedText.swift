@@ -23,9 +23,6 @@ struct SourceMappedText {
     /// The offset in the source after the last formula or image that shows.
     private var wholeEnd = 0
 
-    /// The grapheme clusters of the text, or `nil` when every code unit is one.
-    private let clusters: GraphemeClusterBoundaries?
-
     /// The length of the text in UTF-16 code units.
     var length: Int {
         text.count
@@ -50,9 +47,6 @@ struct SourceMappedText {
     ///     that shows nothing.
     init(_ text: String, of element: TextElement, ranges: [Range<Int>?]) {
         self.text = Array(text.utf16)
-        clusters =
-            text.utf8.count > self.text.count
-            ? GraphemeClusterBoundaries(of: text) : nil
         let records = element.records
         var nextShown = Array(repeating: records.count, count: records.count)
         var next = records.count
@@ -185,57 +179,6 @@ struct SourceMappedText {
     ///   source of a formula, an image or a character reference that the text shows.
     func sourceEnd(at offset: Int) -> Int? {
         sources.indices.contains(offset - 1) ? sources[offset - 1] + 1 : nil
-    }
-
-    /// Returns whether a code unit of the text ends a paragraph.
-    func isParagraphBreak(at offset: Int) -> Bool {
-        text[offset] == 0x0A
-    }
-
-    /// Returns where the text starts that comes from an offset in the source or after it.
-    ///
-    /// - Parameter offset: The offset in the source.
-    /// - Returns: A UTF-16 offset in the text, or `nil` when all of the text comes from before the
-    ///   offset. If the text starts inside a grapheme cluster, the text after the cluster counts,
-    ///   because a layout draws a cluster only as a whole.
-    func textOffset(from offset: Int) -> Int? {
-        var range = sources.startIndex..<sources.endIndex
-        while !range.isEmpty {
-            let middle = (range.lowerBound + range.upperBound) / 2
-            range =
-                sources[middle] < offset
-                ? (middle + 1)..<range.upperBound : range.lowerBound..<middle
-        }
-        var start = range.lowerBound
-        if start < length, let clusters, !clusters.contains(start) {
-            start = clusters.cluster(containing: start).upperBound
-        }
-        return start < length ? start : nil
-    }
-
-    /// Returns where the words start that come from an offset in the source or after it.
-    ///
-    /// A word ends at whitespace. The first word of a paragraph starts with the break before it. A
-    /// formula or an image belongs to one word. If the offset lies inside a word, the rest of that
-    /// word counts as the first one.
-    ///
-    /// - Parameter offset: The offset in the source.
-    /// - Returns: Offsets in the source, in order.
-    func wordStarts(from offset: Int) -> [Int] {
-        guard let first = textOffset(from: offset) else {
-            return []
-        }
-        var starts: [Int] = []
-        for index in first..<length where starts.last != sources[index] {
-            let isFirst = index == first
-            let followsSpace = isFirst || Self.isWhitespace(text[index - 1])
-            let followsBreak = !isFirst && isParagraphBreak(at: index - 1)
-            let startsWord = !Self.isWhitespace(text[index]) && followsSpace && !followsBreak
-            if isParagraphBreak(at: index) || startsWord {
-                starts.append(sources[index])
-            }
-        }
-        return starts
     }
 
     private static func isWhitespace(_ unit: UInt16) -> Bool {

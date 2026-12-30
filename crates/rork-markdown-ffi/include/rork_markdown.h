@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 46u
+#define RMD_ABI_VERSION 47u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -72,6 +72,11 @@
  * The bit that marks the id of a part of plain text, whose low bits hold its position.
  */
 #define RMD_PLAIN_TEXT_PART (1ull << 63)
+
+/**
+ * The time in seconds that content takes to fade in.
+ */
+#define RMD_FADE_DURATION 0.25
 
 /**
  * The index that stands for no background and for no link in an `RmdTextRun`.
@@ -176,6 +181,15 @@ typedef struct RmdDocumentUpdate RmdDocumentUpdate;
  * time uses it. The host never reads the fields.
  */
 typedef struct RmdDroppedLayouts RmdDroppedLayouts;
+
+/**
+ * How the content that a document gained fades in for one view.
+ *
+ * Create one for each view with `rmd_fades_create` and free it with `rmd_fades_free`. One thread at
+ * a time can use it, which is that of the document. The core has no clock. All times count in
+ * seconds from one moment, which the view chooses.
+ */
+typedef struct RmdFades RmdFades;
 
 /**
  * The fonts that display lists are laid out with, and the scratch memory that laying out reuses.
@@ -3451,6 +3465,54 @@ typedef struct {
 } RmdDocumentExtent;
 
 /**
+ * What `rmd_fades_update` changed.
+ */
+typedef struct {
+  /**
+   * When the last word has faded in, or negative infinity when nothing fades in.
+   */
+  double end;
+  /**
+   * Whether earlier content that still fades in shows at once now, because the document has
+   * another text.
+   */
+  bool is_replaced;
+} RmdFadesUpdate;
+
+/**
+ * What `rmd_fades_start` looks for.
+ */
+typedef uint32_t RmdFadingKind;
+
+/**
+ * A part of a fragment that fades in, in points from the top left corner of the fragment.
+ *
+ * It can reach far past the fragment on each side.
+ */
+typedef struct {
+  /**
+   * The left edge.
+   */
+  double left;
+  /**
+   * The top.
+   */
+  double top;
+  /**
+   * The right edge.
+   */
+  double right;
+  /**
+   * The bottom.
+   */
+  double bottom;
+  /**
+   * When the part starts to fade in.
+   */
+  double start;
+} RmdFadeArea;
+
+/**
  * What lies on the card of a block.
  */
 typedef uint32_t RmdCardKind;
@@ -4777,6 +4839,21 @@ typedef struct {
  * None, so that the next frame shows only the new width and style.
  */
 #define RMD_KEPT_FRAGMENTS_NONE 2u
+
+/**
+ * A block, by its id.
+ */
+#define RMD_FADING_BLOCK 0u
+
+/**
+ * A formula, by the UTF-16 offset in the source where its record starts.
+ */
+#define RMD_FADING_FORMULA 1u
+
+/**
+ * An image, by the UTF-16 offset in the source where its record starts.
+ */
+#define RMD_FADING_IMAGE 2u
 
 /**
  * The block has no card.
@@ -7226,6 +7303,123 @@ RmdStatus rmd_document_layout_share_blocks(const RmdDocumentLayout *layout,
  * no other thread uses and nothing else frees.
  */
 RmdStatus rmd_recent_layouts_free(RmdRecentLayouts **recent);
+
+/**
+ * Creates the fades of a view that shows no document yet.
+ *
+ * On `RMD_OK`, `*out_fades` holds fades that the caller owns and frees with `rmd_fades_free`. The
+ * call returns `RMD_INVALID_ARGUMENT` when `out_fades` is null. Any other status than `RMD_OK` leaves
+ * `*out_fades` null.
+ *
+ * # Safety
+ *
+ * `out_fades` is null or points to aligned storage for a pointer, which may be uninitialized.
+ */
+RmdStatus rmd_fades_create(RmdFades **out_fades);
+
+/**
+ * Frees the fades of a view and sets the caller's pointer to null.
+ *
+ * A null `fades` returns `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing and
+ * returns `RMD_OK`. During another call on the fades, such as from a callback of the document, the
+ * call returns `RMD_RECURSIVE_CALL` and leaves the fades and the pointer as they are.
+ *
+ * # Safety
+ *
+ * `fades` is null or points to a null pointer or to fades from `rmd_fades_create` that no other
+ * thread uses and nothing else frees.
+ */
+RmdStatus rmd_fades_free(RmdFades **fades);
+
+/**
+ * Finds the content that a document gained since the last call, and schedules its fade.
+ *
+ * The view calls it after each change of the document and before it draws the change. `start` and
+ * `end` are the heights in the document that the view draws, and `now` is the time. The first call
+ * for a document only notes where its text ends, unless the document is still empty. Content that
+ * arrives outside the heights does not fade in. Without any heights, the view shows nothing of the
+ * document, and all of its text counts as shown once it comes back.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` for a null argument and for a height or a time that is
+ * not a number, `RMD_RECURSIVE_CALL` while a call on the document or the fades runs, and
+ * `RMD_POISONED` when an earlier call on the document panicked. With any other status than `RMD_OK`,
+ * nothing fades in.
+ *
+ * # Safety
+ *
+ * `fades` is null or fades from `rmd_fades_create`, and `document` is null or a layout from
+ * `rmd_document_layout_create`. No other thread uses either of them. `out_update` is null or points
+ * to aligned storage for an update, which may be uninitialized.
+ */
+RmdStatus rmd_fades_update(const RmdFades *fades,
+                           const RmdDocumentLayout *document,
+                           double start,
+                           double end,
+                           double now,
+                           RmdFadesUpdate *out_update);
+
+/**
+ * Shows everything that still fades in, and forgets what the view has shown.
+ *
+ * A view calls it when it stops to show its document. The call returns `RMD_INVALID_ARGUMENT` when
+ * `fades` is null and `RMD_RECURSIVE_CALL` while another call on the fades runs.
+ *
+ * # Safety
+ *
+ * `fades` is null or fades from `rmd_fades_create` that no other thread uses.
+ */
+RmdStatus rmd_fades_forget(const RmdFades *fades);
+
+/**
+ * Gives when a card, a view of the host, the background of a block, a formula with a card of its own
+ * or an image starts to fade in.
+ *
+ * `*out_start` is negative infinity when it shows at once, and with any other status than `RMD_OK`.
+ * `id` names it as `kind` tells. The call returns the same statuses as `rmd_fades_update`, and
+ * `RMD_INVALID_ARGUMENT` for a kind that the core does not know.
+ *
+ * # Safety
+ *
+ * As for `rmd_fades_update`. `out_start` is null or points to aligned storage for a number, which may
+ * be uninitialized.
+ */
+RmdStatus rmd_fades_start(const RmdFades *fades,
+                          const RmdDocumentLayout *document,
+                          RmdFadingKind kind,
+                          uint64_t id,
+                          double now,
+                          double *out_start);
+
+/**
+ * Gives the parts of a fragment that fade in.
+ *
+ * A fragment that is new fades in with its first word, except for the words that start later.
+ * `*out_rest` is when everything outside the parts starts to fade in, or negative infinity when it
+ * shows. What starts together with the card of the fragment fades in with the card, so it gives no
+ * part. The parts lie on the lines between `start` and `end`, which are heights in the document.
+ *
+ * The call writes up to `capacity` parts to `out_areas` and sets `*out_count` to the number of parts,
+ * which can exceed `capacity`. A caller whose array was too small calls again with a larger one.
+ * `out_areas` may be null when `capacity` is 0. The call returns the same statuses as
+ * `rmd_fades_update`, and `RMD_INVALID_ARGUMENT` when `out_areas` is null with a nonzero capacity. With
+ * any other status than `RMD_OK`, the whole fragment shows.
+ *
+ * # Safety
+ *
+ * As for `rmd_fades_update`. `out_areas` points to `capacity` writable, aligned parts that nothing
+ * else uses during the call, unless `capacity` is 0. `out_rest` and `out_count` are null or point to
+ * aligned storage for a number, which may be uninitialized.
+ */
+RmdStatus rmd_fades_areas(const RmdFades *fades,
+                          const RmdDocumentLayout *document,
+                          RmdFragmentId fragment,
+                          double start,
+                          double end,
+                          double now,
+                          RmdFadeArea *out_areas,
+                          size_t capacity,
+                          double *out_rest,
+                          size_t *out_count);
 
 /**
  * Returns whether a view should lay out what it shows between two heights before it draws it.

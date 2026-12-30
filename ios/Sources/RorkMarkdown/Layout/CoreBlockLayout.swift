@@ -397,32 +397,6 @@ package final class CoreBlockLayout: LayoutFragment {
         textRange(onLinesIn: heights).contains(offset)
     }
 
-    /// Returns where some ranges of ``text`` lie on a line.
-    ///
-    /// The call reads the line from the core once, however many ranges there are.
-    package func extents(
-        of ranges: [Range<Int>],
-        onLine line: Int
-    ) -> [[ClosedRange<CGFloat>]] {
-        let start = paragraphStart(ofLine: line)
-        let clusters = clusters(ofLine: line)
-        var next = 0
-        return ranges.map { range in
-            while next < clusters.count,
-                clusters[next].textRange.upperBound + start <= range.lowerBound
-            {
-                next += 1
-            }
-            let first = next
-            while next < clusters.count,
-                clusters[next].textRange.lowerBound + start < range.upperBound
-            {
-                next += 1
-            }
-            return clusters[first..<next].map(\.extent)
-        }
-    }
-
     /// Returns the heights that the carets, the selection rectangles and the link frames of a line
     /// cover.
     ///

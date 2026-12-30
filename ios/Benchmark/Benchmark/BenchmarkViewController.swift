@@ -116,6 +116,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// describes.
     private var keepsReadingPlace = false
 
+    /// Whether the content that a message gains fades in.
+    private var fadesNewContent = false
+
     /// The row at the top of the screen and the distance in points from the top of that row to
     /// the top of the screen, which the run keeps while rows change, or `nil` when the rows do not
     /// keep the text at the top of the screen in place.
@@ -308,6 +311,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         } else if let cell = cell as? HostingCell {
             cell.show(document)
         } else if let cell = cell as? MessageCell {
+            cell.surface.fadesNewContent = fadesNewContent
             cell.surface.layout = document.storage?.layout
             let item = indexPath.item
             cell.surface.onAnchorShift =
@@ -401,6 +405,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         messages = next
         rowHeights = RowHeights()
         measuresReadingPlace = scenario.kind == .scrollUpTranscript
+        fadesNewContent = scenario.fadesNewContent
         keepsReadingPlace =
             (measuresReadingPlace && scenario.keepsReadingPlace) || scenario.kind == .resizeLong
         readingPlace = nil
@@ -1289,6 +1294,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 tableColumns: scenario.kind.showsLongTable ? scenario.tableColumns : nil,
                 renderer: scenario.renderer?.rawValue,
                 typesetsMath: scenario.kind.readsMath ? scenario.typesetsMath : nil,
+                fadesNewContent: scenario.fadesNewContent,
                 selectedLength: selectedLength,
                 layoutMilliseconds: layoutMilliseconds,
                 result: result,
@@ -1339,6 +1345,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// Whether the run typeset the formulas of its document, or `nil` when the document holds
         /// none.
         var typesetsMath: Bool?
+
+        /// Whether the content that a message gained faded in.
+        var fadesNewContent: Bool
 
         /// The length of the last message's selection when the run ended.
         ///

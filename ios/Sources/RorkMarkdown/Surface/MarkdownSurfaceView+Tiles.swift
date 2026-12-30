@@ -200,9 +200,8 @@ extension MarkdownSurfaceView {
         var area = nearArea(of: visible, in: layout)
         guard !area.isNull, !area.isEmpty else {
             removeAllLayers()
-            if fadesNewContent, layout.height == 0, !layout.isComplete {
-                fades = FadeSchedule(shownEnd: 0)
-                fadesVersion = (layout.revision, layout.resets)
+            if layout.height == 0 {
+                updateFades(of: layout, in: .zero)
             }
             return
         }
@@ -230,7 +229,7 @@ extension MarkdownSurfaceView {
                 drawingIn: area.minY - 1..<area.maxY + 1,
                 placedAt: fragmentTop
             )
-            var fadingAreas: [FadeArea]?
+            var fadingAreas: FadingAreas?
             for part in parts {
                 let host = tileHost(for: part)
                 let drawing = Self.integral(part.drawing, scale: scale)
@@ -290,12 +289,12 @@ extension MarkdownSurfaceView {
                             tile.frame = frame
                         }
                         if !isCurrent {
-                            var areas: [FadeArea] = []
+                            var areas = FadingAreas()
                             if part.run != nil {
                                 fadingAreas =
                                     fadingAreas
                                     ?? self.fadingAreas(of: fragment, in: layout, near: area)
-                                areas = fadingAreas ?? []
+                                areas = fadingAreas ?? areas
                             }
                             tile.fadeIn(areas)
                         }
@@ -455,7 +454,7 @@ extension MarkdownSurfaceView {
                 box = existing
             } else {
                 box = BackgroundLayer()
-                box.fadeIn(from: fadeStart(ofBlock: placed.id.block))
+                box.fadeIn(from: fadeStart(of: .block(placed.id.block)))
                 backgroundContainer.addSublayer(box)
                 backgrounds[placed.id] = box
             }

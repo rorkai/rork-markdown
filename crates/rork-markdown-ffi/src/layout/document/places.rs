@@ -596,7 +596,7 @@ pub(in crate::layout) fn write_all<T>(
     count
 }
 
-const fn are_heights(start: f64, end: f64) -> bool {
+pub(super) const fn are_heights(start: f64, end: f64) -> bool {
     !start.is_nan() && !end.is_nan()
 }
 

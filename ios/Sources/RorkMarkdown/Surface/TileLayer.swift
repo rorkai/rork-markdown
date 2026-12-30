@@ -32,7 +32,7 @@ final class TileLayer: CALayer {
     private var drawnColors: [UIColor] = []
 
     /// The parts of the fragment that fade in, in the fragment's coordinates.
-    private var fadingAreas: [FadeArea] = []
+    private var fadingAreas = FadingAreas()
 
     override init() {
         super.init()
@@ -143,23 +143,18 @@ final class TileLayer: CALayer {
     /// Fades some areas of the fragment in, while the rest of the tile shows.
     ///
     /// - Parameter areas: The areas in the fragment's coordinates, or none to show all of the tile.
-    func fadeIn(_ areas: [FadeArea]) {
+    func fadeIn(_ areas: FadingAreas) {
         guard !areas.isEmpty else {
             removeFade()
             return
         }
         fadingAreas = areas
-        fadeIn(
-            areas.map {
-                FadeArea(frame: $0.frame.offsetBy(dx: -origin.x, dy: -origin.y), start: $0.start)
-            },
-            scale: contentsScale
-        )
+        fadeIn(areas.offsetBy(dx: -origin.x, dy: -origin.y), scale: contentsScale)
     }
 
     /// Removes the mask of the fade once all areas have faded in.
     func removeEndedFade(at now: CFTimeInterval) {
-        guard let last = fadingAreas.map(\.start).max(), last + FadeSchedule.duration <= now else {
+        guard let last = fadingAreas.lastStart, last + CoreFades.duration <= now else {
             return
         }
         removeFade()
@@ -170,8 +165,8 @@ final class TileLayer: CALayer {
         guard !fadingAreas.isEmpty else {
             return
         }
-        fadingAreas = []
-        fadeIn([], scale: contentsScale)
+        fadingAreas = FadingAreas()
+        fadeIn(fadingAreas, scale: contentsScale)
     }
 
     /// Draws the tile again with new traits.
