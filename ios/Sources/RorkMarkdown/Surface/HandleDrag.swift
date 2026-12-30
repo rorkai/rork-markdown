@@ -17,9 +17,8 @@ final class HandleDrag: NSObject {
     private weak var scrollView: MarkdownScrollView?
     private let gesture = UIPanGestureRecognizer()
 
-    /// The end of the selection that stays, the one that moves, and how far the finger is from the
-    /// caret of that one.
-    private var drag: (fixed: UITextPosition, moving: UITextPosition, grip: CGVector)?
+    /// The end of the selection that stays, and how far the finger is from the caret of the other one.
+    private var drag: (fixed: UITextPosition, grip: CGVector)?
     private var loupe: UITextLoupeSession?
     private var displayLink: CADisplayLink?
     private var latestFrame: CFTimeInterval = 0
@@ -92,7 +91,6 @@ final class HandleDrag: NSObject {
         let caret = movesStart ? handles.start : handles.end
         drag = (
             fixed: movesStart ? range.end : range.start,
-            moving: movesStart ? range.start : range.end,
             grip: CGVector(dx: caret.midX - touch.x, dy: caret.midY - touch.y)
         )
         let handleViews = scrollView.selectionDisplay?.handleViews ?? []
@@ -126,8 +124,7 @@ final class HandleDrag: NSObject {
         else {
             return
         }
-        if scrollView.compare(end, to: drag.moving) != .orderedSame {
-            self.drag?.moving = end
+        if !scrollView.isEndOfSelection(end) {
             scrollView.moveSelection(from: drag.fixed, to: end)
         }
         let caret = scrollView.caretRect(for: end)

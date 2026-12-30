@@ -280,6 +280,7 @@ extension MarkdownScrollView {
         guard let selection = layout.selection else {
             return
         }
+        textsOfEnds = [:]
         for item in Set([selection.start.item, selection.end.item]) {
             keepWholeCharacters(in: item)
         }

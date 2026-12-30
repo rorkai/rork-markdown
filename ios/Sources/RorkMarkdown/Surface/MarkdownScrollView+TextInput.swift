@@ -66,11 +66,9 @@ extension MarkdownScrollView: UITextInput, UITextInteractionDelegate {
         }
         let start = range.startPosition.position
         let end = range.endPosition.position
-        if layout.selection == .init(start: start, end: end) {
-            return isCheckingMenu ? firstSelectedText : copiedItems().plainText
-        }
         guard start.item == end.item, let document = layoutOfDocument(start.item) else {
-            return copiedItems(in: .init(start: start, end: end)).plainText
+            return isCheckingMenu
+                ? firstSelectedText : copiedItems(in: .init(start: start, end: end)).plainText
         }
         guard let first = place(of: start, in: document), let last = place(of: end, in: document)
         else {
@@ -121,9 +119,11 @@ extension MarkdownScrollView: UITextInput, UITextInteractionDelegate {
     ) -> UITextPosition? {
         let isForward = direction == .right || direction == .down
         let count = isForward ? offset : -offset
+        let item = (position as? CollectionTextPosition)?.position.item
+        let offsets = item.flatMap { documentViews[$0]?.cardOffsets } ?? [:]
         return moved(position, isForward: isForward) { layout, place in
             direction == .up || direction == .down
-                ? layout.position(place, movedByLines: count)
+                ? layout.position(place, movedByLines: count, scrolledBy: offsets)
                 : layout.position(place, movedByCharacters: count)
         }
     }
@@ -308,7 +308,7 @@ extension MarkdownScrollView: UITextInput, UITextInteractionDelegate {
         case #selector(copy(_:)):
             layout.selection.map { $0.start != $0.end } ?? false
         case #selector(selectAll(_:)):
-            !items.isEmpty
+            isSelectable && !items.isEmpty
         default:
             super.canPerformAction(action, withSender: sender)
         }
