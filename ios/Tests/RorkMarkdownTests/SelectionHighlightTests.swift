@@ -17,9 +17,10 @@ func highlightLiesBelowTheText() async throws {
     let screen = try await SelectedSurface(text: table)
     let surface = screen.surface
     let card = try #require(surface.cards.first)
-    let highlightOnCard = try #require(card.highlight)
+    let highlightOnCard = try #require(card.highlight).layer
     for (highlight, host) in [
-        (surface.highlight, surface.layer), (highlightOnCard, card.contentView.layer),
+        (surface.highlight.layer, surface.layer),
+        (highlightOnCard, card.contentView.layer),
     ] {
         let layers = try #require(host.sublayers)
         let place = try #require(layers.firstIndex { $0 === highlight })
@@ -31,7 +32,7 @@ func highlightLiesBelowTheText() async throws {
     #expect(rectsOfUIKit.count == 2 && rectsOfUIKit.allSatisfy(\.rect.isEmpty))
 
     surface.clearSelection()
-    #expect(surface.highlight.path == nil && highlightOnCard.path == nil)
+    #expect(surface.highlight.layer.path == nil && highlightOnCard.path == nil)
 }
 
 @MainActor
@@ -45,16 +46,16 @@ func highlightScrollsWithACard(isRightToLeft: Bool) async throws {
     let screen = try await SelectedSurface(text: text)
     let surface = screen.surface
     let card = try #require(surface.cards.first)
-    let highlight = try #require(card.highlight)
+    let highlight = try #require(card.highlight).layer
     let onCard = try #require(highlight.path).boundingBox
-    let above = try #require(surface.highlight.path).boundingBox
+    let above = try #require(surface.highlight.layer.path).boundingBox
     let start = card.contentView.convert(onCard, to: surface)
     try #require(onCard.width > card.bounds.width)
 
     card.scrollView.contentOffset.x += isRightToLeft ? -60 : 60
     surface.layoutIfNeeded()
     #expect(highlight.path?.boundingBox == onCard)
-    #expect(surface.highlight.path?.boundingBox == above)
+    #expect(surface.highlight.layer.path?.boundingBox == above)
     let moved = card.contentView.convert(onCard, to: surface)
     #expect(abs(moved.minX - start.minX) == 60)
 }
@@ -65,7 +66,7 @@ func reusedCardHasNoHighlight() async throws {
     let screen = try await SelectedSurface(text: table)
     let card = try #require(screen.surface.cards.first)
     card.prepareForReuse()
-    #expect(card.highlight?.path == nil)
+    #expect(card.highlight?.layer.path == nil)
 }
 
 @MainActor
@@ -78,13 +79,46 @@ func highlightOfAnImageLiesAboveIt() async throws {
     let surface = screen.surface
     let image = try #require(surface.imageHosts.values.first).view
     let center = CGPoint(x: image.frame.midX, y: image.frame.midY)
-    #expect(surface.imageHighlight.path?.boundingBox == image.frame)
-    #expect(surface.imageHighlight.superlayer === image.superview?.layer)
-    #expect(surface.imageHighlight.zPosition > image.layer.zPosition)
-    #expect(surface.highlight.path?.contains(center) == false)
+    let highlighted = try #require(surface.highlight.upperLayer.path).boundingBox
+    #expect(highlighted.contains(image.frame.insetBy(dx: 1, dy: 1)))
+    #expect(image.frame.insetBy(dx: -1, dy: -1).contains(highlighted))
+    #expect(surface.highlight.upperLayer.superlayer === image.superview?.layer)
+    #expect(surface.highlight.upperLayer.zPosition > image.layer.zPosition)
+    #expect(surface.highlight.layer.path?.contains(center) == false)
 
     surface.clearSelection()
-    #expect(surface.imageHighlight.path == nil)
+    #expect(surface.highlight.upperLayer.path == nil)
+}
+
+@MainActor
+@Test("The highlight lies above an opaque background of the text, also on a card")
+func highlightLiesAboveAnOpaqueBackground() async throws {
+    var style = TextSize.standard.style
+    style.codeSpan.background = .yellow
+    style.table.headerBackground = .yellow
+    let screen = try await SelectedSurface(
+        text: "Use `a` or b.\n\n| A |\n|---|\n| c |",
+        style: style
+    )
+    let surface = screen.surface
+    let onCard = try #require(surface.cards.first?.highlight)
+    for highlight in [surface.highlight, onCard] {
+        let upper = try #require(highlight.upperLayer.path)
+        let lower = try #require(highlight.layer.path)
+        let hidden = CGPoint(x: upper.boundingBox.midX, y: upper.boundingBox.midY)
+        #expect(upper.contains(hidden) && !lower.contains(hidden))
+    }
+}
+
+@MainActor
+@Test("The highlight takes a new tint color")
+func highlightTakesTheTintColor() async throws {
+    let screen = try await SelectedSurface(text: "Words")
+    let layer = screen.surface.highlight.layer
+    let earlier = try #require(layer.fillColor)
+    screen.hosted.window.tintColor = .red
+    #expect(layer.fillColor != earlier)
+    #expect(layer.fillColor?.components?.first == 1)
 }
 
 /// A view on screen whose whole text is selected.
@@ -93,8 +127,12 @@ private struct SelectedSurface {
     let hosted: HostedSurface
     var surface: MarkdownSurfaceView { hosted.surface }
 
-    init(text: String, images: ImageRenderer? = nil) async throws {
-        hosted = try await HostedSurface(text: text)
+    init(
+        text: String,
+        style: LayoutStyle = TextSize.standard.style,
+        images: ImageRenderer? = nil
+    ) async throws {
+        hosted = try await HostedSurface(text: text, style: style)
         if let images {
             hosted.document.layout.setImageRenderer(images)
             await hosted.document.layout.waitForLayout()

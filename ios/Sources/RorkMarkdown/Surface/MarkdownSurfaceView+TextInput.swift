@@ -533,22 +533,42 @@ extension MarkdownSurfaceView {
         drawHighlight()
     }
 
-    /// Draws the highlight below the text, in the content of the card for text that scrolls, and above
-    /// the views of images.
+    /// Draws the highlight, in the content of the card for text that scrolls.
     func drawHighlight() {
         let color = highlightColor?.resolvedColor(with: traitCollection).cgColor
-        var parts: [CardID?: [CGRect]] = [:]
-        for rect in highlightedRects {
-            parts[rect.card, default: []].append(rect.unscrolledRect)
-        }
-        let images = imageHosts.values.map(\.view.frame).filter { image in
-            highlightedRects.contains { $0.rect.contains(CGPoint(x: image.midX, y: image.midY)) }
-        }
-        highlight.show(parts[nil] ?? [], without: images, color: color)
-        imageHighlight.show(images, color: color)
+        let rects = Dictionary(grouping: highlightedRects, by: \.card)
+            .mapValues { $0.map(\.unscrolledRect) }
+        let backgrounds = highlightedRects.isEmpty ? [:] : opaqueBackgroundsOfText()
+        let images = imageHosts.values.map(\.view.frame)
+        highlight.show(rects[nil] ?? [], hiddenBy: images + (backgrounds[nil] ?? []), color: color)
         for (id, card) in cardViews {
-            card.showHighlight(parts[id] ?? [], color: color)
+            card.showHighlight(rects[id] ?? [], hiddenBy: backgrounds[id] ?? [], color: color)
         }
+    }
+
+    /// Returns the opaque backgrounds that the text near the screen draws itself, such as that of inline
+    /// code, by the card that they scroll with.
+    private func opaqueBackgroundsOfText() -> [CardID?: [CGRect]] {
+        func isOpaque(_ color: UIColor) -> Bool {
+            color.resolvedColor(with: traitCollection).cgColor.alpha == 1
+        }
+        guard let layout,
+            [layout.style.codeSpan.background, layout.style.table.headerBackground]
+                .contains(where: { $0.map(isOpaque) == true })
+        else {
+            return [:]
+        }
+        let scale = max(1, traitCollection.displayScale)
+        var backgrounds: [CardID?: [CGRect]] = [:]
+        for fragment in layout.fragments(drawingIn: selectionArea) {
+            let lines = fragment.layout.lines.indices
+            for part in fragment.layout.rectangles(lines: lines, scale: scale)
+            where part.kind == .background && isOpaque(part.color) {
+                backgrounds[fragment.card, default: []]
+                    .append(part.frame.offsetBy(dx: 0, dy: fragment.top))
+            }
+        }
+        return backgrounds
     }
 
     /// The color that UIKit gives its own highlight, or `nil` until UIKit shows a selection.
@@ -561,7 +581,7 @@ extension MarkdownSurfaceView {
         return color
     }
 
-    /// Takes the highlight's color for other traits from UIKit.
+    /// Takes the highlight's color from UIKit after a change of the traits or of the tint color.
     func updateHighlightColor() {
         if selection != nil {
             selectionDisplay?.layoutManagedSubviews()

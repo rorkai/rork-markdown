@@ -432,10 +432,7 @@ package final class MarkdownSurfaceView: UIView {
     private let backgroundContainer = CALayer()
 
     /// The highlight of the selected text outside of cards.
-    let highlight = SelectionHighlightLayer()
-
-    /// The highlight of selected images, which lies above their views.
-    let imageHighlight = SelectionHighlightLayer()
+    let highlight = SelectionHighlight()
 
     /// The rectangles of the selected text near the visible part of the view.
     var highlightedRects: [DocumentSelectionRect] = []
@@ -690,10 +687,9 @@ package final class MarkdownSurfaceView: UIView {
         super.init(frame: frame)
         isOpaque = false
         layer.insertSublayer(backgroundContainer, at: 0)
-        layer.insertSublayer(highlight, above: backgroundContainer)
+        layer.insertSublayer(highlight.layer, above: backgroundContainer)
         addSubview(cardContainer)
-        imageHighlight.zPosition = 1
-        cardContainer.layer.addSublayer(imageHighlight)
+        cardContainer.layer.addSublayer(highlight.upperLayer)
         tap.addTarget(self, action: #selector(didTap))
         tap.delegate = self
         addGestureRecognizer(tap)
@@ -744,6 +740,12 @@ package final class MarkdownSurfaceView: UIView {
             removeHiddenCards()
             setParentOfHostingControllers(nil)
         }
+    }
+
+    /// Takes the new tint color for the highlight.
+    package override func tintColorDidChange() {
+        super.tintColorDidChange()
+        updateHighlightColor()
     }
 
     /// Finds the enclosing scroll view and asks for a layout pass, which draws the visible tiles.
@@ -3063,7 +3065,7 @@ package final class MarkdownSurfaceView: UIView {
 
     private func insert(_ tile: TileLayer, into host: CALayer) {
         if host === layer {
-            layer.insertSublayer(tile, above: highlight)
+            layer.insertSublayer(tile, above: highlight.layer)
         } else {
             host.addSublayer(tile)
         }
