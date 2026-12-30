@@ -96,7 +96,8 @@ val coreFiles =
         repository.files("Cargo.toml", "Cargo.lock", "rust-toolchain.toml"),
     )
 val testCoreBuild = layout.buildDirectory.dir("core/test")
-val emulatorLevels = listOf(36, 34, 29)
+val emulatorVersions = mapOf(36 to 16, 34 to 14, 29 to 10)
+val emulatorLevels = emulatorVersions.keys.toList()
 
 val buildTestCore = tasks.register<Exec>("buildTestCore") {
     inputs.files(coreFiles).withPathSensitivity(PathSensitivity.RELATIVE)
@@ -128,13 +129,15 @@ android {
     testOptions {
         animationsDisabled = true
         managedDevices {
-            for (level in emulatorLevels) {
-                localDevices.create("api$level") {
-                    device = "Pixel 4"
-                    apiLevel = level
-                    systemImageSource = "aosp"
-                    require64Bit = true
-                }
+            for ((level, version) in emulatorVersions) {
+                val emulator =
+                    localDevices.create("api$level") {
+                        device = "Pixel 4"
+                        apiLevel = level
+                        systemImageSource = "aosp"
+                        require64Bit = true
+                    }
+                groups.create("android$version") { targetDevices.add(emulator) }
             }
             groups.create("emulators") {
                 targetDevices.addAll(localDevices)

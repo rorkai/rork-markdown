@@ -26,8 +26,8 @@ android {
                 systemImageSource = "aosp"
                 require64Bit = true
             }
-            groups.create("emulators") {
-                targetDevices.addAll(localDevices)
+            for (name in listOf("emulators", "android16")) {
+                groups.create(name) { targetDevices.addAll(localDevices) }
             }
         }
     }
