@@ -150,7 +150,6 @@ internal class CodeButtonsTest {
         view.touch(MotionEvent.ACTION_MOVE, 0, button.centerY(), isMouse = true)
         assertFalse(view.hasSelection())
         view.touch(MotionEvent.ACTION_CANCEL, 0, button.centerY(), isMouse = true)
-        view.touch(MotionEvent.ACTION_HOVER_MOVE, button.centerX(), button.centerY(), isMouse = true)
         val hover = event(MotionEvent.ACTION_HOVER_MOVE, button.centerX(), button.centerY())
         val hand = PointerIcon.getSystemIcon(view.context, PointerIcon.TYPE_HAND)
         assertEquals(hand, view.onResolvePointerIcon(hover, 0))
@@ -224,6 +223,11 @@ internal class CodeButtonsTest {
         val picture = styled.picture()
         assertTrue(Color.RED in picture.pixelsIn(styled.frame(styled.row().symbol)))
         assertEquals(1, picture.linesIn(Color.BLUE))
+
+        styled.style = MarkdownStyle { codeBlock.headerBorderWidth = 100f }
+        val card = styled.layoutAt().frame(styled.row().card)
+        val above = Rect(card.left, 0, card.right, card.top)
+        assertEquals(1, styled.picture().pixelsIn(above).distinct().size)
     }
 
     private fun viewOf(
@@ -271,15 +275,25 @@ internal class CodeButtonsTest {
     }
 
     private fun MarkdownView.touch(action: Int, x: Int, y: Int, isMouse: Boolean = false) {
-        val event = event(action, x, y)
-        if (isMouse) event.source = InputDevice.SOURCE_MOUSE
+        val event = event(action, x, y, isMouse)
         dispatchTouchEvent(event)
         event.recycle()
     }
 
-    private fun event(action: Int, x: Int, y: Int): MotionEvent {
+    private fun event(action: Int, x: Int, y: Int, isMouse: Boolean = false): MotionEvent {
         val time = SystemClock.uptimeMillis()
-        return MotionEvent.obtain(time, time, action, x.toFloat(), y.toFloat(), 0)
+        val pointer = MotionEvent.PointerProperties().apply { id = 0 }
+        val point =
+            MotionEvent.PointerCoords().apply {
+                this.x = x.toFloat()
+                this.y = y.toFloat()
+            }
+        val button = if (isMouse) MotionEvent.BUTTON_PRIMARY else 0
+        val source = if (isMouse) InputDevice.SOURCE_MOUSE else InputDevice.SOURCE_TOUCHSCREEN
+        return MotionEvent.obtain(
+            time, time, action, 1, arrayOf(pointer), arrayOf(point), 0, button, 1f, 1f, 0, 0,
+            source, 0,
+        )
     }
 }
 

@@ -100,7 +100,7 @@ impl HeaderStyle {
             let bottom = card.top + self.header.height;
             let line = Frame {
                 left: card.left + sizes.code_border,
-                top: bottom - border,
+                top: (bottom - border).max(card.top),
                 right: card.right - sizes.code_border,
                 bottom,
             };
