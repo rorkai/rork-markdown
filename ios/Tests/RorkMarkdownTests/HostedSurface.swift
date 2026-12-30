@@ -86,10 +86,10 @@ struct HostedSurface {
 
     /// The tiles that draw the text outside the cards.
     ///
-    /// They are the sublayers of the surface's layer apart from the first, which holds the block
-    /// backgrounds, and the layers of subviews.
+    /// They are the sublayers of the surface's layer apart from the first two, which hold the block
+    /// backgrounds and the highlight of the selection, and the layers of subviews.
     var tiles: [CALayer] {
-        (surface.layer.sublayers ?? []).dropFirst().filter { !($0.delegate is UIView) }
+        (surface.layer.sublayers ?? []).dropFirst(2).filter { !($0.delegate is UIView) }
     }
 
     /// Returns the RGBA pixels, premultiplied and from the top row down, that `render(in:)` of
