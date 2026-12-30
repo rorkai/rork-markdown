@@ -45,9 +45,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 pub use copy::CopiedItems;
-pub use section::{Extent, HorizontalAlignment, Item, Margins, Section, SectionPlace};
+pub use section::{HorizontalAlignment, Item, Margins, Section, SectionPlace};
 use section::{PlacedItem, PlacedSection};
 pub use selection::{CollectionPosition, CollectionSelection, ItemPosition};
+
+pub use crate::geometry::Extent;
 
 /// How far in points an offset can be from the end and still count as the end.
 ///

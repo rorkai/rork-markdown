@@ -7,6 +7,7 @@ use std::thread;
 use super::*;
 
 mod accessibility;
+mod code_header;
 mod content;
 mod excerpt;
 mod layout;

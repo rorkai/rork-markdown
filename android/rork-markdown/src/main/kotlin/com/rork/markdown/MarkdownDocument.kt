@@ -51,6 +51,13 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
      */
     internal var earlierStart: Int? = null
 
+    /**
+     * Whether [earlierStart] comes from a list that showed its end before a turn.
+     *
+     * If the list shows its end after the turn as well, it stays there.
+     */
+    internal var wasAtEnd = false
+
     /** How far the reader scrolled the cards sideways, also for the next view of the document. */
     internal val cardOffsets = CardOffsets()
 

@@ -40,10 +40,10 @@ pub use places::{
     RMD_CARD_CODE, RMD_CARD_FORMULA, RMD_CARD_NONE, RMD_CARD_TABLE, RmdCardKind, RmdCardPlace,
     RmdPlacedBlock, RmdPlacedFragment, RmdQuoteRule, rmd_document_layout_block,
     rmd_document_layout_block_fragments, rmd_document_layout_blocks,
-    rmd_document_layout_card_place, rmd_document_layout_element, rmd_document_layout_fragment,
-    rmd_document_layout_fragment_above, rmd_document_layout_fragment_below,
-    rmd_document_layout_fragments, rmd_document_layout_has_current_layout,
-    rmd_document_layout_needs_layout,
+    rmd_document_layout_card_place, rmd_document_layout_code, rmd_document_layout_element,
+    rmd_document_layout_fragment, rmd_document_layout_fragment_above,
+    rmd_document_layout_fragment_below, rmd_document_layout_fragments,
+    rmd_document_layout_has_current_layout, rmd_document_layout_needs_layout,
 };
 pub use views::{
     RMD_CODE_EVENT_CLOSED, RMD_CODE_EVENT_CODE_CHANGED, RMD_CODE_EVENT_COLORS_DROPPED,
