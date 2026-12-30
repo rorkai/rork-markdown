@@ -4,7 +4,7 @@ package import UIKit
 ///
 /// The core orders the ends of the selection and knows the part of each item. The places in the text
 /// of one document come from its layout.
-extension MarkdownScrollView: UITextInput, TouchedTextView, UITextInteractionDelegate {
+extension MarkdownScrollView: TouchedTextView, UITextInteractionDelegate {
     package var selectedTextRange: UITextRange? {
         get {
             layout.selection.map(CollectionTextRange.init)
@@ -16,7 +16,7 @@ extension MarkdownScrollView: UITextInput, TouchedTextView, UITextInteractionDel
                 layout.endSelection()
             }
             selectionDidChange()
-            becomeFirstResponderAfterGesture()
+            textTouch?.becomeFirstResponderAfterGesture()
         }
     }
 
@@ -343,26 +343,10 @@ extension MarkdownScrollView: UITextInput, TouchedTextView, UITextInteractionDel
     }
 
     /// Draws the selection where its text is now.
-    ///
-    /// UIKit sets the final selection after this call, except for a gesture that the system cancels.
     package func interactionDidEnd(_ interaction: UITextInteraction) {
         isInTextInteraction = false
         setNeedsSelectionLayout()
-        DispatchQueue.main.async { [weak self] in
-            self?.becomeFirstResponderAfterGesture()
-        }
-    }
-
-    /// Leaves the keyboard to a text field if the gesture selected nothing.
-    private func becomeFirstResponderAfterGesture() {
-        if isInTextInteraction {
-            return
-        }
-        if layout.selection == nil {
-            textTouch?.stopWaiting()
-        } else {
-            textTouch?.becomeFirstResponderIfWaiting()
-        }
+        textTouch?.gestureDidEnd()
     }
 }
 

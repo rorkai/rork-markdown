@@ -748,7 +748,7 @@ package final class MarkdownScrollView: UIScrollView {
         super.didMoveToWindow()
         if window == nil {
             isInTextInteraction = false
-            textTouch?.stopWaiting()
+            textTouch?.viewDidLeaveWindow()
         }
     }
 

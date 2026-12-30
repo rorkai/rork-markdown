@@ -1,7 +1,7 @@
 package import UIKit
 import UniformTypeIdentifiers
 
-extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
+extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
     /// The selected range, from its start to its end.
     ///
     /// The view widens a new range so that it does not split a character.
@@ -10,7 +10,10 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
             selection.map { SurfaceTextRange(start: $0.start, end: $0.end) }
         }
         set {
-            defer { updateSelectionDisplay() }
+            defer {
+                textTouch?.becomeFirstResponderAfterGesture()
+                updateSelectionDisplay()
+            }
             guard let layout, let range = newValue as? SurfaceTextRange,
                 let start = range.startPosition.position, let end = range.endPosition.position
             else {
@@ -278,11 +281,27 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         }
     }
 
-    /// Returns the position nearest to a point.
+    /// Returns the position nearest to a point, which is still on the text that a finger landed on.
     package func closestPosition(to point: CGPoint) -> UITextPosition? {
-        layout?.closestPosition(to: point, scrolledBy: cardOffsets).map {
+        let point = textTouch?.point(movedWithText: point) ?? point
+        return layout?.closestPosition(to: point, scrolledBy: cardOffsets).map {
             SurfaceTextPosition($0, touch: point)
         }
+    }
+
+    /// Returns the text that a finger lands on, or `nil` at a handle of the selection.
+    ///
+    /// UIKit moves the handle to the text below the finger, also after a scroll.
+    func touchedText(at point: CGPoint) -> TouchedText? {
+        let ends = selectedTextRange.map { [caretRect(for: $0.start), caretRect(for: $0.end)] }
+        if ends?.contains(where: { $0.insetBy(dx: -22, dy: -22).contains(point) }) == true {
+            return nil
+        }
+        return layout?.touchedText(at: point)
+    }
+
+    func point(on text: TouchedText) -> CGPoint? {
+        layout?.point(on: text, scrolledBy: cardOffsets)
     }
 
     /// Returns the position in a range nearest to a point.
@@ -409,22 +428,22 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         return super.canPerformAction(action, withSender: sender)
     }
 
-    /// Shows the document's latest layout and makes the view the first responder.
+    /// Shows the document's latest layout and makes the view the first responder, or does so at the end
+    /// if a text field has the keyboard.
     ///
     /// The gesture then finds the text that the reader sees. As the first responder, the view lets
     /// the edit menu copy the selection.
     package func interactionWillBegin(_ interaction: UITextInteraction) {
         isInTextInteraction = true
         showLatestLayoutNow()
-        if !isFirstResponder {
-            _ = becomeFirstResponder()
-        }
+        textTouch?.becomeFirstResponderOrWait()
     }
 
     /// Highlights the text that the gesture has selected.
     package func interactionDidEnd(_ interaction: UITextInteraction) {
         isInTextInteraction = false
         updateSelectionDisplay()
+        textTouch?.gestureDidEnd()
     }
 
     /// Ends the selection and tells UIKit.

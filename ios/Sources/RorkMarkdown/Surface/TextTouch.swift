@@ -1,8 +1,11 @@
 import UIKit
 
-/// A view that finds the text under a finger.
+/// A view that finds the text under a finger, for a ``TextTouch``.
 @MainActor
-protocol TouchedTextView: UIView {
+protocol TouchedTextView: UIView, UITextInput {
+    /// Whether a gesture of UIKit selects text.
+    var isInTextInteraction: Bool { get }
+
     /// Returns the text that a finger lands on, or `nil` without a document there.
     ///
     /// Each scroll and each tap calls this, so it searches for no character.
@@ -81,18 +84,37 @@ final class TextTouch: UIGestureRecognizer {
         }
     }
 
-    /// Makes the view the first responder if it waited for the end of a gesture.
-    func becomeFirstResponderIfWaiting() {
-        if isWaiting {
-            stopWaiting()
-            _ = textView?.becomeFirstResponder()
+    /// Makes a view that waited the first responder after a gesture, or leaves the other view as it is
+    /// if the gesture selected nothing.
+    func becomeFirstResponderAfterGesture() {
+        guard isWaiting, let textView, !textView.isInTextInteraction else {
+            return
+        }
+        isWaiting = false
+        if textView.selectedTextRange != nil {
+            _ = textView.becomeFirstResponder()
         }
     }
 
-    /// Leaves the other view the first responder.
-    func stopWaiting() {
+    /// Ends the wait at the next turn of the main queue.
+    ///
+    /// UIKit sets the final selection after the gesture, and the view becomes the first responder then.
+    /// It does not set one after a gesture that the system canceled.
+    func gestureDidEnd() {
+        DispatchQueue.main.async { [weak self] in
+            self?.becomeFirstResponderAfterGesture()
+        }
+    }
+
+    /// Ends the selection of a view that left its window before it became the first responder.
+    func viewDidLeaveWindow() {
+        guard isWaiting, let textView else {
+            return
+        }
         isWaiting = false
-        firstResponder = nil
+        textView.inputDelegate?.selectionWillChange(textView)
+        textView.selectedTextRange = nil
+        textView.inputDelegate?.selectionDidChange(textView)
     }
 
     /// Remembers the text below a finger, unless it is the second tap of a double tap.
