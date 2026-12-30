@@ -26,6 +26,7 @@ import kotlin.math.hypot
  */
 internal class TextTaps(private val view: MarkdownView) {
     var linkListener: MarkdownView.OnLinkClickListener? = null
+    var linkOpener: ((Uri) -> Unit)? = null
     var taskListener: MarkdownView.OnTaskClickListener? = null
     var imageListener: MarkdownView.OnImageClickListener? = null
 
@@ -112,7 +113,10 @@ internal class TextTaps(private val view: MarkdownView) {
     fun openLink(destination: String) {
         view.playSoundEffect(SoundEffectConstants.CLICK)
         val uri = Uri.parse(destination)
-        if (linkListener?.onLinkClick(view, uri) != true) view.context.openLink(uri)
+        if (linkListener?.onLinkClick(view, uri) == true) return
+        val address = uri.webAddress() ?: return
+        val open = linkOpener ?: view.context::openLink
+        open(address)
     }
 
     /** Tells the app about a click on an image. */
