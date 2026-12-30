@@ -140,25 +140,29 @@ internal class TextNodesTest {
             val stop = screen.stops().single()
             val words = "A x superscript 2 baseline $family"
             assertEquals(words, stop.words)
-            val key = AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT
-            val forward = AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY
-            val back = AccessibilityNodeInfo.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY
-            fun step(unit: Int, action: Int = forward): String {
-                val type = AccessibilityEvent.TYPE_VIEW_TEXT_TRAVERSED_AT_MOVEMENT_GRANULARITY
-                val event =
-                    eventAfter(type) {
-                        assertTrue(stop.performAction(action, Bundle().apply { putInt(key, unit) }))
-                    }
-                return event.text.single().substring(event.fromIndex, event.toIndex)
-            }
             val word = AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD
             val letter = AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER
-            assertEquals(listOf("A", "x", "superscript"), List(3) { step(word) })
-            assertEquals("t", step(letter, back))
-            assertEquals(listOf("t", " "), List(2) { step(letter) })
-            assertEquals(listOf("2", "baseline"), List(2) { step(word) })
-            assertEquals(listOf(" ", family), List(2) { step(letter) })
-            assertFalse(stop.performAction(forward, Bundle().apply { putInt(key, letter) }))
+            assertEquals(listOf("A", "x", "superscript"), List(3) { stop.step(word) })
+            assertEquals("t", stop.step(letter, isForward = false))
+            assertEquals(listOf("t", " "), List(2) { stop.step(letter) })
+            assertEquals(listOf("2", "baseline"), List(2) { stop.step(word) })
+            assertEquals(listOf(" ", family), List(2) { stop.step(letter) })
+            val forward = AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY
+            assertFalse(stop.performAction(forward, granularity(letter)))
+        }
+    }
+
+    /** The address of a link arrives below its paragraph, which then loses the name of the link. */
+    @Test
+    fun aReaderMissesNoWordWhenTheTextGetsShorter() {
+        val view = viewInWindow("Read [one][id] two", isFinished = false)
+        TestScreen(view).use { screen ->
+            val stop = screen.stops().first()
+            val word = AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD
+            assertEquals(listOf("Read", "one", "id"), List(3) { stop.step(word) })
+            screen.onScreen { view.document!!.apply { append("\n\n[id]: /one") }.finish() }
+            screen.waitUntil { stop.refresh() && stop.words == "Read one two" }
+            assertEquals(listOf("one", "two"), List(2) { stop.step(word) })
         }
     }
 
@@ -459,6 +463,21 @@ private fun TestScreen<*>.focusedText(): String? =
 
 private fun TestScreen<*>.stops(): List<AccessibilityNodeInfo> =
     buildList { scrollNode().forEachStop { node, _ -> add(node) } }
+
+private fun granularity(unit: Int): Bundle =
+    Bundle().apply {
+        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT, unit)
+    }
+
+/** Goes to the next or the previous letter or word of a stop, and returns it. */
+private fun AccessibilityNodeInfo.step(unit: Int, isForward: Boolean = true): String {
+    val action =
+        if (isForward) AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY
+        else AccessibilityNodeInfo.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY
+    val type = AccessibilityEvent.TYPE_VIEW_TEXT_TRAVERSED_AT_MOVEMENT_GRANULARITY
+    val event = eventAfter(type) { assertTrue(performAction(action, granularity(unit))) }
+    return event.text.single().substring(event.fromIndex, event.toIndex)
+}
 
 /** Returns once a screen reader can see what a test expects, which is some time after a change. */
 private fun TestScreen<*>.waitUntil(isThere: () -> Boolean) {
