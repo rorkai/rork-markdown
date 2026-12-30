@@ -211,8 +211,9 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
 
     /** Returns the stops of the text, where the focus moves on if its stop is gone. */
     private fun stops(): DocumentStops? {
+        val core = core ?: return null
         stops?.let { return it }
-        val found = core?.stops(focused) ?: return null
+        val found = core.stops(focused) ?: return null
         stops = found
         focused = found.focused
         lastNumber = max(lastNumber, found.last)

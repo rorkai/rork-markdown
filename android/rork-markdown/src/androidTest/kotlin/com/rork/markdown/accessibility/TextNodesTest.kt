@@ -315,6 +315,17 @@ internal class TextNodesTest {
         }
     }
 
+    @Test
+    fun aViewWithoutRoomForItsTextHasNoStops() {
+        val view = viewInWindow("One")
+        TestScreen(view).use { screen ->
+            val stop = screen.stops().single()
+            screen.onScreen { view.setPadding(view.width, 0, 0, 0) }
+            assertFalse(stop.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS))
+            assertFalse(stop.refresh())
+        }
+    }
+
     /** An app can scroll the view itself, which moves the text inside it. */
     @Test
     fun aReaderSeesWhatShowsOfATextThatTheAppScrolled() {
