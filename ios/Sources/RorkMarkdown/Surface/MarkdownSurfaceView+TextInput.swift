@@ -259,19 +259,16 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 
     /// Returns the rectangles that a selection of a range covers.
     ///
-    /// The rectangles cover only the lines near the visible part of the view, which
-    /// ``selectionArea`` records, and the ends of the range.
+    /// The rectangles cover only the lines near the visible part of the view and the ends of the range.
+    /// UIKit finds taps on the selection and the place of the menu with them. It would also highlight
+    /// them above the text, so the view hides that highlight and draws its own. While a gesture of UIKit
+    /// selects text, only that gesture knows the new range, and UIKit asks for it here.
     package func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
-        guard let layout, let bounds = positions(of: range) else {
-            return []
+        selectionDisplay?.hideHighlight()
+        let rects = rects(for: range)
+        if isInTextInteraction {
+            showHighlight(rects)
         }
-        selectionArea = selectionAreaNearScreen()
-        let rects = layout.selectionRects(
-            from: bounds.start,
-            to: bounds.end,
-            in: selectionArea,
-            scrolledBy: cardOffsets
-        )
         return rects.enumerated().map { index, part in
             SurfaceSelectionRect(
                 part,
@@ -415,10 +412,17 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     /// The gesture then finds the text that the reader sees. As the first responder, the view lets
     /// the edit menu copy the selection.
     package func interactionWillBegin(_ interaction: UITextInteraction) {
+        isInTextInteraction = true
         showLatestLayoutNow()
         if !isFirstResponder {
             _ = becomeFirstResponder()
         }
+    }
+
+    /// Highlights the text that the gesture has selected.
+    package func interactionDidEnd(_ interaction: UITextInteraction) {
+        isInTextInteraction = false
+        updateSelectionDisplay()
     }
 
     /// Ends the selection and tells UIKit.
@@ -456,12 +460,15 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         }
     }
 
-    /// Asks UIKit to draw the selection again, with the rectangles it gets next.
+    /// Highlights the selected text again and has UIKit place the handles.
     ///
     /// The view asks twice more at the next frame and lays out the handles in between. UIKit
     /// decides during an update which round ends of the handles go on top of other views, and it
     /// reads their places before the update moves them (iOS 26.5 and 27.2, 2026-12-23).
     func updateSelectionDisplay() {
+        if let selectedTextRange, !isInTextInteraction {
+            showHighlight(rects(for: selectedTextRange))
+        }
         selectionDisplay?.setNeedsSelectionUpdate()
         guard selection != nil, !waitsToUpdateHandles else {
             return
@@ -481,10 +488,11 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
                 handle.layoutIfNeeded()
             }
             display.layoutManagedSubviews()
+            drawHighlight()
         }
     }
 
-    private var selectionDisplay: UITextSelectionDisplayInteraction? {
+    var selectionDisplay: UITextSelectionDisplayInteraction? {
         interactions.lazy.compactMap { $0 as? UITextSelectionDisplayInteraction }.first
     }
 
@@ -499,6 +507,92 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
             return nil
         }
         return (start, end)
+    }
+}
+
+/// The highlight of the selected text.
+extension MarkdownSurfaceView {
+    /// Returns the rectangles that a range covers near the visible part of the view, with those of its
+    /// ends.
+    private func rects(for range: UITextRange) -> [DocumentSelectionRect] {
+        guard let layout, let bounds = positions(of: range) else {
+            return []
+        }
+        return layout.selectionRects(
+            from: bounds.start,
+            to: bounds.end,
+            in: selectionAreaNearScreen(),
+            scrolledBy: cardOffsets
+        )
+    }
+
+    /// Highlights rectangles near the visible part of the view in place of the earlier ones.
+    func showHighlight(_ rects: [DocumentSelectionRect]) {
+        selectionArea = selectionAreaNearScreen()
+        guard !rects.isEmpty || !highlightedRects.isEmpty else {
+            return
+        }
+        highlightedRects = rects
+        drawHighlight()
+    }
+
+    /// Draws the highlight, in the content of the card for text that scrolls.
+    func drawHighlight() {
+        let color = highlightColor?.resolvedColor(with: traitCollection).cgColor
+        let rects = Dictionary(grouping: highlightedRects, by: \.card)
+            .mapValues { $0.map(\.unscrolledRect) }
+        let backgrounds = highlightedRects.isEmpty ? [:] : opaqueBackgroundsOfText()
+        let images = imageHosts.values.map(\.view.frame)
+        highlight.show(rects[nil] ?? [], hiddenBy: images + (backgrounds[nil] ?? []), color: color)
+        for (id, card) in cardViews {
+            card.showHighlight(rects[id] ?? [], hiddenBy: backgrounds[id] ?? [], color: color)
+        }
+    }
+
+    /// Returns the backgrounds that the text near the screen draws itself and that would hide a highlight
+    /// below them, such as that of inline code, by the card that they scroll with.
+    private func opaqueBackgroundsOfText() -> [CardID?: [CGRect]] {
+        func isOpaque(_ color: UIColor) -> Bool {
+            color.resolvedColor(with: traitCollection).cgColor.alpha > 0.5
+        }
+        guard let layout,
+            [layout.style.codeSpan.background, layout.style.table.headerBackground]
+                .contains(where: { $0.map(isOpaque) == true })
+        else {
+            return [:]
+        }
+        let scale = max(1, traitCollection.displayScale)
+        var backgrounds: [CardID?: [CGRect]] = [:]
+        for fragment in layout.fragments(drawingIn: selectionArea) {
+            let lines = fragment.lineRuns.filter {
+                fragment.top + fragment.layout.top(ofLines: $0) < selectionArea.maxY
+                    && fragment.top + fragment.layout.bottom(ofLines: $0) > selectionArea.minY
+            }
+            for part in lines.flatMap({ fragment.layout.rectangles(lines: $0, scale: scale) })
+            where part.kind == .background && isOpaque(part.color) {
+                backgrounds[fragment.card, default: []]
+                    .append(part.frame.offsetBy(dx: 0, dy: fragment.top))
+            }
+        }
+        return backgrounds
+    }
+
+    /// The color that UIKit gives its own highlight, or `nil` until UIKit shows a selection.
+    ///
+    /// UIKit makes it from the tint color of the view, and it is opaque before.
+    private var highlightColor: UIColor? {
+        guard let color = selectionDisplay?.highlightView.tintColor, color.cgColor.alpha < 1 else {
+            return nil
+        }
+        return color
+    }
+
+    /// Takes the highlight's color from UIKit after a change of the traits or of the tint color.
+    func updateHighlightColor() {
+        if selection != nil {
+            selectionDisplay?.layoutManagedSubviews()
+            drawHighlight()
+        }
     }
 }
 

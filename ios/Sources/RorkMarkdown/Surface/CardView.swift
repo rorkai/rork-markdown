@@ -67,6 +67,9 @@ package final class CardView: UIView, UIScrollViewDelegate {
     /// How long the copy button shows a check mark after a copy.
     static let copyConfirmation = Duration.seconds(2.5)
 
+    /// The highlight of the selected text on the card, or `nil` before the card has any.
+    private(set) var highlight: SelectionHighlight?
+
     private let languageLabel = UILabel()
     private let copyButton = UIButton(type: .system)
     private let headerBorder = UIView()
@@ -276,6 +279,7 @@ package final class CardView: UIView, UIScrollViewDelegate {
     /// another block on it later.
     func prepareForReuse() {
         isHidden = true
+        showHighlight([], hiddenBy: [], color: nil)
         onScroll = nil
         onScrollStateChange = nil
         onCopy = nil
@@ -288,6 +292,27 @@ package final class CardView: UIView, UIScrollViewDelegate {
             holder.removeGestureRecognizer(pan)
         }
         touchRecognizer.view?.removeGestureRecognizer(touchRecognizer)
+    }
+
+    /// Highlights text on the card, below its lines, so that the highlight scrolls with them.
+    ///
+    /// - Parameters:
+    ///   - rects: The rectangles before the card scrolls, in the surface's coordinates.
+    ///   - covers: The opaque backgrounds of the text, in the same coordinates.
+    ///   - color: The color of the highlight.
+    func showHighlight(_ rects: [CGRect], hiddenBy covers: [CGRect], color: CGColor?) {
+        guard highlight != nil || !rects.isEmpty else {
+            return
+        }
+        let highlight = highlight ?? SelectionHighlight()
+        if self.highlight == nil {
+            contentView.layer.insertSublayer(highlight.layer, at: 0)
+            contentView.layer.addSublayer(highlight.upperLayer)
+            self.highlight = highlight
+        }
+        let top = frame.minY + scrollView.frame.minY
+        let inContent = { (rect: CGRect) in rect.offsetBy(dx: -self.contentLeft, dy: -top) }
+        highlight.show(rects.map(inContent), hiddenBy: covers.map(inContent), color: color)
     }
 
     /// Stops the scrolling and shows the start of the content, without telling the surface.
