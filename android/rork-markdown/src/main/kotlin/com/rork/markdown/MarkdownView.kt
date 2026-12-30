@@ -751,6 +751,7 @@ public class MarkdownView @JvmOverloads constructor(
         val isLeftOut = skipsFrame
         skipsFrame = false
         if (document == null || !isShown || !scrollAnchor.isPlaced || contentWidth(width) <= 0) {
+            if (contentWidth(width) <= 0) contentFades.forget()
             textSelection.follow(null)
             return true
         }

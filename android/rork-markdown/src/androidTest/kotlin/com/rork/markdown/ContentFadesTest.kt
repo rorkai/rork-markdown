@@ -1,11 +1,13 @@
 package com.rork.markdown
 
 import android.animation.ValueAnimator
+import android.annotation.TargetApi
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
 import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -90,6 +92,13 @@ internal class ContentFadesTest {
             screen.frame { screen.scrollView.scrollTo(0, 0) }
             screen.frame { view.document!!.append(" home") }
             assertTrue(screen.onScreen { view.isFading() })
+
+            fun setWidth(width: Int) =
+                screen.frame { view.layoutParams = view.layoutParams.apply { this.width = width } }
+            setWidth(0)
+            screen.frame { view.document!!.append(" to") }
+            setWidth(MATCH_PARENT)
+            assertFalse(screen.onScreen { view.isFading() })
         }
     }
 
@@ -204,14 +213,15 @@ internal class ContentFadesTest {
     }
 
     /** Runs a test with or without the animations of Android, which Gradle turns off. */
+    @TargetApi(Build.VERSION_CODES.TIRAMISU)
     private fun withAnimations(isOn: Boolean = true, test: () -> Unit) {
         val setScale = ValueAnimator::class.java.getMethod("setDurationScale", Float::class.java)
-        val wereOn = ValueAnimator.areAnimatorsEnabled()
+        val scale = ValueAnimator.getDurationScale()
         onMainThread { setScale.invoke(null, if (isOn) 1f else 0f) }
         try {
             test()
         } finally {
-            onMainThread { setScale.invoke(null, if (wereOn) 1f else 0f) }
+            onMainThread { setScale.invoke(null, scale) }
         }
     }
 

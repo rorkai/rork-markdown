@@ -273,6 +273,11 @@ impl Elements {
         self.recent = Some(RecentElements::new());
     }
 
+    /// Whether the elements that are laid out last are kept.
+    pub fn keeps_recent(&self) -> bool {
+        self.recent.is_some()
+    }
+
     /// Lets go of the elements that were laid out last, and keeps no others.
     pub fn forget_recent(&mut self) {
         self.recent = None;
@@ -548,7 +553,7 @@ impl ElementHost for Elements {
             line_starts = layout.fragment.line_starts().collect();
             targets = TouchTargets::from_layout(text, layout);
             drop(groups);
-            if self.recent.is_some() {
+            if self.keeps_recent() {
                 self.add_recent(element.element, Arc::new(laid_out));
             }
         }

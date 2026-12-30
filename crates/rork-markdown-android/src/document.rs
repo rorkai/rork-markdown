@@ -338,6 +338,9 @@ impl Document {
         })?;
         if let Some(shown) = &mut self.shown {
             elements.set_code_colors(Arc::clone(shown.elements.code_colors()));
+            if shown.elements.keeps_recent() {
+                elements.keep_recent();
+            }
             shown.elements = elements;
             let width = shown.layout.width();
             self.set_width_and_style(width);
