@@ -449,8 +449,11 @@ func backgroundLiesAroundTheText() async throws {
     let text = "Yes, at noon."
     screen.list.apply([section(1, [screen.item(1, text: text, margins: textMargins)])])
     screen.window.layoutIfNeeded()
-    await screen.settle()
     let background = try #require(screen.backgrounds.first)
+    let width = background.frame.width
+    #expect(width < 150)
+    await screen.settle()
+    #expect(background.frame.width == width)
     let extent = try #require(screen.documents[1]?.storage?.layout.extent)
     #expect(extent.lowerBound == 0 && (60.0..<120.0).contains(extent.upperBound))
     #expect(background.frame.maxX == 344)
@@ -468,6 +471,51 @@ func backgroundLiesAroundTheText() async throws {
     screen.window.layoutIfNeeded()
     await screen.settle()
     #expect(screen.backgrounds.first?.frame.minX == 16)
+}
+
+@MainActor
+@Test("Items change their sections and their content under the same id")
+func itemsChangeInPlace() async throws {
+    let screen = try Screen([])
+    let item = screen.item(1, text: "Yes, at noon.", margins: textMargins)
+    screen.list.apply([section(1, [item], hugsContent: false)])
+    screen.window.layoutIfNeeded()
+    await screen.settle()
+    #expect(screen.backgrounds.first?.frame.width == 300)
+    screen.list.apply([section(1, [item])])
+    screen.window.layoutIfNeeded()
+    #expect(try #require(screen.backgrounds.first).frame.width < 150)
+
+    let row = UIHostingConfiguration { Color.orange.frame(height: 80) }.margins(.all, 0)
+    func shownViews() -> [UIView] {
+        screen.list.subviews.filter { !$0.isHidden }
+            .filter { $0 is ContentItemView || $0 is MarkdownSurfaceView }
+    }
+    screen.list.apply([.init(id: 1, view: row, estimatedHeight: 80)])
+    screen.window.layoutIfNeeded()
+    #expect(shownViews().count == 1 && shownViews().first is ContentItemView)
+    #expect(screen.list.heights == [80] && screen.backgrounds.isEmpty)
+    screen.list.apply([item])
+    screen.window.layoutIfNeeded()
+    #expect(shownViews().count == 1 && shownViews().first is MarkdownSurfaceView)
+    #expect(screen.list.heights[0] < 60)
+}
+
+@MainActor
+@Test("A document can move to another list and keeps its size up to date there")
+func documentMovesToAnotherList() async throws {
+    let first = try Screen([1])
+    await first.settle()
+    let document = try #require(first.documents[1])
+    let second = try Screen([])
+    second.list.apply([.init(id: 7, document: document)])
+    second.window.layoutIfNeeded()
+    first.show([])
+    let height = second.list.heights[0]
+    document.append("\n\nOne more paragraph.")
+    second.window.layoutIfNeeded()
+    await document.storage?.layout.waitForLayout()
+    #expect(second.list.heights[0] > height + 20)
 }
 
 @MainActor

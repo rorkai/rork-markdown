@@ -157,22 +157,30 @@ package final class MarkdownScrollView: UIScrollView {
             hasOpened = false
             layout.setFollowsEnd(false)
         }
+        let earlierHuggedItems = huggedItems
         let placed = takeSections(sections)
-        documentsWithoutLines.formIntersection(contents.keys)
         for (number, content) in earlier {
             if let document = content.document {
                 if document !== contents[number]?.document {
-                    document.storage?.layout.onChange = nil
-                    putAwayDocumentView(of: number)
-                    documentsWithoutLines.remove(number)
-                    configurations[number] = nil
+                    letGo(of: document, number)
                 }
-            } else if contents[number] == nil {
+            } else if contents[number] == nil || contents[number]?.document != nil {
                 putAwayContentView(of: number)
             }
         }
         follow(layout.setSections(placed))
-        updateDocuments()
+        updateDocuments(measuring: huggedItems.subtracting(earlierHuggedItems))
+    }
+
+    /// Forgets a document whose item is gone or shows another one.
+    private func letGo(of document: MarkdownDocument, _ number: UInt64) {
+        putAwayDocumentView(of: number)
+        documentsWithoutLines.remove(number)
+        configurations[number] = nil
+        if document.scrollView === self {
+            document.scrollView = nil
+            document.storage?.layout.onChange = nil
+        }
     }
 
     /// Takes what the sections hold, and returns them as the core needs them.
@@ -235,12 +243,14 @@ package final class MarkdownScrollView: UIScrollView {
     /// The layout asks for another layout of each item whose width changed. A document does that work
     /// itself, and a view of the app that the scroll view has already measures itself when it gets
     /// its frame.
-    private func updateDocuments() {
+    ///
+    /// - Parameter numbers: The items whose sizes the layout needs also if nothing changed them.
+    private func updateDocuments(measuring numbers: Set<UInt64> = []) {
         guard viewport.width > 0, !contents.isEmpty else {
             return
         }
         let traits = lookTraits
-        var newDocuments: [UInt64] = []
+        var measuredItems = numbers
         collectedShifts = [:]
         for place in layout.items(in: -.infinity ..< .infinity) {
             let number = place.id
@@ -252,17 +262,18 @@ package final class MarkdownScrollView: UIScrollView {
             }
             document.width = place.contentFrame.width
             updateLook(of: document, number, to: configuration ?? self.configuration, in: traits)
-            if let storage = document.storage, storage.layout.onChange == nil {
-                storage.layout.onChange = { [weak self, unowned document] shift in
+            if document.scrollView !== self {
+                document.scrollView = self
+                document.storage?.layout.onChange = { [weak self, unowned document] shift in
                     self?.documentDidChange(document, number, movedBy: shift)
                 }
-                newDocuments.append(number)
+                measuredItems.insert(number)
             }
             layout.setNeedsLayout(documentsWithoutLines.contains(number), of: number)
         }
         var shifts = collectedShifts ?? [:]
         collectedShifts = nil
-        for number in newDocuments {
+        for number in measuredItems {
             shifts[number, default: 0] += 0
         }
         let sizes = shifts.compactMap { number, shift in
