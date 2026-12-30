@@ -52,6 +52,10 @@ internal class ScrollAnchor(private val view: View) {
      */
     private var notedPlace: Int? = null
 
+    /** Whether the screen showed something of the view in the frame before. */
+    var wasShown = false
+        private set
+
     /**
      * How far below the top of the scrolling view the reader read from at the latest [noteReader].
      *
@@ -117,11 +121,13 @@ internal class ScrollAnchor(private val view: View) {
         val parent = scrollingParent()
         notedPlace = parent?.let(::contentTopIn)
         notedInset = parent?.let(::insetOf)
+        wasShown = true
     }
 
     /** Notes that the screen shows nothing of the view. */
     fun forgetReader() {
         notedPlace = null
+        wasShown = false
     }
 
     /**
@@ -231,6 +237,7 @@ internal class ScrollAnchor(private val view: View) {
         shownPlace = null
         notedPlace = null
         notedInset = null
+        wasShown = false
         shift = 0
     }
 

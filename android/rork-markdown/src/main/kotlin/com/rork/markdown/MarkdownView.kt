@@ -1056,11 +1056,29 @@ public class MarkdownView @JvmOverloads constructor(
             followHeight(core)
             return true
         }
+        val isNew = !scrollAnchor.wasShown
         noteReader(core)
-        FirstLayoutTime.use(core::layoutVisible)
-        followHeight(core)
+        val showsOnlyEnd = visible.top > textTop && visible.bottom >= textTop + core.height
+        if (isNew && showsOnlyEnd) {
+            layoutNewEnd(core)
+        } else {
+            FirstLayoutTime.use(core::layoutVisible)
+            followHeight(core)
+        }
         val nextHeight = core.height - scrollAnchor.shift + paddingTop + paddingBottom
         return visible.bottom < min(height, nextHeight) || !isLayoutRequested
+    }
+
+    /**
+     * Lays out the end of a text that comes into view from above, and keeps that end in its place.
+     *
+     * The reader has seen nothing of this text yet, but they read what is below it.
+     */
+    private fun layoutNewEnd(core: CoreDocument) {
+        core.setVisibleArea(visible.top - textTop, visible.height(), core.height)
+        FirstLayoutTime.use(core::layoutVisible)
+        followHeight(core)
+        noteReader(core)
     }
 
     /**

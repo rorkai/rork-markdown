@@ -85,6 +85,27 @@ internal class ScrollingTest {
     }
 
     @Test
+    fun aTextThatComesInFromAboveMovesNothingBelowIt() {
+        for (isList in listOf(false, true)) {
+            val above = viewOf(longText(8))
+            val view = viewOf(longText())
+            TestScreen { it.scrollingViewOf(isList, above, view) }.use { screen ->
+                screen.scrollInto(view, 0)
+                val before = screen.onScreen(view::shownText)
+                screen.frame { screen.scrollView.scrollDown(-500) }
+                val after = screen.onScreen(view::shownText)
+                assertEquals(setOf(500), moves(before, after), "In a list: $isList")
+                screen.onScreen {
+                    assertFalse(above.showsEstimate())
+                    assertTrue(above.shownText().isNotEmpty())
+                }
+                screen.rest()
+                screen.onScreen { assertEquals(after, view.shownText()) }
+            }
+        }
+    }
+
+    @Test
     fun aJumpIntoALongParagraphShowsItInTheSameFrame() {
         val view = viewOf("${longText()}\n\n${"A long paragraph. ".repeat(450)}")
         TestScreen(view).use { screen ->
@@ -1441,6 +1462,24 @@ internal class ScrollingTest {
         onMainThread { document = MarkdownDocument(text).withWorkers(workers) }
         return document
     }
+
+    private fun Context.scrollingViewOf(isList: Boolean, vararg views: View): ViewGroup =
+        if (isList) listOf(*views) else scrollViewOf(*views)
+
+    /** Scrolls until a height of a view is at the top of the scrolling view around it. */
+    private fun TestScreen<ViewGroup>.scrollInto(view: MarkdownView, height: Int) = frame {
+        when (val scrollView = scrollView) {
+            is ListView -> scrollView.setSelectionFromTop(1, -height)
+            else -> scrollView.scrollTo(0, view.top + height)
+        }
+    }
+
+    private fun ViewGroup.scrollDown(distance: Int) =
+        if (this is ListView) scrollListBy(distance) else scrollBy(0, distance)
+
+    /** Returns how far down each text moved that the screen showed both before and after. */
+    private fun moves(before: Map<ByteBuffer, Int>, after: Map<ByteBuffer, Int>): Set<Int> =
+        after.keys.intersect(before.keys).map { after[it]!! - before[it]!! }.toSet()
 
     private fun Context.listOf(vararg views: View): ListView {
         val rows =
