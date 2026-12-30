@@ -550,7 +550,10 @@ fn find_fragment(
 }
 
 /// Writes values until the output runs out, and returns how many values there were.
-fn write_all<T>(values: impl Iterator<Item = T>, out: &mut [MaybeUninit<T>]) -> usize {
+pub(in crate::layout) fn write_all<T>(
+    values: impl Iterator<Item = T>,
+    out: &mut [MaybeUninit<T>],
+) -> usize {
     let mut count = 0;
     for value in values {
         if let Some(slot) = out.get_mut(count) {

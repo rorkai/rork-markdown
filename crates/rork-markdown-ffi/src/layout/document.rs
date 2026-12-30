@@ -9,7 +9,7 @@
 //! an app can call the same document from there. Such a call finds the document in use and returns
 //! `RMD_RECURSIVE_CALL`.
 
-mod places;
+pub(super) mod places;
 mod views;
 
 use std::cell::{Cell, RefCell};
@@ -1393,7 +1393,7 @@ fn read<T>(
 }
 
 /// Writes the result of a call to its output, or returns the status of one that failed.
-fn write<T>(result: Result<T, RmdStatus>, out: &mut T) -> RmdStatus {
+pub(super) fn write<T>(result: Result<T, RmdStatus>, out: &mut T) -> RmdStatus {
     match result {
         Ok(value) => {
             *out = value;

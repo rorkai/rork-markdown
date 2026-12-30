@@ -1,0 +1,631 @@
+//! Where the items of a scrolling collection lie, while they come, go and change their sizes.
+//!
+//! A [`CollectionLayout`] stacks [sections](Section) of items from top to bottom. An item can be a
+//! document or a view of the app. The layout knows only its id, its size and the space around it,
+//! so an app can own its documents, and all items follow the same rules.
+//!
+//! A section is a run of neighboring items in one box, whose background the app can draw. The box
+//! can be narrower than the view and lie at one side of it. A plain list is one section with every
+//! item in it.
+//!
+//! The layout also keeps the reader's place. That place is the end of the content, or an item with
+//! a distance in it, and never an offset. Items above it can therefore come, go and change their
+//! heights, and the view can change its size, while the reader sees the same text. Each call that
+//! can move the content returns how far the host has to move its offset with it.
+//!
+//! # Examples
+//!
+//! ```
+//! use rork_markdown_layout::collection::{
+//!     CollectionLayout, ContentChange, Item, ItemSize, Section, Viewport,
+//! };
+//!
+//! let items = [1, 2, 3, 4].map(|id| Item { id, estimated_height: 100.0, ..Item::default() });
+//! let mut layout = CollectionLayout::new();
+//! let _ = layout.set_viewport(Viewport { width: 400.0, height: 200.0, ..Viewport::default() });
+//! let _ = layout.set_sections([Section { id: 1, items: &items, ..Section::default() }]);
+//! layout.scroll(120.0);
+//!
+//! // The first item gets its height, and the reader goes on with the second one.
+//! let size = ItemSize { height: 130.0, content: ContentChange::Scaled, extent: None };
+//! let change = layout.set_size(1, size);
+//! assert_eq!(change.offset_shift, 30.0);
+//! assert_eq!(layout.offset(), 150.0);
+//! ```
+
+mod section;
+
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
+
+pub use section::{Extent, HorizontalAlignment, Item, Margins, Section, SectionPlace};
+use section::{PlacedItem, PlacedSection};
+
+/// How far in points an offset can be from the end and still count as the end.
+///
+/// Hosts round the offsets of their scroll views to pixels.
+const END_TOLERANCE: f64 = 1.0;
+
+/// What the content of an item did when its height changed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ContentChange {
+    /// The content at the reader's place moved down in the item by this distance, which a document
+    /// reports as its [`anchor_shift`](crate::document::DocumentLayoutChange::anchor_shift).
+    Moved(f64),
+    /// Nothing tells where the content went, as in a view of the app. The same part of the height
+    /// then stays above the reader's place.
+    Scaled,
+}
+
+impl ContentChange {
+    /// Returns how far the reader's place lies below the top of an item after the item changed its
+    /// height.
+    fn distance(self, earlier: f64, earlier_height: f64, height: f64) -> f64 {
+        match self {
+            Self::Moved(shift) if shift.is_finite() => earlier + shift,
+            Self::Moved(_) => earlier,
+            Self::Scaled if earlier <= 0.0 => earlier,
+            Self::Scaled if earlier >= earlier_height => height + (earlier - earlier_height),
+            Self::Scaled => earlier / earlier_height * height,
+        }
+    }
+}
+
+/// A new size of an item.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ItemSize {
+    /// The height without the margins.
+    pub height: f64,
+    /// What the content did.
+    pub content: ContentChange,
+    /// From where to where the content reaches, or `None` when it takes the whole width.
+    ///
+    /// Only a section that [hugs its content](Section::hugs_content) needs it. An extent whose
+    /// edges are not finite numbers in their order counts as `None`.
+    pub extent: Option<Extent>,
+}
+
+/// The part of the scroll view that shows the content.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Viewport {
+    /// The width that the sections and their margins share.
+    pub width: f64,
+    /// The height of the scroll view.
+    pub height: f64,
+    /// How much of its top a bar covers. The reader reads from the lower edge of the bar.
+    pub top_inset: f64,
+    /// How much of its bottom a bar or the keyboard covers.
+    pub bottom_inset: f64,
+    /// Whether the leading edge is the right one.
+    pub is_right_to_left: bool,
+}
+
+/// Where an item lies, without its margins.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ItemPlace {
+    /// The id of the item.
+    pub id: u64,
+    /// The number of items above this one.
+    pub index: usize,
+    /// The id of its section.
+    pub section_id: u64,
+    /// The distance from the left edge of the view.
+    pub left: f64,
+    /// The distance from the top of the content.
+    pub top: f64,
+    /// The width that the box of the section leaves the item.
+    pub width: f64,
+    /// The height.
+    pub height: f64,
+    /// The distance of the content from the left edge of the view.
+    ///
+    /// It differs from `left` in a box that is narrower than it can be. The part of the content that
+    /// its [`Extent`] names then lies between the edges of the item.
+    pub content_left: f64,
+    /// The width to lay out the content at, which is the largest one that the item can have.
+    pub content_width: f64,
+}
+
+/// Where in the view a scroll to an item puts it, together with its margins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ScrollPosition {
+    /// The top of the item is at the top of the part that no bar covers.
+    Top,
+    /// The middle of the item is in the middle of that part.
+    Center,
+    /// The bottom of the item is at the bottom of that part.
+    Bottom,
+}
+
+/// What a call changed for the scroll view.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[must_use = "the scroll view has to follow the content in the same frame"]
+pub struct CollectionLayoutChange {
+    /// How far the offset has to move, so that the reader sees the same content.
+    pub offset_shift: f64,
+    /// The height that the content had before, or `None` when it did not change.
+    pub earlier_height: Option<f64>,
+}
+
+/// What the reader sees at the top of the part that no bar covers.
+#[derive(Clone, Copy, Debug)]
+enum Place {
+    /// The reader follows the end of the content.
+    End,
+    /// The place lies this far below the top of an item, or above it if the distance is negative.
+    Item { id: u64, distance: f64 },
+}
+
+/// The sections and the items of a collection with their places.
+#[derive(Clone, Debug)]
+pub struct CollectionLayout {
+    sections: Vec<PlacedSection>,
+    items: Vec<PlacedItem>,
+    indexes: HashMap<u64, usize>,
+    viewport: Viewport,
+    place: Option<Place>,
+    follows_end: bool,
+    /// Whether the last scroll went up.
+    scrolls_up: bool,
+}
+
+impl Default for CollectionLayout {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CollectionLayout {
+    /// Creates a layout without items, whose reader starts at the top of the first ones.
+    ///
+    /// A reader at the end follows it.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            sections: Vec::new(),
+            items: Vec::new(),
+            indexes: HashMap::new(),
+            viewport: Viewport::default(),
+            place: None,
+            follows_end: true,
+            scrolls_up: false,
+        }
+    }
+
+    /// Returns the height of the content, without the insets.
+    #[must_use]
+    pub fn height(&self) -> f64 {
+        self.sections
+            .last()
+            .map_or(0.0, |section| section.bottom() + section.margins.bottom)
+    }
+
+    /// Returns the offset of the scroll view at the reader's place.
+    ///
+    /// It stops at both ends of the content. The place itself stays where it is, so a content that is
+    /// shorter for a moment brings the reader back to the same text.
+    #[must_use]
+    pub fn offset(&self) -> f64 {
+        let offset = match self.place {
+            None => self.smallest_offset(),
+            Some(Place::End) => self.largest_offset(),
+            Some(Place::Item { id, distance }) => {
+                let top = self.item(id).map_or(0.0, |item| item.top);
+                top + distance - self.viewport.top_inset
+            }
+        };
+        self.between_ends(offset)
+    }
+
+    /// Returns the closest offset between both ends of the content.
+    fn between_ends(&self, offset: f64) -> f64 {
+        offset
+            .min(self.largest_offset())
+            .max(self.smallest_offset())
+    }
+
+    fn smallest_offset(&self) -> f64 {
+        -self.viewport.top_inset
+    }
+
+    fn largest_offset(&self) -> f64 {
+        let end = self.height() + self.viewport.bottom_inset - self.viewport.height;
+        end.max(self.smallest_offset())
+    }
+
+    /// Returns the number of items.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    /// Returns whether the collection has no items.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// Returns where an item lies, or `None` when the collection does not have it.
+    #[must_use]
+    pub fn place(&self, id: u64) -> Option<ItemPlace> {
+        let index = *self.indexes.get(&id)?;
+        Some(self.place_at(index))
+    }
+
+    fn place_at(&self, index: usize) -> ItemPlace {
+        let item = &self.items[index];
+        let section = &self.sections[item.section];
+        let (left, width, content_left) = item.columns(section, self.viewport.is_right_to_left);
+        ItemPlace {
+            id: item.id,
+            index,
+            section_id: section.id(),
+            left,
+            top: item.top,
+            width,
+            height: item.height,
+            content_left,
+            content_width: item.content_width,
+        }
+    }
+
+    fn item(&self, id: u64) -> Option<&PlacedItem> {
+        self.indexes.get(&id).map(|&index| &self.items[index])
+    }
+
+    /// Returns the items that lie in some heights, from top to bottom.
+    pub fn items_in(&self, heights: Range<f64>) -> impl Iterator<Item = ItemPlace> {
+        let first = self
+            .items
+            .partition_point(|item| item.bottom() <= heights.start || heights.is_empty());
+        (first..self.items.len())
+            .map(|index| self.place_at(index))
+            .take_while(move |place| place.top < heights.end)
+    }
+
+    /// Returns the sections whose boxes lie in some heights, from top to bottom.
+    ///
+    /// A host draws their backgrounds behind the items.
+    pub fn sections_in(&self, heights: Range<f64>) -> impl Iterator<Item = SectionPlace> {
+        let first = self
+            .sections
+            .partition_point(|section| section.bottom() <= heights.start || heights.is_empty());
+        self.sections[first..]
+            .iter()
+            .enumerate()
+            .take_while(move |(_, section)| section.top < heights.end)
+            .map(move |(index, section)| section.place(first + index))
+    }
+
+    /// Returns the index of the first item that ends below a height.
+    fn first_below(&self, height: f64) -> usize {
+        self.items.partition_point(|item| item.bottom() <= height)
+    }
+
+    /// Returns the heights that no bar covers, at the reader's place.
+    fn visible(&self) -> Range<f64> {
+        let offset = self.offset();
+        let bottom = offset + self.viewport.height - self.viewport.bottom_inset;
+        offset + self.viewport.top_inset..bottom
+    }
+
+    /// Returns the offset that shows an item, as far as the ends of the content allow it.
+    ///
+    /// Items on the way get their heights while the view scrolls there, so an animation asks again
+    /// in each frame.
+    #[must_use]
+    pub fn offset_of(&self, id: u64, position: ScrollPosition) -> Option<f64> {
+        let item = self.item(id)?.outer_heights();
+        let Viewport {
+            height,
+            top_inset,
+            bottom_inset,
+            ..
+        } = self.viewport;
+        let offset = match position {
+            ScrollPosition::Top => item.start - top_inset,
+            ScrollPosition::Center => {
+                f64::midpoint(item.start, item.end) - (height + top_inset - bottom_inset) / 2.0
+            }
+            ScrollPosition::Bottom => item.end + bottom_inset - height,
+        };
+        Some(self.between_ends(offset))
+    }
+
+    /// Takes the sections with their items in their order.
+    ///
+    /// Items that the collection had before keep their sizes, also in another section. A section
+    /// without items takes no space. A section whose id comes again is left out with its items, and
+    /// so is an item whose id comes again. An estimated height that is not a finite number from 0 on
+    /// counts as 0. If the item at the reader's place is gone, the reader goes on with the next one
+    /// that is still there, or at the end of the content without one.
+    pub fn set_sections<'a>(
+        &mut self,
+        sections: impl IntoIterator<Item = Section<'a>>,
+    ) -> CollectionLayoutChange {
+        let earlier = self.state();
+        let earlier_items = std::mem::take(&mut self.items);
+        let earlier_indexes = std::mem::take(&mut self.indexes);
+        self.sections.clear();
+        let mut section_ids = HashSet::new();
+        for section in sections {
+            if !section_ids.insert(section.id) {
+                continue;
+            }
+            let first = self.items.len();
+            for item in section.items {
+                let Entry::Vacant(index) = self.indexes.entry(item.id) else {
+                    continue;
+                };
+                index.insert(self.items.len());
+                let placed = PlacedItem::new(item, self.sections.len());
+                let known = earlier_indexes.get(&item.id);
+                self.items.push(
+                    known.map_or(placed, |&index| placed.with_size_of(&earlier_items[index])),
+                );
+            }
+            if first < self.items.len() {
+                let items = first..self.items.len();
+                self.sections.push(PlacedSection::new(&section, items));
+            }
+        }
+        self.fit_sections();
+        self.stack(0);
+        if let Some(Place::Item { id, .. }) = self.place
+            && !self.indexes.contains_key(&id)
+        {
+            let index = earlier_indexes.get(&id).copied().unwrap_or(0);
+            let next = earlier_items[index..]
+                .iter()
+                .find(|item| self.indexes.contains_key(&item.id));
+            self.place = match next {
+                Some(item) => Some(Place::Item {
+                    id: item.id,
+                    distance: 0.0,
+                }),
+                None => self.place_of(self.largest_offset()),
+            };
+        }
+        if self.place.is_none() && !self.items.is_empty() {
+            self.place = self.place_of(self.smallest_offset());
+        }
+        self.change_since(earlier)
+    }
+
+    /// Gives an item another size.
+    ///
+    /// The call changes nothing when the collection does not have the item or when the height is not
+    /// a finite number from 0 on.
+    pub fn set_size(&mut self, id: u64, size: ItemSize) -> CollectionLayoutChange {
+        self.set_sizes([(id, size)])
+    }
+
+    /// Gives several items other sizes at once, for example after the scroll view got another
+    /// width.
+    ///
+    /// The call leaves out each item that [`set_size`](Self::set_size) would not change.
+    pub fn set_sizes(
+        &mut self,
+        sizes: impl IntoIterator<Item = (u64, ItemSize)>,
+    ) -> CollectionLayoutChange {
+        let earlier = self.state();
+        let mut first = self.items.len();
+        let mut changed_sections = BTreeSet::new();
+        for (id, size) in sizes {
+            let Some(&index) = self.indexes.get(&id).filter(|_| is_length(size.height)) else {
+                continue;
+            };
+            let item = &mut self.items[index];
+            let earlier_height = item.height;
+            item.set_size(&size);
+            changed_sections.insert(item.section);
+            if earlier_height.total_cmp(&size.height).is_ne() {
+                first = first.min(index);
+            }
+            if let Some(Place::Item {
+                id: place,
+                distance,
+            }) = &mut self.place
+                && *place == id
+            {
+                *distance = size
+                    .content
+                    .distance(*distance, earlier_height, size.height);
+            }
+        }
+        for section in changed_sections {
+            self.sections[section].fit(&self.items, &self.viewport);
+        }
+        self.stack(first);
+        self.change_since(earlier)
+    }
+
+    /// Takes another size of the scroll view, for example when the phone turns or the keyboard moves.
+    ///
+    /// The reader's place stays, and a reader at the end stays there. An item whose content gets
+    /// another width waits for a layout again and keeps its height until then.
+    pub fn set_viewport(&mut self, viewport: Viewport) -> CollectionLayoutChange {
+        let earlier = self.state();
+        let viewport = Viewport {
+            width: length(viewport.width),
+            height: length(viewport.height),
+            top_inset: length(viewport.top_inset),
+            bottom_inset: length(viewport.bottom_inset),
+            is_right_to_left: viewport.is_right_to_left,
+        };
+        let earlier_viewport = std::mem::replace(&mut self.viewport, viewport);
+        let has_other_columns = earlier_viewport.width.total_cmp(&viewport.width).is_ne()
+            || earlier_viewport.is_right_to_left != viewport.is_right_to_left;
+        if has_other_columns {
+            self.fit_sections();
+        }
+        self.change_since(earlier)
+    }
+
+    /// Takes the offset after a scroll by the reader or the app, which chooses another place.
+    ///
+    /// The host does not call this for the moves that the layout asked for. An offset past an end of
+    /// the content, as in a bounce, chooses the place at that end. An offset that is not a finite
+    /// number leaves the place as it is.
+    pub fn scroll(&mut self, offset: f64) {
+        if !offset.is_finite() {
+            return;
+        }
+        let earlier = self.offset();
+        if offset < earlier {
+            self.scrolls_up = true;
+        } else if offset > earlier {
+            self.scrolls_up = false;
+        }
+        self.place = self.place_of(offset);
+    }
+
+    /// Sets whether a reader at the end follows new content there.
+    ///
+    /// A host turns it off while a finger holds the content.
+    pub fn set_follows_end(&mut self, follows_end: bool) {
+        if self.follows_end == follows_end {
+            return;
+        }
+        let offset = self.offset();
+        self.follows_end = follows_end;
+        if follows_end || matches!(self.place, Some(Place::End)) {
+            self.place = self.place_of(offset);
+        }
+    }
+
+    /// Returns what the reader sees at an offset, or `None` without items.
+    fn place_of(&self, offset: f64) -> Option<Place> {
+        let last = self.items.len().checked_sub(1)?;
+        let offset = self.between_ends(offset);
+        if self.follows_end && offset >= self.largest_offset() - END_TOLERANCE {
+            return Some(Place::End);
+        }
+        let place = offset + self.viewport.top_inset;
+        let index = if place > 0.0 {
+            self.first_below(place).min(last)
+        } else {
+            0
+        };
+        let item = &self.items[index];
+        Some(Place::Item {
+            id: item.id,
+            distance: place - item.top,
+        })
+    }
+
+    /// Records whether an item waits for a layout, which a new item does.
+    pub fn set_needs_layout(&mut self, id: u64, needs_layout: bool) {
+        if let Some(&index) = self.indexes.get(&id) {
+            self.items[index].needs_layout = needs_layout;
+        }
+    }
+
+    /// Returns the item to lay out next, or `None` when none within `reach` of the visible heights
+    /// waits for a layout.
+    ///
+    /// Items on the screen come first, from top to bottom. The others follow by their distance, and
+    /// one that the reader scrolls away from counts as twice as far.
+    #[must_use]
+    pub fn next_item(&self, reach: f64) -> Option<ItemPlace> {
+        let visible = self.visible();
+        let middle = self.first_below(visible.start);
+        let is_within = |item: &PlacedItem| item.distance(&visible) <= reach;
+        let below = self.items[middle..]
+            .iter()
+            .take_while(|item| is_within(item))
+            .position(|item| item.needs_layout)
+            .map(|index| middle + index);
+        let above = self.items[..middle]
+            .iter()
+            .rev()
+            .take_while(|item| is_within(item))
+            .position(|item| item.needs_layout)
+            .map(|index| middle - 1 - index);
+        let cost = |index: usize, is_behind: bool| {
+            self.items[index].distance(&visible) * if is_behind { 2.0 } else { 1.0 }
+        };
+        let index = match (above, below) {
+            (Some(above), Some(below)) => {
+                if cost(above, !self.scrolls_up) < cost(below, self.scrolls_up) {
+                    above
+                } else {
+                    below
+                }
+            }
+            (above, below) => above.or(below)?,
+        };
+        Some(self.place_at(index))
+    }
+
+    /// Returns the items farther than `reach` from the visible heights that have a layout.
+    ///
+    /// A host can free their layouts and call [`set_needs_layout`](Self::set_needs_layout). They keep
+    /// their heights.
+    pub fn far_items(&self, reach: f64) -> impl Iterator<Item = ItemPlace> {
+        let visible = self.visible();
+        let is_far = move |item: &PlacedItem| !item.needs_layout && item.distance(&visible) > reach;
+        (0..self.items.len())
+            .filter(move |&index| is_far(&self.items[index]))
+            .map(|index| self.place_at(index))
+    }
+
+    /// Gives every item the width of its content and every section its box.
+    fn fit_sections(&mut self) {
+        for section in &mut self.sections {
+            section.set_content_widths(&mut self.items, &self.viewport);
+            section.fit(&self.items, &self.viewport);
+        }
+    }
+
+    /// Puts the items from one on, and the boxes around them, below each other.
+    fn stack(&mut self, first: usize) {
+        let Some(item) = self.items.get(first) else {
+            return;
+        };
+        let first_section = item.section;
+        let mut top = match first_section.checked_sub(1) {
+            Some(above) => self.sections[above].bottom() + self.sections[above].margins.bottom,
+            None => 0.0,
+        };
+        for section in &mut self.sections[first_section..] {
+            section.top = top + section.margins.top;
+            let start = section.items.start.max(first);
+            top = if start > section.items.start {
+                self.items[start - 1].outer_heights().end
+            } else {
+                section.top
+            };
+            for item in &mut self.items[start..section.items.end] {
+                item.top = top + item.margins.top;
+                top = item.outer_heights().end;
+            }
+            section.height = top - section.top;
+            top += section.margins.bottom;
+        }
+    }
+
+    fn state(&self) -> (f64, f64) {
+        (self.offset(), self.height())
+    }
+
+    fn change_since(&self, (offset, height): (f64, f64)) -> CollectionLayoutChange {
+        CollectionLayoutChange {
+            offset_shift: self.offset() - offset,
+            earlier_height: height.total_cmp(&self.height()).is_ne().then_some(height),
+        }
+    }
+}
+
+fn is_length(length: f64) -> bool {
+    length.is_finite() && length >= 0.0
+}
+
+/// Returns a length, or 0 for a number that is none.
+fn length(length: f64) -> f64 {
+    if is_length(length) { length } else { 0.0 }
+}
+
+#[cfg(test)]
+mod tests;
