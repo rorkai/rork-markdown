@@ -206,6 +206,10 @@ internal class TextNodesTest {
                 assertEquals(0, screen.onScreen { view.offset(view.cards.single()) })
                 screen.waitUntil { screen.onScreen { view.offset(view.cards.single()) } != 0 }
                 assertShows(cells.last())
+                val much = "New\n\n".repeat(20_000)
+                screen.onScreen { view.document!!.text = much + view.document!!.text }
+                val far = { view.document!!.core.places(0, Int.MAX_VALUE).cards.singleOrNull() }
+                screen.waitUntil { screen.onScreen { far()?.let(view::offset) ?: 0 } != 0 }
             }
         }
     }

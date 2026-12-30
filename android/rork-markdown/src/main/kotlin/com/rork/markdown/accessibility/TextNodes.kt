@@ -63,8 +63,8 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     /** The number of the stop that the screen reader knows to have the focus. */
     private var reportedFocus: Int? = null
 
-    /** Whether the tables are back at their starts, so that the cell with the focus can be hidden. */
-    private var hasTablesAtStart = false
+    /** Whether the table of the cell with the focus still has to scroll to it. */
+    private var isScrollWaiting = false
 
     /** The number of the stop under the finger of a reader who explores the screen. */
     private var hovered: Int? = null
@@ -110,7 +110,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
 
     /** Notes that another text takes the place of this one, with its tables at their starts. */
     fun startOver() {
-        hasTablesAtStart = true
+        isScrollWaiting = true
     }
 
     /**
@@ -229,8 +229,8 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         if (focused != null) stops()
         val focused = focused
         val isChecked = focused?.let(::stop)?.isChecked
-        if (focused != null && (focused != reportedFocus || hasTablesAtStart)) scrollTable(focused)
-        hasTablesAtStart = false
+        if (focused != reportedFocus) isScrollWaiting = true
+        if (focused != null && isScrollWaiting) isScrollWaiting = !scrollTable(focused)
         val (earlierFocus, earlierCheck) = reportedFocus to reportedCheck
         reportedFocus = focused
         reportedCheck = isChecked
@@ -442,7 +442,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         focused = number
         reportedFocus = number
         reportedCheck = stop(number)?.isChecked
-        scrollTable(number)
+        isScrollWaiting = !scrollTable(number)
         send(number, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
         return true
     }
@@ -500,10 +500,14 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         return true
     }
 
-    /** Scrolls the table of a cell as little as it takes to show the cell. */
-    private fun scrollTable(number: Int) {
-        val card = place(number)?.card ?: return
-        val frame = stopPlace(number)?.frame ?: return
+    /**
+     * Scrolls the table of a cell as little as it takes to show the cell, and returns whether the
+     * text of the stop has the layout that this needs.
+     */
+    private fun scrollTable(number: Int): Boolean {
+        val place = place(number)?.takeIf { it.isLaidOut } ?: return false
+        val card = place.card ?: return true
+        val frame = stopPlace(number)?.frame ?: return false
         val offset = view.offset(card)
         val atLeft = frame.left - card.frame.left.toInt()
         val atRight = frame.right - card.frame.right.toInt()
@@ -515,6 +519,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
                 else -> atLeft
             }
         if (shown != offset) view.scroll(card, shown.coerceIn(card.offsets))
+        return true
     }
 
     /** Goes to the next or the previous letter, word or paragraph of a stop, and has it read. */
