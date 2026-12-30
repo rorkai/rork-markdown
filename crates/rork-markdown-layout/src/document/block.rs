@@ -259,14 +259,12 @@ impl<T> Block<T> {
         self.id & PLAIN_TEXT_PART != 0
     }
 
-    /// Returns whether the block has a thematic break and no layout yet, which then tells how wide
-    /// the block is.
+    /// Returns whether the block has a thematic break without a layout, which would tell how wide the
+    /// block is.
     pub(super) fn waits_for_thematic_break(&self) -> bool {
         let is_break = |record: &Record| record.kind == RecordKind::ThematicBreak;
-        let elements = self.elements.items().iter();
-        self.fragments.is_empty()
-            && !self.is_plain_text()
-            && elements.flat_map(|element| &element.records).any(is_break)
+        let elements = self.elements.items().iter().skip(self.fragments_end());
+        !self.is_plain_text() && elements.flat_map(|element| &element.records).any(is_break)
     }
 
     /// Returns whether a view of the app shows the block in place of its fragments, which it then

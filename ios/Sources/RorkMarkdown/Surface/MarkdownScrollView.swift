@@ -194,7 +194,8 @@ package final class MarkdownScrollView: UIScrollView {
 
     /// Takes the documents of new items, also from another list that has them.
     ///
-    /// A document that another list took in the meantime stays there, although an item still has it.
+    /// A document that another list took in the meantime stays there. An item that still has it keeps
+    /// its height and shows nothing.
     private func takeDocuments(replacing earlier: [UInt64: Item]) {
         for (number, item) in items {
             guard let document = item.content.document, document.scrollView !== self,
@@ -202,8 +203,16 @@ package final class MarkdownScrollView: UIScrollView {
             else {
                 continue
             }
+            document.scrollView?.giveUp(document)
             document.scrollView = self
             newDocuments.insert(number)
+        }
+    }
+
+    /// Leaves a document to another list.
+    private func giveUp(_ document: MarkdownDocument) {
+        for (number, item) in items where item.content.document === document {
+            letGo(of: document, number)
         }
     }
 
@@ -549,7 +558,7 @@ package final class MarkdownScrollView: UIScrollView {
                 putAwayContentView(of: place.id)
             }
         }
-        while let place = places.first(where: { !hasView($0.id) }) {
+        while let place = places.first(where: { needsView($0.id) }) {
             showView(of: place.id)
             places = layout.items(in: bounds.minY..<bounds.maxY)
         }
@@ -615,8 +624,11 @@ package final class MarkdownScrollView: UIScrollView {
         return container
     }
 
-    private func hasView(_ number: UInt64) -> Bool {
-        documentViews[number] != nil || contentViews[number] != nil
+    private func needsView(_ number: UInt64) -> Bool {
+        if let document = items[number]?.content.document {
+            return documentViews[number] == nil && document.scrollView === self
+        }
+        return contentViews[number] == nil
     }
 
     private func showView(of number: UInt64) {
