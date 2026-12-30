@@ -1,6 +1,7 @@
 package com.example.markdown.demo
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -108,6 +109,7 @@ class DemoActivity : Activity() {
                     isStyled = !isStyled
                     showStyle()
                 },
+                R.string.compose to { startActivity(Intent(this, ComposeActivity::class.java)) },
             )
         for ((title, action) in actions) {
             val button = Button(this)
@@ -130,7 +132,7 @@ class DemoActivity : Activity() {
     }
 
     private fun showStyle() {
-        view.style = if (isStyled) magazineStyle(this) else MarkdownStyle {}
+        view.style = if (isStyled) magazineStyle(this) else MarkdownStyle.DEFAULT
     }
 
     private fun stream(sample: Sample) {

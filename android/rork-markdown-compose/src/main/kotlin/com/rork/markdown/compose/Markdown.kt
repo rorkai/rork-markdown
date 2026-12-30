@@ -1,0 +1,188 @@
+package com.rork.markdown.compose
+
+import android.net.Uri
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.AndroidUriHandler
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.viewinterop.AndroidView
+import com.rork.markdown.InternalMarkdownApi
+import com.rork.markdown.MarkdownDocument
+import com.rork.markdown.MarkdownImage
+import com.rork.markdown.MarkdownImageLoader
+import com.rork.markdown.MarkdownStyle
+import com.rork.markdown.MarkdownTask
+import com.rork.markdown.MarkdownView
+
+/**
+ * Shows a Markdown document, whose text can still arrive.
+ *
+ * The app holds the document, for example in a `ViewModel`. When the text changes, the composable
+ * follows it without another composition. It takes the whole width that it gets and the height of
+ * its text, and it does not scroll, so an app puts a long text into a scrolling layout.
+ *
+ * ```kotlin
+ * val color = MaterialTheme.colorScheme.onSurface.toArgb()
+ * val style = remember(color) { MarkdownStyle { text.color = color } }
+ *
+ * LazyColumn {
+ *     items(notes, key = { it.id }) { note ->
+ *         Markdown(note.document, Modifier.padding(horizontal = 16.dp), style)
+ *     }
+ * }
+ * ```
+ *
+ * It does not know the colors of a `MaterialTheme`. Without a color in the [style], they come from
+ * the Android theme of the activity, as [MarkdownView] describes, and that theme can be light while
+ * the app is dark.
+ *
+ * In a scrolling layout of Compose, the text on the screen can still jump when text above it gets
+ * its exact height. In a list with `reverseLayout`, new text also moves it, and after a turn of the
+ * screen the reader sees another line. A `RecyclerView` with a [MarkdownView] in each row does not
+ * have these limits.
+ *
+ * On Android 10 and 11 the composable takes the room that the text needs and stays empty for now,
+ * as a [MarkdownView] does.
+ *
+ * When the composable leaves the composition or shows another document, it frees the laid-out lines
+ * of this one with [MarkdownDocument.discardContentIfPossible]. One composable or view at a time
+ * shows a document.
+ *
+ * @param document The text, which another composable can show later. It must not be closed.
+ * @param style The typefaces, sizes, colors and spacing of the text. An app keeps the same style
+ *   with `remember`, because each new one that differs causes another layout.
+ * @param isTextSelectable Whether the reader can select and copy the text.
+ * @param imageLoader Loads the images, or `null` to show their alternative texts.
+ * @param onLinkClick Runs first when the reader taps a link, and returns whether the app handled
+ *   it. If not, an address that is relative or starts with `file:` or `content:` does nothing, and
+ *   any other goes to the `LocalUriHandler` of the app. If that handler throws an
+ *   [IllegalArgumentException], the tap does nothing. In place of an [AndroidUriHandler], which is
+ *   the default of Compose, the link opens as in a [MarkdownView].
+ * @param onTaskClick Runs when the reader taps the box of a task, or `null` for boxes that do not
+ *   react. The app changes the text itself, for example with [MarkdownTask.toggleIn].
+ * @param onImageClick Runs when the reader taps an image that is in no link.
+ */
+@Composable
+public fun Markdown(
+    document: MarkdownDocument,
+    modifier: Modifier = Modifier,
+    style: MarkdownStyle = MarkdownStyle.DEFAULT,
+    isTextSelectable: Boolean = true,
+    imageLoader: MarkdownImageLoader? = null,
+    onLinkClick: ((Uri) -> Boolean)? = null,
+    onTaskClick: ((MarkdownTask) -> Unit)? = null,
+    onImageClick: ((MarkdownImage) -> Unit)? = null,
+) {
+    val linkOpener = LocalUriHandler.current.linkOpener()
+    AndroidView(
+        factory = { context -> MarkdownView(context) },
+        modifier = modifier,
+        onReset = MarkdownView::letGoOfDocument,
+        onRelease = MarkdownView::letGoOfDocument,
+        update = { view ->
+            if (view.document !== document) view.letGoOfDocument()
+            view.style = style
+            view.isTextSelectable = isTextSelectable
+            view.imageLoader = imageLoader
+            view.openLinksWith(linkOpener)
+            view.setOnLinkClickListener(onLinkClick?.let { { _, uri -> it(uri) } })
+            view.setOnTaskClickListener(onTaskClick?.let { { _, task -> it(task) } })
+            view.setOnImageClickListener(onImageClick?.let { { _, image -> it(image) } })
+            view.document = document
+        },
+    )
+}
+
+/**
+ * Shows a Markdown text, which can still grow.
+ *
+ * This suits a screen with one text. The composable reads the text again whenever it comes back
+ * into the composition, so a long list uses the variant with a [MarkdownDocument] instead. That one
+ * also keeps the text while the screen turns.
+ *
+ * ```kotlin
+ * Markdown(note.text, isComplete = note.isComplete)
+ * ```
+ *
+ * In a preview of Android Studio, which cannot run the library, it shows the source of the text. On
+ * Android 10 and 11 it stays empty for now, as the other variant does.
+ *
+ * @param text The whole text so far. If it starts with the text before and that one was not
+ *   complete, only what is new is read and laid out.
+ * @param isComplete Whether the text is final. Until then, its end can stay hidden for a moment,
+ *   because the next characters can change what it means.
+ * @param style The typefaces, sizes, colors and spacing of the text. An app keeps the same style
+ *   with `remember`, because each new one that differs causes another layout.
+ * @param isTextSelectable Whether the reader can select and copy the text.
+ * @param imageLoader Loads the images, or `null` to show their alternative texts.
+ * @param onLinkClick Runs when the reader taps a link, and returns whether the app handled it. The
+ *   other variant describes what happens to a link that it did not handle.
+ * @param onTaskClick Runs when the reader taps the box of a task, or `null` for boxes that do not
+ *   react. The app changes the text itself, for example with [MarkdownTask.toggleIn].
+ * @param onImageClick Runs when the reader taps an image that is in no link.
+ */
+@Composable
+public fun Markdown(
+    text: String,
+    modifier: Modifier = Modifier,
+    isComplete: Boolean = true,
+    style: MarkdownStyle = MarkdownStyle.DEFAULT,
+    isTextSelectable: Boolean = true,
+    imageLoader: MarkdownImageLoader? = null,
+    onLinkClick: ((Uri) -> Boolean)? = null,
+    onTaskClick: ((MarkdownTask) -> Unit)? = null,
+    onImageClick: ((MarkdownImage) -> Unit)? = null,
+) {
+    if (LocalInspectionMode.current) {
+        BasicText(text, modifier)
+        return
+    }
+    val content = remember { TextContent() }
+    SideEffect { content.show(text, isComplete) }
+    Markdown(
+        document = content.document,
+        modifier = modifier,
+        style = style,
+        isTextSelectable = isTextSelectable,
+        imageLoader = imageLoader,
+        onLinkClick = onLinkClick,
+        onTaskClick = onTaskClick,
+        onImageClick = onImageClick,
+    )
+}
+
+/** Takes the document away from a view that no longer shows it, and frees its lines. */
+private fun MarkdownView.letGoOfDocument() {
+    val shown = document
+    document = null
+    shown?.discardContentIfPossible()
+}
+
+/**
+ * Returns what opens links in place of the view, or `null` when the app did not replace the handler
+ * of Compose.
+ *
+ * That handler also reaches activities that take no links from web pages, and it lets exceptions
+ * through that Android throws for an address. The view is stricter, so it opens these links itself.
+ */
+@Composable
+private fun UriHandler.linkOpener(): ((Uri) -> Unit)? =
+    if (this is AndroidUriHandler) null else remember(this) { { uri -> openIfPossible(uri) } }
+
+/** Opens an address, or does nothing if the handler finds no app for it. */
+private fun UriHandler.openIfPossible(uri: Uri) {
+    try {
+        openUri(uri.toString())
+    } catch (_: IllegalArgumentException) {
+    }
+}
+
+@OptIn(InternalMarkdownApi::class)
+private fun MarkdownView.openLinksWith(opener: ((Uri) -> Unit)?) {
+    linkOpener = opener
+}

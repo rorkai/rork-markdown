@@ -15,17 +15,22 @@ internal fun Context.activity(): Activity? =
         .firstNotNullOfOrNull { it as? Activity }
 
 /**
- * Opens a link in the app that the reader uses for its address, or does nothing without one and for
+ * Returns the address of a link if a web page could open it, or `null` for any other.
+ *
+ * Whoever writes the text chooses the address. Nothing opens a relative address, and Android lets no
+ * app pass on that of a file. A `content:` address does not open either, because Android would first
+ * wait on the main thread for the app that it names.
+ */
+internal fun Uri.webAddress(): Uri? =
+    normalizeScheme().takeUnless { it.isRelative || it.scheme in LOCAL_SCHEMES }
+
+/**
+ * Opens a [webAddress] in the app that the reader uses for it, or does nothing without one and for
  * an address that is too long for Android to pass on.
  *
- * Whoever writes the text chooses the address, so it only reaches activities that take links from
- * a web page. Nothing opens a relative address, and Android lets no app pass on that of a file. A
- * `content:` address does not open either, because Android would first wait on the main thread for
- * the app that it names.
+ * It only reaches activities that take links from a web page.
  */
-internal fun Context.openLink(uri: Uri) {
-    val address = uri.normalizeScheme()
-    if (address.isRelative || address.scheme in LOCAL_SCHEMES) return
+internal fun Context.openLink(address: Uri) {
     val intent =
         Intent(Intent.ACTION_VIEW, address)
             .addCategory(Intent.CATEGORY_BROWSABLE)
