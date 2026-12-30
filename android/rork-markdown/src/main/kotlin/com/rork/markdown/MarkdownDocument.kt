@@ -93,7 +93,11 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
 
     init {
         checkMainThread()
-        core = CoreDocument { view.get()?.onLayoutChanged() }
+        core =
+            CoreDocument(
+                beforeLayoutChange = { view.get()?.beforeLayoutChange() },
+                onLayoutChanged = { view.get()?.onLayoutChanged() },
+            )
         append(text)
     }
 
@@ -232,7 +236,10 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
         val earlier = view.get()
         view = WeakReference(next)
         earlier?.document = null
-        if (next.document === this) core.setImageLoader(next.imageLoader)
+        if (next.document === this) {
+            core.setImageLoader(next.imageLoader)
+            core.highlighting.setHighlighter(next.codeHighlighter)
+        }
     }
 
     /** Notes that a view shows the document no longer, unless another one does already. */

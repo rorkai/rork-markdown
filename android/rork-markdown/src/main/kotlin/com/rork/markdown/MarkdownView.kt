@@ -116,7 +116,8 @@ import kotlin.math.min
  *
  * The row above a block of code names its language, such as "JavaScript" for `js`, and has a button
  * that copies the code. After a tap, the button shows a check mark for a while. A style leaves the
- * row out when [MarkdownStyle.CodeBlockStyle.isHeaderVisible] is `false` in it.
+ * row out when [MarkdownStyle.CodeBlockStyle.isHeaderVisible] is `false` in it. The code has one
+ * color until the app sets a [codeHighlighter].
  *
  * A reader selects text with a long press or a double tap and copies it with its formatting, as in
  * a `TextView`. An app turns that off with [isTextSelectable].
@@ -299,6 +300,27 @@ public class MarkdownView @JvmOverloads constructor(
             documentImages.clear()
             if (document?.core?.setImageLoader(field) == true) onTextChanged()
             invalidate()
+        }
+
+    /**
+     * Colors the blocks of code by their syntax, or `null` to show them in the color of the [style],
+     * as at first.
+     *
+     * The colors come a moment after the code, because the highlighter runs on another thread. A
+     * highlighter that equals the one before changes nothing. With another one, the code keeps its
+     * colors until the new ones are there. The document keeps them for the next view that has an equal
+     * highlighter.
+     */
+    public var codeHighlighter: MarkdownCodeHighlighter? = null
+        get() {
+            checkMainThread()
+            return field
+        }
+        set(value) {
+            checkMainThread()
+            if (value == field) return
+            field = value
+            if (document?.core?.highlighting?.setHighlighter(field) == true) onTextChanged()
         }
 
     /**
@@ -542,6 +564,27 @@ public class MarkdownView @JvmOverloads constructor(
         if (!isAttachedToWindow) isMeasured = false
         if (!isAttachedToWindow || core.needsFirstLayout) requestLayout()
         onLayoutChanged()
+    }
+
+    /**
+     * Tells the core what the reader sees now, before the workers give the text other heights.
+     *
+     * The view can have moved since it prepared the latest frame, because the app scrolled, or
+     * because Compose moves its content only while the window draws. The core would otherwise keep a
+     * line in its place that the reader has already left.
+     *
+     * A text that did not show yet keeps the line that it has, and so does one that still has to get
+     * back to its line.
+     */
+    internal fun beforeLayoutChange() {
+        val document = document ?: return
+        if (document.earlierStart != null || !scrollAnchor.wasShown) return
+        if (!isShown || !scrollAnchor.isPlaced || contentWidth(width) <= 0) return
+        if (getLocalVisibleRect(visible)) {
+            showVisiblePart(document.core)
+        } else {
+            hideText(document.core)
+        }
     }
 
     /** Shows what changed in the layout of the document, in the next frame. */
@@ -1342,10 +1385,9 @@ public class MarkdownView @JvmOverloads constructor(
     private fun layoutVisibleText(core: CoreDocument): Boolean {
         measureNewDocument(core)
         if (!getLocalVisibleRect(visible)) {
-            val isAbove = scrollAnchor.isAboveScreen()
-            if (!isAbove) scrollAnchor.dropShift()
+            if (!scrollAnchor.isAboveScreen()) scrollAnchor.dropShift()
             scrollAnchor.forgetReader()
-            core.setVisibleArea(if (isAbove) core.height else 0, rootView.height)
+            hideText(core)
             followHeight(core)
             return true
         }
@@ -1436,9 +1478,20 @@ public class MarkdownView @JvmOverloads constructor(
 
     /** Notes which text the reader sees, for the [visible] part of the view. */
     private fun noteReader(core: CoreDocument) {
+        scrollAnchor.noteReader(scrollAnchor.readerTop(visible.top) - paddingTop)
+        showVisiblePart(core)
+    }
+
+    /** Tells the core that the screen shows the [visible] part of the view. */
+    private fun showVisiblePart(core: CoreDocument) {
         val readerTop = scrollAnchor.readerTop(visible.top)
-        scrollAnchor.noteReader(readerTop - paddingTop)
         core.setVisibleArea(visible.top - textTop, visible.height(), readerTop - textTop)
+    }
+
+    /** Tells the core that the screen shows nothing of the text, which is above or below it. */
+    private fun hideText(core: CoreDocument) {
+        val readerTop = if (scrollAnchor.isAboveScreen()) core.height else 0
+        core.setVisibleArea(readerTop, rootView.height)
     }
 
     /** Returns whether the view needs another layout, because its [visible] part shows its start. */

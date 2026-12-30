@@ -1,12 +1,14 @@
 //! The layout of the elements of a document in a style and in the fonts of the system.
 
 use std::any::Any;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use rork_markdown_core::RecordKind;
-use rork_markdown_layout::block_text::{self, Bounds, ImageRequest, MeasuredLine};
+use rork_markdown_layout::block_text::{self, Bounds, CodeColor, ImageRequest, MeasuredLine};
+use rork_markdown_layout::code_highlights::colors_of_element;
 use rork_markdown_layout::content::TextElement;
 use rork_markdown_layout::document::{
     CardInsets, DocumentStyle, ElementRequest, FragmentMetrics, TouchTargets, Touchable,
@@ -91,8 +93,17 @@ pub struct Elements {
     style_fonts: StyleFonts,
     /// The columns of the table whose row was laid out last, which its rows share.
     columns: Option<Arc<TableColumns>>,
+    code_colors: CodeColors,
+    /// The colors of the element that is laid out.
+    element_colors: Vec<CodeColor>,
     stop: Stop,
 }
+
+/// The colors that the highlighter of the app gave the blocks of code, by the ids of the blocks and
+/// the numbers that tell them apart from earlier ones with the same id.
+///
+/// A job shares them with its document.
+pub type CodeColors = Arc<HashMap<(u64, u64), Arc<[CodeColor]>>>;
 
 /// Finds the fonts that a text needs while it is built.
 ///
@@ -159,6 +170,8 @@ impl Elements {
                 images,
             },
             columns: None,
+            code_colors: CodeColors::default(),
+            element_colors: Vec::new(),
             stop: Stop::Never,
         })
     }
@@ -166,6 +179,21 @@ impl Elements {
     /// Sets when a layout stops that no frame needs whole.
     pub fn set_stop(&mut self, stop: Stop) {
         self.stop = stop;
+    }
+
+    /// Returns the colors that the code has now.
+    pub const fn code_colors(&self) -> &CodeColors {
+        &self.code_colors
+    }
+
+    /// Lays out code in other colors from now on.
+    pub fn set_code_colors(&mut self, colors: CodeColors) {
+        self.code_colors = colors;
+    }
+
+    /// Returns the colors for a change, which a job that runs does not see.
+    pub fn code_colors_mut(&mut self) -> &mut HashMap<(u64, u64), Arc<[CodeColor]>> {
+        Arc::make_mut(&mut self.code_colors)
     }
 
     /// Lays out the images from now on with what the document knows about them.
@@ -396,6 +424,12 @@ impl ElementHost for Elements {
         if let Some(images) = &mut self.style_fonts.images {
             images.read(element.element);
         }
+        self.element_colors.clear();
+        let block = (element.block.block, element.block.version);
+        if let Some(colors) = self.code_colors.get(&block) {
+            let colors = colors_of_element(colors, element.index);
+            self.element_colors.extend(colors);
+        }
         (simplification != Simplification::SystemFonts).then(|| TextSources {
             fonts: &self.fonts.state,
             style: if is_quoted {
@@ -403,7 +437,7 @@ impl ElementHost for Elements {
             } else {
                 &self.style
             },
-            code_colors: &[],
+            code_colors: &self.element_colors,
             shows_images: self.style_fonts.images.is_some(),
             text: &mut self.style_fonts,
             layout: &*self.fonts.fonts,

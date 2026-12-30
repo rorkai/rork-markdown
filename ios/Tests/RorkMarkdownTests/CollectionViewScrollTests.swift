@@ -1357,6 +1357,205 @@ func documentLeavesAnAnimatedScrollAfterAReturnToTheEndAlone() async throws {
     #expect(list.view.isScrollAnimating)
 }
 
+@MainActor
+@Test(
+    "A reader keeps their text when a line above it goes away as the first document of the row grows",
+    arguments: [false, true]
+)
+func readerKeepsTheirTextWhenALineAboveGoesAway(isCentered: Bool) async throws {
+    let list = try await ListWithRowsAroundADocument(hasDocumentBelow: true)
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    await list.layoutDocumentBelow { $0.update(text: titled(10), isComplete: false) }
+    list.moveDocumentBelowIntoRowOfDocument()
+    list.addContentToTheRow(height: 30, isAbove: true, isCentered: false)
+    list.scrollToEnd()
+    list.view.contentOffset.y -= 300
+    list.view.layoutIfNeeded()
+    let distance = list.distanceOfDocumentFromTop
+
+    await list.layoutDocumentBelow { $0.update(text: titled(12), isComplete: false) }
+    list.resizeFirstDocumentOfRow(losing: 30, isCentered: isCentered)
+    #expect(abs(list.distanceOfDocumentFromTop - distance) < 1)
+}
+
+/// The list puts its offset back in every layout pass, so the views must give way at some point.
+@MainActor
+@Test(
+    "A list that holds its offset wins while the app adds rows with an animation",
+    arguments: [2, 500]
+)
+func listThatHoldsItsOffsetWinsWhileRowsArrive(count: Int) async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    await list.stream(titled(41))
+    let offset = list.view.contentOffset.y
+
+    list.view.heldOffset = offset
+    UIView.animate(withDuration: 0.4) {
+        list.addRowsWithAnimation(count, atOnce: true, growingRowOfDocumentBy: 52)
+        list.view.layoutIfNeeded()
+    }
+    await showFrames(2)
+    #expect(list.view.holdCount < 10)
+    #expect(abs(list.view.contentOffset.y - offset) < 1)
+}
+
+@MainActor
+@Test("A list does not scroll through content that a reader opens with a tap at its end")
+func listStaysAboveContentThatOpensAtItsEnd() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    await list.stream(titled(9))
+    let offset = list.view.contentOffset.y
+    try #require(abs(offset - list.end) < 1)
+    list.view.touchDown()
+    list.view.isTouched = false
+
+    list.grow([1: 50, 3: 80])
+    list.view.layoutIfNeeded()
+    #expect(abs(list.view.contentOffset.y - offset - 50) < 1)
+}
+
+/// The place moves with the text after the first change and becomes an offset again when the document
+/// gets more text.
+@MainActor
+@Test("A reader keeps their text when a row loses its new buttons again as the document changes")
+func readerKeepsTheirTextWhenARowLosesItsButtonsAgain() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.view.contentOffset.y -= 300
+    list.view.layoutIfNeeded()
+    let distance = list.distanceOfDocumentFromTop
+
+    list.addContentToTheRow(height: 52, isAbove: false, isCentered: true)
+    list.updateDocument(titled(41))
+    list.addContentToTheRow(height: -52, isAbove: false, isCentered: true)
+    #expect(abs(list.distanceOfDocumentFromTop - distance) < 1)
+}
+
+/// UIKit takes the scroll to the new end back while it sets up the animation of the rows.
+@MainActor
+@Test("A reader stays at the end when a row gets buttons as the app adds rows with an animation")
+func readerStaysAtTheEndWhenARowGetsButtonsInAnAnimation() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    await list.stream(titled(41))
+
+    list.addRowsWithAnimation(2, growingRowOfDocumentBy: 52)
+    await showFrames(2)
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
+/// The number of rows is the same as before once the temporary row is gone.
+@MainActor
+@Test("A reader stays at the end when the app adds a row and then removes a temporary one")
+func readerStaysAtTheEndWhenATemporaryRowGoesAway() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    await list.stream(titled(41))
+
+    list.addRowAndRemoveAnother(growingRowOfDocumentBy: 52)
+    await showFrames(2)
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
+@MainActor
+@Test("An app can put its offset back while it opens a row with an animation")
+func appPutsItsOffsetBackWhileItOpensARow() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    await list.stream(titled(41))
+    let offset = list.view.contentOffset.y
+
+    UIView.animate(withDuration: 0.4) {
+        list.addContentToTheRow(height: 52, isAbove: false, isCentered: false)
+        list.view.contentOffset.y = offset
+    }
+    await showFrames(2)
+    #expect(abs(list.view.contentOffset.y - offset) < 1)
+}
+
+@MainActor
+@Test("An app can put its offset back while it opens a row as a removed one fades out")
+func appPutsItsOffsetBackWhileARemovedRowFadesOut() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    await list.stream(titled(41))
+    list.slowAnimationsDown()
+    list.addRowAndRemoveAnother(growingRowOfDocumentBy: 52)
+    await showFrames(2)
+    try #require(list.showsRemovedRow)
+    let offset = list.view.contentOffset.y
+
+    UIView.animate(withDuration: 0.4) {
+        list.addContentToTheRow(height: 52, isAbove: false, isCentered: false)
+        list.view.contentOffset.y = offset
+    }
+    await showFrames(2)
+    #expect(abs(list.view.contentOffset.y - offset) < 1)
+}
+
+/// UIKit gives no new height to a row that has left the screen.
+@MainActor
+@Test("A row stays in place when the document above it grows and only its margin is on the screen")
+func rowStaysInPlaceBelowADocumentJustAboveTheScreen() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.addContentToTheRow(height: 20, isAbove: false, isCentered: false)
+    await list.stream(titled(40))
+    list.grow([3: 600])
+    list.scrollToEnd(of: 2, showing: 12)
+
+    await list.layoutDocument { $0.update(text: titled(41), isComplete: false) }
+    list.resizeDocumentView()
+    #expect(list.distanceFromTop(ofRow: 3) > 0)
+    list.resizeDocumentRow()
+    #expect(abs(list.distanceFromTop(ofRow: 3) - 12) < 1)
+}
+
+@MainActor
+@Test("A row stays in place when the document above it first shows without a height")
+func rowStaysInPlaceBelowADocumentThatFirstHasNoHeight() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.addContentToTheRow(height: 20, isAbove: false, isCentered: false)
+    await list.stream(titled(40))
+    list.grow([3: 600])
+    list.scrollToEnd(of: 2, showing: 12)
+
+    list.takeHeightOfDocument()
+    await list.layoutDocument { $0.update(text: titled(40) + " end", isComplete: false) }
+    try #require(list.heightOfDocument == 0)
+    list.resizeDocumentView()
+    await list.stream(titled(41))
+    #expect(abs(list.distanceFromTop(ofRow: 3) - 12) < 1)
+}
+
+@MainActor
+@Test("A reader keeps their text when a row gets buttons while it still moves for new text")
+func readerKeepsTheirTextWhenARowGetsButtonsWhileItMoves() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.view.contentOffset.y -= 300
+    list.view.layoutIfNeeded()
+    let distance = list.distanceOfDocumentFromTop
+
+    await list.layoutDocument { $0.update(text: titled(42), isComplete: false) }
+    UIView.animate(withDuration: 10) {
+        list.resizeDocumentThatItsCellMovesBack()
+    }
+    try #require(list.distanceOfDocumentFromTop == distance)
+    await showFrames(2)
+    list.addContentToTheRow(height: 52, isAbove: false, isCentered: true)
+    #expect(abs(list.distanceOfDocumentFromTop - distance) < 1)
+}
+
 extension SelectionTests {
     @Test("A selection stays when a collection view gets another width")
     func selectionStaysAtANewWidth() async throws {
@@ -1753,6 +1952,50 @@ private final class ListWithRowsAroundADocument {
         window.layoutIfNeeded()
     }
 
+    /// Adds empty rows below the others with an animation, one after the other or all at once, as the
+    /// row of the document gets taller for other content.
+    func addRowsWithAnimation(
+        _ count: Int,
+        atOnce: Bool = false,
+        growingRowOfDocumentBy growth: CGFloat
+    ) {
+        heightAroundDocument += growth
+        layout.heights[2] += growth
+        let updates = atOnce ? 1 : count
+        for _ in 0..<updates {
+            var snapshot = source.snapshot()
+            let first = layout.heights.count
+            layout.heights += Array(repeating: 100, count: count / updates)
+            snapshot.appendItems(Array(first..<layout.heights.count))
+            source.apply(snapshot, animatingDifferences: true)
+        }
+    }
+
+    /// Whether the collection view still shows the cell of a row that is gone.
+    var showsRemovedRow: Bool {
+        view.subviews.contains {
+            guard let cell = $0 as? UICollectionViewCell else {
+                return false
+            }
+            return !cell.isHidden && view.indexPath(for: cell) == nil
+        }
+    }
+
+    /// Makes every animation of the window last much longer, so that none ends during a test.
+    func slowAnimationsDown() {
+        window.layer.speed = 0.01
+    }
+
+    /// Adds an empty row below the others and then removes the one below the document, each in an
+    /// animated update, as the row of the document gets taller for other content.
+    func addRowAndRemoveAnother(growingRowOfDocumentBy growth: CGFloat) {
+        addRowsWithAnimation(1, growingRowOfDocumentBy: growth)
+        var snapshot = source.snapshot()
+        snapshot.deleteItems([3])
+        layout.heights.remove(at: 3)
+        source.apply(snapshot, animatingDifferences: true)
+    }
+
     /// Changes the text of the document and gives its view and its row the new height.
     func stream(_ text: String) async {
         await change { $0.update(text: text, isComplete: false) }
@@ -1767,6 +2010,11 @@ private final class ListWithRowsAroundADocument {
     /// Makes the document wait for an edit, so that its height counts as open until its text changes.
     func waitForEditOfTheDocument() {
         document.layout.waitForEdit()
+    }
+
+    /// Changes the text of the document and does not wait for its layout.
+    func updateDocument(_ text: String) {
+        document.update(text: text, isComplete: false)
     }
 
     /// Changes the document and waits for its layout, but leaves its view and its row as they are.
@@ -1813,6 +2061,33 @@ private final class ListWithRowsAroundADocument {
         surface.setNeedsLayout()
         surface.layoutIfNeeded()
         resizeDocumentRow()
+    }
+
+    /// Gives the first document of the row and then the row the new height, while the row loses the
+    /// height of a line between both documents.
+    func resizeFirstDocumentOfRow(losing height: CGFloat, isCentered: Bool) {
+        let growth = documentBelow.layout.height - surfaceBelow.frame.height
+        surfaceBelow.frame.size.height += growth
+        surfaceBelow.layoutIfNeeded()
+        addContentToTheRow(height: growth - height, isAbove: true, isCentered: isCentered)
+    }
+
+    /// Gives the view of the document and then its row the new height, and leaves the offset where it is.
+    ///
+    /// The cell centers the document at first and moves it back as it takes the height. The document then
+    /// gets no layout pass, because its own size does not change.
+    func resizeDocumentThatItsCellMovesBack() {
+        let growth = document.layout.height + heightAroundDocument - layout.heights[2]
+        resizeDocumentViewInCenter()
+        view.cellForItem(at: IndexPath(item: 2, section: 0))?.frame.size.height += growth
+        surface.frame.origin.y = topOfDocument
+        grow([2: growth], andMoveOffsetBy: 0)
+    }
+
+    /// Gives the view of the document no height, as a cell does before its first layout pass.
+    func takeHeightOfDocument() {
+        surface.frame.size.height = 0
+        surface.layoutIfNeeded()
     }
 
     /// Moves the document below to a cell without a row at the top of the screen.
@@ -1952,6 +2227,20 @@ private final class ListWithRowsAroundADocument {
 /// A collection view that counts as touched while a test says so, because a test cannot make a touch.
 private final class TouchedCollectionView: UICollectionView {
     var isTouched = false
+
+    /// The offset that the collection view goes back to in each layout pass, or `nil` if it holds none.
+    var heldOffset: CGFloat?
+
+    /// How often the collection view has gone back to ``heldOffset``, which it does up to 100 times.
+    private(set) var holdCount = 0
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if let heldOffset, contentOffset.y != heldOffset, holdCount < 100 {
+            holdCount += 1
+            contentOffset.y = heldOffset
+        }
+    }
 
     override var isTracking: Bool { isTouched }
 

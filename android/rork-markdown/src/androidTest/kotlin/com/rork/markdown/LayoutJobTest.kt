@@ -2,6 +2,7 @@ package com.rork.markdown
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.os.Build
 import android.widget.ScrollView
 import kotlin.test.Test
@@ -79,6 +80,52 @@ internal class LayoutJobTest {
         assertEquals(wholeHeight(VIEW_WIDTH), view.layoutAt().height)
         assertTrue(workers.runJob())
         assertEquals(wholeHeight(VIEW_WIDTH), view.layoutAt().height)
+    }
+
+    /** The image that gets larger lies between the line that the app leaves and the one it goes to. */
+    @Test
+    fun anAppThatScrollsBeforeAJobEndsGetsToItsPlace() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        val loader = TestLoader()
+        val view = viewOf("$TEXT\n\n![](image)\n\n$TEXT")
+        onMainThread { view.imageLoader = loader }
+        TestScreen(view).use { screen ->
+            screen.onScreen { while (workers.runJob()) Unit }
+            screen.rest()
+            val image = screen.onScreen { view.boxes().single().frame }
+            screen.frame { screen.scrollView.scrollTo(0, image.bottom) }
+            screen.rest()
+            val place = image.top - TestScreen.SCREEN_HEIGHT / 4
+            screen.onScreen {
+                loader.loads.single().target.drawable = picture(Color.RED, VIEW_WIDTH, 2 * VIEW_WIDTH)
+                screen.scrollView.scrollTo(0, place)
+                while (workers.runJob()) Unit
+            }
+            screen.rest()
+            screen.onScreen {
+                assertTrue(view.boxes().single().frame.height() > image.height())
+                assertEquals(place, screen.scrollView.scrollY)
+            }
+        }
+    }
+
+    /** The text above gets its whole height below the line that the app left. */
+    @Test
+    fun anAppThatScrollsToTheNextTextBeforeAJobEndsGetsThere() {
+        val view = viewOf(TEXT)
+        val next = viewOf(TEXT)
+        TestScreen(view, next).use { screen ->
+            val height = view.height
+            screen.onScreen {
+                screen.scrollView.scrollTo(0, next.top + 100)
+                while (workers.runJob()) Unit
+            }
+            screen.rest()
+            screen.onScreen {
+                assertTrue(view.height != height)
+                assertEquals(next.top + 100, screen.scrollView.scrollY)
+            }
+        }
     }
 
     /**

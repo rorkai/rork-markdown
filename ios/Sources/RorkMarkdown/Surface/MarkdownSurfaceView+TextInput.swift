@@ -280,7 +280,9 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 
     /// Returns the position nearest to a point.
     package func closestPosition(to point: CGPoint) -> UITextPosition? {
-        layout?.closestPosition(to: point, scrolledBy: cardOffsets).map(SurfaceTextPosition.init)
+        layout?.closestPosition(to: point, scrolledBy: cardOffsets).map {
+            SurfaceTextPosition($0, touch: point)
+        }
     }
 
     /// Returns the position in a range nearest to a point.
@@ -592,8 +594,13 @@ final class SurfaceTextPosition: UITextPosition {
     /// The position, or `nil` in a document without laid-out text.
     let position: DocumentTextPosition?
 
-    init(_ position: DocumentTextPosition?) {
+    /// The point in the view that UIKit found the position for, or `nil` for one that it found in the
+    /// text.
+    let touch: CGPoint?
+
+    init(_ position: DocumentTextPosition?, touch: CGPoint? = nil) {
         self.position = position
+        self.touch = touch
     }
 }
 

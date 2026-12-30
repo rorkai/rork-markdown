@@ -48,6 +48,7 @@ class DemoActivity : Activity() {
         view = MarkdownView(this)
         view.setPadding(margin, margin, margin, margin)
         view.imageLoader = DemoImages(resources)
+        view.codeHighlighter = DemoHighlighter(this)
         view.setOnTaskClickListener { _, task ->
             document.text = task.toggleIn(document.text)
             if (rest.isEmpty()) document.finish()

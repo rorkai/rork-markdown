@@ -631,13 +631,13 @@ extension DocumentLayout {
 
     /// Returns the position nearest to a point.
     ///
-    /// Beside a card, that is the position at the card's nearest edge. If a long press there would
-    /// select a word that is scrolled out of view, it is the position at the nearest word that shows
-    /// in the same line of code or row of a table instead.
+    /// Beside a card, that is the position at the card's nearest edge. At the edge, a table can show
+    /// only the space around a cell and hide the text of the cell. The position is then at the nearest
+    /// character of the line that shows.
     ///
-    /// UIKit asks for the position again during a long press and extends the selection to it (iOS
-    /// 27.2 simulator, 2026-12-23). The answer is therefore the same for a long press and for a
-    /// handle of the selection.
+    /// UIKit asks for the position again during a long press and extends the selection to it (iOS 26.5
+    /// simulator, 2026-12-30). The answer is therefore the same for a long press and for a handle of
+    /// the selection.
     ///
     /// - Parameters:
     ///   - point: A point in points from the top-left corner of the document.
@@ -653,16 +653,108 @@ extension DocumentLayout {
             return nil
         }
         let local = local(point, in: fragment, scrolledBy: offsets)
-        guard let card = card(of: fragment, at: local.y), !card.columns.contains(point.x) else {
-            return DocumentTextPosition(
-                fragment: fragment.id,
-                offset: fragment.layout.offset(closestTo: local)
-            )
+        let layout = fragment.layout
+        let offset = layout.offset(closestTo: local)
+        let closest = DocumentTextPosition(fragment: fragment.id, offset: offset)
+        guard let card = card(of: fragment, at: local.y) else {
+            return closest
         }
-        let left = card.columns.lowerBound + offset(of: card.id, in: offsets)
-        let shown = left...(left + (card.columns.upperBound - card.columns.lowerBound))
-        let caret = Self.caret(atEdge: local, of: shown, in: fragment.layout)
-        return DocumentTextPosition(fragment: fragment.id, offset: caret)
+        let isBeside = !card.columns.contains(point.x)
+        guard isBeside || layout is TableRowLayout else {
+            return closest
+        }
+        let shown = shownColumns(of: card, scrolledBy: offsets)
+        let characters = layout.characters(in: shown, onLineAt: local.y)
+        let canMean = characters.contains {
+            ($0.textRange.contains(offset - 1) || $0.textRange.contains(offset))
+                && (Self.shows($0, in: shown) || !isBeside && $0.extent.contains(local.x))
+        }
+        let isInEmptyCell = ![offset - 1, offset].contains {
+            layout.holdsCharacter(at: $0, onLinesIn: -.infinity..<(.infinity))
+        }
+        guard !canMean, isBeside || !isInEmptyCell,
+            let character = characters.filter({ Self.shows($0, in: shown) })
+                .min(by: { $0.distance(to: local.x) < $1.distance(to: local.x) })
+        else {
+            return closest
+        }
+        let ends = [character.textRange.lowerBound, character.textRange.upperBound]
+        let distances = ends.map { abs(layout.caretRect(at: $0).minX - local.x) }
+        return DocumentTextPosition(
+            fragment: fragment.id,
+            offset: distances[0] <= distances[1] ? ends[0] : ends[1]
+        )
+    }
+
+    /// Returns whether a touch can mean the text between two positions.
+    ///
+    /// - Parameters:
+    ///   - start: The start of the text.
+    ///   - end: The end of the text.
+    ///   - point: A point in points from the top-left corner of the document.
+    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
+    ///     distance is negative, by its id.
+    /// - Returns: Whether some of the text shows at the point, or 8 points or half of the text or of a
+    ///   character at one of its ends show anywhere. A card can hide the rest.
+    func shows(
+        from start: DocumentTextPosition,
+        to end: DocumentTextPosition,
+        at point: CGPoint,
+        scrolledBy offsets: [CardID: CGFloat]
+    ) -> Bool {
+        let first = position(start, movedByCharacters: 1) ?? end
+        let last = position(end, movedByCharacters: -1) ?? start
+        return [(start, end), (start, first), (last, end)].contains { start, end in
+            selectionRects(from: start, to: end, scrolledBy: offsets).contains {
+                let shown = $0.rect
+                let isAtPoint = shown.minX <= point.x && point.x <= shown.maxX
+                return shown.width > 0
+                    && (isAtPoint || shown.width >= min($0.unscrolledRect.width / 2, 8))
+            }
+        }
+    }
+
+    /// Returns what a closure finds first at the characters that a card shows on the line of a point,
+    /// from the closest one on.
+    ///
+    /// White space does not count.
+    ///
+    /// - Parameters:
+    ///   - point: A point in points from the top-left corner of the document.
+    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
+    ///     distance is negative, by its id.
+    ///   - find: Takes the start of a character.
+    /// - Returns: What the closure found, or `nil` when it found nothing or the line has no card.
+    func firstFound<Found>(
+        around point: CGPoint,
+        scrolledBy offsets: [CardID: CGFloat],
+        _ find: (DocumentTextPosition) -> Found?
+    ) -> Found? {
+        guard let fragment = fragment(nearestTo: point) else {
+            return nil
+        }
+        let local = local(point, in: fragment, scrolledBy: offsets)
+        guard let card = card(of: fragment, at: local.y) else {
+            return nil
+        }
+        let shown = shownColumns(of: card, scrolledBy: offsets)
+        let text = fragment.layout.text as NSString
+        let characters = fragment.layout.characters(in: shown, onLineAt: local.y)
+            .filter { character in
+                let unit = Unicode.Scalar(text.character(at: character.textRange.lowerBound))
+                return unit?.properties.isWhitespace != true && Self.shows(character, in: shown)
+            }
+            .sorted { $0.distance(to: local.x) < $1.distance(to: local.x) }
+        for character in characters {
+            let start = DocumentTextPosition(
+                fragment: fragment.id,
+                offset: character.textRange.lowerBound
+            )
+            if let found = find(start) {
+                return found
+            }
+        }
+        return nil
     }
 
     /// Returns the character under a point.
@@ -1028,63 +1120,24 @@ extension DocumentLayout {
         return CGPoint(x: x + offset(of: card.id, in: offsets), y: y)
     }
 
-    /// Returns the caret for a touch at an edge of the part of a card that shows.
-    ///
-    /// A long press selects the word beside the caret, or the one before it if the caret stands
-    /// between spaces and punctuation. The caret moves away from the edge only if that word does
-    /// not show, for example where only the padding of a table's cell does.
-    ///
-    /// - Parameters:
-    ///   - edge: A point at the left or the right edge.
-    ///   - shown: The horizontal places in the fragment's coordinates that show.
-    ///   - layout: The layout of the fragment.
-    /// - Returns: The caret nearest to `edge`, or the first one from there beside a word that shows.
-    private static func caret(
-        atEdge edge: CGPoint,
-        of shown: ClosedRange<CGFloat>,
-        in layout: any LayoutFragment
-    ) -> Int {
-        let text = layout.text as NSString
-        func isInWord(_ offset: Int) -> Bool {
-            (0..<text.length).contains(offset) && isPartOfWord(text.character(at: offset))
-        }
-        func shows(_ offset: Int) -> Bool {
-            layout.frames(of: [layout.characterRange(containing: offset)]).joined().contains {
-                let width = min($0.maxX, shown.upperBound) - max($0.minX, shown.lowerBound)
-                return width > 0 && width >= min($0.width / 2, 8)
-            }
-        }
-        let caret = layout.offset(closestTo: edge)
-        let line = text.lineRange(for: NSRange(location: caret, length: 0))
-        var word = [caret - 1, caret].filter(isInWord)
-        if word.isEmpty, let last = (line.location..<caret).last(where: isInWord) {
-            word = [last]
-        }
-        guard !word.isEmpty, !word.contains(where: shows) else {
-            return caret
-        }
-        let isLeft = edge.x == shown.lowerBound
-        let otherEdge = isLeft ? shown.upperBound : shown.lowerBound
-        let places = Array(stride(from: edge.x, to: otherEdge, by: isLeft ? 4 : -4)) + [otherEdge]
-        return places.lazy
-            .map { layout.offset(closestTo: CGPoint(x: $0, y: edge.y)) }
-            .first { [$0 - 1, $0].contains { isInWord($0) && shows($0) } } ?? caret
+    /// Returns the horizontal places in the coordinates of a fragment that a card shows.
+    private func shownColumns(
+        of card: CardInterior,
+        scrolledBy offsets: [CardID: CGFloat]
+    ) -> ClosedRange<CGFloat> {
+        let offset = offset(of: card.id, in: offsets)
+        return (card.columns.lowerBound + offset)...(card.columns.upperBound + offset)
     }
 
-    /// Returns whether a UTF-16 code unit belongs to a letter, a digit, an emoji or another
-    /// character that a long press can select by itself, unlike a space, punctuation or an
-    /// invisible character.
-    private static func isPartOfWord(_ character: unichar) -> Bool {
-        guard let scalar = Unicode.Scalar(character) else {
-            return true
-        }
-        guard !scalar.properties.isDefaultIgnorableCodePoint else {
-            return false
-        }
-        let character = Character(scalar)
-        return character.isASCII
-            ? character.isLetter || character.isNumber
-            : !character.isWhitespace && !character.isPunctuation
+    /// Returns whether a card shows 8 points or half of a character.
+    private static func shows(
+        _ character: CoreDisplayList.GraphemeEdges,
+        in shown: ClosedRange<CGFloat>
+    ) -> Bool {
+        let extent = character.extent
+        let width =
+            min(extent.upperBound, shown.upperBound) - max(extent.lowerBound, shown.lowerBound)
+        return width > 0 && width >= min((extent.upperBound - extent.lowerBound) / 2, 8)
     }
 
     /// Moves a rectangle by the scroll offset of its card and cuts it to the inside of the card,

@@ -173,7 +173,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             for (number in stops?.roots.orEmpty()) node.addChild(view, idOf(number))
             return node
         }
-        val number = numberOf(id) ?: return null
+        val number = numberOf(id)?.let(::described) ?: return null
         val group = stops?.group(number)
         if (stops == null || group == null && stops.index(number) == null) return null
         val node = AccessibilityNodeInfo(view, id)
@@ -194,6 +194,15 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     private fun numberOf(id: Int): Int? =
         if (id < 0) (id + firstId).takeIf { it < HOST_VIEW_ID }
         else (id - firstId).takeIf { it >= 0 }
+
+    /**
+     * Returns the number of the stop or the group that the node with a number describes.
+     *
+     * When the stop with the focus is gone, its node describes the one in its place until [report]
+     * tells of the move. Android looks for the node with the focus each time something in the window
+     * changed, and takes the focus away if there is none.
+     */
+    private fun described(number: Int): Int? = if (number == reportedFocus) focused else number
 
     override fun findFocus(focus: Int): AccessibilityNodeInfo? {
         if (focus != AccessibilityNodeInfo.FOCUS_ACCESSIBILITY || stops() == null) return null
