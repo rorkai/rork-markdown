@@ -83,6 +83,9 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
      */
     private val links = HashMap<Int, Link>()
 
+    /** The indexes of the cells in the headers of the tables, by the number of the table. */
+    private val headers = HashMap<Int, List<Int>>()
+
     private val core: CoreDocument?
         get() = view.document?.core?.takeIf { view.drawsText }
 
@@ -206,6 +209,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         focused = found.focused
         lastNumber = max(lastNumber, found.last)
         links.keys.removeAll { found.index(it) == null }
+        headers.clear()
         return found
     }
 
@@ -371,11 +375,17 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     private fun header(cell: Int, column: Int, stops: DocumentStops): TextStop? {
         var table = cell
         while (stops.group(table) !is DocumentStops.Table) table = stops.parent(table) ?: return null
-        var first = table
-        while (true) first = stops.group(first)?.children?.first() ?: break
-        val start = stops.index(first) ?: return null
-        val cells = generateSequence(start + column) { it + 1 }.map { core?.stop(it) }
-        return cells.takeWhile { it != null && it.index != 1 }.find { it?.column == column }
+        val cells =
+            headers.getOrPut(table) {
+                var first = table
+                while (true) first = stops.group(first)?.children?.first() ?: break
+                generateSequence(stops.index(first)) { it + 1 }
+                    .map { it to core?.stop(it) }
+                    .takeWhile { (_, stop) -> stop != null && stop.index != 1 }
+                    .mapNotNull { (index, stop) -> index.takeIf { stop?.column != null } }
+                    .toList()
+            }
+        return cells.getOrNull(column)?.let { core?.stop(it) }
     }
 
     /**
