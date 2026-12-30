@@ -40,6 +40,32 @@ internal class DiscardContentTest {
         }
     }
 
+    /** Only the lines on the screen are back at first, and the start of the block is above it. */
+    @Test
+    fun aBlockWithoutItsFirstLinesKeepsItsCard() {
+        val code = "```\n${"code\n".repeat(400)}```"
+        val table = "| A | B |\n| --- | --- |\n${"| 1 | 2 |\n".repeat(200)}"
+        for (block in listOf(code, table)) {
+            lateinit var view: MarkdownView
+            onMainThread {
+                view = brightView()
+                view.document = MarkdownDocument(block).withWorkers(workers)
+            }
+            TestScreen(view).use { screen ->
+                screen.frames { workers.runJob() }
+                screen.frame { screen.scrollView.scrollTo(0, view.height / 2) }
+                screen.rest()
+                val shown = screen.pictureOf(screen.scrollView)
+                screen.frame {
+                    view.document!!.core.discardLines()
+                    view.requestLayout()
+                    view.invalidate()
+                }
+                assertTrue(screen.pictureOf(screen.scrollView).sameAs(shown), block.take(9))
+            }
+        }
+    }
+
     /** The job started while a view showed the document, and brings its results too late. */
     @Test
     fun aJobThatEndsLaterBringsHeightsButNoLines() {

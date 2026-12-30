@@ -638,11 +638,13 @@ impl Shown {
         let mut fragments = self.layout.fragments_of(place.id);
         let first = fragments.next()?.fragment;
         let last = fragments.next_back().map_or(first, |last| last.fragment);
+        let mut fragments = self.layout.fragments_of(place.id);
+        let drawing = fragments.find_map(|place| place.fragment.value.as_ref())?;
         Some(Part {
             place,
             first,
             last,
-            drawing: first.value.as_ref()?,
+            drawing,
         })
     }
 }
@@ -652,7 +654,8 @@ struct Part<'a> {
     place: BlockPlace,
     first: &'a document::Fragment<Fragment>,
     last: &'a document::Fragment<Fragment>,
-    /// What the first fragment draws.
+    /// What the first fragment with lines draws, which is not the first one while the lines above it
+    /// have no layout.
     drawing: &'a Fragment,
 }
 
