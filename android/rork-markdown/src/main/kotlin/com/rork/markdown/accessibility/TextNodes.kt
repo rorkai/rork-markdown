@@ -287,7 +287,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         reportedFocus = focused
         reportedMark = mark
         if (focused != null && focused != earlierFocus) {
-            send(focused, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
+            sendFocus(focused, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
         } else if (focused != null && mark != earlierMark) {
             send(focused, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
                 it.contentChangeTypes = STATE_CHANGE
@@ -548,7 +548,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         reportedMark = stop(number)?.mark
         isScrollWaiting = !scrollTable(number)
         seenWidth = textWidth
-        send(number, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
+        sendFocus(number, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
         return true
     }
 
@@ -559,7 +559,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     private fun clearFocus(number: Int): Boolean {
         if (number != focused && number != reportedFocus) return false
         forgetFocus()
-        send(number, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED)
+        sendFocus(number, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED)
         return true
     }
 
@@ -676,6 +676,16 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             it.text += words
         }
         return true
+    }
+
+    /**
+     * Tells that a stop got the focus or lost it, and asks for a frame.
+     *
+     * Android draws a frame around the stop with the focus, but only when the window draws again.
+     */
+    private fun sendFocus(number: Int, type: Int) {
+        send(number, type)
+        view.invalidate()
     }
 
     private fun send(number: Int, type: Int, describe: (AccessibilityEvent) -> Unit = {}) {
