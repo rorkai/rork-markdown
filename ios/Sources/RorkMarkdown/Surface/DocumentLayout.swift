@@ -243,8 +243,9 @@ package final class DocumentLayout {
     /// From where to where the text reaches in ``width``, or `nil` if a part of the document takes all
     /// of it.
     ///
-    /// Code blocks, tables, thematic breaks and views of the app do. So does text without a layout
-    /// that is estimated at more than a line.
+    /// Code blocks, tables, thematic breaks, blocks with a background and views of the app do. So
+    /// does text that still has the layout of another width, and text without a layout that is
+    /// estimated at more than a line.
     var extent: ClosedRange<CGFloat>? {
         let empty = RmdDocumentExtent(left: 0, right: 0, fills_width: true)
         let extent = core.read(empty) { rmd_document_layout_extent($0, $1) }
