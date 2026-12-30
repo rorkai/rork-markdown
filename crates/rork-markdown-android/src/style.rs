@@ -6,6 +6,7 @@ use std::slice;
 use std::sync::Arc;
 
 use rork_markdown_core::TextMetrics;
+use rork_markdown_layout::code_header::CodeHeader;
 use rork_markdown_layout::document::{BlockValues, DocumentStyle};
 use rork_markdown_layout::style::{
     CodeSpanStyle, LayoutStyle, LineHeight, LinkStyle, ListStyle, Padding, QuoteStyle, TextStyle,
@@ -27,6 +28,10 @@ pub enum Color {
     Code,
     CodeBackground,
     CodeBorder,
+    /// The name of the language above code, and the symbol of the button beside it.
+    CodeHeader,
+    /// The line between that row and the code.
+    CodeHeaderBorder,
     CodeSpan,
     CodeSpanBackground,
     Link,
@@ -74,6 +79,7 @@ const TABLE_HEADER: u32 = 12;
 const QUOTED_TABLE: u32 = 13;
 const QUOTED_TABLE_HEADER: u32 = 14;
 const FORMULA: u32 = 15;
+pub const CODE_HEADER: u32 = 16;
 
 /// The number of the sans-serif typeface of the system in the Kotlin object `Typefaces`.
 pub const SANS_SERIF: u32 = 0;
@@ -106,6 +112,15 @@ pub struct BlockSizes {
     spacing: f64,
 }
 
+/// The sizes of the row above the code of a code block.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CodeHeaderSizes {
+    /// The text that names the language.
+    text: TextSizes,
+    /// The width of the line between the row and the code.
+    pub border: f64,
+}
+
 /// The sizes of a document in pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sizes {
@@ -118,6 +133,8 @@ pub struct Sizes {
     pub code_radius: f64,
     /// The width of the border of a code block.
     pub code_border: f64,
+    /// The row above the code, or `None` for code blocks without one.
+    pub code_header: Option<CodeHeaderSizes>,
     code_span: TextSizes,
     /// The color of code spans, or `None` for that of the text around them.
     code_span_color: Option<Color>,
@@ -170,6 +187,8 @@ pub struct Sizes {
     block_spacing: f64,
     /// The number of pixels in a density-independent pixel (dp).
     pub density: f64,
+    /// Whether the screen has a layout from right to left, which turns the row above code around.
+    pub is_right_to_left: bool,
 }
 
 /// The numbers that `DocumentStyle` writes, which are read one after another.
@@ -213,6 +232,13 @@ impl Numbers<'_> {
         })
     }
 
+    fn code_header(&mut self) -> Option<CodeHeaderSizes> {
+        Some(CodeHeaderSizes {
+            text: self.text()?,
+            border: self.length()?,
+        })
+    }
+
     fn block(&mut self) -> Option<BlockSizes> {
         let (top, side, bottom) = (self.length()?, self.length()?, self.length()?);
         Some(BlockSizes {
@@ -250,6 +276,11 @@ impl Sizes {
             code_block: numbers.block()?,
             code_radius: numbers.length()?,
             code_border: numbers.length()?,
+            code_header: {
+                let is_visible = numbers.flag()?;
+                let header = numbers.code_header()?;
+                is_visible.then_some(header)
+            },
             code_span: numbers.text()?,
             code_span_color: numbers.flag()?.then_some(Color::CodeSpan),
             is_link_underlined: numbers.flag()?,
@@ -282,6 +313,7 @@ impl Sizes {
             bold_weight: numbers.number()?,
             block_spacing: numbers.length()?,
             density: numbers.length().filter(|density| *density > 0.0)?,
+            is_right_to_left: numbers.flag()?,
         };
         numbers.0.next().is_none().then_some(sizes)
     }
@@ -299,6 +331,7 @@ impl Sizes {
             QUOTED_TABLE => self.quoted_table,
             QUOTED_TABLE_HEADER => self.quoted_table_header,
             FORMULA => self.formula(),
+            CODE_HEADER => self.code_header.map_or(self.body, |header| header.text),
             _ => self.body,
         }
     }
@@ -329,13 +362,24 @@ impl Sizes {
         }
     }
 
+    /// Returns the space around the code of a block, which has the row above the code in it.
+    pub fn code_padding(&self, header: Option<&CodeHeader>) -> Padding {
+        let padding = self.code_block.padding;
+        Padding {
+            top: padding.top + header.map_or(0.0, |header| header.height),
+            ..padding
+        }
+    }
+
     /// Makes the styles of the text in the elements of a document, first for all but the tables in
     /// quotes and then for those.
     ///
-    /// `x_height` returns the height of a lowercase x in a font of the style.
+    /// `x_height` returns the height of a lowercase x in a font of the style, and `header` has the
+    /// measures of the row above code.
     pub fn layout_styles(
         &self,
         code_tab_interval: f64,
+        header: Option<&CodeHeader>,
         mut x_height: impl FnMut(u32) -> f64,
     ) -> [LayoutStyle; 2] {
         let mut text = |font: u32, sizes: TextSizes, color: u32| TextStyle {
@@ -396,7 +440,7 @@ impl Sizes {
             formula_font: self.formula_size.map(|_| FORMULA),
             formula_color: self.formula_color.map(Color::number),
             heading_padding: self.heading_blocks.map(|block| block.padding),
-            code_padding: self.code_block.padding,
+            code_padding: self.code_padding(header),
             code_line_width: None,
             formula_padding: self.formula_block.padding,
             thematic_break_padding: self.rule_block.padding,
@@ -415,7 +459,9 @@ impl Sizes {
     }
 
     /// Makes the distances that place the blocks of a document and estimate their heights.
-    pub fn document_style(&self) -> Arc<DocumentStyle> {
+    ///
+    /// `header` has the measures of the row above code.
+    pub fn document_style(&self, header: Option<&CodeHeader>) -> Arc<DocumentStyle> {
         let text = |sizes: TextSizes, paragraph_spacing: f64| TextMetrics {
             point_size: f64::from(sizes.size),
             line_height: f64::from(sizes.line_height),
@@ -444,7 +490,7 @@ impl Sizes {
             },
             padding: BlockValues {
                 headings: self.heading_blocks.map(|block| block.padding),
-                code: self.code_block.padding,
+                code: self.code_padding(header),
                 math: self.formula_block.padding,
                 thematic_break: self.rule_block.padding,
                 ..BlockValues::default()
@@ -453,7 +499,7 @@ impl Sizes {
                 code: true,
                 ..BlockValues::default()
             },
-            code_header_baseline: None,
+            code_header_baseline: header.map(|header| header.baseline.round()),
             drawing_shift: DRAWING_SHIFT,
             point_length: self.density,
         })

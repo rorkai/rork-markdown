@@ -79,7 +79,7 @@ internal class MarkdownStyleTest {
                 val label = TextView(view.context)
                 label.setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
                 val style = MarkdownStyle { text.size = size }
-                val sizes = DocumentStyle(view.resources, style)
+                val sizes = DocumentStyle(view.resources, style, isRightToLeft = false)
                 assertEquals(label.textSize, sizes.numbers[1], "$size sp at $scale")
             }
         }
@@ -249,7 +249,7 @@ internal class MarkdownStyleTest {
             > | --- | --- |
             > | 1 | 2 |
 
-            ```
+            ```js
             code
             more
             ```
@@ -291,6 +291,11 @@ internal class MarkdownStyleTest {
                 "CodeBlock.CornerRadius" to 16f,
                 "CodeBlock.HorizontalPadding" to 16f,
                 "CodeBlock.VerticalPadding" to 12f,
+                "CodeBlock.HeaderVisible" to true,
+                "CodeBlock.HeaderSize" to 13f,
+                "CodeBlock.HeaderWeight" to 500,
+                "CodeBlock.HeaderColor" to Color.RED,
+                "CodeBlock.HeaderBorderWidth" to 1f,
                 "CodeSpan.Size" to 14.5f,
                 "CodeSpan.Weight" to 400,
                 "Link.Color" to Color.GREEN,

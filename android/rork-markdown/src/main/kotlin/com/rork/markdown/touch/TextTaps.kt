@@ -17,8 +17,8 @@ import kotlin.math.floor
 import kotlin.math.hypot
 
 /**
- * Finds the link, the image or the box of a task that a finger touches, and tells the app about a
- * tap on it.
+ * Finds the link, the image, the box of a task or the button above code that a finger touches, and
+ * does what a tap on it does.
  *
  * A tap goes to the link or the image that the finger landed on, also when text that arrives moved
  * it before the finger lifted. The box of a task counts only while the text up to it stays the
@@ -31,6 +31,9 @@ internal class TextTaps(private val view: MarkdownView) {
 
     private val touchSlop = ViewConfiguration.get(view.context).scaledTouchSlop
     private val highlight = Paint()
+
+    /** The buttons that copy code. */
+    val codeButtons = CodeButtons(view)
     private val pressedImage = Paint().apply { blendMode = BlendMode.SRC_ATOP }
 
     /** Where on the screen the finger landed, because the view itself can move under it. */
@@ -53,9 +56,12 @@ internal class TextTaps(private val view: MarkdownView) {
     var canBeClick = true
         private set
 
-    /** Whether the finger is on a link, an image or a box, so that lifting it is a tap there. */
+    /**
+     * Whether the finger is on a link, an image, a box or a button, so that lifting it is a tap
+     * there.
+     */
     val isPressed: Boolean
-        get() = link != null || image != null || isOnTask
+        get() = link != null || image != null || isOnTask || codeButtons.pressed != null
 
     /**
      * Follows a touch.
@@ -80,10 +86,14 @@ internal class TextTaps(private val view: MarkdownView) {
         return isPressed && event.actionMasked == MotionEvent.ACTION_UP
     }
 
-    /** Opens the link that the finger lifts from, or tells the app about the image or the task. */
+    /**
+     * Opens the link that the finger lifts from, copies the code below the button, or tells the app
+     * about the image or the task.
+     */
     fun tap() {
         val core = view.document?.core ?: return
         val (link, image) = link to image
+        val button = codeButtons.pressed
         val markerStart = if (isOnTask) core.releaseTask() else null
         isOnTask = false
         cancel()
@@ -91,6 +101,8 @@ internal class TextTaps(private val view: MarkdownView) {
             openLink(link.destination)
         } else if (image != null) {
             openImage(image)
+        } else if (button != null) {
+            codeButtons.copy(button)
         } else if (markerStart != null) {
             checkTask(markerStart)
         }
@@ -122,20 +134,37 @@ internal class TextTaps(private val view: MarkdownView) {
         if (link != null || image != null) view.invalidate()
         link = null
         image = null
+        codeButtons.pressed = null
         if (isOnTask) view.document?.core?.pressTask(null)
         isOnTask = false
     }
 
-    /** Ends a touch on a link, an image or a box, after which it is no click on the view either. */
+    /**
+     * Ends a touch on a link, an image, a box or a button, after which it is no click on the view
+     * either.
+     */
     fun leave() {
         if (isPressed) canBeClick = false
         cancel()
     }
 
+    /**
+     * Forgets the buttons of a text that another one replaced.
+     *
+     * A finger on one of them then ends its touch, which is no click on the view either.
+     */
+    fun startOver() {
+        if (codeButtons.pressed != null) leave()
+        codeButtons.startOver()
+    }
+
     /** Returns whether a click at a point of the view would do something. */
     fun reactsAt(x: Float, y: Float): Boolean =
         view.isEnabled &&
-            (linkAt(x, y) != null || imageAt(x, y) != null || taskAt(x, y) != null)
+            (codeButtons.at(x, y) != null ||
+                linkAt(x, y) != null ||
+                imageAt(x, y) != null ||
+                taskAt(x, y) != null)
 
     /** Marks the pressed link, on a canvas that starts at the top left corner of the text. */
     fun draw(canvas: Canvas) {
@@ -173,6 +202,8 @@ internal class TextTaps(private val view: MarkdownView) {
 
     private fun press(x: Float, y: Float) {
         val core = view.document?.core ?: return
+        codeButtons.pressed = codeButtons.at(x, y)
+        if (codeButtons.pressed != null) return
         link = linkAt(x, y)
         if (link == null) image = imageAt(x, y)
         if (link != null || image != null) {

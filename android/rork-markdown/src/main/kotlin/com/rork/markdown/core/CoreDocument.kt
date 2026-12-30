@@ -6,6 +6,7 @@ import com.rork.markdown.MarkdownImageLoader
 import com.rork.markdown.accessibility.DocumentStops
 import com.rork.markdown.accessibility.StopPlace
 import com.rork.markdown.accessibility.TextStop
+import com.rork.markdown.drawing.CodeRows
 import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.drawing.Drawing
 import com.rork.markdown.images.ImageReader
@@ -296,6 +297,21 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
         }
         return markerStart.takeIf { it >= 0 }
     }
+
+    /** Returns the rows above the code in some heights, or `null` when there are none. */
+    fun codeRows(top: Int, bottom: Int): CodeRows? =
+        call { CoreLibrary.documentCodeRows(it, top, bottom) }.ifNotEmpty(::CodeRows)
+
+    /** Returns the block of code whose button a finger at a point means, or `null` without one. */
+    fun codeButtonAt(x: Float, y: Float): CodeRows.Id? =
+        call { CoreLibrary.documentCodeButtonAt(it, x, y) }.ifNotEmpty { bytes ->
+            val numbers = ByteBuffer.wrap(bytes)
+            CodeRows.Id(numbers.getLong(), numbers.getLong())
+        }
+
+    /** Returns all code of a block that has arrived, or no text when the block is gone. */
+    fun code(id: CodeRows.Id): String =
+        call { CoreLibrary.documentCode(it, id.block, id.version) }.decodeToString()
 
     /** Remembers a task that [taskAt] just found until [releaseTask], or forgets it for `null`. */
     fun pressTask(markerStart: Int?) {

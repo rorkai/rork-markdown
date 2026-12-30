@@ -23,6 +23,12 @@ internal enum class ColorRole {
     CODE,
     CODE_BACKGROUND,
     CODE_BORDER,
+
+    /** The name of the language above code, and the symbol of the button beside it. */
+    CODE_HEADER,
+
+    /** The line between that row and the code. */
+    CODE_HEADER_BORDER,
     CODE_SPAN,
     CODE_SPAN_BACKGROUND,
     LINK,
@@ -88,9 +94,13 @@ internal class DocumentColors(context: Context, style: MarkdownStyle) {
             colors[ColorRole.HEADING_1.ordinal + level - 1] = parts.heading(level).color ?: text
         }
         set(ColorRole.QUOTED_TEXT, quoted)
-        set(ColorRole.CODE, parts.codeBlock.color ?: text)
-        set(ColorRole.CODE_BACKGROUND, parts.codeBlock.backgroundColor ?: faded(text, 0.04f))
-        set(ColorRole.CODE_BORDER, parts.codeBlock.borderColor ?: faded(text, 0.12f))
+        val code = parts.codeBlock
+        val codeBorder = code.borderColor ?: faded(text, 0.12f)
+        set(ColorRole.CODE, code.color ?: text)
+        set(ColorRole.CODE_BACKGROUND, code.backgroundColor ?: faded(text, 0.04f))
+        set(ColorRole.CODE_BORDER, codeBorder)
+        set(ColorRole.CODE_HEADER, code.headerColor ?: secondary)
+        set(ColorRole.CODE_HEADER_BORDER, code.headerBorderColor ?: codeBorder)
         set(ColorRole.CODE_SPAN, parts.codeSpan.color ?: text)
         set(ColorRole.CODE_SPAN_BACKGROUND, parts.codeSpan.backgroundColor ?: faded(text, 0.08f))
         set(ColorRole.LINK, parts.link.color ?: color(context, android.R.attr.textColorLink, text))

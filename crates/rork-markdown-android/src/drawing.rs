@@ -24,6 +24,9 @@ const LINE: u32 = 2;
 /// The number that starts lines from the top to the bottom.
 const UPRIGHT_LINES: u32 = 3;
 
+/// The number that starts a distance by which all that follows moves.
+const MOVE: u32 = 4;
+
 /// The id of a glyph that draws nothing.
 const NO_GLYPH: u16 = 0xFFFF;
 
@@ -57,7 +60,7 @@ impl Frame {
         }
     }
 
-    fn width(&self) -> f64 {
+    pub fn width(&self) -> f64 {
         self.right - self.left
     }
 
@@ -93,6 +96,8 @@ pub fn whole(distance: f64) -> i32 {
 /// - For lines from the top to the bottom, the kind is 3. The color and the number of lines come
 ///   first, then the width*, the top* and the bottom* that they share, and then the x* of the
 ///   middle of each.
+/// - For a distance by which all that follows moves, the kind is 4. The distance* to the right and
+///   the one* down come next.
 ///
 /// A color is the number of a [`Color`].
 #[derive(Clone, Default)]
@@ -117,6 +122,20 @@ impl Drawing {
         self.content.extend(&other.content);
     }
 
+    /// Adds everything that another drawing draws, moved to the right and down.
+    pub fn add_moved(&mut self, other: &Self, right: f64, down: f64) {
+        for (part, added) in [
+            (&mut self.background, &other.background),
+            (&mut self.content, &other.content),
+        ] {
+            if !added.is_empty() {
+                move_what_follows(part, right, down);
+                part.extend(added);
+                move_what_follows(part, -right, -down);
+            }
+        }
+    }
+
     /// Adds everything that `draw` draws to the background.
     pub fn in_background(&mut self, draw: impl FnOnce(&mut Self)) {
         mem::swap(&mut self.background, &mut self.content);
@@ -130,14 +149,8 @@ impl Drawing {
         }
     }
 
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "Android draws with numbers of 32 bits."
-    )]
     fn distances(&mut self, distances: &[f64]) {
-        for distance in distances {
-            self.content.extend((*distance as f32).to_be_bytes());
-        }
+        add_distances(&mut self.content, distances);
     }
 
     /// Adds a filled rectangle.
@@ -164,12 +177,14 @@ impl Drawing {
         self.distances(&[radius.max(0.0), width, left, top, right, bottom]);
     }
 
-    fn line(&mut self, color: u32, width: f64, points: [(f64, f64); 3]) {
+    /// Adds a line through several points, with round ends and corners.
+    pub fn line(&mut self, color: u32, width: f64, points: &[(f64, f64)]) {
+        let count = u32::try_from(points.len()).unwrap_or(0);
         self.numbers(&[LINE, color]);
         self.distances(&[width]);
-        self.numbers(&[3]);
+        self.numbers(&[count]);
         for (x, y) in points {
-            self.distances(&[x, y]);
+            self.distances(&[*x, *y]);
         }
     }
 
@@ -201,6 +216,21 @@ impl Drawing {
             self.distances(&[glyph.x, glyph.y]);
         }
     }
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "Android draws with numbers of 32 bits."
+)]
+fn add_distances(bytes: &mut Vec<u8>, distances: &[f64]) {
+    for distance in distances {
+        bytes.extend((*distance as f32).to_be_bytes());
+    }
+}
+
+fn move_what_follows(bytes: &mut Vec<u8>, right: f64, down: f64) {
+    bytes.extend(MOVE.to_be_bytes());
+    add_distances(bytes, &[right, down]);
 }
 
 /// A glyph with its place.
@@ -310,7 +340,7 @@ pub fn parts(line: &Line) -> impl Iterator<Item = (usize, usize)> {
 /// Adds the glyphs of a line, those of one font and one color after another.
 ///
 /// `groups` are those of the line's paragraph, which starts at the offset `start` of the text.
-fn add_glyphs(
+pub fn add_glyphs(
     drawing: &mut Drawing,
     line: &Line,
     text: &BlockText,
@@ -480,5 +510,5 @@ fn add_check_mark(drawing: &mut Drawing, frame: Frame) {
         )
     };
     let points = [point(0.27, 0.5), point(0.44, 0.71), point(0.75, 0.3)];
-    drawing.line(Color::CheckMark.number(), frame.width() / 8.0, points);
+    drawing.line(Color::CheckMark.number(), frame.width() / 8.0, &points);
 }

@@ -1,6 +1,7 @@
 //! The functions behind the Kotlin class `MarkdownDocument`, and the layout of its text.
 
 pub mod accessibility;
+pub mod code;
 pub mod images;
 pub mod selection;
 mod text;
@@ -577,6 +578,10 @@ impl Shown {
                     drawing.in_background(|drawing| drawing.fill(color, sizes.code_radius, card));
                     let border = Color::CodeBorder.number();
                     drawing.outline(border, sizes.code_radius, sizes.code_border, card);
+                    let header = self.elements.code_header();
+                    if let Some((style, text)) = header.zip(part.drawing.code_header.as_ref()) {
+                        style.draw(&mut drawing, text, card, sizes);
+                    }
                 }
                 (Some(CardKind::Table), Some(columns)) => {
                     let id = part.place.id;

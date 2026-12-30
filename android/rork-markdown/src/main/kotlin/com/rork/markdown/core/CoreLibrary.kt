@@ -3,6 +3,7 @@ package com.rork.markdown.core
 import com.rork.markdown.accessibility.DocumentStops
 import com.rork.markdown.accessibility.StopPlace
 import com.rork.markdown.accessibility.TextStop
+import com.rork.markdown.drawing.CodeRows
 import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.drawing.DrawingPlayer
 import com.rork.markdown.images.ImageReader
@@ -292,6 +293,18 @@ internal object CoreLibrary {
      * [DocumentPlaces] reads it.
      */
     external fun documentPlaces(document: Long, top: Int, bottom: Int): ByteArray
+
+    /** Returns the rows above the code in some heights, as [CodeRows] reads them. */
+    external fun documentCodeRows(document: Long, top: Int, bottom: Int): ByteArray
+
+    /**
+     * Returns the id and the version of the block of code whose button a finger at a point means, or
+     * no bytes without one.
+     */
+    external fun documentCodeButtonAt(document: Long, x: Float, y: Float): ByteArray
+
+    /** Returns the code of a block for a copy, which is empty when the block is gone. */
+    external fun documentCode(document: Long, block: Long, version: Long): ByteArray
 
     /** Returns what a fragment draws, as [DrawingPlayer] reads it. */
     external fun documentDrawing(document: Long, serial: Long, line: Int, top: Int): ByteArray
