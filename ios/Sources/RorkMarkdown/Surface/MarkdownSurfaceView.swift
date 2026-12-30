@@ -1450,9 +1450,8 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Asks for a layout pass, which draws the tiles once the view has its new size and place.
     ///
-    /// New text gets its pass once its lines are ready, because an earlier pass would mostly show the same
-    /// lines again. A block that could show in that pass waits too, such as a table that takes the place
-    /// of a paragraph. What was on screen stays there until then.
+    /// New text asks for its pass once its lines are ready, because an earlier pass would mostly show the
+    /// same lines again. Another reason for a pass, such as a scroll, can still show a new block before.
     ///
     /// A collection view sets a cell's document before it gives the cell its frame, so drawing here
     /// would lay out the first screen of the wrong area.
