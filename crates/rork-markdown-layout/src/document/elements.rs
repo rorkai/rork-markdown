@@ -1,14 +1,15 @@
 //! The elements of a block with what a document reads of all of them together.
 
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use rork_markdown_core::{Record, RecordKind};
 
 use super::TextElement;
-use crate::block_text::{lines, segment_text, source};
+use crate::block_text::{IS_LOOSE, lines, segment_text, source};
 use crate::content::{LINES_PER_ELEMENT, PartContent};
 use crate::display_list::WritingDirection;
+use crate::script_sample::{SampledScript, ScriptVotes};
 
 const LINE_FEED: u16 = 0x0A;
 const CARRIAGE_RETURN: u16 = 0x0D;
@@ -19,6 +20,8 @@ pub(super) struct Elements {
     items: Vec<Arc<TextElement>>,
     /// The counts of the elements before each element, and at the end those of all of them.
     sums: Vec<ElementCounts>,
+    /// The script of most of the text, once something asked for it.
+    script: OnceLock<Option<SampledScript>>,
 }
 
 /// The counts of the text of some elements, which estimate their height.
@@ -38,6 +41,7 @@ impl Elements {
         let mut elements = Self {
             items: items.to_vec(),
             sums: vec![ElementCounts::default()],
+            script: OnceLock::new(),
         };
         elements.add_counts();
         elements
@@ -50,6 +54,7 @@ impl Elements {
         self.items.splice(first..end, items.iter().cloned());
         self.sums.truncate(first + 1);
         self.add_counts();
+        self.script = OnceLock::new();
     }
 
     /// Adds the counts of the elements that have none yet.
@@ -62,6 +67,42 @@ impl Elements {
             sum.with_images += usize::from(item.has_images);
             self.sums.push(sum);
         }
+    }
+
+    /// Returns the script of most of the text, or `None` when it has no sentence to measure or when
+    /// the text does not wrap like a paragraph.
+    pub(super) fn script(&self) -> Option<SampledScript> {
+        *self
+            .script
+            .get_or_init(|| self.script_in(0..self.items.len()))
+    }
+
+    /// Returns the script of most of the text of some elements, as [`script`](Self::script) does for
+    /// all of them.
+    pub(super) fn script_in(&self, range: Range<usize>) -> Option<SampledScript> {
+        let items = self.items.get(range).unwrap_or_default();
+        self.wraps_like_paragraphs().then(|| script_of(items))?
+    }
+
+    /// Returns whether the elements hold paragraphs in the size of the body, also in lists and
+    /// quotes.
+    pub(super) fn wraps_like_paragraphs(&self) -> bool {
+        !matches!(
+            self.kind(),
+            Some(
+                RecordKind::Heading
+                    | RecordKind::Code
+                    | RecordKind::Math
+                    | RecordKind::Table
+                    | RecordKind::ThematicBreak
+            )
+        )
+    }
+
+    /// Returns whether the elements are the items of a list without space between them.
+    pub(super) fn is_tight_list(&self) -> bool {
+        let list = self.root().filter(|root| root.kind == RecordKind::List);
+        list.is_some_and(|list| list.flags & IS_LOOSE == 0)
     }
 
     pub(super) fn len(&self) -> usize {
@@ -199,6 +240,20 @@ impl Elements {
         }
         result
     }
+}
+
+/// Returns the script of a few characters that are spread over the text of some elements, or `None`
+/// without elements.
+pub(super) fn script_of(items: &[Arc<TextElement>]) -> Option<SampledScript> {
+    if items.is_empty() {
+        return None;
+    }
+    let mut votes = ScriptVotes::default();
+    for vote in 0..ScriptVotes::COUNT {
+        let item = &items[vote * items.len() / ScriptVotes::COUNT];
+        votes.add(&item.text, vote * item.text.len() / ScriptVotes::COUNT);
+    }
+    votes.script()
 }
 
 /// Returns the last code unit that a record of a code block shows.

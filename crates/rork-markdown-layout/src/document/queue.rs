@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use rork_markdown_core::RecordKind;
 
+use super::elements::script_of;
 use super::request::{BlockRequest, TableMeasuring};
 use super::{BlockLayoutResult, DocumentLayout, Host, LayoutElements};
 
@@ -122,7 +123,17 @@ impl LayoutJob {
             if !host.should_continue() {
                 break;
             }
-            results.push(block.layout_down(0, None, host));
+            let mut result = block.layout_down(0, None, host);
+            let laid_out = block.elements().get(..result.fragments.len());
+            let laid_out = laid_out.unwrap_or_default();
+            if let Some(script) = block.sampled_script
+                && let Some(element) = laid_out.first()
+                && script_of(laid_out) == Some(script)
+            {
+                let sample = host.sample(script, element, &block.style);
+                result.sample = sample.map(|sample| (script, sample));
+            }
+            results.push(result);
         }
         results
     }
@@ -166,7 +177,7 @@ impl<T> DocumentLayout<T> {
     /// its results to [`install`](Self::install) and then takes the next one.
     #[must_use]
     pub fn take_job(&mut self, host: &mut dyn Host) -> Option<LayoutJob> {
-        let blocks: Vec<_> = self
+        let mut blocks: Vec<_> = self
             .take_next_blocks()
             .into_iter()
             .map(|(index, first)| {
@@ -178,6 +189,9 @@ impl<T> DocumentLayout<T> {
                 request.for_job()
             })
             .collect();
+        self.add_sentences(&mut blocks, &|document, block| {
+            document.queue.first(block.id).is_some()
+        });
         (!blocks.is_empty()).then_some(LayoutJob {
             generation: self.generation,
             blocks,

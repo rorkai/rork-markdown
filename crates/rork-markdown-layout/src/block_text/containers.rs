@@ -21,7 +21,7 @@ use super::{
 const COLUMN_TOLERANCE: f64 = 0.001;
 
 /// The flag of a loose list, whose items lie apart.
-const IS_LOOSE: u16 = 2;
+pub(crate) const IS_LOOSE: u16 = 2;
 
 /// The flag of an item with a box.
 pub(crate) const IS_TASK: u16 = 1;

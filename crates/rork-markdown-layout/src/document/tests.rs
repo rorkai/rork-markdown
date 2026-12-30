@@ -1,6 +1,7 @@
 mod line;
 mod lines;
 mod next;
+mod samples;
 mod touch;
 
 use std::sync::Arc;
@@ -17,6 +18,7 @@ use super::{
 use crate::block_text::ImageRequest;
 use crate::content::{DocumentContent, DocumentContentChange};
 use crate::fragment::{FragmentLines, LineStart};
+use crate::script_sample::SampledScript;
 use crate::table::TableColumns;
 
 const LINE_HEIGHT: f64 = 20.0;
@@ -75,6 +77,8 @@ struct App {
     time: usize,
     /// The columns of every table row that the app laid out.
     row_columns: Vec<TableColumns>,
+    /// The scripts whose sentences the document asked for.
+    sampled: Vec<SampledScript>,
 }
 
 impl Host for App {
@@ -152,6 +156,7 @@ impl Page {
                 has_lines: true,
                 time: 0,
                 row_columns: Vec::new(),
+                sampled: Vec::new(),
             },
         }
     }
@@ -225,6 +230,7 @@ impl Page {
             card_insets: CardInsets::default(),
             keeps_fragments_after: false,
             is_complete: true,
+            sample: None,
         }
     }
 

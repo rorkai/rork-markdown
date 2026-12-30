@@ -31,8 +31,8 @@ use inline::{Inline, ParagraphAttributes};
 pub(crate) use formula::{IS_OPEN, delimiters, visible_lines};
 pub(crate) use inline::{breaks_line, children, descendants, is_break, size, waits_for_address};
 
-pub(crate) use containers::IS_TASK;
 pub use containers::card_insets;
+pub(crate) use containers::{IS_LOOSE, IS_TASK};
 pub use markers::{Bounds, Bullet, Delimiter, MarkerWidths, MeasuredLine};
 
 /// The most tab stops that a block with space to the left of its text sets.
