@@ -33,6 +33,10 @@ android {
     }
 }
 
+tasks.named { it == "api36Setup" }.configureEach {
+    mustRunAfter(listOf(36, 34, 29).map { ":rork-markdown:api${it}DebugAndroidTest" })
+}
+
 kotlin {
     explicitApi()
     compilerOptions {

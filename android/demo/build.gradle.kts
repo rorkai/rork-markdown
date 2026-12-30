@@ -22,16 +22,11 @@ android {
 
     testOptions {
         animationsDisabled = true
-        managedDevices {
-            localDevices.create("api36") {
-                device = "Pixel 4"
-                apiLevel = 36
-                systemImageSource = "aosp"
-                require64Bit = true
-            }
-            groups.create("emulators") {
-                targetDevices.addAll(localDevices)
-            }
+        managedDevices.localDevices.create("api36") {
+            device = "Pixel 4"
+            apiLevel = 36
+            systemImageSource = "aosp"
+            require64Bit = true
         }
     }
 
