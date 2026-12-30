@@ -68,6 +68,24 @@ func readerNearTheEndKeepsTheirParagraphOnceTheRowIsTallEnough(heightBelow: CGFl
     #expect(abs(list.view.contentOffset.y - place) < 1)
 }
 
+/// The document starts below the top of the screen, so its growth moves no text at the place.
+@MainActor
+@Test("A reader at the end is there again once the row below the top has its height at a new width")
+func readerAtTheEndIsThereAgainOnceTheRowHasItsHeight() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(longParagraphs(2))
+    list.scrollToEnd()
+    try #require(list.distanceFromTop(ofRow: 2) > 0)
+    list.view.touchDown()
+    list.view.isTouched = false
+    list.setWidth(240)
+    await showFrames(2)
+    let end = list.end
+    list.resizeDocument()
+    try #require(list.end > end + 20)
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
 @MainActor
 @Test("A reader at the end of a collection view follows it as a document grows")
 func readerAtTheEndOfACollectionViewFollowsIt() async throws {

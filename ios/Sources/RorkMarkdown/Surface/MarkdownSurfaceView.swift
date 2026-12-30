@@ -6315,9 +6315,12 @@ private final class ScrollAnchor {
 
     /// Returns whether the content and the row with the text of the place are tall enough to show the place
     /// at the top after it moved by a distance.
+    ///
+    /// The place of a reader who follows the end depends on the final height of the content, so the method
+    /// returns `false` for that reader.
     func reachesPlace(in scrollView: UIScrollView, shift: CGFloat) -> Bool {
         let place = offset + shift
-        return place <= Self.end(of: scrollView, growth: 0)
+        return !followsEnd && place <= Self.end(of: scrollView, growth: 0)
             && offsetWithRowOnScreen(in: scrollView, closestTo: place) == place
     }
 
