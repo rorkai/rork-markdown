@@ -359,7 +359,7 @@ impl Shown {
         let heights = place.top..place.top + place.fragment.metrics.height;
         if let AccessibilityKind::Cell { column, .. } = element.part.kind {
             let column = fragment.columns.as_ref()?.columns.get(column as usize)?;
-            let padding = self.elements.sizes().cell_padding;
+            let padding = self.elements.sizes().table_block.padding;
             return Some(Frame {
                 left: column.left - padding.left,
                 top: heights.start,
