@@ -29,7 +29,8 @@ internal abstract class TextInLayout(final override val id: ScrollableState) : S
         private set
 
     /** The layout that shows a part of its content, or `null` while the text is in none. */
-    private var viewport: LayoutCoordinates? = null
+    protected var viewport: LayoutCoordinates? = null
+        private set
         get() = field?.takeIf { it.isAttached }
 
     /** What this text and the others asked the layout to scroll. */
@@ -58,6 +59,7 @@ internal abstract class TextInLayout(final override val id: ScrollableState) : S
      */
     fun onPlaced(coordinates: LayoutCoordinates) {
         this.coordinates = coordinates
+        moves.endPass()
         Snapshot.withoutReadObservation {
             if (isReversed()) viewport = null else parents().find(::shows)?.let(::notePlace)
         }
@@ -131,9 +133,31 @@ internal class OwnMoves private constructor() {
     var duringScroll = 0
         private set
 
+    /** The part that the layout has not moved its content by yet, and the place that it still has. */
+    private var unplaced = 0
+    private var place: Int? = null
+
     fun add(distance: Int, isDuringScroll: Boolean) {
         total += distance
         if (isDuringScroll) duringScroll += distance
+    }
+
+    /** Notes a distance that the layout has not moved its content by yet. */
+    fun addUnplaced(distance: Int, place: Int) {
+        unplaced = distance + unplacedAt(place)
+        this.place = place
+    }
+
+    /** Returns the distances that the layout has not moved its content by, which is at a place. */
+    fun unplacedAt(place: Int): Int {
+        if (place != this.place) endPass()
+        return unplaced
+    }
+
+    /** Forgets those distances once the layout has placed its content with them. */
+    fun endPass() {
+        unplaced = 0
+        place = null
     }
 
     fun endScroll() {
@@ -166,6 +190,10 @@ private class TextInList(private val state: LazyListState) : TextInLayout(state)
         get() = state.layoutInfo.run {
             if (reverseLayout) afterContentPadding else beforeContentPadding
         }
+
+    /** The items tell where the list goes, and those above the reader do not move it. */
+    override val pendingScroll: Int
+        get() = 0
 
     /** The places of the items show the direction, and [itemOf] follows it. */
     override fun isReversed(): Boolean = false
@@ -331,9 +359,20 @@ private class TextInColumn(private val state: ScrollState) : TextInLayout(state)
     override fun roomFor(distance: Int): Int =
         (state.value + distance).coerceIn(0, state.maxValue) - state.value
 
+    /** How far below the top of the layout its content starts in the latest pass. */
+    private fun contentTop(): Int? = parents().find { it.outer == viewport }?.top
+
+    override val pendingScroll: Int
+        get() {
+            val place = contentTop() ?: return 0
+            return state.value + place - moves.unplacedAt(place)
+        }
+
     override fun scrollBy(distance: Int) {
         moves.add(distance, state.isScrollInProgress)
+        val earlier = state.value
         moveNow { state.dispatchRawDelta(distance.toFloat()) }
+        contentTop()?.let { moves.addUnplaced(state.value - earlier, it) }
     }
 
     /**

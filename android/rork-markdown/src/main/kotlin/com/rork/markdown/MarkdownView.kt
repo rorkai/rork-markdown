@@ -582,7 +582,7 @@ public class MarkdownView @JvmOverloads constructor(
         val core = document.core
         if (document.earlierStart != null || !isShown) return
         if (!scrollAnchor.isPlaced || contentWidth(width) <= 0) return
-        if (!getLocalVisibleRect(visible)) {
+        if (!scrollAnchor.findVisiblePart(visible)) {
             hideText(core)
             return
         }
@@ -1393,7 +1393,7 @@ public class MarkdownView @JvmOverloads constructor(
      */
     private fun layoutVisibleText(core: CoreDocument): Boolean {
         measureNewDocument(core)
-        if (!getLocalVisibleRect(visible)) {
+        if (!scrollAnchor.findVisiblePart(visible)) {
             if (!scrollAnchor.isAboveScreen()) scrollAnchor.dropShift()
             scrollAnchor.noteHidden()
             hideText(core)
@@ -1563,7 +1563,8 @@ public class MarkdownView @JvmOverloads constructor(
      * Returns the heights of the text that the window covers.
      *
      * The view can be scaled, turned or scrolled itself, so its place in the window alone does not
-     * tell them. For a view without a window, the outermost view around it counts as one.
+     * tell them. For a view without a window, the outermost view around it counts as one. In a layout
+     * of Compose they are those after its next pass, which comes before the window draws.
      */
     private fun windowHeights(): Heights {
         val root = rootView
@@ -1574,7 +1575,8 @@ public class MarkdownView @JvmOverloads constructor(
         toView.mapRect(window)
         val top = floor(window.top).toInt().coerceIn(-FARTHEST, FARTHEST)
         val bottom = ceil(window.bottom).toInt().coerceIn(top, FARTHEST)
-        return Heights(top + scrollY - textTop, bottom + scrollY - textTop)
+        val start = scrollY + scrollAnchor.pendingScroll - textTop
+        return Heights(top + start, bottom + start)
     }
 
     /** Returns what draws the text, which only a view in a window keeps for its next frames. */
