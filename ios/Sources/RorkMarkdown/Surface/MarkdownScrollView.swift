@@ -37,8 +37,8 @@ package final class MarkdownScrollView: UIScrollView {
     private var sectionNumbers: [AnyHashable: UInt64] = [:]
     private var latestNumber: UInt64 = 0
 
-    /// The contents of the items by their numbers.
-    private var contents: [UInt64: Item.Content] = [:]
+    /// The items by their numbers.
+    private var items: [UInt64: Item] = [:]
 
     /// The configurations that gave the documents their looks, by the numbers of the items.
     private var configurations: [UInt64: MarkdownView.Configuration] = [:]
@@ -87,9 +87,9 @@ package final class MarkdownScrollView: UIScrollView {
     /// Whether a finger holds the content, so that a reader at the end does not follow it.
     private var isHeld = false
 
-    /// Whether the first items have their sizes.
+    /// Whether the first items on the screen have their sizes.
     ///
-    /// Until then all of them fit on the screen, where the reader would count as one at the end.
+    /// Until then all of them can fit on the screen, where the reader would count as one at the end.
     private var hasOpened = false
 
     /// The height of all items after text below the screen grew, until the scroll view needs it.
@@ -152,23 +152,29 @@ package final class MarkdownScrollView: UIScrollView {
     package func apply(_ sections: [Section]) {
         noteScroll()
         updateViewport()
-        let earlier = contents
+        let earlier = items
         if earlier.isEmpty {
             hasOpened = false
             layout.setFollowsEnd(false)
         }
         let earlierHuggedItems = huggedItems
         let placed = takeSections(sections)
-        for (number, content) in earlier {
-            if let document = content.document {
-                if document !== contents[number]?.document {
+        for (number, item) in earlier {
+            if let document = item.content.document {
+                if document !== items[number]?.content.document {
                     letGo(of: document, number)
                 }
-            } else if contents[number] == nil || contents[number]?.document != nil {
+            } else if items[number] == nil || items[number]?.content.document != nil {
                 putAwayContentView(of: number)
             }
         }
         follow(layout.setSections(placed))
+        for (number, item) in earlier where item.content.document != nil {
+            if case .view(_, let estimatedHeight) = items[number]?.content {
+                setHeight(ofViewIn: number, to: estimatedHeight)
+                layout.setNeedsLayout(true, of: number)
+            }
+        }
         updateDocuments(measuring: huggedItems.subtracting(earlierHuggedItems))
     }
 
@@ -188,7 +194,7 @@ package final class MarkdownScrollView: UIScrollView {
         let (earlierNumbers, earlierSectionNumbers) = (numbers, sectionNumbers)
         numbers = [:]
         sectionNumbers = [:]
-        contents = [:]
+        items = [:]
         backgrounds = [:]
         huggedItems = []
         var placed: [CoreCollectionLayout.Section] = []
@@ -196,21 +202,21 @@ package final class MarkdownScrollView: UIScrollView {
             let sectionNumber = earlierSectionNumbers[section.id] ?? nextNumber()
             sectionNumbers[section.id] = sectionNumber
             backgrounds[sectionNumber] = section.background
-            var items: [CoreCollectionLayout.Item] = []
+            var placedItems: [CoreCollectionLayout.Item] = []
             for item in section.items where numbers[item.id] == nil {
                 let number = earlierNumbers[item.id] ?? nextNumber()
                 numbers[item.id] = number
-                contents[number] = item.content
+                items[number] = item
                 var height: CGFloat = 0
                 if case .view(_, let estimatedHeight) = item.content {
                     height = inPixels(estimatedHeight)
                 }
-                items.append(
+                placedItems.append(
                     .init(id: number, margins: inPixels(item.margins), estimatedHeight: height)
                 )
             }
             if section.hugsContent {
-                huggedItems.formUnion(items.map(\.id))
+                huggedItems.formUnion(placedItems.map(\.id))
             }
             let alignment: CoreCollectionLayout.HorizontalAlignment =
                 switch section.alignment {
@@ -225,7 +231,7 @@ package final class MarkdownScrollView: UIScrollView {
                     maximumWidth: section.maximumWidth,
                     alignment: alignment,
                     hugsContent: section.hugsContent,
-                    items: items
+                    items: placedItems
                 )
             )
         }
@@ -246,7 +252,7 @@ package final class MarkdownScrollView: UIScrollView {
     ///
     /// - Parameter numbers: The items whose sizes the layout needs also if nothing changed them.
     private func updateDocuments(measuring numbers: Set<UInt64> = []) {
-        guard viewport.width > 0, !contents.isEmpty else {
+        guard viewport.width > 0, !items.isEmpty else {
             return
         }
         let traits = lookTraits
@@ -254,7 +260,7 @@ package final class MarkdownScrollView: UIScrollView {
         collectedShifts = [:]
         for place in layout.items(in: -.infinity ..< .infinity) {
             let number = place.id
-            guard case .document(let document, let configuration) = contents[number] else {
+            guard case .document(let document, let configuration) = items[number]?.content else {
                 if contentViews[number] != nil {
                     layout.setNeedsLayout(false, of: number)
                 }
@@ -277,25 +283,22 @@ package final class MarkdownScrollView: UIScrollView {
             shifts[number, default: 0] += 0
         }
         let sizes = shifts.compactMap { number, shift in
-            contents[number]?.document.map { (number, size(of: $0, number, movedBy: shift)) }
+            items[number]?.content.document.map { (number, size(of: $0, number, movedBy: shift)) }
         }
         noteScroll()
         follow(layout.setSizes(sizes))
-        open()
-    }
-
-    /// Shows the first items at their top or at their end once they have their sizes.
-    private func open() {
-        guard !hasOpened else {
-            return
-        }
-        hasOpened = true
-        layout.setFollowsEnd(!isHeld)
-        if opensAtEnd {
+        if opensAtEnd, !hasOpened {
+            open()
             layout.scroll(to: .greatestFiniteMagnitude)
             contentOffset.y = layout.offset
             knownOffset = contentOffset.y
         }
+    }
+
+    /// Follows the end from now on while the reader is there.
+    private func open() {
+        hasOpened = true
+        layout.setFollowsEnd(!isHeld)
     }
 
     /// Gives a document and its view the look of a configuration, unless they have it.
@@ -318,9 +321,16 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
-    /// The heights of the items from top to bottom.
-    package var heights: [CGFloat] {
-        layout.items(in: -.infinity ..< .infinity).map(\.frame.height)
+    /// The ids and the frames of the items on the screen from top to bottom, without margins.
+    package var visibleItems: [(id: AnyHashable, frame: CGRect)] {
+        layout.items(in: bounds.minY..<bounds.maxY).compactMap { place in
+            items[place.id].map { ($0.id, place.frame) }
+        }
+    }
+
+    /// Returns the frame of an item without its margins, or `nil` if the view has no such item.
+    package func frame(ofItem id: AnyHashable) -> CGRect? {
+        numbers[id].flatMap { layout.place(of: $0)?.frame }
     }
 
     /// Scrolls to an item.
@@ -448,7 +458,7 @@ package final class MarkdownScrollView: UIScrollView {
     private func noteScroll() {
         if isHeld != isTracking {
             isHeld = isTracking
-            layout.setFollowsEnd(!isHeld)
+            layout.setFollowsEnd(hasOpened && !isHeld)
         }
         if contentOffset.y != knownOffset {
             showLaterContentHeight()
@@ -502,7 +512,7 @@ package final class MarkdownScrollView: UIScrollView {
             putAwayDocumentView(of: number)
         }
         for place in layout.farItems(beyond: bounds.height) {
-            if let document = contents[place.id]?.document {
+            if let document = items[place.id]?.content.document {
                 discardLines(of: document, at: place)
             } else {
                 putAwayContentView(of: place.id)
@@ -511,6 +521,9 @@ package final class MarkdownScrollView: UIScrollView {
         while let place = places.first(where: { !hasView($0.id) }) {
             showView(of: place.id)
             places = layout.items(in: bounds.minY..<bounds.maxY)
+        }
+        if !hasOpened, !places.isEmpty, viewport.width > 0 {
+            open()
         }
         showBackgrounds()
         if isWaiting {
@@ -576,7 +589,7 @@ package final class MarkdownScrollView: UIScrollView {
     }
 
     private func showView(of number: UInt64) {
-        switch contents[number] {
+        switch items[number]?.content {
         case .document(let document, _): showDocument(document, of: number)
         case .view(let configuration, _): showView(configuration, of: number)
         case nil: break
@@ -697,14 +710,14 @@ package final class MarkdownScrollView: UIScrollView {
 extension MarkdownScrollView: IdleWork {
     /// Whether an item near the screen waits for its view or its lines.
     var isWaiting: Bool {
-        window != nil && layout.nextItem(within: bounds.height) != nil
+        window != nil && viewport.width > 0 && layout.nextItem(within: bounds.height) != nil
     }
 
     func doNextPiece() {
         guard let place = layout.nextItem(within: bounds.height) else {
             return
         }
-        if let document = contents[place.id]?.document {
+        if let document = items[place.id]?.content.document {
             restoreLines(of: document, place.id)
         } else {
             noteScroll()

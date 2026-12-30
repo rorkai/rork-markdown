@@ -297,6 +297,33 @@ fn text_that_waits_for_its_layout_takes_the_width_when_it_wraps() {
 }
 
 #[test]
+fn blocks_with_a_background_take_the_width_before_their_first_layout_too() {
+    let mut page = Page::of("One\n\n```\ntwo\n```\n");
+    let lines = Extent {
+        left: 0.0,
+        right: 30.0,
+    };
+    let metrics = FragmentMetrics {
+        extent: Some(lines),
+        ..height(LINE_HEIGHT)
+    };
+    page.install(0, &metrics);
+    page.layout.blocks[1].set_estimate(LINE_HEIGHT);
+    assert_eq!(page.layout.extent(), None);
+
+    let mut page = Page::of("# One\n\nTwo\n");
+    page.install(0, &metrics);
+    page.install(1, &metrics);
+    assert_eq!(page.layout.extent(), Some(lines));
+    page.change_style(KeptFragments::All, |style| {
+        style.has_background.headings[0] = true;
+    });
+    page.install(0, &metrics);
+    page.install(1, &metrics);
+    assert_eq!(page.layout.extent(), None);
+}
+
+#[test]
 fn the_text_at_the_anchor_stays_while_blocks_above_it_get_their_heights() {
     let mut page = Page::of("One\n\nTwo\n\nThree\n\nFour\n");
     page.install(2, &height(50.0));

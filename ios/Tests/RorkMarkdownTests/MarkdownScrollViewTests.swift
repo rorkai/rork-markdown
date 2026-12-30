@@ -5,6 +5,13 @@ import UIKit
 
 @_spi(TextEngine) @testable import RorkMarkdown
 
+extension MarkdownScrollView {
+    /// The heights of the items from top to bottom.
+    fileprivate var heights: [CGFloat] {
+        layout.items(in: -.infinity ..< .infinity).map(\.frame.height)
+    }
+}
+
 /// A scroll view with documents in a window, whose paragraphs a test finds by their numbers.
 @MainActor
 private final class Screen {
@@ -71,11 +78,12 @@ private final class Screen {
         window.layoutIfNeeded()
     }
 
-    /// Returns the item at the top of the screen, the block there, and how far below the top of the
-    /// screen it starts.
+    /// Returns the item at the top of the screen, or below the bar there, the block at that place,
+    /// and how far below the place it starts.
     func top() throws -> (item: Int, block: UInt64, distance: CGFloat) {
         for view in list.subviews.compactMap({ $0 as? MarkdownSurfaceView }) where !view.isHidden {
-            let top = view.convert(CGPoint(x: 0, y: list.contentOffset.y), from: list).y
+            let place = list.contentOffset.y + list.adjustedContentInset.top
+            let top = view.convert(CGPoint(x: 0, y: place), from: list).y
             guard top < view.bounds.maxY, top >= 0, let layout = view.layout,
                 let item = documents.first(where: { $0.value.storage?.layout === layout })?.key,
                 let place = layout.fragments(
@@ -149,9 +157,15 @@ func readerAtTheEndFollows() async throws {
 }
 
 @MainActor
-@Test("A new width keeps the paragraph at the top of the screen", arguments: [250.0, 700.0])
-func newWidthKeepsTheParagraph(width: CGFloat) async throws {
+@Test(
+    "A new width keeps the paragraph at the top of the screen, or below the bar there",
+    arguments: [250.0, 700.0],
+    [0.0, 300.0]
+)
+func newWidthKeepsTheParagraph(width: CGFloat, bar: CGFloat) async throws {
     let screen = try Screen(Array(1...20))
+    screen.list.contentInset.top = bar
+    screen.documents[5]?.append("\n\n" + Screen.text(5, paragraphs: 40))
     await screen.settle()
     screen.scroll(to: 3_000)
     let earlier = try screen.top()
@@ -383,6 +397,34 @@ func listOpensAtItsStartOrEnd() async throws {
 }
 
 @MainActor
+@Test("A list opens at its top although its views are higher than their estimates")
+func listOfHigherViewsOpensAtItsTop() throws {
+    let screen = try Screen([])
+    screen.list.apply(
+        (1...5).map { id in
+            let row = UIHostingConfiguration { Color.orange.frame(height: 200) }.margins(.all, 0)
+            return .init(id: id, view: row, estimatedHeight: 60)
+        }
+    )
+    screen.window.layoutIfNeeded()
+    #expect(screen.list.contentOffset.y == 0)
+    #expect(screen.list.heights.prefix(3) == [200, 200, 200])
+}
+
+@MainActor
+@Test("A list without a width does no work")
+func listWithoutAWidthIsIdle() async throws {
+    let screen = try Screen([])
+    screen.list.frame.size.width = 0
+    screen.show([1, 2])
+    #expect(!screen.list.isWaiting)
+    screen.list.frame = screen.window.bounds
+    screen.window.layoutIfNeeded()
+    await screen.settle()
+    #expect(screen.list.heights.allSatisfy { $0 > 100 })
+}
+
+@MainActor
 @Test("A list at its end stays there when a bar covers a part of it", arguments: [true, false])
 func listStaysAtItsEndUnderNewBars(opensBeforeWindow: Bool) async throws {
     let window = try makeWindow()
@@ -499,6 +541,13 @@ func itemsChangeInPlace() async throws {
     screen.window.layoutIfNeeded()
     #expect(shownViews().count == 1 && shownViews().first is MarkdownSurfaceView)
     #expect(screen.list.heights[0] < 60)
+
+    screen.list.apply([screen.item(2, text: "")])
+    screen.window.layoutIfNeeded()
+    #expect(screen.list.heights == [0])
+    screen.list.apply([.init(id: 2, view: row, estimatedHeight: 60)])
+    screen.window.layoutIfNeeded()
+    #expect(shownViews().count == 1 && screen.list.heights == [80])
 }
 
 @MainActor

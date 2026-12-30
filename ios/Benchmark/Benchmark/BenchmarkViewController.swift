@@ -1094,12 +1094,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// Returns the place of the first laid-out fragment that shows at the top of the screen, or
     /// `nil` if no visible row has one.
     private func placeAtTopOfScreen() -> ScreenPlace? {
-        let top = collectionView.bounds.minY
-        for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
-            guard indexPath.item < messages.count,
-                let layout = messages[indexPath.item].existingDocument?.storage?.layout,
-                let row = collectionView.layoutAttributesForItem(at: indexPath)?.frame,
-                row.maxY > top
+        let top = scrollView.bounds.minY
+        for item in visibleRows() {
+            guard let layout = messages[item].existingDocument?.storage?.layout,
+                let row = frameOfRow(item), row.maxY > top
             else {
                 continue
             }
@@ -1107,13 +1105,32 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 x: 0,
                 y: max(0, top - row.minY),
                 width: row.width,
-                height: collectionView.bounds.maxY - max(top, row.minY)
+                height: scrollView.bounds.maxY - max(top, row.minY)
             )
             if let fragment = layout.fragments(in: area).first {
-                return place(of: fragment.id, in: indexPath.item)
+                return place(of: fragment.id, in: item)
             }
         }
         return nil
+    }
+
+    /// Returns the items of the visible rows from top to bottom.
+    private func visibleRows() -> [Int] {
+        let rows =
+            if let list = scrollView as? MarkdownScrollView {
+                list.visibleItems.compactMap { ($0.id as? [Int])?.last }
+            } else {
+                collectionView.indexPathsForVisibleItems.map(\.item).sorted()
+            }
+        return rows.filter(messages.indices.contains)
+    }
+
+    /// Returns the frame of a row in the scroll view, or `nil` if there is no such row.
+    private func frameOfRow(_ item: Int) -> CGRect? {
+        if let list = scrollView as? MarkdownScrollView {
+            return list.frame(ofItem: [current, item])
+        }
+        return collectionView.layoutAttributesForItem(at: IndexPath(item: item, section: 0))?.frame
     }
 
     /// Returns the place of a fragment of a row's document, or `nil` if the document has no such
@@ -1121,7 +1138,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private func place(of fragment: LayoutFragmentID, in item: Int) -> ScreenPlace? {
         guard item < messages.count,
             let layout = messages[item].existingDocument?.storage?.layout,
-            let row = collectionView.layoutAttributesForItem(at: IndexPath(item: item, section: 0)),
+            let row = frameOfRow(item),
             let placed = layout.allFragments().first(where: { $0.id == fragment })
         else {
             return nil
@@ -1130,7 +1147,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             item: item,
             fragment: fragment,
             fragmentTop: placed.top,
-            screenTop: row.frame.minY + placed.top - collectionView.contentOffset.y
+            screenTop: row.minY + placed.top - scrollView.contentOffset.y
         )
     }
 
@@ -1151,17 +1168,16 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// height.
     private func staleRows() -> Set<Int> {
         var stale: Set<Int> = []
-        for indexPath in collectionView.indexPathsForVisibleItems
-        where indexPath.item < messages.count {
-            guard let document = messages[indexPath.item].existingDocument,
-                isStale(
-                    collectionView.cellForItem(at: indexPath)?.bounds.height,
-                    document: document
-                ) == true
-            else {
-                continue
+        for item in visibleRows() {
+            let shownHeight =
+                scrollView === collectionView
+                ? collectionView.cellForItem(at: IndexPath(item: item, section: 0))?.bounds.height
+                : frameOfRow(item)?.height
+            if let document = messages[item].existingDocument,
+                isStale(shownHeight, document: document) == true
+            {
+                stale.insert(item)
             }
-            stale.insert(indexPath.item)
         }
         return stale
     }
@@ -1173,16 +1189,11 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// row counts only if no change handler resized it.
     private func countRowsAtEnd() {
         scrollView.layoutIfNeeded()
-        let heights = (scrollView as? MarkdownScrollView)?.heights
         for (item, message) in messages.enumerated() {
             guard let document = message.existingDocument else {
                 continue
             }
-            let attributes = collectionView.layoutAttributesForItem(
-                at: IndexPath(item: item, section: 0)
-            )
-            let height = heights.map { $0[item] } ?? attributes?.size.height
-            switch isStale(height, document: document) {
+            switch isStale(frameOfRow(item)?.height, document: document) {
             case nil:
                 rowHeights.estimatedRowsAtEnd += 1
             case true?:
