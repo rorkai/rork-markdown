@@ -7,7 +7,7 @@ import java.util.Objects
  *
  * @property title What the entry says, in the language of the reader.
  * @property onClick Runs on the main thread when the reader chooses the entry, with the text that
- *   was selected.
+ *   was selected or that TalkBack is on.
  */
 public class MarkdownSelectionAction(
     public val title: String,
@@ -15,7 +15,8 @@ public class MarkdownSelectionAction(
 )
 
 /**
- * The text that a reader selected when they chose a [MarkdownSelectionAction].
+ * The text that a reader selected when they chose a [MarkdownSelectionAction], or the part of the
+ * text that TalkBack was on.
  *
  * An app can also create one, such as for a test of its action. Two selections are equal when both
  * of their properties are.
