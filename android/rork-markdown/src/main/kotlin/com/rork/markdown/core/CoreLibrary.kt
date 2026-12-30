@@ -132,6 +132,8 @@ internal object CoreLibrary {
 
     external fun documentLayoutArea(document: Long, top: Int, bottom: Int)
 
+    external fun documentDiscardLines(document: Long)
+
     external fun documentNeedsFirstLayout(document: Long): Boolean
 
     external fun documentNeedsLayout(document: Long, top: Int, bottom: Int): Boolean

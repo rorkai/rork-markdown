@@ -163,6 +163,32 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
     }
 
     /**
+     * Frees the laid-out lines of the text, unless a view in a window shows the document.
+     *
+     * An app calls it for the rows of a long list that are far from the screen, for example when a
+     * `RecyclerView` recycles one. The document keeps its text and its height, so the list does not
+     * move.
+     *
+     * ```kotlin
+     * override fun onViewRecycled(row: Row) {
+     *     val document = row.markdownView.document
+     *     row.markdownView.document = null
+     *     document?.discardContentIfPossible()
+     * }
+     * ```
+     *
+     * The next view in a window lays out what the screen shows before it draws, and other threads
+     * lay out the rest.
+     *
+     * A paragraph or a table too large to lay out in one frame keeps its lines. A document that no
+     * view showed yet or that is closed stays as it is.
+     */
+    public fun discardContentIfPossible() {
+        checkMainThread()
+        if (view.get()?.isAttachedToWindow != true) core.discardLines()
+    }
+
+    /**
      * Frees the memory of the document at once and empties the view that shows it.
      *
      * Without this call, the memory stays in use until the garbage collector finds that the app let
