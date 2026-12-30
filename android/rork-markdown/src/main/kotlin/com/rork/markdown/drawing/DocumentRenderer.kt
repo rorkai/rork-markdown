@@ -103,6 +103,9 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
     /**
      * Draws the glyphs in some heights of the text themselves, for a canvas without hardware
      * acceleration, such as that of a bitmap, which cannot draw render nodes.
+     *
+     * The heights can be those of a whole long text, so this asks the core for each fragment twice
+     * and keeps none.
      */
     fun drawGlyphs(
         document: CoreDocument,
@@ -113,9 +116,8 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
     ) {
         val places = document.places(heights.top, heights.bottom)
         val fragments = places.fragments
-        val drawings = fragments.associate { it.id to document.drawing(it) }
         draw(places, fragments, offsets, null, canvas, drawHighlight) { fragment, layer, target ->
-            player.draw(drawings.getValue(fragment.id)[layer], target)
+            player.draw(document.drawing(fragment)[layer], target)
         }
     }
 
