@@ -1277,7 +1277,7 @@ final class ScrollAnchor {
             pendingLayout = nil
         }
         noteAnimation(of: scrollView)
-        if hasContentChangedInReturn, followsEnd,
+        if hasContentChangedInReturn,
             abs(scrollView.contentOffset.y - Self.end(of: scrollView, growth: 0)) < 1
         {
             endReturnOfUIKit(in: scrollView)
@@ -2331,7 +2331,7 @@ final class ScrollAnchor {
         }
         isScrolling = true
         defer { isScrolling = false }
-        if returnsToEnd(of: scrollView, hasSelection: hasSelection) {
+        if target >= Self.end(of: scrollView, growth: 0) {
             endReturnOfUIKit(in: scrollView)
         }
         let scale = max(1, scrollView.traitCollection.displayScale)

@@ -1573,6 +1573,34 @@ func readerStaysAtTheEndWhenARowChangesDuringTheReturn(row: Int) async throws {
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
 }
 
+/// UIKit scrolls back to the end for them too, because their place is past the end of the shorter content.
+@MainActor
+@Test("A reader just above the end rests at the end when a row changes while UIKit scrolls there")
+func readerAboveTheEndRestsAtTheEndOfShorterContent() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    list.view.contentOffset.y -= 20
+    list.grow([3: 1])
+    list.grow([3: -81])
+    try #require(list.view.isScrollAnimating)
+    list.grow([0: 60])
+    #expect(!list.view.isScrollAnimating)
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
+@MainActor
+@Test("A document that grows below a reader just above the end ends UIKit's scroll back to the end")
+func documentEndsTheReturnToTheEndOfShorterContent() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    list.view.contentOffset.y -= 20
+    list.grow([3: 1])
+    list.grow([3: -81])
+    try #require(list.view.isScrollAnimating)
+    await list.stream(titled(9))
+    #expect(!list.view.isScrollAnimating)
+}
+
 @MainActor
 @Test("A list glides back to its end when a line there goes away and nothing else changes")
 func listGlidesBackToItsEnd() async throws {
