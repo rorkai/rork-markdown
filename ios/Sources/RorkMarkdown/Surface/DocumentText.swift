@@ -62,19 +62,6 @@ package struct DocumentSelectionRect: Equatable, Sendable {
         self.card = card
         self.unscrolledRect = unscrolledRect ?? rect
     }
-
-    /// Returns the edge where the selection starts or ends, which has no width.
-    func edge(ofStart isStart: Bool) -> DocumentSelectionRect {
-        DocumentSelectionRect(
-            rect: CGRect(
-                x: isStart == isRightToLeft ? rect.maxX : rect.minX,
-                y: rect.minY,
-                width: 0,
-                height: rect.height
-            ),
-            isRightToLeft: isRightToLeft
-        )
-    }
 }
 
 extension DocumentLayout {

@@ -257,22 +257,25 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         return layout.caretRect(at: start, scrolledBy: cardOffsets) ?? .null
     }
 
-    /// Returns a rectangle without a width at each end of a range, where UIKit puts the handles.
+    /// Returns the rectangles that a selection of a range covers.
     ///
-    /// UIKit would highlight the rest above the text, so the view does that itself. While a gesture of
-    /// UIKit selects text, only that gesture knows the new range, and UIKit asks for it here.
+    /// The rectangles cover only the lines near the visible part of the view and the ends of the range.
+    /// UIKit finds taps on the selection and the place of the menu with them. It would also highlight
+    /// them above the text, so the view hides that highlight and draws its own. While a gesture of UIKit
+    /// selects text, only that gesture knows the new range, and UIKit asks for it here.
     package func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
+        selectionDisplay?.hideHighlight()
         let rects = rects(for: range)
         if isInTextInteraction {
             showHighlight(rects)
         }
-        guard let first = rects.first, let last = rects.last else {
-            return []
+        return rects.enumerated().map { index, part in
+            SurfaceSelectionRect(
+                part,
+                containsStart: index == 0,
+                containsEnd: index == rects.count - 1
+            )
         }
-        return [
-            SurfaceSelectionRect(first.edge(ofStart: true), isStart: true),
-            SurfaceSelectionRect(last.edge(ofStart: false), isStart: false),
-        ]
     }
 
     /// Returns the position nearest to a point.
@@ -511,7 +514,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 extension MarkdownSurfaceView {
     /// Returns the rectangles that a range covers near the visible part of the view, with those of its
     /// ends.
-    package func rects(for range: UITextRange) -> [DocumentSelectionRect] {
+    private func rects(for range: UITextRange) -> [DocumentSelectionRect] {
         guard let layout, let bounds = positions(of: range) else {
             return []
         }
@@ -630,10 +633,12 @@ final class SurfaceTextRange: UITextRange {
 final class SurfaceSelectionRect: UITextSelectionRect {
     private let part: DocumentSelectionRect
     private let isStart: Bool
+    private let isEnd: Bool
 
-    init(_ part: DocumentSelectionRect, isStart: Bool) {
+    init(_ part: DocumentSelectionRect, containsStart: Bool, containsEnd: Bool) {
         self.part = part
-        self.isStart = isStart
+        isStart = containsStart
+        isEnd = containsEnd
     }
 
     override var rect: CGRect {
@@ -649,7 +654,7 @@ final class SurfaceSelectionRect: UITextSelectionRect {
     }
 
     override var containsEnd: Bool {
-        !isStart
+        isEnd
     }
 
     override var isVertical: Bool {

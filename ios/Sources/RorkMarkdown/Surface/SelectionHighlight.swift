@@ -49,3 +49,16 @@ final class SelectionHighlight {
         }
     }
 }
+
+extension UITextSelectionDisplayInteraction {
+    /// Makes the highlight of UIKit invisible, and leaves its rectangles, the handles and the menu as
+    /// they are.
+    ///
+    /// UIKit sets the opacity of its highlight again with each selection, but not a mask. With a view of
+    /// the app in place of its highlight, it shows no menu (iOS 27.2 simulator, 2026-12-30).
+    func hideHighlight() {
+        if highlightView.layer.mask == nil {
+            highlightView.layer.mask = CALayer()
+        }
+    }
+}
