@@ -1379,6 +1379,24 @@ func readerKeepsTheirTextWhenALineAboveGoesAway(isCentered: Bool) async throws {
     #expect(abs(list.distanceOfDocumentFromTop - distance) < 1)
 }
 
+/// The place moves with the text after the first change and becomes an offset again when the document
+/// gets more text.
+@MainActor
+@Test("A reader keeps their text when a row loses its new buttons again as the document changes")
+func readerKeepsTheirTextWhenARowLosesItsButtonsAgain() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.view.contentOffset.y -= 300
+    list.view.layoutIfNeeded()
+    let distance = list.distanceOfDocumentFromTop
+
+    list.addContentToTheRow(height: 52, isAbove: false, isCentered: true)
+    list.updateDocument(titled(41))
+    list.addContentToTheRow(height: -52, isAbove: false, isCentered: true)
+    #expect(abs(list.distanceOfDocumentFromTop - distance) < 1)
+}
+
 /// UIKit takes the scroll to the new end back while it sets up the animation of the rows.
 @MainActor
 @Test("A reader stays at the end when a row gets buttons as the app adds rows with an animation")
@@ -1887,6 +1905,11 @@ private final class ListWithRowsAroundADocument {
     /// Makes the document wait for an edit, so that its height counts as open until its text changes.
     func waitForEditOfTheDocument() {
         document.layout.waitForEdit()
+    }
+
+    /// Changes the text of the document and does not wait for its layout.
+    func updateDocument(_ text: String) {
+        document.update(text: text, isComplete: false)
     }
 
     /// Changes the document and waits for its layout, but leaves its view and its row as they are.

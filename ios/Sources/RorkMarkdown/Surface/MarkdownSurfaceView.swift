@@ -402,8 +402,10 @@ package final class MarkdownSurfaceView: UIView {
         var scrolledDistance: CGFloat = 0
     }
 
-    /// Where the view was when it last set the anchor of its document, or `nil` if it has not set
-    /// it or is in no cell of a collection view.
+    /// Where the view was when it last set the anchor of its document, or `nil` if it has not set it
+    /// or is in no cell of a collection view.
+    ///
+    /// The view keeps it up to date while the place moves with its text, although the anchor then stays.
     private var positionAtAnchor: PositionInCell?
 
     /// The reader's place in the enclosing scroll view, or `nil` while
@@ -2217,10 +2219,6 @@ package final class MarkdownSurfaceView: UIView {
     private func setAnchor(of layout: DocumentLayout) {
         let isOwner = layout.anchorOwner === self
         layout.anchorOwner = self
-        guard scrollAnchor?.movesWithText(of: self) != true else {
-            positionAtAnchor = nil
-            return
-        }
         let position = positionInCell
         if isOwner, let position, let positionAtAnchor,
             position.differsOnlyInTop(from: positionAtAnchor)
@@ -2228,6 +2226,9 @@ package final class MarkdownSurfaceView: UIView {
             return
         }
         positionAtAnchor = position
+        guard scrollAnchor?.movesWithText(of: self) != true else {
+            return
+        }
         layout.anchor = latestVisibleRect(of: layout).minY + scrollAnchorBelowTop(of: layout)
     }
 
