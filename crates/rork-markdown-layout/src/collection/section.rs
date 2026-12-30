@@ -150,6 +150,12 @@ pub struct Extent {
 }
 
 impl Extent {
+    /// The extent of nothing, which leaves another one as it is when both are joined.
+    pub(crate) const EMPTY: Self = Self {
+        left: f64::INFINITY,
+        right: f64::NEG_INFINITY,
+    };
+
     /// Returns the extent that holds this one and another one.
     pub(crate) const fn joined(self, other: Self) -> Self {
         Self {

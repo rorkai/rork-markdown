@@ -3,7 +3,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use rork_markdown_core::RecordKind;
+use rork_markdown_core::{Record, RecordKind};
 
 use super::elements::Elements;
 use super::estimate::EstimatedHeights;
@@ -257,6 +257,16 @@ impl<T> Block<T> {
     /// Returns whether the block holds text that the parser did not read.
     pub(super) fn is_plain_text(&self) -> bool {
         self.id & PLAIN_TEXT_PART != 0
+    }
+
+    /// Returns whether the block has a thematic break and no layout yet, which then tells how wide
+    /// the block is.
+    pub(super) fn waits_for_thematic_break(&self) -> bool {
+        let is_break = |record: &Record| record.kind == RecordKind::ThematicBreak;
+        let elements = self.elements.items().iter();
+        self.fragments.is_empty()
+            && !self.is_plain_text()
+            && elements.flat_map(|element| &element.records).any(is_break)
     }
 
     /// Returns whether a view of the app shows the block in place of its fragments, which it then

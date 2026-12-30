@@ -102,11 +102,14 @@ pub(super) fn of_row(row: Option<&LaidOutElement>, minimum_height: f64) -> Fragm
 /// Returns from where to where some lines reach, or `None` without lines.
 ///
 /// A line starts at the leading edge of its paragraph, so that the text keeps its indents in a
-/// narrower box. A formula on lines of its own has no such edge and lies in the middle.
+/// narrower box. A formula on lines of its own has no such edge and lies in the middle. A line
+/// without a width, as for an image without a description, shows nothing and has no edges.
 fn extent(lines: &[Line], is_centered: bool, width: f64) -> Option<Extent> {
     let extents = lines.iter().map(|line| {
         let (left, right) = (line.left, line.left + line.width);
-        if is_centered {
+        if line.width <= 0.0 {
+            Extent::EMPTY
+        } else if is_centered {
             Extent { left, right }
         } else if line.is_right_to_left {
             Extent { left, right: width }

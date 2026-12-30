@@ -31,6 +31,12 @@ fn text_reaches_as_far_as_its_longest_line() -> Result {
 fn text_from_right_to_left_reaches_from_the_right_edge() -> Result {
     assert_eq!(extent("\u{5d0}\u{5d0}\u{5d0}")?, Some((85.0, 100.0)));
     assert_eq!(extent("\u{5d0}\u{5d0}\n\naaa")?, Some((0.0, 100.0)));
+    let image = "![](https://example.com/a.png)";
+    assert_eq!(
+        extent(&format!("\u{5d0}\u{5d0}\n\n{image}"))?,
+        Some((90.0, 100.0))
+    );
+    assert_eq!(extent(image)?, Some((0.0, 0.0)));
     Ok(())
 }
 
@@ -44,7 +50,7 @@ fn blocks_that_draw_across_the_document_take_its_width() -> Result {
 
 #[test]
 fn blocks_that_wait_for_their_layout_take_the_width_too() -> Result {
-    for block in ["```\na\n```\n", "---\n", "|a|\n|-|\n"] {
+    for block in ["```\na\n```\n", "---\n", "> ***\n", "- ___\n", "|a|\n|-|\n"] {
         let mut document = WrittenDocument::new(None)?;
         document.push("aaaa\n\n", false);
         assert!(document.layout.extent().is_some());

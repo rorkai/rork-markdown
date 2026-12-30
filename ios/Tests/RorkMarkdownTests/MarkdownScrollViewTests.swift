@@ -580,6 +580,9 @@ func documentMovesToAnotherList() async throws {
     let second = try Screen([])
     second.list.apply([.init(id: 7, document: document)])
     second.window.layoutIfNeeded()
+    first.list.frame.size.width = 250
+    first.window.layoutIfNeeded()
+    #expect(document.width == 360)
     first.show([])
     let height = second.list.heights[0]
     document.append("\n\nOne more paragraph.")
