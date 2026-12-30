@@ -13,7 +13,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
-internal class SystemFontTest {
+internal class AndroidFontTest {
     /**
      * Android draws a cluster with another font when that of the paint has no glyph for it, so equal
      * pixels alone do not prove that the font is the right one.
@@ -28,7 +28,7 @@ internal class SystemFontTest {
                 val family = FontFamily.Builder(font.opened).build()
                 paint.typeface = Typeface.CustomFallbackBuilder(family).build()
                 paint.isFakeBoldText = font.isMadeBolder
-                paint.textSkewX = if (font.isSlanted) SystemFont.SLANT else 0f
+                paint.textSkewX = if (font.isSlanted) AndroidFont.SLANT else 0f
                 when {
                     !expected.sameAs(draw(cluster, paint)) -> "other pixels in ${name(font.opened)}"
                     !hasGlyph(font, cluster.codePointAt(0)) -> "no glyph in ${name(font.opened)}"
@@ -56,7 +56,7 @@ internal class SystemFontTest {
     @Test
     fun aTextWithoutAnyFontStillGetsOne() {
         val font = pick(Sample("en", "\uE123"), Face.all.first(), "\uE123")
-        assertTrue(font.file.canRead())
+        assertTrue(font.file!!.canRead())
         assertFalse(hasGlyph(font, 0xE123))
     }
 
@@ -69,16 +69,16 @@ internal class SystemFontTest {
             }
         }
 
-    private fun pick(sample: Sample, face: Face, cluster: String): SystemFont =
-        SystemFont.pick(
-            face.family,
+    private fun pick(sample: Sample, face: Face, cluster: String): AndroidFont =
+        AndroidFont.pick(
+            face.number,
             face.weight,
             face.isItalic,
             LocaleList.forLanguageTags(sample.language),
             cluster,
         )
 
-    private fun hasGlyph(font: SystemFont, codePoint: Int): Boolean =
+    private fun hasGlyph(font: AndroidFont, codePoint: Int): Boolean =
         CharacterMap(font.opened.buffer, font.collectionIndex).has(codePoint)
 
     private fun draw(text: String, paint: Paint): Bitmap =

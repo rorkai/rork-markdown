@@ -1,6 +1,7 @@
 package com.rork.markdown.text
 
 import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Build
 import android.os.LocaleList
 import android.text.Layout
@@ -28,7 +29,7 @@ internal class FontStateTest {
             forEachSample { sample, face ->
                 val expected = AndroidText.glyphs(sample.text, face.paint(sample.language))
                 val actual = layout(sample.text, face, sample.language).glyphs
-                val androidGlyphs = expected.map { "${it.id} of ${it.font.file?.name} ${it.font.ttcIndex}" }
+                val androidGlyphs = expected.map { "${it.id} of ${AndroidText.name(it.font)}" }
                 val coreGlyphs = actual.map { "${it.id} of ${name(state, it.font)}" }
                 if (coreGlyphs == androidGlyphs) null else "$coreGlyphs instead of $androidGlyphs"
             }
@@ -71,7 +72,7 @@ internal class FontStateTest {
                 val languages = LocaleList.forLanguageTags("${sample.language},en-US")
                 val changed =
                     sample.clusters.filter { cluster ->
-                        val expected = SystemFont.pick(face.family, face.weight, face.isItalic, languages, cluster)
+                        val expected = AndroidFont.pick(face.number, face.weight, face.isItalic, languages, cluster)
                         val actual = state.font(layout(cluster, face, sample.language).glyphs.first().font)
                         actual.size != SIZE || properties(actual.font!!) != properties(expected)
                     }
@@ -80,18 +81,37 @@ internal class FontStateTest {
         assertEquals(emptyList(), differences)
     }
 
+    /** Flags are pictures, and Android makes their lines up to a pixel higher than their font asks for. */
     @Test
     fun eachLineIsAsHighAsInATextView() {
         val differences =
             forEachSample { sample, face ->
-                val expected = androidLayout(sample.text, face, sample.language, width = 5000)
-                val actual = layout(sample.text, face, sample.language).lines.single()
-                val androidLine = listOf(-expected.getLineAscent(0), expected.getLineBottom(0)).map(Int::toFloat)
-                val coreLine = listOf(actual.baseline, actual.height)
-                if (coreLine == androidLine) null else "$coreLine instead of $androidLine"
+                val androidLine = androidLine(sample.text, face, sample.language)
+                val coreLine = coreLine(sample.text, face, sample.language)
+                val tolerance = if ("🇺🇦" in sample.text) 1f else 0f
+                val isSame = coreLine.zip(androidLine).all { (a, b) -> abs(a - b) <= tolerance }
+                if (isSame) null else "$coreLine instead of $androidLine"
             }
         assertEquals(emptyList(), differences)
     }
+
+    @Test
+    fun aFontCanTakeTheHeightOfItsLinesFromAnotherTable() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        val tall = Face("tall", AppTypefaces.tall, 400, isItalic = false)
+        val lines = listOf(tall, Face("monospace", 400, isItalic = false)).map { androidLine("Hello", it, "en") }
+        assertNotEquals(lines[0], lines[1])
+        assertEquals(lines[0], coreLine("Hello", tall, "en"))
+    }
+
+    /** Returns how far the baseline and the bottom of a line lie below its top. */
+    private fun androidLine(text: String, face: Face, language: String): List<Float> =
+        androidLayout(text, face, language, width = 5000).run {
+            listOf(-getLineAscent(0), getLineBottom(0)).map(Int::toFloat)
+        }
+
+    private fun coreLine(text: String, face: Face, language: String): List<Float> =
+        layout(text, face, language).lines.single().run { listOf(baseline, height) }
 
     @Test
     fun aTextWithoutSpacesBreaksWhereATextViewBreaksIt() {
@@ -127,7 +147,7 @@ internal class FontStateTest {
     @Test
     fun theLanguageOfATextComesBeforeThatOfTheDevice() {
         val japanese = FontState(LocaleList.forLanguageTags("ja"))
-        val font = japanese.addFont("sans-serif", 400, isItalic = false, SIZE)
+        val font = japanese.addFont(Typefaces.SANS_SERIF, 400, isItalic = false, SIZE)
         val (unknown, sameAsDevice, chinese) =
             listOf(null, "ja", "zh-Hans").map { language ->
                 val bytes = japanese.layout(listOf(TextRun("骨", font, 0)), Double.POSITIVE_INFINITY, language)
@@ -178,7 +198,7 @@ internal class FontStateTest {
             val styled = SpannableString(text)
             styled.setSpan(ForegroundColorSpan(Color.RED), colored.first, colored.last + 1, 0)
             for (face in Face.all) {
-                val font = state.addFont(face.family, face.weight, face.isItalic, SIZE)
+                val font = state.addFont(face.number, face.weight, face.isItalic, SIZE)
                 val runs =
                     listOf(
                         TextRun(text.substring(0, colored.first), font, 0),
@@ -193,7 +213,7 @@ internal class FontStateTest {
 
     private fun androidGlyphs(text: CharSequence, face: Face): List<String> =
         AndroidText.glyphsOfAllRuns(text, face.paint("en")).map { (font, id) ->
-            "$id of ${font.file?.name} ${font.ttcIndex}"
+            "$id of ${AndroidText.name(font)}"
         }.sorted()
 
     private fun sortedGlyphs(layout: DisplayListReader): List<String> =
@@ -237,7 +257,7 @@ internal class FontStateTest {
 
     private fun glyphs(text: String, family: String, device: String, language: String?): List<Int> {
         val state = FontState(LocaleList.forLanguageTags(device))
-        val font = state.addFont(family, 400, isItalic = false, SIZE)
+        val font = state.addFont(Face(family, 400, isItalic = false).number, 400, isItalic = false, SIZE)
         val bytes = state.layout(listOf(TextRun(text, font, 0)), Double.POSITIVE_INFINITY, language)
         return DisplayListReader(bytes).glyphs.map { it.id }
     }
@@ -257,11 +277,39 @@ internal class FontStateTest {
     fun allSizesOfAFontDrawWithOneOpenedFont() {
         val fonts =
             listOf(400, 400, 700).mapIndexed { index, weight ->
-                state.font(state.addFont("sans-serif", weight, isItalic = false, SIZE + index))
+                state.font(state.addFont(Typefaces.SANS_SERIF, weight, isItalic = false, SIZE + index))
             }
         assertEquals(listOf(SIZE, SIZE + 1, SIZE + 2), fonts.map { it.size })
         assertSame(fonts[0].opened, fonts[1].opened)
         assertNotSame(fonts[0].opened, fonts[2].opened)
+    }
+
+    /** The font with the Latin letters has these characters as well. */
+    @Test
+    fun aTypefaceWithoutLatinLettersKeepsItsDigitsAndMarks() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        val text = "2026: 1, 2!"
+        for (typeface in AppTypefaces.arabic) {
+            val face = Face("arabic", typeface, 400, isItalic = false)
+            val expected = AndroidText.glyphs(text, face.paint("en")).map { AndroidText.name(it.font) }
+            assertEquals(expected, layout(text, face, "en").glyphs.map { name(state, it.font) })
+            assertEquals(1, expected.distinct().size)
+        }
+    }
+
+    /** An app can load its font again for each view. */
+    @Test
+    fun theSameFontOfAnAppIsKeptOnce() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        val numbers =
+            List(3) {
+                val typeface = Typeface.createFromAsset(assets, "com.rork.markdown/STIXTwoMath-Regular.otf")
+                Typefaces.numberOf(typeface)
+            }
+        assertEquals(1, numbers.distinct().size)
+        val fonts = listOf(400, 700).map { state.font(state.addFont(numbers[0], it, isItalic = false, SIZE)) }
+        assertEquals(1, fonts.map { it.font!!.source }.distinct().size)
     }
 
     @Test
@@ -274,7 +322,7 @@ internal class FontStateTest {
 
     private fun describeAll(state: FontState): List<String> =
         Face.all.flatMap { face ->
-            val font = state.addFont(face.family, face.weight, face.isItalic, SIZE)
+            val font = state.addFont(face.number, face.weight, face.isItalic, SIZE)
             Sample.all.flatMap { sample ->
                 val runs = listOf(TextRun(sample.text, font, 0))
                 DisplayListReader(state.layout(runs, width = 300.0, sample.language)).glyphs.map {
@@ -289,7 +337,7 @@ internal class FontStateTest {
         language: String,
         width: Double = Double.POSITIVE_INFINITY,
     ): DisplayListReader {
-        val font = state.addFont(face.family, face.weight, face.isItalic, SIZE)
+        val font = state.addFont(face.number, face.weight, face.isItalic, SIZE)
         return DisplayListReader(state.layout(listOf(TextRun(text, font, 0)), width, language))
     }
 
@@ -314,11 +362,13 @@ internal class FontStateTest {
             }
         }
 
-    private fun properties(font: SystemFont): List<Any> =
-        listOf(font.file, font.collectionIndex, font.axes, font.isMadeBolder, font.isSlanted)
+    private fun properties(font: AndroidFont): List<Any> =
+        listOf(name(font), font.axes, font.isMadeBolder, font.isSlanted)
 
-    private fun name(state: FontState, index: Int): String =
-        state.font(index).font!!.let { "${it.file.name} ${it.collectionIndex}" }
+    private fun name(state: FontState, index: Int): String = name(state.font(index).font!!)
+
+    private fun name(font: AndroidFont): String =
+        "${font.file?.name ?: font.source} ${font.collectionIndex}"
 
     private companion object {
         const val SIZE = 100f

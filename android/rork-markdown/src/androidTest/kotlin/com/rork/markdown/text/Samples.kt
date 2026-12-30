@@ -3,6 +3,7 @@ package com.rork.markdown.text
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.icu.text.BreakIterator
+import android.os.Build
 import android.text.TextPaint
 import java.util.Locale
 
@@ -49,8 +50,20 @@ internal class Sample(val language: String, val text: String) {
     }
 }
 
-/** A font family with a style, as a paint takes it and as [SystemFont.pick] does. */
-internal class Face(val family: String, val weight: Int, val isItalic: Boolean) {
+/** A typeface with a style, as a paint takes it and as [AndroidFont.pick] does. */
+internal class Face(
+    private val name: String,
+    val typeface: Typeface,
+    val weight: Int,
+    val isItalic: Boolean,
+) {
+    constructor(family: String, weight: Int, isItalic: Boolean) :
+        this(family, Typeface.create(family, Typeface.NORMAL), weight, isItalic)
+
+    /** The number of the typeface, by which the core knows it. */
+    val number: Int
+        get() = Typefaces.numberOf(typeface)
+
     /** Returns a paint with this face at 100 pixels, which places glyphs between whole pixels. */
     fun paint(language: String): TextPaint =
         TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -58,21 +71,31 @@ internal class Face(val family: String, val weight: Int, val isItalic: Boolean) 
             isSubpixelText = true
             isLinearText = true
             textLocale = Locale.forLanguageTag(language)
-            typeface = Typeface.create(Typeface.create(family, Typeface.NORMAL), weight, isItalic)
+            typeface = Typeface.create(this@Face.typeface, weight, isItalic)
         }
 
-    override fun toString(): String = "$family $weight${if (isItalic) " italic" else ""}"
+    override fun toString(): String = "$name $weight${if (isItalic) " italic" else ""}"
 
     companion object {
-        val all =
-            listOf(
-                Face("sans-serif", 400, isItalic = false),
-                Face("sans-serif", 700, isItalic = false),
-                Face("sans-serif", 400, isItalic = true),
-                Face("sans-serif", 700, isItalic = true),
-                Face("serif", 400, isItalic = false),
-                Face("monospace", 400, isItalic = false),
-                Face("monospace", 700, isItalic = true),
-            )
+        val all: List<Face> by lazy {
+            val system =
+                listOf(
+                    Face("sans-serif", 400, isItalic = false),
+                    Face("sans-serif", 700, isItalic = false),
+                    Face("sans-serif", 400, isItalic = true),
+                    Face("sans-serif", 700, isItalic = true),
+                    Face("serif", 400, isItalic = false),
+                    Face("monospace", 400, isItalic = false),
+                    Face("monospace", 700, isItalic = true),
+                )
+            system + if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) ofTheApp() else emptyList()
+        }
+
+        private fun ofTheApp(): List<Face> =
+            AppTypefaces.all.flatMap { (name, typeface) ->
+                listOf(400 to false, 700 to false, 400 to true, 700 to true).map { (weight, isItalic) ->
+                    Face(name, typeface, weight, isItalic)
+                }
+            }
     }
 }

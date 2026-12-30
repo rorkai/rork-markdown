@@ -3,15 +3,21 @@ package com.rork.markdown
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Build
+import android.os.LocaleList
 import android.util.TypedValue
 import android.widget.TextView
 import com.rork.markdown.core.CoreLibrary
+import com.rork.markdown.text.AndroidFont
+import com.rork.markdown.text.AppTypefaces
 import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
+import com.rork.markdown.text.Typefaces
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.Assume.assumeTrue
 
@@ -37,6 +43,7 @@ internal class MarkdownStyleTest {
                 when {
                     property.type == java.lang.Float::class.java -> 31f
                     property.type == java.lang.Boolean::class.java -> false
+                    property.type == Typeface::class.java -> Typeface.SERIF
                     property.name.endsWith("eight") -> 900
                     else -> Color.MAGENTA
                 }
@@ -73,9 +80,50 @@ internal class MarkdownStyleTest {
                 label.setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
                 val style = MarkdownStyle { text.size = size }
                 val sizes = DocumentStyle(view.resources, style)
-                assertEquals(label.textSize, sizes.numbers[0], "$size sp at $scale")
+                assertEquals(label.textSize, sizes.numbers[1], "$size sp at $scale")
             }
         }
+    }
+
+    @Test
+    fun allButCodeTakesTheTypefaceOfTheText() = onMainThread {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        val pictures =
+            listOf<MarkdownStyle.Builder.() -> Unit>(
+                { text.typeface = AppTypefaces.family },
+                {
+                    val texts = listOf(text, quote, table) + (1..6).map(::heading)
+                    for (part in texts) part.typeface = AppTypefaces.family
+                    table.headerTypeface = AppTypefaces.family
+                },
+                {
+                    text.typeface = AppTypefaces.family
+                    codeBlock.typeface = Typeface.MONOSPACE
+                    codeSpan.typeface = Typeface.MONOSPACE
+                },
+                {
+                    text.typeface = AppTypefaces.family
+                    codeBlock.typeface = AppTypefaces.family
+                },
+            ).map { build ->
+                val view = viewAt(fontScale = 1f)
+                view.style = MarkdownStyle(build)
+                view.layoutAt().picture()
+            }
+        assertEquals(listOf(true, true, false), pictures.drop(1).map(pictures[0]::sameAs))
+    }
+
+    @Test
+    fun theFontOfTheSystemStandsInForOneThatTheCoreCannotRead() = onMainThread {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        val view = viewAt(fontScale = 1f)
+        val before = view.layoutAt().picture()
+        view.style = MarkdownStyle { text.typeface = AppTypefaces.unreadable }
+        assertTrue(view.layoutAt().picture().sameAs(before))
+        val number = Typefaces.numberOf(AppTypefaces.unreadable)
+        val languages = LocaleList.forLanguageTags("en")
+        val font = AndroidFont.pick(number, 400, isItalic = false, languages, "a")
+        assertNull(font.file)
     }
 
     @Test
@@ -135,7 +183,7 @@ internal class MarkdownStyleTest {
         view.layoutAt()
         val earlier = FontState.shared(view.resources.configuration.locales)
         var size = 100f
-        while (!earlier.isFull) earlier.addFont("sans-serif", 400, false, size++)
+        while (!earlier.isFull) earlier.addFont(Typefaces.SANS_SERIF, 400, false, size++)
         val fontCount = earlier.call(CoreLibrary::fontStateFontCount)
         view.style = MarkdownStyle { text.size = 31f }
         val picture = view.layoutAt().picture()

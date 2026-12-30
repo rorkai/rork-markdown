@@ -30,7 +30,7 @@ struct Request<'a> {
     languages: &'a CStr,
 }
 
-/// Returns the font for the start of a text that is not empty, as `SystemFont` reads it.
+/// Returns the font for the start of a text that is not empty, as `AndroidFont` reads it.
 ///
 /// Android always picks one, also when no font has glyphs for the text.
 fn pick(request: &Request, text: &[u16]) -> Result<Vec<u8>, Failure> {
@@ -59,7 +59,7 @@ fn pick(request: &Request, text: &[u16]) -> Result<Vec<u8>, Failure> {
     }
 }
 
-/// Writes a font as `SystemFont` reads it.
+/// Writes a font as `AndroidFont` reads it.
 ///
 /// Every number has 32 bits and starts with its highest byte. They come in this order.
 ///
