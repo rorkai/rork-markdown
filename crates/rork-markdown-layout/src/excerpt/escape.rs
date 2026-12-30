@@ -88,9 +88,17 @@ pub(super) fn escaped_lines(text: &str) -> String {
     let text = escaped(text);
     let lines = text.split('\n').enumerate().map(|(index, line)| {
         let line = line.trim();
+        if index > 0 && is_table_delimiter(line) {
+            return Cow::Owned(format!("\\{line}"));
+        }
         escaping_block_start(line, index > 0 && line.starts_with('='))
     });
     lines.collect::<Vec<_>>().join("\n")
+}
+
+/// Returns whether a line makes a table of the line above it.
+fn is_table_delimiter(line: &str) -> bool {
+    line.contains('-') && line.contains(['|', ':']) && line.chars().all(|c| "|:- \t".contains(c))
 }
 
 /// Puts a backslash before each of some characters.

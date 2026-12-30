@@ -380,6 +380,12 @@ fn documents_and_views_are_copied_together_with_their_structure() -> Result {
         (&["@a *b*"], "a *b*", "a \\*b\\*", None),
         (&["@a\n==="], "a\n===", "a\n\\===", None),
         (
+            &["@a | b\n--- | ---\n1 | 2"],
+            "a | b\n--- | ---\n1 | 2",
+            "a | b\n\\--- | ---\n1 | 2",
+            None,
+        ),
+        (
             &["One", "---", "Two"],
             "One\n\nTwo",
             "One\n\n---\n\nTwo",
