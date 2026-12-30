@@ -181,7 +181,7 @@ impl Fades {
 
     /// Shows everything that still fades in, and forgets what the view has shown.
     ///
-    /// A view calls it when it stops to show the document, so that nothing fades in when the reader
+    /// A view calls it when it stops showing the document, so that nothing fades in when the reader
     /// comes back.
     pub fn forget(&mut self) {
         *self = Self::default();
