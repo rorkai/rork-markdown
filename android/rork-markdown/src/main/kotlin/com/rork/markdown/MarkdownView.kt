@@ -318,6 +318,8 @@ public class MarkdownView @JvmOverloads constructor(
      * @suppress
      */
     @InternalMarkdownApi
+    @get:JvmSynthetic
+    @set:JvmSynthetic
     public var linkOpener: ((Uri) -> Unit)?
         get() = textTaps.linkOpener
         set(value) {
