@@ -92,6 +92,9 @@ struct PlaceInRowTests {
         await list.settle()
         try #require(list.end > end + 20)
         #expect(abs(list.view.contentOffset.y - place) < 1)
+        list.view.contentInset.bottom += 20
+        await list.settle()
+        #expect(abs(list.view.contentOffset.y - place) < 1)
     }
 
     @Test("A message without Markdown that starts below the top is as far below it after a turn")

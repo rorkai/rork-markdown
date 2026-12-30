@@ -345,6 +345,27 @@ struct CollectionViewWidthTests {
         #expect(abs(try #require(list.distanceFromTop(of: line)).atEnd - distance) < 1)
     }
 
+    @Test(
+        "A reader at the end is back there once a keyboard has left and come back in a turn",
+        arguments: Keyboard.allCases,
+        [0, 2]
+    )
+    private func readerAtTheEndIsBackThereWithTheKeyboard(
+        keyboard: Keyboard,
+        framesWithoutKeyboard: Int
+    ) async throws {
+        let list = try await ListOfDocuments(isWide: true)
+        try await list.scrollNearEnd(above: keyboard)
+        await list.scrollToEnd(distance: 0)
+        try await list.turnWithAnimation(toWidth: 320) {
+            await list.settle()
+            list.hide(keyboard)
+            await showFrames(framesWithoutKeyboard)
+            list.show(keyboard)
+        }
+        #expect(abs(list.view.contentOffset.y - list.end) < 1)
+    }
+
     /// iOS can take the keyboard away right before the turn.
     ///
     /// The end of the content is then at the bottom, but the reader did not go there.
@@ -370,14 +391,18 @@ struct CollectionViewWidthTests {
         #expect(abs(try #require(list.distanceFromTop(of: line)).atEnd - distance) < 1)
     }
 
-    @Test("A reader who came to the end as a keyboard left stays there in a later turn")
-    func readerAtTheEndSinceAKeyboardLeftStaysThere() async throws {
+    @Test(
+        "A reader who came to the end as a keyboard left stays there in a turn over a second later",
+        arguments: [[1.1, 0], [0.6, 0.6]]
+    )
+    func readerAtTheEndSinceAKeyboardLeftStaysThere(pauses: [Double]) async throws {
         let list = try await ListOfDocuments(isWide: true)
         try await list.scrollNearEnd(above: .height)
-        list.hide(.height, part: 0.5)
-        try await Task.sleep(for: .seconds(1.1))
-        list.hide(.height, part: 0.5)
-        await mainRunLoopSleeps(times: 1)
+        for pause in pauses {
+            list.hide(.height, part: 0.5)
+            await mainRunLoopSleeps(times: 1)
+            try await Task.sleep(for: .seconds(pause))
+        }
         try await list.turnWithAnimation(toWidth: 320) {
             await list.settle()
         }

@@ -4339,7 +4339,8 @@ private final class ScrollAnchor {
     /// The frames that are left until the host has its end back.
     private var framesLeftInTurn = 0
 
-    /// The largest height of the scroll view above its bottom inset since the latest frame of a turn.
+    /// The largest height of the scroll view above its bottom inset since the latest frame of a turn, or 0
+    /// if a reader who follows the end is above it.
     ///
     /// A keyboard can go away and come back between two frames.
     private var largestHeight: CGFloat = 0
@@ -5156,7 +5157,8 @@ private final class ScrollAnchor {
             return
         }
         isInTurn = true
-        largestHeight = Self.heightAboveInset(of: scrollView)
+        largestHeight = 0
+        noteLargestHeight(of: scrollView)
         endTurn(of: scrollView)
     }
 
@@ -5177,11 +5179,11 @@ private final class ScrollAnchor {
     private func endTurnOrWait(in scrollView: UIScrollView?) {
         framesLeftInTurn -= 1
         if let scrollView {
-            let height = Self.heightAboveInset(of: scrollView)
-            if height < largestHeight {
+            if Self.heightAboveInset(of: scrollView) < largestHeight {
                 returnToPlaceBelowEnd(in: scrollView)
             }
-            largestHeight = height
+            largestHeight = 0
+            noteLargestHeight(of: scrollView)
         }
         if let scrollView, scrollView.animatesWidth {
             framesLeftInTurn = Self.mostFramesAfterTurn
@@ -5196,6 +5198,16 @@ private final class ScrollAnchor {
                 placeInRow = nil
                 offset = scrollView.contentOffset.y
             }
+        }
+    }
+
+    /// Notes the height of the scroll view for ``largestHeight``.
+    ///
+    /// The app can add a row below a reader who follows the end. The views do not scroll to that row, and a
+    /// smaller height does not change that.
+    private func noteLargestHeight(of scrollView: UIScrollView) {
+        if !followsEnd || scrollView.contentOffset.y >= Self.end(of: scrollView, growth: 0) - 1 {
+            largestHeight = max(largestHeight, Self.heightAboveInset(of: scrollView))
         }
     }
 
@@ -5420,7 +5432,7 @@ private final class ScrollAnchor {
             observedOffset = scrollView.contentOffset.y
             noteWhetherAtEnd(of: scrollView)
         }
-        largestHeight = max(largestHeight, Self.heightAboveInset(of: scrollView))
+        noteLargestHeight(of: scrollView)
         lookForPlaceInRow(of: scrollView)
         noteMoveToEarlyEnd(in: scrollView)
         guard !isResizing, !isScrolling, !isAtOtherWidth(than: scrollView),
@@ -5506,7 +5518,8 @@ private final class ScrollAnchor {
 
     /// Returns the move of a reader above the end to a new end, or `nil` if UIKit made no such move.
     ///
-    /// A collection view can get taller in several steps, so the distance counts from the first one.
+    /// A collection view can get taller in several steps, so the distance and the time count from the first
+    /// one.
     private func moveToNewEnd(of scrollView: UIScrollView) -> MoveToNewEnd? {
         guard !takesNextChange, !followsEnd || moveBeforeTurn != nil, !isTouched(scrollView),
             !scrollView.isDecelerating, movedToNewEnd(scrollView), let observedOffset
@@ -5516,7 +5529,7 @@ private final class ScrollAnchor {
         let distance = observedOffset - scrollView.contentOffset.y
         return MoveToNewEnd(
             distance: (moveBeforeTurn?.distance ?? 0) + distance,
-            time: CACurrentMediaTime()
+            time: moveBeforeTurn?.time ?? CACurrentMediaTime()
         )
     }
 
