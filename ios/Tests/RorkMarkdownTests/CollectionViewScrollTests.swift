@@ -1380,11 +1380,15 @@ func readerKeepsTheirTextWhenALineAboveGoesAway(isCentered: Bool) async throws {
 }
 
 @MainActor
-@Test("A list with finished documents does not scroll through content that opens at its end")
+@Test("A list does not scroll through content that a reader opens with a tap at its end")
 func listStaysAboveContentThatOpensAtItsEnd() async throws {
     let list = try await ListWithRowsAroundADocument()
     list.scrollToEnd()
+    await list.stream(titled(9))
     let offset = list.view.contentOffset.y
+    try #require(abs(offset - list.end) < 1)
+    list.view.touchDown()
+    list.view.isTouched = false
 
     list.grow([1: 50, 3: 80])
     list.view.layoutIfNeeded()
