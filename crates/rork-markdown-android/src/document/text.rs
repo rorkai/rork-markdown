@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use rork_markdown_core::{MathDelimiters, Parser, only_checks_tasks};
+use rork_markdown_core::{Parser, only_checks_tasks};
 use rork_markdown_layout::content::{DocumentContent, PartChange};
 
 use super::{Document, with_document};
@@ -103,7 +103,7 @@ impl Document {
 
     /// Reads a whole text with a new parser.
     fn parse(&mut self, text: &str) {
-        self.parser = Parser::with_math(MathDelimiters::ALL);
+        self.parser = Parser::with_math(self.math);
         self.holds_return = false;
         self.push(text);
     }
