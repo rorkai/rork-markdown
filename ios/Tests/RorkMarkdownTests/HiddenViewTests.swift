@@ -97,6 +97,9 @@ struct HiddenViewTests {
         let anchor = layout.anchor
         list.scroll(to: 6_400, frames: 1)
         #expect(layout.anchor == anchor + 100)
+        list.setOriginOfBounds(to: 6_450)
+        await mainRunLoopSleeps(times: 1)
+        #expect(layout.anchor == anchor + 150)
         #expect(!list.takesPartInScroll(surface))
     }
 
@@ -373,6 +376,11 @@ private final class NoteList {
         }
     }
 
+    /// Scrolls to a content offset without a notification of the new offset.
+    func setOriginOfBounds(to offset: CGFloat) {
+        view.bounds.origin.y = offset
+    }
+
     /// Scrolls far down until the list has hidden the cell of the first row.
     ///
     /// UIKit keeps the cell as it is for as long as it animates new heights of the rows that were on
@@ -393,7 +401,9 @@ private final class NoteList {
         case .width: view.frame.size.width -= 60
         case .textSize:
             window.traitOverrides.preferredContentSizeCategory = .accessibilityLarge
-        case .theme: window.overrideUserInterfaceStyle = .dark
+        case .theme:
+            let isDark = window.traitCollection.userInterfaceStyle == .dark
+            window.overrideUserInterfaceStyle = isDark ? .light : .dark
         case .font: markdownView.configuration.font = .systemFont(ofSize: 23)
         case .text: markdownView.document?.append(Self.text)
         case .document:

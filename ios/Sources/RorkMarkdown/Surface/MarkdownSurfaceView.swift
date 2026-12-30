@@ -574,9 +574,9 @@ package final class MarkdownSurfaceView: UIView {
     /// Without the notification, the text comes right after the commit.
     private var hiddenLayerObservation: NSKeyValueObservation?
 
-    /// The content offset of the scroll view that the document's anchor belongs to while the view
-    /// rests, and the top of the visible area in the view at that offset.
-    private var placeAtRest = (offset: CGFloat(0), visibleTop: CGFloat(0))
+    /// The top of the visible area, in the view's coordinates, that the document's anchor stands for
+    /// while the view rests.
+    private var visibleTopAtRest: CGFloat = 0
 
     /// Whether the view shows nothing in a hidden cell and does not watch the scroll view.
     ///
@@ -1163,9 +1163,11 @@ package final class MarkdownSurfaceView: UIView {
     /// and a pass can drop text there that is not visible at the new place. The view then needs the
     /// pass only once the animation ends.
     ///
-    /// A view that rests needs a pass only once it is no longer hidden.
+    /// A view that rests needs a pass only once it is no longer hidden. Until then, its anchor also
+    /// follows a move that UIKit has not reported, such as a new origin of the scroll view's bounds.
     func needsLayoutAfterMove() -> Bool {
         guard !isResting else {
+            followScrollAtRest()
             return !isInHiddenView
         }
         if areaBeforeResize != nil, !isScrollViewResizedByAnimation, !isMovedByAnimation {
@@ -1209,7 +1211,7 @@ package final class MarkdownSurfaceView: UIView {
     /// that watches it goes on. A scroll that waits for the document's height in the view does not
     /// keep the view from resting, because the view gets that height only in a layout pass.
     private func restIfHidden() {
-        guard offsetObservation != nil, let scrollView, isFarOffScreen,
+        guard offsetObservation != nil, isFarOffScreen,
             pendingShift == nil || !hasDocumentHeight,
             let hiddenView = sequence(first: self as UIView, next: \.superview).first(
                 where: \.isHidden
@@ -1220,7 +1222,7 @@ package final class MarkdownSurfaceView: UIView {
         }
         offsetObservation = nil
         contentSizeObservation = nil
-        placeAtRest = (scrollView.contentOffset.y, visibleRect().minY)
+        visibleTopAtRest = visibleRect().minY
         hiddenLayerObservation = hiddenView.layer.observe(\.isHidden) { [weak self] layer, _ in
             guard !layer.isHidden else {
                 return
@@ -1245,14 +1247,16 @@ package final class MarkdownSurfaceView: UIView {
     /// Moves the document's anchor with the scroll view while the view rests, so that a change of the
     /// document still reports how far it moved the text at the anchor.
     fileprivate func followScrollAtRest() {
-        guard let scrollView, scrollView.contentOffset.y != placeAtRest.offset else {
+        let visibleTop = visibleRect().minY
+        guard let scrollView, visibleTop != visibleTopAtRest,
+            scrollAnchor?.isAtOtherWidth(than: scrollView) != true
+        else {
             return
         }
-        let visibleTop = visibleRect().minY
         if let layout, layout.anchorOwner === self {
-            layout.anchor += visibleTop - placeAtRest.visibleTop
+            layout.anchor += visibleTop - visibleTopAtRest
         }
-        placeAtRest = (scrollView.contentOffset.y, visibleTop)
+        visibleTopAtRest = visibleTop
     }
 
     /// Returns whether a part of the view is at most half a screen away from a visible area.
@@ -4905,6 +4909,10 @@ private final class ScrollAnchor {
     /// The Markdown views that share the place.
     private let views = NSHashTable<MarkdownSurfaceView>.weakObjects()
 
+    /// The bounds of the scroll view to which the anchors of the views that rest in hidden cells last
+    /// moved.
+    private var boundsOfRestingViews: CGRect?
+
     private static let anchors = NSMapTable<UIScrollView, ScrollAnchor>.weakToWeakObjects()
 
     /// Returns the place that the Markdown views in `scrollView` share.
@@ -5495,10 +5503,18 @@ private final class ScrollAnchor {
     /// its moves of the offset for it. UIKit sets the offset for the new size before that layout, even
     /// if it stays the same. A view that asks for its layout pass at that time takes it after the
     /// moves.
+    ///
+    /// Every view that watches the scroll view calls this for the same move, and only the first call
+    /// looks at the others. A move that UIKit makes while the content changes its size is not one of the
+    /// reader, so the anchors take it only with the next move.
     func updateRestingViews(in scrollView: UIScrollView) {
         let hasOtherSize =
             width.map { $0 != scrollView.bounds.width || height != scrollView.bounds.height }
             ?? false
+        guard hasOtherSize || !isResizing && boundsOfRestingViews != scrollView.bounds else {
+            return
+        }
+        boundsOfRestingViews = scrollView.bounds
         for view in views.allObjects where view.isResting {
             if hasOtherSize {
                 view.endRest()
