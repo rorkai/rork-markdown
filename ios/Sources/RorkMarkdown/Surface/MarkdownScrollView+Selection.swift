@@ -87,22 +87,7 @@ extension MarkdownScrollView {
             let rect = isNear(end) ? caret(at: end) : edge(of: end)
             rects.append(CollectionSelectionRect(end.item, rect, isEnd: true))
         }
-        return joined(rects)
-    }
-
-    /// Returns rectangles with those of whole lines joined that lie one right below the other.
-    ///
-    /// The handles are as tall as the first and the last one, so those stay as they are.
-    private func joined(_ rects: [CollectionSelectionRect]) -> [CollectionSelectionRect] {
-        var joined: [CollectionSelectionRect] = []
-        for rect in rects {
-            if let last = joined.last?.joined(with: rect) {
-                joined[joined.count - 1] = last
-            } else {
-                joined.append(rect)
-            }
-        }
-        return joined
+        return rects
     }
 
     private func rects(
@@ -123,18 +108,25 @@ extension MarkdownScrollView {
             return []
         }
         let origin = origin(of: place)
+        let columns = place.frame.offsetBy(dx: -origin.x, dy: -origin.y)
         return document.selectionRects(
             from: start,
             to: end,
             in: area.offsetBy(dx: -origin.x, dy: -origin.y),
             scrolledBy: documentViews[place.id]?.cardOffsets ?? [:],
             known: &known
-        ).map {
-            CollectionSelectionRect(
+        ).map { part in
+            var part = part
+            part.rect = part.rect.limited(toWidthOf: columns)
+            if part.card == nil {
+                part.unscrolledRect = part.rect
+            }
+            return CollectionSelectionRect(
                 place.id,
-                $0.rect.offsetBy(dx: origin.x, dy: origin.y).limited(toWidthOf: place.frame),
+                part.rect.offsetBy(dx: origin.x, dy: origin.y),
                 color: color,
-                isRightToLeft: $0.isRightToLeft
+                part: part,
+                isRightToLeft: part.isRightToLeft
             )
         }
     }
@@ -395,41 +387,37 @@ extension MarkdownScrollView {
         if let shownSelection, shownSelection.selection == selection,
             shownSelection.rects.elementsEqual(rects, by: { $0.isSame(as: $1) })
         {
+            drawHighlight()
             return
         }
         show(rects, of: selection)
         isUpdatingSelectionDisplay = true
         selectionDisplay?.layoutManagedSubviews()
         isUpdatingSelectionDisplay = false
-        updateHighlightColor()
+        drawHighlight()
     }
 
-    /// Draws the rectangles of a selection.
+    /// Highlights the rectangles of a selection.
     func show(
         _ rects: [CollectionSelectionRect],
         of selection: CoreCollectionLayout.Selection?
     ) {
         shownSelection = selection.map { ($0, rects) }
-        guard let highlightView: UIView = selectionDisplay?.highlightView else {
-            highlight.show([])
-            return
-        }
-        if highlight.superview == nil {
-            let views = sequence(first: highlightView, next: \.superview)
-            if let container = views.first(where: { $0.superview === self }) {
-                insertSubview(highlight, belowSubview: container)
-            } else {
-                addSubview(highlight)
-            }
-        }
-        updateHighlightColor()
-        highlight.show(rects.map { ($0.rect, $0.color) })
+        drawHighlight()
     }
 
-    /// Takes the color that UIKit gives its highlight, which is opaque until it draws one.
-    func updateHighlightColor() {
-        if let color = selectionDisplay?.highlightView.tintColor, color.cgColor.alpha < 1 {
-            highlight.color = color
+    /// Has each document highlight its part of the selection and covers the selected views of the app.
+    private func drawHighlight() {
+        let rects = Dictionary(grouping: shownSelection?.rects ?? [], by: \.item)
+        let color = selectionDisplay?.highlightColor
+        for (number, view) in documentViews {
+            let parts = rects[number] ?? []
+            view.selectionHighlightColor = parts.first?.color ?? color
+            view.showHighlight(parts.compactMap(\.part))
+        }
+        for (number, view) in contentViews {
+            let part = rects[number]?.first { !$0.rect.isEmpty }
+            view.highlightColor = part.flatMap { $0.color ?? color }
         }
     }
 

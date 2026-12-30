@@ -66,11 +66,31 @@ extension ListScreen {
         let areAtEdges = zip(handles, near(edges.compactMap { $0?.rect })).allSatisfy {
             abs($0.minX - $1.minX) < 0.5 && $0.minY == $1.minY && $0.width < 0.5
         }
-        let shown = near(expected.map(\.rect))
-        guard areAtEdges, near(list.highlight.parts.map(\.rect)) == shown else {
-            return nil
+        let shown = near(expected.map(\.rect)).filter { !$0.isEmpty }
+        let highlighted = near(highlights.map(\.rect))
+        let areHighlighted =
+            shown.count == highlighted.count
+            && zip(shown, highlighted).allSatisfy {
+                abs($0.minX - $1.minX) < 0.5 && abs($0.minY - $1.minY) < 0.5
+                    && abs($0.maxX - $1.maxX) < 0.5 && abs($0.maxY - $1.maxY) < 0.5
+            }
+        return areAtEdges && areHighlighted ? shown.count : nil
+    }
+
+    /// The rectangles that the documents and the views of the list highlight, in the order of the text,
+    /// with their colors.
+    var highlights: [(rect: CGRect, color: UIColor?)] {
+        list.order.flatMap { number -> [(rect: CGRect, color: UIColor?)] in
+            if let view = list.documentViews[number] {
+                return view.highlightedRects.filter { !$0.rect.isEmpty }.map {
+                    (view.convert($0.rect, to: list), view.selectionHighlightColor)
+                }
+            }
+            guard let view = list.contentViews[number], let color = view.highlightColor else {
+                return []
+            }
+            return [(view.frame, color)]
         }
-        return shown.count { !$0.isEmpty }
     }
 
     var selectedText: String? {
@@ -147,7 +167,7 @@ func selectionEndsWithItsText() async throws {
     screen.documents[1]?.append("p; c")
     await screen.settle()
     #expect(screen.list.selectedTextRange == nil)
-    #expect(screen.list.highlight.parts.isEmpty)
+    #expect(screen.highlights.isEmpty)
     #expect(screen.list.selectionDisplay?.highlightView.isHidden == true)
 
     try screen.select(from: screen.position(1, in: 0), to: screen.position(2, in: 3))
@@ -204,8 +224,8 @@ func highlightHasTheColorOfTheSection() async throws {
     screen.list.selectAll(nil)
     screen.window.layoutIfNeeded()
     #expect(screen.highlightCount == 4)
-    let parts = screen.list.highlight.parts
-    #expect(parts.map(\.color) == [.white, .white, nil, nil])
+    let parts = screen.highlights
+    #expect(parts.map { $0.color == .white } == [true, true, false, false])
     #expect(screen.backgrounds.count == 2)
     for (background, own) in zip(screen.backgrounds, [parts.prefix(2), parts.suffix(2)]) {
         #expect(background.frame.minX > 150)
@@ -251,7 +271,7 @@ func selectionEndsWhenAViewTakesItsPlace(item: Int) async throws {
     texts[item] = "@Other"
     screen.show(items: texts)
     #expect(screen.list.selectedTextRange == nil)
-    #expect(screen.list.highlight.parts.isEmpty)
+    #expect(screen.highlights.isEmpty)
 }
 
 @MainActor
@@ -288,7 +308,7 @@ func highlightShowsOnlyTheSelection() async throws {
     #expect(try screen.list.text(in: #require(both)) == "ne\n\nT")
     screen.list.isSelectable = false
     screen.window.layoutIfNeeded()
-    #expect(screen.list.highlight.parts.isEmpty && screen.list.selectedTextRange == nil)
+    #expect(screen.highlights.isEmpty && screen.list.selectedTextRange == nil)
 }
 
 @MainActor
@@ -316,7 +336,7 @@ func highlightStaysInTheSection() async throws {
     )
     screen.select(from: start, to: edge)
     #expect(screen.highlightCount == 2)
-    #expect(screen.list.highlight.parts.allSatisfy { $0.rect.maxX <= text.maxX + 0.01 })
+    #expect(screen.highlights.allSatisfy { $0.rect.maxX <= text.maxX + 0.01 })
     let handles = try #require(screen.list.handles)
     #expect(handles.end.maxY <= text.maxY && handles.end.height > 10)
     #expect(screen.selectedText == "Yes.\nAt noon.")
@@ -334,9 +354,9 @@ func highlightFollowsTextThatMovesSideways() async throws {
     screen.window.layoutIfNeeded()
     await screen.settle()
     try screen.select(from: screen.position(0, in: 0), to: screen.position(3, in: 0))
-    let earlier = screen.list.highlight.parts.map(\.rect)
+    let earlier = screen.highlights.map(\.rect)
     screen.documents[1]?.append(" That one is too far away.")
     await screen.settle()
     #expect(screen.highlightCount == 1)
-    #expect(screen.list.highlight.parts[0].rect.minX < earlier[0].minX - 50)
+    #expect(screen.highlights[0].rect.minX < earlier[0].minX - 50)
 }

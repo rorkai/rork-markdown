@@ -434,6 +434,10 @@ package final class MarkdownSurfaceView: UIView {
     /// The highlight of the selected text outside of cards.
     let highlight = SelectionHighlight()
 
+    /// The color of the highlight that a scroll view gives the documents that it shows, or `nil` for the
+    /// one that UIKit gives this view.
+    var selectionHighlightColor: UIColor?
+
     /// The rectangles of the selected text near the visible part of the view.
     var highlightedRects: [DocumentSelectionRect] = []
 

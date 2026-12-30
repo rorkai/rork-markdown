@@ -10,6 +10,25 @@ final class ContentItemView: UIView {
     /// Called after the content needs another height than the latest one.
     var onHeightChange: ((CGFloat) -> Void)?
 
+    /// The color that covers the content while it is selected, or `nil`.
+    ///
+    /// The content can be opaque, so nobody would see a highlight below it.
+    var highlightColor: UIColor? {
+        didSet {
+            guard highlightColor != oldValue else {
+                return
+            }
+            if highlightColor != nil, highlight.superview == nil {
+                highlight.frame = bounds
+                highlight.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                highlight.isUserInteractionEnabled = false
+                addSubview(highlight)
+            }
+            highlight.backgroundColor = highlightColor
+        }
+    }
+
+    private lazy var highlight = UIView()
     private let content: any UIView & UIContentView
 
     /// The width and the height that the content needed there, or `nil` before the view measured it.

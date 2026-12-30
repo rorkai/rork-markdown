@@ -104,7 +104,7 @@ package final class MarkdownScrollView: UIScrollView {
     private var documentsWithoutLines: Set<UInt64> = []
 
     /// The views of the app near the screen.
-    private var contentViews: [UInt64: ContentItemView] = [:]
+    private(set) var contentViews: [UInt64: ContentItemView] = [:]
 
     /// The backgrounds on the screen, by the numbers of their sections.
     private var backgroundViews: [UInt64: SectionBackgroundView] = [:]
@@ -165,8 +165,6 @@ package final class MarkdownScrollView: UIScrollView {
     /// The selection that the view drew last, with its rectangles near the screen.
     var shownSelection:
         (selection: CoreCollectionLayout.Selection, rects: [CollectionSelectionRect])?
-
-    let highlight = SelectionHighlightView()
 
     /// Whether UIKit draws ``shownSelection`` now.
     var isUpdatingSelectionDisplay = false
@@ -691,7 +689,8 @@ package final class MarkdownScrollView: UIScrollView {
 
     package override func tintColorDidChange() {
         super.tintColorDidChange()
-        updateHighlightColor()
+        shownSelection = nil
+        setNeedsSelectionLayout()
     }
 
     /// Leaves a finger on a handle to the gesture that moves the end of the selection.
@@ -864,6 +863,7 @@ package final class MarkdownScrollView: UIScrollView {
             return
         }
         view.isHidden = true
+        view.showHighlight([])
         view.document = nil
         spareDocumentViews.append(view)
     }
@@ -903,6 +903,9 @@ package final class MarkdownScrollView: UIScrollView {
         }
         contentViews[number] = view
         add(view)
+        if layout.selection != nil {
+            setNeedsSelectionLayout()
+        }
         layout.setNeedsLayout(false, of: number)
         let height = view.measure(at: layout.place(of: number)?.frame.width ?? 0)
         place(view, of: number)
@@ -918,6 +921,7 @@ package final class MarkdownScrollView: UIScrollView {
             return
         }
         view.isHidden = true
+        view.highlightColor = nil
         view.onHeightChange = nil
         spareContentViews.append(view)
         if spareContentViews.count > Self.maximumSpareContentViews {

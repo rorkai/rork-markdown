@@ -45,6 +45,10 @@ final class CollectionSelectionRect: UITextSelectionRect {
 
     /// The color of the highlight there, or `nil` for the one of the view.
     let color: UIColor?
+
+    /// The rectangle in its document, or `nil` for a view of the app and for an end of the selection far
+    /// from the screen.
+    let part: DocumentSelectionRect?
     private let frame: CGRect
     private let isRightToLeft: Bool
 
@@ -52,6 +56,7 @@ final class CollectionSelectionRect: UITextSelectionRect {
         _ item: UInt64,
         _ frame: CGRect,
         color: UIColor? = nil,
+        part: DocumentSelectionRect? = nil,
         isRightToLeft: Bool = false,
         isStart: Bool = false,
         isEnd: Bool = false
@@ -59,6 +64,7 @@ final class CollectionSelectionRect: UITextSelectionRect {
         self.item = item
         self.frame = frame
         self.color = color
+        self.part = part
         self.isRightToLeft = isRightToLeft
         self.isStart = isStart
         self.isEnd = isEnd
@@ -80,32 +86,11 @@ final class CollectionSelectionRect: UITextSelectionRect {
         )
     }
 
-    /// Returns one rectangle for this one and the next, or `nil` if the two are not one block or hold
-    /// an end of the selection.
-    func joined(with next: CollectionSelectionRect) -> CollectionSelectionRect? {
-        let isBlock =
-            item == next.item && frame.minX == next.frame.minX && frame.width == next.frame.width
-            && abs(frame.maxY - next.frame.minY) < 0.01
-        guard isBlock, !isStart, !isEnd, !next.isStart, !next.isEnd else {
-            return nil
-        }
-        return CollectionSelectionRect(
-            item,
-            CGRect(
-                x: frame.minX,
-                y: frame.minY,
-                width: frame.width,
-                height: next.frame.maxY - frame.minY
-            ),
-            color: color,
-            isRightToLeft: isRightToLeft
-        )
-    }
-
     /// Returns whether two rectangles look the same.
     func isSame(as other: CollectionSelectionRect) -> Bool {
-        frame == other.frame && color == other.color && isRightToLeft == other.isRightToLeft
-            && isStart == other.isStart && isEnd == other.isEnd
+        frame == other.frame && color == other.color && part == other.part
+            && isRightToLeft == other.isRightToLeft && isStart == other.isStart
+            && isEnd == other.isEnd
     }
 
     override var writingDirection: NSWritingDirection {

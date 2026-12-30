@@ -535,7 +535,8 @@ extension MarkdownSurfaceView {
 
     /// Draws the highlight, in the content of the card for text that scrolls.
     func drawHighlight() {
-        let color = highlightColor?.resolvedColor(with: traitCollection).cgColor
+        let color = (selectionHighlightColor ?? selectionDisplay?.highlightColor)?
+            .resolvedColor(with: traitCollection).cgColor
         let rects = Dictionary(grouping: highlightedRects, by: \.card)
             .mapValues { $0.map(\.unscrolledRect) }
         let backgrounds = highlightedRects.isEmpty ? [:] : opaqueBackgroundsOfText()
@@ -572,16 +573,6 @@ extension MarkdownSurfaceView {
             }
         }
         return backgrounds
-    }
-
-    /// The color that UIKit gives its own highlight, or `nil` until UIKit shows a selection.
-    ///
-    /// UIKit makes it from the tint color of the view, and it is opaque before.
-    private var highlightColor: UIColor? {
-        guard let color = selectionDisplay?.highlightView.tintColor, color.cgColor.alpha < 1 else {
-            return nil
-        }
-        return color
     }
 
     /// Takes the highlight's color from UIKit after a change of the traits or of the tint color.
