@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.viewinterop.AndroidView
 import com.rork.markdown.InternalMarkdownApi
+import com.rork.markdown.MarkdownCodeHighlighter
 import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownImage
 import com.rork.markdown.MarkdownImageLoader
@@ -47,6 +48,17 @@ import com.rork.markdown.MarkdownView
  * the Android theme of the activity, as [MarkdownView] describes, and that theme can be light while
  * the app is dark.
  *
+ * Code has one color until the app passes a [codeHighlighter], such as the one that
+ * [MarkdownCodeHighlighter] shows.
+ *
+ * ```kotlin
+ * val keyword = MaterialTheme.colorScheme.primary.toArgb()
+ * val comment = MaterialTheme.colorScheme.outline.toArgb()
+ * val highlighter = remember(keyword, comment) { KotlinHighlighter(keyword, comment) }
+ *
+ * Markdown(note.document, codeHighlighter = highlighter)
+ * ```
+ *
  * In a scrolling layout of Compose, the composable needs the state of that layout as [scrollState].
  * The line at the top of the screen then stays in its place when the text above it gets another
  * height, such as when an image loads, and also when the screen turns.
@@ -74,6 +86,9 @@ import com.rork.markdown.MarkdownView
  *   or `null` without one. A state of another kind does nothing.
  * @param isTextSelectable Whether the reader can select and copy the text.
  * @param imageLoader Loads the images, or `null` to show their alternative texts.
+ * @param codeHighlighter Colors the blocks of code by their syntax, or `null` to show them in the
+ *   color of the style. An app keeps the same highlighter with `remember`, because each new one that
+ *   differs colors all code again.
  * @param onLinkClick Runs first when the reader taps a link, and returns whether the app handled
  *   it. If not, an address that is relative or starts with `file:` or `content:` does nothing, and
  *   any other goes to the `LocalUriHandler` of the app. If that handler throws an
@@ -91,6 +106,7 @@ public fun Markdown(
     scrollState: ScrollableState? = null,
     isTextSelectable: Boolean = true,
     imageLoader: MarkdownImageLoader? = null,
+    codeHighlighter: MarkdownCodeHighlighter? = null,
     onLinkClick: ((Uri) -> Boolean)? = null,
     onTaskClick: ((MarkdownTask) -> Unit)? = null,
     onImageClick: ((MarkdownImage) -> Unit)? = null,
@@ -108,6 +124,7 @@ public fun Markdown(
             view.style = style
             view.isTextSelectable = isTextSelectable
             view.imageLoader = imageLoader
+            view.codeHighlighter = codeHighlighter
             view.openLinksWith(linkOpener)
             view.follow(layout)
             view.setOnLinkClickListener(onLinkClick?.let { { _, uri -> it(uri) } })
@@ -142,6 +159,9 @@ public fun Markdown(
  *   or `null` without one. The other variant describes what it does.
  * @param isTextSelectable Whether the reader can select and copy the text.
  * @param imageLoader Loads the images, or `null` to show their alternative texts.
+ * @param codeHighlighter Colors the blocks of code by their syntax, or `null` to show them in the
+ *   color of the style. An app keeps the same highlighter with `remember`, because each new one that
+ *   differs colors all code again.
  * @param onLinkClick Runs when the reader taps a link, and returns whether the app handled it. The
  *   other variant describes what happens to a link that it did not handle.
  * @param onTaskClick Runs when the reader taps the box of a task, or `null` for boxes that do not
@@ -157,6 +177,7 @@ public fun Markdown(
     scrollState: ScrollableState? = null,
     isTextSelectable: Boolean = true,
     imageLoader: MarkdownImageLoader? = null,
+    codeHighlighter: MarkdownCodeHighlighter? = null,
     onLinkClick: ((Uri) -> Boolean)? = null,
     onTaskClick: ((MarkdownTask) -> Unit)? = null,
     onImageClick: ((MarkdownImage) -> Unit)? = null,
@@ -174,6 +195,7 @@ public fun Markdown(
         scrollState = scrollState,
         isTextSelectable = isTextSelectable,
         imageLoader = imageLoader,
+        codeHighlighter = codeHighlighter,
         onLinkClick = onLinkClick,
         onTaskClick = onTaskClick,
         onImageClick = onImageClick,
