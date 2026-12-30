@@ -2,6 +2,9 @@
 <resources>
     <string name="markdown_blockquote">ย่อหน้าอ้างอิง</string>
     <string name="markdown_copied">คัดลอกแล้ว</string>
+    <string name="markdown_copy_link">คัดลอกลิงก์</string>
     <string name="markdown_link">ลิงก์</string>
+    <string name="markdown_open_link">เปิดลิงก์</string>
+    <string name="markdown_share_link">แชร์…</string>
     <string name="markdown_text_too_long_to_copy">ข้อความนี้ยาวเกินกว่าจะคัดลอกได้</string>
 </resources>

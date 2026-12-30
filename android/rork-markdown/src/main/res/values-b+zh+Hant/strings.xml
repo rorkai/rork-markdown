@@ -2,6 +2,9 @@
 <resources>
     <string name="markdown_blockquote">區塊引言</string>
     <string name="markdown_copied">已拷貝</string>
+    <string name="markdown_copy_link">拷貝連結</string>
     <string name="markdown_link">連結</string>
+    <string name="markdown_open_link">打開連結</string>
+    <string name="markdown_share_link">分享⋯</string>
     <string name="markdown_text_too_long_to_copy">此文字太長，無法複製。</string>
 </resources>

@@ -183,7 +183,7 @@ The commands of a link's menu, the Copy action for text and what VoiceOver reads
 - A word that belongs to the text, such as "checked" for a task, follows the text's language and stays out of the catalog. A level and the start of a quote describe the layout, so they are in the catalog. VoiceOver says the level of a heading in its own words.
 - A regional variant with the same words as its language, such as Canadian French, needs no entry.
 
-The Android library has its words in `android/rork-markdown/src/main/res/values*/strings.xml`, in the same 49 languages besides English. An app can replace each of them by a string resource of the same name. The words for a quote and for "Copied" are those of iOS, and the word for a link is the noun in the iOS words for "Open Link" and "Copy Link". For "Copy" it takes the word of Android itself.
+The Android library has its words in `android/rork-markdown/src/main/res/values*/strings.xml`, in the same 49 languages besides English. An app can replace each of them by a string resource of the same name. The words for a quote, for "Copied" and for the menu of a link are those of iOS, and the word for a link is the noun in them. For "Copy" and "Select text" it takes the words of Android itself.
 
 ## Text correctness
 

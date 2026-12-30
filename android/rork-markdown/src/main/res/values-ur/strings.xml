@@ -2,6 +2,9 @@
 <resources>
     <string name="markdown_blockquote">بلاک کوٹ</string>
     <string name="markdown_copied">کاپی کیا گیا</string>
+    <string name="markdown_copy_link">لنک کاپی کریں</string>
     <string name="markdown_link">لنک</string>
+    <string name="markdown_open_link">لنک کھولیں</string>
+    <string name="markdown_share_link">شیئر کریں…</string>
     <string name="markdown_text_too_long_to_copy">یہ متن کاپی کرنے کے لیے بہت لمبا ہے۔</string>
 </resources>

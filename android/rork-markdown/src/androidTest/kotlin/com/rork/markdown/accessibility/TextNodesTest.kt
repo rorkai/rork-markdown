@@ -5,10 +5,13 @@ import android.content.ClipboardManager
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.Spanned
 import android.text.style.ClickableSpan
 import android.text.style.LocaleSpan
 import android.util.Size
+import android.view.ContextMenu
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
@@ -92,6 +95,53 @@ internal class TextNodesTest {
                 }
             assertEquals("Another", event.source?.words)
             assertEquals("Another", screen.focusedText())
+        }
+    }
+
+    /**
+     * A double tap that holds reaches the view as a press on the middle of the stop with the focus,
+     * which can lie beside a link that goes on in another line. A stylus presses what it points at.
+     */
+    @Test
+    fun aLinkOpensItsMenuForAScreenReader() {
+        var opened: ContextMenu? = null
+        val view =
+            viewInWindow("One [two three four five six seven eight nine ten eleven](/a)\n\n[Two](/b)") {
+                setOnCreateContextMenuListener { menu, _, info ->
+                    addresses += (info as MarkdownView.LinkContextMenuInfo).uri.toString()
+                    opened = menu
+                }
+            }
+        val offered =
+            listOf(R.id.markdown_open_link, R.id.markdown_copy_link, R.id.markdown_share_link)
+        fun closeMenu(): List<Int> {
+            val menu = checkNotNull(opened)
+            opened = null
+            menu.close()
+            return List(menu.size()) { menu.getItem(it).itemId }
+        }
+        TestScreen(view).use { screen ->
+            val (text, link, other) = screen.stops()
+            assertFalse(text.isLongClickable)
+            assertTrue(link.isLongClickable)
+            link.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)
+            assertEquals(offered, screen.onScreen(::closeMenu))
+
+            link.takeFocus()
+            exploreByTouch {
+                val (place, otherPlace) =
+                    listOf(link, other).map { Rect().also(it::getBoundsInScreen) }
+                fun hold(x: Int, y: Int, tool: Int): List<Int> {
+                    screen.touch(view, MotionEvent.ACTION_DOWN, x, y, tool)
+                    screen.frames { opened == null }
+                    screen.touch(view, MotionEvent.ACTION_UP, x, y, tool)
+                    return screen.onScreen(::closeMenu)
+                }
+                val finger = MotionEvent.TOOL_TYPE_FINGER
+                assertEquals(offered, hold(place.centerX(), place.bottom - 2, finger))
+                hold(otherPlace.left + 8, otherPlace.centerY(), MotionEvent.TOOL_TYPE_STYLUS)
+            }
+            assertEquals(listOf("/a", "/a", "/b"), addresses)
         }
     }
 
@@ -670,6 +720,36 @@ private val AccessibilityNodeInfo.canCopy: Boolean
 /** Returns the id of the action with a title, or `null` when the node does not offer it. */
 private fun AccessibilityNodeInfo.actionOf(title: String): Int? =
     actionList.find { it.label == title }?.id
+
+/** Sends a touch of a finger or a stylus at a point of the screen. */
+private fun TestScreen<*>.touch(
+    view: MarkdownView,
+    action: Int,
+    x: Int,
+    y: Int,
+    tool: Int,
+) = onScreen {
+    val pointer =
+        MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = tool
+        }
+    val place = view.placeFromScreen(x.toFloat(), y.toFloat())
+    val point =
+        MotionEvent.PointerCoords().apply {
+            this.x = place.x
+            this.y = place.y
+        }
+    val (pointers, points) = arrayOf(pointer) to arrayOf(point)
+    val time = SystemClock.uptimeMillis()
+    val touch =
+        MotionEvent.obtain(
+            time, time, action, 1, pointers, points, 0, 0, 1f, 1f, 0, 0,
+            InputDevice.SOURCE_TOUCHSCREEN, 0,
+        )
+    view.dispatchTouchEvent(touch)
+    touch.recycle()
+}
 
 private fun TestScreen<*>.focusedText(): String? =
     scrollNode().findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)?.words

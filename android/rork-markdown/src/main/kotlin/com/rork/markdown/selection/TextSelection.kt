@@ -2,6 +2,7 @@ package com.rork.markdown.selection
 
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
@@ -22,6 +23,7 @@ import com.rork.markdown.MarkdownView
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.drawing.Heights
 import com.rork.markdown.drawing.highlightColor
+import com.rork.markdown.touch.LinkPress
 import java.util.Collections
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -35,9 +37,14 @@ import kotlin.math.min
  * passes it the touches and shows the result.
  */
 internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.Selection {
-    /** Whether the reader can select text. */
+    /**
+     * Whether the reader can select text.
+     *
+     * A composable sets it again with each update, which must not end a press on a link.
+     */
     var isEnabled = true
         set(value) {
+            if (value == field) return
             field = value
             if (!value) {
                 forgetTouch()
@@ -164,15 +171,22 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
      * @param canBeTap Whether the touch moves no card.
      * @param isOnTarget Whether a tap would open a link or check a task, so that it is no part of a
      *   double tap.
+     * @param link The link under the finger or the right click, or `null` without one. Its menu opens
+     *   also when the reader cannot select text.
      */
-    fun onTouchEvent(event: MotionEvent, canBeTap: Boolean, isOnTarget: Boolean): Boolean {
-        if (!canSelect) {
+    fun onTouchEvent(
+        event: MotionEvent,
+        canBeTap: Boolean,
+        isOnTarget: Boolean,
+        link: LinkPress?,
+    ): Boolean {
+        if (!canSelect && link == null && !isUsed) {
             leave()
             return false
         }
         if (!canBeTap && !hasTouch) leave()
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> press(event, isOnTarget)
+            MotionEvent.ACTION_DOWN -> press(event, isOnTarget, link)
             MotionEvent.ACTION_MOVE -> move(event)
             MotionEvent.ACTION_POINTER_DOWN -> if (!hasTouch) leave()
             MotionEvent.ACTION_POINTER_UP -> liftFinger(event)
@@ -285,6 +299,16 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     override fun selectAll() {
         val core = core ?: return
         if (!core.select(0f, 0f, SelectionUnit.DOCUMENT, view.scrolledCards())) return
+        begin()
+        showControls()
+    }
+
+    /** Selects the word or the link at a point of the view, for the menu of a link. */
+    fun select(place: PointF, isMouse: Boolean) {
+        val core = core?.takeIf { canSelect } ?: return
+        val (x, y) = view.textX(place.x) to view.textY(place.y)
+        if (!core.select(x, y, SelectionUnit.WORD, view.scrolledCards())) return
+        isFromMouse = isMouse
         begin()
         showControls()
     }
@@ -413,14 +437,15 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         releaseBack = { dispatcher.unregisterOnBackInvokedCallback(callback) }
     }
 
-    private fun press(event: MotionEvent, isOnTarget: Boolean) {
+    private fun press(event: MotionEvent, isOnTarget: Boolean, link: LinkPress?) {
         forgetTouch()
         wasOffered = false
         val isMouse = event.isFromSource(InputDevice.SOURCE_MOUSE)
         if (isMouse && event.buttonState and MotionEvent.BUTTON_PRIMARY == 0) {
-            if (event.buttonState and MotionEvent.BUTTON_SECONDARY != 0) openMenu(event)
+            if (event.buttonState and MotionEvent.BUTTON_SECONDARY != 0) openMenu(event, link)
             return
         }
+        if (isMouse && !canSelect) return
         val isNear = hypot(event.rawX - pressX, event.rawY - pressY) <= doubleTapSlop
         val isSoon = event.eventTime - releaseTime <= ViewConfiguration.getDoubleTapTimeout()
         tapCount = if (isOnTarget) 0 else if (isNear && isSoon) tapCount + 1 else 1
@@ -439,19 +464,23 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     }
 
     /**
-     * Opens the menu of a right click, which gets the commands for the text.
+     * Opens the menu of a right click, which gets the commands for the text or for the link under it.
      *
      * A click beside the selection ends it, as in a `TextView`.
      */
-    private fun openMenu(event: MotionEvent) {
+    private fun openMenu(event: MotionEvent, link: LinkPress?) {
         val (x, y) = view.textX(event.x) to view.textY(event.y)
         val isOnSelection = areas?.frames.orEmpty().any { it.contains(x, y) }
         if (!isOnSelection) clear()
         isFromMouse = true
-        isMenuOfClick = true
-        clickItems = null
-        isUsed = view.showContextMenu(event.x, event.y)
-        isMenuOfClick = false
+        if (link != null && !isOnSelection) {
+            isUsed = view.linkMenu.open(link)
+        } else {
+            isMenuOfClick = true
+            clickItems = null
+            isUsed = view.showContextMenu(event.x, event.y)
+            isMenuOfClick = false
+        }
         if (!isUsed) return
         view.takeTouch()
         toolbar.close()
@@ -480,8 +509,9 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     }
 
     private fun startLongPress() {
-        if (!isPressed || hasTouch || !canSelect) return
-        if (!wasOffered && view.isLongClickable && view.performLongClick()) {
+        if (!isPressed || hasTouch) return
+        val isTaken = !wasOffered && view.isLongClickable && view.performLongClick()
+        if (isTaken || isPressed && opensLinkMenu()) {
             view.takeTouch()
             isUsed = true
             return
@@ -492,13 +522,20 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         if (isSelecting) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
 
+    private fun opensLinkMenu(): Boolean {
+        val link = view.textTaps.pressedLink ?: return false
+        if (!view.linkMenu.open(link)) return false
+        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        return true
+    }
+
     /**
      * Selects a unit of the text under the press, from which the rest of the touch goes on.
      *
      * A press on the button above some code selects nothing.
      */
     private fun start(unit: SelectionUnit, isMouse: Boolean) {
-        val core = core ?: return
+        val core = core?.takeIf { canSelect } ?: return
         val (x, y) = textPoint(pressX, pressY)
         if (core.codeButtonAt(x, y) != null) return
         val hasText = core.select(x, y, unit, view.scrolledCards())

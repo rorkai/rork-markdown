@@ -2,6 +2,9 @@
 <resources>
     <string name="markdown_blockquote">Indraget citat</string>
     <string name="markdown_copied">Kopierad</string>
+    <string name="markdown_copy_link">Kopiera länk</string>
     <string name="markdown_link">Länk</string>
+    <string name="markdown_open_link">Öppna länk</string>
+    <string name="markdown_share_link">Dela…</string>
     <string name="markdown_text_too_long_to_copy">Den här texten är för lång för att kopieras.</string>
 </resources>

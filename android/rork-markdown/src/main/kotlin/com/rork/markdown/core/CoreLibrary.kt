@@ -410,6 +410,9 @@ internal object CoreLibrary {
 
     external fun highlightFree(highlight: Long)
 
+    /** Returns the text that shows the address of a link, as UTF-8. */
+    external fun shownAddress(address: ByteArray): ByteArray
+
     external fun jobRun(job: Long)
 
     external fun jobFree(job: Long)
