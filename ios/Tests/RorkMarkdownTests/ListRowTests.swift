@@ -115,7 +115,8 @@ private final class ListChat {
         window.rootViewController = controller
         window.isHidden = false
         window.layoutIfNeeded()
-        list = try #require(Self.descendants(of: controller.view).first)
+        let lists: [UICollectionView] = Self.descendants(of: controller.view)
+        list = try #require(lists.first)
         for _ in 0..<4 {
             await settle()
             list.contentOffset.y += distanceFromEnd
