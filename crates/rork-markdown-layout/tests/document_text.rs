@@ -355,6 +355,26 @@ fn a_selection_covers_code_that_lies_past_the_width_of_the_document() -> Result 
 
 /// The first line lies on a card of its own, as one with a wide formula does.
 #[test]
+fn a_point_on_the_card_of_some_code_means_no_text_above_it() -> Result {
+    let layout = lay_out("aaaa\n\n```\nbbbb\n```\n", true, None)?;
+    let code = layout.blocks().nth(1).ok_or("no code")?;
+    let top = code.top - 40.0;
+    let mut card = card(CardContent::Block(code.id), 0.0);
+    card.frame.top = top;
+    card.frame.bottom = code.top + code.height;
+    let cards = [card];
+    let mut kept = KeptText(&layout);
+    let mut text = DocumentText::new(&layout, &cards, &mut kept);
+    let mut block_at = |y| {
+        text.caret_at(5.0, y)
+            .map(|caret| caret.position.fragment.block)
+    };
+    assert_eq!(block_at(top + 1.0), Some(code.id));
+    assert_ne!(block_at(top - 1.0), Some(code.id));
+    Ok(())
+}
+
+#[test]
 fn a_line_on_a_card_moves_without_the_lines_around_it() -> Result {
     let layout = lay_out("aaaaaaaaaa\\\naaaaaaaaaa", true, None)?;
     let start = caret(&layout, 0, 0)?.position;
