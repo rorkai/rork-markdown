@@ -9,6 +9,7 @@ use super::part::{ContainerPlace, Part, PartContent, SearchStart};
 use super::{
     Block, PartChange, SHOWS_WAITING_TEXT, WAITS, is_numbered, marker_digits, narrow, size,
 };
+use crate::code_header::language_name;
 use crate::display_list::WritingDirection;
 
 /// The number of code, math or HTML lines in one element.
@@ -300,6 +301,14 @@ impl TextElement {
         let info = self.string(root.values[0])?;
         let word = info.split(char::is_whitespace).next()?;
         (!word.is_empty()).then_some(word)
+    }
+
+    /// Returns the name of the language of a code block that the row above the code shows, which is
+    /// the [word](Self::code_language) itself when the core knows no name for it.
+    #[must_use]
+    pub fn code_language_name(&self) -> Option<&str> {
+        let word = self.code_language()?;
+        Some(language_name(word).unwrap_or(word))
     }
 
     /// Returns the strings that the records reference as one text, and the offset in bytes where

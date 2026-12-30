@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="markdown_blockquote">Cita en bloc</string>
+    <string name="markdown_copied">Copiat</string>
     <string name="markdown_link">Enllaç</string>
     <string name="markdown_text_too_long_to_copy">Aquest text és massa llarg per copiar-lo.</string>
 </resources>

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="markdown_blockquote">Bloková citace</string>
+    <string name="markdown_copied">Zkopírováno</string>
     <string name="markdown_link">Odkaz</string>
     <string name="markdown_text_too_long_to_copy">Tento text je příliš dlouhý na zkopírování.</string>
 </resources>

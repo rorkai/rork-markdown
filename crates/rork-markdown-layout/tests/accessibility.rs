@@ -12,12 +12,14 @@ use std::sync::Arc;
 
 use rork_markdown_core::{MathDelimiters, Parser};
 use rork_markdown_layout::accessibility::{
-    AccessibilityContainerKind, AccessibilityElement, AccessibilityKind, AccessibilityTree,
-    FormulaLanguage, SpokenRun, spoken_text, text_beside,
+    AccessibilityContainerKind, AccessibilityElement, AccessibilityKind, AccessibilityPart,
+    AccessibilityTree, FormulaLanguage, SpokenRun, spoken_text, text_beside,
 };
 use rork_markdown_layout::block_text::BlockText;
-use rork_markdown_layout::content::DocumentContent;
-use rork_markdown_layout::document::{DocumentLayout, FragmentId, LaidOutText, TextUnit};
+use rork_markdown_layout::content::{DocumentContent, LINES_PER_ELEMENT};
+use rork_markdown_layout::document::{
+    DocumentLayout, DocumentStyle, FragmentId, KeptFragments, LaidOutText, TextUnit,
+};
 use rork_markdown_layout::element_layout::{ElementLayouts, LaidOutElement, Simplification};
 use rork_markdown_math::Spoken;
 
@@ -87,8 +89,21 @@ impl Read {
             tree: AccessibilityTree::new(),
             focused: None,
         };
+        read.show_code_rows(true);
         read.push(markdown, is_finished);
         Ok(read)
+    }
+
+    /// Lays the document out in a style with or without a row above code.
+    fn show_code_rows(&mut self, are_shown: bool) {
+        let style = Arc::new(DocumentStyle {
+            code_header_baseline: are_shown.then_some(10.0),
+            ..(*document_style()).clone()
+        });
+        let mut elements = ElementLayouts::new(self.platform.get_mut());
+        let layout = &mut self.document.layout;
+        let kept = KeptFragments::All;
+        layout.set_width_and_style(layout.width(), style, kept, &mut elements);
     }
 
     fn push(&mut self, markdown: &str, is_finished: bool) {
@@ -174,6 +189,20 @@ fn token(token: &Spoken) -> String {
     }
 }
 
+/// Returns what a part is.
+fn kind(part: &AccessibilityPart) -> &'static str {
+    match part.kind {
+        AccessibilityKind::Text if part.heading_level.is_some() => "heading",
+        AccessibilityKind::Text => "text",
+        AccessibilityKind::Formula => "formula",
+        AccessibilityKind::Link { .. } => "link",
+        AccessibilityKind::Image => "image",
+        AccessibilityKind::Cell { .. } => "cell",
+        AccessibilityKind::CodeLanguage => "language",
+        AccessibilityKind::CopyButton => "copy button",
+    }
+}
+
 /// Returns a line for each part of a document with its kind, what a screen reader reads and all else
 /// that a platform needs, with tabs between the three. The tabs before nothing are left out.
 fn transcript(markdown: &str) -> Result<String> {
@@ -181,14 +210,7 @@ fn transcript(markdown: &str) -> Result<String> {
     let mut lines = String::from("kind\twords\tplace\n");
     for element in read.tree.elements() {
         let part = &element.part;
-        let kind = match part.kind {
-            AccessibilityKind::Text if part.heading_level.is_some() => "heading",
-            AccessibilityKind::Text => "text",
-            AccessibilityKind::Formula => "formula",
-            AccessibilityKind::Link { .. } => "link",
-            AccessibilityKind::Image => "image",
-            AccessibilityKind::Cell { .. } => "cell",
-        };
+        let kind = kind(part);
         let words = read.words(element).replace('\\', "\\\\");
         let words = words.replace('\n', "\\n").replace('\t', "\\t");
         let place = places(&read, element).join(", ");
@@ -284,6 +306,7 @@ fn a_document_that_streams_ends_with_the_parts_of_one_that_arrives_whole() -> Re
         "tables.md",
         "images.md",
         "formulas.md",
+        "code-in-blocks.md",
     ] {
         let markdown = fs::read_to_string(fixtures.join(name))?;
         let mut read = Read::new("", false)?;
@@ -775,10 +798,13 @@ fn the_marker_beside_a_card_is_read_with_a_number_or_a_task() -> Result {
     let texts: Vec<_> = stops(&read);
     let expected = [
         ("1.", "item 1 of 2, list 1"),
+        ("", ""),
         ("a", ""),
         ("2. b", "item 2 of 2, list 1"),
+        ("", ""),
         ("c", ""),
         ("", "item 2 of 2, list 1, to do"),
+        ("", ""),
         ("d", ""),
     ];
     let texts: Vec<_> = texts
@@ -789,15 +815,97 @@ fn the_marker_beside_a_card_is_read_with_a_number_or_a_task() -> Result {
         .map(|(words, place)| (words, place.to_owned()))
         .into();
     assert_eq!(texts, expected);
-    let copied = read
-        .tree
-        .elements()
-        .map(|element| element.part.copied.clone());
-    let copied: Vec<_> = copied.collect();
+    let parts = read.tree.elements().map(|element| &element.part);
+    let texts = parts.filter(|part| part.kind == AccessibilityKind::Text);
+    let copied: Vec<_> = texts.map(|part| part.copied.clone()).collect();
     assert_eq!(
         copied,
         [None, Some(0..1), Some(0..4), Some(0..1), None, Some(0..1)]
     );
+    Ok(())
+}
+
+/// Returns the number of each part with what it is and what a screen reader reads there.
+fn numbered_kinds(read: &Read) -> Vec<(u32, &'static str, String)> {
+    let elements = read.tree.elements();
+    elements
+        .map(|element| (element.number, kind(&element.part), read.words(element)))
+        .collect()
+}
+
+/// Lets the button after some code of a document have the focus, or the one at the top for 0.
+fn focus_button(read: &mut Read, index: usize) -> Result {
+    let kinds = numbered_kinds(read);
+    let mut buttons = kinds.iter().filter(|(_, kind, _)| *kind == "copy button");
+    read.focused = Some(buttons.nth(index).ok_or("no such button")?.0);
+    Ok(())
+}
+
+#[test]
+fn the_row_above_code_keeps_its_numbers_while_code_arrives() -> Result {
+    let mut read = Read::new("Intro\n\n```json\n", false)?;
+    let before = numbered_kinds(&read);
+    let kinds: Vec<_> = before
+        .iter()
+        .map(|(_, kind, words)| (*kind, words.as_str()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [("text", "Intro"), ("language", "JSON"), ("copy button", "")]
+    );
+    read.push("{}\n", false);
+    let mut now = numbered_kinds(&read);
+    let code = now.pop();
+    assert_eq!(now, before);
+    assert_eq!(code.map(|(_, _, words)| words).as_deref(), Some("{}"));
+    Ok(())
+}
+
+/// The focus on a button never moves to a button that copies other code without a new number, which
+/// has the platform read it.
+#[test]
+fn a_button_keeps_its_number_only_with_its_code() -> Result {
+    let text = "```\none\n```\n\n```\ntwo\n```";
+    let long = |last: &str| format!("```\n{}{last}\n```", "line\n".repeat(LINES_PER_ELEMENT));
+    let (long, other, indented) = (long("one"), long("two"), long(" one"));
+    let moved = format!("New\n\n{long}");
+    for (text, edited, focused, expected, keeps) in [
+        (text, "New\n\n```\none\n```\n\n```\ntwo\n```", 1, 1, true),
+        (text, "```\ntwo\n```", 1, 0, true),
+        (text, "```\ntwo\n```", 0, 0, false),
+        (text, "```\nthree\n```", 0, 0, false),
+        (&long, &moved, 0, 0, true),
+        (&long, &other, 0, 0, false),
+        (&long, &indented, 0, 0, false),
+    ] {
+        let mut read = Read::new(text, true)?;
+        focus_button(&mut read, focused)?;
+        let number = read.focused;
+        read.replace(edited);
+        let now = read.focused;
+        assert_eq!(now == number, keeps, "{edited:?}");
+        focus_button(&mut read, expected)?;
+        assert_eq!(now, read.focused, "{edited:?}");
+    }
+    Ok(())
+}
+
+/// The elements stay the same, and only the style changes.
+#[test]
+fn a_style_without_a_row_above_code_has_no_stops_there() -> Result {
+    let mut read = Read::new("", false)?;
+    read.push("Intro\n\n```js\none\n```", true);
+    let with_row = numbered_kinds(&read);
+    assert_eq!(with_row.len(), 4);
+    focus_button(&mut read, 0)?;
+    read.show_code_rows(false);
+    read.update();
+    let kinds = numbered_kinds(&read);
+    assert_eq!(kinds, [with_row[0].clone(), with_row[3].clone()]);
+    assert_eq!(read.focused_words().as_deref(), Some("one"));
+    read.show_code_rows(true);
+    read.update();
+    assert_eq!(numbered_kinds(&read).len(), 4);
     Ok(())
 }
 

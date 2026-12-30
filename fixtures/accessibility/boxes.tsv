@@ -1,6 +1,8 @@
 kind	words	place
 text	A directory tree.
+copy button
 text	acme-app/\n├── Package.swift\n├── README.md\n├── Sources/\n│   ├── App/\n│   │   ├── main.swift\n│   │   └── Router.swift\n│   └── Core/\n│       └── Store.swift\n└── Tests/\n    └── StoreTests.swift
 text	A table in a terminal.
+copy button
 text	┌──────────┬────────┬───────┐\n│ Service  │ Status │ Port  │\n├──────────┼────────┼───────┤\n│ api      │ up     │  8080 │\n│ worker   │ down   │     - │\n╞══════════╪════════╪═══════╡\n│ 总计      │ 2      │       │\n└──────────┴────────┴───────┘
 text	Text below.

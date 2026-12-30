@@ -4,6 +4,7 @@ import android.graphics.Rect
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.LocaleSpan
+import com.rork.markdown.drawing.CodeRows
 import java.nio.ByteBuffer
 
 /**
@@ -20,6 +21,8 @@ internal class TextStop(bytes: ByteArray) {
         LINK,
         IMAGE,
         CELL,
+        CODE_LANGUAGE,
+        COPY_BUTTON,
     }
 
     /** A part of what a stop says. */
@@ -61,6 +64,9 @@ internal class TextStop(bytes: ByteArray) {
     val destination: String?
     val runs: List<Run>
 
+    /** The id of the code that this button copies, or `null` for a stop that is no button. */
+    val button: CodeRows.Id?
+
     init {
         val rest = ByteBuffer.wrap(bytes)
         fun number() = rest.getInt().takeIf { it >= 0 }
@@ -95,10 +101,12 @@ internal class TextStop(bytes: ByteArray) {
                 else -> Run.Formula(List(rest.getInt()) { token() })
             }
         }
+        button =
+            if (kind == Kind.COPY_BUTTON) CodeRows.Id(rest.getLong(), rest.getLong()) else null
     }
 
     /**
-     * What a screen reader reads, with the language of each formula.
+     * What a screen reader reads, with the language of each formula, or nothing for a button.
      *
      * The bullet is left out, because a screen reader tells the place of an item in its list itself.
      */

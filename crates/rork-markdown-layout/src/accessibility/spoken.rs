@@ -35,13 +35,17 @@ const ZERO_WIDTH_SPACE: u16 = 0x200B;
 /// of a list item has a space after it. Spaces at the ends are left out, and so are the boxes of
 /// tasks, whose state the platform says. A link without words, such as one around an image without
 /// an alternative text, is its address. The result is empty for a part that says nothing, such as an
-/// empty cell.
+/// empty cell, and for a button, whose word belongs to the language of the reader.
 #[must_use]
 pub fn spoken_text(
     element: &TextElement,
     text: &BlockText,
     part: &AccessibilityPart,
 ) -> Vec<SpokenRun> {
+    if part.kind == AccessibilityKind::CodeLanguage {
+        let name = element.code_language_name().unwrap_or_default();
+        return vec![SpokenRun::Text(name.to_owned())];
+    }
     let range = &part.range;
     let whole = SelectedText::whole(element, text);
     let mut runs = Vec::new();

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="markdown_blockquote">Цитаталар блогы</string>
+    <string name="markdown_copied">Көшірілді</string>
     <string name="markdown_link">Сілтеме</string>
     <string name="markdown_text_too_long_to_copy">Бұл мәтін көшіру үшін тым ұзын.</string>
 </resources>

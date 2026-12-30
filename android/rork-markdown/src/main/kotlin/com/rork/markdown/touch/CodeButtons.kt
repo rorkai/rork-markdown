@@ -42,6 +42,9 @@ internal class CodeButtons(private val view: MarkdownView) {
     }
 
     private val checkMarks = HashMap<CodeRows.Id, CheckMark>()
+
+    /** What to do when a check mark starts to show or to go, or `null` for nothing. */
+    var onChange: (() -> Unit)? = null
     private val pressedColor = Paint()
 
     /** The button under the finger, or `null` without one. */
@@ -80,9 +83,18 @@ internal class CodeButtons(private val view: MarkdownView) {
         checkMarks.values.removeAll { now >= it.end + fade }
         val time = shownTime()
         checkMarks[button] = CheckMark(now - (shown * fade).toLong(), now + time)
-        view.invalidate()
-        view.postInvalidateDelayed(time)
+        showChange()
+        view.postDelayed(::showChange, time)
     }
+
+    private fun showChange() {
+        view.invalidate()
+        onChange?.invoke()
+    }
+
+    /** Returns whether a button shows a check mark, because it copied its code just now. */
+    fun isCopied(button: CodeRows.Id): Boolean =
+        checkMarks[button]?.let { SystemClock.uptimeMillis() < it.end } == true
 
     /** Forgets all buttons, for a text whose blocks can have the ids of the ones so far. */
     fun startOver() {

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="markdown_blockquote">Kutipan Blok</string>
+    <string name="markdown_copied">Disalin</string>
     <string name="markdown_link">Tautan</string>
     <string name="markdown_text_too_long_to_copy">Teks ini terlalu panjang untuk disalin.</string>
 </resources>

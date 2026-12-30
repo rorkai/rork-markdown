@@ -28,6 +28,10 @@ pub enum AccessibilityKind {
         /// The index of the address of the link that is the whole text of the cell.
         destination: Option<u32>,
     },
+    /// The name of the language in the row above some code.
+    CodeLanguage,
+    /// The button in that row, which copies the code.
+    CopyButton,
 }
 
 /// The task that a list item is.
@@ -46,10 +50,10 @@ pub struct AccessibilityPart {
     /// What the part is.
     pub kind: AccessibilityKind,
     /// The offsets of the text that the part reads, which are equal for a task or a quote without
-    /// text.
+    /// text and for a part of the row above some code.
     pub range: Range<u32>,
     /// The offsets of what a copy of the part takes, which are equal for a task or a quote without
-    /// text, or `None` for a link, an image and the marker beside a card.
+    /// text, or `None` for a link, an image, the marker beside a card and the row above some code.
     ///
     /// The parts around a formula are pieces of a sentence, so a copy takes the whole heading or all
     /// text of the item, the quote or the paragraph.
@@ -82,8 +86,15 @@ pub struct AccessibilityPart {
 /// In a text with formulas or images, a run of only spaces, bullets and the punctuation of a
 /// sentence is no part, because a screen reader says nothing of use there. The markers beside a card
 /// are a part only with a number or a task.
+///
+/// `has_code_row` tells whether the element starts a code block that shows a row above its code. The
+/// name of the language, if the block has one, and the button are then the first parts.
 #[must_use]
-pub fn parts(element: &TextElement, text: &BlockText) -> Vec<AccessibilityPart> {
+pub fn parts(
+    element: &TextElement,
+    text: &BlockText,
+    has_code_row: bool,
+) -> Vec<AccessibilityPart> {
     if !text.cells.is_empty() {
         return cells(text);
     }
@@ -101,9 +112,19 @@ pub fn parts(element: &TextElement, text: &BlockText) -> Vec<AccessibilityPart> 
         paragraph: (0, 0),
     };
     let mut marks = marks(text, &(0..length(text))).into_iter().peekable();
+    let mut row = Vec::new();
+    if has_code_row {
+        if element.code_language().is_some() {
+            row.push(AccessibilityKind::CodeLanguage);
+        }
+        row.push(AccessibilityKind::CopyButton);
+    }
     for section in sections(element, text) {
         let first = cutter.parts.len();
         cutter.start(&section);
+        for kind in row.drain(..) {
+            cutter.add(kind, section.range.start..section.range.start);
+        }
         let mut task = None;
         while let Some(mark) = marks.next_if(|mark| mark.range.start < section.range.end) {
             if let MarkKind::TaskBox {

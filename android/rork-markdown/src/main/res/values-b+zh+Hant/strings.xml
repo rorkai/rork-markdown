@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="markdown_blockquote">區塊引言</string>
+    <string name="markdown_copied">已拷貝</string>
     <string name="markdown_link">連結</string>
     <string name="markdown_text_too_long_to_copy">此文字太長，無法複製。</string>
 </resources>

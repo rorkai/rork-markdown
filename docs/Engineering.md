@@ -168,7 +168,7 @@ Every feature works with these settings, and a pull request that changes renderi
 
 - Dynamic Type at every size, from the smallest to the largest accessibility size. Text, line heights, spacing and images scale together.
 - VoiceOver. Headings are headings and tell their level, links can be activated, lists and tables can be navigated, a nested list tells its level, a quote tells where it starts, images read their alternative text, and code reads as text. The level of a heading is an attribute of its label, and what VoiceOver says for a nested list, a quote or a task is the value of an element. The label stays the text that the reader sees and copies. VoiceOver cannot select text in the view, so the entries of the edit menu are custom actions of the elements whose text the reader can select, in the category of edit actions. A link that is an element of its own in a sentence has none, because the element of the sentence has them.
-- TalkBack. It reads the same parts as VoiceOver, and a pull request that changes them says what TalkBack read. Android has no level for a heading. Each link is a part of its own that says "Link", and the start of a quote is the state of its part.
+- TalkBack. It reads the same parts as VoiceOver, and a pull request that changes them says what TalkBack read. Android has no level for a heading. Each link is a part of its own that says "Link", and the start of a quote is the state of its part. A button above code that copied its code has the state "Copied" for a while.
 - Bold Text, Increase Contrast, Reduce Motion and Smart Invert. Formulas keep their regular weight under Bold Text, because the system's math font has no bold face. Animations that move or scale content stop when Reduce Motion is on. The fade of streamed text stays, because it moves nothing, and Apple recommends fades [in place of such animations](https://developer.apple.com/design/human-interface-guidelines/accessibility) (read 2026-12-24). Images keep their colors under Smart Invert.
 - Light and dark appearance, switched while the view is on screen.
 - Selection and copy, which return the text the reader sees. A formula is the exception, because it copies as its TeX source with the delimiters of the text.
@@ -182,7 +182,7 @@ The commands of a link's menu, the Copy action for text and what VoiceOver reads
 - A word that belongs to the text, such as "checked" for a task, follows the text's language and stays out of the catalog. A level and the start of a quote describe the layout, so they are in the catalog. VoiceOver says the level of a heading in its own words.
 - A regional variant with the same words as its language, such as Canadian French, needs no entry.
 
-The Android library has its words in `android/rork-markdown/src/main/res/values*/strings.xml`, in the same 49 languages besides English. An app can replace each of them by a string resource of the same name. The word for a quote is that of iOS, and the word for a link is the noun in the iOS words for "Open Link" and "Copy Link". For "Copy" it takes the word of Android itself.
+The Android library has its words in `android/rork-markdown/src/main/res/values*/strings.xml`, in the same 49 languages besides English. An app can replace each of them by a string resource of the same name. The words for a quote and for "Copied" are those of iOS, and the word for a link is the noun in the iOS words for "Open Link" and "Copy Link". For "Copy" it takes the word of Android itself.
 
 ## Text correctness
 

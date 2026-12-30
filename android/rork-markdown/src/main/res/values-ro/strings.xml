@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="markdown_blockquote">Citat de bloc</string>
+    <string name="markdown_copied">Copiat</string>
     <string name="markdown_link">Link</string>
     <string name="markdown_text_too_long_to_copy">Acest text este prea lung pentru a fi copiat.</string>
 </resources>

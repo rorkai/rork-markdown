@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="markdown_blockquote">બ્લૉકકોટ</string>
+    <string name="markdown_copied">કૉપિ કરવામાં આવ્યો</string>
     <string name="markdown_link">લિંક</string>
     <string name="markdown_text_too_long_to_copy">આ ટેક્સ્ટ કૉપિ કરવા માટે ખૂબ લાંબી છે.</string>
 </resources>

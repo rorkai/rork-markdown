@@ -23,6 +23,8 @@ text	•A loose list	item 1 of 4, list 1
 text	•Its second item	item 2 of 4, list 1
 text	A quote in an item	list 1, quote
 text	•Its third item	item 3 of 4, list 1
+language	Swift
+copy button
 text	let boat = "Harbor Queen"
 text	•An item with a table	item 4 of 4, list 1
 cell	Ferry	row 1 of 3, column 1 of 2

@@ -3,9 +3,7 @@
 
 use rork_markdown_layout::attributed_text::StyledParagraphs;
 use rork_markdown_layout::block_text::BlockText;
-use rork_markdown_layout::code_header::{
-    CodeHeader, CodeHeaderPlace, NameFont, fitted_name, language_name,
-};
+use rork_markdown_layout::code_header::{CodeHeader, CodeHeaderPlace, NameFont, fitted_name};
 use rork_markdown_layout::content::TextElement;
 use rork_markdown_layout::font_state::{ElementLayout, ElementText};
 use rork_markdown_layout::fragment::TextRun;
@@ -69,8 +67,7 @@ impl HeaderStyle {
         sizes: &Sizes,
         width: f64,
     ) -> HeaderText {
-        let word = element.code_language().unwrap_or_default();
-        let name = language_name(word).unwrap_or(word);
+        let name = element.code_language_name().unwrap_or_default();
         let measure = |text: &str| {
             let line = fonts.state.measure(text, self.font);
             line.map_or(0.0, |line| line.width)

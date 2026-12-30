@@ -5,6 +5,7 @@ use std::ops::Range;
 use rork_markdown_layout::code_header::CodeHeaderPlace;
 use rork_markdown_layout::content::PartContent;
 use rork_markdown_layout::document::CardKind;
+use rork_markdown_layout::geometry::Extent;
 
 use super::{Document, Part, Shown, count, with_document};
 use crate::call;
@@ -21,16 +22,18 @@ pub fn functions() -> [NativeMethod; 3] {
     ]
 }
 
-/// The button in the row above some code.
-struct Button {
+/// The button in the row above some code, with the name beside it.
+pub(super) struct Button {
     /// The id of the block.
     block: u64,
     /// Tells the block apart from an earlier one with the same id.
     version: u64,
     /// Where the card of the block lies.
     card: Frame,
+    /// The room for the name of the language, over the whole height of the row.
+    pub(super) name: Frame,
     /// The part of the row where a touch means the button.
-    area: Frame,
+    pub(super) area: Frame,
     /// Where the symbol lies, which is a square.
     symbol: Frame,
 }
@@ -45,12 +48,14 @@ impl Shown {
         let card = self.room(part).on_pixels();
         let sizes = self.elements.sizes();
         let CodeHeaderPlace {
-            button, touch_area, ..
+            name,
+            button,
+            touch_area,
         } = style.place(card.width(), sizes);
-        let area = Frame {
-            left: card.left + touch_area.left,
+        let over_row = |extent: Extent| Frame {
+            left: card.left + extent.left,
             top: card.top,
-            right: card.left + touch_area.right,
+            right: card.left + extent.right,
             bottom: card.top + style.header.height,
         };
         let side = style.symbol_side();
@@ -71,9 +76,28 @@ impl Shown {
             block: place.id,
             version: place.version,
             card,
-            area: area.on_pixels(),
+            name: over_row(name).on_pixels(),
+            area: over_row(touch_area).on_pixels(),
             symbol: symbol.on_pixels(),
         })
+    }
+
+    /// Returns the button above the code of a block, or `None` without such a row and while the code
+    /// has no layout.
+    pub(super) fn button_of(&self, block: u64) -> Option<Button> {
+        let part = self.part(self.layout.block(block)?)?;
+        self.button(&part, self.elements.code_header()?)
+    }
+
+    /// Returns the block in whose row above code a point lies.
+    pub(super) fn row_at(&self, x: f64, y: f64) -> Option<u64> {
+        let style = self.elements.code_header()?;
+        let places = self.layout.blocks_in(y..y.next_up());
+        let mut buttons = places.filter_map(|place| self.button(&self.part(place)?, style));
+        let is_at = |Button { card, area, .. }: &Button| {
+            (card.left..card.right).contains(&x) && (area.top..area.bottom).contains(&y)
+        };
+        buttons.find(is_at).map(|button| button.block)
     }
 
     /// Returns the rows above code in some heights with the symbols of their buttons, or nothing
@@ -127,7 +151,7 @@ impl Shown {
     /// The area of the button reaches above its card until it is as high as Android asks of controls,
     /// but not onto the text above. It ends where the code starts, because a touch there selects
     /// code.
-    fn button_at(&self, x: f64, y: f64) -> Option<(u64, u64)> {
+    pub(super) fn button_at(&self, x: f64, y: f64) -> Option<(u64, u64)> {
         let style = self.elements.code_header()?;
         let shortest_side = SHORTEST_SIDE * self.elements.sizes().density;
         let past_top = (shortest_side - style.header.height).max(0.0);
