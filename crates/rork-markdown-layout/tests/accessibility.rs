@@ -447,6 +447,48 @@ fn a_part_that_reads_the_same_as_another_takes_no_number_from_it() -> Result {
     Ok(())
 }
 
+/// The number of each task that reads "Milk", with the heading above it.
+fn tasks(read: &Read) -> Vec<(String, u32)> {
+    let mut heading = String::new();
+    let mut tasks = Vec::new();
+    for (number, words) in read.numbers() {
+        if words == "Milk" {
+            tasks.push((heading.clone(), number));
+        } else {
+            heading = words;
+        }
+    }
+    tasks
+}
+
+#[test]
+fn a_task_keeps_its_number_only_under_its_own_heading() -> Result {
+    let [monday, tuesday, sunday] =
+        ["Monday", "Tuesday", "Sunday"].map(|day| format!("# {day}\n\n- [ ] Milk\n\n"));
+    let both = format!("{monday}{tuesday}");
+    for (text, edited) in [
+        (both.clone(), monday.clone()),
+        (both.clone(), tuesday.clone()),
+        (format!("{both}End"), format!("{monday}End")),
+        (format!("{both}End"), format!("{tuesday}End")),
+        (monday.clone(), both.clone()),
+        (tuesday.clone(), both.clone()),
+        (both.clone(), format!("{tuesday}{monday}")),
+        (both.clone(), format!("{monday}{sunday}{tuesday}")),
+        (both.clone(), format!("{both}{sunday}")),
+    ] {
+        let mut read = Read::new(&text, true)?;
+        let before = tasks(&read);
+        read.replace(&edited);
+        for (heading, number) in tasks(&read) {
+            let earlier = before.iter().find(|(earlier, _)| *earlier == heading);
+            let same = before.iter().find(|(_, earlier)| *earlier == number);
+            assert_eq!(same, earlier, "{heading} of {edited:?}");
+        }
+    }
+    Ok(())
+}
+
 /// A quote is one element with all its items, which only their places tell apart.
 #[test]
 fn an_empty_task_in_a_quote_keeps_its_number_when_its_text_arrives() -> Result {

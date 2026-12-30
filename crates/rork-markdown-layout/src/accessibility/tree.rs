@@ -415,10 +415,11 @@ impl AccessibilityTree {
 
 /// Gives the parts without a number those of the parts in `gone` with the same text.
 ///
-/// The parts at both ends of the change match first, and then those whose text comes only once
-/// before and only once now. From each of these, the match goes on to the parts beside it. A text
-/// that comes more often and has no match beside it gets a new number, because nobody can tell
-/// which of the parts it was.
+/// A text that comes only once before and only once now is the same part. From each of these, and
+/// from both ends of the change, the match goes on to the parts beside it. A text that comes more
+/// often is known by what stands above it, as a task by its heading, and only then by what stands
+/// below it. Without a match beside it, it gets a new number, because nobody can tell which of the
+/// parts it was.
 fn find_moved_parts(gone: &[NumberedPart], parts: &mut [NumberedPart]) {
     let new = parts.iter_mut();
     let mut new: Vec<&mut NumberedPart> = new
@@ -427,39 +428,36 @@ fn find_moved_parts(gone: &[NumberedPart], parts: &mut [NumberedPart]) {
     if new.is_empty() || gone.is_empty() {
         return;
     }
-    let before: Vec<u64> = gone.iter().map(|part| part.text_hash).collect();
-    let now: Vec<u64> = new.iter().map(|part| part.text_hash).collect();
-    let is_same = |(before, now): &(&u64, &u64)| before == now;
-    let pairs = before.iter().rev().zip(now.iter().rev());
-    let end = pairs.take_while(is_same).count();
-    let (before, now) = (
-        Places::new(before[..before.len() - end].to_vec()),
-        Places::new(now[..now.len() - end].to_vec()),
-    );
-    for from_end in 1..=end {
-        let known = &gone[gone.len() - from_end];
-        new[now.values.len() + end - from_end].element.number = known.element.number;
-    }
+    let before = Places::new(gone.iter().map(|part| part.text_hash).collect());
+    let now = Places::new(new.iter().map(|part| part.text_hash).collect());
     let mut numbers: Vec<Option<u32>> = gone.iter().map(|part| Some(part.element.number)).collect();
-    let mut next = (0, 0);
-    for (place, &hash) in now.values.iter().enumerate() {
-        let goes_on = place == next.0
-            && before.values.get(next.1) == Some(&hash)
-            && numbers[next.1].is_some();
-        let only = before.only(hash).filter(|_| now.only(hash).is_some());
-        let Some(found) = (if goes_on { Some(next.1) } else { only }) else {
-            continue;
-        };
-        for (place, found) in (next.0..=place).rev().zip((0..=found).rev()) {
-            if now.values[place] != before.values[found] {
-                break;
-            }
-            let Some(number) = numbers[found].take() else {
-                break;
+    for goes_down in [true, false] {
+        let mut next = Some(if goes_down { 0 } else { gone.len() - 1 });
+        for step in 0..new.len() {
+            let place = if goes_down {
+                step
+            } else {
+                new.len() - 1 - step
             };
-            new[place].element.number = number;
+            let hash = now.values[place];
+            let only = before.only(hash).filter(|_| now.only(hash).is_some());
+            let beside = next.filter(|&next| before.values.get(next) == Some(&hash));
+            let found = only.or(beside);
+            let number = &mut new[place].element.number;
+            if let Some(found) = found
+                && *number == UNNUMBERED
+                && let Some(known) = numbers[found].take()
+            {
+                *number = known;
+            }
+            next = found.and_then(|found| {
+                if goes_down {
+                    found.checked_add(1)
+                } else {
+                    found.checked_sub(1)
+                }
+            });
         }
-        next = (place + 1, found + 1);
     }
 }
 
