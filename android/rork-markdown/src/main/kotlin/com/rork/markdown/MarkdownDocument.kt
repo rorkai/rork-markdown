@@ -143,6 +143,7 @@ public class MarkdownDocument @JvmOverloads constructor(
             checkMainThread()
             core.requireOpen()
             isFinished = false
+            view.get()?.beforeLayoutChange()
             val startsOver = core.setText(takeWholeEmoji(value))
             wholeText = null
             if (startsOver) {
@@ -184,6 +185,7 @@ public class MarkdownDocument @JvmOverloads constructor(
         firstHalf = ""
         if (rest.isNotEmpty()) read(rest)
         endWait()
+        view.get()?.beforeLayoutChange()
         core.finish()
         isFinished = true
         view.get()?.onTextChanged()
@@ -262,6 +264,7 @@ public class MarkdownDocument @JvmOverloads constructor(
     }
 
     private fun read(text: String) {
+        view.get()?.beforeLayoutChange()
         val hiddenStart = core.append(text)
         wholeText = null
         follow(hiddenStart)
@@ -284,6 +287,7 @@ public class MarkdownDocument @JvmOverloads constructor(
     /** Shows the text at the end that can still become a formula, after it waited long enough. */
     internal fun showWaitingText() {
         endWait()
+        view.get()?.beforeLayoutChange()
         core.showWaitingText()
         view.get()?.onTextChanged()
     }

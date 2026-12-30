@@ -148,8 +148,11 @@ internal class ScrollAnchor(private val view: View) {
     val hasNewHeight: Boolean
         get() = before?.let { getsHeight || it.height != view.height } == true
 
-    /** Where the view was in its window when it last showed text there. */
-    private var shownPlace: Int? = null
+    /** Whether the view showed text in this window. */
+    private var hasShown = false
+
+    /** Where the view was in its window in the latest frame, whether or not the screen showed it. */
+    private var framePlace: Int? = null
     private val visible = Rect()
     private val place = IntArray(2)
 
@@ -196,14 +199,19 @@ internal class ScrollAnchor(private val view: View) {
      */
     private fun followJump(top: Int) {
         if (hasJumped() && top < abs(shift)) shift = 0
-        shownPlace = top()
+        hasShown = true
+        framePlace = top()
     }
 
-    /** Returns whether the view moved by a screen or more since the latest frame that showed it. */
+    /** How far down the view moved in its window since the latest frame, or `null` without one. */
+    val move: Int?
+        get() = framePlace?.let { top() - it }
+
+    /** Returns whether the view moved by a screen or more since the latest frame. */
     fun hasJumped(): Boolean {
-        val place = shownPlace ?: return false
+        val move = move ?: return false
         val height = if (isInLayout) layout?.height else scrollingParent()?.height
-        return abs(top() - place) >= (height ?: Int.MAX_VALUE)
+        return abs(move) >= (height ?: Int.MAX_VALUE)
     }
 
     /** Moves the text up to the reader when there would be empty room above it. */
@@ -297,6 +305,12 @@ internal class ScrollAnchor(private val view: View) {
     fun rowsIn(list: ViewGroup): ListRows? {
         val noted = notedPlace ?: return null
         return rows?.movedBy(contentTopIn(list) - noted)
+    }
+
+    /** Notes where the view is while the screen shows nothing of it. */
+    fun noteHidden() {
+        forgetReader()
+        framePlace = top()
     }
 
     /** Notes that the screen shows nothing of the view. */
@@ -457,7 +471,7 @@ internal class ScrollAnchor(private val view: View) {
      * it count.
      */
     fun startIn(parent: ViewGroup): Int? {
-        if (shownPlace == null) return null
+        if (!hasShown) return null
         val isHidden =
             generateSequence(view) { it.parent as? View }
                 .takeWhile { it !== parent }
@@ -481,7 +495,7 @@ internal class ScrollAnchor(private val view: View) {
         val isThere = contentTopIn(parent) + height == insetOf(parent)
         val offset = parent.scrollY
         parent.computeScroll()
-        shownPlace = top()
+        framePlace = top()
         hold(offset - parent.scrollY)
         return isThere
     }
@@ -493,7 +507,8 @@ internal class ScrollAnchor(private val view: View) {
         getsHeight = false
         before = null
         addedHeight = 0
-        shownPlace = null
+        hasShown = false
+        framePlace = null
         notedPlace = null
         notedInset = null
         rows = null

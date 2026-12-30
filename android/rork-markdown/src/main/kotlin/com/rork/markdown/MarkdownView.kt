@@ -567,23 +567,32 @@ public class MarkdownView @JvmOverloads constructor(
     }
 
     /**
-     * Tells the core what the reader sees now, before the workers give the text other heights.
+     * Tells the core what the reader sees now, before the text gets another height or other text.
      *
      * The view can have moved since it prepared the latest frame, because the app scrolled, or
      * because Compose moves its content only while the window draws. The core would otherwise keep a
      * line in its place that the reader has already left.
      *
-     * A text that did not show yet keeps the line that it has, and so does one that still has to get
-     * back to its line.
+     * A text that still has to get back to its line keeps the one that it has. A reader below the end
+     * of a new, shorter text has no line until the view takes its height. They would otherwise count
+     * as below all that follows.
      */
     internal fun beforeLayoutChange() {
         val document = document ?: return
-        if (document.earlierStart != null || !scrollAnchor.wasShown) return
-        if (!isShown || !scrollAnchor.isPlaced || contentWidth(width) <= 0) return
-        if (getLocalVisibleRect(visible)) {
-            showVisiblePart(document.core)
-        } else {
-            hideText(document.core)
+        val core = document.core
+        if (document.earlierStart != null || !isShown) return
+        if (!scrollAnchor.isPlaced || contentWidth(width) <= 0) return
+        if (!getLocalVisibleRect(visible)) {
+            hideText(core)
+            return
+        }
+        val readerTop = scrollAnchor.readerTop(visible.top) - paddingTop
+        val movedDown = scrollAnchor.move?.let { it > 0 } != false
+        when {
+            readerTop < textHeight && readerTop + scrollAnchor.shift >= core.height ->
+                core.setVisibleArea(0, 0)
+            movedDown && comesFromAbove(core) -> showNewEnd(core)
+            else -> showVisiblePart(core)
         }
     }
 
@@ -1386,7 +1395,7 @@ public class MarkdownView @JvmOverloads constructor(
         measureNewDocument(core)
         if (!getLocalVisibleRect(visible)) {
             if (!scrollAnchor.isAboveScreen()) scrollAnchor.dropShift()
-            scrollAnchor.forgetReader()
+            scrollAnchor.noteHidden()
             hideText(core)
             followHeight(core)
             return true
@@ -1438,7 +1447,7 @@ public class MarkdownView @JvmOverloads constructor(
      * The reader has seen nothing of this text yet, but they read what is below it.
      */
     private fun layoutNewEnd(core: CoreDocument) {
-        core.setVisibleArea(visible.top - textTop, visible.height(), core.height)
+        showNewEnd(core)
         FirstLayoutTime.use(core::layoutVisible)
         followHeight(core)
     }
@@ -1486,6 +1495,11 @@ public class MarkdownView @JvmOverloads constructor(
     private fun showVisiblePart(core: CoreDocument) {
         val readerTop = scrollAnchor.readerTop(visible.top)
         core.setVisibleArea(visible.top - textTop, visible.height(), readerTop - textTop)
+    }
+
+    /** Tells the core that the [visible] part comes into view, above what the reader already saw. */
+    private fun showNewEnd(core: CoreDocument) {
+        core.setVisibleArea(visible.top - textTop, visible.height(), core.height)
     }
 
     /** Tells the core that the screen shows nothing of the text, which is above or below it. */
