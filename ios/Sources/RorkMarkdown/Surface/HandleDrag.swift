@@ -66,6 +66,9 @@ final class HandleDrag: NSObject {
         switch gesture.state {
         case .began: start()
         case .changed: moveEnd()
+        case .ended:
+            stop()
+            scrollView?.showEditMenu()
         default: stop()
         }
         if isActive, displayLink == nil, speed != 0 {
@@ -136,10 +139,7 @@ final class HandleDrag: NSObject {
         displayLink = nil
         loupe?.invalidate()
         loupe = nil
-        if drag != nil {
-            drag = nil
-            scrollView?.showEditMenu()
-        }
+        drag = nil
     }
 
     /// The speed for the place of the finger, which is negative at the top and 0 away from the edges.

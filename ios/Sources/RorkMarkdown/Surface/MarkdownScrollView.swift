@@ -537,7 +537,7 @@ package final class MarkdownScrollView: UIScrollView {
             follow(change)
         }
         if let end = layout.selection?.end.item, let last = layout.place(of: end)?.index,
-            place.index <= last
+            place.index <= last || huggedItems.contains(number)
         {
             setNeedsSelectionLayout()
         }
@@ -852,6 +852,10 @@ package final class MarkdownScrollView: UIScrollView {
         add(view)
         view.document = document
         documentViews[number] = view
+        if layout.selection != nil {
+            knownSelectionRects[number] = nil
+            needsSelectionLayout = true
+        }
         restoreLines(of: document, number)
     }
 

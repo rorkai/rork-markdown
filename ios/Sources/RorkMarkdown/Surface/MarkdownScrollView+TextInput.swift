@@ -69,8 +69,10 @@ extension MarkdownScrollView: UITextInput, UITextInteractionDelegate {
         if layout.selection == .init(start: start, end: end) {
             return isCheckingMenu ? firstSelectedText : copiedItems().plainText
         }
-        guard start.item == end.item, let document = layoutOfDocument(start.item),
-            let first = place(of: start, in: document), let last = place(of: end, in: document)
+        guard start.item == end.item, let document = layoutOfDocument(start.item) else {
+            return copiedItems(in: .init(start: start, end: end)).plainText
+        }
+        guard let first = place(of: start, in: document), let last = place(of: end, in: document)
         else {
             return nil
         }
@@ -189,13 +191,27 @@ extension MarkdownScrollView: UITextInput, UITextInteractionDelegate {
         direction == .left || direction == .up ? range.start : range.end
     }
 
+    /// Returns the range of the character before or after a position in the text of a document.
     package func characterRange(
         byExtending position: UITextPosition,
         in direction: UITextLayoutDirection
     ) -> UITextRange? {
-        self.position(from: position, in: direction, offset: 1).flatMap {
-            textRange(from: position, to: $0)
+        let isBackward = direction == .left || direction == .up
+        guard let position = (position as? CollectionTextPosition)?.position,
+            let document = layoutOfDocument(position.item),
+            let start = place(of: position, in: document),
+            let moved = document.position(start, movedByCharacters: isBackward ? -1 : 1),
+            let range =
+                isBackward
+                ? document.characterAlignedRange(from: moved, to: start)
+                : document.characterAlignedRange(from: start, to: moved)
+        else {
+            return nil
         }
+        return CollectionTextRange(
+            .init(item: position.item, position: .text(range.start)),
+            .init(item: position.item, position: .text(range.end))
+        )
     }
 
     package func baseWritingDirection(

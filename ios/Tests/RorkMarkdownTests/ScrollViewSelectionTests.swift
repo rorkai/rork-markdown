@@ -258,6 +258,11 @@ func highlightShowsOnlyTheSelection() async throws {
     let frame = try #require(screen.list.frame(ofItem: 1))
     #expect(try screen.list.firstRect(for: #require(other)).minY == frame.minY)
     #expect(screen.highlightCount == 1)
+    let both = screen.list.textRange(
+        from: try screen.position(1, in: 0),
+        to: try screen.position(1, in: 1)
+    )
+    #expect(try screen.list.text(in: #require(both)) == "ne\n\nT")
     screen.list.isSelectable = false
     screen.window.layoutIfNeeded()
     #expect(screen.list.highlight.parts.isEmpty && screen.list.selectedTextRange == nil)
@@ -292,4 +297,23 @@ func highlightStaysInTheSection() async throws {
     let handles = try #require(screen.list.handles)
     #expect(handles.end.maxY <= text.maxY && handles.end.height > 10)
     #expect(screen.selectedText == "Yes.\nAt noon.")
+}
+
+@MainActor
+@Test("The highlight follows a text that a wider one below it moves sideways")
+func highlightFollowsTextThatMovesSideways() async throws {
+    let screen = try ListScreen(items: [])
+    let items = ["Yes.", "No."].enumerated().map { screen.item($0.offset, text: $0.element) }
+    var section = MarkdownScrollView.Section(id: 1, items: items)
+    section.alignment = .trailing
+    section.hugsContent = true
+    screen.list.apply([section])
+    screen.window.layoutIfNeeded()
+    await screen.settle()
+    try screen.select(from: screen.position(0, in: 0), to: screen.position(3, in: 0))
+    let earlier = screen.list.highlight.parts.map(\.rect)
+    screen.documents[1]?.append(" That one is too far away.")
+    await screen.settle()
+    #expect(screen.highlightCount == 1)
+    #expect(screen.list.highlight.parts[0].rect.minX < earlier[0].minX - 50)
 }

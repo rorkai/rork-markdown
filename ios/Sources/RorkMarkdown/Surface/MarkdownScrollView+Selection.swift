@@ -447,8 +447,22 @@ extension MarkdownScrollView {
 
     /// Returns the selected text of all items.
     func copiedItems() -> CopiedItems {
+        copiedItems(layout.selectedItems)
+    }
+
+    /// Returns the text of all items in any range.
+    func copiedItems(in selection: CoreCollectionLayout.Selection) -> CopiedItems {
+        guard let first = layout.place(of: selection.start.item)?.index,
+            let last = layout.place(of: selection.end.item)?.index, first <= last
+        else {
+            return CopiedItems()
+        }
+        return copiedItems(order[first...last].compactMap { layout.part(of: selection, in: $0) })
+    }
+
+    private func copiedItems(_ parts: [CoreCollectionLayout.SelectedItem]) -> CopiedItems {
         let copy = CopiedItems()
-        for part in layout.selectedItems {
+        for part in parts {
             append(part, to: copy)
         }
         return copy
@@ -469,9 +483,9 @@ extension MarkdownScrollView {
 
     private func append(_ part: CoreCollectionLayout.SelectedItem, to copy: CopiedItems) {
         switch items[part.id]?.content {
-        case .document(let document, _):
-            if let layout = document.storage?.layout {
-                copy.append(part, of: layout)
+        case .document:
+            if let document = layoutOfDocument(part.id) {
+                copy.append(part, of: document)
             }
         case .view(_, _, let text): copy.append(text ?? "")
         case nil: break
