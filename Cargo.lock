@@ -536,6 +536,7 @@ dependencies = [
  "read-fonts",
  "rork-markdown-core",
  "rork-markdown-layout",
+ "rork-markdown-math",
 ]
 
 [[package]]

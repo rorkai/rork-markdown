@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use super::{ItemSize, Viewport, is_length, length};
+use super::{ContentChange, ItemSize, Viewport, is_length, length};
 
 /// The space around a section or an item.
 ///
@@ -139,7 +139,8 @@ pub struct Item {
 /// From where to where the content of an item reaches in the width that it was laid out at.
 ///
 /// Both edges are distances from the left edge of that width. A text reports the space that its
-/// lines take, starting at the leading edge of each paragraph.
+/// lines take, starting at the leading edge of each paragraph, as
+/// [`DocumentLayout::extent`](crate::document::DocumentLayout::extent) returns it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Extent {
     /// The left edge.
@@ -149,6 +150,20 @@ pub struct Extent {
 }
 
 impl Extent {
+    /// The extent of nothing, which leaves another one as it is when both are joined.
+    pub(crate) const EMPTY: Self = Self {
+        left: f64::INFINITY,
+        right: f64::NEG_INFINITY,
+    };
+
+    /// Returns the extent that holds this one and another one.
+    pub(crate) const fn joined(self, other: Self) -> Self {
+        Self {
+            left: self.left.min(other.left),
+            right: self.right.max(other.right),
+        }
+    }
+
     /// Returns the part of the extent that lies in a width, or `None` when it has no edges.
     fn within(self, width: f64) -> Option<Self> {
         let left = self.left.max(0.0);
@@ -356,7 +371,7 @@ impl PlacedItem {
     }
 
     pub(super) fn set_size(&mut self, size: &ItemSize) {
-        if size.height < self.height {
+        if size.height < self.height || size.content == ContentChange::Scaled {
             self.kept_width = 0.0;
         } else if size.height > self.height
             && let Some(extent) = self.extent

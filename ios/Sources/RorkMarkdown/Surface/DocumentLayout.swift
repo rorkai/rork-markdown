@@ -31,7 +31,10 @@ package import UIKit
 @MainActor
 package final class DocumentLayout {
     /// The largest height in points of a run of lines that draws as one tile.
-    package nonisolated static let maximumTileHeight: CGFloat = 512
+    ///
+    /// A tile draws in one piece on the main thread, so its height limits how long a frame can take
+    /// for text that is not on screen yet.
+    package nonisolated static let maximumTileHeight: CGFloat = 192
 
     /// How far a line's box may lie outside a tile for it to draw the line, in points, because a
     /// line's ink can reach past its box.
@@ -238,6 +241,17 @@ package final class DocumentLayout {
     /// visible area waits until the reader scrolls there.
     package var awaitsHeightsForWidth: Bool {
         core.read(true) { rmd_document_layout_awaits_heights_for_width($0, $1) }
+    }
+
+    /// From where to where the text reaches in ``width``, or `nil` if a part of the document takes all
+    /// of it.
+    ///
+    /// Code blocks, tables, thematic breaks and views of the app do. So does text without a layout
+    /// that is estimated at more than a line.
+    var extent: ClosedRange<CGFloat>? {
+        let empty = RmdDocumentExtent(left: 0, right: 0, fills_width: true)
+        let extent = core.read(empty) { rmd_document_layout_extent($0, $1) }
+        return extent.fills_width ? nil : extent.left...extent.right
     }
 
     /// The highlighter that colors code blocks, or `nil` to show code in the code style's color.

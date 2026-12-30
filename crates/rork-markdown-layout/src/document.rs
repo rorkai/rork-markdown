@@ -135,6 +135,7 @@ use std::sync::Arc;
 use rork_markdown_core::{RecordKind, TextCounts};
 
 use crate::block_text::ImageRequest;
+use crate::collection::Extent;
 use crate::content::{PartContent, TextElement};
 
 pub use block::{CardInsets, CardKind, Fragment, FragmentMetrics, MeasuredTable};
@@ -512,6 +513,47 @@ impl<T> DocumentLayout<T> {
     #[must_use]
     pub const fn height(&self) -> f64 {
         self.height
+    }
+
+    /// Returns from where to where the text reaches in the width of the document, or `None` when a
+    /// part of it takes the whole width.
+    ///
+    /// Code blocks, tables, thematic breaks, blocks with a background and views of the app take the
+    /// whole width. So does text that still has the layout of another width, and text without a
+    /// layout that is estimated at more than a line, because a line that wraps is about as wide as
+    /// the document. The extent starts at the leading edge of each paragraph, so a narrower
+    /// background around the text leaves the indents of lists and quotes as they are.
+    #[must_use]
+    pub fn extent(&self) -> Option<Extent> {
+        if self.text.awaited.is_some() {
+            return None;
+        }
+        let longest_estimate = 2.0 * self.style.body.line_height;
+        let mut extent: Option<Extent> = None;
+        for block in &self.blocks {
+            let has_other_width = block
+                .fragments_width
+                .is_some_and(|width| width.total_cmp(&self.width).is_ne());
+            let waits = block.first_fragment > 0 || block.estimate() >= longest_estimate;
+            let kind = block.elements.kind().filter(|_| !block.is_plain_text());
+            let crosses = kind == Some(RecordKind::Table) || block.waits_for_thematic_break();
+            if self.frames_ink(block) || crosses || has_other_width || waits {
+                return None;
+            }
+            let fragments = block.fragments.iter().map(PlacedFragment::metrics);
+            for metrics in fragments.filter(|metrics| metrics.first_baseline.is_some()) {
+                let lines = metrics.extent?;
+                extent = Some(extent.map_or(lines, |extent| extent.joined(lines)));
+            }
+        }
+        extent.map(|extent| {
+            let is_empty = extent.left > extent.right;
+            let nothing = Extent {
+                left: 0.0,
+                right: 0.0,
+            };
+            if is_empty { nothing } else { extent }
+        })
     }
 
     /// Returns the width in points that the text wraps at.

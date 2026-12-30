@@ -302,17 +302,6 @@ public final class MarkdownView: UIView {
         }
     }
 
-    /// The traits of the view, with the direction that ``semanticContentAttribute`` gives it.
-    private var lookTraits: UITraitCollection {
-        let isRightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        let direction: UITraitEnvironmentLayoutDirection =
-            isRightToLeft ? .rightToLeft : .leftToRight
-        guard traitCollection.layoutDirection != direction else {
-            return traitCollection
-        }
-        return traitCollection.modifyingTraits { $0.layoutDirection = direction }
-    }
-
     /// Gives the document the latest look of the view in the next layout pass.
     private func updateAppearance() {
         surface.appearance = nil
@@ -348,5 +337,18 @@ public final class MarkdownView: UIView {
         } else {
             window?.windowScene?.open(url, options: nil)
         }
+    }
+}
+
+extension UIView {
+    /// The traits of the view, with the direction that `semanticContentAttribute` gives it.
+    var lookTraits: UITraitCollection {
+        let isRightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let direction: UITraitEnvironmentLayoutDirection =
+            isRightToLeft ? .rightToLeft : .leftToRight
+        guard traitCollection.layoutDirection != direction else {
+            return traitCollection
+        }
+        return traitCollection.modifyingTraits { $0.layoutDirection = direction }
     }
 }

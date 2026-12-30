@@ -14,6 +14,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private var current = -1
     private var messages: [Message] = []
     private let collectionView: UICollectionView
+
+    /// The view that scrolls, which is the collection view unless a `MarkdownScrollView` shows the
+    /// messages.
+    private let scrollView: UIScrollView
     private var meter = FrameMeter()
     /// Streams the next update of the last message.
     ///
@@ -147,6 +151,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             frame: .zero,
             collectionViewLayout: rows.layout(inset: Self.inset)
         )
+        scrollView = rows == .scrollView ? MarkdownScrollView(frame: .zero) : collectionView
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -166,9 +171,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             collectionView.selfSizingInvalidation = .disabled
         }
         collectionView.delegate = self
-        collectionView.frame = view.bounds
-        collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(collectionView)
+        scrollView.frame = view.bounds
+        scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(scrollView)
         phaseSquare.isHidden = true
         view.addSubview(phaseSquare)
     }
@@ -186,7 +191,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     }
 
     private var documentWidth: CGFloat {
-        collectionView.bounds.width - 2 * Self.inset - narrowing
+        scrollView.bounds.width - 2 * Self.inset - narrowing
     }
 
     /// Returns the document of a message, and creates it with a change handler that resizes the
@@ -336,7 +341,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         relayouts = []
         if scenario.kind.measuresCore {
             messages = []
-            collectionView.reloadData()
+            showMessages()
             Task {
                 await CoreBenchmark.run(scenario.kind)
                 runNext()
@@ -355,7 +360,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         if scenario.kind.showsSwiftUI {
             messages = []
             highlighter = nil
-            collectionView.reloadData()
+            showMessages()
             startSwiftUI(scenario)
             return
         }
@@ -403,8 +408,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         scrolledSinceReference = 0
         jumps = VisibleJumps()
         observeUpdates()
-        collectionView.reloadData()
-        collectionView.layoutIfNeeded()
+        showMessages()
         followsEnd = scenario.kind.rawValue.hasPrefix("stream")
         scrollDirection = followsEnd ? 0 : 1
         streamEndTime = nil
@@ -416,7 +420,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         markerPhase = nil
         longSection = nil
         isLastSectionRemoved = false
-        collectionView.contentOffset.y = -collectionView.adjustedContentInset.top
+        scrollView.contentOffset.y = -scrollView.adjustedContentInset.top
         if scenario.kind == .darkModeTranscript || scenario.kind == .resizeLong {
             scrollDirection = 0
             collectionView.contentOffset.y = collectionView.contentSize.height / 3
@@ -430,14 +434,42 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
         if scenario.kind == .scrollUpTranscript {
             scrollDirection = -1
-            collectionView.contentOffset.y = max(
-                collectionView.contentOffset.y,
-                collectionView.contentSize.height + collectionView.adjustedContentInset.bottom
-                    - collectionView.bounds.height
+            scrollView.contentOffset.y = max(
+                scrollView.contentOffset.y,
+                scrollView.contentSize.height + scrollView.adjustedContentInset.bottom
+                    - scrollView.bounds.height
             )
             readingPlace = keepsReadingPlace ? placeAtScreenTop() : nil
         }
         startMeasuring(streams: followsEnd)
+    }
+
+    private func showMessages() {
+        guard let list = scrollView as? MarkdownScrollView else {
+            collectionView.reloadData()
+            collectionView.layoutIfNeeded()
+            return
+        }
+        let margins = NSDirectionalEdgeInsets(
+            top: Self.inset,
+            leading: Self.inset,
+            bottom: 0,
+            trailing: Self.inset
+        )
+        var section = MarkdownScrollView.Section(
+            id: current,
+            items: messages.enumerated().map { item, message in
+                MarkdownScrollView.Item(
+                    id: [current, item],
+                    document: document(of: message, at: item),
+                    margins: margins
+                )
+            }
+        )
+        section.margins.bottom = Self.inset
+        list.configuration = MarkdownViewCell.configuration
+        list.apply([section])
+        list.layoutIfNeeded()
     }
 
     /// Shows a conversation in a SwiftUI scroll view, then streams its reply or opens one.
@@ -455,7 +487,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         view.addSubview(transcript.view)
         transcript.didMove(toParent: self)
         self.transcript = transcript
-        collectionView.isHidden = true
+        scrollView.isHidden = true
         followsEnd = true
         startMeasuring(streams: !scenario.kind.opensDocument)
     }
@@ -677,15 +709,15 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             }
             return
         }
-        let top = -collectionView.adjustedContentInset.top
+        let top = -scrollView.adjustedContentInset.top
         let bottom = max(
             top,
-            collectionView.contentSize.height + collectionView.adjustedContentInset.bottom
-                - collectionView.bounds.height
+            scrollView.contentSize.height + scrollView.adjustedContentInset.bottom
+                - scrollView.bounds.height
         )
         if followsEnd {
-            if abs(collectionView.contentOffset.y - bottom) > 0.5 {
-                collectionView.contentOffset.y = bottom
+            if abs(scrollView.contentOffset.y - bottom) > 0.5 {
+                scrollView.contentOffset.y = bottom
             }
             if messages.last?.isComplete ?? true, streamEndTime == nil {
                 streamEndTime = link.timestamp
@@ -710,14 +742,14 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return
         }
         let step = Scenario.scrollSpeed * CGFloat(link.targetTimestamp - link.timestamp)
-        var offset = collectionView.contentOffset.y + scrollDirection * step
+        var offset = scrollView.contentOffset.y + scrollDirection * step
         if scrollDirection > 0, offset >= bottom, elapsed > 1 {
             offset = bottom
             scrollDirection = -1
         }
-        let start = collectionView.contentOffset.y
-        collectionView.contentOffset.y = min(max(top, offset), bottom)
-        let scrolled = collectionView.contentOffset.y - start
+        let start = scrollView.contentOffset.y
+        scrollView.contentOffset.y = min(max(top, offset), bottom)
+        let scrolled = scrollView.contentOffset.y - start
         scrolledSinceReference += scrolled
         if keepsReadingPlace {
             readingPlace =
@@ -968,14 +1000,14 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// millisecond, so a fling that starts at a speed covers the integral of that decay. A fling
     /// that reaches an end turns the next one around.
     private func moveAlongFling(to time: CFTimeInterval, top: CGFloat, bottom: CGFloat) {
-        let current = fling ?? (start: time, offset: collectionView.contentOffset.y)
+        let current = fling ?? (start: time, offset: scrollView.contentOffset.y)
         fling = current
         let rate = Double(UIScrollView.DecelerationRate.normal.rawValue)
         let decay = pow(rate, (time - current.start) * 1_000)
         let speed = Double(Scenario.flingSpeed) * decay
         let distance = Double(Scenario.flingSpeed) / 1_000 * (decay - 1) / log(rate)
         let offset = min(max(top, current.offset + scrollDirection * CGFloat(distance)), bottom)
-        collectionView.contentOffset.y = offset
+        scrollView.contentOffset.y = offset
         if scrollDirection > 0, offset >= bottom {
             scrollDirection = -1
             fling = nil
@@ -993,7 +1025,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// The offset follows the same decay as ``moveAlongFling(to:top:bottom:)``. A fling that
     /// reaches an end makes the other end the one that ``reversalGoal`` points to.
     private func moveAlongReversingFling(to time: CFTimeInterval, top: CGFloat, bottom: CGFloat) {
-        let current = fling ?? (start: time, offset: collectionView.contentOffset.y)
+        let current = fling ?? (start: time, offset: scrollView.contentOffset.y)
         fling = current
         let initial = Double(
             scrollDirection == reversalGoal ? Scenario.flingSpeed : Scenario.reversalSpeed
@@ -1003,7 +1035,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         let speed = initial * decay
         let distance = initial / 1_000 * (decay - 1) / log(rate)
         let offset = min(max(top, current.offset + scrollDirection * CGFloat(distance)), bottom)
-        collectionView.contentOffset.y = offset
+        scrollView.contentOffset.y = offset
         if scrollDirection > 0, offset >= bottom {
             reversalGoal = -1
             scrollDirection = -1
@@ -1062,12 +1094,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// Returns the place of the first laid-out fragment that shows at the top of the screen, or
     /// `nil` if no visible row has one.
     private func placeAtTopOfScreen() -> ScreenPlace? {
-        let top = collectionView.bounds.minY
-        for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
-            guard indexPath.item < messages.count,
-                let layout = messages[indexPath.item].existingDocument?.storage?.layout,
-                let row = collectionView.layoutAttributesForItem(at: indexPath)?.frame,
-                row.maxY > top
+        let top = scrollView.bounds.minY
+        for item in visibleRows() {
+            guard let layout = messages[item].existingDocument?.storage?.layout,
+                let row = frameOfRow(item), row.maxY > top
             else {
                 continue
             }
@@ -1075,13 +1105,32 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 x: 0,
                 y: max(0, top - row.minY),
                 width: row.width,
-                height: collectionView.bounds.maxY - max(top, row.minY)
+                height: scrollView.bounds.maxY - max(top, row.minY)
             )
             if let fragment = layout.fragments(in: area).first {
-                return place(of: fragment.id, in: indexPath.item)
+                return place(of: fragment.id, in: item)
             }
         }
         return nil
+    }
+
+    /// Returns the items of the visible rows from top to bottom.
+    private func visibleRows() -> [Int] {
+        let rows =
+            if let list = scrollView as? MarkdownScrollView {
+                list.visibleItems.compactMap { ($0.id as? [Int])?.last }
+            } else {
+                collectionView.indexPathsForVisibleItems.map(\.item).sorted()
+            }
+        return rows.filter(messages.indices.contains)
+    }
+
+    /// Returns the frame of a row in the scroll view, or `nil` if there is no such row.
+    private func frameOfRow(_ item: Int) -> CGRect? {
+        if let list = scrollView as? MarkdownScrollView {
+            return list.frame(ofItem: [current, item])
+        }
+        return collectionView.layoutAttributesForItem(at: IndexPath(item: item, section: 0))?.frame
     }
 
     /// Returns the place of a fragment of a row's document, or `nil` if the document has no such
@@ -1089,7 +1138,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private func place(of fragment: LayoutFragmentID, in item: Int) -> ScreenPlace? {
         guard item < messages.count,
             let layout = messages[item].existingDocument?.storage?.layout,
-            let row = collectionView.layoutAttributesForItem(at: IndexPath(item: item, section: 0)),
+            let row = frameOfRow(item),
             let placed = layout.allFragments().first(where: { $0.id == fragment })
         else {
             return nil
@@ -1098,7 +1147,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             item: item,
             fragment: fragment,
             fragmentTop: placed.top,
-            screenTop: row.frame.minY + placed.top - collectionView.contentOffset.y
+            screenTop: row.minY + placed.top - scrollView.contentOffset.y
         )
     }
 
@@ -1119,17 +1168,16 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// height.
     private func staleRows() -> Set<Int> {
         var stale: Set<Int> = []
-        for indexPath in collectionView.indexPathsForVisibleItems
-        where indexPath.item < messages.count {
-            guard let document = messages[indexPath.item].existingDocument,
-                isStale(
-                    collectionView.cellForItem(at: indexPath)?.bounds.height,
-                    document: document
-                ) == true
-            else {
-                continue
+        for item in visibleRows() {
+            let shownHeight =
+                scrollView === collectionView
+                ? collectionView.cellForItem(at: IndexPath(item: item, section: 0))?.bounds.height
+                : frameOfRow(item)?.height
+            if let document = messages[item].existingDocument,
+                isStale(shownHeight, document: document) == true
+            {
+                stale.insert(item)
             }
-            stale.insert(indexPath.item)
         }
         return stale
     }
@@ -1140,15 +1188,12 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// The collection view first finishes any layout pass that a change handler asked for, so a
     /// row counts only if no change handler resized it.
     private func countRowsAtEnd() {
-        collectionView.layoutIfNeeded()
+        scrollView.layoutIfNeeded()
         for (item, message) in messages.enumerated() {
             guard let document = message.existingDocument else {
                 continue
             }
-            let attributes = collectionView.layoutAttributesForItem(
-                at: IndexPath(item: item, section: 0)
-            )
-            switch isStale(attributes?.size.height, document: document) {
+            switch isStale(frameOfRow(item)?.height, document: document) {
             case nil:
                 rowHeights.estimatedRowsAtEnd += 1
             case true?:
@@ -1213,7 +1258,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             transcript.removeFromParent()
             self.transcript = nil
             textMessages = []
-            collectionView.isHidden = false
+            scrollView.isHidden = false
         }
         let scenario = scenarios[current]
         let relayoutTimes = relayouts.isEmpty ? nil : RelayoutTimes(relayouts)

@@ -13,11 +13,9 @@ import android.view.Menu
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import com.rork.markdown.MarkdownView
-import com.rork.markdown.R
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.drawing.Heights
 import com.rork.markdown.drawing.highlightColor
@@ -268,12 +266,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     override fun copy() {
         val text = text(CopyFormat.PLAIN_TEXT) ?: return
         val html = text(CopyFormat.HTML)?.takeIf(String::isNotEmpty)
-        if (view.context.copyText(text, html)) {
-            if (toolbar.isOpen) clear()
-        } else {
-            Toast.makeText(view.context, R.string.markdown_text_too_long_to_copy, Toast.LENGTH_SHORT)
-                .show()
-        }
+        if (view.context.copyText(text, html) && toolbar.isOpen) clear()
     }
 
     override fun onToolbarClosed() = clear()

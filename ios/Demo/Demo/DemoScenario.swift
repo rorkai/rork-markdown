@@ -18,6 +18,7 @@ enum DemoScenario: String, CaseIterable, Identifiable {
     case images
     case readme
     case uikit
+    case sections
 
     var id: String {
         rawValue
@@ -38,6 +39,7 @@ enum DemoScenario: String, CaseIterable, Identifiable {
         case .images: "Images"
         case .readme: "README"
         case .uikit: "UIKit list"
+        case .sections: "Sections"
         }
     }
 
