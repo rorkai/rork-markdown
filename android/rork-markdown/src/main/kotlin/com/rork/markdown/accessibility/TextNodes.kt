@@ -241,7 +241,10 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         cursor = null
     }
 
-    /** Describes a list, a table or a section, which spans its first and its last stop. */
+    /**
+     * Describes a list, a table or a section, which goes from its first stop to the end of the text of
+     * its last one.
+     */
     private fun AccessibilityNodeInfo.describe(
         group: DocumentStops.Group,
         stops: DocumentStops,
@@ -263,25 +266,10 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             return stops.group(number)?.let { end(it, child) } ?: number
         }
         val first = place(end(group, List<Int>::first)) ?: return false
-        val top = first.frame.top
-        val bottom = bottomOf(end(group, List<Int>::last), stops)
-        setPlace(Rect(view.viewX(0), top, view.width - view.paddingRight, max(top, bottom)))
+        val last = stopPlace(end(group, List<Int>::last)) ?: return false
+        val bottom = max(first.frame.bottom, view.viewY(last.textBottom))
+        setPlace(Rect(view.viewX(0), first.frame.top, view.width - view.paddingRight, bottom))
         return true
-    }
-
-    /**
-     * Returns where the text ends that has a stop.
-     *
-     * The links and the images of a paragraph come after it, and its text can end below them.
-     */
-    private fun bottomOf(number: Int, stops: DocumentStops): Int {
-        var bottom = Int.MIN_VALUE
-        for (index in (stops.index(number) ?: return bottom) downTo 0) {
-            bottom = max(bottom, place(stops.number(index))?.frame?.bottom ?: bottom)
-            val kind = core?.stop(index)?.kind
-            if (kind != TextStop.Kind.LINK && kind != TextStop.Kind.IMAGE) break
-        }
-        return bottom
     }
 
     private fun AccessibilityNodeInfo.describe(number: Int, stops: DocumentStops): Boolean {

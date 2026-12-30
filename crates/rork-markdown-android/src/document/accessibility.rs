@@ -212,9 +212,11 @@ impl Document {
         answer.0
     }
 
-    /// Returns where a stop lies, as its left, top, right and bottom edge in whole pixels and the id
-    /// of its table in 64 bits, or nothing past the last stop.
+    /// Returns where a stop lies, as its left, top, right and bottom edge in whole pixels, the bottom
+    /// of the text that holds it and the id of its table in 64 bits, or nothing past the last stop.
     ///
+    /// The text that holds a link or an image is that of the stop before it in the same paragraph or
+    /// cell. For any other stop it is the stop itself.
     /// The id is -1 outside of tables. The edges of a cell and of a link in it are those with the
     /// card of the table at its start, and they can lie past the edges of the card. For text that has
     /// no layout yet, the edges are those of its block, and the id is -1.
@@ -241,10 +243,12 @@ impl Document {
         let Some(frame) = frame else {
             return Vec::new();
         };
+        let bottom = shown.text_around(index, &element).map(|text| text.bottom);
         let mut answer = Answer::default();
         for edge in [frame.left, frame.top, frame.right, frame.bottom] {
             answer.number(whole(edge));
         }
+        answer.number(whole(bottom.unwrap_or(0.0).max(frame.bottom)));
         let table = if is_row { id.block.cast_signed() } else { -1 };
         answer.0.extend(table.to_be_bytes());
         answer.0
@@ -320,6 +324,24 @@ impl Document {
 }
 
 impl Shown {
+    /// Returns where the text lies that holds a link or an image, or `None` for any other stop and
+    /// for one that no text holds.
+    fn text_around(&mut self, index: i32, element: &AccessibilityElement) -> Option<Frame> {
+        let is_text = |kind: &AccessibilityKind| {
+            !matches!(
+                kind,
+                AccessibilityKind::Link { .. } | AccessibilityKind::Image
+            )
+        };
+        if is_text(&element.part.kind) {
+            return None;
+        }
+        let before = (0..index).rev().map_while(|index| self.stops.at(index));
+        let mut before = before.take_while(|before| before.fragment == element.fragment);
+        let text = before.find(|before| is_text(&before.part.kind))?.clone();
+        self.frame_of(&text)
+    }
+
     /// Returns where a stop lies in the document, or `None` when its text has no layout yet.
     ///
     /// Text covers its lines from edge to edge, which needs no other layout. A screen reader asks for
