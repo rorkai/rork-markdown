@@ -25,13 +25,13 @@ internal class SystemFontTest {
                 val paint = face.paint(sample.language)
                 val expected = draw(cluster, paint)
                 val font = pick(sample, face, cluster)
-                val family = FontFamily.Builder(font.open()).build()
+                val family = FontFamily.Builder(font.opened).build()
                 paint.typeface = Typeface.CustomFallbackBuilder(family).build()
                 paint.isFakeBoldText = font.isMadeBolder
                 paint.textSkewX = if (font.isSlanted) SystemFont.SLANT else 0f
                 when {
-                    !expected.sameAs(draw(cluster, paint)) -> "other pixels in ${name(font.open())}"
-                    !hasGlyph(font, cluster.codePointAt(0)) -> "no glyph in ${name(font.open())}"
+                    !expected.sameAs(draw(cluster, paint)) -> "other pixels in ${name(font.opened)}"
+                    !hasGlyph(font, cluster.codePointAt(0)) -> "no glyph in ${name(font.opened)}"
                     else -> null
                 }
             }
@@ -40,7 +40,7 @@ internal class SystemFontTest {
 
     @Test
     fun theLanguageDecidesTheFormOfAnIdeograph() {
-        val fonts = listOf("zh-Hans", "ja", "ko").map { name(pick(Sample(it, "骨"), Face.all.first(), "骨").open()) }
+        val fonts = listOf("zh-Hans", "ja", "ko").map { name(pick(Sample(it, "骨"), Face.all.first(), "骨").opened) }
         assertEquals(3, fonts.toSet().size, fonts.toString())
     }
 
@@ -79,7 +79,7 @@ internal class SystemFontTest {
         )
 
     private fun hasGlyph(font: SystemFont, codePoint: Int): Boolean =
-        CharacterMap(font.open().buffer, font.collectionIndex).has(codePoint)
+        CharacterMap(font.opened.buffer, font.collectionIndex).has(codePoint)
 
     private fun draw(text: String, paint: Paint): Bitmap =
         Bitmap.createBitmap(300, 250, Bitmap.Config.ARGB_8888).also {

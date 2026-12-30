@@ -62,6 +62,7 @@ pub mod geometry;
 pub mod images;
 pub mod language;
 pub mod math;
+pub mod script_sample;
 pub mod shape;
 pub mod style;
 pub mod table;

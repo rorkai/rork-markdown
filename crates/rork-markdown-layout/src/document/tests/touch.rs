@@ -60,6 +60,7 @@ fn document(
         card_insets: CardInsets::default(),
         keeps_fragments_after: false,
         is_complete: true,
+        sample: None,
     });
     let results = results.collect();
     let generation = layout.generation();

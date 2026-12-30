@@ -14,6 +14,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotSame
+import kotlin.test.assertSame
 import org.junit.Assume.assumeTrue
 
 internal class FontStateTest {
@@ -248,6 +250,18 @@ internal class FontStateTest {
         val threads = results.indices.map { index -> thread { results[index] = describeAll(shared) } }
         threads.forEach(Thread::join)
         results.forEach { assertEquals(expected, it) }
+    }
+
+    /** Android takes memory for each font that is opened, also when the file is the same. */
+    @Test
+    fun allSizesOfAFontDrawWithOneOpenedFont() {
+        val fonts =
+            listOf(400, 400, 700).mapIndexed { index, weight ->
+                state.font(state.addFont("sans-serif", weight, isItalic = false, SIZE + index))
+            }
+        assertEquals(listOf(SIZE, SIZE + 1, SIZE + 2), fonts.map { it.size })
+        assertSame(fonts[0].opened, fonts[1].opened)
+        assertNotSame(fonts[0].opened, fonts[2].opened)
     }
 
     @Test

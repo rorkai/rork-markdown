@@ -30,6 +30,9 @@ internal class FontState(languages: LocaleList) {
         )
     private val fonts = ConcurrentHashMap<Int, SizedFont>()
 
+    /** The fonts of the system by what the core writes for them, which all their sizes share. */
+    private val systemFonts = ConcurrentHashMap<ByteBuffer, SystemFont>()
+
     /**
      * Returns the index of a font, which stays the same for the same arguments.
      *
@@ -49,7 +52,14 @@ internal class FontState(languages: LocaleList) {
     fun font(index: Int): SizedFont =
         fonts.getOrPut(index) {
             val font = ByteBuffer.wrap(call { CoreLibrary.fontStateFont(it, index) })
-            SizedFont(font.getFloat(), if (font.hasRemaining()) SystemFont.read(font) else null)
+            val size = font.getFloat()
+            val systemFont =
+                if (font.hasRemaining()) {
+                    systemFonts.getOrPut(font.slice()) { SystemFont.read(font) }
+                } else {
+                    null
+                }
+            SizedFont(size, systemFont)
         }
 
     /**
@@ -110,7 +120,8 @@ internal class FontState(languages: LocaleList) {
 /** A font of the system, or the math font when [font] is `null`, in a size in pixels. */
 internal class SizedFont(val size: Float, val font: SystemFont?) {
     /** The font to draw glyphs with. */
-    val opened: Font by lazy { font?.open() ?: checkNotNull(MathFont.font) }
+    val opened: Font
+        get() = font?.opened ?: checkNotNull(MathFont.font)
 }
 
 /**

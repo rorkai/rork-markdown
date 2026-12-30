@@ -155,9 +155,10 @@ impl Paragraphs<'_> {
         let measured = self
             .measured_words
             .filter(|&words| words == MeasuredWords::Every || typeset.words.is_empty());
-        let (mut line_groups, words) =
-            prepared.line_groups_reading(&[], &style, fonts, |analysis| {
-                measured.map(|words| words.ranges(&text.utf8, analysis))
+        let mut words = None;
+        let mut line_groups =
+            prepared.line_groups_reading(&[], &style, fonts, &mut |analysis| {
+                words = measured.map(|words| words.ranges(&text.utf8, analysis));
             })?;
         let words = words.into_iter().flatten();
         typeset
@@ -333,19 +334,18 @@ impl PreparedParagraph<'_> {
         style: &ParagraphStyle<'_>,
         fonts: &mut LayoutFonts<'_>,
     ) -> Result<Vec<LineGroupContents>, Error> {
-        let (line_groups, ()) = self.line_groups_reading(divided, style, fonts, |_| ())?;
-        Ok(line_groups)
+        self.line_groups_reading(divided, style, fonts, &mut |_| ())
     }
 
-    /// Lays out the paragraph as [`Self::line_groups`] does, and also returns what `read` finds in
-    /// the analysis of its text.
-    fn line_groups_reading<T>(
+    /// Lays out the paragraph as [`Self::line_groups`] does, and also calls `read` with the analysis
+    /// of its text.
+    fn line_groups_reading(
         &self,
         divided: &[u32],
         style: &ParagraphStyle<'_>,
         fonts: &mut LayoutFonts<'_>,
-        read: impl FnOnce(&Analysis) -> T,
-    ) -> Result<(Vec<LineGroupContents>, T), Error> {
+        read: &mut dyn FnMut(&Analysis),
+    ) -> Result<Vec<LineGroupContents>, Error> {
         let mut offsets = Utf8Offsets::new(&self.text.utf16);
         let divided: Vec<u32> = divided
             .iter()
