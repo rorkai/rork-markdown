@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="markdown_blockquote">Extracto citado</string>
+    <string name="markdown_link">Enlace</string>
     <string name="markdown_text_too_long_to_copy">Este texto es demasiado largo para copiarlo.</string>
 </resources>

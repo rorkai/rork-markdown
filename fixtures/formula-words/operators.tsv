@@ -1,0 +1,44 @@
+name	english	russian
+Pr	probability	вероятность
+arccos	arc cosine	арккосинус
+arcctg	arc cotangent	арккотангенс
+arcsin	arc sine	арксинус
+arctan	arc tangent	арктангенс
+arctg	arc tangent	арктангенс
+arg	arg	аргумент
+ch	hyperbolic cosine	гиперболический косинус
+cos	cosine	косинус
+cosec	cosecant	косеканс
+cosh	hyperbolic cosine	гиперболический косинус
+cot	cotangent	котангенс
+cotg	cotangent	котангенс
+coth	hyperbolic cotangent	гиперболический котангенс
+csc	cosecant	косеканс
+ctg	cotangent	котангенс
+cth	hyperbolic cotangent	гиперболический котангенс
+deg	degree	степень
+det	det	определитель
+dim	dimension	размерность
+exp	exp	экспонента
+gcd	gcd	наибольший общий делитель
+hom	hom	гомоморфизм
+inf	inf	инфимум
+ker	kernel	ядро
+lg	log base 10	десятичный логарифм
+lim	limit	предел
+lim inf	limit inf	нижний предел
+lim sup	limit sup	верхний предел
+ln	ln	натуральный логарифм
+log	log	логарифм
+max	max	максимум
+min	min	минимум
+mod	mod	по модулю
+sec	secant	секанс
+sh	hyperbolic sine	гиперболический синус
+sin	sine	синус
+sinh	hyperbolic sine	гиперболический синус
+sup	sup	супремум
+tan	tangent	тангенс
+tanh	hyperbolic tangent	гиперболический тангенс
+tg	tangent	тангенс
+th	hyperbolic tangent	гиперболический тангенс

@@ -122,7 +122,9 @@ ios/Sources/RorkMarkdown/Layout/FormulaNames.swift holds Russian names of
 characters and operator names adapted from the Russian rules in
 Rules/Languages/ru, and ios/Sources/RorkMarkdown/Layout/FormulaLabel.swift
 takes the words that read the parts of a formula in Russian from the same
-rules.
+rules. The files FormulaNames.kt and FormulaWords.kt in
+android/rork-markdown/src/main/kotlin/com/rork/markdown/accessibility and the
+files in fixtures/formula-words hold the same names and words.
 
 MIT License
 
@@ -154,9 +156,12 @@ https://github.com/Speech-Rule-Engine/speech-rule-engine/tree/v4.1.6
 ios/Sources/RorkMarkdown/Layout/FormulaNames.swift holds English names of
 characters and operator names as its MathSpeak rules for English speak them,
 and ios/Sources/RorkMarkdown/Layout/FormulaLabel.swift reads the parts of a
-formula in English with the words of those rules. Speech Rule Engine is
-available under the Apache License 2.0, which LICENSE holds. Its NOTICE reads
-as follows.
+formula in English with the words of those rules. The files FormulaNames.kt
+and FormulaWords.kt in
+android/rork-markdown/src/main/kotlin/com/rork/markdown/accessibility and the
+files in fixtures/formula-words hold the same names and words. Speech Rule
+Engine is available under the Apache License 2.0, which LICENSE holds. Its
+NOTICE reads as follows.
 
 Speech Rule Engine
 Copyright 2014-2018 Volker Sorge

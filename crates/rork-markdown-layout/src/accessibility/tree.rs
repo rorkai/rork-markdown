@@ -116,7 +116,8 @@ struct NumberedPart {
     /// That is its kind and its place in the source, which no text behind it can move. The place in
     /// the shown text can move, because the definition of a link makes the text of the link shorter.
     /// A text has the place where its paragraph starts or where the formula before it ends, because
-    /// the marks at its own start can still turn into formatting or a link. A cell has its column, and a link also has its address.
+    /// the marks at its own start can still turn into formatting or a link. A cell has its column,
+    /// and a link also has its address.
     name: u64,
     /// A hash of the text and the kind, which finds the part after a text that starts over.
     text_hash: u64,
@@ -135,6 +136,14 @@ impl AccessibilityTree {
     /// Returns the parts in the order in which a screen reader reads them.
     pub fn elements(&self) -> impl ExactSizeIterator<Item = &AccessibilityElement> {
         self.parts.iter().map(|part| &part.element)
+    }
+
+    /// Returns the part at an index of [`elements`](Self::elements), or `None` past the last one.
+    ///
+    /// It takes the same time in a document of any length, unlike [`element`](Self::element).
+    #[must_use]
+    pub fn element_at(&self, index: usize) -> Option<&AccessibilityElement> {
+        self.parts.get(index).map(|part| &part.element)
     }
 
     /// Returns the part with a number, or `None` when the document no longer has it.
@@ -406,52 +415,69 @@ impl AccessibilityTree {
 
 /// Gives the parts without a number those of the parts in `gone` with the same text.
 ///
-/// The parts at both ends of the change match first, and then those whose text comes only once
-/// before and only once now. From each of these, the match goes on to the parts beside it. A text
-/// that comes more often and has no match beside it gets a new number, because nobody can tell
-/// which of the parts it was.
+/// A text that comes only once before and only once now is the same part. One that comes more often
+/// is known by the parts beside it, such as a task by the heading above it or by the item below it.
+/// It gets a new number when no side knows it, when the two sides name different parts, or when two
+/// parts would be the same one. Nobody can tell then which of the parts it was, and with a new number
+/// a screen reader has it read.
 fn find_moved_parts(gone: &[NumberedPart], parts: &mut [NumberedPart]) {
+    let is_known = |part: &NumberedPart| part.element.number != UNNUMBERED;
+    let gone: Vec<&NumberedPart> = gone.iter().filter(|part| is_known(part)).collect();
     let new = parts.iter_mut();
-    let mut new: Vec<&mut NumberedPart> = new
-        .filter(|part| part.element.number == UNNUMBERED)
-        .collect();
+    let mut new: Vec<&mut NumberedPart> = new.filter(|part| !is_known(part)).collect();
     if new.is_empty() || gone.is_empty() {
         return;
     }
-    let before: Vec<u64> = gone.iter().map(|part| part.text_hash).collect();
-    let now: Vec<u64> = new.iter().map(|part| part.text_hash).collect();
-    let is_same = |(before, now): &(&u64, &u64)| before == now;
-    let pairs = before.iter().rev().zip(now.iter().rev());
-    let end = pairs.take_while(is_same).count();
-    let (before, now) = (
-        Places::new(before[..before.len() - end].to_vec()),
-        Places::new(now[..now.len() - end].to_vec()),
-    );
-    for from_end in 1..=end {
-        let known = &gone[gone.len() - from_end];
-        new[now.values.len() + end - from_end].element.number = known.element.number;
-    }
-    let mut numbers: Vec<Option<u32>> = gone.iter().map(|part| Some(part.element.number)).collect();
-    let mut next = (0, 0);
-    for (place, &hash) in now.values.iter().enumerate() {
-        let goes_on = place == next.0
-            && before.values.get(next.1) == Some(&hash)
-            && numbers[next.1].is_some();
-        let only = before.only(hash).filter(|_| now.only(hash).is_some());
-        let Some(found) = (if goes_on { Some(next.1) } else { only }) else {
-            continue;
-        };
-        for (place, found) in (next.0..=place).rev().zip((0..=found).rev()) {
-            if now.values[place] != before.values[found] {
-                break;
-            }
-            let Some(number) = numbers[found].take() else {
-                break;
-            };
-            new[place].element.number = number;
+    let before = Places::new(gone.iter().map(|part| part.text_hash).collect());
+    let now = Places::new(new.iter().map(|part| part.text_hash).collect());
+    let above = same_places(&before, &now, true);
+    let below = same_places(&before, &now, false);
+    let mut claims = vec![0_u8; gone.len()];
+    let sides: Vec<_> = above.into_iter().zip(below).collect();
+    for &(above, below) in &sides {
+        let other = below.filter(|_| above != below);
+        for found in above.into_iter().chain(other) {
+            claims[found] = claims[found].saturating_add(1);
         }
-        next = (place + 1, found + 1);
     }
+    for (part, (above, below)) in new.iter_mut().zip(sides) {
+        let is_clear = above.is_none() || below.is_none() || above == below;
+        let found = above
+            .or(below)
+            .filter(|&found| is_clear && claims[found] == 1);
+        if let Some(found) = found {
+            part.element.number = gone[found].element.number;
+        }
+    }
+}
+
+/// Returns the place that each value of `now` had in `before`, as far as the values on one side of
+/// it tell, which are those above it when the search goes down.
+///
+/// The search starts at an end of both lists, and again at each value that both have only once.
+fn same_places(before: &Places, now: &Places, goes_down: bool) -> Vec<Option<usize>> {
+    let count = now.values.len();
+    let mut places = vec![None; count];
+    let mut next = Some(if goes_down {
+        0
+    } else {
+        before.values.len() - 1
+    });
+    for step in 0..count {
+        let place = if goes_down { step } else { count - 1 - step };
+        let value = now.values[place];
+        let only = before.only(value).filter(|_| now.only(value).is_some());
+        let beside = next.filter(|&next| before.values.get(next) == Some(&value));
+        places[place] = only.or(beside);
+        next = places[place].and_then(|found| {
+            if goes_down {
+                found.checked_add(1)
+            } else {
+                found.checked_sub(1)
+            }
+        });
+    }
+    places
 }
 
 /// Finds where a value stands in a list.
@@ -580,6 +606,10 @@ const NUMBER: u8 = 2;
 ///
 /// `sources` are the places in the source of each code unit of the text. `previous` has the start of
 /// the paragraph of the text or the formula before the part, and the end of that text or formula.
+///
+/// A link or an image that is all of a task has the box of the task. Once the task gets text, the
+/// box goes to the text, so the link or the image gets another name and the focus stays with the
+/// box.
 fn name(
     part: &AccessibilityPart,
     element: &TextElement,
@@ -618,10 +648,11 @@ fn name(
             CELL
         }
     };
+    let has_box = matches!(kind, LINK | IMAGE) && part.task.is_some();
     hash(
         kind,
         address_of(element, destination),
-        &[place.cast_unsigned()],
+        &[place.cast_unsigned(), has_box.into()],
     )
 }
 

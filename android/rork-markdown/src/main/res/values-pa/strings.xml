@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="markdown_blockquote">ਬਲੌਕਕੋਟ</string>
+    <string name="markdown_link">ਲਿੰਕ</string>
     <string name="markdown_text_too_long_to_copy">ਇਹ ਲਿਖਤ ਕਾਪੀ ਕਰਨ ਲਈ ਬਹੁਤ ਲੰਮੀ ਹੈ।</string>
 </resources>

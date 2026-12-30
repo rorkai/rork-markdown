@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="markdown_blockquote">Cytat blokowy</string>
+    <string name="markdown_link">Łącze</string>
     <string name="markdown_text_too_long_to_copy">Ten tekst jest za długi, aby go skopiować.</string>
 </resources>

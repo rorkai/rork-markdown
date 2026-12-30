@@ -1,0 +1,21 @@
+tex	english	russian
+\frac{a}{b}	start fraction a over b end fraction	дробь числитель а знаменатель бэ конец дроби
+x^2 + y_i	x superscript 2 baseline plus y subscript i baseline	икс верхний индекс 2 конец индекса плюс игрек нижний индекс и конец индекса
+\sqrt[3]{x} - \sqrt{y}	root index 3 start root x end root minus start root y end root	корень степени 3 из икс конец корня минус квадратный корень из игрек конец корня
+\binom{n}{k}	start binomial n choose k end binomial	число сочетаний из эн по ка конец числа сочетаний
+\sum_{i=1}^n \hat{x}	sigma summation underscript i equals 1 overscript n endscripts modifying above x with caret	сумма снизу и равно 1 сверху эн конец индексов икс крышка
+\overline{AB}	modifying above upper A upper B with bar	количество заглавная а заглавная бэ черта
+\begin{pmatrix} a & b \end{pmatrix}	left parenthesis start 1 by 2 matrix 1st row 1st column a 2nd column b end matrix right parenthesis	открывающая круглая скобка матрица 1 на 2 строка 1 столбец 1 а столбец 2 бэ конец матрицы закрывающая круглая скобка
+\begin{aligned} a &= b \end{aligned}	start layout 1st row a equals b end layout	таблица строка 1 а равно бэ конец таблицы
+\underrightarrow{x} \overrightarrow{x} \underline{\hat{y}}	modifying below x with right arrow modifying above x with right arrow modifying below modifying above y with caret with underbar	икс стрелка вправо снизу икс стрелка вправо количество игрек крышка подчёркивание снизу
+\not a \neq b	not a not equals b	не а не равно бэ
+\lim_{x \to 0} \sin x	limit underscript x right arrow 0 endscripts sine x	предел снизу икс стрелка вправо 0 конец индексов синус икс
+\operatorname*{\mathbb{E}}_x X	double struck upper E underscript x endscripts upper X	двойная заглавная е снизу икс конец индексов заглавная икс
+\limsup_n a_n	limit sup underscript n endscripts a subscript n baseline	верхний предел снизу эн конец индексов а нижний индекс эн конец индекса
+\mathbb{R} \mathbf{v} \mathfrak{g} \mathcal{L} \mathbf{\Gamma}	double struck upper R bold v fraktur g script upper L bold upper Gamma	двойная заглавная эр жирная вэ фрактурная джи рукописная заглавная эль жирная заглавная гамма
+3.14 + \mathbf{12} + \mathbb{1}_A	3.14 plus bold 12 plus double struck 1 subscript upper A baseline	3.14 плюс жирная 12 плюс двойная 1 нижний индекс заглавная а конец индекса
+\mathbf{1}\mathbb{2} + \mathbf{.5}	bold 1 double struck 2 plus bold .5	жирная 1 двойная 2 плюс жирная .5
+x⃒ = y	x⃒ equals y	икс⃒ равно игрек
+\text{if } x \operatorname{rank} A \text{ is not\textbf{able}}	if x rank upper A is notable	if икс rank заглавная а is notable
+f'(x) \perp y	f prime left parenthesis x right parenthesis perpendicular to y	эф штрих открывающая круглая скобка икс закрывающая круглая скобка перпендикулярно игрек
+x \in ж	x element of ж	икс принадлежит ж
