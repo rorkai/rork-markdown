@@ -1175,7 +1175,8 @@ package final class MarkdownSurfaceView: UIView {
     /// has the document's height.
     ///
     /// Until the host gives the view its new height, the content below the view has not moved, so
-    /// scrolling earlier would move the visible text for a frame. A collection view that scrolled
+    /// scrolling earlier would move the visible text for a frame. ``scrollsBeforeRowHasHeight(by:)`` is the
+    /// exception, because the visible text is in this view then. A collection view that scrolled
     /// for the new height itself also has to take the height into its content first, because the
     /// end of the content is not known before.
     ///
