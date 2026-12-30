@@ -1491,6 +1491,30 @@ internal class ScrollingTest {
         }
     }
 
+    @Test
+    fun anAppThatScrollsByTheHeightOfNewTextWins() {
+        val view = viewOf(longText(20))
+        TestScreen(view, viewOf(longText(20))).use { screen ->
+            screen.runJobs()
+            screen.frame { screen.scrollView.scrollTo(0, view.height / 2) }
+            val place = screen.onScreen { screen.scrollView.scrollY }
+            var growth = 0
+            screen.onScreen {
+                view.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                    val difference = bottom - top - (oldBottom - oldTop)
+                    screen.scrollView.scrollBy(0, difference)
+                    growth += difference
+                }
+            }
+            screen.frame { view.document!!.append("\n\nOne more paragraph.") }
+            screen.runJobs()
+            screen.onScreen {
+                assertTrue(growth > 0)
+                assertEquals(place + growth, screen.scrollView.scrollY)
+            }
+        }
+    }
+
     /**
      * Keeps the window from drawing until the test asks for it, because the system can ask for a
      * drawing at any time, such as when the window gets the focus.

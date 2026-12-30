@@ -65,12 +65,21 @@ import kotlin.math.min
  *
  * The view lays out the text on the screen before it draws, and other threads lay out the rest. A
  * paragraph that is too long for one frame shows once they are done with it. Until then, the height
- * of the view is an estimate. When text above the screen gets another height, the view moves the
- * scrolling view around it by the same distance, so that the reader keeps their place. This works
- * in a `ScrollView`, a `NestedScrollView`, a `RecyclerView` and a `ListView`. In a scrolling layout
- * of Jetpack Compose it does not work yet, so the text can jump there. The view never does it for
- * text that arrives at the end, nor for a reader at the very top, and an app that scrolls at the
- * same time wins.
+ * of the view is an estimate.
+ *
+ * When text gets another height, the view moves the scrolling view around it, so that the line at
+ * the top of the screen keeps its place. This works in a `ScrollView`, a `NestedScrollView`, a
+ * `ListView`, and a `RecyclerView` with a `LinearLayoutManager`. A reader at the very top stays
+ * there, and an app that scrolls at the same time wins. In a scrolling layout of Jetpack Compose
+ * this does not work yet, so the text can jump there.
+ *
+ * New text at the end moves nothing, so a reader at the end does not see it before they scroll. A
+ * `RecyclerView` can start at its end instead, with `stackFromEnd` or `reverseLayout`. A reader at
+ * its end then sees new text arrive, and every other reader keeps their line.
+ *
+ * The view follows its document by itself, so an app does not tell the adapter of a list that the
+ * text changed. A `RecyclerView` would then show the row in another view and fade to it, and the text
+ * would blink.
  *
  * When the screen turns, Android replaces the activity. If the app gives the same document to a view
  * in the next one, a `ScrollView` or a `NestedScrollView` around it starts at the line that the
@@ -947,7 +956,10 @@ public class MarkdownView @JvmOverloads constructor(
      * in it, because each of them pushes those below it.
      */
     private fun finishLayout() {
-        if (!scrollAnchor.hasNewHeight && document?.earlierStart == null) return
+        if (!scrollAnchor.hasNewHeight && document?.earlierStart == null) {
+            scrollAnchor.finishLayout()
+            return
+        }
         val parent = scrollAnchor.scrollingParent()
         val views =
             parent?.let(::markdownViews)?.filter { it.scrollAnchor.scrollingParent() === parent }
