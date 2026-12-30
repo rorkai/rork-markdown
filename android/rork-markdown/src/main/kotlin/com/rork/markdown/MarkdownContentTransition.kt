@@ -6,7 +6,7 @@ public enum class MarkdownContentTransition {
     NONE,
 
     /**
-     * New content fades in, as in a chat that shows an answer while it arrives.
+     * New content fades in.
      *
      * Text fades in word by word. A block of code, a table, a new row of a table and an image fade in
      * as a whole.

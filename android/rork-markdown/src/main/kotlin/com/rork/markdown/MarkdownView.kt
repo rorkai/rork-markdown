@@ -332,7 +332,7 @@ public class MarkdownView @JvmOverloads constructor(
     /**
      * How the content that the text gains shows, which is at once at first.
      *
-     * An app that shows an answer while it arrives can let the new words fade in.
+     * An app that shows a text while it arrives can let the new words fade in.
      *
      * ```kotlin
      * markdownView.contentTransition = MarkdownContentTransition.FADE_IN

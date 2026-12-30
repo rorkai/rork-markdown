@@ -108,7 +108,7 @@ import com.rork.markdown.MarkdownView
  *   color of the style. An app keeps the same highlighter with `remember`, because each new one that
  *   differs colors all code again.
  * @param contentTransition How the content that the text gains shows. With
- *   [MarkdownContentTransition.FADE_IN], the words of an answer fade in while it arrives.
+ *   [MarkdownContentTransition.FADE_IN], the words of a text fade in while it arrives.
  * @param onLinkClick Runs first when the reader taps a link, and returns whether the app handled
  *   it. If not, an address that is relative or starts with `file:` or `content:` does nothing, and
  *   any other goes to the `LocalUriHandler` of the app. If that handler throws an
@@ -194,7 +194,7 @@ public fun Markdown(
  *   color of the style. An app keeps the same highlighter with `remember`, because each new one that
  *   differs colors all code again.
  * @param contentTransition How the content that the text gains shows. With
- *   [MarkdownContentTransition.FADE_IN], the words of an answer fade in while it arrives.
+ *   [MarkdownContentTransition.FADE_IN], the words of a text fade in while it arrives.
  * @param onLinkClick Runs when the reader taps a link, and returns whether the app handled it. The
  *   other variant describes what happens to a link that it did not handle.
  * @param onTaskClick Runs when the reader taps the box of a task, or `null` for boxes that do not
