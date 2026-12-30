@@ -258,7 +258,8 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
          * The least distance in dp from the text around a list to that of its items.
          *
          * Without a style, there is room for a number of two digits. The text of an item starts
-         * farther in when its marker needs that.
+         * farther in when its marker needs that. The indentation of all levels together stops at
+         * two fifths of the width of the text, unless a marker needs more.
          */
         public var indentation: Float? by values.distance()
 
