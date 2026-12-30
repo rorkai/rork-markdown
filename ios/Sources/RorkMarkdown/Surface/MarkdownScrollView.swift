@@ -303,6 +303,7 @@ package final class MarkdownScrollView: UIScrollView {
     private func letGo(of document: MarkdownDocument, _ number: UInt64) {
         putAwayDocumentView(of: number)
         documentsWithoutLines.remove(number)
+        layout.setNeedsLayout(false, of: number)
         newDocuments.remove(number)
         configurations[number] = nil
         if document.scrollView === self {
@@ -827,7 +828,6 @@ package final class MarkdownScrollView: UIScrollView {
 
     private func showDocument(_ document: MarkdownDocument, of number: UInt64) {
         let view = spareDocumentViews.popLast() ?? MarkdownSurfaceView(frame: .zero)
-        view.setsDocumentWidth = false
         view.watchesScrollView = false
         view.idleQueue = idleQueue
         view.appearance = document.appearance

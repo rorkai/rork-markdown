@@ -496,6 +496,26 @@ func documentMovesToAnotherList() async throws {
 }
 
 @MainActor
+@Test("A document that another view showed at its width comes back to the list as it was")
+func documentComesBackFromAnotherView() async throws {
+    let screen = try Screen(Array(1...6))
+    await screen.settle()
+    let heights = screen.list.heights
+    let document = try #require(screen.documents[1])
+    let page = MarkdownView(frame: CGRect(x: 0, y: 0, width: 200, height: 600))
+    page.document = document
+    screen.window.addSubview(page)
+    screen.window.layoutIfNeeded()
+    await screen.settle()
+    #expect(document.width == 200)
+    page.removeFromSuperview()
+    screen.window.layoutIfNeeded()
+    await screen.settle()
+    #expect(document.width == 340)
+    #expect(screen.list.heights == heights && screen.list.contentOffset.y == 0)
+}
+
+@MainActor
 @Test("A background gets wider with the text that streams in and never narrower")
 func backgroundGrowsWithTheText() async throws {
     let screen = try ListScreen([])
