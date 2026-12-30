@@ -20,6 +20,9 @@
 //! assert_eq!(language_name("js"), Some("JavaScript"));
 //! ```
 
+use std::borrow::Cow;
+
+use crate::analysis::grapheme_cluster_ends;
 use crate::geometry::Extent;
 use crate::style::Padding;
 
@@ -130,6 +133,25 @@ pub fn language_name(word: &str) -> Option<&'static str> {
     })
 }
 
+/// Returns a name that fits a width, which ends with "…" where the rest of it has no room.
+///
+/// `measure` returns the width of a text in the font of the name. The cut lies between two
+/// characters as a reader counts them. The name is empty when not even "…" has room.
+///
+/// A row shows no more than the first 500 characters, so that a very long word costs little time.
+pub fn fitted_name(name: &str, width: f64, mut measure: impl FnMut(&str) -> f64) -> Cow<'_, str> {
+    const MOST_CHARACTERS: usize = 500;
+    let mut ends = vec![0];
+    ends.extend(grapheme_cluster_ends(name).take(MOST_CHARACTERS));
+    if ends.last() == Some(&name.len()) && measure(name) <= width {
+        return Cow::Borrowed(name);
+    }
+    let cut = |end: usize| format!("{}\u{2026}", &name[..end]);
+    let fitting = ends.partition_point(|&end| measure(&cut(end)) <= width);
+    let end = fitting.checked_sub(1).map(|last| ends[last]);
+    Cow::Owned(end.map_or_default(cut))
+}
+
 /// The font of the name in the row.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NameFont {
@@ -162,10 +184,10 @@ impl CodeHeader {
     /// Measures the row for the font of the name.
     ///
     /// The lengths of the font and of the row are in the same unit, and `point_length` is the length
-    /// of a point in it. The height is a whole number of these units when a point is.
+    /// of a point in it. The height is a whole number of these units.
     #[must_use]
     pub fn new(font: &NameFont, point_length: f64) -> Self {
-        let height = font.line_height.ceil() + Self::SPACE * point_length;
+        let height = font.line_height.ceil() + (Self::SPACE * point_length).round();
         Self {
             height,
             baseline: (height - font.line_height) / 2.0 + font.ascent,
