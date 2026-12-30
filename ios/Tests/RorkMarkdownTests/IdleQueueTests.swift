@@ -126,3 +126,32 @@ func framesBetweenDisplayLinkCallsGetTime() {
     }
     #expect(pieces == [2, 2, 2, 2])
 }
+
+@MainActor
+@Test("Work goes on slowly while no frame has time left for it")
+func workGoesOnInFullFrames() {
+    var time = 0.0
+    let frames = Frames()
+    let queue = IdleQueue(now: { time }, nextFrame: { frames.schedule($0) })
+    let works = (0..<4).map { _ in TimedWork(pieces: 1) { time += TimedWork.duration } }
+    var framesWithWork: [Int] = []
+    for frame in 0..<30 {
+        let done = works.map(\.pieces).reduce(0, +)
+        time = Double(frame) / 120
+        queue.startTurn()
+        frames.run()
+        if frame == 0 {
+            for work in works {
+                queue.add(work)
+            }
+        }
+        time += 0.005
+        queue.doWaitingWork()
+        let pieces = works.map(\.pieces).reduce(0, +) - done
+        #expect(pieces <= 1)
+        if pieces > 0 {
+            framesWithWork.append(frame)
+        }
+    }
+    #expect(framesWithWork == [12, 25])
+}

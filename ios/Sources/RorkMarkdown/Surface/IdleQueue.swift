@@ -34,6 +34,9 @@ extension IdleWork {
 /// when a layout job ends, and with a limit for each turn, their work together could take longer than
 /// the frame. After a turn with work, the time therefore counts on until the next frame starts.
 ///
+/// Frames can also leave no time for seconds, as when an animation of the app takes most of each
+/// one. The queue then does a single piece after every ``longestPause``.
+///
 /// Surface views draw their tiles that are not on screen yet in these pieces, and they make and
 /// measure the views of renderers.
 @MainActor
@@ -58,6 +61,13 @@ package final class IdleQueue {
     /// frame at 120 Hz, because a frame's first turn can start late.
     private static let shortestFrame: CFTimeInterval = 0.0075
 
+    /// How long work waits without a piece before the queue does one in a frame that has no time
+    /// left.
+    ///
+    /// Such a piece can make its frame too long, so it stays rare. At ten pieces in a second, the
+    /// text next to the screen is still ready within a second or two.
+    private static let longestPause: CFTimeInterval = 0.1
+
     /// The order of the observer that does the work, just after Core Animation's commit at
     /// 2,000,000.
     private static let workOrder: CFIndex = 2_000_001
@@ -78,6 +88,10 @@ package final class IdleQueue {
     /// When the first turn of the current frame started, or the current turn if the queue does not
     /// wait for the next frame.
     private var frameStart: CFTimeInterval
+
+    /// When the queue last did a piece that was not urgent, or when work came into the empty queue
+    /// if that was later.
+    private var pauseStart: CFTimeInterval
 
     /// Whether the next frame wakes the queue, because work waits or because the queue has worked in
     /// the current frame.
@@ -104,6 +118,7 @@ package final class IdleQueue {
         nextFrame = { NextFrame.main.schedule($0) }
         turnStart = CACurrentMediaTime()
         frameStart = turnStart
+        pauseStart = turnStart
     }
 
     /// Creates a queue whose turns start only when you call ``startTurn()`` and end only when you
@@ -122,6 +137,7 @@ package final class IdleQueue {
         followsMainRunLoop = false
         turnStart = now()
         frameStart = turnStart
+        pauseStart = turnStart
     }
 
     /// The number of the current turn.
@@ -165,6 +181,9 @@ package final class IdleQueue {
         guard queued.insert(ObjectIdentifier(work)).inserted else {
             return
         }
+        if waiting.isEmpty {
+            pauseStart = now()
+        }
         waiting.append(work)
         observeRunLoop()
         waitForNextFrame()
@@ -179,6 +198,11 @@ package final class IdleQueue {
         turn &+= 1
     }
 
+    /// Whether the queue may start another piece of work that is not urgent.
+    private var hasTime: Bool {
+        now() - frameStart < Self.turnLimit || now() - pauseStart > Self.longestPause
+    }
+
     /// Does one piece of each urgent work, then one piece of each other waiting work while the
     /// frame has time left, in one transaction.
     package func doWaitingWork() {
@@ -188,7 +212,8 @@ package final class IdleQueue {
         let urgent = works.map(\.isUrgent)
         for urgentPass in [true, false] {
             for (work, wasUrgent) in zip(works, urgent) where wasUrgent == urgentPass {
-                guard work.isWaiting, now() - frameStart < Self.turnLimit || work.isUrgent else {
+                let isUrgent = work.isUrgent
+                guard work.isWaiting, isUrgent || hasTime else {
                     continue
                 }
                 if !isWorking {
@@ -196,6 +221,9 @@ package final class IdleQueue {
                     isWorking = true
                 }
                 work.doNextPiece()
+                if !isUrgent {
+                    pauseStart = now()
+                }
             }
         }
         for work in works {
