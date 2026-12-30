@@ -388,6 +388,18 @@ fn a_document_gives_the_places_of_what_a_view_shows() {
 }
 
 #[test]
+fn a_document_tells_how_far_its_text_reaches() {
+    for (text, fills_width) in [("a\n", false), ("a\n\n---\n", true)] {
+        let document = TestDocument::new(text);
+        assert_eq!(document.layout_visible(0.0..100.0).0, RMD_OK);
+        // SAFETY: The document is valid.
+        let extent = value(|extent| unsafe { rmd_document_layout_extent(document.get(), extent) });
+        assert_eq!((extent.left, extent.fills_width), (0.0, fills_width));
+        assert_eq!(extent.right < 100.0, !fills_width);
+    }
+}
+
+#[test]
 fn a_fragment_leads_to_its_neighbors() {
     let _exclusive = exclusive();
     let document = TestDocument::new("a\n\nb\n");

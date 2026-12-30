@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use rork_markdown_core::{MathDelimiters, Parser, TextMetrics};
 use rork_markdown_layout::block_text::{self, Bounds, ImageRequest, MeasuredLine};
+use rork_markdown_layout::collection::Extent;
 use rork_markdown_layout::content::DocumentContent;
 use rork_markdown_layout::document::{
     BlockValues, DocumentLayout, DocumentStyle, ElementRequest, Fragment, FragmentMetrics, Frame,
@@ -350,6 +351,10 @@ fn an_element_has_the_sizes_of_its_lines() -> Result {
             clear_ink: Some((3.0, 30.0)),
             can_overflow: true,
             first_baseline: Some(8.0),
+            extent: Some(Extent {
+                left: 0.0,
+                right: 95.0,
+            }),
             is_wide: false,
             open_formulas: Box::default(),
         }

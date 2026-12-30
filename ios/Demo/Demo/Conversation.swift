@@ -110,7 +110,7 @@ final class Conversation {
         case .readme:
             add(.reader, SampleDocuments.pendulumQuestion)
             streamDocument(SampleDocuments.pendulumAnswer)
-        case .uikit:
+        case .uikit, .sections:
             break
         }
     }

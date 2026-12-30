@@ -126,6 +126,12 @@ package final class MarkdownSurfaceView: UIView {
     /// it in turn.
     package var setsDocumentWidth = true
 
+    /// Whether the view watches the enclosing scroll view for scrolls and for moves.
+    ///
+    /// A scroll view that places the view itself turns this off before it adds the view, and calls
+    /// ``updateAfterMove()`` in each of its layout passes instead.
+    var watchesScrollView = true
+
     /// Whether the view scrolls the enclosing scroll view after a change to the document, so that
     /// the reader keeps their place or keeps following the end.
     ///
@@ -742,7 +748,7 @@ package final class MarkdownSurfaceView: UIView {
         removeFades()
         latestPassArea = nil
         areaBeforeResize = nil
-        if window == nil || scrollView == nil {
+        if window == nil || scrollView == nil || !watchesScrollView {
             ViewMoveObserver.main.remove(self)
         } else {
             ViewMoveObserver.main.add(self)
@@ -1105,6 +1111,15 @@ package final class MarkdownSurfaceView: UIView {
             layoutIfNeeded()
         }
         replaceAnimationsOfRows()
+    }
+
+    /// Updates the document's anchor and asks for a layout pass if the view moved after its latest
+    /// one.
+    func updateAfterMove() {
+        if needsLayoutAfterMove() {
+            updateAnchor()
+            setNeedsLayout()
+        }
     }
 
     /// Returns whether the view needs a layout pass because it moved after its latest one.
@@ -1579,8 +1594,11 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// The distance is more than 0 only while the end of shorter content keeps the offset above
     /// the place. The anchor then stays on the text at the place, so that changes move the place
-    /// with that text.
+    /// with that text. A scroll view that places the view itself has the place below its top inset.
     private func scrollAnchorBelowTop(of layout: DocumentLayout) -> CGFloat {
+        guard watchesScrollView else {
+            return scrollView?.adjustedContentInset.top ?? 0
+        }
         guard movesOffset, let scrollView, let scrollAnchor else {
             return 0
         }
@@ -1821,6 +1839,9 @@ package final class MarkdownSurfaceView: UIView {
         }
         scrollView = enclosing
         updateScrollAnchor()
+        guard watchesScrollView else {
+            return
+        }
         contentSizeObservation = enclosing?.observe(\.contentSize, options: [.prior]) {
             [weak self] scrollView, change in
             let isPrior = change.isPrior

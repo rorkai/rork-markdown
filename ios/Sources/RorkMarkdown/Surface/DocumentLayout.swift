@@ -243,6 +243,17 @@ package final class DocumentLayout {
         core.read(true) { rmd_document_layout_awaits_heights_for_width($0, $1) }
     }
 
+    /// From where to where the text reaches in ``width``, or `nil` if a part of the document takes all
+    /// of it.
+    ///
+    /// Code blocks, tables, thematic breaks and views of the app do. So does text without a layout
+    /// that is estimated at more than a line.
+    var extent: ClosedRange<CGFloat>? {
+        let empty = RmdDocumentExtent(left: 0, right: 0, fills_width: true)
+        let extent = core.read(empty) { rmd_document_layout_extent($0, $1) }
+        return extent.fills_width ? nil : extent.left...extent.right
+    }
+
     /// The highlighter that colors code blocks, or `nil` to show code in the code style's color.
     ///
     /// The document calls the highlighter off the main actor each time a line of a code block ends,
