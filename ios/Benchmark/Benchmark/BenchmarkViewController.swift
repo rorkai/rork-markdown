@@ -341,7 +341,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         relayouts = []
         if scenario.kind.measuresCore {
             messages = []
-            collectionView.reloadData()
+            showMessages()
             Task {
                 await CoreBenchmark.run(scenario.kind)
                 runNext()
@@ -360,7 +360,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         if scenario.kind.showsSwiftUI {
             messages = []
             highlighter = nil
-            collectionView.reloadData()
+            showMessages()
             startSwiftUI(scenario)
             return
         }
@@ -487,7 +487,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         view.addSubview(transcript.view)
         transcript.didMove(toParent: self)
         self.transcript = transcript
-        collectionView.isHidden = true
+        scrollView.isHidden = true
         followsEnd = true
         startMeasuring(streams: !scenario.kind.opensDocument)
     }
@@ -1258,7 +1258,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             transcript.removeFromParent()
             self.transcript = nil
             textMessages = []
-            collectionView.isHidden = false
+            scrollView.isHidden = false
         }
         let scenario = scenarios[current]
         let relayoutTimes = relayouts.isEmpty ? nil : RelayoutTimes(relayouts)

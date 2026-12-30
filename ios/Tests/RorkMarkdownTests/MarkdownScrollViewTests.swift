@@ -583,6 +583,9 @@ func documentMovesToAnotherList() async throws {
     first.list.frame.size.width = 250
     first.window.layoutIfNeeded()
     #expect(document.width == 360)
+    let view = try #require(second.list.subviews.first { $0 is MarkdownSurfaceView })
+    #expect((view as? MarkdownSurfaceView)?.document === document)
+    #expect(!first.list.subviews.contains { $0 is MarkdownSurfaceView && !$0.isHidden })
     first.show([])
     let height = second.list.heights[0]
     document.append("\n\nOne more paragraph.")

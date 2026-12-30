@@ -70,7 +70,12 @@ pub(super) fn of_element(
         extent: if fills_width {
             None
         } else {
-            extent(lines, kind == Some(RecordKind::Math), width)
+            extent(
+                lines,
+                kind == Some(RecordKind::Math),
+                !text.quotes.is_empty(),
+                width,
+            )
         },
         is_wide,
         open_formulas: open_formulas(text, layout),
@@ -103,11 +108,12 @@ pub(super) fn of_row(row: Option<&LaidOutElement>, minimum_height: f64) -> Fragm
 ///
 /// A line starts at the leading edge of its paragraph, so that the text keeps its indents in a
 /// narrower box. A formula on lines of its own has no such edge and lies in the middle. A line
-/// without a width, as for an image without a description, shows nothing and has no edges.
-fn extent(lines: &[Line], is_centered: bool, width: f64) -> Option<Extent> {
+/// without a width, as for an image without a description, shows nothing and has no edges, except in
+/// a quote, whose rule goes beside it.
+fn extent(lines: &[Line], is_centered: bool, is_quoted: bool, width: f64) -> Option<Extent> {
     let extents = lines.iter().map(|line| {
         let (left, right) = (line.left, line.left + line.width);
-        if line.width <= 0.0 {
+        if line.width <= 0.0 && !is_quoted {
             Extent::EMPTY
         } else if is_centered {
             Extent { left, right }

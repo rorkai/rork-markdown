@@ -23,6 +23,7 @@ fn text_reaches_as_far_as_its_longest_line() -> Result {
     assert_eq!(extent("aaaaaaaaaaaaa aaaaaaaaa")?, Some((0.0, 65.0)));
     assert_eq!(extent("- aaaa")?, Some((0.0, 39.0)));
     assert_eq!(extent("> aaaa")?, Some((0.0, 30.0)));
+    assert_eq!(extent("> >")?, Some((0.0, 20.0)));
     assert_eq!(extent("")?, None);
     Ok(())
 }
@@ -57,6 +58,11 @@ fn blocks_that_wait_for_their_layout_take_the_width_too() -> Result {
         document.add(block, false);
         assert_eq!(document.layout.extent(), None, "{block}");
     }
+    let mut document = WrittenDocument::new(None)?;
+    document.push("- aaaa\n", false);
+    assert!(document.layout.extent().is_some());
+    document.add("- ___\n", false);
+    assert_eq!(document.layout.extent(), None);
     Ok(())
 }
 
