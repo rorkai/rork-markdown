@@ -363,6 +363,16 @@ internal class TextNodesTest {
                     val event = eventAfter(type) { hover(MotionEvent.ACTION_HOVER_MOVE, node) }
                     assertEquals(node.words, event.source?.words)
                 }
+                val left =
+                    eventAfter(AccessibilityEvent.TYPE_VIEW_HOVER_EXIT) {
+                        screen.onScreen {
+                            val move = MotionEvent.ACTION_HOVER_MOVE
+                            val below = MotionEvent.obtain(0, 0, move, 9f, view.height + 100f, 0)
+                            view.onHoverEvent(below)
+                            below.recycle()
+                        }
+                    }
+                assertEquals("Five", left.source?.words)
             }
         }
     }

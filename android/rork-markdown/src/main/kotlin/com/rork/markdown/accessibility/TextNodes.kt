@@ -134,12 +134,15 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     /**
      * Follows the finger of a reader who explores the screen, and returns whether it is on a stop.
      *
-     * A mouse without a screen reader sends the same events, which belong to the view then.
+     * A mouse without a screen reader sends the same events, which belong to the view then. The view
+     * can be higher than its text, and no stop is above or below that.
      */
     fun onHoverEvent(event: MotionEvent): Boolean {
         if (!manager.isEnabled || !manager.isTouchExplorationEnabled) return false
         val (x, y) = view.textX(event.x) to view.textY(event.y)
-        val stops = if (event.actionMasked == MotionEvent.ACTION_HOVER_EXIT) null else stops()
+        val isOnText = y >= 0 && y < (core?.height ?: 0)
+        val hasLeft = event.actionMasked == MotionEvent.ACTION_HOVER_EXIT || !isOnText
+        val stops = if (hasLeft) null else stops()
         val index = stops?.let { core?.stopAt(x, y, view.scrolledCards()) }
         val found = index?.let { stops.number(it) }
         val earlier = hovered
