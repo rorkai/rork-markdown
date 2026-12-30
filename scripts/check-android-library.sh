@@ -4,7 +4,7 @@ unset GREP_OPTIONS GREP_COLOR GREP_COLORS UNZIP UNZIPOPT
 export LC_ALL=C
 
 archive=$1
-largest_size=3500000
+largest_size=3600000
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$root"
 tools="$(rustc --print sysroot)/lib/rustlib/$(rustc --print host-tuple)/bin"

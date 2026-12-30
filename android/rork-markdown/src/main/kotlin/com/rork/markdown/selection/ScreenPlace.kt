@@ -2,6 +2,8 @@ package com.rork.markdown.selection
 
 import android.graphics.Matrix
 import android.graphics.PointF
+import android.graphics.Rect
+import android.graphics.RectF
 import android.view.View
 
 /** Returns the place in this view of a place on the screen, also in a view that the app scales. */
@@ -28,6 +30,13 @@ internal fun View.scale(): PointF? {
     val isTurned = values[Matrix.MSKEW_X] != 0f || values[Matrix.MSKEW_Y] != 0f
     val scale = PointF(values[Matrix.MSCALE_X], values[Matrix.MSCALE_Y])
     return scale.takeIf { !isTurned && it.x > 0 && it.y > 0 }
+}
+
+/** Returns where the screen shows a frame of this view, also in a view that the app scales. */
+internal fun View.frameOnScreen(frame: Rect): Rect {
+    val shown = RectF(frame)
+    Matrix().also(::transformMatrixToGlobal).mapRect(shown)
+    return Rect().also(shown::roundOut)
 }
 
 private fun Matrix.map(x: Float, y: Float): PointF {

@@ -19,6 +19,7 @@ rork-markdown-core = { path = "../rork-markdown-core" }
 [target.'cfg(target_os = "android")'.dependencies]
 read-fonts = "0.47.0"
 rork-markdown-layout = { path = "../rork-markdown-layout" }
+rork-markdown-math = { path = "../rork-markdown-math" }
 
 [lints]
 workspace = true
