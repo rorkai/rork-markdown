@@ -608,7 +608,7 @@ final class ScrollAnchor {
             _ = returnToPlaceInRow(of: scrollView)
             return
         }
-        leaveEndAboveNewRows()
+        leaveEndAboveNewRows(in: scrollView)
         lookForPlaceInRow(of: scrollView)
         findPlaceInChangedRows(of: scrollView)
         bottomInsetAtEarlierWidth = bottomInset
@@ -680,7 +680,7 @@ final class ScrollAnchor {
             return
         }
         hasLookedForPlaceInRow = true
-        leaveEndAboveNewRows()
+        leaveEndAboveNewRows(in: scrollView)
         returnFromNewEnd()
         guard placeInRow == nil else {
             placeInRow?.earlierBarHeight = barHeightAtWidth
@@ -2222,7 +2222,6 @@ final class ScrollAnchor {
     ///
     /// A row whose document was complete before it was shown is like any other content that the app adds.
     /// It takes the reader along only if a document has grown since they last touched the scroll view.
-    /// Rows that come above the reader move the text on screen, so a reader at the end returns to it then.
     private func staysAboveNewRows(in scrollView: UIScrollView) -> Bool {
         isAboveNewRows || followsEnd && hasNewRowsBelowText(in: scrollView)
     }
@@ -2257,8 +2256,11 @@ final class ScrollAnchor {
 
     /// Ends following the end if the reader stayed above new rows, because a new width keeps the text on
     /// screen in place for them.
-    private func leaveEndAboveNewRows() {
-        followsEnd = followsEnd && !isAboveNewRows
+    ///
+    /// No view has scrolled since if all new rows are below the screen, so the place can still have to find
+    /// them here.
+    private func leaveEndAboveNewRows(in scrollView: UIScrollView) {
+        followsEnd = followsEnd && !staysAboveNewRows(in: scrollView)
         isAboveNewRows = false
     }
 

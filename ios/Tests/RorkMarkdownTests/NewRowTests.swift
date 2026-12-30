@@ -16,15 +16,21 @@ func pageOfFinishedDocumentsLeavesTheReaderInPlace(kind: ListKind) async throws 
     #expect(abs(list.distanceFromTop(ofRow: 7) - distance) < 1)
 }
 
+/// Without a bar at the bottom, all new rows are below the screen and have no cell.
 @MainActor
-@Test("A reader above new rows keeps their text when the phone turns")
-func readerAboveNewRowsKeepsTheirTextInATurn() async throws {
-    let list = try await ListOfDocuments(kind: .collectionView)
+@Test(
+    "A reader above new rows is back at their text after the phone turned and turned back",
+    arguments: [0, 40],
+    [260, 480]
+)
+func readerAboveNewRowsIsBackAfterTwoTurns(barHeight: CGFloat, width: CGFloat) async throws {
+    let list = try await ListOfDocuments(kind: .collectionView, barHeight: barHeight)
     await list.addRows((0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) })
-    await list.setWidth(480)
+    let distance = list.distanceFromTop(ofRow: 7)
+    await list.setWidth(width)
+    await list.setWidth(320)
 
-    #expect(list.distanceFromTop(ofRow: 7) < 1)
-    #expect(list.distanceFromTop(ofRow: 8) > 0)
+    #expect(abs(list.distanceFromTop(ofRow: 7) - distance) < 1)
 }
 
 @MainActor
@@ -50,9 +56,28 @@ func answerTakesTheReaderAlongAfterAScroll(kind: ListKind) async throws {
     let list = try await ListOfDocuments(kind: kind)
     let answer = MarkdownDocument(isComplete: false)
     await list.addRows([MarkdownDocument("One more question"), answer]) {
-        $0.layoutIfNeeded()
-        let end = CGRect(x: 0, y: $0.contentSize.height - 1, width: 1, height: 1)
-        $0.scrollRectToVisible(end, animated: false)
+        $0.scrollToEnd()
+    }
+    try await list.write(answer)
+
+    #expect(abs(list.end - list.view.contentOffset.y) < 1)
+}
+
+/// A table view makes a cell for the answer below the screen too, unlike a collection view.
+@MainActor
+@Test(
+    "A table view follows an answer below a finished question without a scroll of the app",
+    arguments: [true, false]
+)
+func tableViewFollowsAnAnswerBelowAQuestion(comesTogether: Bool) async throws {
+    let list = try await ListOfDocuments(kind: .tableView)
+    let question = MarkdownDocument("One more question")
+    let answer = MarkdownDocument(isComplete: false)
+    if comesTogether {
+        await list.addRows([question, answer])
+    } else {
+        await list.addRows([question])
+        await list.addRows([answer])
     }
     try await list.write(answer)
 
@@ -60,10 +85,15 @@ func answerTakesTheReaderAlongAfterAScroll(kind: ListKind) async throws {
 }
 
 @MainActor
-@Test("Rows that the app adds above keep a reader at the end there", arguments: ListKind.allCases)
-func rowsAboveKeepTheReaderAtTheEnd(kind: ListKind) async throws {
+@Test(
+    "A list stays at the end of finished rows that the app scrolled to",
+    arguments: ListKind.allCases
+)
+func listStaysAtTheEndThatTheAppScrolledTo(kind: ListKind) async throws {
     let list = try await ListOfDocuments(kind: kind)
-    await list.addRows((0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) }, at: 0)
+    await list.addRows((0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) }) {
+        $0.scrollToEnd()
+    }
 
     #expect(abs(list.end - list.view.contentOffset.y) < 1)
 }
@@ -81,15 +111,15 @@ enum ListKind: CaseIterable {
 
 /// A list with a ``MarkdownView`` in each row, whose reader is at its end.
 ///
-/// No document has grown since. A bar covers the bottom of the list, so a new row begins behind it and has a
-/// cell at once.
+/// No document has grown since. A bar can cover the bottom of the list. A new row then begins behind it and
+/// has a cell at once.
 @MainActor
 private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollectionViewDataSource {
     let view: UIScrollView
     private var documents = (0..<8).map { MarkdownDocument("Row \($0)\n\n" + paragraphs(3)) }
     private let window: UIWindow
 
-    init(kind: ListKind) async throws {
+    init(kind: ListKind, barHeight: CGFloat = 40) async throws {
         window = try makeWindow()
         let frame = CGRect(x: 0, y: 0, width: 320, height: 480)
         switch kind {
@@ -105,7 +135,7 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         }
         super.init()
         view.contentInsetAdjustmentBehavior = .never
-        view.contentInset.bottom = 40
+        view.contentInset.bottom = barHeight
         if let table = view as? UITableView {
             table.separatorStyle = .none
             table.register(TableCell.self, forCellReuseIdentifier: "row")
@@ -129,15 +159,13 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         view.contentSize.height + view.contentInset.bottom - view.bounds.height
     }
 
-    /// Adds rows below the others, or from an index on, and lets the app scroll in the same moment.
+    /// Adds rows below the others and lets the app scroll in the same moment.
     func addRows(
         _ added: [MarkdownDocument],
-        at index: Int? = nil,
         scroll: (UIScrollView) -> Void = { _ in }
     ) async {
-        let index = index ?? documents.count
-        documents.insert(contentsOf: added, at: index)
-        let paths = added.indices.map { IndexPath(row: index + $0, section: 0) }
+        let paths = added.indices.map { IndexPath(row: documents.count + $0, section: 0) }
+        documents += added
         (view as? UITableView)?.insertRows(at: paths, with: .none)
         (view as? UICollectionView)?.insertItems(at: paths)
         scroll(view)
@@ -235,6 +263,15 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         required init?(coder: NSCoder) {
             fatalError("The cell is created in code only.")
         }
+    }
+}
+
+extension UIScrollView {
+    /// Scrolls to the end as the article on collection views shows it.
+    fileprivate func scrollToEnd() {
+        layoutIfNeeded()
+        let end = CGRect(x: 0, y: contentSize.height - 1, width: 1, height: 1)
+        scrollRectToVisible(end, animated: false)
     }
 }
 
