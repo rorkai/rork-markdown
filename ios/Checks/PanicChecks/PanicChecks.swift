@@ -46,7 +46,7 @@ enum PanicChecks {
             + [formulaAccessibilitySpokenForm(), formulaAccessibilityText()]
             + [formulaAccessibilityFree(), textCounts()]
             + [tableMeasuresContents()]
-            + [codeLanguageName(), codeHeaderMeasure(), codeHeaderPlace()]
+            + [codeLanguageName(), codeHeaderMeasure(), codeHeaderPlace(), codeLineColors()]
             + documentLayoutChecks() + collectionLayoutChecks()
     }
 
@@ -1394,6 +1394,25 @@ enum PanicChecks {
             rmd_code_header_place(header, 300, RmdPadding(), false, 44, &place) == RMD_OK
                 && place.touch_area.right == 300,
             "gave a touch area up to \(place.touch_area.right) points once the panic was over"
+        )
+        return check.result
+    }
+
+    private static func codeLineColors() -> PanicCheck {
+        var check = Expectations(export: "rmd_code_line_colors")
+        let highlight = RmdCodeHighlight(start: 0, end: 7, color: 1)
+        let lengths: [UInt32] = [5, 1]
+        var colors = Array(repeating: RmdCodeColor(line: 0, start: 0, end: 0, color: 0), count: 4)
+        var count = 9
+        let status = panicking(in: check.export) {
+            rmd_code_line_colors([highlight], 1, lengths, 2, &colors, colors.count, &count)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(count == 0, "left \(count) colors in its output")
+        check.expect(
+            rmd_code_line_colors([highlight], 1, lengths, 2, &colors, colors.count, &count)
+                == RMD_OK && count == 2,
+            "gave \(count) colors once the panic was over"
         )
         return check.result
     }

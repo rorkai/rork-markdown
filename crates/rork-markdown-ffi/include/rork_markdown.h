@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 45u
+#define RMD_ABI_VERSION 46u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -443,6 +443,47 @@ typedef struct {
    */
   RmdExtent touch_area;
 } RmdCodeHeaderPlace;
+
+/**
+ * A part of some code that a highlighter colors.
+ */
+typedef struct {
+  /**
+   * The offset in UTF-16 code units from the start of the code where the part starts.
+   */
+  uint32_t start;
+  /**
+   * The offset where the part ends, which can lie past the end of the code. A part that ends
+   * before it starts colors nothing.
+   */
+  uint32_t end;
+  /**
+   * The host's number of the color.
+   */
+  uint32_t color;
+} RmdCodeHighlight;
+
+/**
+ * The color of a part of a line of code.
+ */
+typedef struct {
+  /**
+   * The index of the line in the element, or in the code for `rmd_code_line_colors`.
+   */
+  uint32_t line;
+  /**
+   * The offset in UTF-16 code units from the start of the line where the part starts.
+   */
+  uint32_t start;
+  /**
+   * The offset where the part ends, which can lie past the end of the line.
+   */
+  uint32_t end;
+  /**
+   * The host's number of the color.
+   */
+  uint32_t color;
+} RmdCodeColor;
 
 /**
  * How a part of a document changed.
@@ -2926,28 +2967,6 @@ typedef struct {
 typedef uint32_t RmdSimplification;
 
 /**
- * The color of a part of a line of code.
- */
-typedef struct {
-  /**
-   * The index of the line in the element.
-   */
-  uint32_t line;
-  /**
-   * The offset in UTF-16 code units from the start of the line where the part starts.
-   */
-  uint32_t start;
-  /**
-   * The offset where the part ends, which can lie past the end of the line.
-   */
-  uint32_t end;
-  /**
-   * The host's number of the color.
-   */
-  uint32_t color;
-} RmdCodeColor;
-
-/**
  * What the text of an element takes from the host.
  */
 typedef struct {
@@ -5241,6 +5260,43 @@ RmdStatus rmd_code_header_place(RmdCodeHeader header,
                                 bool is_right_to_left,
                                 double shortest_side,
                                 RmdCodeHeaderPlace *out_place);
+
+/**
+ * Cuts the colors of a highlighter to the lines of the code, in the order of the code.
+ *
+ * The highlighter received the lines with a line feed between them, and `line_lengths` holds the
+ * number of UTF-16 code units of each line without its line feed. The lines of the colors count
+ * from the first line of the code.
+ *
+ * Where highlights overlap, the last one of them shows, and the others color what it leaves free. A
+ * highlight that goes over several lines is cut where they end, so an empty line has no colors. No
+ * two parts overlap.
+ *
+ * The call writes at most `capacity` colors to `out_colors` and sets `*out_count` to the number of
+ * colors. An array for twice the highlights and one more color for each line is always large
+ * enough. A caller whose array was too small calls again with a larger one. `out_colors` may be
+ * null when `capacity` is 0.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `out_count` is null, and when another pointer is null
+ * although its count or its capacity is not 0. It reads its inputs only while it runs, and it may
+ * run on any thread. A panic leaves `*out_count` at 0.
+ *
+ * # Safety
+ *
+ * `highlights` points to `highlight_count` readable highlights and `line_lengths` to `line_count`
+ * readable `uint32_t` values, unless their counts are 0, and both stay unchanged during the call.
+ * `out_colors` points to `capacity` writable colors unless `capacity` is 0, and they may be
+ * uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which may be
+ * uninitialized. The outputs do not overlap, and nothing else reads or writes them during the
+ * call.
+ */
+RmdStatus rmd_code_line_colors(const RmdCodeHighlight *highlights,
+                               size_t highlight_count,
+                               const uint32_t *line_lengths,
+                               size_t line_count,
+                               RmdCodeColor *out_colors,
+                               size_t capacity,
+                               size_t *out_count);
 
 /**
  * Creates the content of an empty document.

@@ -1,3 +1,4 @@
+import CRorkMarkdown
 package import SwiftUI
 
 /// A run of one line of code that a highlighter colors.
@@ -30,83 +31,33 @@ package struct CodeColors: Equatable, Sendable {
     ///   - lines: The lines of the code. The highlighter received them joined by line feeds.
     ///   - text: The text that the highlighter received.
     package init(_ highlights: [MarkdownCodeHighlight], lines: [String], text: String) {
-        var starts: [Int] = []
-        starts.reserveCapacity(lines.count)
-        var offset = 0
-        for line in lines {
-            starts.append(offset)
-            offset += line.utf16.count + 1
+        let ranges = highlights.enumerated().map { index, highlight in
+            RmdCodeHighlight(
+                start: UInt32(clamping: Self.utf16Offset(of: highlight.range.lowerBound, in: text)),
+                end: UInt32(clamping: Self.utf16Offset(of: highlight.range.upperBound, in: text)),
+                color: UInt32(clamping: index)
+            )
+        }
+        let lengths = lines.map { UInt32(clamping: $0.utf16.count) }
+        let capacity = 2 * ranges.count + lengths.count
+        let colors = [RmdCodeColor](unsafeUninitializedCapacity: capacity) { buffer, count in
+            _ = rmd_code_line_colors(
+                ranges,
+                ranges.count,
+                lengths,
+                lengths.count,
+                buffer.baseAddress,
+                capacity,
+                &count
+            )
         }
         var runs = Array(repeating: [CodeColorRun](), count: lines.count)
-        for part in Self.visibleParts(of: highlights, in: text) {
-            var line = max(0, starts.partitioningIndex { $0 > part.range.lowerBound } - 1)
-            while line < lines.count, starts[line] < part.range.upperBound {
-                let lineLength = lines[line].utf16.count
-                let start = max(part.range.lowerBound - starts[line], 0)
-                let end = min(part.range.upperBound - starts[line], lineLength)
-                if start < end {
-                    runs[line].append(CodeColorRun(range: start..<end, color: part.color))
-                }
-                line += 1
-            }
+        for part in colors {
+            let range = Int(part.start)..<Int(part.end)
+            let color = highlights[Int(part.color)].color
+            runs[Int(part.line)].append(CodeColorRun(range: range, color: color))
         }
         self.lines = runs
-    }
-
-    /// Returns the parts of the text that each highlight colors once later highlights cover
-    /// earlier ones.
-    ///
-    /// - Parameters:
-    ///   - highlights: The runs, in the highlighter's order.
-    ///   - text: The text that the highlighter received.
-    /// - Returns: The parts as UTF-16 offsets in the text, from its start on. No two parts
-    ///   overlap, and there are at most twice as many parts as highlights.
-    private static func visibleParts(
-        of highlights: [MarkdownCodeHighlight],
-        in text: String
-    ) -> [(range: Range<Int>, color: Color)] {
-        var boundaries: [(offset: Int, highlight: Int)] = []
-        boundaries.reserveCapacity(highlights.count * 2)
-        var ranges: [Range<Int>] = []
-        ranges.reserveCapacity(highlights.count)
-        for highlight in highlights {
-            let lower = utf16Offset(of: highlight.range.lowerBound, in: text)
-            let upper = utf16Offset(of: highlight.range.upperBound, in: text)
-            ranges.append(lower..<max(lower, upper))
-            if lower < upper {
-                boundaries.append((lower, ranges.count - 1))
-                boundaries.append((upper, ranges.count - 1))
-            }
-        }
-        boundaries.sort { $0.offset < $1.offset }
-        var parts: [(range: Range<Int>, color: Color)] = []
-        var active = MaximumHeap()
-        var shown: Int?
-        var shownSince = 0
-        var index = 0
-        while index < boundaries.count {
-            let offset = boundaries[index].offset
-            while index < boundaries.count, boundaries[index].offset == offset {
-                let highlight = boundaries[index].highlight
-                if ranges[highlight].lowerBound == offset {
-                    active.insert(highlight)
-                }
-                index += 1
-            }
-            while let top = active.maximum, ranges[top].upperBound <= offset {
-                active.removeMaximum()
-            }
-            let next = active.maximum
-            guard next != shown else {
-                continue
-            }
-            if let shown, shownSince < offset {
-                parts.append((shownSince..<offset, highlights[shown].color))
-            }
-            shown = next
-            shownSince = offset
-        }
-        return parts
     }
 
     /// Whether a line has a run.
@@ -144,56 +95,6 @@ package struct CodeColors: Equatable, Sendable {
             return utf16.count
         }
         return utf16.distance(from: utf16.startIndex, to: index)
-    }
-}
-
-/// A binary heap of highlight indexes that returns the largest first.
-private struct MaximumHeap {
-    private var indexes: [Int] = []
-
-    /// The largest index, or `nil` if the heap is empty.
-    var maximum: Int? {
-        indexes.first
-    }
-
-    /// Adds an index.
-    mutating func insert(_ index: Int) {
-        indexes.append(index)
-        var child = indexes.count - 1
-        while child > 0 {
-            let parent = (child - 1) / 2
-            guard indexes[parent] < indexes[child] else {
-                break
-            }
-            indexes.swapAt(parent, child)
-            child = parent
-        }
-    }
-
-    /// Removes the largest index.
-    mutating func removeMaximum() {
-        guard !indexes.isEmpty else {
-            return
-        }
-        indexes.swapAt(0, indexes.count - 1)
-        indexes.removeLast()
-        var parent = 0
-        while true {
-            let left = 2 * parent + 1
-            let right = left + 1
-            var largest = parent
-            if left < indexes.count, indexes[left] > indexes[largest] {
-                largest = left
-            }
-            if right < indexes.count, indexes[right] > indexes[largest] {
-                largest = right
-            }
-            guard largest != parent else {
-                return
-            }
-            indexes.swapAt(parent, largest)
-            parent = largest
-        }
     }
 }
 

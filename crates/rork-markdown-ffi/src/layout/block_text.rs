@@ -266,7 +266,7 @@ pub struct RmdTextRange {
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct RmdCodeColor {
-    /// The index of the line in the element.
+    /// The index of the line in the element, or in the code for `rmd_code_line_colors`.
     pub line: u32,
     /// The offset in UTF-16 code units from the start of the line where the part starts.
     pub start: u32,
