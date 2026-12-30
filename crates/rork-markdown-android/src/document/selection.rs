@@ -21,9 +21,7 @@ use crate::jni::{NativeMethod, RawEnvironment, Reference};
 use crate::{Failure, call};
 
 use gestures::{Handle, caret, joined};
-use texts::SelectedTexts;
-
-pub(super) use texts::KeptTexts;
+pub(super) use texts::{KeptTexts, SelectedTexts};
 
 /// Returns the functions that `CoreLibrary` declares for the selection in a document.
 pub fn functions() -> [NativeMethod; 7] {
@@ -60,14 +58,14 @@ pub(super) struct Selected {
 }
 
 /// How far the reader scrolled the cards of the document.
-struct ScrolledCards(Vec<(CardId, f64)>);
+pub(super) struct ScrolledCards(Vec<(CardId, f64)>);
 
 impl ScrolledCards {
     /// Reads the cards that are not at their start.
     ///
     /// Each has its id as [`Card::write`](crate::card::Card::write) gives it, which takes 16 bytes,
     /// and then the distance in whole pixels in 4.
-    fn read(bytes: &[u8]) -> Self {
+    pub(super) fn read(bytes: &[u8]) -> Self {
         let cards = bytes.as_chunks::<SCROLLED_CARD>().0.iter().map(|card| {
             let number = |start: usize| {
                 let bytes = card[start..start + 4].try_into().unwrap_or_default();
@@ -326,7 +324,8 @@ impl Document {
 }
 
 impl Shown {
-    fn cards_beside(&self, cards: &ScrolledCards, y: Option<f64>) -> Vec<PlacedCard> {
+    /// Returns the cards on the screen and at the height of a finger, which is none without one.
+    pub(super) fn cards_beside(&self, cards: &ScrolledCards, y: Option<f64>) -> Vec<PlacedCard> {
         let Some(y) = y.filter(|y| y.is_finite()) else {
             return Vec::new();
         };
@@ -348,7 +347,7 @@ fn columns(cards: &[PlacedCard], place: TextPosition, y: f64) -> Option<Range<f6
 }
 
 /// Returns the unit that Kotlin names by its place in `SelectionUnit`.
-fn unit(number: i32) -> Result<TextUnit, Failure> {
+pub(super) fn unit(number: i32) -> Result<TextUnit, Failure> {
     let units = [
         TextUnit::Character,
         TextUnit::Word,
@@ -482,10 +481,19 @@ pub(super) unsafe extern "system" fn areas(
     }
 }
 
-/// Returns the selected text as UTF-8, which is empty without a selection.
+/// Returns a copy in a format, which is 0 for plain text, 1 for Markdown and 2 for HTML.
 ///
-/// `format` is 0 for plain text, 1 for Markdown and 2 for HTML, which is empty for text without
-/// formatting.
+/// The HTML is empty for text without formatting.
+pub(super) fn in_format(copied: &CopiedText, format: i32) -> String {
+    match format {
+        0 => copied.plain_text(),
+        1 => copied.markdown(),
+        _ => copied.html().unwrap_or_default(),
+    }
+}
+
+/// Returns the selected text as UTF-8 in a format of [`in_format`], which is empty without a
+/// selection.
 pub(super) unsafe extern "system" fn copy(
     environment: *mut RawEnvironment,
     _library: Reference,
@@ -497,12 +505,7 @@ pub(super) unsafe extern "system" fn copy(
         call(environment, |environment| {
             with_document(document, |document| {
                 let copied = document.copied().unwrap_or_default();
-                let text = match format {
-                    0 => copied.plain_text(),
-                    1 => copied.markdown(),
-                    _ => copied.html().unwrap_or_default(),
-                };
-                environment.byte_array(text.as_bytes())
+                environment.byte_array(in_format(&copied, format).as_bytes())
             })
         })
     }

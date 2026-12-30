@@ -3,6 +3,9 @@ package com.rork.markdown.core
 import android.util.Size
 import com.rork.markdown.MarkdownImage
 import com.rork.markdown.MarkdownImageLoader
+import com.rork.markdown.accessibility.DocumentStops
+import com.rork.markdown.accessibility.StopPlace
+import com.rork.markdown.accessibility.TextStop
 import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.drawing.Drawing
 import com.rork.markdown.images.ImageReader
@@ -349,6 +352,41 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
         call { CoreLibrary.documentSelectedText(it, format.ordinal) }.decodeToString()
 
     /**
+     * Returns the stops of a screen reader in the current text, or `null` before the first layout.
+     *
+     * If the text no longer has the stop with the focus, [DocumentStops.focused] is the one in its
+     * place.
+     *
+     * @param focused The number of the stop with the focus, or `null` without one.
+     */
+    fun stops(focused: Int?): DocumentStops? =
+        call { CoreLibrary.documentStops(it, focused ?: -1) }.ifNotEmpty(::DocumentStops)
+
+    /**
+     * Returns what the stop at an index of the latest [stops] is and says, or `null` past the last
+     * one.
+     */
+    fun stop(index: Int): TextStop? =
+        call { CoreLibrary.documentStop(it, index) }.ifNotEmpty(::TextStop)
+
+    /** Returns where a stop lies in the latest layout, or `null` past the last one. */
+    fun stopPlace(index: Int): StopPlace? =
+        call { CoreLibrary.documentStopPlace(it, index) }.ifNotEmpty(::StopPlace)
+
+    /**
+     * Returns the index of the stop under a finger, or of the closest one, or `null` in a text
+     * without stops.
+     *
+     * @param cards The cards that are not at their start, as [scrolledCards] writes them.
+     */
+    fun stopAt(x: Float, y: Float, cards: ByteArray): Int? =
+        call { CoreLibrary.documentStopAt(it, x, y, cards) }.takeIf { it >= 0 }
+
+    /** Returns the text that a copy of a stop takes, as [selectedText] does for the selection. */
+    fun copiedStop(index: Int, format: CopyFormat): String =
+        call { CoreLibrary.documentCopiedStop(it, index, format.ordinal) }.decodeToString()
+
+    /**
      * Lets the workers lay out the next part of the text, unless they do so already or nothing
      * waits.
      *
@@ -394,6 +432,9 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
             Reference.reachabilityFence(this)
         }
     }
+
+    private inline fun <T> ByteArray.ifNotEmpty(read: (ByteArray) -> T): T? =
+        if (isEmpty()) null else read(this)
 
     private companion object {
         /** The id that stands for no card. */

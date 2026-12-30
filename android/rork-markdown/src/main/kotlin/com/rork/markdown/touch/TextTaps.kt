@@ -3,6 +3,7 @@ package com.rork.markdown.touch
 import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.net.Uri
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
@@ -81,23 +82,39 @@ internal class TextTaps(private val view: MarkdownView) {
 
     /** Opens the link that the finger lifts from, or tells the app about the image or the task. */
     fun tap() {
-        val document = view.document ?: return
+        val core = view.document?.core ?: return
         val (link, image) = link to image
-        val markerStart = if (isOnTask) document.core.releaseTask() else null
+        val markerStart = if (isOnTask) core.releaseTask() else null
         isOnTask = false
         cancel()
         if (link != null) {
-            view.playSoundEffect(SoundEffectConstants.CLICK)
-            val uri = Uri.parse(link.destination)
-            if (linkListener?.onLinkClick(view, uri) != true) view.context.openLink(uri)
+            openLink(link.destination)
         } else if (image != null) {
-            view.playSoundEffect(SoundEffectConstants.CLICK)
-            imageListener?.onImageClick(view, image.image)
+            openImage(image)
         } else if (markerStart != null) {
-            view.playSoundEffect(SoundEffectConstants.CLICK)
-            val task = MarkdownTask(markerStart until markerStart + MARKER_LENGTH, document.text)
-            taskListener?.onTaskClick(view, task)
+            checkTask(markerStart)
         }
+    }
+
+    /** Lets the app open the address of a link, or opens it if the app does not. */
+    fun openLink(destination: String) {
+        view.playSoundEffect(SoundEffectConstants.CLICK)
+        val uri = Uri.parse(destination)
+        if (linkListener?.onLinkClick(view, uri) != true) view.context.openLink(uri)
+    }
+
+    /** Tells the app about a click on an image. */
+    fun openImage(image: PlacedImage) {
+        view.playSoundEffect(SoundEffectConstants.CLICK)
+        imageListener?.onImageClick(view, image.image)
+    }
+
+    /** Tells the app about a click on the task whose marker starts at an offset of the text. */
+    fun checkTask(markerStart: Int) {
+        val document = view.document ?: return
+        view.playSoundEffect(SoundEffectConstants.CLICK)
+        val task = MarkdownTask(markerStart until markerStart + MARKER_LENGTH, document.text)
+        taskListener?.onTaskClick(view, task)
     }
 
     /** Forgets what the finger is on, so that lifting it does nothing. */
@@ -179,16 +196,31 @@ internal class TextTaps(private val view: MarkdownView) {
         return link?.takeIf { it.destination.isNotEmpty() }
     }
 
+    /** Returns the image whose box has a point of the view, if the app wants taps on images. */
+    private fun imageAt(x: Float, y: Float): PlacedImage? {
+        val (textX, textY) = floor(view.textX(x)).toInt() to floor(view.textY(y)).toInt()
+        return findImage { it.contains(textX, textY) }
+    }
+
     /**
-     * Returns the image whose box has a point of the view, if the app wants taps on images.
+     * Returns the image that has a frame of the view to itself, if the app wants taps on images.
+     *
+     * The frame is as high as the line of the image, which another image can make much higher.
+     */
+    fun imageIn(frame: Rect): PlacedImage? {
+        val place = Rect(frame).apply { offset(-view.viewX(0), -view.viewY(0)) }
+        return findImage { it.contains(place.centerX(), it.top) && Rect.intersects(it, place) }
+    }
+
+    /**
+     * Finds an image by its box.
      *
      * The box has whole pixels and a link does not, so a point at the edge of an image can miss the
      * link around it. That image does not count.
      */
-    private fun imageAt(x: Float, y: Float): PlacedImage? {
+    private fun findImage(matches: (Rect) -> Boolean): PlacedImage? {
         if (imageListener == null || !view.drawsText) return null
-        val (textX, textY) = floor(view.textX(x)).toInt() to floor(view.textY(y)).toInt()
-        val image = view.images.find { it.frame.contains(textX, textY) }
+        val image = view.images.find { matches(it.frame) }
         return image?.takeIf { it.image.linkDestination == null }
     }
 

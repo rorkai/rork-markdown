@@ -1,5 +1,8 @@
 package com.rork.markdown.core
 
+import com.rork.markdown.accessibility.DocumentStops
+import com.rork.markdown.accessibility.StopPlace
+import com.rork.markdown.accessibility.TextStop
 import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.drawing.DrawingPlayer
 import com.rork.markdown.images.ImageReader
@@ -241,6 +244,43 @@ internal object CoreLibrary {
      *   formatting.
      */
     external fun documentSelectedText(document: Long, format: Int): ByteArray
+
+    /**
+     * Follows the text for a screen reader, and returns its stops as [DocumentStops] reads them.
+     *
+     * @param focused The number of the stop with the focus, or -1 without one.
+     */
+    external fun documentStops(document: Long, focused: Int): ByteArray
+
+    /**
+     * Returns what a stop is and says, as [TextStop] reads it.
+     *
+     * This function and the next ones name a stop by its index in the latest [documentStops].
+     */
+    external fun documentStop(document: Long, index: Int): ByteArray
+
+    /** Returns where a stop lies, as [StopPlace] reads it. */
+    external fun documentStopPlace(document: Long, index: Int): ByteArray
+
+    /**
+     * Returns the index of the stop under a finger, or -1 without one.
+     *
+     * @param cards The cards that are not at their start, as [scrolledCards] writes them.
+     */
+    external fun documentStopAt(document: Long, x: Float, y: Float, cards: ByteArray): Int
+
+    /** Returns the text that a copy of a stop takes in a format, as [documentSelectedText] does. */
+    external fun documentCopiedStop(document: Long, index: Int, format: Int): ByteArray
+
+    /**
+     * Returns the unit of a text in UTF-8 beside an offset, with its start in the upper 32 bits and
+     * its end in the lower ones, or -1 when the text has no more on that side.
+     *
+     * The offsets count UTF-16 code units.
+     *
+     * @param unit The place of a unit in [SelectionUnit].
+     */
+    external fun textBeside(text: ByteArray, offset: Int, unit: Int, isForward: Boolean): Long
 
     /** Returns the address of a job for [LayoutJob], or 0 when the document needs none now. */
     external fun documentTakeJob(document: Long): Long
