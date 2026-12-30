@@ -4675,8 +4675,8 @@ private final class ScrollAnchor {
     /// The offset from which a scroll view last went back in that work, or `nil` if it undid no move.
     private var offsetOfUndoneMove: CGFloat?
 
-    /// The number of rows when a collection view last undid a move in that work while UIKit animated new
-    /// rows, or `nil` if it undid none.
+    /// The number of rows when a collection view last undid a move in that work while UIKit animated a
+    /// change of the rows, or `nil` if it undid none.
     private var rowCountAtUndoneMove: Int?
 
     /// The number of rows of a collection view when the reader or the app last scrolled or the main actor
@@ -5705,12 +5705,27 @@ private final class ScrollAnchor {
     /// Returns whether the app has just added or removed rows and UIKit sets up their animation.
     ///
     /// An app can also scroll in an animation, for example to keep the text in place while a row opens.
-    /// The number of rows then stays the same.
-    private func isAnimatingNewRows(in scrollView: UIScrollView) -> Bool {
-        guard UIView.inheritedAnimationDuration > 0, let earlierRowCount else {
+    /// The number of rows then stays the same, and no row goes away.
+    private func isAnimatingChangedRows(in scrollView: UIScrollView) -> Bool {
+        guard UIView.inheritedAnimationDuration > 0, let list = scrollView as? UICollectionView,
+            let earlierRowCount
+        else {
             return false
         }
-        return Self.rowCount(of: scrollView) != earlierRowCount
+        return Self.rowCount(of: list) != earlierRowCount || Self.showsRemovedRow(in: list)
+    }
+
+    /// Returns whether a collection view still shows the cell of a row that the app has removed.
+    ///
+    /// The number of rows does not tell that if another row takes its place. UIKit shows the cell
+    /// without an index path until the animation ends (iOS 26.5 and 27.2 simulators, 2026-12-30).
+    private static func showsRemovedRow(in list: UICollectionView) -> Bool {
+        list.subviews.contains {
+            guard let cell = $0 as? UICollectionViewCell, !cell.isHidden else {
+                return false
+            }
+            return list.indexPath(for: cell) == nil
+        }
     }
 
     /// Returns the points that the Markdown views above a view in the same cell have grown and the
@@ -6532,10 +6547,10 @@ private final class ScrollAnchor {
     /// height, and UIKit reports it (iOS 26.5 and 27.2 simulators, 2026-12-26). An app that scrolls
     /// back by the growth of a document does so once the cell has its height, so that counts as a
     /// scroll. A second move back at the same height of the content counts as one too. If the app adds
-    /// rows with an animation, UIKit also takes a scroll of the views back once for each update while it
-    /// sets the animation up, although the cells have their heights. It can also make its own move
-    /// again there after it took it back (iOS 26.5 and 27.2 simulators, 2026-12-30). A list that holds
-    /// its offset goes back more often than that, and its offset then stays.
+    /// or removes rows with an animation, UIKit also takes a scroll of the views back once for each
+    /// update while it sets the animation up, although the cells have their heights. It can also make
+    /// its own move again there after it took it back (iOS 26.5 and 27.2 simulators, 2026-12-30). A list
+    /// that holds its offset goes back more often than that, and its offset then stays.
     ///
     /// A table view moves without a report before its content grows, sometimes twice. The views do
     /// not answer the second move at once, because that could go on forever. They scroll again
@@ -6552,25 +6567,25 @@ private final class ScrollAnchor {
         guard canMoveBack, followsEnd, !isTouched(scrollView), !scrollView.isDecelerating else {
             return false
         }
-        let isAnimatingNewRows = isAnimatingNewRows(in: scrollView)
-        if isAnimatingNewRows, scrollView.contentOffset.y == offsetOfUndoneMove {
+        let isAnimatingRows = isAnimatingChangedRows(in: scrollView)
+        if isAnimatingRows, scrollView.contentOffset.y == offsetOfUndoneMove {
             offsetOfUndoneMove = nil
             returnToEnd()
             return true
         }
         let rowCount = Self.rowCount(of: scrollView)
-        let isForNewRows = isAnimatingNewRows && rowCount != rowCountAtUndoneMove
+        let isForRows = isAnimatingRows && rowCount != rowCountAtUndoneMove
         guard scrollView.contentOffset.y == offsetBeforeMove else {
             return false
         }
         guard
             scrollView is UITableView || hasGrowthBeforeRow || hasChangedRows(in: scrollView)
-                || isForNewRows
+                || isForRows
         else {
             return false
         }
-        if scrollView.contentSize.height != heightAtUndoneMove || isForNewRows {
-            if isForNewRows {
+        if scrollView.contentSize.height != heightAtUndoneMove || isForRows {
+            if isForRows {
                 rowCountAtUndoneMove = rowCount
             }
             heightAtUndoneMove = scrollView.contentSize.height

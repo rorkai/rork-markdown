@@ -1450,6 +1450,20 @@ func readerStaysAtTheEndWhenARowGetsButtonsInAnAnimation() async throws {
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
 }
 
+/// The number of rows is the same as before once the temporary row is gone.
+@MainActor
+@Test("A reader stays at the end when the app adds a row and then removes a temporary one")
+func readerStaysAtTheEndWhenATemporaryRowGoesAway() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    await list.stream(titled(41))
+
+    list.addRowAndRemoveAnother(growingRowOfDocumentBy: 52)
+    await showFrames(2)
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
 @MainActor
 @Test("An app can put its offset back while it opens a row with an animation")
 func appPutsItsOffsetBackWhileItOpensARow() async throws {
@@ -1934,6 +1948,16 @@ private final class ListWithRowsAroundADocument {
             snapshot.appendItems(Array(first..<layout.heights.count))
             source.apply(snapshot, animatingDifferences: true)
         }
+    }
+
+    /// Adds an empty row below the others and then removes the one below the document, each in an
+    /// animated update, as the row of the document gets taller for other content.
+    func addRowAndRemoveAnother(growingRowOfDocumentBy growth: CGFloat) {
+        addRowsWithAnimation(1, growingRowOfDocumentBy: growth)
+        var snapshot = source.snapshot()
+        snapshot.deleteItems([3])
+        layout.heights.remove(at: 3)
+        source.apply(snapshot, animatingDifferences: true)
     }
 
     /// Changes the text of the document and gives its view and its row the new height.
