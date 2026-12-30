@@ -725,8 +725,8 @@ package final class DocumentLayout {
 
     /// Whether a block waits for the next layout job.
     ///
-    /// The document reports another change once the block has its lines, or earlier if a new text,
-    /// width or style comes first.
+    /// The document reports another change once the block has its lines. A job that a new text, width or
+    /// style replaces reports nothing, and the block then waits for the job after it.
     var awaitsJob: Bool { state.needs_job }
 
     /// Whether no layout job, highlighter call or build for a renderer runs or waits.
