@@ -30,8 +30,14 @@ import java.lang.ref.WeakReference
  * [IllegalStateException].
  *
  * @param text The start of the text, to which [append] adds more.
+ * @param mathDelimiters The delimiters that the document reads as math as long as it lives. The
+ *   empty set turns math off. The document copies the set, so a later change of it changes nothing.
+ *   To read other delimiters, an app creates another document for the same text.
  */
-public class MarkdownDocument @JvmOverloads constructor(text: String = "") : AutoCloseable {
+public class MarkdownDocument @JvmOverloads constructor(
+    text: String = "",
+    mathDelimiters: Set<MarkdownMathDelimiter> = MarkdownMathDelimiter.ALL,
+) : AutoCloseable {
     /** The text and its layout, which the view of the document uses. */
     internal val core: CoreDocument
     private val handler = Handler(Looper.getMainLooper())
@@ -86,6 +92,7 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
         checkMainThread()
         core =
             CoreDocument(
+                mathDelimiters,
                 beforeLayoutChange = { view.get()?.beforeLayoutChange() },
                 onLayoutChanged = { view.get()?.onLayoutChanged() },
             )

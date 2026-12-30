@@ -81,7 +81,13 @@ internal object CoreLibrary {
 
     external fun fontStateFree(state: Long)
 
-    external fun documentCreate(): Long
+    /**
+     * Creates a document.
+     *
+     * [mathDelimiters] has a bit for each delimiter that the document reads as math, in the order of
+     * `MarkdownMathDelimiter`.
+     */
+    external fun documentCreate(mathDelimiters: Int): Long
 
     /**
      * Reads more of a text as UTF-8.

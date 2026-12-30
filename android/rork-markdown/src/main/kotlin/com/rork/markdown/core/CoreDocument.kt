@@ -3,6 +3,7 @@ package com.rork.markdown.core
 import android.util.Size
 import com.rork.markdown.MarkdownImage
 import com.rork.markdown.MarkdownImageLoader
+import com.rork.markdown.MarkdownMathDelimiter
 import com.rork.markdown.accessibility.DocumentStops
 import com.rork.markdown.accessibility.StopPlace
 import com.rork.markdown.accessibility.TextStop
@@ -34,15 +35,18 @@ import java.nio.ByteBuffer
  * no two calls may use the document at the same time. Distances are in pixels, and heights count
  * from the top of the text.
  *
+ * @param mathDelimiters The delimiters that the core reads as math.
  * @param beforeLayoutChange Runs before the text gets the heights that the workers found, which move
  *   the text of the reader.
  * @param onLayoutChanged Runs after the workers laid out more of the text.
  */
 internal class CoreDocument(
+    mathDelimiters: Set<MarkdownMathDelimiter>,
     private val beforeLayoutChange: () -> Unit,
     private val onLayoutChanged: () -> Unit,
 ) : AutoCloseable {
-    private val document = CoreObject(this, CoreLibrary.documentCreate(), ::free)
+    private val document =
+        CoreObject(this, CoreLibrary.documentCreate(mathDelimiters.bits()), ::free)
 
     /** The calls of the highlighter for the code. */
     val highlighting = CodeHighlighting(this, onLayoutChanged)
@@ -508,5 +512,8 @@ internal class CoreDocument(
             CoreLibrary.documentFree(document)
             ImageSizes.forgetAsked()
         }
+
+        /** Returns a number with a bit for each of the delimiters, in the order of the enum. */
+        fun Set<MarkdownMathDelimiter>.bits(): Int = sumOf { 1 shl it.ordinal }
     }
 }

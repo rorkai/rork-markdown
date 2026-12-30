@@ -47,7 +47,7 @@ use touch::PressedTask;
 /// Returns the functions that `CoreLibrary` declares for a document.
 pub fn functions() -> [NativeMethod; 29] {
     [
-        NativeMethod::new(c"documentCreate", c"()J", create as *const _),
+        NativeMethod::new(c"documentCreate", c"(I)J", create as *const _),
         NativeMethod::new(c"documentAppend", c"(J[B)I", append as *const _),
         NativeMethod::new(c"documentText", c"(J)[B", text::text as *const _),
         NativeMethod::new(c"documentSetText", c"(J[B)Z", text::set_text as *const _),
@@ -132,6 +132,8 @@ type Slot = Option<Document>;
 
 /// A Markdown text with its layout for the view that shows it.
 struct Document {
+    /// The delimiters that every parser of the text reads as math.
+    math: MathDelimiters,
     parser: Parser,
     /// Whether the text ends with a carriage return that the parser holds back, because a line feed
     /// can follow it.
@@ -187,9 +189,10 @@ struct CodeReach {
 }
 
 impl Document {
-    fn new() -> Self {
+    fn new(math: MathDelimiters) -> Self {
         Self {
-            parser: Parser::with_math(MathDelimiters::ALL),
+            math,
+            parser: Parser::with_math(math),
             holds_return: false,
             content: DocumentContent::new(),
             shown: None,
@@ -881,9 +884,34 @@ fn duration(nanoseconds: i64) -> Duration {
     Duration::from_nanos(nanoseconds.try_into().unwrap_or(0))
 }
 
-unsafe extern "system" fn create(environment: *mut RawEnvironment, _library: Reference) -> i64 {
+/// Creates a document, which reads the delimiters in `math` as [`math_delimiters`] describes.
+unsafe extern "system" fn create(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    math: i32,
+) -> i64 {
     // SAFETY: The virtual machine passes the environment of the thread.
-    unsafe { call(environment, |_| Ok(give::<Slot>(Some(Document::new())))) }
+    unsafe {
+        call(environment, |_| {
+            let document = Document::new(math_delimiters(math));
+            Ok(give::<Slot>(Some(document)))
+        })
+    }
+}
+
+/// Returns the delimiters whose bits are set, where each has a bit in the order of the enum
+/// `MarkdownMathDelimiter`.
+fn math_delimiters(bits: i32) -> MathDelimiters {
+    let delimiters = [
+        MathDelimiters::DOLLAR,
+        MathDelimiters::DOUBLE_DOLLAR,
+        MathDelimiters::PARENTHESES,
+        MathDelimiters::BRACKETS,
+        MathDelimiters::FENCE,
+    ];
+    let is_set = |(index, delimiter)| (bits >> index & 1 == 1).then_some(delimiter);
+    let chosen = delimiters.into_iter().enumerate().filter_map(is_set);
+    chosen.fold(MathDelimiters::default(), MathDelimiters::union)
 }
 
 /// Returns the offset of the text that the parser holds back from its start on, or -1 without any.

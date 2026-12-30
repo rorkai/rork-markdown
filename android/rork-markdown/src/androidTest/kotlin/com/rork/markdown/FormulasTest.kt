@@ -69,6 +69,36 @@ internal class FormulasTest {
         }
     }
 
+    /**
+     * The delimiters also apply to a text that takes the place of another one, whatever the app does
+     * with its set by then.
+     */
+    @Test
+    fun aDocumentReadsOnlyItsOwnDelimitersAsMath() = onMainThread {
+        val formulas =
+            mapOf(
+                MarkdownMathDelimiter.DOLLAR to "\$x\$",
+                MarkdownMathDelimiter.DOUBLE_DOLLAR to "\$\$\nx\n\$\$",
+                MarkdownMathDelimiter.PARENTHESES to "\\(x\\)",
+                MarkdownMathDelimiter.BRACKETS to "\\[\nx\n\\]",
+                MarkdownMathDelimiter.FENCE to "```math\nx\n```",
+            )
+        assertEquals(MarkdownMathDelimiter.ALL, formulas.keys)
+        for (delimiters in formulas.keys.map(::setOf) + setOf(emptySet())) {
+            for ((delimiter, formula) in formulas) {
+                MathFont.isExpected = false
+                val passed = delimiters.toMutableSet()
+                val document = MarkdownDocument(formula, passed)
+                passed += MarkdownMathDelimiter.ALL
+                assertEquals(delimiter in delimiters, MathFont.isExpected, "$delimiter in $delimiters")
+                document.text = "Text"
+                MathFont.isExpected = false
+                document.text = "New text\n\n$formula"
+                assertEquals(delimiter in delimiters, MathFont.isExpected, "$delimiter in $delimiters")
+            }
+        }
+    }
+
     /** Between the bar and the denominator, the underline would look like a second bar. */
     @Test
     fun theUnderlineOfAFractionLiesBelowItAndClearOfTheNextItem() = onMainThread {

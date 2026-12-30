@@ -306,7 +306,7 @@ $(FALLBACK_FONT):
 math-font: $(MATH_FONTS)
 
 android-assets: $(MATH_FONT)
-	mkdir -p "$(OUTPUT)" && cp $(MATH_FONT) NOTICE "$(OUTPUT)"
+	mkdir -p "$(OUTPUT)" && cp $(MATH_FONT) LICENSE NOTICE "$(OUTPUT)"
 
 math-references: $(MATH_FONTS)
 	PLAYWRIGHT_BROWSERS_PATH="$(PLAYWRIGHT_BROWSERS)" npx --yes playwright@$(PLAYWRIGHT_VERSION) install --only-shell webkit firefox chromium

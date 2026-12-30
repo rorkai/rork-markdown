@@ -19,6 +19,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.rork.markdown.InternalMarkdownApi
 import com.rork.markdown.MarkdownCodeHighlighter
 import com.rork.markdown.MarkdownDocument
+import com.rork.markdown.MarkdownMathDelimiter
 import com.rork.markdown.MarkdownView
 import com.rork.markdown.MarkdownStyle
 import kotlin.test.Test
@@ -99,6 +100,30 @@ internal class MarkdownTest {
             }
 
             screen.onScreen { isShown = false }
+            screen.waitUntil("The document stays open.") {
+                runCatching(document::finish).exceptionOrNull() is IllegalStateException
+            }
+        }
+    }
+
+    /** The set is a new one in each composition, and only one with other delimiters counts. */
+    @Test
+    fun onlyOtherMathDelimitersReadTheTextAgain() {
+        var other by mutableStateOf(MarkdownMathDelimiter.FENCE)
+        var style by mutableStateOf(MarkdownStyle.DEFAULT)
+        TestScreen {
+            Markdown("\$x\$", mathDelimiters = MarkdownMathDelimiter.ALL - other, style = style)
+        }.use { screen ->
+            val view = screen.views.single()
+            val document = screen.onScreen { view.document!! }
+            val larger = MarkdownStyle { text.size = 40f }
+            screen.onScreen { style = larger }
+            screen.waitUntil("The view keeps its style.") { view.style === larger }
+            assertSame(document, screen.onScreen { view.document })
+            screen.onScreen { other = MarkdownMathDelimiter.DOLLAR }
+            screen.waitUntil("The view keeps its document.") {
+                view.document !== document && view.document?.text == "\$x\$"
+            }
             screen.waitUntil("The document stays open.") {
                 runCatching(document::finish).exceptionOrNull() is IllegalStateException
             }

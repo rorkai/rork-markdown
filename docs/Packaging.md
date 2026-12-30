@@ -22,7 +22,7 @@ An app that adds the package by its URL never runs the script. A release therefo
 
 The AAR holds the core as `librork_markdown.so`, once each for arm64, 32-bit ARM and x86-64. Gradle runs `android/scripts/build-core.sh`, which builds the crate in `crates/rork-markdown-android` in Release and links it with the Android NDK. `android/gradle/libs.versions.toml` pins the NDK and the SDK's build tools. Gradle installs missing build tools, and `make check-android` installs a missing NDK. An app that adds the AAR needs neither Rust nor the NDK.
 
-The AAR also holds the font of formulas as an asset, which [Math.md](Math.md#the-math-font) describes. It adds 644,136 bytes to the AAR. `NOTICE` lies beside it, because the license of the font has to come with every copy.
+The AAR also holds the font of formulas as an asset, which [Math.md](Math.md#the-math-font) describes. It adds 644,136 bytes to the AAR. `LICENSE` and `NOTICE` lie beside it, because the licenses of the library, of the font and of the other code in the core have to come with every copy.
 
 The virtual machine calls `JNI_OnLoad` when it loads the library, and that function registers the others with the Kotlin object `CoreLibrary`. Nothing else is exported, so the Rust runtime of another library in the app never meets this one. R8, which shrinks and renames an app's code, must keep each registered function under its name, even one that the app never calls. The same holds for the functions of `CoreCallbacks`, which the core looks up by name while the library loads. Otherwise the library does not load. The AAR carries both rules from `consumer-rules.pro`.
 

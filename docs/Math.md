@@ -184,9 +184,17 @@ Markdown(reply)
 ```
 
 ```kotlin
-public enum class MathDelimiter { Dollar, DoubleDollar, Parentheses, Brackets, Fence }
+public enum class MarkdownMathDelimiter {
+    DOLLAR, DOUBLE_DOLLAR, PARENTHESES, BRACKETS, FENCE;
 
-markdownView.mathDelimiters = MathDelimiter.entries.toSet() - MathDelimiter.Dollar
+    public companion object {
+        public val ALL: Set<MarkdownMathDelimiter>
+    }
+}
+
+val document = MarkdownDocument(reply, MarkdownMathDelimiter.ALL - MarkdownMathDelimiter.DOLLAR)
+
+Markdown(reply, mathDelimiters = MarkdownMathDelimiter.ALL - MarkdownMathDelimiter.DOLLAR)
 ```
 
 ```ts
@@ -195,9 +203,9 @@ const renderer = new MarkdownRenderer({ mathDelimiters: ["double-dollar", "paren
 
 `MathDelimiters` in Rust is a small set type with the constants above, `union`, `difference`, `contains` and `|`. `Parser::new` keeps CommonMark's behavior, so the conformance checks run unchanged, and `MathDelimiters::default()` is the empty set. The C function takes the flags in the argument that `rmd_parser_create` already has, returns `RMD_UNSUPPORTED` for a bit it does not know, and keeps math off for `0`. Swift adds `MarkdownInlineElement.math`, so the color of inline formulas goes through `markdownTextAttributes(_:for:)` like that of the other kinds of text. A `MarkdownMathBlockStyle` sets the color, the padding, the background and the border of display formulas and the space below them, as a `MarkdownCodeBlockStyle` does for code blocks. A color that an app sets for formulas applies in quotes and links too, and without one a formula has the color of the text around it. Swift has no option for the math font yet. It will be a modifier, `markdownMathFont(named:)`, that names a font with a MATH table. Kotlin and the web name the same font and colors in their themes. The names follow each platform's guidelines in [Engineering.md](Engineering.md#public-api).
 
-A parser keeps its delimiters for its whole life, so a view whose set changes reads its text again from the start. An app that keeps a `MarkdownDocument` passes the set when it creates the document, and the view that shows it ignores the set of its environment.
+A parser keeps its delimiters for its whole life, so a view whose set changes reads its text again from the start. An app that keeps a `MarkdownDocument` passes the set when it creates the document, and the view that shows it ignores the set of its environment. On Android a view shows only documents, so it has no set of its own.
 
-Rust and the C ABI take the set and default to the empty one, because they hand math records to a caller that typesets them itself. Kotlin and the web gain their options once math typesets there. Wherever math typesets, the default is every delimiter, `.all` in Swift, every entry in Kotlin and every name on the web.
+Rust and the C ABI take the set and default to the empty one, because they hand math records to a caller that typesets them itself. The web gains its option once math typesets there. Wherever math typesets, the default is every delimiter, `.all` in Swift, `ALL` in Kotlin and every name on the web.
 
 | Replies, at 300 characters per second | Single `$` off | On, showing waiting text | On, as this design does |
 | --- | --- | --- | --- |
