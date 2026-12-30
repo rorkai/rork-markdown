@@ -992,3 +992,123 @@ private final class HostedTable {
         view.visibleCells.flatMap { surfaces(in: $0) }
     }
 }
+
+@MainActor
+@Test(
+    "A reader at the end of a table view with lines sees the row that replaces the last one",
+    arguments: [false, true]
+)
+func readerAtTheEndOfATableViewWithLinesSeesANewLastRow(measuresRowsAgain: Bool) async throws {
+    let table = try await TableWithLines(
+        texts: (0..<8).map { "Row \($0)\n\n" + paragraphs(6) },
+        measuresRowsAgain: measuresRowsAgain
+    )
+    let shown = try #require(table.view.visibleCells.last.flatMap { surfaces(in: $0).first })
+    try #require(shown.bounds.height > shown.intrinsicContentSize.height)
+
+    await table.replaceLastRow(with: "A short question")
+
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+}
+
+/// A table view with separator lines and a ``MarkdownView`` in each row, whose reader is at the end.
+///
+/// The rows size themselves, so UIKit makes them taller than their documents for the lines.
+@MainActor
+private final class TableWithLines: NSObject, UITableViewDataSource {
+    let view = UITableView(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+    private var documents: [MarkdownDocument]
+    private let window: UIWindow
+
+    /// Shows a text in each row.
+    ///
+    /// If `measuresRowsAgain` is `false`, a row keeps its first height.
+    init(texts: [String], measuresRowsAgain: Bool) async throws {
+        documents = texts.map { MarkdownDocument($0) }
+        window = try makeWindow()
+        super.init()
+        view.contentInsetAdjustmentBehavior = .never
+        view.selfSizingInvalidation = measuresRowsAgain ? .enabled : .disabled
+        view.register(Cell.self, forCellReuseIdentifier: "row")
+        view.dataSource = self
+        window.addSubview(view)
+        window.isHidden = false
+        for _ in 0..<3 {
+            view.scrollToRow(at: lastRow, at: .bottom, animated: false)
+            await settle()
+        }
+        try #require(end > 0 && abs(view.contentOffset.y - end) < 1)
+    }
+
+    /// The largest content offset at which the table view rests.
+    var end: CGFloat {
+        view.contentSize.height - view.bounds.height
+    }
+
+    /// Removes the last row and adds another one in a second update, before the table view lays out its
+    /// rows.
+    func replaceLastRow(with text: String) async {
+        let path = lastRow
+        documents.removeLast()
+        view.deleteRows(at: [path], with: .none)
+        documents.append(MarkdownDocument(text))
+        view.insertRows(at: [path], with: .none)
+        await settle()
+    }
+
+    private var lastRow: IndexPath {
+        IndexPath(row: documents.count - 1, section: 0)
+    }
+
+    /// Lays the window out before and after the documents on screen have their layouts, and lets the
+    /// views compare their heights with those of their rows at the next frame.
+    private func settle() async {
+        for _ in 0..<4 {
+            window.layoutIfNeeded()
+            for surface in view.visibleCells.flatMap({ surfaces(in: $0) }) {
+                await surface.layout?.waitForLayout()
+            }
+            await withCheckedContinuation { continuation in
+                NextFrame.main.schedule { continuation.resume() }
+            }
+        }
+        window.layoutIfNeeded()
+    }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        documents.count
+    }
+
+    func tableView(
+        _ tableView: UITableView,
+        cellForRowAt indexPath: IndexPath
+    ) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
+        (cell as? Cell)?.markdownView.document = documents[indexPath.row]
+        return cell
+    }
+
+    /// A cell whose view keeps to the edges of the content with Auto Layout.
+    private final class Cell: UITableViewCell {
+        let markdownView = MarkdownView()
+
+        override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+            super.init(style: style, reuseIdentifier: reuseIdentifier)
+            markdownView.preferredMaxLayoutWidth = 320
+            markdownView.frame = contentView.bounds
+            markdownView.translatesAutoresizingMaskIntoConstraints = false
+            contentView.addSubview(markdownView)
+            NSLayoutConstraint.activate([
+                markdownView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+                markdownView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+                markdownView.topAnchor.constraint(equalTo: contentView.topAnchor),
+                markdownView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            ])
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("The cell is created in code only.")
+        }
+    }
+}
