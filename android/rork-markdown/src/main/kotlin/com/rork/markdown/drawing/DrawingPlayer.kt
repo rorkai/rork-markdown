@@ -29,6 +29,7 @@ internal class DrawingPlayer(private val fonts: FontState, private val colors: D
                 RECTANGLE -> drawRectangle(drawing, canvas)
                 LINE -> drawLine(drawing, canvas)
                 UPRIGHT_LINES -> drawUprightLines(drawing, canvas)
+                MOVE -> canvas.translate(drawing.getFloat(), drawing.getFloat())
                 else -> error("The core drew something of the unknown kind $kind.")
             }
         }
@@ -95,5 +96,6 @@ internal class DrawingPlayer(private val fonts: FontState, private val colors: D
         const val RECTANGLE = 1
         const val LINE = 2
         const val UPRIGHT_LINES = 3
+        const val MOVE = 4
     }
 }

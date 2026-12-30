@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use rork_markdown_layout::attributed_text::StyledParagraphs;
+use rork_markdown_core::RecordKind;
 use rork_markdown_layout::block_text::{self, Bounds, ImageRequest, MeasuredLine};
 use rork_markdown_layout::content::TextElement;
 use rork_markdown_layout::document::{
@@ -14,19 +14,19 @@ use rork_markdown_layout::document::{
 use rork_markdown_layout::element_layout::{
     ElementHost, LaidOutElement, Simplification, TextSources,
 };
-use rork_markdown_layout::font_state::{ElementText, FormulaFonts};
-use rork_markdown_layout::fragment::{FragmentLines, LineStart, RowMetrics, TextRun};
+use rork_markdown_layout::font_state::FormulaFonts;
+use rork_markdown_layout::fragment::{FragmentLines, LineStart, RowMetrics};
 use rork_markdown_layout::math::TextFonts;
 use rork_markdown_layout::style::{FontTraits, LayoutStyle, StyleFont};
 use rork_markdown_layout::table::{TableColumns, TableMeasures};
-use rork_markdown_layout::typesetter::ParagraphStyle;
 
 use crate::Failure;
+use crate::code_header::{HeaderStyle, HeaderText, line_of};
 use crate::drawing::{self, Drawing};
 use crate::font_state::{FontState, FontStyle};
 use crate::formula::WideFormula;
 use crate::images::{Images, PlacedImage};
-use crate::style::{self, Sizes, TextSizes};
+use crate::style::{self, Color, Sizes, TextSizes};
 
 /// What the document keeps for an element that is laid out.
 #[derive(Clone)]
@@ -39,6 +39,8 @@ pub struct Fragment {
     pub formulas: Box<[WideFormula]>,
     /// The images that have boxes, in the order of the text.
     pub images: Box<[PlacedImage]>,
+    /// The row above the code whose first lines these are, or `None` for anything else.
+    pub code_header: Option<Box<HeaderText>>,
     /// Where the card that holds the element lies.
     pub card_insets: CardInsets,
     /// What the text gave up of its style, so that a selection finds the same text again.
@@ -81,6 +83,8 @@ pub struct Elements {
     /// The style of the elements in a quote, whose tables have the color of its text.
     quoted_style: LayoutStyle,
     document_style: Arc<DocumentStyle>,
+    /// The row above code, or `None` in a style without one.
+    code_header: Option<HeaderStyle>,
     style_fonts: StyleFonts,
     /// The columns of the table whose row was laid out last, which its rows share.
     columns: Option<Arc<TableColumns>>,
@@ -112,14 +116,21 @@ impl Elements {
         let mut font = |number: u32| {
             let font = style_font(fonts, sizes, number, FontTraits::default())?;
             found.push((number, FontTraits::default(), Some(font)));
-            Some(font.index())
+            Some(font)
         };
-        let digits = fonts.state.measure("0000", font(style::CODE)?);
+        let digits = fonts.state.measure("0000", font(style::CODE)?.index());
+        let code_header = if sizes.code_header.is_some() {
+            let size = sizes.font(style::CODE_HEADER).size;
+            Some(HeaderStyle::new(&font(style::CODE_HEADER)?, sizes, size))
+        } else {
+            None
+        };
+        let header = code_header.as_ref().map(|style| &style.header);
         let mut is_missing = false;
         let mut heights: Vec<(u16, f64)> = Vec::new();
         let code_tab_interval = digits.map_or(0.0, |line| line.width);
-        let [style, quoted_style] = sizes.layout_styles(code_tab_interval, |number| {
-            let font = font(number);
+        let [style, quoted_style] = sizes.layout_styles(code_tab_interval, header, |number| {
+            let font = font(number).map(|font| font.index());
             is_missing |= font.is_none();
             font.map_or(0.0, |font| {
                 let known = heights.iter().find(|known| known.0 == font).copied();
@@ -135,7 +146,8 @@ impl Elements {
             fonts: fonts.clone(),
             style,
             quoted_style,
-            document_style: sizes.document_style(),
+            document_style: sizes.document_style(header),
+            code_header,
             style_fonts: StyleFonts {
                 fonts: fonts.clone(),
                 sizes: sizes.clone(),
@@ -182,6 +194,11 @@ impl Elements {
 
     pub fn document_style(&self) -> Arc<DocumentStyle> {
         Arc::clone(&self.document_style)
+    }
+
+    /// Returns the row above code, or `None` in a style without one.
+    pub const fn code_header(&self) -> Option<&HeaderStyle> {
+        self.code_header.as_ref()
     }
 
     /// Takes over what a finished job found, so that the next rows of its table share their columns
@@ -271,28 +288,7 @@ fn math_font(fonts: &FontState, font: u16, size: f32) -> Option<u16> {
 /// Returns where the ink of a text lies from its start on the baseline, or no place when it has
 /// none.
 fn ink(fonts: &FontState, text: &str, font: u16) -> Bounds {
-    let text: Vec<u16> = text.encode_utf16().collect();
-    let end = u32::try_from(text.len()).unwrap_or(0);
-    let runs = [TextRun {
-        end,
-        font,
-        ..TextRun::default()
-    }];
-    let styles = [StyledParagraphs {
-        end,
-        style: ParagraphStyle {
-            width: f64::INFINITY,
-            ..ParagraphStyle::default()
-        },
-    }];
-    let input = ElementText {
-        text: &text,
-        runs: &runs,
-        styles: &styles,
-        ..ElementText::default()
-    };
-    let layout = fonts.state.layout_element(&input, &*fonts.fonts);
-    let fragment = layout.unwrap_or_default().fragment;
+    let fragment = line_of(fonts, text, font, Color::Text).1.fragment;
     let line = fragment.lines.first().copied().unwrap_or_default();
     let (Some((top, bottom)), Some((left, right))) = (line.ink, fragment.glyph_ink.drawn) else {
         return Bounds::default();
@@ -462,8 +458,17 @@ impl ElementHost for Elements {
             line_starts = layout.fragment.line_starts().collect();
             targets = TouchTargets::from_layout(&text, &layout);
         }
+        let insets = &element.block.card_insets;
+        let is_code =
+            element.element.records.first().map(|root| root.kind) == Some(RecordKind::Code);
+        let header = self.code_header.filter(|_| is_code && element.index == 0);
+        let code_header = header.map(|style| {
+            let width = element.block.width - insets.left() - insets.right();
+            Box::new(style.text(element.element, &self.fonts, self.sizes(), width))
+        });
         Fragment {
             drawing,
+            code_header,
             columns: table.map(|table| self.shared_columns(table.columns())),
             formulas,
             images,

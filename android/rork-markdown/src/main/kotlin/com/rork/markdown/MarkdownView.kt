@@ -102,14 +102,19 @@ import kotlin.math.min
  * needs a canvas without hardware acceleration, such as that of a bitmap.
  *
  * The colors come from the Android theme of the view's context, in which `textColorPrimary` colors
- * the text, `textColorSecondary` quotes and the markers of lists, and `textColorLink` links. Links
- * are also underlined, as in a `TextView`, because many themes give them a color close to that of
- * the text. The body text has 16 sp and follows the text size and the bold text that the reader
- * chose in the settings. An app sets colors, sizes and spacing of its own with a [style].
+ * the text, `textColorSecondary` quotes, the markers of lists and the row above code, and
+ * `textColorLink` links. Links are also underlined, as in a `TextView`, because many themes give
+ * them a color close to that of the text. The body text has 16 sp and follows the text size and the
+ * bold text that the reader chose in the settings. An app sets colors, sizes and spacing of its own
+ * with a [style].
  *
  * A tap on a link opens its address, and [setOnLinkClickListener] lets an app do something else. The
  * boxes of tasks such as `- [ ] Buy milk` react to a tap once the app sets a listener with
  * [setOnTaskClickListener], and images without a link with [setOnImageClickListener].
+ *
+ * The row above a block of code names its language, such as "JavaScript" for `js`, and has a button
+ * that copies the code. After a tap, the button shows a check mark for a while. A style leaves the
+ * row out when [MarkdownStyle.CodeBlockStyle.isHeaderVisible] is `false` in it.
  *
  * A reader selects text with a long press or a double tap and copies it with its formatting, as in
  * a `TextView`. An app turns that off with [isTextSelectable].
@@ -136,7 +141,7 @@ public class MarkdownView @JvmOverloads constructor(
 ) : View(context, attrs, defStyleAttr, defStyleRes) {
     /** The settings of the reader that the sizes, the fonts and the colors depend on. */
     private var settings = Configuration(resources.configuration)
-    private var sizes = DocumentStyle(resources, MarkdownStyle.DEFAULT)
+    private var sizes = DocumentStyle(resources, MarkdownStyle.DEFAULT, isRightToLeft = false)
     internal var renderer: DocumentRenderer? = null
         private set
 
@@ -229,6 +234,7 @@ public class MarkdownView @JvmOverloads constructor(
             if (isAttachedToWindow) field?.earlierStart = null
             cardScroll.reset()
             textTaps.leave()
+            textTaps.startOver()
             documentImages.clear()
             textSelection.leave()
             textSelection.clear()
@@ -339,11 +345,12 @@ public class MarkdownView @JvmOverloads constructor(
     }
 
     /**
-     * Whether the reader can select and copy the text, which is `true` at first.
+     * Whether the reader can select text and copy the selection, which is `true` at first.
      *
      * The view then takes every touch on the text to wait for a long press, so a click listener on
-     * a view around it does not run. With `false`, only touches on links and on the images and the
-     * boxes of tasks that have a listener stay in the view.
+     * a view around it does not run. With `false`, only touches on links, on the buttons above code
+     * and on the images and the boxes of tasks that have a listener stay in the view. The buttons
+     * copy code either way.
      */
     public var isTextSelectable: Boolean
         get() = textSelection.isEnabled
@@ -602,6 +609,7 @@ public class MarkdownView @JvmOverloads constructor(
         val drawHighlight = { target: Canvas ->
             textSelection.draw(target)
             textTaps.draw(target)
+            textTaps.codeButtons.drawPressed(picture ?: renderer.recorded, target)
         }
         if (picture != null) {
             renderer.drawGlyphs(core, document.cardOffsets, picture, canvas, drawHighlight)
@@ -614,6 +622,7 @@ public class MarkdownView @JvmOverloads constructor(
             if (isUnfinished) postInvalidateOnAnimation()
             cardScroll.drawBar(offsets, core.height, canvas)
         }
+        textTaps.codeButtons.draw(picture ?: renderer.recorded, renderer.player, canvas)
         documentImages.draw(core, canvas, textTaps::markOf)
         canvas.restoreToCount(save)
     }
@@ -720,7 +729,7 @@ public class MarkdownView @JvmOverloads constructor(
     override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean =
         textSelection.onKeyPreIme(keyCode, event) || super.onKeyPreIme(keyCode, event)
 
-    /** Shows a hand while a mouse is over a link or a box that reacts, and a bar over other text. */
+    /** Shows a hand while a mouse is over a link or the like that reacts, and a bar over other text. */
     override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): PointerIcon? {
         val type =
             when {
@@ -806,6 +815,7 @@ public class MarkdownView @JvmOverloads constructor(
      */
     internal fun startOver() {
         cardScroll.reset()
+        textTaps.startOver()
         textSelection.leave()
         textNodes?.startOver()
         documentImages.startOver()
@@ -862,6 +872,12 @@ public class MarkdownView @JvmOverloads constructor(
         super.onDetachedFromWindow()
     }
 
+    /** Turns the rows above code around when the layout goes from right to left. */
+    override fun onRtlPropertiesChanged(layoutDirection: Int) {
+        super.onRtlPropertiesChanged(layoutDirection)
+        if (sizes.isRightToLeft != (layoutDirection == LAYOUT_DIRECTION_RTL)) followStyle()
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration?) {
         super.onConfigurationChanged(newConfig)
         readSettings()
@@ -892,7 +908,8 @@ public class MarkdownView @JvmOverloads constructor(
     /** Shows the document in the colors of now, and lays it out again when its sizes changed. */
     private fun followStyle() {
         val shown = sizes
-        sizes = DocumentStyle(resources, style)
+        val isRightToLeft = layoutDirection == LAYOUT_DIRECTION_RTL
+        sizes = DocumentStyle(resources, style, isRightToLeft)
         if (fonts != null && sizes.numbers.contentEquals(shown.numbers)) {
             renderer = null
             invalidate()

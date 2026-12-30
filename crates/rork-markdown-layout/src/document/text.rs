@@ -579,7 +579,9 @@ impl<'a, T> DocumentText<'a, T> {
     /// Returns the fragment whose box or ink holds a height, or the closest one, and `None` for a
     /// point that is not finite, whose search would never end.
     ///
-    /// The markers beside a card count only for a point beside the card.
+    /// For a point on the card of a block, only the text of that block counts. The row above some code
+    /// can be closer to the text above the card. The markers beside a card count only for a point
+    /// beside the card.
     fn closest_fragment(&self, x: f64, y: f64) -> Option<FragmentPlace<'a, T>> {
         if !x.is_finite() || !y.is_finite() {
             return None;
@@ -588,13 +590,19 @@ impl<'a, T> DocumentText<'a, T> {
             let (top, bottom) = vertical_extent(place.top, &place.fragment.metrics);
             (top - y).max(y - bottom).max(0.0)
         };
-        let is_on_card = self.cards.iter().any(|card| card.frame.contains(x, y));
+        let mut under = self.cards.iter().filter(|card| card.frame.contains(x, y));
+        let is_on_card = under.clone().next().is_some();
+        let block = under.find_map(|card| match card.content {
+            CardContent::Block(block) => Some(block),
+            CardContent::Line { .. } => None,
+        });
         let mut reach = FIRST_REACH;
         loop {
             let heights = y - reach..y + reach;
             let mut closest: Option<FragmentPlace<'a, T>> = None;
             for place in self.document.fragments_drawing_in(heights) {
-                if place.is_marker && is_on_card {
+                let is_beside = block.is_some_and(|block| block != place.id.block);
+                if is_beside || (place.is_marker && is_on_card) {
                     continue;
                 }
                 let is_closer = closest.as_ref().is_none_or(|upper| {

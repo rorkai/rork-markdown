@@ -41,7 +41,7 @@ internal class MarkdownViewTest {
         val named = setOf(Color.BLUE, Color.RED, Color.GREEN)
 
         assertEquals(setOf(Color.BLUE), colorsOf("Text") intersect named)
-        assertEquals(setOf(Color.BLUE), colorsOf("```\ncode\n```") intersect named)
+        assertEquals(setOf(Color.BLUE, Color.RED), colorsOf("```\ncode\n```") intersect named)
         assertEquals(setOf(Color.RED), colorsOf("> Quote") intersect named)
         assertEquals(setOf(Color.GREEN), colorsOf("[Link](https://example.com)") intersect named)
         assertEquals(setOf(Color.BLUE, Color.RED), colorsOf("- Item") intersect named)

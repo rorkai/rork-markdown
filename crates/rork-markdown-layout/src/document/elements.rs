@@ -197,10 +197,7 @@ impl Elements {
 
     /// Returns the word that names the language of a code block.
     pub(super) fn code_language(&self) -> Option<&str> {
-        let root = self.root().filter(|root| root.kind == RecordKind::Code)?;
-        let info = self.items.first()?.string(root.values[0])?;
-        let word = info.split(char::is_whitespace).next()?;
-        (!word.is_empty()).then_some(word)
+        self.items.first()?.code_language()
     }
 
     /// Returns the index of the line of a code block that holds the record at an index in the block.

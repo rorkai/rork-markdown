@@ -14,8 +14,15 @@ import kotlin.math.roundToInt
  * pixels (dp). Distances between texts grow with the size of the body text. Every distance ends up
  * as a whole number of pixels, so that lines and shapes lie on pixels. A distance that an app sets
  * grows, or stays, like the one that it replaces.
+ *
+ * @property isRightToLeft Whether the view has a layout from right to left, which turns the row above
+ *   code around.
  */
-internal class DocumentStyle(resources: Resources, style: MarkdownStyle) {
+internal class DocumentStyle(
+    resources: Resources,
+    style: MarkdownStyle,
+    val isRightToLeft: Boolean,
+) {
     /**
      * The look of a text, with the number of its typeface in [Typefaces] and the line height as a
      * multiple of the size.
@@ -47,7 +54,8 @@ internal class DocumentStyle(resources: Resources, style: MarkdownStyle) {
             thematicBreak() +
             settings.weight(BOLD).toFloat() +
             blockSpacing +
-            density
+            density +
+            flag(isRightToLeft)
 
     private fun headings(): FloatArray {
         val defaults =
@@ -73,7 +81,17 @@ internal class DocumentStyle(resources: Resources, style: MarkdownStyle) {
         return numbers(text(code, Text(Typefaces.MONOSPACE, 14f, REGULAR, 1.43f))) +
             block(code.blockSpacing, vertical, horizontal, vertical) +
             line(code.cornerRadius ?: 16f) +
-            line(code.borderWidth ?: 1f)
+            line(code.borderWidth ?: 1f) +
+            codeHeader()
+    }
+
+    private fun codeHeader(): FloatArray {
+        val code = parts.codeBlock
+        val typeface = code.headerTypeface?.let(Typefaces::numberOf) ?: body.typeface
+        val name = Text(typeface, code.headerSize ?: 13f, code.headerWeight ?: MEDIUM, 1.5f)
+        return flag(code.isHeaderVisible ?: true) +
+            numbers(name) +
+            line(code.headerBorderWidth ?: code.borderWidth ?: 1f)
     }
 
     private fun codeSpan(): FloatArray {
@@ -188,6 +206,7 @@ internal class DocumentStyle(resources: Resources, style: MarkdownStyle) {
 
     private companion object {
         const val REGULAR = 400
+        const val MEDIUM = 500
         const val SEMIBOLD = 600
         const val BOLD = 700
 

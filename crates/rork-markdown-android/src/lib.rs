@@ -16,6 +16,8 @@ mod callbacks;
 #[cfg(target_os = "android")]
 mod card;
 #[cfg(target_os = "android")]
+mod code_header;
+#[cfg(target_os = "android")]
 mod document;
 #[cfg(target_os = "android")]
 mod drawing;
@@ -77,6 +79,7 @@ unsafe extern "system" fn JNI_OnLoad(machine: *mut VirtualMachine, _reserved: *m
             environment.register(CORE_LIBRARY, &font_state::functions())?;
             environment.register(CORE_LIBRARY, &document::functions())?;
             environment.register(CORE_LIBRARY, &document::accessibility::functions())?;
+            environment.register(CORE_LIBRARY, &document::code::functions())?;
             environment.register(CORE_LIBRARY, &document::images::functions())?;
             environment.register(CORE_LIBRARY, &document::selection::functions())?;
             environment.register(CORE_LIBRARY, &job::functions())?;

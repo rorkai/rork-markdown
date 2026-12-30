@@ -451,10 +451,15 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         if (isSelecting) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
 
-    /** Selects a unit of the text under the press, from which the rest of the touch goes on. */
+    /**
+     * Selects a unit of the text under the press, from which the rest of the touch goes on.
+     *
+     * A press on the button above some code selects nothing.
+     */
     private fun start(unit: SelectionUnit, isMouse: Boolean) {
         val core = core ?: return
         val (x, y) = textPoint(pressX, pressY)
+        if (core.codeButtonAt(x, y) != null) return
         val hasText = core.select(x, y, unit, view.scrolledCards())
         if (!hasText && unit != SelectionUnit.CHARACTER) return
         isFromMouse = isMouse
