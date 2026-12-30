@@ -33,6 +33,7 @@ import com.rork.markdown.frames.FirstLayoutTime
 import com.rork.markdown.frames.ListRows
 import com.rork.markdown.frames.ReaderPlace
 import com.rork.markdown.frames.ScrollAnchor
+import com.rork.markdown.frames.ScrollingLayout
 import com.rork.markdown.frames.SkippedFrames
 import com.rork.markdown.images.DocumentImages
 import com.rork.markdown.images.LoadedImage
@@ -72,8 +73,8 @@ import kotlin.math.min
  * When text gets another height, the view moves the scrolling view around it, so that the line at
  * the top of the screen keeps its place. This works in a `ScrollView`, a `NestedScrollView`, a
  * `ListView`, and a `RecyclerView` with a `LinearLayoutManager`. A reader at the very top stays
- * there, and an app that scrolls at the same time wins. In a scrolling layout of Jetpack Compose
- * this does not work yet, so the text can jump there.
+ * there, and an app that scrolls at the same time wins. A scrolling layout of Jetpack Compose is no
+ * view, so there only the composable of this library does the same, with the state of the layout.
  *
  * New text at the end moves nothing, so a reader at the end does not see it before they scroll. A
  * `RecyclerView` can start at its end instead, with `stackFromEnd` or `reverseLayout`. A reader at
@@ -197,6 +198,9 @@ public class MarkdownView @JvmOverloads constructor(
      */
     private var placeBeforeLayout: ReaderPlace? = null
 
+    /** How many frames in a row asked a layout of Compose to scroll to the line of the reader. */
+    private var framesToReader = 0
+
     /** The revision of the layout and the top of the text that the view last asked to draw. */
     private var shownRevision = -1L
     private var shownTop = 0
@@ -232,7 +236,10 @@ public class MarkdownView @JvmOverloads constructor(
             checkMainThread()
             if (value === field) return
             value?.core?.requireOpen()
-            if (isAttachedToWindow) field?.earlierStart = null
+            if (isAttachedToWindow) {
+                val start = if (isActivityReplaced()) scrollAnchor.startInLayout() else null
+                field?.earlierStart = start
+            }
             cardScroll.reset()
             textTaps.leave()
             textTaps.startOver()
@@ -332,6 +339,26 @@ public class MarkdownView @JvmOverloads constructor(
         set(value) {
             checkMainThread()
             textTaps.linkOpener = value
+        }
+
+    /**
+     * The scrolling layout around the view when that is no view itself, or `null` otherwise.
+     *
+     * The view keeps the text on the screen in its place with it, as with a view that scrolls.
+     *
+     * @suppress
+     */
+    @InternalMarkdownApi
+    @get:JvmSynthetic
+    @set:JvmSynthetic
+    public var scrollingLayout: ScrollingLayout?
+        get() = scrollAnchor.layout
+        set(value) {
+            checkMainThread()
+            if (value === scrollAnchor.layout) return
+            scrollAnchor.reset()
+            scrollAnchor.layout = value
+            requestLayout()
         }
 
     /**
@@ -532,10 +559,15 @@ public class MarkdownView @JvmOverloads constructor(
         textWidth = contentWidth(width)
         val hasNewWidth = isAttachedToWindow && textWidth != laidOutWidth
         if (hasNewWidth && document?.earlierStart == null) {
-            placeBeforeLayout = scrollAnchor.scrollingParent()?.let(::readerPlace)
+            if (scrollAnchor.isInLayout) {
+                document?.earlierStart = scrollAnchor.startInLayout()
+            } else {
+                placeBeforeLayout = scrollAnchor.scrollingParent()?.let(::readerPlace)
+            }
         }
         val isReturning = hasNewWidth && placeBeforeLayout != null
         textHeight = measureText(textWidth) - if (isReturning) 0 else scrollAnchor.onMeasure()
+        textHeight = max(textHeight, heightToKeep())
         val height = textHeight + paddingTop + paddingBottom
         setMeasuredDimension(
             width,
@@ -568,6 +600,20 @@ public class MarkdownView @JvmOverloads constructor(
             textWidth = width
             textHeight = core.height - scrollAnchor.shift
         }
+        scrollAnchor.finishMove()
+        if (document.earlierStart != null) scrollAnchor.acceptEnd()
+    }
+
+    /**
+     * Returns the height that keeps the view in a list of Compose until that scrolls to the line of
+     * the reader, or 0.
+     *
+     * The list first shows the offset that it had at the earlier width. If the text is so much
+     * shorter now that it ends above that, the list would drop the view before its first frame.
+     */
+    private fun heightToKeep(): Int {
+        val start = document?.earlierStart ?: return 0
+        return if (scrollAnchor.layoutId == null || framesToReader > 0) 0 else 1 - start
     }
 
     /**
@@ -583,7 +629,7 @@ public class MarkdownView @JvmOverloads constructor(
     internal fun prepareFrame(): Boolean {
         val isLeftOut = skipsFrame
         skipsFrame = false
-        if (document == null || !isShown || contentWidth(width) <= 0) {
+        if (document == null || !isShown || !scrollAnchor.isPlaced || contentWidth(width) <= 0) {
             textSelection.follow(null)
             return true
         }
@@ -591,16 +637,19 @@ public class MarkdownView @JvmOverloads constructor(
         val document = document ?: return true
         if (!isShown) return true
         if (isLeftOut) return false
+        scrollAnchor.findLayout()
+        if (scrollAnchor.isInLayout && !returnInLayout()) return true
         document.earlierStart = null
         placeBeforeLayout = null
         val core = document.core
         val fits = layoutVisibleText(core)
+        scrollAnchor.moveLayout()
         drawChanges(core)
         followWindow(core)
         core.startJob()
         if (drawsText) documentImages.follow(core, windowHeights())
         if (this.document === document) textSelection.follow(drawnHeights())
-        return fits || !SkippedFrames.skip(this)
+        return fits || scrollAnchor.isInLayout || !SkippedFrames.skip(this)
     }
 
     /**
@@ -879,6 +928,9 @@ public class MarkdownView @JvmOverloads constructor(
                 val isPushedOut = isInLayout && scrollAnchor.hasNewListWidth
                 earlierStart = if (isPushedOut) scrollAnchor.latestStart() else null
                 wasAtEnd = false
+            } else if (earlierStart == null && scrollAnchor.isInLayout) {
+                earlierStart = scrollAnchor.startInLayout()
+                wasAtEnd = false
             } else if (earlierStart == null) {
                 val place = scrollAnchor.scrollingParent()?.let(::readerPlace)
                 earlierStart = place?.start
@@ -970,6 +1022,10 @@ public class MarkdownView @JvmOverloads constructor(
      * bring back a line, and then another text still waits for its place.
      */
     private fun comesLater(): Boolean {
+        if (scrollAnchor.layoutId != null) {
+            return scrollAnchor.hasEarlierContent &&
+                viewsInLayout().none { it.document?.earlierStart != null }
+        }
         if (scrollAnchor.scrollView() != null) return true
         val list = scrollAnchor.container() ?: return false
         if (list is FrameLayout || !list.isLaidOut) return false
@@ -1022,8 +1078,11 @@ public class MarkdownView @JvmOverloads constructor(
      *
      * After a turn or at another width, a list that starts at its end can bring back only its lowest
      * rows. A text above them comes in once the list moves, and then decides in their place.
+     *
+     * A layout of Compose cannot move before the frame, so [returnInLayout] does this there.
      */
     private fun finishLayout() {
+        if (scrollAnchor.layoutId != null && document?.earlierStart != null) return
         if (!scrollAnchor.hasNewHeight && document?.earlierStart == null) {
             scrollAnchor.finishLayout()
             return
@@ -1172,6 +1231,62 @@ public class MarkdownView @JvmOverloads constructor(
     }
 
     /**
+     * Asks a layout of Compose to scroll to the line that the reader saw at the earlier width.
+     *
+     * Compose lays out while it draws the frame, so only the next frame shows whether the line is at
+     * its place. Until then the core keeps the character that the reader read from, because the
+     * next turn starts from it. The text gets its exact heights around that line first, and the
+     * frame is therefore right unless the layout ends before it.
+     *
+     * The topmost text that the reader saw decides, as in [finishLayout]. If the app or the reader
+     * scrolls before the line is there, the text stays where they went.
+     *
+     * @return Whether the text shows from its place now.
+     */
+    private fun returnInLayout(): Boolean {
+        val document = document ?: return true
+        val start = document.earlierStart ?: return true
+        val waiting =
+            (viewsInLayout() + this).filter {
+                it.document?.earlierStart != null && it.isShown && it.scrollAnchor.isPlaced
+            }
+        val topmost = waiting.minBy { it.document?.earlierStart!! }
+        for (other in waiting) if (other !== topmost) other.document?.earlierStart = null
+        if (topmost !== this) return true
+        val core = document.core
+        measureNewDocument(core)
+        if (scrollAnchor.isMovedAway) {
+            framesToReader = 0
+            return true
+        }
+        do {
+            val revision = core.revision
+            core.setVisibleArea(core.readerTop, rootView.height)
+            FirstLayoutTime.use(core::layoutVisible)
+            followReader(core)
+        } while (core.revision != revision)
+        val line = if (start <= 0) core.readerTop + textTop else -start
+        val isWhole = height == core.height + paddingTop + paddingBottom
+        framesToReader += 1
+        if (isWhole && scrollAnchor.isAt(line) || framesToReader > MOST_FRAMES_TO_READER) {
+            framesToReader = 0
+            return true
+        }
+        requestLayout()
+        scrollAnchor.scrollLayoutTo(line)
+        drawChanges(core)
+        invalidate()
+        return false
+    }
+
+    /** Returns the other views in the same scrolling layout of Compose. */
+    private fun viewsInLayout(): List<MarkdownView> {
+        val id = scrollAnchor.layoutId ?: return emptyList()
+        val root = rootView as? ViewGroup ?: return emptyList()
+        return markdownViews(root).filter { it !== this && it.scrollAnchor.layoutId === id }
+    }
+
+    /**
      * Returns how much higher the next layout makes this text and those below it in a list.
      *
      * A list that starts at its end keeps the lower edge of its rows, so that layout moves the text
@@ -1246,7 +1361,12 @@ public class MarkdownView @JvmOverloads constructor(
         if (!isNew || !followsText) return false
         if (visible.bottom < textTop + core.height) return false
         if (visible.top > textTop) return true
-        val views = scrollAnchor.scrollingParent()?.let(::markdownViews).orEmpty()
+        val views =
+            if (scrollAnchor.isInLayout) {
+                viewsInLayout()
+            } else {
+                scrollAnchor.scrollingParent()?.let(::markdownViews).orEmpty()
+            }
         return views.any { it.scrollAnchor.wasShown && scrollAnchor.isAbove(it.scrollAnchor) }
     }
 
@@ -1378,5 +1498,8 @@ public class MarkdownView @JvmOverloads constructor(
 
         /** The most times that a list moves in one layout, because each move can bring in rows. */
         const val MOST_LIST_PASSES = 4
+
+        /** The most frames in a row that ask a layout of Compose to scroll to the reader's line. */
+        const val MOST_FRAMES_TO_READER = 4
     }
 }

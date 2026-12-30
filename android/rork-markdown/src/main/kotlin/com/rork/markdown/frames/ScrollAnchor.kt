@@ -7,6 +7,7 @@ import android.view.animation.AnimationUtils
 import android.widget.AbsListView
 import android.widget.FrameLayout
 import android.widget.ScrollView
+import com.rork.markdown.InternalMarkdownApi
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -21,7 +22,11 @@ import kotlin.math.max
  *
  * A finger that never rests can put this off, but the distance stays small. It is the error of the
  * estimated heights above the reader, and each of them becomes exact only once.
+ *
+ * A [layout] of Compose moves in the next frame instead, because it can do that during a fling. It
+ * lays out while the window draws, so the views and its place change together.
  */
+@OptIn(InternalMarkdownApi::class)
 internal class ScrollAnchor(private val view: View) {
     /**
      * How far above its place in the view the text is drawn, in pixels.
@@ -47,6 +52,40 @@ internal class ScrollAnchor(private val view: View) {
 
     /** The part of [shift] that the view got as height in the latest layout, or 0. */
     private var addedHeight = 0
+
+    /** The scrolling layout around the view, or `null` when only views can scroll it. */
+    var layout: ScrollingLayout? = null
+        set(value) {
+            field = value
+            layoutTop = null
+            notedPosition = value?.position
+        }
+
+    /** What the texts in the same [layout] have in common, or `null` without one. */
+    val layoutId: Any?
+        get() = layout?.id
+
+    /** The position that the [layout] has unless the app or the reader moves it. */
+    private var notedPosition: Any? = null
+
+    /** Whether the app or the reader moved the [layout] since the text last looked. */
+    val isMovedAway: Boolean
+        get() = notedPosition?.let { layout?.isMovedFrom(it) } == true
+
+    /** Whether the [layout] showed content before the text of this view. */
+    val hasEarlierContent: Boolean
+        get() = layout?.hasContent == true
+
+    /** Whether the view shows at its place, which the [layout] may not have given it yet. */
+    val isPlaced: Boolean
+        get() = layout?.isPlaced != false
+
+    /** Where the reader reads from in the window, as the [layout] said in the latest frame. */
+    private var layoutTop: Int? = null
+
+    /** Whether the [layout] scrolls the text, and not a view. */
+    val isInLayout: Boolean
+        get() = layoutTop != null
 
     /**
      * Where the view was in its scrolling view at the latest [noteReader], or `null` once it is
@@ -93,6 +132,10 @@ internal class ScrollAnchor(private val view: View) {
     fun add(distance: Int) {
         if (!view.isAttachedToWindow) return
         shift += distance
+        if (isInLayout) {
+            if (distance != 0) view.postInvalidateOnAnimation()
+            return
+        }
         if (shift == 0 || isWaiting || getsHeight) return
         restingFrames = 0
         latestTop = top()
@@ -115,7 +158,8 @@ internal class ScrollAnchor(private val view: View) {
     /** Returns whether the view moved by a screen or more since the latest frame that showed it. */
     fun hasJumped(): Boolean {
         val place = shownPlace ?: return false
-        return abs(top() - place) >= (scrollingParent()?.height ?: Int.MAX_VALUE)
+        val height = if (isInLayout) layout?.height else scrollingParent()?.height
+        return abs(top() - place) >= (height ?: Int.MAX_VALUE)
     }
 
     /** Moves the text up to the reader when there would be empty room above it. */
@@ -140,6 +184,7 @@ internal class ScrollAnchor(private val view: View) {
     fun meetStart(readerTop: Int): Boolean {
         val top = readerTop - view.paddingTop
         followJump(top)
+        if (isInLayout) return false
         val lacksText = shift > 0 && readerTop == 0
         val showsRoom = shift < 0 && top < -shift
         if (getsHeight || !lacksText && !showsRoom) return getsHeight
@@ -174,10 +219,15 @@ internal class ScrollAnchor(private val view: View) {
     fun noteReader(top: Int) {
         followJump(top)
         if (!getsHeight) closeRoom(top)
+        shownSince = shownSince ?: AnimationUtils.currentAnimationTimeMillis()
+        if (isInLayout) {
+            notedPlace = contentTop()
+            notedInset = layoutTop
+            return
+        }
         val parent = scrollingParent()
         notedPlace = parent?.let(::contentTopIn)
         notedInset = parent?.let(::insetOf)
-        shownSince = shownSince ?: AnimationUtils.currentAnimationTimeMillis()
     }
 
     /**
@@ -224,8 +274,71 @@ internal class ScrollAnchor(private val view: View) {
         shift = 0
     }
 
+    /**
+     * Accepts the position that the [layout] has in this pass, unless somebody moved it there.
+     *
+     * The layout can come to its new end when its content becomes shorter. That shows only in the
+     * pass itself, because the texts can move the layout away from there before the next frame.
+     */
+    fun acceptEnd() {
+        if (!isMovedAway) notedPosition = layout?.position
+    }
+
+    /** Asks the [layout] where it is, for the frame that the view prepares now. */
+    fun findLayout() {
+        layoutTop = layout?.readerTop()
+    }
+
+    /**
+     * Asks the [layout] to move by the distance, in the same pass in which the view gets its height.
+     *
+     * At the end of its content, the layout may not go as far as the text becomes longer. The rest of
+     * the distance then stays until the reader makes room for it. If the app sent the layout to
+     * another place since the latest frame, that place counts, and the layout does not move.
+     */
+    fun moveLayout() {
+        val layout = layout?.takeIf { isInLayout } ?: return
+        val distance = shift - addedHeight
+        if (distance != 0) {
+            val isSentAway = isMovedAway && layout.isAtExactPlace
+            val part = if (isSentAway) distance else layout.roomFor(distance)
+            if (part != 0) {
+                addedHeight += part
+                view.requestLayout()
+                if (!isSentAway) layout.scrollBy(part)
+            }
+        }
+        notedPosition = layout.position
+    }
+
+    /** Ends the part of the distance that the view got as height when the [layout] moved. */
+    fun finishMove() {
+        if (!isInLayout) return
+        shift -= addedHeight
+        addedHeight = 0
+    }
+
+    /**
+     * Returns how many pixels the view started below where the reader reads from in the frame before,
+     * or `null` when they do not need it to find the same line at another width.
+     *
+     * That is so for a text that did not show, and at the very top of the [layout].
+     */
+    fun startInLayout(): Int? =
+        latestStart()?.takeIf { it + view.height > 0 && layout?.canScrollUp == true }
+
+    /** Asks the [layout] to scroll until a height of the view is where the reader reads from. */
+    fun scrollLayoutTo(height: Int) {
+        layout?.scrollTo(height)
+        notedPosition = layout?.position
+    }
+
+    /** Returns whether a height of the view is where the reader reads from in the [layout]. */
+    fun isAt(height: Int): Boolean = layoutTop == contentTop() + height
+
     /** Returns how much shorter than its text the view is in the layout that measures it now. */
     fun onMeasure(): Int {
+        if (isInLayout) return shift - addedHeight
         if (getsHeight || wasShown) {
             before = before ?: Before(topIn(scrollingParent()), view.height)
         }
@@ -335,6 +448,7 @@ internal class ScrollAnchor(private val view: View) {
 
     /** Returns whether a view that is not on the screen lies above what the reader sees. */
     fun isAboveScreen(): Boolean {
+        layoutTop?.let { return top() < it }
         val parent = scrollingParent() ?: return false
         return topIn(parent) < 0
     }
@@ -353,7 +467,7 @@ internal class ScrollAnchor(private val view: View) {
      */
     private fun onFrame() {
         isWaiting = false
-        if (getsHeight) return
+        if (getsHeight || isInLayout) return
         val isVisible = view.getLocalVisibleRect(visible)
         val meetsStart = isVisible && meetStart(readerTop(visible.top))
         if (shift == 0) return
@@ -381,6 +495,7 @@ internal class ScrollAnchor(private val view: View) {
      * a bar then, such as the status bar, which is what the app keeps the padding free for.
      */
     fun readerTop(visibleTop: Int): Int {
+        layoutTop?.let { return max(visibleTop, it - contentTop()) }
         val parent = scrollingParent() ?: return visibleTop
         return max(visibleTop, insetOf(parent) - contentTopIn(parent))
     }
@@ -419,6 +534,9 @@ internal class ScrollAnchor(private val view: View) {
         view.getLocationInWindow(place)
         return place[1]
     }
+
+    /** Returns the top of what the view shows in its window, because an app can scroll it itself. */
+    private fun contentTop(): Int = top() - view.scrollY
 
     /**
      * Returns the nearest view around the text that scrolls up or down, or `null` without any.

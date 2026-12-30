@@ -122,7 +122,7 @@ internal class MarkdownTest {
                 }
             }
             assertTrue(shownBy.values.any { it.size > 1 }, "Each row has a view of its own.")
-            val shown = screen.views.map { screen.onScreen { it.document } }
+            val shown = screen.onScreen { screen.views.map { it.document } }
             assertEquals(shown.size, shown.filterNotNull().toSet().size)
             screen.onScreen { state.requestScrollToItem(0) }
             screen.waitUntil("The first row does not come back.") { screen.shows(documents[0]) }
