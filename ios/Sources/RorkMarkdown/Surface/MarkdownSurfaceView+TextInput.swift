@@ -257,28 +257,22 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         return layout.caretRect(at: start, scrolledBy: cardOffsets) ?? .null
     }
 
-    /// Returns the rectangles that a selection of a range covers.
+    /// Returns a rectangle without a width at each end of a range, where UIKit puts the handles.
     ///
-    /// The rectangles cover only the lines near the visible part of the view, which
-    /// ``selectionArea`` records, and the ends of the range.
+    /// UIKit would highlight the rest above the text, so the view does that itself. While a gesture of
+    /// UIKit selects text, only that gesture knows the new range, and UIKit asks for it here.
     package func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
-        guard let layout, let bounds = positions(of: range) else {
+        let rects = rects(for: range)
+        if isInTextInteraction {
+            showHighlight(rects)
+        }
+        guard let first = rects.first, let last = rects.last else {
             return []
         }
-        selectionArea = selectionAreaNearScreen()
-        let rects = layout.selectionRects(
-            from: bounds.start,
-            to: bounds.end,
-            in: selectionArea,
-            scrolledBy: cardOffsets
-        )
-        return rects.enumerated().map { index, part in
-            SurfaceSelectionRect(
-                part,
-                containsStart: index == 0,
-                containsEnd: index == rects.count - 1
-            )
-        }
+        return [
+            SurfaceSelectionRect(first.edge(ofStart: true), isStart: true),
+            SurfaceSelectionRect(last.edge(ofStart: false), isStart: false),
+        ]
     }
 
     /// Returns the position nearest to a point.
@@ -415,10 +409,17 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     /// The gesture then finds the text that the reader sees. As the first responder, the view lets
     /// the edit menu copy the selection.
     package func interactionWillBegin(_ interaction: UITextInteraction) {
+        isInTextInteraction = true
         showLatestLayoutNow()
         if !isFirstResponder {
             _ = becomeFirstResponder()
         }
+    }
+
+    /// Highlights the text that the gesture has selected.
+    package func interactionDidEnd(_ interaction: UITextInteraction) {
+        isInTextInteraction = false
+        updateSelectionDisplay()
     }
 
     /// Ends the selection and tells UIKit.
@@ -456,12 +457,15 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         }
     }
 
-    /// Asks UIKit to draw the selection again, with the rectangles it gets next.
+    /// Highlights the selected text again and has UIKit place the handles.
     ///
     /// The view asks twice more at the next frame and lays out the handles in between. UIKit
     /// decides during an update which round ends of the handles go on top of other views, and it
     /// reads their places before the update moves them (iOS 26.5 and 27.2, 2026-12-23).
     func updateSelectionDisplay() {
+        if let selectedTextRange, !isInTextInteraction {
+            showHighlight(rects(for: selectedTextRange))
+        }
         selectionDisplay?.setNeedsSelectionUpdate()
         guard selection != nil, !waitsToUpdateHandles else {
             return
@@ -481,10 +485,11 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
                 handle.layoutIfNeeded()
             }
             display.layoutManagedSubviews()
+            drawHighlight()
         }
     }
 
-    private var selectionDisplay: UITextSelectionDisplayInteraction? {
+    var selectionDisplay: UITextSelectionDisplayInteraction? {
         interactions.lazy.compactMap { $0 as? UITextSelectionDisplayInteraction }.first
     }
 
@@ -499,6 +504,69 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
             return nil
         }
         return (start, end)
+    }
+}
+
+/// The highlight of the selected text.
+extension MarkdownSurfaceView {
+    /// Returns the rectangles that a range covers near the visible part of the view, with those of its
+    /// ends.
+    package func rects(for range: UITextRange) -> [DocumentSelectionRect] {
+        guard let layout, let bounds = positions(of: range) else {
+            return []
+        }
+        selectionArea = selectionAreaNearScreen()
+        return layout.selectionRects(
+            from: bounds.start,
+            to: bounds.end,
+            in: selectionArea,
+            scrolledBy: cardOffsets
+        )
+    }
+
+    /// Highlights rectangles in place of the earlier ones.
+    func showHighlight(_ rects: [DocumentSelectionRect]) {
+        guard !rects.isEmpty || !highlightedRects.isEmpty else {
+            return
+        }
+        highlightedRects = rects
+        drawHighlight()
+    }
+
+    /// Draws the highlight below the text, in the content of the card for text that scrolls, and above
+    /// the views of images.
+    func drawHighlight() {
+        let color = highlightColor?.resolvedColor(with: traitCollection).cgColor
+        var parts: [CardID?: [CGRect]] = [:]
+        for rect in highlightedRects {
+            parts[rect.card, default: []].append(rect.unscrolledRect)
+        }
+        let images = imageHosts.values.map(\.view.frame).filter { image in
+            highlightedRects.contains { $0.rect.contains(CGPoint(x: image.midX, y: image.midY)) }
+        }
+        highlight.show(parts[nil] ?? [], without: images, color: color)
+        imageHighlight.show(images, color: color)
+        for (id, card) in cardViews {
+            card.showHighlight(parts[id] ?? [], color: color)
+        }
+    }
+
+    /// The color that UIKit gives its own highlight, or `nil` until UIKit shows a selection.
+    ///
+    /// UIKit makes it from the tint color of the view, and it is opaque before.
+    private var highlightColor: UIColor? {
+        guard let color = selectionDisplay?.highlightView.tintColor, color.cgColor.alpha < 1 else {
+            return nil
+        }
+        return color
+    }
+
+    /// Takes the highlight's color for other traits from UIKit.
+    func updateHighlightColor() {
+        if selection != nil {
+            selectionDisplay?.layoutManagedSubviews()
+            drawHighlight()
+        }
     }
 }
 
@@ -539,12 +607,10 @@ final class SurfaceTextRange: UITextRange {
 final class SurfaceSelectionRect: UITextSelectionRect {
     private let part: DocumentSelectionRect
     private let isStart: Bool
-    private let isEnd: Bool
 
-    init(_ part: DocumentSelectionRect, containsStart: Bool, containsEnd: Bool) {
+    init(_ part: DocumentSelectionRect, isStart: Bool) {
         self.part = part
-        isStart = containsStart
-        isEnd = containsEnd
+        self.isStart = isStart
     }
 
     override var rect: CGRect {
@@ -560,7 +626,7 @@ final class SurfaceSelectionRect: UITextSelectionRect {
     }
 
     override var containsEnd: Bool {
-        isEnd
+        !isStart
     }
 
     override var isVertical: Bool {

@@ -265,7 +265,7 @@ private final class NoteList {
         return State(
             selectedText: surface.selectedTextRange.flatMap(surface.text(in:)),
             selectionFrames: surface.selectedTextRange.map {
-                surface.selectionRects(for: $0).map(\.rect)
+                surface.rects(for: $0).map(\.rect)
             } ?? [],
             labels: elements.map(\.accessibilityLabel),
             elementFrames: elements.map(\.accessibilityFrame)

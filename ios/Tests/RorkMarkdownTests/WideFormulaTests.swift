@@ -72,7 +72,7 @@ func geometryFollowsEachScrolledFormula() async throws {
                     to: position(formula.range.upperBound)
                 )
             )
-            let shown = surface.selectionRects(for: selected).map(\.rect).filter { $0.width > 0 }
+            let shown = surface.rects(for: selected).map(\.rect).filter { $0.width > 0 }
             #expect(shown.map(\.minX) == [frame.minX], comment)
             #expect(shown.map(\.maxX) == [frame.maxX], comment)
         }
@@ -144,7 +144,7 @@ func indentStaysSelectedBesideAScrolledFormula() async throws {
         for offset in [0, 70] as [CGFloat] {
             card.scrollView.contentOffset.x = offset
             surface.layoutIfNeeded()
-            let rects = surface.selectionRects(for: whole).map(\.rect).filter {
+            let rects = surface.rects(for: whole).map(\.rect).filter {
                 $0.width > 0 && $0.midY > card.frame.minY && $0.midY < card.frame.maxY
             }
             #expect(rects.count == 2, comment)

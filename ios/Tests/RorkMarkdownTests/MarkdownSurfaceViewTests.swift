@@ -327,7 +327,7 @@ func tilesEndOnPixels() async throws {
     let documentBounds = CGRect(x: 0, y: 0, width: 1, height: document.layout.height)
     let fragments = document.layout.fragments(in: documentBounds)
     #expect(fragments.contains { !isOnPixel($0.layout.drawingBounds.maxX) })
-    let tiles = (surface.layer.sublayers ?? []).dropFirst().filter { !($0.delegate is UIView) }
+    let tiles = (surface.layer.sublayers ?? []).filter { $0 is TileLayer }
     #expect(tiles.count == fragments.count)
     for tile in tiles {
         #expect(isOnPixel(tile.frame.minX) && isOnPixel(tile.frame.maxX), "\(tile.frame)")

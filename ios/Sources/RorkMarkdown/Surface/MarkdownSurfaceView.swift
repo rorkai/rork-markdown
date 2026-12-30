@@ -316,11 +316,17 @@ package final class MarkdownSurfaceView: UIView {
                 if takesHold, let scrollView {
                     scrollAnchor?.readerTookHold(in: scrollView)
                 }
-            } else if Self.selectingView === self {
-                Self.selectingView = nil
+            } else {
+                if Self.selectingView === self {
+                    Self.selectingView = nil
+                }
+                showHighlight([])
             }
         }
     }
+
+    /// Whether a gesture of UIKit selects text.
+    var isInTextInteraction = false
 
     /// Whether the view updates the handles of the selection at the next frame.
     var waitsToUpdateHandles = false
@@ -350,16 +356,15 @@ package final class MarkdownSurfaceView: UIView {
             && layout.hasSameText(before: selection.end, as: texts.end)
     }
 
-    /// The part of the view that the selection rectangles UIKit got last cover, or `.null` before
-    /// UIKit gets any.
+    /// The part of the view that ``highlightedRects`` cover, or `.null` before there are any.
     ///
-    /// UIKit gets the rectangles near the visible part only, so a long selection costs as much as
-    /// that part each time the text grows. A scroll that shows more than this part has UIKit get
+    /// The view highlights only the text near its visible part, so a long selection costs as much as
+    /// that part each time the text grows. A scroll that shows more than this part has the view find
     /// the rectangles again.
     var selectionArea = CGRect.null
 
-    /// Returns the part of the view whose selection rectangles UIKit shows, which is the part that
-    /// the reader sees with half its height above and below it.
+    /// Returns the part of the view where it highlights selected text, which is the part that the
+    /// reader sees with half its height above and below it.
     func selectionAreaNearScreen() -> CGRect {
         let visible = shownRect()
         return visible.insetBy(dx: 0, dy: -visible.height / 2)
@@ -426,13 +431,22 @@ package final class MarkdownSurfaceView: UIView {
     /// Holds the block backgrounds below every tile.
     private let backgroundContainer = CALayer()
 
+    /// The highlight of the selected text outside of cards.
+    let highlight = SelectionHighlightLayer()
+
+    /// The highlight of selected images, which lies above their views.
+    let imageHighlight = SelectionHighlightLayer()
+
+    /// The rectangles of the selected text near the visible part of the view.
+    var highlightedRects: [DocumentSelectionRect] = []
+
     /// Holds the cards, below the views that show the selection.
     private let cardContainer = PassthroughView()
 
     /// The cards near the visible area, by their ids.
     ///
     /// ``CardPool`` gives the rule that decides who owns a card that the view no longer shows.
-    private var cardViews: [CardID: CardView] = [:]
+    private(set) var cardViews: [CardID: CardView] = [:]
 
     /// The hidden card that the view keeps for its next block, as ``CardPool`` describes.
     private var spareCard: CardView?
@@ -461,7 +475,7 @@ package final class MarkdownSurfaceView: UIView {
 
     /// The views of the images near the visible area that a renderer of the app draws, by the
     /// ``PlacedImage/id`` of the images.
-    private var imageHosts: [UInt32: ImageHost] = [:]
+    private(set) var imageHosts: [UInt32: ImageHost] = [:]
 
     /// The environment that the SwiftUI views of renderers read.
     ///
@@ -676,7 +690,10 @@ package final class MarkdownSurfaceView: UIView {
         super.init(frame: frame)
         isOpaque = false
         layer.insertSublayer(backgroundContainer, at: 0)
+        layer.insertSublayer(highlight, above: backgroundContainer)
         addSubview(cardContainer)
+        imageHighlight.zPosition = 1
+        cardContainer.layer.addSublayer(imageHighlight)
         tap.addTarget(self, action: #selector(didTap))
         tap.delegate = self
         addGestureRecognizer(tap)
@@ -693,6 +710,7 @@ package final class MarkdownSurfaceView: UIView {
             ]
         ) { (view: Self, _: UITraitCollection) in
             view.setNeedsLayout()
+            view.updateHighlightColor()
         }
     }
 
@@ -3045,7 +3063,7 @@ package final class MarkdownSurfaceView: UIView {
 
     private func insert(_ tile: TileLayer, into host: CALayer) {
         if host === layer {
-            layer.insertSublayer(tile, above: backgroundContainer)
+            layer.insertSublayer(tile, above: highlight)
         } else {
             host.addSublayer(tile)
         }
@@ -3081,6 +3099,9 @@ package final class MarkdownSurfaceView: UIView {
         for (id, card) in cardViews where !needed.contains(id) {
             cardViews[id] = nil
             remove(card)
+        }
+        if !highlightedRects.isEmpty {
+            drawHighlight()
         }
         if !needed.isEmpty, let window {
             CardPool.pool(for: window).buildSpareCards(
@@ -3417,6 +3438,7 @@ package final class MarkdownSurfaceView: UIView {
                 removeInteraction(textInteraction)
             }
             textInteraction = nil
+            isInTextInteraction = false
             clearSelection()
             if isFirstResponder {
                 _ = resignFirstResponder()

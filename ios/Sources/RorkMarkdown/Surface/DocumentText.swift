@@ -43,6 +43,38 @@ package struct DocumentSelectionRect: Equatable, Sendable {
 
     /// Whether the paragraph of the rectangle runs right to left.
     package var isRightToLeft: Bool
+
+    /// The card that the rectangle scrolls with, or `nil` for one outside of cards.
+    package var card: CardID?
+
+    /// The rectangle where the text lies before the card scrolls, with the part that the card cuts off.
+    package var unscrolledRect: CGRect
+
+    /// Creates a rectangle, which lies outside of cards unless you name one.
+    package init(
+        rect: CGRect,
+        isRightToLeft: Bool,
+        card: CardID? = nil,
+        unscrolledRect: CGRect? = nil
+    ) {
+        self.rect = rect
+        self.isRightToLeft = isRightToLeft
+        self.card = card
+        self.unscrolledRect = unscrolledRect ?? rect
+    }
+
+    /// Returns the edge where the selection starts or ends, which has no width.
+    func edge(ofStart isStart: Bool) -> DocumentSelectionRect {
+        DocumentSelectionRect(
+            rect: CGRect(
+                x: isStart == isRightToLeft ? rect.maxX : rect.minX,
+                y: rect.minY,
+                width: 0,
+                height: rect.height
+            ),
+            isRightToLeft: isRightToLeft
+        )
+    }
 }
 
 extension DocumentLayout {
@@ -847,14 +879,14 @@ extension DocumentLayout {
         to rects: inout [DocumentSelectionRect]
     ) {
         for part in parts {
+            let card = card(of: fragment, formulaCard: part.formulaCard)
+            let rect = part.rect.offsetBy(dx: 0, dy: fragment.top)
             rects.append(
                 DocumentSelectionRect(
-                    rect: visibleRect(
-                        part.rect.offsetBy(dx: 0, dy: fragment.top),
-                        on: card(of: fragment, formulaCard: part.formulaCard),
-                        scrolledBy: offsets
-                    ),
-                    isRightToLeft: part.isRightToLeft
+                    rect: visibleRect(rect, on: card, scrolledBy: offsets),
+                    isRightToLeft: part.isRightToLeft,
+                    card: card?.id,
+                    unscrolledRect: rect
                 )
             )
         }
