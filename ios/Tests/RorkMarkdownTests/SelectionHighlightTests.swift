@@ -28,8 +28,7 @@ func highlightLiesBelowTheText() async throws {
         #expect(!tiles.isEmpty && tiles.allSatisfy { $0 > place })
         #expect(highlight.path != nil && highlight.fillColor?.alpha ?? 1 < 1)
     }
-    let rectsOfUIKit = try #require(surface.selectionDisplay?.highlightView.selectionRects)
-    #expect(rectsOfUIKit.count == 2 && rectsOfUIKit.allSatisfy(\.rect.isEmpty))
+    #expect(surface.selectionDisplay?.highlightView.layer.mask?.bounds.isEmpty == true)
 
     surface.clearSelection()
     #expect(surface.highlight.layer.path == nil && highlightOnCard.path == nil)
@@ -119,7 +118,7 @@ func highlightFollowsAScroll() async throws {
     let scrollView = screen.hosted.scrollView
     scrollView.contentOffset.y = 3_000
     let whole = try #require(surface.selectedTextRange)
-    #expect(surface.selectionRects(for: whole).count == 2)
+    #expect(!surface.selectionRects(for: whole).isEmpty)
     surface.setNeedsLayout()
     surface.layoutIfNeeded()
     let highlighted = try #require(surface.highlight.layer.path).boundingBox

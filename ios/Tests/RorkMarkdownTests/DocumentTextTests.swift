@@ -339,7 +339,7 @@ func longSelectionGivesRectanglesNearScreen() async throws {
     for top in Array(stride(from: 0, to: bottom, by: screen / 6)) + [bottom] {
         scrollView.contentOffset.y = top
         let visible = scrollView.bounds
-        let rects = surface.rects(for: whole)
+        let rects = surface.selectionRects(for: whole)
         try #require(rects.count > 2)
         var shown = rects.map(\.rect)
         if shown.first != all.first {
@@ -358,11 +358,12 @@ func longSelectionGivesRectanglesNearScreen() async throws {
         #expect(missing.isEmpty, "At \(top)")
         let near = visible.insetBy(dx: 0, dy: -screen)
         #expect(shown.allSatisfy { $0.intersects(near) }, "At \(top)")
-        let ends = surface.selectionRects(for: whole)
-        #expect(ends.map(\.containsStart) == [true, false])
-        #expect(ends.map(\.containsEnd) == [false, true])
-        #expect(ends.map(\.rect.width) == [0, 0])
-        #expect(ends.map(\.rect.minY) == [rects.first, rects.last].map { $0?.rect.minY })
+        #expect(
+            rects.map(\.containsStart) == [true] + Array(repeating: false, count: rects.count - 1)
+        )
+        #expect(
+            rects.map(\.containsEnd) == Array(repeating: false, count: rects.count - 1) + [true]
+        )
     }
 }
 

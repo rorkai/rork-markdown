@@ -61,20 +61,24 @@ extension ListScreen {
         }
         var known: [UInt64: KnownSelectionRects] = [:]
         let expected = list.selectionRects(of: selection, in: area, known: &known)
-        let edges = [expected.first?.edge(ofStart: true), expected.last?.edge(ofStart: false)]
-        let handles = near(view.selectionRects.map(\.rect))
-        let areAtEdges = zip(handles, near(edges.compactMap { $0?.rect })).allSatisfy {
-            abs($0.minX - $1.minX) < 0.5 && $0.minY == $1.minY && $0.width < 0.5
+        let ofUIKit = near(view.selectionRects.map(\.rect))
+        let onScreen = expected.filter {
+            list.documentViews[$0.item] != nil || list.contentViews[$0.item] != nil
         }
-        let shown = near(expected.map(\.rect)).filter { !$0.isEmpty }
-        let highlighted = near(highlights.map(\.rect))
-        let areHighlighted =
-            shown.count == highlighted.count
-            && zip(shown, highlighted).allSatisfy {
+        let shown = near(onScreen.map(\.rect)).filter { !$0.isEmpty }
+        let areAtText =
+            areSame(ofUIKit, near(expected.map(\.rect)))
+            && areSame(near(highlights.map(\.rect)), shown)
+        return areAtText ? shown.count : nil
+    }
+
+    /// Returns whether rectangles are the same up to the rounding to pixels.
+    private func areSame(_ first: [CGRect], _ second: [CGRect]) -> Bool {
+        first.count == second.count
+            && zip(first, second).allSatisfy {
                 abs($0.minX - $1.minX) < 0.5 && abs($0.minY - $1.minY) < 0.5
                     && abs($0.maxX - $1.maxX) < 0.5 && abs($0.maxY - $1.maxY) < 0.5
             }
-        return areAtEdges && areHighlighted ? shown.count : nil
     }
 
     /// The rectangles that the documents and the views of the list highlight, in the order of the text,

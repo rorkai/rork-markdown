@@ -434,7 +434,10 @@ extension MarkdownScrollView {
             }
     }
 
-    /// Returns the selected text of all items.
+    /// Returns the selected text of all items, as far as the documents are parsed.
+    ///
+    /// A document of 40 KB or more that opens at once parses off the main actor and has no text before
+    /// that.
     func copiedItems() -> CopiedItems {
         copiedItems(layout.selectedItems)
     }

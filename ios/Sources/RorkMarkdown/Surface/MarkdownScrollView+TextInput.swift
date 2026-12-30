@@ -241,16 +241,13 @@ extension MarkdownScrollView: UITextInput, UITextInteractionDelegate {
         (position as? CollectionTextPosition).map { caret(at: $0.position) } ?? .null
     }
 
-    /// Returns a rectangle without a width at each end of a range, where UIKit puts the handles.
+    /// Returns the rectangles that a range covers near the screen, with those of its ends.
     ///
-    /// UIKit draws its highlight in one color, and each section can have its own. So the view draws all
-    /// of the highlight itself.
+    /// UIKit finds taps on the selection and the place of the menu with them. The documents draw the
+    /// highlight themselves, below their text and in the color of their section.
     package func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
-        let rects = rects(for: range)
-        guard let first = rects.first, let last = rects.last else {
-            return []
-        }
-        return [first.edge(ofStart: true), last.edge(ofStart: false)]
+        selectionDisplay?.hideHighlight()
+        return rects(for: range)
     }
 
     /// Returns the place in the text nearest to a point.
