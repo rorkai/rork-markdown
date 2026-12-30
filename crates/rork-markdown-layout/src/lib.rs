@@ -27,8 +27,9 @@
 //! measures the row above the code. The [`code_highlights`] module cuts the colors of a highlighter
 //! to the lines of the code. The [`mod@images`] module finds the images in the text of an
 //! element and sets the sizes of their boxes. The [`accessibility`] module finds where a screen
-//! reader stops in a document and what it reads there. The [`math`] module typesets the formulas
-//! that the math crate reads, by TeX's rules and the math font's `MATH` table.
+//! reader stops in a document and what it reads there. The [`link_address`] module shows where a
+//! link goes. The [`math`] module typesets the formulas that the math crate reads, by TeX's rules and
+//! the math font's `MATH` table.
 //!
 //! # Examples
 //!
@@ -69,6 +70,7 @@ pub mod fragment;
 pub mod geometry;
 pub mod images;
 pub mod language;
+pub mod link_address;
 pub mod math;
 pub mod script_sample;
 pub mod shape;
