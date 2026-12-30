@@ -518,7 +518,11 @@ Compose lays out while the window draws, after the views prepared the frame. A f
 
 An app can scroll the layout at the same time, and its place wins. The object leaves the distances of the texts out of the position that it reports. If the position changes all the same, the app or the reader moved the layout, and a view that still waits for its line lets go of it. At the start of an item, at the start of the content and in another item than that of the text, the layout does not follow a new height, because the app asked for exactly that place. An animation to the start of a `Column` moves by a distance that Compose knows from its beginning (Foundation 1.7.0, 2026-12-30). If the text above grew meanwhile, the column goes on to the start at the end of the animation. An animation to any other offset ends lower by that growth, because Compose does not tell where it leads.
 
-A `LazyColumn` with `reverseLayout` and a `verticalScroll` with `reverseScrolling` do not work this way yet. They count their offset from the end, so new text below the reader still moves the text on the screen there.
+A `LazyColumn` with `reverseLayout` starts at its lower edge and counts its offset from there. If a text in it gets another height, its lower edge stays, and what is above moves. The view therefore keeps two parts of a new height apart. The part above the line of the reader moves nothing that they see, so the view only gets that height. The part below the line would move it, so the list scrolls by that part in the same pass. A reader at the edge where the list starts stays there, and sees new text arrive. The first item of such a list is the lowest one on the screen, so the line of the reader is often in another item. During a scroll, that alone does not mean that the app chose the place.
+
+A new list does not tell its direction before its first pass. The height that keeps a text in the list after a turn depends on it, so the document brings that height along from the earlier activity. On Android 14, a reader in such a list is now and then about two lines off after a turn, in a `RecyclerView` that starts at its end as well (emulator, 2026-12-30).
+
+A `verticalScroll` with `reverseScrolling` does not work this way yet. It counts its offset from the end too, so new text below the reader still moves the text on the screen there.
 
 ## Selection, hit testing and accessibility
 

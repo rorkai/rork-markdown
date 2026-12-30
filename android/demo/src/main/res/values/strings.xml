@@ -3,6 +3,7 @@
     <string name="app_name">Markdown demo</string>
     <string name="english">English</string>
     <string name="compose">Compose</string>
+    <string name="compose_from_end">Compose from the end</string>
     <string name="arabic">Arabic</string>
     <string name="images">Images</string>
     <string name="stream">Stream</string>

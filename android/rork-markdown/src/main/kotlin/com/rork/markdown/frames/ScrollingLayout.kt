@@ -47,9 +47,20 @@ public interface ScrollingLayout {
     @get:JvmSynthetic
     public val height: Int
 
-    /** Whether there is content above what the layout shows. */
+    /**
+     * Whether the layout keeps the lower edge of a text that gets another height, as a list does that
+     * starts at its bottom. Any other layout keeps the upper edge.
+     */
     @get:JvmSynthetic
-    public val canScrollUp: Boolean
+    public val keepsLowerEdge: Boolean
+
+    /**
+     * Whether the layout is at the edge of its content where it starts.
+     *
+     * It stays there by itself, so a reader at the start of a list from its bottom follows new text.
+     */
+    @get:JvmSynthetic
+    public val isAtStart: Boolean
 
     /**
      * Returns where the reader reads from in the window, which is below the padding at the start of
@@ -81,7 +92,24 @@ public interface ScrollingLayout {
     @JvmSynthetic
     public fun scrollBy(distance: Int)
 
-    /** Scrolls in the next pass until a height of the view of this text is at [readerTop]. */
+    /**
+     * Scrolls in the next pass until a height of the view of this text is at [readerTop].
+     *
+     * @param viewHeight The height that the view gets in that pass.
+     */
     @JvmSynthetic
-    public fun scrollTo(height: Int)
+    public fun scrollTo(height: Int, viewHeight: Int)
+
+    /**
+     * Returns the height that keeps the view in the layout at a new width until that scrolls to the
+     * line of the reader, or 0 when it stays there anyway.
+     *
+     * The layout first shows the offset that it had at the earlier width. If the text is so much
+     * shorter now that it ends before that, a list would drop the view before its first frame.
+     *
+     * @param start How far below [readerTop] the view starts at the earlier width.
+     * @param viewHeight The height of the view at the earlier width.
+     */
+    @JvmSynthetic
+    public fun heightToKeep(start: Int, viewHeight: Int): Int
 }

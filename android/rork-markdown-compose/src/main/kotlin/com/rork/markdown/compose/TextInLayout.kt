@@ -12,6 +12,7 @@ import androidx.compose.ui.layout.positionInWindow
 import com.rork.markdown.InternalMarkdownApi
 import com.rork.markdown.frames.ScrollingLayout
 import java.util.WeakHashMap
+import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.filterNot
 
@@ -37,10 +38,7 @@ internal abstract class TextInLayout(final override val id: ScrollableState) : S
     override val isPlaced: Boolean
         get() = coordinates?.isAttached == true
 
-    override val canScrollUp: Boolean
-        get() = id.canScrollBackward
-
-    override val isAtExactPlace: Boolean
+    override val isAtStart: Boolean
         get() = !id.canScrollBackward
 
     override fun isMovedFrom(earlier: Any): Boolean {
@@ -147,7 +145,7 @@ internal class OwnMoves private constructor() {
 /** An offset in an item of a list. */
 private data class ItemPlace(val index: Int, val offset: Int)
 
-/** A text in an item of a `LazyColumn`, which starts at its top. */
+/** A text in an item of a `LazyColumn`. */
 @OptIn(InternalMarkdownApi::class)
 private class TextInList(private val state: LazyListState) : TextInLayout(state) {
     override val hasContent: Boolean
@@ -156,10 +154,16 @@ private class TextInList(private val state: LazyListState) : TextInLayout(state)
     override val height: Int
         get() = state.layoutInfo.viewportSize.height
 
-    override val padding: Int
-        get() = state.layoutInfo.beforeContentPadding
+    override val keepsLowerEdge: Boolean
+        get() = state.layoutInfo.reverseLayout
 
-    override fun isReversed(): Boolean = state.layoutInfo.reverseLayout
+    override val padding: Int
+        get() = state.layoutInfo.run {
+            if (reverseLayout) afterContentPadding else beforeContentPadding
+        }
+
+    /** The places of the items show the direction, and [itemOf] follows it. */
+    override fun isReversed(): Boolean = false
 
     /**
      * Returns whether a layout is as large as the list and shows one of its items.
@@ -171,10 +175,18 @@ private class TextInList(private val state: LazyListState) : TextInLayout(state)
         pair.outer.size == state.layoutInfo.viewportSize && itemOf(pair) != null
 
     /** Returns the item that the inner layout belongs to, which can hold several layouts. */
-    private fun itemOf(pair: LayoutPair): LazyListItemInfo? =
-        state.layoutInfo.visibleItemsInfo.find {
-            val top = it.offset + padding
-            pair.top >= top && pair.bottom <= top + it.size
+    private fun itemOf(pair: LayoutPair): LazyListItemInfo? {
+        val offset = pair.offset
+        return state.layoutInfo.visibleItemsInfo.find {
+            offset >= it.offset && offset + pair.inner.size.height <= it.offset + it.size
+        }
+    }
+
+    /** How far the inner layout is from the edge where the list starts, as items count it. */
+    private val LayoutPair.offset: Int
+        get() {
+            val distance = if (keepsLowerEdge) outer.size.height - bottom else top
+            return distance - state.layoutInfo.beforeContentPadding
         }
 
     override val position: ItemPlace
@@ -184,10 +196,16 @@ private class TextInList(private val state: LazyListState) : TextInLayout(state)
                 offset = state.firstVisibleItemScrollOffset - moves.total,
             )
 
+    /**
+     * The first item of a list that starts at its lower edge is the lowest one. The reader's line is
+     * often in another item there, also under a finger, so only a list at rest shows what the app
+     * chose.
+     */
     override val isAtExactPlace: Boolean
         get() {
-            val isInItem = findItem()?.index == state.firstVisibleItemIndex
-            return !isInItem || state.firstVisibleItemScrollOffset == 0
+            if (state.firstVisibleItemScrollOffset == 0) return true
+            if (keepsLowerEdge && state.isScrollInProgress) return false
+            return findItem()?.index != state.firstVisibleItemIndex
         }
 
     override fun isBefore(earlier: Any): Boolean =
@@ -217,11 +235,22 @@ private class TextInList(private val state: LazyListState) : TextInLayout(state)
         }
     }
 
-    override fun scrollTo(height: Int) {
-        val item = findItem() ?: return
-        val top = coordinates?.topInWindow() ?: return
-        val itemTop = (readerTop() ?: return) + item.offset
-        request(item.index, top - itemTop + height)
+    override fun scrollTo(height: Int, viewHeight: Int) {
+        val pair = parents().find(::shows) ?: return
+        val item = itemOf(pair) ?: return
+        val text = coordinates ?: return
+        val distance = text.topInWindow() + height - (readerTop() ?: return)
+        val growth = viewHeight - text.size.height
+        val offset = if (keepsLowerEdge) growth - distance else distance
+        request(item.index, offset - item.offset)
+    }
+
+    /** The offset of a list counts in the item at the edge where the list starts. */
+    override fun heightToKeep(start: Int, viewHeight: Int): Int {
+        if (!keepsLowerEdge) return max(1 - start, 0)
+        val lowerEdge = height - state.layoutInfo.beforeContentPadding
+        val isCutOff = padding + start + viewHeight > lowerEdge
+        return if (isCutOff) state.firstVisibleItemScrollOffset + 1 else 0
     }
 
     private fun request(index: Int, offset: Int) = moveNow {
@@ -240,6 +269,12 @@ private class TextInColumn(private val state: ScrollState) : TextInLayout(state)
 
     override val height: Int
         get() = state.viewportSize
+
+    override val keepsLowerEdge: Boolean
+        get() = false
+
+    override val isAtExactPlace: Boolean
+        get() = isAtStart
 
     override val padding: Int
         get() = 0
@@ -297,9 +332,11 @@ private class TextInColumn(private val state: ScrollState) : TextInLayout(state)
             }
         }
 
-    override fun scrollTo(height: Int) {
+    override fun scrollTo(height: Int, viewHeight: Int) {
         val top = coordinates?.topInWindow() ?: return
         val readerTop = readerTop() ?: return
         scrollBy(top + height - readerTop)
     }
+
+    override fun heightToKeep(start: Int, viewHeight: Int): Int = max(1 - start, 0)
 }

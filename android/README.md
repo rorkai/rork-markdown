@@ -6,7 +6,7 @@ This folder holds the Gradle project of the Android library. The Rust core that 
 | --- | --- |
 | `rork-markdown/` | The library, which Gradle builds into an AAR |
 | `rork-markdown-compose/` | The composable for Jetpack Compose, which is an AAR of its own |
-| `demo/` | An app that shows Markdown in the view of the library, and in a list of Jetpack Compose |
+| `demo/` | An app that shows Markdown in the view of the library and in two lists of Jetpack Compose, one of which starts at its end and gets new text there |
 | `benchmark/` | An app that measures the library on a phone |
 | `scripts/` | The shell scripts that build the core, install packages of the Android SDK and run the benchmark app |
 | `gradle/` | The Gradle wrapper and the versions of all tools and dependencies |

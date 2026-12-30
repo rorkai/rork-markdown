@@ -1,5 +1,11 @@
 package com.example.markdown.demo
 
+/** How many characters a text gets at a time while it arrives in pieces. */
+internal const val PIECE_LENGTH = 6
+
+/** The milliseconds between two pieces. */
+internal const val PIECE_INTERVAL = 30L
+
 /** The texts of the demo. */
 internal enum class Sample(val text: String) {
     ENGLISH(

@@ -130,7 +130,8 @@ internal class LayoutJobTest {
 
     /**
      * The first rows of the table give its first column room for a narrow letter only. A frame leaves
-     * the rows from the wide one on to the job, but a picture shows every row.
+     * the rows from the wide one on to the job, but a picture shows every row. The view cuts off what
+     * is below its height, so it gets that of the whole text first.
      */
     @Test
     fun aPictureShowsTheRowsThatWaitForAJob() {
@@ -141,6 +142,7 @@ internal class LayoutJobTest {
             val whole = brightView()
             whole.document = MarkdownDocument(table)
             val height = whole.layoutAt(view.width).height
+            view.layout(view.left, view.top, view.right, view.top + height)
             assertTrue(picture(whole, height).sameAs(picture(view, height)))
         }
     }

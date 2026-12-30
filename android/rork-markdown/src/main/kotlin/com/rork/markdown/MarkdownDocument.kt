@@ -64,6 +64,15 @@ public class MarkdownDocument @JvmOverloads constructor(
      */
     internal var wasAtEnd = false
 
+    /**
+     * The height that keeps the next view in a layout of Compose until that scrolls to the line of
+     * the reader, or 0.
+     *
+     * It comes with [earlierStart], because a new layout does not know its direction before its
+     * first pass.
+     */
+    internal var heightToKeep = 0
+
     /** How far the reader scrolled the cards sideways, also for the next view of the document. */
     internal val cardOffsets = CardOffsets()
 

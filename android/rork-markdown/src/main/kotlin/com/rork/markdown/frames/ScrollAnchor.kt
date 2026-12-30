@@ -50,8 +50,21 @@ internal class ScrollAnchor(private val view: View) {
     /** Where the view was before the layout that measures it, or `null` between two layouts. */
     private var before: Before? = null
 
+    /** How much higher the view became below the reader, in a [layout] that keeps the lower edge. */
+    private var growthBelow = 0
+
+    /** The height of the view that [growthBelow] counts from, or `null` for a new text or limit. */
+    private var knownHeight: Int? = null
+
+    /** How much lower the view is than its text, until the scrolling view or the [layout] moves. */
+    val heldHeight: Int
+        get() = shift + growthBelow
+
     /** The part of [shift] that the view got as height in the latest layout, or 0. */
     private var addedHeight = 0
+
+    /** The part of [growthBelow] that the view got as height in the latest layout, or 0. */
+    private var addedBelow = 0
 
     /** The scrolling layout around the view, or `null` when only views can scroll it. */
     var layout: ScrollingLayout? = null
@@ -60,6 +73,22 @@ internal class ScrollAnchor(private val view: View) {
             layoutTop = null
             notedPosition = value?.position
         }
+
+    private val keepsLowerEdge: Boolean
+        get() = layout?.keepsLowerEdge == true
+
+    /**
+     * Notes the height that the view gets for a text that nobody reads yet, or whose line the
+     * [layout] scrolls to.
+     */
+    fun noteHeight(height: Int) {
+        knownHeight = height
+    }
+
+    /** Starts to count anew, because the app gives the view another limit for its height. */
+    fun forgetHeight() {
+        knownHeight = null
+    }
 
     /** What the texts in the same [layout] have in common, or `null` without one. */
     val layoutId: Any?
@@ -128,14 +157,29 @@ internal class ScrollAnchor(private val view: View) {
      * Keeps the text in its place after the text above it became longer by a distance.
      *
      * A view without a window has no reader, so its text stays in its usual place.
+     *
+     * @param height The height that the view gets for the text now.
      */
-    fun add(distance: Int) {
+    fun add(distance: Int, height: Int) {
         if (!view.isAttachedToWindow) return
-        shift += distance
+        val growth = height - (knownHeight ?: height)
+        noteHeight(height)
         if (isInLayout) {
-            if (distance != 0) view.postInvalidateOnAnimation()
+            val below = if (keepsLowerEdge) growth - distance else 0
+            shift += distance
+            growthBelow += below
+            if (distance != 0 || below != 0) view.postInvalidateOnAnimation()
             return
         }
+        hold(distance)
+    }
+
+    /** Does the same for a view that ends above the reader, because the app limits its height. */
+    fun addAbove(height: Int) = add(height - (knownHeight ?: height), height)
+
+    /** Draws the text higher by a distance until a view that scrolls moves by it. */
+    private fun hold(distance: Int) {
+        shift += distance
         if (shift == 0 || isWaiting || getsHeight) return
         restingFrames = 0
         latestTop = top()
@@ -272,6 +316,8 @@ internal class ScrollAnchor(private val view: View) {
         before = null
         addedHeight = 0
         shift = 0
+        addedBelow = 0
+        growthBelow = 0
     }
 
     /**
@@ -283,6 +329,9 @@ internal class ScrollAnchor(private val view: View) {
     fun acceptEnd() {
         if (!isMovedAway) notedPosition = layout?.position
     }
+
+    /** Returns the height that keeps the view in the [layout] until it scrolls to a line, or 0. */
+    fun heightToKeep(start: Int): Int = layout?.heightToKeep(start, view.height) ?: 0
 
     /** Asks the [layout] where it is, for the frame that the view prepares now. */
     fun findLayout() {
@@ -298,15 +347,17 @@ internal class ScrollAnchor(private val view: View) {
      */
     fun moveLayout() {
         val layout = layout?.takeIf { isInLayout } ?: return
-        val distance = shift - addedHeight
-        if (distance != 0) {
-            val isSentAway = isMovedAway && layout.isAtExactPlace
-            val part = if (isSentAway) distance else layout.roomFor(distance)
-            if (part != 0) {
-                addedHeight += part
-                view.requestLayout()
-                if (!isSentAway) layout.scrollBy(part)
-            }
+        val above = shift - addedHeight
+        val below = growthBelow - addedBelow
+        if (above != 0 || below != 0) {
+            val distance = if (keepsLowerEdge) below else above
+            val staysThere =
+                keepsLowerEdge && layout.isAtStart || isMovedAway && layout.isAtExactPlace
+            val part = if (staysThere) distance else layout.roomFor(distance)
+            addedHeight += if (keepsLowerEdge) above else part
+            addedBelow += if (keepsLowerEdge) part else below
+            if (part != 0 || keepsLowerEdge && above != 0) view.requestLayout()
+            if (part != 0 && !staysThere) layout.scrollBy(part)
         }
         notedPosition = layout.position
     }
@@ -315,21 +366,26 @@ internal class ScrollAnchor(private val view: View) {
     fun finishMove() {
         if (!isInLayout) return
         shift -= addedHeight
+        growthBelow -= addedBelow
         addedHeight = 0
+        addedBelow = 0
     }
 
     /**
      * Returns how many pixels the view started below where the reader reads from in the frame before,
      * or `null` when they do not need it to find the same line at another width.
      *
-     * That is so for a text that did not show, and at the very top of the [layout].
+     * That is so for a text that did not show, and at the edge where the [layout] starts.
      */
     fun startInLayout(): Int? =
-        latestStart()?.takeIf { it + view.height > 0 && layout?.canScrollUp == true }
+        latestStart()?.takeIf { it + view.height > 0 && layout?.isAtStart == false }
 
-    /** Asks the [layout] to scroll until a height of the view is where the reader reads from. */
-    fun scrollLayoutTo(height: Int) {
-        layout?.scrollTo(height)
+    /**
+     * Asks the [layout] to scroll until a height of the view is where the reader reads from, for the
+     * height that the view gets then.
+     */
+    fun scrollLayoutTo(height: Int, viewHeight: Int) {
+        layout?.scrollTo(height, viewHeight)
         notedPosition = layout?.position
     }
 
@@ -338,7 +394,7 @@ internal class ScrollAnchor(private val view: View) {
 
     /** Returns how much shorter than its text the view is in the layout that measures it now. */
     fun onMeasure(): Int {
-        if (isInLayout) return shift - addedHeight
+        if (isInLayout) return heldHeight - addedHeight - addedBelow
         if (getsHeight || wasShown) {
             before = before ?: Before(topIn(scrollingParent()), view.height)
         }
@@ -360,7 +416,7 @@ internal class ScrollAnchor(private val view: View) {
         val rest = shift - addedHeight
         addedHeight = 0
         shift = 0
-        if (rest != 0) add(rest)
+        if (rest != 0) hold(rest)
     }
 
     /**
@@ -426,7 +482,7 @@ internal class ScrollAnchor(private val view: View) {
         val offset = parent.scrollY
         parent.computeScroll()
         shownPlace = top()
-        add(offset - parent.scrollY)
+        hold(offset - parent.scrollY)
         return isThere
     }
 
@@ -442,6 +498,9 @@ internal class ScrollAnchor(private val view: View) {
         notedInset = null
         rows = null
         shift = 0
+        addedBelow = 0
+        growthBelow = 0
+        knownHeight = null
     }
 
     fun isAbove(other: ScrollAnchor): Boolean = top() < other.top()

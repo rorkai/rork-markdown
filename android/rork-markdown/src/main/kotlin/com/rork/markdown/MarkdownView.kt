@@ -188,6 +188,9 @@ public class MarkdownView @JvmOverloads constructor(
     private var textWidth = 0
     private var textHeight = 0
 
+    /** What the parent asked of the height in the latest measurement, such as a limit. */
+    private var heightSpec = MeasureSpec.UNSPECIFIED
+
     /** The width of the text in the latest layout. */
     private var laidOutWidth = 0
 
@@ -238,8 +241,8 @@ public class MarkdownView @JvmOverloads constructor(
             if (value === field) return
             value?.core?.requireOpen()
             if (isAttachedToWindow) {
-                val start = if (isActivityReplaced()) scrollAnchor.startInLayout() else null
-                field?.earlierStart = start
+                field?.earlierStart = null
+                if (isActivityReplaced()) field?.noteStartInLayout()
             }
             cardScroll.reset()
             textTaps.leave()
@@ -603,7 +606,7 @@ public class MarkdownView @JvmOverloads constructor(
         val hasNewWidth = isAttachedToWindow && textWidth != laidOutWidth
         if (hasNewWidth && document?.earlierStart == null) {
             if (scrollAnchor.isInLayout) {
-                document?.earlierStart = scrollAnchor.startInLayout()
+                document?.noteStartInLayout()
             } else {
                 placeBeforeLayout = scrollAnchor.scrollingParent()?.let(::readerPlace)
             }
@@ -611,12 +614,19 @@ public class MarkdownView @JvmOverloads constructor(
         val isReturning = hasNewWidth && placeBeforeLayout != null
         textHeight = measureText(textWidth) - if (isReturning) 0 else scrollAnchor.onMeasure()
         textHeight = max(textHeight, heightToKeep())
-        val height = textHeight + paddingTop + paddingBottom
-        setMeasuredDimension(
-            width,
-            resolveSize(max(height, suggestedMinimumHeight), heightMeasureSpec),
-        )
+        if (heightMeasureSpec != heightSpec) {
+            heightSpec = heightMeasureSpec
+            scrollAnchor.forgetHeight()
+        }
+        setMeasuredDimension(width, heightFor(textHeight))
     }
+
+    /** Returns the height that the view gets for a text, within the limits of the app. */
+    private fun heightFor(textHeight: Int): Int =
+        resolveSize(
+            max(textHeight + paddingTop + paddingBottom, suggestedMinimumHeight),
+            heightSpec,
+        )
 
     /** Gives the text the width of the view, which its parent can have measured at others too. */
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -641,7 +651,7 @@ public class MarkdownView @JvmOverloads constructor(
         followReader(core)
         if (width != textWidth) {
             textWidth = width
-            textHeight = core.height - scrollAnchor.shift
+            textHeight = core.height - scrollAnchor.heldHeight
         }
         scrollAnchor.finishMove()
         if (document.earlierStart != null) scrollAnchor.acceptEnd()
@@ -649,14 +659,17 @@ public class MarkdownView @JvmOverloads constructor(
 
     /**
      * Returns the height that keeps the view in a list of Compose until that scrolls to the line of
-     * the reader, or 0.
-     *
-     * The list first shows the offset that it had at the earlier width. If the text is so much
-     * shorter now that it ends above that, the list would drop the view before its first frame.
+     * the reader, or 0 once the view asked for that.
      */
     private fun heightToKeep(): Int {
-        val start = document?.earlierStart ?: return 0
-        return if (scrollAnchor.layoutId == null || framesToReader > 0) 0 else 1 - start
+        val document = document?.takeIf { it.earlierStart != null } ?: return 0
+        return if (scrollAnchor.layoutId == null || framesToReader > 0) 0 else document.heightToKeep
+    }
+
+    /** Notes where the reader is in a layout of Compose, for the time after a new width. */
+    private fun MarkdownDocument.noteStartInLayout() {
+        earlierStart = scrollAnchor.startInLayout()
+        heightToKeep = earlierStart?.let(scrollAnchor::heightToKeep) ?: 0
     }
 
     /**
@@ -698,6 +711,9 @@ public class MarkdownView @JvmOverloads constructor(
     /**
      * Draws the text on Android 12 and later.
      *
+     * If the app limits the height, the text ends at the lower edge of the view. A layout of Compose
+     * does not cut off what a view draws below that, so the view does it itself.
+     *
      * On Android 10 and 11 the view stays empty, but it asks the core for places all the same, so
      * that the document counts as drawn. Until then the document takes the width of every
      * measurement, and a parent that measures the view at two widths would cause layouts without
@@ -716,6 +732,9 @@ public class MarkdownView @JvmOverloads constructor(
         if (!isMeasured) layoutVisibleText(core)
         val renderer = renderer()
         val save = canvas.save()
+        if (height < core.height + paddingTop + paddingBottom) {
+            canvas.clipRect(scrollX, scrollY, scrollX + this.width, scrollY + height)
+        }
         canvas.translate(paddingLeft.toFloat(), textTop.toFloat())
         val stretch = if (picture == null && cardScroll.hasMoved) cardScroll.stretch else null
         val drawHighlight = { target: Canvas ->
@@ -972,7 +991,7 @@ public class MarkdownView @JvmOverloads constructor(
                 earlierStart = if (isPushedOut) scrollAnchor.latestStart() else null
                 wasAtEnd = false
             } else if (earlierStart == null && scrollAnchor.isInLayout) {
-                earlierStart = scrollAnchor.startInLayout()
+                noteStartInLayout()
                 wasAtEnd = false
             } else if (earlierStart == null) {
                 val place = scrollAnchor.scrollingParent()?.let(::readerPlace)
@@ -1309,14 +1328,15 @@ public class MarkdownView @JvmOverloads constructor(
             followReader(core)
         } while (core.revision != revision)
         val line = if (start <= 0) core.readerTop + textTop else -start
-        val isWhole = height == core.height + paddingTop + paddingBottom
+        val wholeHeight = heightFor(core.height)
+        val isWhole = height == wholeHeight
         framesToReader += 1
         if (isWhole && scrollAnchor.isAt(line) || framesToReader > MOST_FRAMES_TO_READER) {
             framesToReader = 0
             return true
         }
         requestLayout()
-        scrollAnchor.scrollLayoutTo(line)
+        scrollAnchor.scrollLayoutTo(line, wholeHeight)
         drawChanges(core)
         invalidate()
         return false
@@ -1384,7 +1404,7 @@ public class MarkdownView @JvmOverloads constructor(
             followHeight(core)
         }
         if (meetsStart) requestLayout()
-        val nextHeight = core.height - scrollAnchor.shift + paddingTop + paddingBottom
+        val nextHeight = core.height - scrollAnchor.heldHeight + paddingTop + paddingBottom
         return !meetsStart && (visible.bottom < min(height, nextHeight) || !isLayoutRequested)
     }
 
@@ -1478,16 +1498,28 @@ public class MarkdownView @JvmOverloads constructor(
     private fun meetStart(): Boolean =
         scrollAnchor.meetStart(scrollAnchor.readerTop(visible.top))
 
-    /** Keeps the text of the reader in its place, unless the view still has to scroll to it. */
+    /**
+     * Keeps the text of the reader in its place, unless the view still has to scroll to it.
+     *
+     * If the app limits the height, the view can end above the line of the reader, before or after
+     * the change. The text that it cuts off moves nothing on the screen then.
+     */
     private fun followReader(core: CoreDocument) {
         val shift = core.takeShift()
-        if (document?.earlierStart == null) scrollAnchor.add(shift)
+        val height = heightFor(core.height)
+        val isLimited = height < core.height + paddingTop + paddingBottom
+        val lowestLine = paddingTop + max(core.readerTop, core.readerTop - shift)
+        when {
+            document?.earlierStart != null -> scrollAnchor.noteHeight(height)
+            isLimited && lowestLine >= height -> scrollAnchor.addAbove(height)
+            else -> scrollAnchor.add(shift, height)
+        }
     }
 
     /** Keeps the reader's place and asks for a layout if the text has another height now. */
     private fun followHeight(core: CoreDocument) {
         followReader(core)
-        if (core.height - scrollAnchor.shift != textHeight) requestLayout()
+        if (core.height - scrollAnchor.heldHeight != textHeight) requestLayout()
     }
 
     /** Draws the view again if the text changed or moved in it. */
