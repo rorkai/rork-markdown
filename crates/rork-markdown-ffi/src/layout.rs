@@ -123,7 +123,7 @@ pub use fragment::{
     RMD_RECTANGLE_UNDERLINE, RmdFragmentLine, RmdFragmentParagraph, RmdFragmentRectangle,
     RmdLayoutFragment, RmdLayoutFragmentContents, RmdRectangleKind, RmdSpan, RmdTextExtent,
     RmdTextRun, rmd_layout_fragment_contents, rmd_layout_fragment_decorations,
-    rmd_layout_fragment_free, rmd_layout_fragment_paragraph,
+    rmd_layout_fragment_free, rmd_layout_fragment_paragraph, rmd_layout_fragment_right_of_lines,
 };
 pub use host::{
     RMD_CODE_VIEW_LIVE, RMD_CODE_VIEW_NONE, RMD_CODE_VIEW_WHEN_CLOSED, RMD_SIMPLIFICATION_NONE,

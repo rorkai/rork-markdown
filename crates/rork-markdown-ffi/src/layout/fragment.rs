@@ -9,7 +9,7 @@ use std::ptr;
 use std::sync::Arc;
 
 use rork_markdown_layout::font_state::{ElementLayout, ParagraphLayout};
-use rork_markdown_layout::fragment::{self, GlyphInk, LayoutFragment};
+use rork_markdown_layout::fragment::{self, GlyphInk, LayoutFragment, right_of_lines};
 
 use super::{RmdDisplayList, outputs, write};
 use crate::{Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RmdStatus};
@@ -288,6 +288,37 @@ pub unsafe extern "C" fn rmd_layout_fragment_contents(
         };
         panic_if_selected(Function::LayoutFragmentContents);
         *out_contents = fragment.contents();
+        RMD_OK
+    })
+}
+
+/// Gives how far the lines of a layout fragment reach to the right in points, or 0 without lines.
+///
+/// Code that does not wrap scrolls this far, with the space after it. The whitespace at the end of a
+/// line counts up to `limit`, which is the right edge of the width that the lines were laid out in.
+///
+/// The call returns `RMD_INVALID_ARGUMENT` when `fragment` or `out_right` is null. That and a panic
+/// leave `*out_right` at 0.
+///
+/// # Safety
+///
+/// `fragment` is null or a layout fragment of this library that is not being freed. `out_right` is
+/// null or points to aligned storage for a `double`, which may be uninitialized and which nothing
+/// else reads or writes during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_layout_fragment_right_of_lines(
+    fragment: Option<&RmdLayoutFragment>,
+    limit: f64,
+    out_right: Option<&mut MaybeUninit<f64>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_right = clear(out_right, 0.0);
+        let (Some(fragment), Some(out_right)) = (fragment, out_right) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::LayoutFragmentRightOfLines);
+        let edges = |line: &RmdFragmentLine| (line.left + line.width, line.reach);
+        *out_right = right_of_lines(fragment.lines.iter().map(edges), limit);
         RMD_OK
     })
 }

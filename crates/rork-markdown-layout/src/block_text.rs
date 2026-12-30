@@ -136,7 +136,8 @@ pub struct BlockTextOptions<'a> {
 /// The color of a part of a line of code.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CodeColor {
-    /// The index of the line in the element.
+    /// The index of the line in the element, or in the code for
+    /// [`line_colors`](crate::code_highlights::line_colors).
     pub line: u32,
     /// The offsets of the part from the start of the line, which can end past it.
     pub range: Range<u32>,

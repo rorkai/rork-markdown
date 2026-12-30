@@ -32,7 +32,7 @@ enum PanicChecks {
             + [displayListGraphemeEdges(), displayListFormulasShownAsSource()]
             + [displayListFree()]
             + [layoutJobRun(), layoutJobFree()]
-            + [layoutFragmentContents(), layoutFragmentParagraph()]
+            + [layoutFragmentContents(), layoutFragmentParagraph(), layoutFragmentRightOfLines()]
             + [layoutFragmentDecorations(), layoutFragmentFree()]
             + [documentContentCreate(), documentContentUpdate()]
             + [documentContentShowPlainText(), documentContentShowWaitingText()]
@@ -46,7 +46,7 @@ enum PanicChecks {
             + [formulaAccessibilitySpokenForm(), formulaAccessibilityText()]
             + [formulaAccessibilityFree(), textCounts()]
             + [tableMeasuresContents()]
-            + [codeLanguageName(), codeHeaderMeasure(), codeHeaderPlace()]
+            + [codeLanguageName(), codeHeaderMeasure(), codeHeaderPlace(), codeLineColors()]
             + documentLayoutChecks() + collectionLayoutChecks()
     }
 
@@ -699,6 +699,26 @@ enum PanicChecks {
             rmd_layout_fragment_paragraph(fragment, 0, &paragraph) == RMD_OK
                 && paragraph.text_length == UInt32(paragraphText.utf16.count),
             "gave \(paragraph.text_length) code units once the panic was over"
+        )
+        _ = rmd_layout_fragment_free(&fragment)
+        return check.result
+    }
+
+    private static func layoutFragmentRightOfLines() -> PanicCheck {
+        var check = Expectations(export: "rmd_layout_fragment_right_of_lines")
+        var fragment = DocumentSample(of: struckParagraph).takeFragment()
+        guard fragment != nil else {
+            return check.failing("could not lay out an element before the check")
+        }
+        var right = 1.0
+        let status = panicking(in: check.export) {
+            rmd_layout_fragment_right_of_lines(fragment, 100, &right)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(right == 0, "left a distance in its output")
+        check.expect(
+            rmd_layout_fragment_right_of_lines(fragment, 100, &right) == RMD_OK && right > 0,
+            "gave a distance of \(right) once the panic was over"
         )
         _ = rmd_layout_fragment_free(&fragment)
         return check.result
@@ -1394,6 +1414,25 @@ enum PanicChecks {
             rmd_code_header_place(header, 300, RmdPadding(), false, 44, &place) == RMD_OK
                 && place.touch_area.right == 300,
             "gave a touch area up to \(place.touch_area.right) points once the panic was over"
+        )
+        return check.result
+    }
+
+    private static func codeLineColors() -> PanicCheck {
+        var check = Expectations(export: "rmd_code_line_colors")
+        let highlight = RmdCodeHighlight(start: 0, end: 7, color: 1)
+        let lengths: [UInt32] = [5, 1]
+        var colors = Array(repeating: RmdCodeColor(line: 0, start: 0, end: 0, color: 0), count: 4)
+        var count = 9
+        let status = panicking(in: check.export) {
+            rmd_code_line_colors([highlight], 1, lengths, 2, &colors, colors.count, &count)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(count == 0, "left \(count) colors in its output")
+        check.expect(
+            rmd_code_line_colors([highlight], 1, lengths, 2, &colors, colors.count, &count)
+                == RMD_OK && count == 2,
+            "gave \(count) colors once the panic was over"
         )
         return check.result
     }

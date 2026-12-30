@@ -131,6 +131,30 @@ internal class CodeCardsTest {
         }
     }
 
+    /** The code can only scroll less far in the wider view. */
+    @Test
+    fun aPlaceFromANarrowerViewDoesNotComeBackWithoutTheLines() {
+        val view = viewOf("```\n${"short\n".repeat(400)}$LONG_LINE\n```")
+        val workers = TestWorkers()
+        onMainThread { view.document!!.withWorkers(workers) }
+        TestScreen(view).use { screen ->
+            screen.frame { screen.setWidth(VIEW_WIDTH - 200) }
+            screen.frames { workers.runJob() }
+            screen.frame { view.scroll(view.card(), view.card().offsets.last) }
+            screen.frame { screen.setWidth(VIEW_WIDTH) }
+            screen.frames { workers.runJob() }
+            val last = screen.onScreen { view.card() }.offsets.last
+            assertEquals(last, screen.onScreen { view.offset(view.card()) })
+            screen.frame {
+                view.document!!.core.discardLines()
+                view.requestLayout()
+                view.invalidate()
+            }
+            assertTrue(screen.onScreen { view.card() }.lacksLines)
+            assertEquals(last, screen.onScreen { view.offset(view.card()) })
+        }
+    }
+
     private fun viewOf(text: String): MarkdownView {
         lateinit var view: MarkdownView
         onMainThread { view = brightView().apply { document = MarkdownDocument(text) } }

@@ -23,7 +23,8 @@
 //! an element or a table row with them. The [`mod@element_layout`] module puts these together for
 //! the elements of a document. The [`element_geometry`] module finds the carets and the selection
 //! of a laid-out element. The [`mod@code_header`] module names the language of a code block and
-//! measures the row above the code. The [`mod@images`] module finds the images in the text of an
+//! measures the row above the code. The [`code_highlights`] module cuts the colors of a highlighter
+//! to the lines of the code. The [`mod@images`] module finds the images in the text of an
 //! element and sets the sizes of their boxes. The [`accessibility`] module finds where a screen
 //! reader stops in a document and what it reads there. The [`math`] module typesets the formulas
 //! that the math crate reads, by TeX's rules and the math font's `MATH` table.
@@ -51,6 +52,7 @@ pub mod analysis;
 pub mod attributed_text;
 pub mod block_text;
 pub mod code_header;
+pub mod code_highlights;
 pub mod collection;
 pub mod content;
 pub mod display_list;

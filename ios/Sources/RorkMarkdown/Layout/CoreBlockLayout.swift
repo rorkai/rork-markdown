@@ -509,8 +509,7 @@ package final class CoreBlockLayout: LayoutFragment {
             }
         } else {
             let limit = Self.maximumUnwrappedWidth - trailingPadding
-            let widestLine =
-                fragment.lines.map { max($0.bounds.maxX, min($0.reach, limit)) }.max() ?? 0
+            let widestLine = fragment.rightOfLines(upTo: limit)
             if widestLine + trailingPadding > width {
                 contentWidth = (widestLine + trailingPadding).rounded(.up)
             }
