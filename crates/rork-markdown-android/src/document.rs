@@ -72,11 +72,7 @@ pub fn functions() -> [NativeMethod; 29] {
             layout_visible as *const _,
         ),
         NativeMethod::new(c"documentLayoutArea", c"(JII)V", layout_area as *const _),
-        NativeMethod::new(
-            c"documentDiscardLines",
-            c"(J)V",
-            discard_lines as *const _,
-        ),
+        NativeMethod::new(c"documentDiscardLines", c"(J)V", discard_lines as *const _),
         NativeMethod::new(
             c"documentNeedsFirstLayout",
             c"(J)Z",
