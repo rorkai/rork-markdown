@@ -4,8 +4,13 @@ import UIKit
 final class CollectionTextPosition: UITextPosition {
     let position: CoreCollectionLayout.Position
 
-    init(_ position: CoreCollectionLayout.Position) {
+    /// The point in the document that UIKit found the position for, or `nil` for one that it found in
+    /// the text.
+    let touch: CGPoint?
+
+    init(_ position: CoreCollectionLayout.Position, touch: CGPoint? = nil) {
         self.position = position
+        self.touch = touch
     }
 }
 
@@ -185,12 +190,13 @@ final class CollectionTokenizer: NSObject, UITextInputTokenizer {
         _ position: UITextPosition,
         _ question: (UInt64, any UITextInputTokenizer, UITextPosition) -> Answer?
     ) -> Answer? {
-        guard let scrollView, let position = (position as? CollectionTextPosition)?.position,
-            let view = scrollView.documentViews[position.item], let document = view.layout,
-            let place = scrollView.place(of: position, in: document)
+        guard let scrollView, let asked = position as? CollectionTextPosition,
+            let view = scrollView.documentViews[asked.position.item], let document = view.layout,
+            let place = scrollView.place(of: asked.position, in: document)
         else {
             return nil
         }
-        return question(position.item, view.tokenizer, SurfaceTextPosition(place))
+        let position = SurfaceTextPosition(place, touch: asked.touch)
+        return question(asked.position.item, view.tokenizer, position)
     }
 }
