@@ -101,9 +101,18 @@ internal class DocumentPlaces(bytes: ByteArray) {
 internal class CardOffsets {
     private val offsets = HashMap<DocumentPlaces.Card.Id, Int>()
 
-    /** Returns the offset of a card, which its content allows at its present width. */
-    operator fun get(card: DocumentPlaces.Card): Int =
-        (offsets[card.id] ?: 0).coerceIn(range(card))
+    /**
+     * Returns the offset of a card, which its content allows at its present width.
+     *
+     * A card with all its lines stays at this offset from then on. A larger one from a narrower view
+     * would otherwise come back once the card lacks some of its lines.
+     */
+    operator fun get(card: DocumentPlaces.Card): Int {
+        val chosen = offsets[card.id] ?: return 0
+        val offset = chosen.coerceIn(range(card))
+        if (!card.lacksLines) offsets[card.id] = offset
+        return offset
+    }
 
     /**
      * Returns the offsets that a card can have.
