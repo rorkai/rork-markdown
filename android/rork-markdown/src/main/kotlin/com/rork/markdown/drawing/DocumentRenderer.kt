@@ -92,12 +92,14 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
      *
      * @param drawHighlight Draws what lies between the backgrounds and the glyphs, on a canvas that
      *   starts at the top left corner of the text. A stretched card stretches its part of that.
+     * @param fades How much of the new content shows, or `null` when all of it does.
      * @return Whether the next frame has to draw what this one left out.
      */
     fun draw(
         document: CoreDocument,
         offsets: CardOffsets,
         stretch: CardStretch?,
+        fades: FadingFrame?,
         width: Int,
         canvas: Canvas,
         drawHighlight: (Canvas) -> Unit,
@@ -116,7 +118,7 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
             }
         stretchedWindow = null
         val isMoving =
-            draw(places, drawn, offsets, stretch, canvas, drawHighlight) { fragment ->
+            draw(places, drawn, offsets, stretch, fades, canvas, drawHighlight) { fragment ->
                 nodes.getOrPut(fragment.id) { record(fragment, document, width) }
             }
         return isMoving || drawn.size < fragments.size
@@ -138,7 +140,7 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
     ) {
         val places = document.places(heights.top, heights.bottom)
         val fragments = places.fragments
-        draw(places, fragments, offsets, null, canvas, drawHighlight) { fragment ->
+        draw(places, fragments, offsets, null, null, canvas, drawHighlight) { fragment ->
             object : Layers {
                 override val hasBackground = true
 
@@ -160,6 +162,7 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
         fragments: List<DocumentPlaces.Fragment>,
         offsets: CardOffsets,
         stretch: CardStretch?,
+        fades: FadingFrame?,
         canvas: Canvas,
         drawHighlight: (Canvas) -> Unit,
         layersOf: (DocumentPlaces.Fragment) -> Layers,
@@ -173,14 +176,24 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
                 if (layer == Layer.BACKGROUND && !layers.hasBackground) continue
                 val top = fragment.top.toFloat()
                 target.translate(left, top)
-                layers.draw(layer, target)
+                if (fades == null) {
+                    layers.draw(layer, target)
+                } else {
+                    fades.draw(fragment, layer, layers, target) { layers.draw(layer, it) }
+                }
                 target.translate(-left, -top)
             }
         }
 
         fun drawLayer(layer: Layer) {
             if (layer == Layer.CONTENT || places.background.hasBackground) {
-                player.draw(places.background[layer], canvas)
+                if (fades == null) {
+                    player.draw(places.background[layer], canvas)
+                } else {
+                    fades.drawCards(layer, player, canvas) {
+                        player.draw(places.background[layer], it)
+                    }
+                }
             }
             for ((card, group) in groups) {
                 val isEmpty = layer == Layer.BACKGROUND && group.none { it.second.hasBackground }

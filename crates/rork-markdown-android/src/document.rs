@@ -2,6 +2,7 @@
 
 pub mod accessibility;
 pub mod code;
+pub mod fades;
 pub mod highlights;
 pub mod images;
 pub mod selection;
@@ -433,6 +434,7 @@ impl Document {
     fn discard_lines(&mut self) {
         if let Some(shown) = &mut self.shown {
             shown.layout.discard_lines();
+            shown.elements.forget_recent();
             shown.code_reaches.get_mut().clear();
             drop(shown.layout.take_dropped());
         }

@@ -1,7 +1,7 @@
 //! The layout of the elements of a document in a style and in the fonts of the system.
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -96,8 +96,20 @@ pub struct Elements {
     code_colors: CodeColors,
     /// The colors of the element that is laid out.
     element_colors: Vec<CodeColor>,
+    /// The elements that were laid out last, or `None` for a document whose new text does not fade
+    /// in.
+    recent: Option<RecentElements>,
     stop: Stop,
 }
+
+/// Some elements with their lines, from the one that was laid out last.
+///
+/// The drawing of a document has no lines, and new text fades in at the places of its words. Another
+/// layout of a long paragraph after each update would take too long for a frame.
+type RecentElements = VecDeque<(Arc<TextElement>, Arc<LaidOutElement>)>;
+
+/// How many elements stay, which are more than an update of a growing text lays out.
+const MOST_RECENT: usize = 32;
 
 /// The colors that the highlighter of the app gave the blocks of code, by the ids of the blocks and
 /// the numbers that tell them apart from earlier ones with the same id.
@@ -172,6 +184,7 @@ impl Elements {
             columns: None,
             code_colors: CodeColors::default(),
             element_colors: Vec::new(),
+            recent: None,
             stop: Stop::Never,
         })
     }
@@ -238,6 +251,12 @@ impl Elements {
         if job.columns.is_some() {
             self.columns.clone_from(&job.columns);
         }
+        for (element, laid_out) in job.recent.iter().flatten().rev() {
+            let mut known = self.recent.iter().flatten();
+            if !known.any(|(_, known)| Arc::ptr_eq(known, laid_out)) {
+                self.add_recent(element, Arc::clone(laid_out));
+            }
+        }
         if job.is_for(&self.fonts, self.sizes()) {
             let (known, found) = (&mut self.style_fonts, &job.style_fonts);
             if known.found.len() < found.found.len() {
@@ -246,6 +265,30 @@ impl Elements {
             if known.formula_fonts.len() < found.formula_fonts.len() {
                 known.formula_fonts.clone_from(&found.formula_fonts);
             }
+        }
+    }
+
+    /// Keeps the elements that are laid out last from now on, without those so far.
+    pub fn keep_recent(&mut self) {
+        self.recent = Some(RecentElements::new());
+    }
+
+    /// Lets go of the elements that were laid out last, and keeps no others.
+    pub fn forget_recent(&mut self) {
+        self.recent = None;
+    }
+
+    /// Returns the latest layout of an element, or `None` when that is too long ago.
+    pub fn recent(&self, element: &Arc<TextElement>) -> Option<Arc<LaidOutElement>> {
+        let mut recent = self.recent.iter().flatten();
+        let (_, laid_out) = recent.find(|(recent, _)| Arc::ptr_eq(recent, element))?;
+        Some(Arc::clone(laid_out))
+    }
+
+    fn add_recent(&mut self, element: &Arc<TextElement>, laid_out: Arc<LaidOutElement>) {
+        if let Some(recent) = &mut self.recent {
+            recent.truncate(MOST_RECENT - 1);
+            recent.push_front((Arc::clone(element), laid_out));
         }
     }
 
@@ -476,7 +519,7 @@ impl ElementHost for Elements {
         let mut code_right = 0.0;
         if let Some(laid_out) = laid_out {
             simplification = laid_out.simplification;
-            let LaidOutElement { text, layout, .. } = laid_out;
+            let LaidOutElement { text, layout, .. } = &laid_out;
             if is_code {
                 let padding = self.sizes().code_padding(None).right;
                 let limit = LONGEST_CODE_LINE - padding;
@@ -486,24 +529,28 @@ impl ElementHost for Elements {
             }
             let insets = &element.block.card_insets;
             let width = element.block.width - insets.right();
-            let groups = drawing::line_groups(&layout);
+            let groups = drawing::line_groups(layout);
             if table.is_none() {
-                formulas = WideFormula::all_in(&layout, &groups);
+                formulas = WideFormula::all_in(layout, &groups);
                 if let Some(known) = &self.style_fonts.images {
-                    images = PlacedImage::all_in(known, &layout, &groups);
+                    images = PlacedImage::all_in(known, layout, &groups);
                 }
             }
             drawing::draw_text(
                 &mut drawing,
                 &mut formulas,
-                &text,
-                &layout,
+                text,
+                layout,
                 &groups,
                 self.sizes(),
                 width,
             );
             line_starts = layout.fragment.line_starts().collect();
-            targets = TouchTargets::from_layout(&text, &layout);
+            targets = TouchTargets::from_layout(text, layout);
+            drop(groups);
+            if self.recent.is_some() {
+                self.add_recent(element.element, Arc::new(laid_out));
+            }
         }
         let insets = &element.block.card_insets;
         let header = self.code_header.filter(|_| is_code && element.index == 0);

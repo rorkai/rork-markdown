@@ -25,9 +25,11 @@ import android.widget.FrameLayout
 import com.rork.markdown.accessibility.TextNodes
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.core.checkMainThread
+import com.rork.markdown.drawing.ContentFades
 import com.rork.markdown.drawing.DocumentColors
 import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.drawing.DocumentRenderer
+import com.rork.markdown.drawing.FadingFrame
 import com.rork.markdown.drawing.Heights
 import com.rork.markdown.frames.FirstLayoutTime
 import com.rork.markdown.frames.ListRows
@@ -119,6 +121,8 @@ import kotlin.math.min
  * row out when [MarkdownStyle.CodeBlockStyle.isHeaderVisible] is `false` in it. The code has one
  * color until the app sets a [codeHighlighter].
  *
+ * While a text grows, its new words appear at once or fade in, as [contentTransition] says.
+ *
  * A reader selects text with a long press or a double tap and copies it with its formatting, as in
  * a `TextView`. An app turns that off with [isTextSelectable].
  *
@@ -164,6 +168,7 @@ public class MarkdownView @JvmOverloads constructor(
     private val cardScroll = CardScroll(this)
     private val textTaps = TextTaps(this)
     private val documentImages = DocumentImages(ImageEvents())
+    internal val contentFades = ContentFades(this)
     internal val textSelection = TextSelection(this)
 
     /** What a screen reader reads, or `null` on Android 10 and 11, where the view draws no text. */
@@ -248,6 +253,7 @@ public class MarkdownView @JvmOverloads constructor(
             textTaps.leave()
             textTaps.startOver()
             documentImages.clear()
+            contentFades.forget()
             textSelection.leave()
             textSelection.clear()
             field?.leave(this)
@@ -321,6 +327,28 @@ public class MarkdownView @JvmOverloads constructor(
             if (value == field) return
             field = value
             if (document?.core?.highlighting?.setHighlighter(field) == true) onTextChanged()
+        }
+
+    /**
+     * How the content that the text gains shows, which is at once at first.
+     *
+     * An app that shows an answer while it arrives can let the new words fade in.
+     *
+     * ```kotlin
+     * markdownView.contentTransition = MarkdownContentTransition.FADE_IN
+     * ```
+     */
+    public var contentTransition: MarkdownContentTransition = MarkdownContentTransition.NONE
+        get() {
+            checkMainThread()
+            return field
+        }
+        set(value) {
+            checkMainThread()
+            if (value == field) return
+            field = value
+            contentFades.isOn = value == MarkdownContentTransition.FADE_IN
+            invalidate()
         }
 
     /**
@@ -740,7 +768,10 @@ public class MarkdownView @JvmOverloads constructor(
         drawChanges(core)
         followWindow(core)
         core.startJob()
-        if (drawsText) documentImages.follow(core, windowHeights())
+        if (drawsText) {
+            if (isHardwareAccelerated) contentFades.follow(core)
+            documentImages.follow(core, windowHeights())
+        }
         if (this.document === document) textSelection.follow(drawnHeights())
         return fits || scrollAnchor.isInLayout || !SkippedFrames.skip(this)
     }
@@ -774,6 +805,7 @@ public class MarkdownView @JvmOverloads constructor(
         }
         canvas.translate(paddingLeft.toFloat(), textTop.toFloat())
         val stretch = if (picture == null && cardScroll.hasMoved) cardScroll.stretch else null
+        var fades: FadingFrame? = null
         val drawHighlight = { target: Canvas ->
             textSelection.draw(target)
             textTaps.draw(target)
@@ -785,13 +817,14 @@ public class MarkdownView @JvmOverloads constructor(
         } else {
             renderer.follow(windowHeights(), core.height)
             val offsets = document.cardOffsets
+            fades = contentFades.frame(core, renderer.recorded)
             val isUnfinished =
-                renderer.draw(core, offsets, stretch, width, canvas, drawHighlight)
+                renderer.draw(core, offsets, stretch, fades, width, canvas, drawHighlight)
             if (isUnfinished) postInvalidateOnAnimation()
             cardScroll.drawBar(offsets, core.height, canvas)
         }
-        textTaps.codeButtons.draw(picture ?: renderer.recorded, renderer.player, canvas)
-        documentImages.draw(core, canvas, textTaps::markOf)
+        textTaps.codeButtons.draw(picture ?: renderer.recorded, renderer.player, fades, canvas)
+        documentImages.draw(core, fades, canvas, textTaps::markOf)
         canvas.restoreToCount(save)
     }
 
@@ -930,6 +963,7 @@ public class MarkdownView @JvmOverloads constructor(
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
         documentImages.isVisible = isVisible
+        if (!isVisible) contentFades.forget()
     }
 
     /** Whether the view shows its text, which takes Android 12 and room beside the padding. */
@@ -1040,6 +1074,7 @@ public class MarkdownView @JvmOverloads constructor(
         scrollAnchor.reset()
         scrollAnchor.forgetReader()
         documentImages.clear()
+        contentFades.forget()
         textNodes?.onDetachedFromWindow()
         renderer = null
         isMeasured = false
