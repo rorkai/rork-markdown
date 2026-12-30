@@ -1452,7 +1452,7 @@ package final class MarkdownSurfaceView: UIView {
             return false
         }
         return growthBeforeCell != 0
-            || bounds.height != anchorBeforeGrowth.height
+            || scrollView is UITableView && bounds.height != anchorBeforeGrowth.height
                 && scrollView?.contentSize.height == anchorBeforeGrowth.contentHeight
     }
 
