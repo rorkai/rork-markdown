@@ -344,6 +344,45 @@ struct CollectionViewWidthTests {
         }
         #expect(abs(try #require(list.distanceFromTop(of: line)).atEnd - distance) < 1)
     }
+
+    /// iOS can take the keyboard away right before the turn.
+    ///
+    /// The end of the content is then at the bottom, but the reader did not go there.
+    @Test(
+        "A line near the end is at its place after a turn that a keyboard has left right before",
+        arguments: Keyboard.allCases
+    )
+    private func lineNearTheEndStaysIfTheKeyboardLeavesBeforeATurn(keyboard: Keyboard) async throws
+    {
+        let list = try await ListOfDocuments(isWide: true)
+        try await list.scrollNearEnd(above: keyboard)
+        let line = try #require(list.firstLineBelowBar(inRow: 5))
+        let distance = try #require(list.distanceFromTop(of: line)).atEnd
+        for _ in 0..<2 {
+            list.hide(keyboard, part: 0.5)
+            await mainRunLoopSleeps(times: 1)
+        }
+        try #require(abs(list.view.contentOffset.y - list.end) < 1)
+        try await list.turnWithAnimation(toWidth: 320) {
+            await list.settle()
+            list.show(keyboard)
+        }
+        #expect(abs(try #require(list.distanceFromTop(of: line)).atEnd - distance) < 1)
+    }
+
+    @Test("A reader who came to the end as a keyboard left stays there in a later turn")
+    func readerAtTheEndSinceAKeyboardLeftStaysThere() async throws {
+        let list = try await ListOfDocuments(isWide: true)
+        try await list.scrollNearEnd(above: .height)
+        list.hide(.height, part: 0.5)
+        try await Task.sleep(for: .seconds(1.1))
+        list.hide(.height, part: 0.5)
+        await mainRunLoopSleeps(times: 1)
+        try await list.turnWithAnimation(toWidth: 320) {
+            await list.settle()
+        }
+        #expect(abs(list.view.contentOffset.y - list.end) < 1)
+    }
 }
 
 /// How a collection view makes room for a keyboard.
@@ -840,11 +879,11 @@ private final class ListOfDocuments {
         window.layoutIfNeeded()
     }
 
-    /// Takes the room of a keyboard back.
-    func hide(_ keyboard: Keyboard) {
+    /// Takes the room of a keyboard back, or a part of it.
+    func hide(_ keyboard: Keyboard, part: CGFloat = 1) {
         switch keyboard {
-        case .height: view.frame.size.height += Self.keyboardHeight
-        case .inset: view.contentInset.bottom -= Self.keyboardHeight
+        case .height: view.frame.size.height += part * Self.keyboardHeight
+        case .inset: view.contentInset.bottom -= part * Self.keyboardHeight
         }
         window.layoutIfNeeded()
     }

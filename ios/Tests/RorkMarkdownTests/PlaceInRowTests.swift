@@ -52,6 +52,29 @@ struct PlaceInRowTests {
         }
     }
 
+    /// A keyboard can go away right before the turn.
+    ///
+    /// UIKit then moves the offset up to the new end, but the reader did not go there.
+    @Test(
+        "A part of a message near the end stays at the top if the list got taller before the turn"
+    )
+    func partOfAMessageStaysAtTheTopIfTheListGotTallerBefore() async throws {
+        let list = try await ListOfMessages(paragraphs: 1)
+        for row in (ListOfMessages.row + 1)..<ListOfMessages.rowCount {
+            list.removeRow(row)
+        }
+        list.view.frame.size.height = 300
+        await list.settle()
+        list.view.contentOffset.y = list.end - 200
+        await list.settle()
+        let part = try #require(list.partAtTop)
+        list.view.frame.size.height = 640
+        list.layout()
+        try #require(abs(list.view.contentOffset.y - list.end) < 1)
+        await list.turn(isAnimated: true) { $0.view.frame.size.height = 200 }
+        #expect(abs(try #require(list.partAtTop) - part) < 0.002)
+    }
+
     @Test("A reader at the end stays in place if a message below the documents grows in a turn")
     func readerAtTheEndStaysIfAMessageGrowsInATurn() async throws {
         let list = try await ListOfMessages(paragraphs: 1)

@@ -4628,6 +4628,24 @@ private final class ScrollAnchor {
     /// 2026-12-27).
     private var distanceMovedToEarlyEnd: CGFloat = 0
 
+    /// A move of UIKit from a place above the end to the new end of a collection view that got taller.
+    private struct MoveToNewEnd {
+        let distance: CGFloat
+        let time: CFTimeInterval
+    }
+
+    /// The latest move to a new end, or `nil` if the reader or the app has scrolled since.
+    ///
+    /// The place is the new end then, and a reader there follows it. A keyboard that is about to turn with
+    /// the phone also makes the collection view taller, up to a tenth of a second before the new width
+    /// (iOS 27.2 simulator, 2026-12-29). The reader did not come to the end then.
+    private var moveToNewEnd: MoveToNewEnd?
+
+    /// The value of ``moveToNewEnd`` if a new width takes the move back.
+    private var moveBeforeTurn: MoveToNewEnd? {
+        moveToNewEnd.flatMap { CACurrentMediaTime() - $0.time < 1 ? $0 : nil }
+    }
+
     /// Whether the reader followed the end of the content when the scroll view got its latest new
     /// width.
     private(set) var followedEndAtEarlierWidth = false
@@ -4918,6 +4936,7 @@ private final class ScrollAnchor {
             return
         }
         hasLookedForPlaceInRow = true
+        returnFromNewEnd()
         guard placeInRow == nil else {
             placeInRow?.earlierBarHeight = barHeightAtWidth
             return
@@ -4955,6 +4974,19 @@ private final class ScrollAnchor {
             contentHeight: list.collectionViewLayout.collectionViewContentSize.height
         )
         startTurn(of: list)
+    }
+
+    /// Moves the place back down to where it was before a collection view that begins to turn got taller.
+    private func returnFromNewEnd() {
+        guard let move = moveBeforeTurn else {
+            return
+        }
+        moveToNewEnd = nil
+        followsEnd = false
+        offset += move.distance
+        for view in views.allObjects {
+            view.moveAnchor(by: move.distance)
+        }
     }
 
     /// Returns the row of a place in the layout that the collection view shows next, or `nil` until the
@@ -5409,7 +5441,9 @@ private final class ScrollAnchor {
             return
         }
         let wasAboveEnd = (observedOffset ?? 0) < Self.end(of: scrollView, growth: 0) - 1
+        let move = moveToNewEnd(of: scrollView)
         take(from: scrollView)
+        moveToNewEnd = move
         if scrollView is UICollectionView, followsEnd, wasAboveEnd, !isTouched(scrollView),
             !scrollView.isDecelerating
         {
@@ -5468,6 +5502,22 @@ private final class ScrollAnchor {
         }
         let end = Self.end(of: scrollView, growth: 0)
         return observedOffset > end && abs(scrollView.contentOffset.y - end) < 0.5
+    }
+
+    /// Returns the move of a reader above the end to a new end, or `nil` if UIKit made no such move.
+    ///
+    /// A collection view can get taller in several steps, so the distance counts from the first one.
+    private func moveToNewEnd(of scrollView: UIScrollView) -> MoveToNewEnd? {
+        guard !takesNextChange, !followsEnd || moveBeforeTurn != nil, !isTouched(scrollView),
+            !scrollView.isDecelerating, movedToNewEnd(scrollView), let observedOffset
+        else {
+            return nil
+        }
+        let distance = observedOffset - scrollView.contentOffset.y
+        return MoveToNewEnd(
+            distance: (moveBeforeTurn?.distance ?? 0) + distance,
+            time: CACurrentMediaTime()
+        )
     }
 
     /// Notes the size of the scroll view that the place belongs to.
@@ -6392,6 +6442,7 @@ private final class ScrollAnchor {
         }
         isScrollToEndUnfinished = false
         takesNextChange = false
+        moveToNewEnd = nil
         viewWithText = nil
         anchorBeforeMove = nil
         offsetBeforeMove = nil
