@@ -8,8 +8,10 @@ use std::mem::{self, MaybeUninit};
 use std::ptr;
 use std::sync::Arc;
 
+use rork_markdown_layout::font_state::CheckedLineGroups;
 use rork_markdown_layout::font_state::{ElementLayout, ParagraphLayout};
 use rork_markdown_layout::fragment::{self, GlyphInk, LayoutFragment, right_of_lines};
+use rork_markdown_layout::geometry::GraphemeEdges;
 
 use super::{RmdDisplayList, outputs, write};
 use crate::{Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RmdStatus};
@@ -233,7 +235,8 @@ pub struct RmdFragmentParagraph {
 /// that takes one, except the free call, may run on any thread at the same time as others.
 #[derive(Debug)]
 pub struct RmdLayoutFragment {
-    paragraphs: Box<[OwnedParagraph]>,
+    /// The paragraphs, which the core also reads to find where new text fades in.
+    paragraphs: Arc<[OwnedParagraph]>,
     formulas_shown_as_source: Box<[u32]>,
     /// The lines, which the core also reads to find the text that the reader sees.
     lines: Arc<[RmdFragmentLine]>,
@@ -247,10 +250,22 @@ pub struct RmdLayoutFragment {
 
 /// A paragraph of a layout fragment with the display list that callers borrow from it.
 #[derive(Debug)]
-struct OwnedParagraph {
+pub(super) struct OwnedParagraph {
     display_list: RmdDisplayList,
-    text_start: u32,
+    pub(super) text_start: u32,
     text_length: u32,
+}
+
+impl OwnedParagraph {
+    /// Returns the grapheme clusters of a line in a line group, with offsets from the start of the
+    /// paragraph.
+    pub(super) fn clusters(&self, line_group: usize, line: usize) -> Vec<GraphemeEdges> {
+        let mut edges = Vec::new();
+        CheckedLineGroups::new(&self.display_list.display_list)
+            .geometry()
+            .grapheme_edges(line_group, line, &mut edges);
+        edges
+    }
 }
 
 impl From<ParagraphLayout> for OwnedParagraph {
@@ -484,6 +499,11 @@ impl RmdLayoutFragment {
     /// Returns where the lines of the element are.
     pub(super) const fn lines(&self) -> &Arc<[RmdFragmentLine]> {
         &self.lines
+    }
+
+    /// Returns the paragraphs of the element with their display lists.
+    pub(super) const fn paragraphs(&self) -> &Arc<[OwnedParagraph]> {
+        &self.paragraphs
     }
 
     fn contents(&self) -> RmdLayoutFragmentContents {

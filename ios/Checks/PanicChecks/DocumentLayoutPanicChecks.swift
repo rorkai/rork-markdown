@@ -5,7 +5,7 @@ extension PanicChecks {
     static func documentLayoutChecks() -> [PanicCheck] {
         documentCalls.map { poisoningCall($0) } + [recentLayoutsAdd(), textElementCopy()]
             + objects.flatMap { [creation(of: $0), release(of: $0)] }
-            + [droppedLayoutsReleaseNext(), droppedLayoutsFree()]
+            + [droppedLayoutsReleaseNext(), droppedLayoutsFree(), fadesForget()]
     }
 
     /// An export that takes a document.
@@ -57,7 +57,7 @@ extension PanicChecks {
         }
     }
 
-    private static var documentCalls: [DocumentCall] { changes + records + reads + places }
+    private static var documentCalls: [DocumentCall] { changes + records + reads + places + fades }
 
     private static var changes: [DocumentCall] {
         [
@@ -211,6 +211,65 @@ extension PanicChecks {
         ]
     }
 
+    /// The exports that ask how the content of a document fades in.
+    private static var fades: [DocumentCall] {
+        [
+            fades("rmd_fades_update", from: 1) { fades, document, end in
+                var update = RmdFadesUpdate(end: end, is_replaced: true)
+                let status = rmd_fades_update(fades, document.layout, 0, 100, 0, &update)
+                end = update.is_replaced ? 1 : update.end
+                return status
+            },
+            fades("rmd_fades_start", from: 1) { fades, document, start in
+                rmd_fades_start(fades, document.layout, RMD_FADING_BLOCK, document.block, 0, &start)
+            },
+            fades("rmd_fades_areas", from: 1) { fades, document, rest in
+                var area = RmdFadeArea()
+                var count = 9
+                let status = rmd_fades_areas(
+                    fades,
+                    document.layout,
+                    RmdFragmentId(),
+                    0,
+                    100,
+                    0,
+                    &area,
+                    1,
+                    &rest,
+                    &count
+                )
+                rest = count == 0 ? rest : 1
+                return status
+            },
+        ]
+    }
+
+    /// Checks a call on the fades of a view, whose time is negative infinity when nothing fades in.
+    private static func fades(
+        _ name: String,
+        from full: Double,
+        _ call: @escaping (OpaquePointer?, DocumentSample, inout Double) -> RmdStatus
+    ) -> DocumentCall {
+        DocumentCall(name: name) { document in
+            var fades: OpaquePointer?
+            _ = rmd_fades_create(&fades)
+            defer { _ = rmd_fades_free(&fades) }
+            var time = full
+            let status = call(fades, document, &time)
+            return (status, time == -.infinity)
+        }
+    }
+
+    private static func fadesForget() -> PanicCheck {
+        var check = Expectations(export: "rmd_fades_forget")
+        var fades: OpaquePointer?
+        _ = rmd_fades_create(&fades)
+        defer { _ = rmd_fades_free(&fades) }
+        check.expect(panicking(in: check.export) { rmd_fades_forget(fades) }, RMD_PANIC)
+        check.expect(rmd_fades_forget(fades) == RMD_OK, "failed once the panic was over")
+        return check.result
+    }
+
     private static func fragment(
         _ name: String,
         _ call: @escaping (DocumentSample, UnsafeMutablePointer<RmdPlacedFragment>) -> RmdStatus
@@ -278,6 +337,12 @@ extension PanicChecks {
                 free: "rmd_copied_items_free",
                 make: { rmd_copied_items_create(&$1) },
                 release: { rmd_copied_items_free(&$0) }
+            ),
+            ObjectCalls(
+                create: "rmd_fades_create",
+                free: "rmd_fades_free",
+                make: { rmd_fades_create(&$1) },
+                release: { rmd_fades_free(&$0) }
             ),
         ]
     }

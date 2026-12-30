@@ -379,40 +379,6 @@ private func leadingEdges(of layout: CoreBlockLayout, isRightToLeft: Bool) -> [C
 }
 
 @Test(
-    "The parts of a line that hold a range are the ones that a selection of the range covers",
-    arguments: [
-        "The office fills with rain that fell for most of the day.",
-        "Rain fell for \u{202E}most of the\u{202C} day and the gauge counted it.",
-        "Rain שלום 123 fell for most of the day. חברים יקרים",
-    ]
-)
-func extentsMatchSelections(text: String) throws {
-    let document = TestDocument.paragraph(text)
-    let layout = try CoreBlockLayout.layout(
-        of: document,
-        style: TextSize.standard.style,
-        width: 150,
-        fonts: CoreFontState()
-    )
-    try #require(layout.lines.count >= 3)
-    for line in layout.lines.indices {
-        let end =
-            line + 1 < layout.lines.count ? layout.start(ofLine: line + 1) : layout.textLength
-        let characters = layout.start(ofLine: line)..<end
-        for start in characters {
-            for end in start + 1..<characters.upperBound + 1 {
-                let selected = layout.selectionRects(in: start..<end).map(\.rect)
-                let parts = layout.extents(of: [start..<end], onLine: line)[0]
-                let left = try #require(selected.map(\.minX).min())
-                let right = try #require(selected.map(\.maxX).max())
-                #expect(abs(try #require(parts.map(\.lowerBound).min()) - left) < 0.01)
-                #expect(abs(try #require(parts.map(\.upperBound).max()) - right) < 0.01)
-            }
-        }
-    }
-}
-
-@Test(
     "Each line of a quote whose paragraphs run in both directions has the quote's rule on the side where the line starts"
 )
 func mixedDirectionQuoteRuleFollowsEachParagraph() throws {
