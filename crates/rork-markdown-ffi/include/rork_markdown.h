@@ -2583,10 +2583,11 @@ typedef struct {
    */
   double extent_right;
   /**
-   * Whether nothing tells where the content went, as in a view of the app.
+   * Whether nothing tells where the content went, as in a view of the app or after another
+   * document took the place of the earlier one.
    *
-   * The same part of the height then stays above the reader's place, and `content_shift` does
-   * not count.
+   * The same part of the height then stays above the reader's place, a box that hugs its content
+   * keeps no earlier width, and `content_shift` does not count.
    */
   bool is_scaled;
   /**

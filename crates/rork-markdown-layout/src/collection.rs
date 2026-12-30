@@ -60,8 +60,9 @@ pub enum ContentChange {
     /// The content at the reader's place moved down in the item by this distance, which a document
     /// reports as its [`anchor_shift`](crate::document::DocumentLayoutChange::anchor_shift).
     Moved(f64),
-    /// Nothing tells where the content went, as in a view of the app. The same part of the height
-    /// then stays above the reader's place.
+    /// Nothing tells where the content went, as in a view of the app or after another document took
+    /// the place of the earlier one. The same part of the height then stays above the reader's place,
+    /// and a box that [hugs its content](Section::hugs_content) keeps no earlier width.
     Scaled,
 }
 
