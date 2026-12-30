@@ -306,6 +306,52 @@ fn a_selection_on_a_card_moves_with_it_and_ends_at_its_edges() -> Result {
     Ok(())
 }
 
+/// Each letter and each space is 5 points wide, and a card hides part of the text on its left. A
+/// press on the space after a hidden word, beside a hidden cell or beside the card finds the word that
+/// shows, and one on a letter still finds its word when the card cuts it.
+#[test]
+fn a_press_at_the_edge_of_a_card_finds_a_word_that_shows() -> Result {
+    let word_at = |markdown, cells: Option<&[CellPlacement]>, offset, x| -> Result<_> {
+        let layout = lay_out(markdown, true, cells)?;
+        let first = caret(&layout, 0, 0)?.position;
+        let mut card = card(CardContent::Block(first.fragment.block), offset);
+        card.columns = 10.0..40.0;
+        let cards = [card];
+        let mut kept = KeptText(&layout);
+        let mut text = DocumentText::new(&layout, &cards, &mut kept);
+        let word = text.range_at(x, 5.0, TextUnit::Word).ok_or("no word")?;
+        Ok(word.start.offset..word.end.offset)
+    };
+    let code = "```\naaa bbb ccc ddd\n```";
+    for x in [-20.0, 9.0, 10.0, 11.0, 14.0, 16.0] {
+        assert_eq!(word_at(code, None, 5.0, x)?, 4..7, "{x}");
+    }
+    assert_eq!(word_at(code, None, 4.0, 10.5)?, 0..3);
+    assert_eq!(word_at(code, None, 4.0, 11.5)?, 4..7);
+    for x in [39.0, 40.0, 41.0, 90.0] {
+        assert_eq!(word_at(code, None, 0.0, x)?, 4..7, "{x}");
+    }
+    let spaces = "```\naaa   bbb\n```";
+    for x in [9.0, 11.0] {
+        assert_eq!(word_at(spaces, None, 5.0, x)?, 6..9, "{x}");
+    }
+    let place = |left| CellPlacement {
+        left,
+        width: 30.0,
+        text_width: f64::INFINITY,
+    };
+    let places = [place(0.0), place(40.0), place(80.0)];
+    let table = "| aaa | bbb | ccc |\n| - | - | - |";
+    for x in [9.0, 10.0, 12.0] {
+        assert_eq!(word_at(table, Some(&places), 12.0, x)?, 4..7, "{x}");
+    }
+    let formulas = "| aaa | $x$ | bbb |\n| - | - | - |";
+    for x in [9.0, 10.0, 12.0] {
+        assert_eq!(word_at(formulas, Some(&places), 12.0, x)?, 4..7, "{x}");
+    }
+    Ok(())
+}
+
 /// Returns a card across the whole document, which is 100 points wide.
 fn card(content: CardContent, offset: f64) -> PlacedCard {
     PlacedCard {
