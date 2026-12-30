@@ -297,7 +297,7 @@ impl Document {
                 AccessibilityKind::Link { .. } | AccessibilityKind::Image
             )
         };
-        let mut found = tree.elements().enumerate().filter(beside).filter(holds);
+        let found = tree.elements().enumerate().filter(beside).filter(holds);
         let found = if is_on_character {
             found.last()
         } else {
