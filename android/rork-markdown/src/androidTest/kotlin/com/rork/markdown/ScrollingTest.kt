@@ -85,6 +85,115 @@ internal class ScrollingTest {
     }
 
     @Test
+    fun aTextThatComesInFromAboveMovesNothingBelowIt() {
+        val narrow = "ill lit till ".repeat(20)
+        val texts = listOf(longText(8) to 500, "1 $narrow\n\n2 $narrow" to 900, narrow to 700)
+        for ((text, distance) in texts) {
+            for (isList in listOf(false, true)) {
+                val above = viewOf(text)
+                val view = viewOf(longText())
+                val create = { context: Context ->
+                    val header = View(context).apply { minimumHeight = 3_000 }
+                    context.scrollingViewOf(isList, header, above, view)
+                }
+                TestScreen(create).use { screen ->
+                    screen.scrollInto(view, 0, row = 2)
+                    val before = screen.onScreen(view::shownText)
+                    screen.frame { screen.scrollView.scrollDown(-distance) }
+                    val after = screen.onScreen(view::shownText)
+                    assertEquals(setOf(distance), moves(before, after), "In a list: $isList")
+                    screen.onScreen {
+                        assertFalse(above.showsEstimate())
+                        assertTrue(above.shownText().isNotEmpty())
+                    }
+                    screen.rest()
+                    screen.onScreen { assertEquals(after, view.shownText()) }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aViewWithAMinimumHeightComesInFromAboveAndMovesNothing() {
+        val above = viewOf("ill lit till ".repeat(20))
+        val view = viewOf(longText())
+        lateinit var header: View
+        onMainThread {
+            header = View(view.context).apply { minimumHeight = 3_000 }
+            above.minimumHeight = 700
+        }
+        TestScreen(header, above, view).use { screen ->
+            screen.scrollInto(view, 0)
+            val before = screen.onScreen(view::shownText)
+            screen.frame { screen.scrollView.scrollBy(0, -800) }
+            screen.rest()
+            assertEquals(setOf(800), moves(before, screen.onScreen(view::shownText)))
+        }
+    }
+
+    @Test
+    fun anotherDocumentOnTheScreenStartsAtItsTop() {
+        val upper = viewOf("A short text.")
+        val lower = viewOf(longText())
+        val next = documentOf("WWW MMM ".repeat(60))
+        TestScreen(upper, lower).use { screen ->
+            screen.frame { upper.document = next }
+            screen.rest()
+            screen.onScreen {
+                assertEquals(0, upper.textTop)
+                assertEquals(0, screen.scrollView.scrollY)
+            }
+        }
+    }
+
+    @Test
+    fun aReaderWhoComesToTheStartOfATextSeesItMoveByTheirScrollOnly() {
+        for (text in listOf(growingText(30, isNumbered = true), shrinkingText(30))) {
+            for (isList in listOf(false, true)) {
+                val above = viewOf(longText())
+                val view = viewOf(text)
+                TestScreen { it.scrollingViewOf(isList, above, view) }.use { screen ->
+                    screen.scrollInto(view, 4_000)
+                    screen.frame { while (workers.runJob()) Unit }
+                    assertNotEquals(0, screen.onScreen { view.textTop })
+                    val isAboveShown = { above.isAttachedToWindow && above.visiblePart() != null }
+                    while (!screen.onScreen(isAboveShown)) {
+                        val before = screen.onScreen(view::shownText)
+                        screen.frame { screen.scrollView.scrollDown(-300) }
+                        repeat(3) { screen.idleFrame() }
+                        val moves = moves(before, screen.onScreen(view::shownText))
+                        assertEquals(setOf(300), moves, "In a list: $isList")
+                    }
+                    screen.onScreen { assertEquals(0, view.textTop) }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aFlingPastTheStartOfATextMovesNoTextBack() {
+        val above = viewOf(longText())
+        val view = viewOf(shrinkingText(10))
+        TestScreen(above, view).use { screen ->
+            screen.scrollInto(view, 2_300)
+            screen.frame { while (workers.runJob()) Unit }
+            val room = screen.onScreen { view.textTop }
+            assertTrue(room in 300..700)
+            screen.scrollInto(view, room + 300)
+            var text = screen.onScreen(view::shownText)
+            screen.afterDrawing = {
+                val nextText = view.shownText()
+                val moves = moves(text, nextText)
+                assertTrue(moves.all { it >= 0 }, "$moves")
+                text = nextText
+            }
+            screen.frame { screen.scrollView.fling(-3_000) }
+            screen.rest()
+            screen.onScreen { assertEquals(0, view.textTop) }
+        }
+    }
+
+    @Test
     fun aJumpIntoALongParagraphShowsItInTheSameFrame() {
         val view = viewOf("${longText()}\n\n${"A long paragraph. ".repeat(450)}")
         TestScreen(view).use { screen ->
@@ -1442,6 +1551,28 @@ internal class ScrollingTest {
         return document
     }
 
+    private fun Context.scrollingViewOf(isList: Boolean, vararg views: View): ViewGroup =
+        if (isList) listOf(*views) else scrollViewOf(*views)
+
+    /** Scrolls until a height of a view is at the top of the scrolling view around it. */
+    private fun TestScreen<out ViewGroup>.scrollInto(
+        view: MarkdownView,
+        height: Int,
+        row: Int = 1,
+    ) = frame {
+        when (val scrollView = scrollView) {
+            is ListView -> scrollView.setSelectionFromTop(row, -height)
+            else -> scrollView.scrollTo(0, view.top + height)
+        }
+    }
+
+    private fun ViewGroup.scrollDown(distance: Int) =
+        if (this is ListView) scrollListBy(distance) else scrollBy(0, distance)
+
+    /** Returns how far down each text moved that the screen showed both before and after. */
+    private fun moves(before: Map<ByteBuffer, Int>, after: Map<ByteBuffer, Int>): Set<Int> =
+        after.keys.intersect(before.keys).map { after[it]!! - before[it]!! }.toSet()
+
     private fun Context.listOf(vararg views: View): ListView {
         val rows =
             object : BaseAdapter() {
@@ -1567,8 +1698,16 @@ internal class ScrollingTest {
         const val GLYPHS = 0
 
         /** Returns a text that gets longer than estimated, because its first letters are narrow. */
-        fun growingText(paragraphs: Int = 80): String =
-            "ill lit till ".repeat(80) + "\n\n" + "${"WWW MMM ".repeat(80)}\n\n".repeat(paragraphs)
+        fun growingText(paragraphs: Int = 80, isNumbered: Boolean = false): String =
+            "ill lit till ".repeat(80) +
+                (1..paragraphs).joinToString("") { number ->
+                    "\n\n" + (if (isNumbered) "$number " else "") + "WWW MMM ".repeat(80)
+                }
+
+        /** Returns a text that gets shorter than estimated, because its first letters are wide. */
+        fun shrinkingText(paragraphs: Int): String =
+            "WWW MMM ".repeat(20) +
+                (1..paragraphs).joinToString("") { "\n\n$it " + "ill lit till ".repeat(40) }
 
         /** Returns numbers of five digits, between paragraphs whose estimated heights are wrong. */
         fun numberedText(paragraphs: Int = 45): String =
