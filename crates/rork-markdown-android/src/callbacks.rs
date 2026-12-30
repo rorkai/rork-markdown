@@ -15,7 +15,8 @@ static CALLBACKS: OnceLock<Callbacks> = OnceLock::new();
 
 /// The style and the languages that Android picks a font for.
 pub struct FontRequest<'a> {
-    pub family: &'a str,
+    /// The number of the typeface in the Kotlin object `Typefaces`.
+    pub typeface: u32,
     pub weight: u16,
     pub italic: bool,
     /// BCP 47 tags in the order of preference, with commas between them.
@@ -26,6 +27,7 @@ pub struct FontRequest<'a> {
 pub struct Callbacks {
     machine: *mut VirtualMachine,
     pick_font: StaticMethod,
+    font_in_memory: StaticMethod,
     math_font: StaticMethod,
     line_breaks: StaticMethod,
     word_breaks: StaticMethod,
@@ -48,7 +50,12 @@ impl Callbacks {
         let class = c"com/rork/markdown/core/CoreCallbacks";
         let callbacks = Self {
             machine,
-            pick_font: environment.static_method(class, c"pickFont", c"([BIZ[B[B)[B")?,
+            pick_font: environment.static_method(class, c"pickFont", c"(IIZ[B[B)[B")?,
+            font_in_memory: environment.static_method(
+                class,
+                c"fontInMemory",
+                c"(I)Ljava/nio/ByteBuffer;",
+            )?,
             math_font: environment.static_method(class, c"mathFont", c"()Ljava/nio/ByteBuffer;")?,
             line_breaks: environment.static_method(class, c"lineBreaks", c"([B)[I")?,
             word_breaks: environment.static_method(class, c"wordBreaks", c"([B)[I")?,
@@ -64,7 +71,7 @@ impl Callbacks {
 pub fn pick_font(request: &FontRequest<'_>, text: &str) -> Option<Vec<u8>> {
     call(|callbacks, environment| {
         let arguments = [
-            environment.byte_array(request.family.as_bytes())?.into(),
+            request.typeface.cast_signed().into(),
             i32::from(request.weight).into(),
             request.italic.into(),
             environment.byte_array(request.languages.as_bytes())?.into(),
@@ -74,6 +81,21 @@ pub fn pick_font(request: &FontRequest<'_>, text: &str) -> Option<Vec<u8>> {
         let font = unsafe { environment.call(&callbacks.pick_font, &arguments) }?;
         environment.all_bytes(font)
     })
+}
+
+/// Returns the bytes of a font by its number in the Kotlin object `FontsInMemory`, or `None` on a
+/// thread that the virtual machine does not know.
+pub fn font_in_memory(number: i32) -> Option<&'static [u8]> {
+    call(|callbacks, environment| {
+        // SAFETY: The function takes an integer. The Kotlin object keeps the buffer until the process
+        // ends. The documentation of `MarkdownStyle` asks an app not to write into the bytes of a
+        // font that it made, and Android draws with the same bytes.
+        unsafe {
+            let buffer = environment.call(&callbacks.font_in_memory, &[number.into()])?;
+            Ok(environment.buffer(buffer))
+        }
+    })
+    .flatten()
 }
 
 /// Returns the file of the math font, or `None` when the app does not have it or on a thread that

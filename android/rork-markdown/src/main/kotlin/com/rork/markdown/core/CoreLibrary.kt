@@ -57,7 +57,7 @@ internal object CoreLibrary {
 
     external fun fontStateAddFont(
         state: Long,
-        family: ByteArray,
+        typeface: Int,
         weight: Int,
         isItalic: Boolean,
         size: Float,

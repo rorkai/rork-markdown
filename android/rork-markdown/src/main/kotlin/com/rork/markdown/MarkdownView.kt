@@ -219,7 +219,7 @@ public class MarkdownView @JvmOverloads constructor(
         }
 
     /**
-     * The sizes, the weights, the colors and the spacing of the text.
+     * The typefaces, sizes, weights, colors and spacing of the text.
      *
      * At first it sets nothing, and the view has the look that this class describes. A style that
      * equals the one before changes nothing. Another one keeps the line at the top of the screen in

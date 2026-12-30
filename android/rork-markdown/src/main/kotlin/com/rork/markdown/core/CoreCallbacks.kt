@@ -3,6 +3,7 @@ package com.rork.markdown.core
 import android.os.LocaleList
 import com.rork.markdown.images.ImageSizes
 import com.rork.markdown.text.AndroidFont
+import com.rork.markdown.text.FontsInMemory
 import com.rork.markdown.text.MathFont
 import com.rork.markdown.text.TextBreaks
 import java.nio.ByteBuffer
@@ -20,11 +21,12 @@ internal object CoreCallbacks {
      * Returns the font that Android picks for the start of a text, as [AndroidFont.toBytes] writes
      * it.
      *
+     * @param typeface The number of the typeface in [Typefaces][com.rork.markdown.text.Typefaces].
      * @param languages BCP 47 tags in the order of preference, with commas between them.
      */
     @JvmStatic
     fun pickFont(
-        family: ByteArray,
+        typeface: Int,
         weight: Int,
         isItalic: Boolean,
         languages: ByteArray,
@@ -32,13 +34,17 @@ internal object CoreCallbacks {
     ): ByteArray {
         val locales = languages.decodeToString().split(',').map(Locale::forLanguageTag).distinct()
         return AndroidFont.pick(
-            family.decodeToString(),
+            typeface,
             weight,
             isItalic,
             LocaleList(*locales.toTypedArray()),
             text.decodeToString(),
         ).toBytes()
     }
+
+    /** Returns the bytes of a font without a file of the system, as [FontsInMemory] keeps them. */
+    @JvmStatic
+    fun fontInMemory(number: Int): ByteBuffer = FontsInMemory[number]
 
     /** Returns the file of the math font, or `null` when the app does not have it. */
     @JvmStatic

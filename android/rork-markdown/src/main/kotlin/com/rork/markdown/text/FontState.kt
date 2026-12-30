@@ -36,13 +36,13 @@ internal class FontState(languages: LocaleList) {
     /**
      * Returns the index of a font, which stays the same for the same arguments.
      *
-     * @param family The name of a generic family, as [AndroidFont.pick] takes it.
+     * @param typeface The number of the typeface in [Typefaces].
      * @param weight The weight from 1 to 1000, where 400 is regular and 700 is bold.
      * @param size The size in pixels, which is finite and at least 0.
      * @throws IllegalStateException The core cannot read the font's file.
      */
-    fun addFont(family: String, weight: Int, isItalic: Boolean, size: Float): Int =
-        call { CoreLibrary.fontStateAddFont(it, family.encodeToByteArray(), weight, isItalic, size) }
+    fun addFont(typeface: Int, weight: Int, isItalic: Boolean, size: Float): Int =
+        call { CoreLibrary.fontStateAddFont(it, typeface, weight, isItalic, size) }
 
     /**
      * Returns the font at an index, to draw glyphs with it.

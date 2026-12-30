@@ -16,8 +16,9 @@ use rork_markdown_layout::shape::{FeatureSetting, FontInstance};
 use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun};
 
 use crate::callbacks::{self, FontRequest};
-use crate::font_file::{self, MappedFile};
+use crate::font_file::{self, FontFile, MappedFile};
 use crate::jni::{Environment, NativeMethod, RawEnvironment, Reference};
+use crate::style::{FIRST_OF_APP, SANS_SERIF};
 use crate::{Failure, call, free, give, share};
 
 /// The distance in pixels between the tab stops of a text, which is that of a `TextView`.
@@ -42,7 +43,7 @@ static MATH_FONT: OnceLock<Font> = OnceLock::new();
 pub fn functions() -> [NativeMethod; 6] {
     [
         NativeMethod::new(c"fontStateCreate", c"([B)J", create as *const _),
-        NativeMethod::new(c"fontStateAddFont", c"(J[BIZF)I", add_font as *const _),
+        NativeMethod::new(c"fontStateAddFont", c"(JIIZF)I", add_font as *const _),
         NativeMethod::new(c"fontStateFont", c"(JI)[B", font as *const _),
         NativeMethod::new(c"fontStateFontCount", c"(J)I", font_count as *const _),
         NativeMethod::new(c"fontStateLayout", c"(J[B[ID[B)[B", layout as *const _),
@@ -105,10 +106,10 @@ impl FontState {
 }
 
 /// What a font was picked for.
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FontStyle {
-    /// The name of the family, such as `sans-serif`.
-    pub family: Arc<str>,
+    /// The number of the typeface in the Kotlin object `Typefaces`.
+    pub typeface: u32,
     /// The weight from 1 to 1000, where 400 is regular and 700 is bold.
     pub weight: u16,
     pub italic: bool,
@@ -124,6 +125,12 @@ struct AddedFont {
     style: FontStyle,
     /// The font as the Kotlin class `AndroidFont` writes it, or nothing for the math font.
     description: Arc<[u8]>,
+}
+
+impl AddedFont {
+    fn is_in_memory(&self) -> bool {
+        Description::read(&self.description).is_some_and(|font| font.file.as_os_str().is_empty())
+    }
 }
 
 /// The fonts of the system in a font state, which adds those that a text needs.
@@ -147,12 +154,13 @@ struct AddedFonts {
     /// All sizes of a font share one, because it keeps what the layout reads from its tables. A
     /// text has few fonts, so a search through all of them takes less code than a map.
     opened: Vec<(Arc<[u8]>, Font)>,
-    files: HashMap<PathBuf, FontFile>,
+    /// The files by the paths of those of the system and by the numbers of the fonts in memory.
+    files: HashMap<(PathBuf, i32), OpenedFile>,
 }
 
 /// A font file with the fonts that were read from it.
-struct FontFile {
-    file: Arc<MappedFile>,
+struct OpenedFile {
+    file: Arc<FontFile>,
     /// The font at each index of the file, before it moves along its axes.
     fonts: HashMap<u32, Font>,
 }
@@ -160,8 +168,19 @@ struct FontFile {
 impl AndroidFonts {
     /// Returns the index of the font that a style has for Latin letters, or `None` when the layout
     /// cannot read it.
+    ///
+    /// A typeface of an app can lack these letters. The style then has the first font of the typeface,
+    /// which Android picks for a space. Otherwise the layout would take the digits and the marks from
+    /// the font that has the letters, because that one has them too.
     pub fn font(&self, style: FontStyle) -> Option<u16> {
-        self.pick(style, None, "a")
+        if style.typeface >= FIRST_OF_APP {
+            let fonts = [" ", "a"].map(|text| self.pick(&style, None, text));
+            let is_of_app = |index: &u16| self.get(*index).is_some_and(|font| font.is_in_memory());
+            if let Some(font) = fonts.into_iter().flatten().find(is_of_app) {
+                return Some(font);
+            }
+        }
+        self.pick(&style, None, "a")
     }
 
     /// Returns the index of the math font in a size in pixels, or `None` when the app does not have
@@ -169,7 +188,7 @@ impl AndroidFonts {
     pub fn math_font(&self, size: f32) -> Option<u16> {
         self.add(AddedFont {
             style: FontStyle {
-                family: Arc::default(),
+                typeface: SANS_SERIF,
                 weight: 400,
                 italic: false,
                 has_monospaced_digits: false,
@@ -182,18 +201,30 @@ impl AndroidFonts {
     /// Returns the index of the font that Android picks for the start of `text`, or `None` when the
     /// layout cannot read it.
     ///
-    /// Such a text then shows the sign for a missing glyph for as long as the state lives. Every app
+    /// A font of the system takes the place of one of the app that the layout cannot read. Without
+    /// either, the text shows the sign for a missing glyph for as long as the state lives. Every app
     /// may read the fonts of the system, and one glyph is no reason to end the whole layout.
-    fn pick(&self, style: FontStyle, language: Option<&str>, text: &str) -> Option<u16> {
+    fn pick(&self, style: &FontStyle, language: Option<&str>, text: &str) -> Option<u16> {
         let languages = language.map(|language| format!("{language},{}", self.languages));
         let request = FontRequest {
-            family: &style.family,
+            typeface: style.typeface,
             weight: style.weight,
             italic: style.italic,
             languages: languages.as_ref().unwrap_or(&self.languages),
         };
         let description = callbacks::pick_font(&request, text)?.into();
-        self.add(AddedFont { style, description })
+        let added = self.add(AddedFont {
+            style: *style,
+            description,
+        });
+        if added.is_some() || style.typeface == SANS_SERIF {
+            return added;
+        }
+        let style = FontStyle {
+            typeface: SANS_SERIF,
+            ..*style
+        };
+        self.pick(&style, language, text)
     }
 
     /// Returns the index of a font, and adds the font when the state does not have it yet.
@@ -242,7 +273,8 @@ fn math_font() -> Option<Font> {
     if let Some(font) = MATH_FONT.get() {
         return Some(font.clone());
     }
-    let font = font_file::font(&Arc::new(callbacks::math_font()?), 0)?;
+    let file = FontFile::Kept(callbacks::math_font()?);
+    let font = font_file::font(&Arc::new(file), 0)?;
     Some(MATH_FONT.get_or_init(|| font).clone())
 }
 
@@ -256,14 +288,21 @@ impl AddedFonts {
             return Some(font.clone());
         }
         let description = Description::read(bytes)?;
-        if !self.files.contains_key(description.file) {
-            let file = FontFile {
-                file: Arc::new(MappedFile::open(description.file)?),
-                fonts: HashMap::new(),
-            };
-            self.files.insert(description.file.to_owned(), file);
-        }
-        let FontFile { file, fonts } = self.files.get_mut(description.file)?;
+        let Description { file, source, .. } = description;
+        let OpenedFile { file, fonts } = match self.files.entry((file.to_owned(), source)) {
+            Entry::Occupied(file) => file.into_mut(),
+            Entry::Vacant(place) => {
+                let file = if file.as_os_str().is_empty() {
+                    FontFile::Kept(callbacks::font_in_memory(source)?)
+                } else {
+                    FontFile::Mapped(MappedFile::open(file)?)
+                };
+                place.insert(OpenedFile {
+                    file: Arc::new(file),
+                    fonts: HashMap::new(),
+                })
+            }
+        };
         let font = match fonts.entry(description.index) {
             Entry::Occupied(font) => font.into_mut(),
             Entry::Vacant(place) => place.insert(font_file::font(file, description.index)?),
@@ -276,7 +315,7 @@ impl AddedFonts {
 
 impl FontFallback for AndroidFonts {
     fn fallback_font(&self, base: u16, language: Option<&str>, cluster: &str) -> Option<u16> {
-        self.pick(self.get(base)?.style, language, cluster)
+        self.pick(&self.get(base)?.style, language, cluster)
     }
 
     /// Returns `None`, because Android has no such list. It picks a font for the whole cluster, and
@@ -349,7 +388,10 @@ fn byte_offsets(text: &str, units: Vec<i32>) -> Vec<usize> {
 /// The bytes also say whether Android makes the glyphs bolder or slants them. Neither moves a glyph,
 /// so only the renderer needs to know.
 struct Description<'a> {
+    /// The path of a file of the system, which is empty for a font in memory.
     file: &'a Path,
+    /// The number of a font in memory.
+    source: i32,
     /// The index of the font in the file.
     index: u32,
     axes: Vec<([u8; 4], f32)>,
@@ -365,12 +407,14 @@ impl<'a> Description<'a> {
         let index = u32::from_be_bytes(number()?);
         let _is_made_bolder = number()?;
         let _is_slanted = number()?;
+        let source = i32::from_be_bytes(number()?);
         let count = u32::from_be_bytes(number()?);
         let axes = (0..count)
             .map(|_| Some((number()?, f32::from_be_bytes(number()?))))
             .collect::<Option<_>>()?;
         Some(Self {
             file: Path::new(OsStr::from_bytes(bytes)),
+            source,
             index,
             axes,
         })
@@ -419,7 +463,7 @@ unsafe extern "system" fn add_font(
     environment: *mut RawEnvironment,
     _library: Reference,
     state: i64,
-    family: Reference,
+    typeface: i32,
     weight: i32,
     italic: u8,
     size: f32,
@@ -427,9 +471,9 @@ unsafe extern "system" fn add_font(
     // SAFETY: The virtual machine passes the environment of the thread, and `FontState` a state
     // that nothing frees during the call.
     unsafe {
-        call(environment, |environment| {
+        call(environment, |_| {
             let style = FontStyle {
-                family: string(environment, family)?.into(),
+                typeface: typeface.cast_unsigned(),
                 weight: u16::try_from(weight.clamp(1, 1000)).unwrap_or(400),
                 italic: italic != 0,
                 has_monospaced_digits: false,

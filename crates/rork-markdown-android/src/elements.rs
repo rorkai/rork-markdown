@@ -26,7 +26,7 @@ use crate::drawing::{self, Drawing};
 use crate::font_state::{FontState, FontStyle};
 use crate::formula::WideFormula;
 use crate::images::{Images, PlacedImage};
-use crate::style::{self, Sizes};
+use crate::style::{self, Sizes, TextSizes};
 
 /// What the document keeps for an element that is laid out.
 #[derive(Clone)]
@@ -221,7 +221,12 @@ fn style_font(
     number: u32,
     traits: FontTraits,
 ) -> Option<StyleFont> {
-    let (family, weight, size) = sizes.font(number);
+    let TextSizes {
+        typeface,
+        weight,
+        size,
+        ..
+    } = sizes.font(number);
     let weight = if traits.is_bold {
         weight.max(sizes.bold_weight)
     } else {
@@ -234,7 +239,7 @@ fn style_font(
     )]
     let weight = weight.clamp(1.0, 1000.0) as u16;
     let index = fonts.fonts.font(FontStyle {
-        family: family.into(),
+        typeface,
         weight,
         italic: traits.is_italic,
         has_monospaced_digits: traits.has_monospaced_digits,
@@ -304,7 +309,7 @@ impl StyleFonts {
     /// Returns the fonts of the formulas in a text whose font has a number in the style, or `None`
     /// when the app has no math font.
     fn find_formula_fonts(&mut self, font: u32) -> Option<FormulaFonts> {
-        let (_, _, size) = self.sizes.font(font);
+        let size = self.sizes.font(font).size;
         let mut face = |is_bold, is_italic| {
             let traits = FontTraits {
                 is_bold,
@@ -317,9 +322,9 @@ impl StyleFonts {
         let (bold, italic, bold_italic) =
             (face(true, false)?, face(false, true)?, face(true, true)?);
         let fonts = &self.fonts.fonts;
-        let plain = |family: &str| {
+        let plain = |typeface: u32| {
             fonts.font(FontStyle {
-                family: family.into(),
+                typeface,
                 weight: 400,
                 italic: false,
                 has_monospaced_digits: false,
@@ -333,8 +338,8 @@ impl StyleFonts {
                 bold,
                 italic,
                 bold_italic,
-                sans_serif: plain("sans-serif")?,
-                monospace: plain("monospace")?,
+                sans_serif: plain(style::SANS_SERIF)?,
+                monospace: plain(style::MONOSPACE)?,
             },
         })
     }

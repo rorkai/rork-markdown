@@ -56,7 +56,7 @@ internal class AndroidFontTest {
     @Test
     fun aTextWithoutAnyFontStillGetsOne() {
         val font = pick(Sample("en", "\uE123"), Face.all.first(), "\uE123")
-        assertTrue(font.file.canRead())
+        assertTrue(font.file!!.canRead())
         assertFalse(hasGlyph(font, 0xE123))
     }
 
@@ -71,7 +71,7 @@ internal class AndroidFontTest {
 
     private fun pick(sample: Sample, face: Face, cluster: String): AndroidFont =
         AndroidFont.pick(
-            face.family,
+            face.number,
             face.weight,
             face.isItalic,
             LocaleList.forLanguageTags(sample.language),
