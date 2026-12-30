@@ -102,7 +102,7 @@ internal class CardScroll(private val view: MarkdownView) :
         scroller.forceFinished(true)
         val factor = ViewConfiguration.get(view.context).scaledHorizontalScrollFactor
         val place = view.offset(card) + (steps * factor).roundToInt()
-        moveTo(card, place.coerceIn(card.offsets))
+        moveTo(card, place.coerceIn(view.offsets(card)))
         return true
     }
 
@@ -116,11 +116,12 @@ internal class CardScroll(private val view: MarkdownView) :
         if (!scroller.computeScrollOffset()) return
         val card = card() ?: return stop()
         val place = scroller.currX
-        moveTo(card, place.coerceIn(card.offsets))
-        if (place !in card.offsets) {
+        val range = view.offsets(card)
+        moveTo(card, place.coerceIn(range))
+        if (place !in range) {
             val velocity = scroller.currVelocity.roundToInt()
             scroller.forceFinished(true)
-            if (canStretch()) stretch.absorb(card, place > card.offsets.last, velocity)
+            if (canStretch()) stretch.absorb(card, place > range.last, velocity)
         }
         view.postInvalidateOnAnimation()
     }
@@ -187,8 +188,9 @@ internal class CardScroll(private val view: MarkdownView) :
         velocityY: Float,
     ): Boolean {
         val card = card()?.takeIf { isDragging } ?: return false
-        val (first, last) = card.offsets.first to card.offsets.last
         if (!canScroll(card, -velocityX)) return false
+        val range = view.offsets(card)
+        val (first, last) = range.first to range.last
         val beyond = card.frame.width().roundToInt() / 2
         scroller.fling(view.offset(card), 0, -velocityX.roundToInt(), 0, first, last, 0, 0, beyond, 0)
         view.postInvalidateOnAnimation()
@@ -211,7 +213,7 @@ internal class CardScroll(private val view: MarkdownView) :
     }
 
     private fun startTouch(event: MotionEvent) {
-        val card = view.cardAt(event.x, event.y)?.takeIf { it.offsets.first < it.offsets.last }
+        val card = view.cardAt(event.x, event.y)?.takeIf { view.offsets(it).run { first < last } }
         canBeTap = scroller.isFinished || card?.id != cardId
         stop()
         cardId = card?.id
@@ -228,8 +230,8 @@ internal class CardScroll(private val view: MarkdownView) :
 
     /** Returns whether a card can scroll on in the direction of a distance. */
     private fun canScroll(card: Card, distance: Float): Boolean {
-        val offset = view.offset(card)
-        return if (distance < 0) offset > card.offsets.first else offset < card.offsets.last
+        val (offset, range) = view.offset(card) to view.offsets(card)
+        return if (distance < 0) offset > range.first else offset < range.last
     }
 
     private fun keepTouch() {
@@ -243,7 +245,8 @@ internal class CardScroll(private val view: MarkdownView) :
 
     /** Moves a card with the finger, and stretches it by what goes past its end. */
     private fun drag(card: Card, distance: Float) {
-        val (first, last) = card.offsets.first.toFloat() to card.offsets.last.toFloat()
+        val range = view.offsets(card)
+        val (first, last) = range.first.toFloat() to range.last.toFloat()
         val target = position + stretch.undo(card, distance)
         val next = target.coerceIn(first, last)
         if (next != position) keepTouch()

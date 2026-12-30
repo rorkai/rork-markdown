@@ -15,7 +15,7 @@ use rork_markdown_layout::element_layout::{
     ElementHost, LaidOutElement, Simplification, TextSources,
 };
 use rork_markdown_layout::font_state::FormulaFonts;
-use rork_markdown_layout::fragment::{FragmentLines, LineStart, RowMetrics};
+use rork_markdown_layout::fragment::{FragmentLines, Line, LineStart, RowMetrics};
 use rork_markdown_layout::math::TextFonts;
 use rork_markdown_layout::style::{FontTraits, LayoutStyle, StyleFont};
 use rork_markdown_layout::table::{TableColumns, TableMeasures};
@@ -26,7 +26,7 @@ use crate::drawing::{self, Drawing};
 use crate::font_state::{FontState, FontStyle};
 use crate::formula::WideFormula;
 use crate::images::{Images, PlacedImage};
-use crate::style::{self, Color, Sizes, TextSizes};
+use crate::style::{self, Color, LONGEST_CODE_LINE, Sizes, TextSizes};
 
 /// What the document keeps for an element that is laid out.
 #[derive(Clone)]
@@ -41,6 +41,9 @@ pub struct Fragment {
     pub images: Box<[PlacedImage]>,
     /// The row above the code whose first lines these are, or `None` for anything else.
     pub code_header: Option<Box<HeaderText>>,
+    /// How far the widest line of code reaches to the right with the space after it, or 0 for
+    /// anything else.
+    pub code_right: f64,
     /// Where the card that holds the element lies.
     pub card_insets: CardInsets,
     /// What the text gave up of its style, so that a selection finds the same text again.
@@ -228,6 +231,16 @@ impl Elements {
         self.columns = Some(Arc::clone(&columns));
         columns
     }
+}
+
+/// Returns how far some lines of code reach to the right with the space after them.
+///
+/// The whitespace at the end of a line counts, unless it is past the width at which code wraps.
+fn right_of_code(lines: &[Line], sizes: &Sizes) -> f64 {
+    let padding = sizes.code_padding(None).right;
+    let longest = LONGEST_CODE_LINE - padding;
+    let right = |line: &Line| (line.left + line.width).max(line.reach.min(longest));
+    lines.iter().map(right).fold(0.0, f64::max) + padding
 }
 
 /// Returns the font that a style takes for a face of one of its fonts, or `None` when the core
@@ -434,9 +447,15 @@ impl ElementHost for Elements {
         let mut line_starts = Box::default();
         let mut targets = TouchTargets::default();
         let mut simplification = Simplification::None;
+        let is_code =
+            element.element.records.first().map(|root| root.kind) == Some(RecordKind::Code);
+        let mut code_right = 0.0;
         if let Some(laid_out) = laid_out {
             simplification = laid_out.simplification;
             let LaidOutElement { text, layout, .. } = laid_out;
+            if is_code {
+                code_right = right_of_code(&layout.fragment.lines, self.sizes());
+            }
             let insets = &element.block.card_insets;
             let width = element.block.width - insets.right();
             let groups = drawing::line_groups(&layout);
@@ -459,8 +478,6 @@ impl ElementHost for Elements {
             targets = TouchTargets::from_layout(&text, &layout);
         }
         let insets = &element.block.card_insets;
-        let is_code =
-            element.element.records.first().map(|root| root.kind) == Some(RecordKind::Code);
         let header = self.code_header.filter(|_| is_code && element.index == 0);
         let code_header = header.map(|style| {
             let width = element.block.width - insets.left() - insets.right();
@@ -469,6 +486,7 @@ impl ElementHost for Elements {
         Fragment {
             drawing,
             code_header,
+            code_right,
             columns: table.map(|table| self.shared_columns(table.columns())),
             formulas,
             images,
