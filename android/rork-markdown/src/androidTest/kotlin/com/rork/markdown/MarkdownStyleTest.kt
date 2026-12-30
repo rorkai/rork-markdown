@@ -34,7 +34,6 @@ internal class MarkdownStyleTest {
     /** Finds a property that nothing reads, and a color that a part does not get. */
     @Test
     fun everyPropertyChangesWhatTheViewShows() = onMainThread {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
         val view = brightView()
         view.document = MarkdownDocument(EVERYTHING).apply { finish() }
         val before = view.layoutAt().picture()
@@ -87,7 +86,6 @@ internal class MarkdownStyleTest {
 
     @Test
     fun allButCodeTakesTheTypefaceOfTheText() = onMainThread {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
         val pictures =
             listOf<MarkdownStyle.Builder.() -> Unit>(
                 { text.typeface = AppTypefaces.family },
@@ -113,6 +111,7 @@ internal class MarkdownStyleTest {
         assertEquals(listOf(true, true, false), pictures.drop(1).map(pictures[0]::sameAs))
     }
 
+    /** Android 10 and 11 do not tell the font of a typeface, so the core never tries to read it. */
     @Test
     fun theFontOfTheSystemStandsInForOneThatTheCoreCannotRead() = onMainThread {
         assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
@@ -128,7 +127,6 @@ internal class MarkdownStyleTest {
 
     @Test
     fun aBorderWithoutAWidthDoesNotShow() = onMainThread {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
         val view = viewAt(fontScale = 1f)
         for (width in listOf(1f, 0f)) {
             view.style = MarkdownStyle {
@@ -195,7 +193,6 @@ internal class MarkdownStyleTest {
 
     @Test
     fun newColorsNeedNoLayout() {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
         lateinit var view: MarkdownView
         onMainThread {
             view = brightView()

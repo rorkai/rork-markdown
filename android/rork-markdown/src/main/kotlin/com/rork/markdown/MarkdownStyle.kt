@@ -164,6 +164,10 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
          * the typeface has no such face, and characters that it lacks come from the fonts of the
          * system. The font of the system also takes the place of one that the library cannot read.
          *
+         * Android 10 and 11 do not tell which font a typeface has. The library knows only
+         * `Typeface.SANS_SERIF`, `Typeface.SERIF` and `Typeface.MONOSPACE` there, and any other one,
+         * such as a font of the app, shows as the sans-serif font of the system.
+         *
          * An app that makes a font of bytes or of a file, as with `Font.Builder`, leaves them as they
          * are from then on. Android and the library both draw with them.
          */
@@ -232,7 +236,10 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
          */
         public var isHeaderVisible: Boolean? by values.any()
 
-        /** The typeface of the language's name, which is that of [Builder.text] without a style. */
+        /**
+         * The typeface of the language's name, which is that of [Builder.text] without a style. Android
+         * 10 and 11 know only some, as [TextStyle.typeface] describes.
+         */
         public var headerTypeface: Typeface? by values.any()
 
         /**
@@ -267,7 +274,10 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
 
     /** The look of code between words. */
     public class CodeSpanStyle internal constructor(internal val values: StyleValues) {
-        /** The typeface, which is the monospaced one of the system without a style. */
+        /**
+         * The typeface, which is the monospaced one of the system without a style. Android 10 and 11
+         * know only some, as [TextStyle.typeface] describes.
+         */
         public var typeface: Typeface? by values.any()
 
         /** The size in sp, which is 14.5 without a style. */
@@ -346,7 +356,10 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
 
     /** The look of tables. */
     public class TableStyle internal constructor(values: StyleValues) : TextStyle(values) {
-        /** The typeface of the header row, which is that of the table without a style. */
+        /**
+         * The typeface of the header row, which is that of the table without a style. Android 10 and
+         * 11 know only some, as [TextStyle.typeface] describes.
+         */
         public var headerTypeface: Typeface? by values.any()
 
         /** The weight of the header row from 1 to 1000. The row is bold without a style. */

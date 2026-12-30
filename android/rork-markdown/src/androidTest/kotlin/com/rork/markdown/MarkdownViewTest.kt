@@ -32,7 +32,6 @@ internal class MarkdownViewTest {
 
     @Test
     fun theColorsComeFromTheTheme() = onMainThread {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
         val view = brightView()
         val colorsOf = { text: String ->
             view.document = MarkdownDocument(text).apply { finish() }
@@ -51,7 +50,6 @@ internal class MarkdownViewTest {
     /** Uses words without descenders, because an underline leaves a gap around the ink of one. */
     @Test
     fun aLinkIsUnderlined() = onMainThread {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
         val view = brightView()
         val linesIn = { text: String ->
             view.document = MarkdownDocument(text).apply { finish() }
@@ -98,7 +96,6 @@ internal class MarkdownViewTest {
 
     @Test
     fun aTableInAQuoteHasTheColorOfTheQuote() = onMainThread {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
         val view = brightView()
         view.document = MarkdownDocument("> | One |\n> | --- |\n> | Two |").apply { finish() }
         val colors = view.layoutAt().picture().colors()
@@ -125,21 +122,11 @@ internal class MarkdownViewTest {
 
     @Test
     fun aViewWithoutAWindowDrawsTextThatCameAfterItsLayout() = onMainThread {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
         val view = brightView()
         view.document = MarkdownDocument("Text")
         val earlier = view.layoutAt().picture().ink()
         view.document?.append(" goes on")
         assertTrue(view.picture().ink().right > earlier.right)
-    }
-
-    @Test
-    fun androidTenAndElevenShowNoText() = onMainThread {
-        assumeTrue(Build.VERSION.SDK_INT < Build.VERSION_CODES.S)
-        val view = brightView()
-        view.document = MarkdownDocument("Text")
-        assertTrue(view.layoutAt().height > 0)
-        assertEquals(setOf(Color.WHITE), view.picture().colors())
     }
 
     @Test

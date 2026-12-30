@@ -87,9 +87,6 @@ import com.rork.markdown.MarkdownView
  * A `verticalScroll` with `reverseScrolling` does not use the state yet. There, new heights still
  * move the text on the screen, and after a turn the reader sees another line.
  *
- * On Android 10 and 11 the composable takes the room that the text needs and stays empty for now,
- * as a [MarkdownView] does.
- *
  * When the composable leaves the composition or shows another document, it frees the laid-out lines
  * of this one with [MarkdownDocument.discardContentIfPossible]. One composable or view at a time
  * shows a document.
@@ -170,8 +167,7 @@ public fun Markdown(
  * Markdown(note.text, isComplete = note.isComplete)
  * ```
  *
- * In a preview of Android Studio, which cannot run the library, it shows the source of the text. On
- * Android 10 and 11 it stays empty for now, as the other variant does.
+ * In a preview of Android Studio, which cannot run the library, it shows the source of the text.
  *
  * @param text The whole text so far. If it starts with the text before and that one was not
  *   complete, only what is new is read and laid out.

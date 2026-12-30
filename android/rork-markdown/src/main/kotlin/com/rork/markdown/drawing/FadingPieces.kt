@@ -1,10 +1,8 @@
 package com.rork.markdown.drawing
 
-import android.annotation.TargetApi
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.graphics.RenderNode
-import android.os.Build
 import com.rork.markdown.drawing.Drawing.Layer
 
 /**
@@ -13,7 +11,6 @@ import com.rork.markdown.drawing.Drawing.Layer
  * The nodes stay for all frames until the text changes, so a frame only gives each one another
  * opacity.
  */
-@TargetApi(Build.VERSION_CODES.S)
 internal class FadingPieces {
     /** A piece that starts to fade in at one time. */
     class Piece(val start: Double, val node: RenderNode)

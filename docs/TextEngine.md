@@ -448,7 +448,11 @@ The drawing of a document on Android does not keep its lines, but the places of 
 
 ## Drawing on Android
 
-A `MarkdownView` draws single glyphs, which the `Canvas` of Android can do from version 12 on. On Android 10 and 11 the view takes the room that the text needs and stays empty for now.
+A `MarkdownView` draws single glyphs at the places that the core gives them. The `Canvas` of Android takes glyphs only from version 12 on, and before that nothing but text. On Android 10 and 11 the view therefore draws each glyph as a text of one character, from a font in which every glyph has a character of its own. U+F0000 stands for the first glyph, the character after it for the second one, and so on. The core makes this font from the file of the real one, which it maps into memory once more, and writes only over the table of characters and the lengths of two others. The system copies the pages that change and leaves the rest in the file, so the 20 MB of the Chinese font take a few pages of memory. Android draws such a character with the hints of its font, as it draws a glyph, so both ways give the same pixels.
+
+A frame on Android 10 and 11 does not wait for this font of the formulas, which come out of the assets of the app. The text around them shows first, and they follow as soon as another thread has opened the font.
+
+Two things differ on these versions. They do not tell which font a typeface has, so a font of the app shows as the sans-serif font of the system. A table or a line of code stops at its end where later versions stretch it, because Android has that effect only since version 12.
 
 The Android crate turns the lines of a [fragment](#text-elements-and-layout-fragments) into a list of glyphs, rectangles and lines, and Kotlin draws that list into a `RenderNode`. The system keeps what is in a node, so when the text grows, the view draws only the fragments that are new or changed.
 
