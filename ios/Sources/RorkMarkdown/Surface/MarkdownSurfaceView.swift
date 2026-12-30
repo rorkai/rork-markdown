@@ -4357,6 +4357,12 @@ private final class ScrollAnchor {
     /// The frames that are left until the host has its end back.
     private var framesLeftInTurn = 0
 
+    /// The largest height of the scroll view above its bottom inset since the latest frame of a turn, or 0
+    /// if a reader who follows the end is above it.
+    ///
+    /// A keyboard can go away and come back between two frames.
+    private var largestHeight: CGFloat = 0
+
     /// The end of the content when the reader was last at it or past it.
     ///
     /// The content can grow later, before a view has scrolled for it. A growth under a finger does
@@ -4559,6 +4565,9 @@ private final class ScrollAnchor {
     /// The height of the scroll view that the place belongs to.
     private var height: CGFloat = 0
 
+    /// The height of the scroll view above its bottom inset that the place belongs to.
+    private var heightAboveInset: CGFloat = 0
+
     /// Whether a list or a table view was at the end of its content when the place last saw it at
     /// ``width``, or `nil` if all of the content fits.
     private var wasAtEnd: Bool?
@@ -4637,6 +4646,24 @@ private final class ScrollAnchor {
     /// offset back down by this distance once they have taller ones (iOS 26.5 and 27.2 simulators,
     /// 2026-12-27).
     private var distanceMovedToEarlyEnd: CGFloat = 0
+
+    /// A move of UIKit from a place above the end to the new end of a collection view that got taller.
+    private struct MoveToNewEnd {
+        let distance: CGFloat
+        let time: CFTimeInterval
+    }
+
+    /// The latest move to a new end, or `nil` if the reader or the app has scrolled since.
+    ///
+    /// The place is the new end then, and a reader there follows it. A keyboard that is about to turn with
+    /// the phone also makes the collection view taller, up to a tenth of a second before the new width
+    /// (iOS 27.2 simulator, 2026-12-29). The reader did not come to the end then.
+    private var moveToNewEnd: MoveToNewEnd?
+
+    /// The value of ``moveToNewEnd`` if a new width takes the move back.
+    private var moveBeforeTurn: MoveToNewEnd? {
+        moveToNewEnd.flatMap { CACurrentMediaTime() - $0.time < 1 ? $0 : nil }
+    }
 
     /// Whether the reader followed the end of the content when the scroll view got its latest new
     /// width.
@@ -4928,6 +4955,7 @@ private final class ScrollAnchor {
             return
         }
         hasLookedForPlaceInRow = true
+        returnFromNewEnd()
         guard placeInRow == nil else {
             placeInRow?.earlierBarHeight = barHeightAtWidth
             return
@@ -4965,6 +4993,19 @@ private final class ScrollAnchor {
             contentHeight: list.collectionViewLayout.collectionViewContentSize.height
         )
         startTurn(of: list)
+    }
+
+    /// Moves the place back down to where it was before a collection view that begins to turn got taller.
+    private func returnFromNewEnd() {
+        guard let move = moveBeforeTurn else {
+            return
+        }
+        moveToNewEnd = nil
+        followsEnd = false
+        offset += move.distance
+        for view in views.allObjects {
+            view.moveAnchor(by: move.distance)
+        }
     }
 
     /// Returns the row of a place in the layout that the collection view shows next, or `nil` until the
@@ -5134,6 +5175,8 @@ private final class ScrollAnchor {
             return
         }
         isInTurn = true
+        largestHeight = 0
+        noteLargestHeight(of: scrollView)
         endTurn(of: scrollView)
     }
 
@@ -5153,6 +5196,13 @@ private final class ScrollAnchor {
 
     private func endTurnOrWait(in scrollView: UIScrollView?) {
         framesLeftInTurn -= 1
+        if let scrollView {
+            if Self.heightAboveInset(of: scrollView) < largestHeight {
+                returnToPlaceBelowEnd(in: scrollView)
+            }
+            largestHeight = 0
+            noteLargestHeight(of: scrollView)
+        }
         if let scrollView, scrollView.animatesWidth {
             framesLeftInTurn = Self.mostFramesAfterTurn
             endTurn(of: scrollView)
@@ -5166,6 +5216,29 @@ private final class ScrollAnchor {
                 placeInRow = nil
                 offset = scrollView.contentOffset.y
             }
+        }
+    }
+
+    /// Notes the height of the scroll view for ``largestHeight``.
+    ///
+    /// The app can add a row below a reader who follows the end. The views do not scroll to that row, and a
+    /// smaller height does not change that.
+    private func noteLargestHeight(of scrollView: UIScrollView) {
+        if !followsEnd || scrollView.contentOffset.y >= Self.end(of: scrollView, growth: 0) - 1 {
+            largestHeight = max(largestHeight, Self.heightAboveInset(of: scrollView))
+        }
+    }
+
+    /// Scrolls down to the place in a turn if the end of the content held the scroll view above it and the
+    /// scroll view has got shorter.
+    ///
+    /// A keyboard goes away for a moment in a turn. The scroll view is too tall then for a place near the
+    /// end. It gets shorter again without a change of a document, so no view would scroll.
+    private func returnToPlaceBelowEnd(in scrollView: UIScrollView) {
+        let hasSelection = views.anyObject?.hasSelection(in: scrollView) ?? false
+        let target = target(in: scrollView, shift: 0, growth: 0, hasSelection: hasSelection)
+        if target > scrollView.contentOffset.y + 1 {
+            scroll(scrollView, by: 0, hasSelection: hasSelection)
         }
     }
 
@@ -5377,6 +5450,7 @@ private final class ScrollAnchor {
             observedOffset = scrollView.contentOffset.y
             noteWhetherAtEnd(of: scrollView)
         }
+        noteLargestHeight(of: scrollView)
         lookForPlaceInRow(of: scrollView)
         noteMoveToEarlyEnd(in: scrollView)
         guard !isResizing, !isScrolling, !isAtOtherWidth(than: scrollView),
@@ -5397,7 +5471,9 @@ private final class ScrollAnchor {
             return
         }
         let wasAboveEnd = (observedOffset ?? 0) < Self.end(of: scrollView, growth: 0) - 1
+        let move = moveToNewEnd(of: scrollView)
         take(from: scrollView)
+        moveToNewEnd = move
         if scrollView is UICollectionView, followsEnd, wasAboveEnd, !isTouched(scrollView),
             !scrollView.isDecelerating
         {
@@ -5420,19 +5496,21 @@ private final class ScrollAnchor {
     ///
     /// If the layout asks for another pass at a new size, UIKit moves the offset by half of the change, so
     /// the middle of the visible area stays, and rounds it to whole points. If the list gets taller at its
-    /// end, UIKit first moves the offset to the new end (iOS 26.5 and 27.2 simulators, 2026-12-28). A
-    /// keyboard that goes away in a turn changes the height in every frame, also after the new width. A
-    /// reader would lose the first line then, and a reader at the end would leave it.
+    /// end or gets a smaller bottom inset there, UIKit first moves the offset to the new end (iOS 26.5 and
+    /// 27.2 simulators, 2026-12-29). A keyboard that goes away in a turn changes the height in every
+    /// frame, also after the new width. A reader would lose the first line then, and a reader at the end
+    /// would leave it.
     private func movedWithNewHeight(of scrollView: UIScrollView) -> Bool {
         let growth = scrollView.bounds.height - height
-        guard isInTurn, growth != 0, !takesNextChange, let observedOffset,
+        let isTaller = Self.heightAboveInset(of: scrollView) > heightAboveInset
+        guard isInTurn, growth != 0 || isTaller, !takesNextChange, let observedOffset,
             scrollView is UICollectionView, !isTouched(scrollView), !scrollView.isDecelerating
         else {
             return false
         }
         let end = Self.end(of: scrollView, growth: 0)
         let distance = scrollView.contentOffset.y - min(observedOffset, end)
-        let isMoveToNewEnd = growth > 0 && observedOffset > end && abs(distance) < 0.5
+        let isMoveToNewEnd = movedToNewEnd(scrollView)
         guard isMoveToNewEnd || distance * growth < 0 && abs(distance + growth / 2) < 1 else {
             return false
         }
@@ -5445,12 +5523,44 @@ private final class ScrollAnchor {
         return true
     }
 
+    /// Returns whether UIKit has moved the offset up to the new end of a collection view that got taller.
+    private func movedToNewEnd(_ scrollView: UIScrollView) -> Bool {
+        guard scrollView is UICollectionView, let observedOffset,
+            Self.heightAboveInset(of: scrollView) > heightAboveInset
+        else {
+            return false
+        }
+        let end = Self.end(of: scrollView, growth: 0)
+        return observedOffset > end && abs(scrollView.contentOffset.y - end) < 0.5
+    }
+
+    /// Returns the move of a reader above the end to a new end, or `nil` if UIKit made no such move.
+    ///
+    /// A collection view can get taller in several steps, so the distance and the time count from the first
+    /// one.
+    private func moveToNewEnd(of scrollView: UIScrollView) -> MoveToNewEnd? {
+        guard !takesNextChange, !followsEnd || moveBeforeTurn != nil, !isTouched(scrollView),
+            !scrollView.isDecelerating, movedToNewEnd(scrollView)
+        else {
+            return nil
+        }
+        return MoveToNewEnd(
+            distance: (moveBeforeTurn?.distance ?? 0) + offset - scrollView.contentOffset.y,
+            time: moveBeforeTurn?.time ?? CACurrentMediaTime()
+        )
+    }
+
     /// Notes the size of the scroll view that the place belongs to.
     ///
     /// UIKit has finished its moves for a new size once a view lays out.
     private func noteSize(of scrollView: UIScrollView) {
         width = scrollView.bounds.width
         height = scrollView.bounds.height
+        heightAboveInset = Self.heightAboveInset(of: scrollView)
+    }
+
+    private static func heightAboveInset(of scrollView: UIScrollView) -> CGFloat {
+        scrollView.bounds.height - scrollView.adjustedContentInset.bottom
     }
 
     /// Returns whether a collection view or a table view that the reader does not hold has its offset
@@ -6362,6 +6472,7 @@ private final class ScrollAnchor {
         }
         isScrollToEndUnfinished = false
         takesNextChange = false
+        moveToNewEnd = nil
         viewWithText = nil
         anchorBeforeMove = nil
         offsetBeforeMove = nil
