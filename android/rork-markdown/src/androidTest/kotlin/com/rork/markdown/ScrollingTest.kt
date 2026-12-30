@@ -13,7 +13,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
-import com.rork.markdown.drawing.Drawing.Layer
+import androidx.core.widget.NestedScrollView
 import com.rork.markdown.frames.SkippedFrames
 import java.nio.ByteBuffer
 import kotlin.math.abs
@@ -109,6 +109,20 @@ internal class ScrollingTest {
                     screen.rest()
                     screen.onScreen { assertEquals(after, view.shownText()) }
                 }
+            }
+        }
+    }
+
+    @Test
+    fun anAppThatScrollsToATextBelowTheReaderGetsThere() {
+        for (isList in listOf(false, true)) {
+            val above = viewOf(longText())
+            val view = viewOf(longText(20))
+            TestScreen { it.scrollingViewOf(isList, above, view) }.use { screen ->
+                screen.frame { screen.scrollView.scrollDown(900) }
+                screen.scrollInto(view, -100)
+                screen.rest()
+                screen.onScreen { assertEquals(100, view.textStart(), "In a list: $isList") }
             }
         }
     }
@@ -1229,18 +1243,48 @@ internal class ScrollingTest {
         }
     }
 
-    /** A list brings its rows back itself, also those whose text was in a scroll view before. */
     @Test
-    fun aTurnThatShowsTheTextInAListMovesNoRow() {
-        val document = documentOf(numberedText())
-        val viewIn = { context: Context ->
-            MarkdownView(context).also { it.document = document }
+    fun aTurnKeepsTheLineInAListAndInANestedScrollView() {
+        for (isList in listOf(false, true)) {
+            val document = documentOf(numberedText())
+            lateinit var view: MarkdownView
+            val create = { context: Context ->
+                view = MarkdownView(context)
+                view.document = document
+                if (isList) {
+                    context.listOf(view)
+                } else {
+                    NestedScrollView(context).apply { addView(view, MATCH_PARENT, WRAP_CONTENT) }
+                }
+            }
+            TestScreen<ViewGroup>(create).use { screen ->
+                val word = screen.scrollToWord(view)
+                val distance = screen.onScreen { view.distanceToTop(word) }
+                for (width in listOf(VIEW_WIDTH / 2, VIEW_WIDTH)) {
+                    screen.afterDrawing = {
+                        val case = "In a list: $isList, width $width"
+                        assertEquals(distance, view.distanceToTop(word), case)
+                    }
+                    screen.turn(width, create)
+                    screen.runJobs()
+                }
+            }
         }
-        TestScreen<ViewGroup> { it.scrollViewOf(viewIn(it)) }.use { screen ->
-            screen.frame { screen.scrollView.scrollTo(0, 500) }
-            screen.turn(VIEW_WIDTH / 2) { it.listOf(viewIn(it)) }
-            screen.runJobs()
-            screen.onScreen { assertEquals(0, screen.scrollView.getChildAt(0).top) }
+    }
+
+    @Test
+    fun aNestedScrollViewKeepsTheTextInItsPlaceToo() {
+        val view = viewOf(longText())
+        val create = { context: Context ->
+            NestedScrollView(context).apply { addView(view, MATCH_PARENT, WRAP_CONTENT) }
+        }
+        TestScreen(create).use { screen ->
+            screen.frame { screen.scrollView.scrollTo(0, view.height * 2 / 3) }
+            val text = screen.onScreen(view::shownText)
+            screen.afterDrawing = { assertEquals(text, view.shownText()) }
+            screen.frames { workers.runJob() }
+            screen.rest()
+            screen.onScreen { assertEquals(wholeHeight(longText()), view.height) }
         }
     }
 
@@ -1461,6 +1505,30 @@ internal class ScrollingTest {
         }
     }
 
+    @Test
+    fun anAppThatScrollsByTheHeightOfNewTextWins() {
+        val view = viewOf(longText(20))
+        TestScreen(view, viewOf(longText(20))).use { screen ->
+            screen.runJobs()
+            screen.frame { screen.scrollView.scrollTo(0, view.height / 2) }
+            val place = screen.onScreen { screen.scrollView.scrollY }
+            var growth = 0
+            screen.onScreen {
+                view.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                    val difference = bottom - top - (oldBottom - oldTop)
+                    screen.scrollView.scrollBy(0, difference)
+                    growth += difference
+                }
+            }
+            screen.frame { view.document!!.append("\n\nOne more paragraph.") }
+            screen.runJobs()
+            screen.onScreen {
+                assertTrue(growth > 0)
+                assertEquals(place + growth, screen.scrollView.scrollY)
+            }
+        }
+    }
+
     /**
      * Keeps the window from drawing until the test asks for it, because the system can ask for a
      * drawing at any time, such as when the window gets the focus.
@@ -1569,10 +1637,6 @@ internal class ScrollingTest {
     private fun ViewGroup.scrollDown(distance: Int) =
         if (this is ListView) scrollListBy(distance) else scrollBy(0, distance)
 
-    /** Returns how far down each text moved that the screen showed both before and after. */
-    private fun moves(before: Map<ByteBuffer, Int>, after: Map<ByteBuffer, Int>): Set<Int> =
-        after.keys.intersect(before.keys).map { after[it]!! - before[it]!! }.toSet()
-
     private fun Context.listOf(vararg views: View): ListView {
         val rows =
             object : BaseAdapter() {
@@ -1591,159 +1655,25 @@ internal class ScrollingTest {
         }
     }
 
-    private fun wholeHeight(text: String, width: Int = VIEW_WIDTH): Int {
-        val view = brightView()
-        view.document = MarkdownDocument(text)
-        return view.layoutAt(width).height
-    }
-
     /** Gives a scrolling view the room for a bar at its top, under which the text also shows. */
     private fun <Container : ViewGroup> Container.underABar(): Container = apply {
         setPadding(0, 250, 0, 0)
         clipToPadding = false
     }
 
-    /**
-     * Scrolls into a paragraph of [numberedText], and returns the first word of the first whole line
-     * that the reader sees.
-     *
-     * Two lines of the paragraph lie above that line, and the lower one shows in part. A test
-     * follows only its first word, because the other words can move to other lines at another
-     * width.
-     *
-     * @param quarters How far down in the numbers the line lies, where 4 is their last line.
-     */
+    /** Lays out the whole text, and scrolls to a line of it like [scrollToNumber]. */
     private fun TestScreen<*>.scrollToWord(
         view: MarkdownView,
         quarters: Int = 3,
         parent: ViewGroup = scrollView,
     ): List<Int> {
         runJobs()
-        val lines = onScreen { view.words().entries.groupBy({ it.value }, { it.key }) }
-        val baselines = lines.keys.sorted()
-        val lineHeight = baselines.zipWithNext { upper, lower -> lower - upper }.min()
-        val paragraphs = baselines.windowed(3).filter { it[2] - it[0] == 2 * lineHeight }
-        val baseline = paragraphs[(paragraphs.size - 1) * quarters / 4].last()
-        val top = view.textTop + baseline - lineHeight * 5 / 4
-        frame {
-            if (parent is ListView) {
-                var distance = view.top + top - parent.paddingTop
-                while (distance != 0) {
-                    val step = distance.coerceIn(-parent.height / 2, parent.height / 2)
-                    parent.scrollListBy(step)
-                    distance -= step
-                }
-            } else {
-                parent.scrollTo(0, view.top + top)
-            }
-        }
-        return lines.getValue(baseline).first()
-    }
-
-    /** Returns how far the baseline of a word lies below the top of the scrolling view around it. */
-    private fun MarkdownView.distanceToTop(word: List<Int>): Int =
-        textStart() + words().getValue(word)
-
-    /** Returns how far the text starts below the top of the scrolling view around it. */
-    private fun MarkdownView.textStart(): Int {
-        val parents = generateSequence(parent) { it.parent }
-        val scrollView = parents.first { it is ScrollView || it is ListView } as View
-        val tops =
-            listOf(this, scrollView).map { IntArray(2).also(it::getLocationInWindow).last() }
-        return tops[0] - tops[1] + textTop
-    }
-
-    /**
-     * Returns the baselines of the numbers in [numberedText], each by the glyphs of its digits.
-     *
-     * It leaves out the other words, because they repeat.
-     */
-    private fun MarkdownView.words(): Map<List<Int>, Int> {
-        val core = document!!.core
-        val words = mutableListOf<Pair<List<Int>, Int>>()
-        for (fragment in core.allPlaces()) {
-            for ((baseline, glyphs) in core.drawing(fragment)[Layer.CONTENT].lines()) {
-                words += glyphs.chunked(6).map { it.take(5) to fragment.top + baseline }
-            }
-        }
-        return words
-            .groupBy({ it.first }, { it.second })
-            .filterValues { it.size == 1 }
-            .mapValues { it.value.single() }
-    }
-
-    /** Returns the glyphs of each line in a drawing that holds nothing else, by their baseline. */
-    private fun ByteBuffer.lines(): Map<Int, List<Int>> {
-        val lines = mutableMapOf<Int, List<Int>>()
-        while (hasRemaining()) {
-            assertEquals(GLYPHS, getInt())
-            repeat(2) { getInt() }
-            val ids = List(getInt()) { getInt() }
-            val baselines = ids.map { getFloat().let { getFloat().toInt() } }
-            for ((baseline, line) in baselines.zip(ids).groupBy({ it.first }, { it.second })) {
-                lines[baseline] = lines[baseline].orEmpty() + line
-            }
-        }
-        return lines
+        return scrollToNumber(view, quarters, parent)
     }
 
     /** Runs every job and waits until the scroll view has caught up. */
     private fun TestScreen<*>.runJobs() {
         onScreen { while (workers.runJob()) Unit }
         rest()
-    }
-
-    private companion object {
-        /** The kind of a run of glyphs in a drawing, as `DrawingPlayer` reads it. */
-        const val GLYPHS = 0
-
-        /** Returns a text that gets longer than estimated, because its first letters are narrow. */
-        fun growingText(paragraphs: Int = 80, isNumbered: Boolean = false): String =
-            "ill lit till ".repeat(80) +
-                (1..paragraphs).joinToString("") { number ->
-                    "\n\n" + (if (isNumbered) "$number " else "") + "WWW MMM ".repeat(80)
-                }
-
-        /** Returns a text that gets shorter than estimated, because its first letters are wide. */
-        fun shrinkingText(paragraphs: Int): String =
-            "WWW MMM ".repeat(20) +
-                (1..paragraphs).joinToString("") { "\n\n$it " + "ill lit till ".repeat(40) }
-
-        /** Returns numbers of five digits, between paragraphs whose estimated heights are wrong. */
-        fun numberedText(paragraphs: Int = 45): String =
-            (1..paragraphs).joinToString("\n\n") { number ->
-                when (number % 3) {
-                    0 -> "ill lit till ".repeat(40)
-                    1 -> "WWW MMM ".repeat(40)
-                    else -> numbers(number)
-                }
-            }
-
-        /** Returns two lines of numbers and then some lines with one word each. */
-        fun shortNumbers(lines: Int): String =
-            "10201 10202 10203 10204 10205 10206\n\n" + wideWords(lines)
-
-        /** Returns words that are wider than estimated. */
-        fun wideWords(count: Int): String = "WWWWWWWWWWWW ".repeat(count)
-
-        /** Returns 40 numbers that no other paragraph has. */
-        fun numbers(paragraph: Int): String =
-            (1..40).joinToString(" ") { "${10_000 + 100 * paragraph + it}" }
-
-        /**
-         * Returns a text whose estimated heights are wrong, because its letters are narrow in some
-         * paragraphs and wide in others.
-         */
-        fun longText(paragraphs: Int = 60): String =
-            (1..paragraphs).joinToString("\n\n") { number ->
-                when (number % 6) {
-                    0 -> "## Heading $number"
-                    1 -> "$number " + "ill lit till ".repeat(20 + number % 30)
-                    2 -> "$number " + "WWW MMM ".repeat(20 + number % 25)
-                    3 -> "- $number\n- " + "WM ".repeat(30) + "\n  - il"
-                    4 -> "> $number " + "it is still ".repeat(30)
-                    else -> "```\nval number = $number\n```"
-                }
-            }
     }
 }

@@ -225,6 +225,7 @@ kotlin {
 }
 
 dependencies {
+    androidTestImplementation(libs.androidx.recyclerview)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.kotlin.test.junit4)
     testImplementation(platform(libs.junit.bom))
