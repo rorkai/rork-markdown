@@ -12,6 +12,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.rork.markdown.MarkdownContentTransition
 import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownStyle
 import com.rork.markdown.MarkdownView
@@ -49,6 +50,7 @@ class DemoActivity : Activity() {
         view.setPadding(margin, margin, margin, margin)
         view.imageLoader = DemoImages(resources)
         view.codeHighlighter = DemoHighlighter(this)
+        view.contentTransition = MarkdownContentTransition.FADE_IN
         view.setOnTaskClickListener { _, task ->
             document.text = task.toggleIn(document.text)
             if (rest.isEmpty()) document.finish()

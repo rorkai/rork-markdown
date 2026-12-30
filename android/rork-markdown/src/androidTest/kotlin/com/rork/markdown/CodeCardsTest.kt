@@ -87,21 +87,19 @@ internal class CodeCardsTest {
     @Test
     fun scrolledCodeKeepsItsPlaceWhileALongerLineHasNoLayout() {
         val view = viewOf("```\n${"short\n".repeat(2_000)}$LONG_LINE\n```")
+        val workers = TestWorkers()
+        onMainThread { view.document!!.withWorkers(workers) }
         TestScreen(view).use { screen ->
-            screen.rest()
+            screen.frames { workers.runJob() }
             val last = screen.onScreen { view.card().offsets.last }
             screen.frame { view.scroll(view.card(), last) }
-            val places = mutableListOf<Pair<Boolean, Int>>()
-            screen.afterDrawing = {
-                val card = view.card()
-                places += card.lacksLines to view.offset(card)
-            }
+            val places = mutableSetOf<Int>()
+            screen.afterDrawing = { places += view.offset(view.card()) }
             screen.frame { screen.setWidth(VIEW_WIDTH - 100) }
-            screen.rest()
-            assertEquals(true, places.firstOrNull()?.first)
-            assertEquals(setOf(last), places.map { it.second }.toSet())
+            assertTrue(screen.onScreen { view.card() }.lacksLines)
+            screen.frames { workers.runJob() }
             assertFalse(screen.onScreen { view.card() }.lacksLines)
-            assertEquals(last, screen.onScreen { view.offset(view.card()) })
+            assertEquals(setOf(last), places)
         }
     }
 

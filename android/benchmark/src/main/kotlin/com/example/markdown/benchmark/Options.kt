@@ -14,6 +14,9 @@ internal class Options(intent: Intent) {
     val runs: Int = intent.getIntExtra("runs", 3)
     val seconds: Int = intent.getIntExtra("seconds", 10)
 
+    /** Whether new text fades in while it streams into a `MarkdownView`. */
+    val fadesNewText: Boolean = intent.getBooleanExtra("fades", false)
+
     /**
      * Whether the frames count at any refresh rate.
      *

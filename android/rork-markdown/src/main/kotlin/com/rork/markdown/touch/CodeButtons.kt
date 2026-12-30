@@ -14,6 +14,7 @@ import com.rork.markdown.MarkdownView
 import com.rork.markdown.drawing.CodeRows
 import com.rork.markdown.drawing.Drawing
 import com.rork.markdown.drawing.DrawingPlayer
+import com.rork.markdown.drawing.FadingFrame
 import com.rork.markdown.drawing.Heights
 import com.rork.markdown.drawing.pressedColor
 import com.rork.markdown.selection.copyText
@@ -102,16 +103,25 @@ internal class CodeButtons(private val view: MarkdownView) {
         checkMarks.clear()
     }
 
-    /** Draws the symbols in some heights, on a canvas that starts at the top left of the text. */
+    /**
+     * Draws the symbols in some heights, on a canvas that starts at the top left of the text.
+     *
+     * @param fades How much of the new content shows, or `null` when all of it does.
+     */
     @TargetApi(Build.VERSION_CODES.S)
-    fun draw(heights: Heights, player: DrawingPlayer, canvas: Canvas) {
+    fun draw(heights: Heights, player: DrawingPlayer, fades: FadingFrame?, canvas: Canvas) {
         val rows = rows(heights) ?: return
         val now = SystemClock.uptimeMillis()
         for (row in rows.rows) {
             val checkMark = checkMarks[row.id]
             val opacity = checkMark?.opacity(now, fade) ?: 0f
-            canvas.withSymbol(row, 1 - opacity) { player.draw(rows.copy[Drawing.Layer.CONTENT], it) }
-            canvas.withSymbol(row, opacity) { player.draw(rows.copied[Drawing.Layer.CONTENT], it) }
+            val card = fades?.opacityOfCard(row.id.block) ?: 1f
+            canvas.withSymbol(row, card * (1 - opacity)) {
+                player.draw(rows.copy[Drawing.Layer.CONTENT], it)
+            }
+            canvas.withSymbol(row, card * opacity) {
+                player.draw(rows.copied[Drawing.Layer.CONTENT], it)
+            }
             if (checkMark?.isFading(now, fade) == true) view.postInvalidateOnAnimation()
         }
     }

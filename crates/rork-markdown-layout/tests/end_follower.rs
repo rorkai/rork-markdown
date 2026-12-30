@@ -1,0 +1,615 @@
+//! Plays lists of events to a scrolling view and checks where its reader ends up, and how evenly
+//! they get there.
+
+use rork_markdown_layout::end_follower::{EndDistance, EndFollower, ScrollEvent, Units};
+
+use ScrollEvent::{
+    DocumentReplaced, LetGo, Resized, Scrolled, TextFinished, TextGrew, TextSelected, Touched,
+};
+
+const HEIGHT: f64 = 800.0;
+const FRAME: f64 = 1.0 / 60.0;
+const UNITS: Units = Units {
+    point: 1.0,
+    pixel: 0.5,
+};
+
+/// What happens to a scrolling view.
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    /// The follower hears of an event.
+    Event(ScrollEvent),
+    /// A text gets longer by a height.
+    Text(f64),
+    /// Content that is no text comes in below, or a row with a finished text.
+    Content(f64),
+    /// The reader or the app scrolls down, or up by a negative distance.
+    Scroll(f64),
+    /// The window draws one frame.
+    Frame,
+    /// The window draws frames until nothing moves.
+    Rest,
+}
+
+use Step::{Content, Event, Frame, Rest, Scroll, Text};
+
+/// A scrolling view, for which only the distance to its end counts.
+struct Screen {
+    follower: EndFollower,
+    distance: f64,
+    is_exact: bool,
+    /// How far the view scrolled in each frame.
+    moves: Vec<f64>,
+}
+
+impl Screen {
+    fn new(distance: f64) -> Self {
+        let mut screen = Self {
+            follower: EndFollower::new(UNITS),
+            distance,
+            is_exact: true,
+            moves: Vec::new(),
+        };
+        screen.show_frame(FRAME);
+        screen
+    }
+
+    fn show_frame(&mut self, seconds: f64) {
+        let end = EndDistance {
+            height: self.distance,
+            is_exact: self.is_exact,
+        };
+        let distance = self.follower.step(end, HEIGHT, seconds);
+        self.distance -= distance;
+        self.moves.push(distance);
+    }
+
+    fn play(&mut self, step: Step) {
+        match step {
+            Event(event) => self.follower.handle(event),
+            Text(height) => {
+                self.follower.handle(TextGrew);
+                self.distance += height;
+            }
+            Content(height) => self.distance += height,
+            Scroll(distance) => {
+                self.follower.handle(Scrolled(distance));
+                self.distance = (self.distance - distance).max(0.0);
+            }
+            Frame => self.show_frame(FRAME),
+            Rest => {
+                self.show_frame(FRAME);
+                let mut frames = 0;
+                while self.follower.needs_frame() {
+                    self.show_frame(FRAME);
+                    frames += 1;
+                    assert!(frames < 600, "The content never comes to rest.");
+                }
+            }
+        }
+    }
+}
+
+/// A rule with the distance to the end at which the reader begins, what happens, and the distance
+/// afterwards.
+type Rule<'a> = (&'a str, f64, &'a [Step], f64);
+
+fn check(rules: &[Rule<'_>]) {
+    for (rule, distance, steps, expected) in rules {
+        let mut screen = Screen::new(*distance);
+        for step in *steps {
+            screen.play(*step);
+        }
+        assert!(
+            (screen.distance - expected).abs() < 0.001,
+            "{rule}: {}",
+            screen.distance
+        );
+    }
+}
+
+#[test]
+fn content_that_grows_moves_a_reader_at_the_end() {
+    check(&[
+        ("at the end, a text grows", 0.0, &[Text(24.0), Rest], 0.0),
+        ("almost at the end", 1.0, &[Text(24.0), Rest], 0.0),
+        ("above the end", 300.0, &[Text(24.0), Rest], 324.0),
+        (
+            "the text and the buttons below it",
+            0.0,
+            &[Text(24.0), Rest, Event(TextFinished), Content(44.0), Rest],
+            0.0,
+        ),
+        (
+            "buttons after a touch",
+            0.0,
+            &[
+                Text(24.0),
+                Rest,
+                Event(Touched),
+                Event(LetGo),
+                Content(44.0),
+                Rest,
+            ],
+            44.0,
+        ),
+        (
+            "finished rows without a text that grew",
+            0.0,
+            &[Content(1_900.0), Rest],
+            1_900.0,
+        ),
+        (
+            "a finished row that opens slowly",
+            0.0,
+            &[Content(1.0), Frame, Rest, Content(1.0), Rest],
+            2.0,
+        ),
+        (
+            "a text that grows after such rows",
+            0.0,
+            &[Content(1_000.0), Rest, Text(24.0), Rest],
+            0.0,
+        ),
+        (
+            "a scroll that gets nowhere below such rows, and then a text",
+            0.0,
+            &[Content(1_900.0), Rest, Scroll(0.0), Text(24.0), Rest],
+            0.0,
+        ),
+        (
+            "a scroll within such rows, and then a text",
+            0.0,
+            &[Content(1_900.0), Rest, Scroll(500.0), Text(24.0), Rest],
+            1_424.0,
+        ),
+        (
+            "a scroll within such rows as a text grows",
+            0.0,
+            &[Content(1_900.0), Rest, Text(24.0), Scroll(500.0), Rest],
+            1_424.0,
+        ),
+        (
+            "a scroll into such rows in their first frame",
+            0.0,
+            &[Content(1_000.0), Scroll(500.0), Frame, Text(24.0), Rest],
+            524.0,
+        ),
+        (
+            "finished rows after a text that grew",
+            0.0,
+            &[Text(24.0), Rest, Content(1_000.0), Rest],
+            0.0,
+        ),
+    ]);
+}
+
+#[test]
+fn the_reader_can_hold_the_text() {
+    check(&[
+        (
+            "a finger that rests",
+            0.0,
+            &[Text(24.0), Frame, Event(Touched), Text(24.0), Rest],
+            48.0,
+        ),
+        (
+            "a finger that rests and lifts",
+            0.0,
+            &[Event(Touched), Text(24.0), Rest, Event(LetGo), Rest],
+            0.0,
+        ),
+        (
+            "a finger that comes down in the frame of a text",
+            0.0,
+            &[Text(24.0), Event(Touched), Rest, Event(LetGo), Rest],
+            0.0,
+        ),
+        (
+            "a scroll up",
+            0.0,
+            &[Text(24.0), Rest, Scroll(-3.0), Text(24.0), Rest],
+            27.0,
+        ),
+        (
+            "a scroll up and back",
+            0.0,
+            &[
+                Scroll(-300.0),
+                Text(24.0),
+                Rest,
+                Scroll(324.0),
+                Text(24.0),
+                Rest,
+            ],
+            0.0,
+        ),
+        (
+            "a scroll up, down again and not to the end",
+            0.0,
+            &[Scroll(-300.0), Rest, Scroll(200.0), Text(24.0), Rest],
+            124.0,
+        ),
+        (
+            "a scroll to the end as a text grows",
+            100.0,
+            &[Text(24.0), Scroll(100.0), Rest],
+            0.0,
+        ),
+        (
+            "a scroll past the earlier end as a text grows",
+            100.0,
+            &[Text(200.0), Scroll(150.0), Rest],
+            150.0,
+        ),
+        (
+            "a selection",
+            0.0,
+            &[Event(TextSelected(true)), Text(24.0), Rest],
+            24.0,
+        ),
+        (
+            "text after a selection",
+            0.0,
+            &[
+                Event(TextSelected(true)),
+                Text(24.0),
+                Rest,
+                Event(TextSelected(false)),
+                Text(24.0),
+                Rest,
+            ],
+            48.0,
+        ),
+        (
+            "a selection that ends at the end",
+            0.0,
+            &[
+                Event(TextSelected(true)),
+                Frame,
+                Event(TextSelected(false)),
+                Text(24.0),
+                Rest,
+            ],
+            0.0,
+        ),
+    ]);
+}
+
+#[test]
+fn a_document_or_a_size_can_change() {
+    check(&[
+        (
+            "another document",
+            0.0,
+            &[
+                Event(DocumentReplaced),
+                Content(500.0),
+                Rest,
+                Text(24.0),
+                Rest,
+            ],
+            524.0,
+        ),
+        (
+            "a new width at the end",
+            0.0,
+            &[Text(24.0), Rest, Event(Resized), Content(500.0), Frame],
+            0.0,
+        ),
+        (
+            "a new width at an end that the reader scrolled to",
+            300.0,
+            &[Scroll(300.0), Rest, Event(Resized), Content(500.0), Frame],
+            0.0,
+        ),
+        (
+            "a new width for content that fit on the screen",
+            0.0,
+            &[
+                Event(Touched),
+                Event(LetGo),
+                Event(Resized),
+                Content(500.0),
+                Rest,
+            ],
+            500.0,
+        ),
+        (
+            "a text after a new width for content that fit on the screen",
+            0.0,
+            &[Event(Resized), Content(500.0), Rest, Text(24.0), Rest],
+            0.0,
+        ),
+        (
+            "a new width in the frame of a scroll",
+            0.0,
+            &[Event(Resized), Content(500.0), Scroll(4.0), Frame, Frame],
+            0.0,
+        ),
+        (
+            "a line after a new width at whose end the app scrolls there",
+            0.0,
+            &[
+                Event(Resized),
+                Content(500.0),
+                Scroll(500.0),
+                Frame,
+                Text(24.0),
+                Frame,
+            ],
+            24.0,
+        ),
+        (
+            "a new width above the end",
+            300.0,
+            &[Event(Resized), Content(500.0), Rest],
+            800.0,
+        ),
+        ("an end that is far away", 0.0, &[Text(5_000.0), Frame], 0.0),
+    ]);
+}
+
+/// Returns a screen after 10 seconds of a text, with the most by which the move of one frame
+/// differs from that of the frame before.
+fn stream(characters: f64, frames: u32) -> (Screen, f64) {
+    const LINE: f64 = 45.0;
+    let mut screen = Screen::new(0.0);
+    let mut lines = 0.0;
+    let seconds = 1.0 / f64::from(frames);
+    for frame in 1..=10 * frames {
+        let read = (f64::from(frame) * seconds * characters / LINE).floor();
+        if read > lines {
+            screen.play(Text((read - lines) * 24.0));
+            lines = read;
+        }
+        screen.show_frame(seconds);
+        assert!(screen.distance >= 0.0);
+    }
+    let changes = screen
+        .moves
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).abs());
+    let change = changes.fold(0.0, f64::max);
+    (screen, change)
+}
+
+#[test]
+fn the_content_moves_evenly_at_every_speed_of_the_text() {
+    for characters in [60.0, 200.0, 600.0] {
+        let (screen, change) = stream(characters, 60);
+        assert!(change <= 1.5, "{characters}: {change}");
+        assert!(screen.distance <= 60.0, "{characters}: {}", screen.distance);
+        let moves = &screen.moves[120..];
+        let still = moves.iter().filter(|distance| **distance == 0.0).count();
+        assert!(still * 3 <= moves.len(), "{characters}: {still}");
+    }
+}
+
+#[test]
+fn a_faster_screen_shows_the_same_motion() {
+    let (slow, _) = stream(200.0, 60);
+    let (fast, _) = stream(200.0, 120);
+    assert!((slow.distance - fast.distance).abs() <= 2.0);
+}
+
+#[test]
+fn a_line_after_a_far_end_moves_as_after_a_rest() {
+    let first_moves = [24.0, 5_000.0].map(|height| {
+        let mut screen = Screen::new(0.0);
+        screen.play(Text(height));
+        screen.play(Rest);
+        let frames = screen.moves.len();
+        screen.play(Text(24.0));
+        for _ in 0..20 {
+            screen.play(Frame);
+        }
+        screen.moves.split_off(frames)
+    });
+    assert_eq!(first_moves[0], first_moves[1]);
+}
+
+#[test]
+fn a_late_frame_does_not_jump() {
+    let mut screen = Screen::new(0.0);
+    screen.play(Text(200.0));
+    for _ in 0..20 {
+        screen.play(Frame);
+    }
+    let latest = screen.moves[screen.moves.len() - 1];
+    screen.show_frame(0.5);
+    let late = screen.moves[screen.moves.len() - 1];
+    assert!(late <= latest * 2.5, "{latest} {late}");
+}
+
+#[test]
+fn a_scroll_wins_over_the_content_in_the_same_frame() {
+    for scroll in [-4.0, 4.0] {
+        let mut screen = Screen::new(0.0);
+        screen.play(Text(200.0));
+        for _ in 0..20 {
+            screen.play(Frame);
+        }
+        let distance = screen.distance;
+        screen.play(Scroll(scroll));
+        screen.play(Frame);
+        assert_eq!(screen.distance, distance - scroll);
+        assert_eq!(screen.follower.needs_frame(), scroll > 0.0);
+    }
+}
+
+/// The text can also pause without an end, while the content is still ahead of what it trails.
+#[test]
+fn the_content_comes_to_rest_softly_after_a_fast_text() {
+    for is_finished in [true, false] {
+        let (mut screen, _) = stream(1_200.0, 60);
+        let frames = screen.moves.len();
+        if is_finished {
+            screen.play(Event(TextFinished));
+        }
+        screen.play(Rest);
+        assert_eq!(screen.distance, 0.0);
+        let mut last = screen.moves.split_off(frames);
+        last.push(0.0);
+        let changes = last.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+        assert!(changes.fold(0.0, f64::max) <= 3.5, "{last:?}");
+    }
+}
+
+/// Plays a list that lays out each new row of 60 points once it comes up, and returns how far it
+/// scrolled in each frame until the end of the last one. `height` is that of the last row with a
+/// layout, as far as it is below the screen.
+fn show_rows_without_a_layout(
+    rows: u32,
+    height: f64,
+    glides: bool,
+    event: ScrollEvent,
+) -> Vec<f64> {
+    let mut screen = Screen::new(0.0);
+    screen.play(Text(0.0));
+    screen.play(Frame);
+    screen.distance = height;
+    screen.follower.set_glides(glides);
+    screen.follower.handle(event);
+    screen.is_exact = false;
+    screen.moves.clear();
+    let mut hidden = f64::from(rows) * 60.0;
+    while screen.follower.needs_frame() || screen.moves.is_empty() {
+        screen.show_frame(FRAME);
+        while screen.distance < 0.0 && hidden > 0.0 {
+            screen.distance += 60.0;
+            hidden -= 60.0;
+        }
+        screen.is_exact = hidden == 0.0;
+        screen.distance = screen.distance.max(0.0);
+        assert!(screen.moves.len() < 600);
+    }
+    assert_eq!((screen.distance, hidden), (0.0, 0.0));
+    screen.moves
+}
+
+#[test]
+fn rows_without_a_layout_never_make_the_content_go_back_or_stop() {
+    let moves = show_rows_without_a_layout(5, 0.0, true, TextGrew);
+    assert_eq!(moves.iter().sum::<f64>(), 300.0);
+    assert!(moves.iter().all(|distance| *distance >= 0.0));
+    let changes = moves.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+    assert!(changes.fold(0.0, f64::max) <= 1.0);
+}
+
+/// A list lays out two rows of 24 points every 9 frames only once they come up.
+#[test]
+fn the_content_keeps_up_with_rows_without_a_layout() {
+    let mut screen = Screen::new(0.0);
+    screen.follower.handle(TextGrew);
+    let mut hidden = 0.0;
+    for frame in 0..600 {
+        if frame % 9 == 0 {
+            hidden += 48.0;
+        }
+        screen.is_exact = hidden == 0.0;
+        screen.show_frame(FRAME);
+        while screen.distance < 0.0 && hidden > 0.0 {
+            screen.distance += 24.0;
+            hidden -= 24.0;
+        }
+        screen.distance = screen.distance.max(0.0);
+        assert!(screen.distance + hidden <= 200.0, "{frame}: {hidden}");
+    }
+}
+
+#[test]
+fn a_reader_who_goes_to_the_end_at_once_goes_past_rows_without_a_layout() {
+    let is_resized = show_rows_without_a_layout(25, 0.0, true, Resized);
+    assert_eq!(is_resized, [HEIGHT, HEIGHT + 40.0, 0.0]);
+    let has_no_animations = show_rows_without_a_layout(25, 0.0, false, TextGrew);
+    assert_eq!(has_no_animations, [HEIGHT, HEIGHT + 40.0, 0.0]);
+    let is_far = show_rows_without_a_layout(25, 2_000.0, true, TextGrew);
+    assert_eq!(is_far, [2_000.0 + HEIGHT, HEIGHT + 40.0, 0.0]);
+}
+
+#[test]
+fn a_text_that_grows_asks_for_one_frame() {
+    for height in [0.0, 1_000.0] {
+        let mut screen = Screen::new(0.0);
+        screen.play(Content(height));
+        screen.play(Rest);
+        assert!(!screen.follower.needs_frame());
+        screen.play(Event(TextGrew));
+        assert!(screen.follower.needs_frame());
+        screen.play(Frame);
+        assert_eq!(screen.follower.needs_frame(), height > 0.0);
+    }
+}
+
+#[test]
+fn a_text_that_grows_right_after_a_selection_asks_for_a_frame() {
+    let mut screen = Screen::new(0.0);
+    screen.play(Event(TextSelected(true)));
+    screen.play(Frame);
+    screen.play(Event(TextSelected(false)));
+    screen.play(Event(TextGrew));
+    assert!(screen.follower.needs_frame());
+}
+
+#[test]
+fn a_new_size_can_bring_the_reader_to_the_end() {
+    let mut screen = Screen::new(100.0);
+    screen.play(Event(Resized));
+    screen.distance = 0.0;
+    screen.play(Frame);
+    screen.play(Event(TextGrew));
+    assert!(screen.follower.needs_frame());
+}
+
+#[test]
+fn a_reader_at_the_end_is_there_again_in_another_view() {
+    let mut screen = Screen::new(0.0);
+    assert!(!screen.follower.follows_end());
+    screen.play(Text(24.0));
+    screen.play(Frame);
+    assert!(screen.follower.follows_end());
+
+    screen.follower = EndFollower::new(UNITS);
+    screen.play(Event(TextSelected(true)));
+    screen.follower.return_to_end();
+    screen.distance = 500.0;
+    screen.play(Frame);
+    assert_eq!(screen.distance, 500.0);
+
+    screen.follower = EndFollower::new(UNITS);
+    screen.follower.return_to_end();
+    screen.play(Frame);
+    assert_eq!(screen.distance, 0.0);
+    assert!(screen.follower.follows_end());
+}
+
+#[test]
+fn a_view_without_a_height_asks_for_no_frames() {
+    let mut screen = Screen::new(0.0);
+    let end = EndDistance {
+        height: 0.0,
+        is_exact: false,
+    };
+    screen.play(Event(Resized));
+    screen.play(Event(TextGrew));
+    assert_eq!(screen.follower.step(end, 0.0, FRAME), 0.0);
+    assert!(!screen.follower.needs_frame());
+    assert_eq!(screen.follower.step(end, HEIGHT, FRAME), HEIGHT);
+}
+
+#[test]
+fn a_part_of_a_pixel_does_not_count() {
+    let mut screen = Screen::new(0.0);
+    screen.play(Text(0.3));
+    screen.play(Frame);
+    assert_eq!(screen.distance, 0.3);
+    assert!(!screen.follower.needs_frame());
+
+    let end = EndDistance {
+        height: 0.0,
+        is_exact: false,
+    };
+    screen.follower.set_glides(false);
+    assert_eq!(screen.follower.step(end, HEIGHT + 0.2, FRAME), HEIGHT);
+}

@@ -6,6 +6,7 @@ import com.rork.markdown.accessibility.TextStop
 import com.rork.markdown.drawing.CodeRows
 import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.drawing.DrawingPlayer
+import com.rork.markdown.drawing.FadingParts
 import com.rork.markdown.images.ImageReader
 import com.rork.markdown.selection.CopyFormat
 import com.rork.markdown.selection.SelectedPart
@@ -295,6 +296,30 @@ internal object CoreLibrary {
     external fun documentTakeJob(document: Long): Long
 
     external fun documentInstall(document: Long, job: Long)
+
+    external fun fadesCreate(): Long
+
+    /** Forgets what a view has shown, so that nothing fades in when it shows the document again. */
+    external fun fadesForget(fades: Long)
+
+    external fun fadesFree(fades: Long)
+
+    /**
+     * Finds what a document gained since the last call for a view, and returns what fades in now in
+     * some heights, as [FadingParts] reads it. There are no bytes when nothing does.
+     *
+     * @param now The time in seconds, on a clock that the view chooses.
+     */
+    external fun documentFades(
+        document: Long,
+        fades: Long,
+        top: Int,
+        bottom: Int,
+        now: Double,
+    ): ByteArray
+
+    /** Lets go of what [documentFades] keeps, because no view fades in the text any more. */
+    external fun documentForgetFades(document: Long)
 
     /**
      * Returns the places of the fragments in some heights and what lies behind them, as

@@ -137,9 +137,15 @@ jobs:
   android-emulators:
     needs: changes
     if: needs.changes.outputs.android == 'true'
-    name: Tests on Android 10, 14 and 16
+    name: Tests on Android ${{ matrix.android }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        android: ["10", "14", "16"]
+    env:
+      ANDROID_VERSION: ${{ matrix.android }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -160,8 +166,27 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Test the Android library on emulators
+      - name: Test the Android library on an emulator
         run: make test-android
+
+  android-tests:
+    name: Tests on Android 10, 14 and 16
+    needs: [changes, android-emulators]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require the tests on every version for Android changes
+        env:
+          SELECTION: ${{ needs.changes.result }}
+          REQUIRED: ${{ needs.changes.outputs.android }}
+          RESULT: ${{ needs.android-emulators.result }}
+        run: |
+          test "$SELECTION" = success
+          case "$REQUIRED" in
+            true) test "$RESULT" = success ;;
+            false) test "$RESULT" = skipped ;;
+            *) exit 1 ;;
+          esac
 
   test:
     needs: changes

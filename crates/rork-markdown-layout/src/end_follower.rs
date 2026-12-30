@@ -1,0 +1,498 @@
+//! Keeps a reader at the end of a scrolling view while its content grows.
+//!
+//! An [`EndFollower`] belongs to one scrolling view. The host tells it what happens there with a
+//! [`ScrollEvent`], and asks it in each frame how far to scroll. The follower decides whether the
+//! reader follows the end, and it glides there evenly, however fast the text arrives. The rules are
+//! the same on every platform, and `docs/TextEngine.md` lists them.
+//!
+//! The follower knows no offset, only the [distance to the end](EndDistance), because the lists of
+//! some platforms have no offset either.
+//!
+//! # Examples
+//!
+//! ```
+//! use rork_markdown_layout::end_follower::{EndDistance, EndFollower, ScrollEvent, Units};
+//!
+//! let mut follower = EndFollower::new(Units { point: 1.0, pixel: 1.0 });
+//! let mut distance = 0.0;
+//! let mut show_frame = |follower: &mut EndFollower, distance: &mut f64| {
+//!     let end = EndDistance { height: *distance, is_exact: true };
+//!     *distance -= follower.step(end, 800.0, 1.0 / 60.0);
+//! };
+//! show_frame(&mut follower, &mut distance);
+//!
+//! // A reader at the end sees a new line come in within the next frames.
+//! follower.handle(ScrollEvent::TextGrew);
+//! distance += 24.0;
+//! show_frame(&mut follower, &mut distance);
+//! assert!(follower.needs_frame());
+//! while follower.needs_frame() {
+//!     show_frame(&mut follower, &mut distance);
+//! }
+//! assert_eq!(distance, 0.0);
+//! ```
+
+use std::f64::consts::{PI, TAU};
+
+/// How far from the end a reader can be and still count as at the end, in points.
+///
+/// Hosts round their offsets to pixels.
+const END_TOLERANCE: f64 = 1.0;
+
+/// How long the spring takes for a distance while a text grows, in seconds.
+///
+/// A shorter spring shows the newest line sooner, but it moves less evenly.
+const GROWING_DURATION: f64 = 1.0;
+
+/// How long the spring takes for a distance once the text is finished, in seconds.
+const SETTLING_DURATION: f64 = 0.25;
+
+/// How long the change from one duration to the other takes, in seconds, so that the speed does not
+/// jump.
+const STIFFENING_DURATION: f64 = 0.1;
+
+/// The time over which the speed of the end is measured, in seconds.
+const SPEED_WINDOW: f64 = 0.7;
+
+/// How far the content trails the end of a growing text, in points, which is about one line.
+///
+/// It aims as far beyond an end that is not exact, so that it catches up with many new rows.
+const TRAILING_DISTANCE: f64 = 30.0;
+
+/// The largest speed for each point that is left to the end, per second, so that the content comes
+/// to rest softly.
+const LANDING_RATE: f64 = 20.0;
+
+/// The longest time that one step covers, in seconds.
+///
+/// A late frame then delays the motion. A step for all of its time would show as a jump.
+const LONGEST_STEP: f64 = 1.0 / 30.0;
+
+/// How far away the end can be for a glide, in heights of the scrolling view.
+const FARTHEST_GLIDE: f64 = 2.0;
+
+/// The lengths of a host, which are finite and larger than 0.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Units {
+    /// The length of a point, which is a density-independent pixel on Android.
+    pub point: f64,
+    /// The shortest length by which the host can scroll.
+    pub pixel: f64,
+}
+
+impl Units {
+    /// Returns the part of a height that is a whole number of pixels.
+    ///
+    /// The sum of some pixels can be a little less than a whole number, which is no part of a pixel.
+    fn whole(self, height: f64) -> f64 {
+        (height.max(0.0) / self.pixel + 0.001).floor() * self.pixel
+    }
+}
+
+/// How far the end of the content is below what the screen shows.
+///
+/// A host measures it from the lower edge of the visible part of the scrolling view, above any bar
+/// that covers it, down to the lower edge of the last row with the space below it. It does not
+/// matter whether the last row is a text or a view of the app, because the scrolling view knows the
+/// height that it gave the row.
+///
+/// Some lists lay out only the rows on the screen. If the last row is not among them, the height
+/// goes down to the end of the last row that has a layout, and the distance is not exact. The
+/// follower then keeps going without slowing down for an end, and the list lays out the next rows
+/// as they come up. The motion ends only at an exact distance, so no guess has to be corrected
+/// there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EndDistance {
+    /// The height down to the end, or 0 when the content ends on the screen.
+    pub height: f64,
+    /// Whether no content is below that height.
+    pub is_exact: bool,
+}
+
+/// Something that can start, pause or end the following.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ScrollEvent {
+    /// A finger came down on the scrolling view.
+    Touched,
+    /// The last finger lifted.
+    LetGo,
+    /// The reader or the app scrolled down by this distance, or up by a negative one. A scroll that
+    /// the follower asked for does not count.
+    Scrolled(f64),
+    /// A text in the scrolling view grew, or a new row shows a text that is still open.
+    TextGrew,
+    /// A text that had grown is finished.
+    TextFinished,
+    /// The reader selected text or let go of it. A line that a screen reader reads counts as
+    /// selected.
+    TextSelected(bool),
+    /// Another document took the place of the one that the reader saw.
+    DocumentReplaced,
+    /// The scrolling view got another size, or its rows took new heights for it.
+    Resized,
+}
+
+/// Decides whether a reader follows the end of a scrolling view, and moves them there.
+#[derive(Clone, Debug)]
+pub struct EndFollower {
+    units: Units,
+    glides: bool,
+    place: Place,
+    hold: Hold,
+    activity: Activity,
+    changes: Changes,
+    /// Whether the reader goes to the end at once, however many steps that takes.
+    goes_at_once: bool,
+    /// The height that the scrolling view showed in the latest step.
+    height: f64,
+    /// The distance after the latest step, less all that the reader or the app scrolled since.
+    ///
+    /// It is negative after a scroll to content that came in below the earlier end.
+    distance: Option<EndDistance>,
+    motion: Motion,
+}
+
+/// Where the reader is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Place {
+    /// Above the end, so growing content does not move them.
+    Above,
+    /// At the end, or on the way there after it moved away.
+    AtEnd,
+    /// Where the end was before other content or another size put it below the reader, who follows
+    /// only the next text.
+    AtEarlierEnd,
+}
+
+/// What happened in the scrolling view so far.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Activity {
+    /// Nobody scrolled and no text grew. A reader is at the end only because all content fits.
+    Nothing,
+    /// The reader or the app scrolled, or a text grew before the last touch.
+    Something,
+    /// A text grew since the last touch, so other content below it moves the reader too.
+    TextSinceTouch,
+}
+
+/// What the reader does to keep the text where it is.
+#[derive(Clone, Copy, Debug, Default)]
+struct Hold {
+    is_touched: bool,
+    is_selected: bool,
+}
+
+/// What happened to the scrolling view since the latest step.
+#[derive(Clone, Copy, Debug, Default)]
+struct Changes {
+    has_text: bool,
+    has_scrolled: bool,
+    is_resized: bool,
+}
+
+/// A critically damped spring that keeps its speed when its target moves away.
+#[derive(Clone, Copy, Debug)]
+struct Motion {
+    /// The speed of the content per second.
+    speed: f64,
+    /// The speed at which the end moves away, per second.
+    end_speed: f64,
+    duration: f64,
+    /// Whether a text still grows, so that the end goes on moving away.
+    is_growing: bool,
+    /// How far the content would be ahead if the host could scroll by parts of a pixel.
+    remainder: f64,
+}
+
+impl Motion {
+    const REST: Self = Self {
+        speed: 0.0,
+        end_speed: 0.0,
+        duration: GROWING_DURATION,
+        is_growing: false,
+        remainder: 0.0,
+    };
+
+    /// Stops the content, and goes on measuring the end.
+    fn stop(&mut self) {
+        self.speed = 0.0;
+        self.remainder = 0.0;
+    }
+
+    /// Measures how fast the end moves away, as a mean over the last moments.
+    fn measure(&mut self, growth: f64, seconds: f64) {
+        self.end_speed *= (-seconds / SPEED_WINDOW).exp();
+        self.end_speed += growth.max(0.0) / SPEED_WINDOW;
+    }
+
+    /// Returns how far the content goes in one step, without the part that is less than a pixel.
+    fn step(&mut self, end: EndDistance, seconds: f64, units: Units) -> f64 {
+        self.duration = if self.is_growing {
+            GROWING_DURATION
+        } else {
+            let change = (GROWING_DURATION - SETTLING_DURATION) * seconds / STIFFENING_DURATION;
+            (self.duration - change).max(SETTLING_DURATION)
+        };
+        let left = end.height - self.remainder;
+        let line = TRAILING_DISTANCE * units.point;
+        let ahead = self.end_speed * self.duration / PI;
+        let lead = if !end.is_exact {
+            ahead + line
+        } else if self.is_growing {
+            (ahead - line).max(0.0)
+        } else {
+            0.0
+        };
+        let rate = TAU / self.duration;
+        let start = -(left + lead);
+        let push = self.speed + rate * start;
+        let decay = (-rate * seconds).exp();
+        let mut step = (start + push * seconds) * decay - start;
+        self.speed = (self.speed - rate * push * seconds) * decay;
+        if end.is_exact {
+            let landing_speed = left.max(0.0) * LANDING_RATE;
+            self.speed = self.speed.min(landing_speed);
+            step = step.min(landing_speed * seconds);
+        }
+        let place = self.remainder + step.max(0.0);
+        let mut pixels = (place / units.pixel).round() * units.pixel;
+        if end.is_exact && end.height - pixels < units.pixel {
+            pixels = end.height;
+            self.stop();
+        } else {
+            self.remainder = place - pixels;
+        }
+        pixels
+    }
+}
+
+impl EndFollower {
+    /// Creates a follower for a scrolling view that nobody has seen yet.
+    ///
+    /// # Panics
+    ///
+    /// Panics if one of the lengths is not finite or not larger than 0.
+    #[must_use]
+    pub fn new(units: Units) -> Self {
+        for length in [units.point, units.pixel] {
+            assert!(
+                length.is_finite() && length > 0.0,
+                "A length is {length}, which is not a finite one larger than 0."
+            );
+        }
+        Self {
+            units,
+            glides: true,
+            place: Place::Above,
+            hold: Hold::default(),
+            activity: Activity::Nothing,
+            changes: Changes::default(),
+            goes_at_once: false,
+            height: f64::INFINITY,
+            distance: None,
+            motion: Motion::REST,
+        }
+    }
+
+    /// Sets whether the content glides to the end, or goes there at once for a reader who turned
+    /// animations off.
+    pub fn set_glides(&mut self, glides: bool) {
+        self.glides = glides;
+    }
+
+    /// Takes the reader to the end in the next step, because they followed it in another scrolling
+    /// view with the same content.
+    ///
+    /// A host calls it for a new view that takes the place of the one before, as when the system
+    /// builds the screen again after a turn. Other content moves the reader only once a text grows in
+    /// the new view, because the last touch can be later than the last text.
+    pub fn return_to_end(&mut self) {
+        self.place = Place::AtEnd;
+        if self.activity == Activity::Nothing {
+            self.activity = Activity::Something;
+        }
+        self.goes_at_once = true;
+    }
+
+    /// Returns whether the reader follows the end, so that they are there again in a view of another
+    /// size.
+    #[must_use]
+    pub fn follows_end(&self) -> bool {
+        self.place == Place::AtEnd && self.activity != Activity::Nothing
+    }
+
+    /// Notes what happened in the scrolling view.
+    ///
+    /// The host reports the events of a frame before it calls [`step`](Self::step), and asks for a
+    /// frame if [`needs_frame`](Self::needs_frame) returns `true` afterwards. It makes no difference
+    /// whether it reports a scroll before or after a text that grew.
+    pub fn handle(&mut self, event: ScrollEvent) {
+        match event {
+            ScrollEvent::Touched => {
+                self.hold.is_touched = true;
+                if self.activity == Activity::TextSinceTouch {
+                    self.activity = Activity::Something;
+                }
+                self.motion.stop();
+            }
+            ScrollEvent::LetGo => self.hold.is_touched = false,
+            ScrollEvent::Scrolled(distance) => self.scrolled(distance),
+            ScrollEvent::TextGrew | ScrollEvent::TextFinished => {
+                self.motion.is_growing = event == ScrollEvent::TextGrew;
+                self.activity = Activity::TextSinceTouch;
+                self.changes.has_text = true;
+            }
+            ScrollEvent::TextSelected(is_selected) => {
+                self.hold.is_selected = is_selected;
+                self.place = Place::Above;
+                self.motion.stop();
+                if let Some(end) = self.distance {
+                    self.note_end(end);
+                }
+            }
+            ScrollEvent::DocumentReplaced => {
+                *self = Self {
+                    glides: self.glides,
+                    hold: self.hold,
+                    ..Self::new(self.units)
+                };
+            }
+            ScrollEvent::Resized => self.changes.is_resized = true,
+        }
+    }
+
+    /// Returns how far the host scrolls down in this frame, which is a whole number of pixels.
+    ///
+    /// The host calls it in every frame that it draws, after it laid out the content, and scrolls
+    /// before the frame shows. It asks for frames of its own only while
+    /// [`needs_frame`](Self::needs_frame) returns `true`.
+    ///
+    /// `end` is the distance to the end in this frame, `height` is the height of what the scrolling
+    /// view shows, and `seconds` is the time since the frame of the previous call.
+    ///
+    /// The result can be more than is left to an end that is not exact. The host then scrolls as far
+    /// as its content goes.
+    pub fn step(&mut self, end: EndDistance, height: f64, seconds: f64) -> f64 {
+        let end = EndDistance {
+            height: self.units.whole(end.height),
+            ..end
+        };
+        let height = self.units.whole(height);
+        self.height = height;
+        if height == 0.0 {
+            self.motion.stop();
+            return 0.0;
+        }
+        let seconds = seconds.max(0.0);
+        let earlier = self.distance.unwrap_or(end);
+        self.note_end(earlier);
+        let Changes {
+            has_text,
+            has_scrolled,
+            is_resized,
+        } = std::mem::take(&mut self.changes);
+        if has_text && self.place == Place::AtEarlierEnd {
+            self.place = Place::AtEnd;
+        }
+        if is_resized && self.place == Place::AtEnd && self.activity == Activity::Nothing {
+            self.place = Place::AtEarlierEnd;
+        }
+        let growth = end.height - earlier.height;
+        let has_more = earlier.is_exact && (growth > self.units.pixel / 2.0 || !end.is_exact);
+        let follows_all = self.activity == Activity::TextSinceTouch;
+        let is_followed = follows_all || has_text || is_resized;
+        if has_more && self.place == Place::AtEnd && !is_followed {
+            self.place = if has_scrolled {
+                Place::Above
+            } else {
+                Place::AtEarlierEnd
+            };
+        }
+        self.distance = Some(end);
+        let is_far = end.height > FARTHEST_GLIDE * height;
+        self.goes_at_once = self.place == Place::AtEnd
+            && Self::is_away(end)
+            && (self.goes_at_once || is_resized || is_far);
+        let is_measured = self.follows() && !is_resized;
+        self.motion
+            .measure(if is_measured { growth } else { 0.0 }, seconds);
+        if !self.follows() || has_scrolled {
+            self.motion.stop();
+            self.note_end(end);
+            return 0.0;
+        }
+        let distance = if self.goes_at_once || !self.glides {
+            self.motion.stop();
+            self.motion.end_speed = 0.0;
+            self.goes_at_once = !end.is_exact;
+            end.height + if end.is_exact { 0.0 } else { height }
+        } else {
+            let seconds = seconds.min(LONGEST_STEP);
+            self.motion.step(end, seconds, self.units)
+        };
+        self.distance = Some(EndDistance {
+            height: (end.height - distance).max(0.0),
+            ..end
+        });
+        distance
+    }
+
+    /// Returns whether the host has to draw another frame, because the content still moves or a text
+    /// grew since the latest step.
+    #[must_use]
+    pub fn needs_frame(&self) -> bool {
+        self.height > 0.0
+            && self.follows()
+            && (self.changes.has_text || self.distance.is_some_and(Self::is_away))
+    }
+
+    /// Returns whether the end is below what the screen shows.
+    fn is_away(end: EndDistance) -> bool {
+        !end.is_exact || end.height > 0.0
+    }
+
+    fn follows(&self) -> bool {
+        let is_at_end = match self.place {
+            Place::Above => false,
+            Place::AtEnd => true,
+            Place::AtEarlierEnd => self.changes.has_text,
+        };
+        is_at_end && !self.hold.is_touched && !self.hold.is_selected
+    }
+
+    /// Notes that the reader is at the end, if the distance to it says so.
+    ///
+    /// Other content that comes in below them can grow by less than the tolerance in each frame. So
+    /// a reader whom it does not move is at the end again only where nothing is left.
+    fn note_end(&mut self, end: EndDistance) {
+        let tolerance = if self.place == Place::AtEarlierEnd {
+            self.units.pixel / 2.0
+        } else {
+            END_TOLERANCE * self.units.point
+        };
+        if !self.hold.is_selected && end.is_exact && end.height.abs() <= tolerance {
+            self.place = Place::AtEnd;
+        }
+    }
+
+    fn scrolled(&mut self, distance: f64) {
+        if distance == 0.0 {
+            return;
+        }
+        self.changes.has_scrolled = true;
+        if self.activity == Activity::Nothing {
+            self.activity = Activity::Something;
+        }
+        self.motion.stop();
+        if distance < 0.0 || self.place == Place::AtEarlierEnd {
+            self.place = Place::Above;
+        }
+        self.distance = self
+            .distance
+            .filter(|end| end.is_exact)
+            .map(|end| EndDistance {
+                height: end.height - distance,
+                ..end
+            });
+    }
+}

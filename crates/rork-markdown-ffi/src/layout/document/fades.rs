@@ -198,7 +198,7 @@ pub unsafe extern "C" fn rmd_fades_update(
 
 /// Shows everything that still fades in, and forgets what the view has shown.
 ///
-/// A view calls it when it stops to show its document. The call returns `RMD_INVALID_ARGUMENT` when
+/// A view calls it when it stops showing its document. The call returns `RMD_INVALID_ARGUMENT` when
 /// `fades` is null and `RMD_RECURSIVE_CALL` while another call on the fades runs.
 ///
 /// # Safety

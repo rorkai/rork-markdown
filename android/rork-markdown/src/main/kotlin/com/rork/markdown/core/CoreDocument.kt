@@ -10,6 +10,8 @@ import com.rork.markdown.accessibility.TextStop
 import com.rork.markdown.drawing.CodeRows
 import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.drawing.Drawing
+import com.rork.markdown.drawing.FadingParts
+import com.rork.markdown.drawing.Heights
 import com.rork.markdown.highlight.CodeHighlighting
 import com.rork.markdown.highlight.HighlightCall
 import com.rork.markdown.images.ImageReader
@@ -286,6 +288,22 @@ internal class CoreDocument(
     /** Returns where the fragments of the latest layout lie that draw something in some heights. */
     fun places(top: Int, bottom: Int): DocumentPlaces =
         DocumentPlaces(call { CoreLibrary.documentPlaces(it, top, bottom) })
+
+    /**
+     * Finds what the document gained since the last call with some fades, and returns what fades in
+     * now in some heights, or `null` when nothing does. [CoreFades] holds the address of the fades.
+     */
+    fun fades(fades: Long, heights: Heights, now: Double): FadingParts? =
+        call { CoreLibrary.documentFades(it, fades, heights.top, heights.bottom, now) }
+            .ifNotEmpty(::FadingParts)
+
+    /**
+     * Lets go of the layouts that the document keeps since the first call of [fades], because no view
+     * fades in the text any more. A closed document has none.
+     */
+    fun forgetFades() {
+        if (document.isOpen) call(CoreLibrary::documentForgetFades)
+    }
 
     /** Returns what a fragment of the latest layout draws. */
     fun drawing(fragment: DocumentPlaces.Fragment): Drawing {

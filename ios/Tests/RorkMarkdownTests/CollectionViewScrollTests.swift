@@ -1899,6 +1899,31 @@ private final class ListWithDocument {
     }
 }
 
+/// UIKit keeps the first row on screen in place, and the target of the scroll moves with it.
+@MainActor
+@Test("A list follows its end after an animated scroll in which a row above got shorter")
+func listFollowsItsEndAfterAnAnimatedScrollWithAShorterRowAbove() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(titled(30))
+    list.view.contentOffset.y = list.end - 200
+    list.view.layoutIfNeeded()
+    let target = list.end - 60
+    list.view.setContentOffset(CGPoint(x: 0, y: list.end), animated: true)
+    list.grow([0: -60])
+    await list.stream(titled(40))
+    try #require(list.view.isScrollAnimating && list.end > target + 100)
+    list.view.contentOffset.y = target
+    list.view.stopScrollingAndZooming()
+    for _ in 0..<3 {
+        await withCheckedContinuation { continuation in
+            NextFrame.main.schedule { continuation.resume() }
+        }
+        list.view.layoutIfNeeded()
+    }
+
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
 /// UIKit moves the offset away from the end before it reports the new size of the content.
 @MainActor
 @Test("A new row leaves a reader at the end in place if a row above them has just got shorter")

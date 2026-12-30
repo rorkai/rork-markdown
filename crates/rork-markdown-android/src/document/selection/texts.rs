@@ -64,6 +64,12 @@ impl<'a> SelectedTexts<'a> {
             kept,
         }
     }
+
+    /// Returns the lines of an element without another layout, or `None` when it was laid out too
+    /// long ago.
+    pub fn recent(&self, id: FragmentId) -> Option<Arc<LaidOutElement>> {
+        self.elements.recent(self.layout.element(id)?)
+    }
 }
 
 impl LaidOutText for SelectedTexts<'_> {

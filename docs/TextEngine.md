@@ -442,6 +442,10 @@ On iOS, Core Animation runs the fade, so nothing draws again and the main thread
 
 Changing the alpha of the glyphs in the drawing was the alternative. It draws the tile again in every frame of the fade, on the main thread.
 
+On Android, a view that fades something in draws again in every frame until the last word shows, and in none after that. After an update it records a render node for each word that fades and one for everything around them. Each of them draws the fragment, cut to its part, so no glyph is recorded again. A frame then only gives each node its opacity. The view asks for 60 frames a second meanwhile, which a view can do from Android 15 on. A card and all that lies on it share the opacity of the card. Nothing fades in while the reader turned animations off in the settings.
+
+The drawing of a document on Android does not keep its lines, but the places of the words come from them. A document whose view fades text in therefore keeps the lines of the last 32 elements that it laid out, until everything shows. Without them, the core would lay out the paragraph that grows a second time on the main thread, which took about 10 ms at 20,000 UTF-16 code units (Android 14 emulator on an Apple silicon Mac, 2026-12-30).
+
 ## Drawing on Android
 
 A `MarkdownView` draws single glyphs, which the `Canvas` of Android can do from version 12 on. On Android 10 and 11 the view takes the room that the text needs and stays empty for now.
@@ -679,6 +683,8 @@ A new row of a collection view or a table view is such content too if its docume
 
 The views tell that a reader is above new rows by the first text that the reader saw at the end. The list has more rows, and the text is where it was on the screen. If the app scrolls to the new rows, the text moves, and the place follows that scroll like any other. A table view estimates the rows above again when it gets a new one, so its offset changes without a scroll. The text stays where it is then, and so does the place. If the phone turns, the reader keeps their text as if they had been above the end all along.
 
+An app can also scroll to the end with an animation, and an answer can begin before that scroll is over. UIKit scrolls to the end that the content had at the start, which is above the new end by then. The app has scrolled to the end all the same, so the views note that end when the scroll begins, and they follow the answer once the scroll has stopped there. If rows above the reader take other heights meanwhile, UIKit moves the target of its animation with the first row on screen (iOS 26.5 and 27.2 simulators, 2026-12-30), and the views move the end that they noted by the same distance. Finished rows that the app adds during the scroll leave the reader above them.
+
 A `LazyVStack` gives a row that appears with an animation the height of an average row. A scroll to that end builds the row, the content shrinks at once, and the row leaves the screen again. The stack then goes back to its estimate, so it never settles, and with plain SwiftUI text it does not either (iOS 27.2 simulator, 2026-12-24). Content that shrinks as soon as the views have scrolled to its end shows such an estimate, and they leave its end alone until a document changes.
 
 A `UITableView` moves its offset itself when the height of a row above the reader changes from an estimate to the real one (iOS 27.2 simulator, 2026-12-23). In a table view, the views therefore set the offset only for a reader who follows the end, and leave it alone for a reader who is anywhere else. A table view that opens can look as if it were at its end, because its rows with estimated heights do not fill it yet. So a table view at its top never counts as being at its end. A table view moves its offset before it changes the size of its content, both when rows above the reader take their real heights and when it scrolls to a row below others that it has only estimated (iOS 27.2 simulator, 2026-12-24). In between, the reader can seem to be away from the end or past it. The views therefore look at the offset again when the content has its new size.
@@ -754,6 +760,40 @@ A scroll view that no Markdown view has joined yet has no record. The first chan
 After a change, a view waits until the host gives it its new height. A table view with separator lines makes a row that sizes itself one point taller than its content needs, so in such a row the view also takes a height of one point more for its own (iOS 26.5 and 27.2 simulators, 2026-12-30). If the reader follows the end, the view then scrolls to the end, unless the reader has a finger on the scroll view or a selection in one of its Markdown views. During a bounce, it scrolls as far past the end as the offset was before, so the bounce ends at the new end. A table view or a SwiftUI `List` that is farther past its end than the content grows moves to the new end itself, and the rest of the bounce would push it out again. So the view ends the bounce there (iOS 27.2 simulator, 2026-12-24). A collection view or a table view adds the height to its content only after the view has it (iOS 27.2 simulator, 2026-12-24), so the views scroll to the end again when the content has grown. All of them do, because a table view can hide the cell of the changed document before that, and the view in it then no longer scrolls. With a finger or a selection there, and whenever the reader does not follow the end, the view moves the place by the distance that the text at the anchor moved and scrolls there. A change that arrives while text is selected ends following, until the reader scrolls to the end again. A finger does not end it by itself, because the content can grow past a reader who has not moved. The reader leaves the end by dragging above the last end that they were at, or by a deceleration that moves up from above the end. A reader who did neither returns to the end when the finger lifts.
 
 The offset stops at the top and at the end of the content while the place keeps its value. A document that is shorter for a moment therefore returns the reader to the same text once it grows again. While the end keeps the offset above the place, a view keeps its anchor on the text at the place. A change of the text above it then moves the place with that text. While the reader drags the scroll view or it decelerates, the offset stops at neither edge, and UIKit bounces it back. The part of its text that a view lays out is the part that this scroll will show, so a change during a drag lays out only that part.
+
+### Following the end
+
+The `end_follower` module of the core decides who follows the end of a scrolling view and how the content moves there. The host tells it what happens in the scrolling view and asks it in each frame how far to scroll. The module knows no views, so its rules are the same on every platform, and its tests are lists of events. No host uses it yet. The iOS views still decide this with code of their own, as described above, and go to a new end at once.
+
+| What happens | What the reader gets |
+| --- | --- |
+| The end is at most one point below the screen, or all content fits on it | They follow the end from then on, however they got there. |
+| A text grows | A reader who follows the end sees the new text. |
+| Other content comes in at the end, such as a row of buttons | It moves the reader only if a text in the list has grown or ended since the last touch. |
+| A new row shows a text that is still open | It counts as a text that grows. |
+| A new row shows a finished text | It does not move the reader, unless a text in the list has grown since the last touch. If a text grows later, a reader who has not scrolled meanwhile goes to the end. |
+| A finger comes down | The content stops in the same frame and stays until the finger lifts. |
+| The reader or the app scrolls up | The reader no longer follows the end. |
+| The reader or the app scrolls down, but not to the end | The reader still follows the end, unless they were above new rows that did not move them. |
+| The app and the module scroll in the same frame | The scroll of the app wins. |
+| The reader selects text, or a screen reader reads a line | The reader no longer follows the end, and the text stays where it is. |
+| Another document takes the place of the one on the screen | The reader no longer follows the end. |
+| The view gets another size, for example when the phone turns or a keyboard comes up | A reader who follows the end is there again in the same frame. Any other reader keeps their text, and so does one whose content only fit on the screen while nobody scrolled and no text grew. |
+
+A host that cannot see a finger rest on a view of the app reports the touch when that finger first moves. The content then stops in that frame, without a jump.
+
+The content moves like a critically damped spring, which never goes past the end. A text arrives in lines, and a spring that aims at the end would slow down before each new one. While a text grows, the module therefore measures the speed of the end and aims ahead of it, so the content trails a fast text by about one line at a steady speed. Once the text ends, the spring gets shorter and the content comes to rest. If the end is more than two screens away, or the reader has turned animations off, the content goes there at once.
+
+This table shows the motion for lines of 45 characters and 24 points, on a screen with three pixels to a point that shows 60 frames a second. The numbers come from the module and not from a device. The last row is a text of 500 characters a second that arrives in pieces of 250.
+
+| Characters a second | Largest change between two frames, at once | Largest change between two frames, gliding | Frames without a move, at once | Frames without a move, gliding | Average distance to the end, gliding |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 60 | 24 points | 0.3 points | 98% | 13% | 10 points |
+| 200 | 24 points | 0.7 points | 93% | 0% | 29 points |
+| 600 | 24 points | 0.7 points | 78% | 0% | 26 points |
+| 500 in pieces | 144 points | 2.3 points | 97% | 7% | 48 points |
+
+The module counts in the distance to the end and not in offsets, because a list on Android has no offset. A list may not have laid out its last rows yet, and the distance to the last row with a layout is then not the distance to the end. The host says so, and the content does not slow down until the list has laid out the last row. A reader who goes there at once goes one screen farther in each frame until then. The host asks for frames of its own only while the content moves, so nothing runs while the text rests.
 
 ### Sizing rows
 

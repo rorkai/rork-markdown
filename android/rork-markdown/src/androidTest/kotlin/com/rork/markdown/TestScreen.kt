@@ -183,6 +183,9 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
     /**
      * Returns once the window prepares no more frames.
      *
+     * A layout on another thread can still run then, because the window learns of it only at its end.
+     * A test that needs such a layout runs it itself with [TestWorkers].
+     *
      * A text that is drawn away from its usual place waits some frames before it asks for the next
      * one.
      */
