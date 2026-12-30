@@ -104,11 +104,14 @@ internal class ScrollAnchor(private val view: View) {
      * @param top The height from the start of the view's content down to its [readerTop].
      */
     private fun followJump(top: Int) {
-        val place = top()
-        val moved = abs(place - (shownPlace ?: place))
-        shownPlace = place
-        val screen = scrollingParent()?.height ?: Int.MAX_VALUE
-        if (moved >= screen && top < abs(shift)) shift = 0
+        if (hasJumped() && top < abs(shift)) shift = 0
+        shownPlace = top()
+    }
+
+    /** Returns whether the view moved by a screen or more since the latest frame that showed it. */
+    fun hasJumped(): Boolean {
+        val place = shownPlace ?: return false
+        return abs(top() - place) >= (scrollingParent()?.height ?: Int.MAX_VALUE)
     }
 
     /** Moves the text up to the reader when there would be empty room above it. */

@@ -114,6 +114,20 @@ internal class ScrollingTest {
     }
 
     @Test
+    fun anAppThatScrollsToATextBelowTheReaderGetsThere() {
+        for (isList in listOf(false, true)) {
+            val above = viewOf(longText())
+            val view = viewOf(longText(20))
+            TestScreen { it.scrollingViewOf(isList, above, view) }.use { screen ->
+                screen.frame { screen.scrollView.scrollDown(900) }
+                screen.scrollInto(view, -100)
+                screen.rest()
+                screen.onScreen { assertEquals(100, view.textStart(), "In a list: $isList") }
+            }
+        }
+    }
+
+    @Test
     fun aViewWithAMinimumHeightComesInFromAboveAndMovesNothing() {
         val above = viewOf("ill lit till ".repeat(20))
         val view = viewOf(longText())

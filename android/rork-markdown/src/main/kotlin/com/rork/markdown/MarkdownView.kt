@@ -1103,13 +1103,15 @@ public class MarkdownView @JvmOverloads constructor(
      * Returns whether the view just came onto the screen with the end of its text, above what the
      * reader already saw.
      *
+     * After a jump of a screen or more, the reader sees other text of the view, so it counts as new.
      * A text that shows as a whole can also come from below. Then no other text below it was on the
      * screen before. A view whose height the app limits keeps that height when the text gets
      * another one, so nothing below it can move.
      */
     private fun comesFromAbove(core: CoreDocument): Boolean {
         val followsText = height == textHeight + paddingTop + paddingBottom
-        if (scrollAnchor.wasShown || !followsText) return false
+        val isNew = !scrollAnchor.wasShown || scrollAnchor.hasJumped()
+        if (!isNew || !followsText) return false
         if (visible.bottom < textTop + core.height) return false
         if (visible.top > textTop) return true
         val views = scrollAnchor.scrollingParent()?.let(::markdownViews).orEmpty()
