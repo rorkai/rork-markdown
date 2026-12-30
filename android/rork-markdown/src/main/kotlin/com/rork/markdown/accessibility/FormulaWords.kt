@@ -167,15 +167,15 @@ internal class FormulaWords(private val language: FormulaLanguage) {
     private fun quantity(tokens: List<FormulaToken>, position: Int): String {
         var depth = 0
         var count = 0
-        for (token in tokens.drop(position + 1)) {
+        for (token in tokens.subList(position + 1, tokens.size)) {
             when (token.kind) {
                 Kind.MODIFYING_ABOVE, Kind.MODIFYING_BELOW -> depth++
                 Kind.WITH -> if (depth-- == 0) break
                 else -> {}
             }
-            count++
+            if (++count > 1) return "количество"
         }
-        return if (count > 1) "количество" else ""
+        return ""
     }
 
     private companion object {
