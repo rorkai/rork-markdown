@@ -444,8 +444,8 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
      */
     private fun clickOn(stop: TextStop, place: Place): (() -> Unit)? {
         if (!view.isEnabled) return null
-        if (stop.markerStart != null && taps.taskListener != null) {
-            return { taps.checkTask(stop.markerStart) }
+        if (stop.isChecked != null && taps.taskListener != null) {
+            return stop.markerStart?.let { { taps.checkTask(it) } }
         }
         if (stop.destination != null) return { taps.openLink(stop.destination) }
         if (stop.kind != TextStop.Kind.IMAGE || !place.isLaidOut) return null
