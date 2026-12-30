@@ -442,8 +442,59 @@ fn a_part_that_reads_the_same_as_another_takes_no_number_from_it() -> Result {
     let before = read.numbers();
     read.replace("One\n\nYes\n\nNew\n\nYes\n\nTwo\n\nOther");
     let now = read.numbers();
-    assert_eq!((now[1].0, now[4].0), (before[1].0, before[2].0));
-    assert_ne!(now[3].0, now[1].0);
+    assert_eq!((now[0].0, now[4].0), (before[0].0, before[2].0));
+    assert!(
+        before
+            .iter()
+            .all(|(number, _)| ![now[1].0, now[3].0].contains(number))
+    );
+    Ok(())
+}
+
+/// A day is known by the heading above its task, and a review by the item below it.
+#[test]
+fn a_part_takes_no_number_from_one_that_reads_the_same_elsewhere() -> Result {
+    let [monday, tuesday, sunday] =
+        ["Monday", "Tuesday", "Sunday"].map(|day| format!("# {day}\n\n- [ ] Milk\n\n"));
+    let [first, second, third] =
+        ["One", "Two", "Three"].map(|name| format!("- [ ] Review\n  - {name}\n"));
+    let days = [&monday, &tuesday, &sunday];
+    let reviews = [&first, &second, &third];
+    for ([one, two, new], is_known_above) in [(days, true), (reviews, false)] {
+        let tasks = |read: &Read| -> Vec<(String, u32)> {
+            let parts = read.numbers();
+            let is_task = |words: &str| words == "Milk" || words == "Review";
+            let tasks = parts
+                .iter()
+                .enumerate()
+                .filter(|(_, part)| is_task(&part.1));
+            let beside = |place: usize| if is_known_above { place - 1 } else { place + 1 };
+            let named = tasks.map(|(place, part)| (parts[beside(place)].1.clone(), part.0));
+            named.collect()
+        };
+        for (text, edited) in [
+            (format!("{one}{two}"), one.clone()),
+            (format!("{one}{two}"), two.clone()),
+            (format!("{one}{two}"), format!("{two}{one}")),
+            (format!("{one}{two}"), format!("{new}{one}{two}")),
+            (format!("{one}{two}"), format!("{one}{new}{two}")),
+            (format!("{one}{two}"), format!("{one}{two}{new}")),
+            (one.clone(), format!("{one}{new}")),
+            (one.clone(), format!("{new}{one}")),
+        ] {
+            for (start, end) in [("", ""), ("Start\n\n", ""), ("", "\n\nEnd")] {
+                let edited = format!("{start}{edited}{end}");
+                let mut read = Read::new(&format!("{start}{text}{end}"), true)?;
+                let before = tasks(&read);
+                read.replace(&edited);
+                for (name, number) in tasks(&read) {
+                    let same = before.iter().find(|(_, earlier)| *earlier == number);
+                    let is_right = same.is_none_or(|(earlier, _)| *earlier == name);
+                    assert!(is_right, "{name} was {same:?} in {edited:?}");
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -468,6 +519,20 @@ fn an_item_that_turns_into_a_task_keeps_its_number() -> Result {
     read.push(" ] Water", false);
     assert_eq!(read.focused_words().as_deref(), Some("Water"));
     assert_eq!(read.focused, item);
+    Ok(())
+}
+
+#[test]
+fn a_task_of_one_picture_gives_the_focus_to_its_text_with_the_box() -> Result {
+    for picture in ["![Photo](a.png)", "[![Photo](a.png)](/photo)"] {
+        let mut read = Read::new(&format!("- [ ] {picture}"), false)?;
+        read.focus("Photo")?;
+        read.push(" of us", false);
+        let focused = read.focused.and_then(|number| read.tree.element(number));
+        let focused = focused.ok_or("no focus")?;
+        assert_eq!(focused.part.kind, AccessibilityKind::Text, "{picture}");
+        assert!(focused.part.task.is_some(), "{picture}");
+    }
     Ok(())
 }
 

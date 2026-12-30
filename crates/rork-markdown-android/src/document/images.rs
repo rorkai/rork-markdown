@@ -110,6 +110,7 @@ impl Document {
             let mut elements = ElementLayouts::new(&mut shown.elements);
             let change = shown.layout.images_changed(&mut elements);
             shown.kept = KeptTexts::default();
+            shown.stops.forget_texts();
             shown.follow(change);
         }
     }

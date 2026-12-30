@@ -24,7 +24,7 @@ It is written for a reader who knows TeX and how math fonts work but does not kn
 
 ## What readers see today
 
-On iOS, a document typesets its formulas by default, and they select, copy and read aloud as this design describes. A formula shows its source where the core cannot typeset it, such as a display formula with a `\tag` that starts a list item. Android draws the same formulas on version 12 and later, where they select and copy in the same way, but TalkBack does not read them yet. The web does not draw math yet. A caller of the parser turns math on through `Parser::with_math` in Rust or the flags of `rmd_parser_create` in C.
+On iOS, a document typesets its formulas by default, and they select, copy and read aloud as this design describes. A formula shows its source where the core cannot typeset it, such as a display formula with a `\tag` that starts a list item. Android draws the same formulas on version 12 and later, where they select, copy and read aloud in the same way. The web does not draw math yet. A caller of the parser turns math on through `Parser::with_math` in Rust or the flags of `rmd_parser_create` in C.
 
 With math off, a formula reads as ordinary Markdown, so `\(x\)` shows as (x), and `$a*b*c$` shows b in emphasis.
 
@@ -591,7 +591,7 @@ A third check ran on the same phone with the words of `label(in:)` (2026-12-20).
 
 A formula that streams while VoiceOver focuses it posts no announcement, because an announcement interrupts other speech and a formula stays open for seconds. It keeps its first label until focus comes back to it. The check did not try the `updatesFrequently` trait. Braille was not checked.
 
-On Android, TalkBack reads a content description that the platform assembles from the math crate's spoken form. The crate emits it as tokens, such as the start of a fraction, "over" and a superscript, and the Android library turns them into words from its string resources, so another language needs no change to the core. It takes the same words and the same language rule as iOS, and it waits until an app turns math on in Android.
+On Android, a formula is a part of its own for TalkBack, between the text before and after it. The Android library turns the tokens of the math crate's spoken form into the same words as iOS, and marks them with their language, so that TalkBack reads them with a voice for it. The files in `fixtures/formula-words` hold the names of all characters and operators and the words of some formulas, and the tests of both platforms read them. The core tells the language from the letters of the text around a formula, as [TextEngine.md](TextEngine.md#selection-hit-testing-and-accessibility) describes, so a few short texts can get another language than on iOS.
 
 The tokens follow MathSpeak as [Speech Rule Engine](https://github.com/Speech-Rule-Engine/speech-rule-engine) 4.1.6 speaks it (run 2026-12-18). A matrix, an array and cases read cell by cell, so the value and the condition of a case stay apart, unless every row of the cases holds one cell. Speech Rule Engine reads the cells of `aligned` too, but the spoken form reads each of its lines whole, because its `&` only lines up the relations. The character runs of one `\text` argument that follow one another are one token even where their style changes, so `\text{not\textbf{able}}` reads as "notable", while a formula or an undefined command inside the argument splits it.
 
@@ -706,7 +706,6 @@ On iOS, formulas of the first tier typeset, select, copy and read aloud, and mat
 
 - The second tier of the commands.
 - The web, once the web build exists.
-- Reading formulas aloud on Android.
 
 ## Alternatives
 
