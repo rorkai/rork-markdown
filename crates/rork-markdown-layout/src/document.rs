@@ -111,6 +111,7 @@ mod changed;
 mod copy;
 mod elements;
 mod estimate;
+mod fades;
 mod first;
 mod install;
 mod lines;
@@ -142,6 +143,9 @@ pub use block::{CardInsets, CardKind, Fragment, FragmentMetrics, MeasuredTable};
 pub use change::DocumentUpdate;
 pub use copy::CopiedText;
 pub use elements::CodeLines;
+pub use fades::{
+    FADE_DURATION, FadeArea, Fades, FadingAreas, FadingLine, FadingLines, FadingTexts,
+};
 pub use first::RecentLayouts;
 pub use install::BlockLayoutResult;
 pub use queue::LayoutJob;

@@ -18,6 +18,7 @@ import android.view.accessibility.AccessibilityNodeInfo.CollectionInfo
 import android.view.accessibility.AccessibilityNodeInfo.CollectionItemInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.CheckBox
+import com.rork.markdown.MarkdownSelection
 import com.rork.markdown.MarkdownView
 import com.rork.markdown.R
 import com.rork.markdown.core.CoreDocument
@@ -71,6 +72,12 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     /** The room for the text at the latest look for a hidden cell, which less room can hide again. */
     private var seenWidth = 0
 
+    private val actionIds = ActionIds()
+
+    /** Whether the reader can copy text and use it in the actions of the app. */
+    private val canSelect: Boolean
+        get() = view.isEnabled && view.isTextSelectable
+
     private val textWidth: Int
         get() = view.width - view.paddingLeft - view.paddingRight
 
@@ -123,6 +130,11 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     /** Notes that another text takes the place of this one, with its tables at their starts. */
     fun startOver() {
         isScrollWaiting = true
+    }
+
+    /** Follows the actions that the app adds to selected text. */
+    fun onActionsChanged() {
+        if (actionIds.follow(view.selectionActions)) onChanged()
     }
 
     /**
@@ -225,7 +237,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
                 step(number, action, arguments, isForward = false)
             android.R.id.accessibilityActionShowOnScreen -> show(number)
             R.id.markdown_copy -> copy(number)
-            else -> false
+            else -> runAction(action, number)
         }
     }
 
@@ -369,9 +381,12 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             isClickable = true
             addAction(AccessibilityAction.ACTION_CLICK)
         }
-        if (stop.canCopy && view.isTextSelectable) {
+        if (stop.canCopy && canSelect) {
             val label = view.context.getString(android.R.string.copy)
             addAction(AccessibilityAction(R.id.markdown_copy, label))
+            for ((id, title) in actionIds.ids.zip(actionIds.titles)) {
+                addAction(AccessibilityAction(id, title))
+            }
         }
         if (words.isNotEmpty()) {
             movementGranularities = units.keys.reduce(Int::or)
@@ -557,11 +572,23 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     }
 
     private fun copy(number: Int): Boolean {
-        val core = core?.takeIf { view.isTextSelectable } ?: return false
-        val index = stops()?.index(number) ?: return false
-        val text = core.copiedStop(index, CopyFormat.PLAIN_TEXT).ifEmpty { return false }
-        val html = core.copiedStop(index, CopyFormat.HTML).ifEmpty { null }
-        return view.context.copyText(text, html)
+        val text = copied(number, CopyFormat.PLAIN_TEXT) ?: return false
+        return view.context.copyText(text, copied(number, CopyFormat.HTML))
+    }
+
+    /** Runs an action of the app with the text of a stop, as if the reader had selected it. */
+    private fun runAction(id: Int, number: Int): Boolean {
+        val action = view.selectionActions.getOrNull(actionIds.ids.indexOf(id)) ?: return false
+        val text = copied(number, CopyFormat.PLAIN_TEXT) ?: return false
+        action.onClick(MarkdownSelection(text, copied(number, CopyFormat.MARKDOWN).orEmpty()))
+        return true
+    }
+
+    /** Returns the text of a stop in a format, or `null` when the reader has nothing to copy. */
+    private fun copied(number: Int, format: CopyFormat): String? {
+        val core = core?.takeIf { canSelect } ?: return null
+        val index = stops()?.index(number) ?: return null
+        return core.copiedStop(index, format).ifEmpty { null }
     }
 
     /** Scrolls the table of a cell and the views around this one until the reader sees the stop. */

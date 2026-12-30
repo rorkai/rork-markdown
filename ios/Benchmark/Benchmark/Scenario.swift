@@ -228,6 +228,9 @@ struct Scenario {
     /// Whether the streamed document colors its code with a ``BenchmarkHighlighter``.
     var highlightsCode = false
 
+    /// Whether the content that a message gains while it streams fades in.
+    var fadesNewContent = false
+
     /// The number of lines in the code block of `stream-code`.
     var codeLines = 400
 
@@ -346,11 +349,15 @@ struct Scenario {
     /// rows of `scroll-up-transcript` move the text at the top of the screen. The SwiftUI
     /// transcript always draws the built-in block and holds no selection, so its runs have neither.
     ///
+    /// `-fade 1` fades in the content that a streamed message gains, except in the SwiftUI transcript
+    /// and in rows of another kind than `surface` and `scroll-view`.
+    ///
     /// `-table-columns 8` sets the number of columns of the table of 1,000 rows, and `-rows view`
     /// shows the messages in the rows that ``RowKind`` names.
     static func parse(_ arguments: [String]) -> [Scenario] {
         var seconds = 30.0
         var highlightsCode = false
+        var fadesNewContent = false
         var codeLines = 400
         var cardLines = 12
         var tableColumns = 4
@@ -367,6 +374,8 @@ struct Scenario {
                 seconds = Double(arguments[index + 1]).flatMap { $0 > 0 ? $0 : nil } ?? seconds
             case "-highlight":
                 highlightsCode = arguments[index + 1] == "1"
+            case "-fade":
+                fadesNewContent = arguments[index + 1] == "1"
             case "-code-lines":
                 codeLines = Int(arguments[index + 1]) ?? codeLines
             case "-card-lines":
@@ -398,6 +407,8 @@ struct Scenario {
                 kind: $0,
                 seconds: seconds,
                 highlightsCode: highlightsCode,
+                fadesNewContent: !$0.showsSwiftUI && [.surface, .scrollView].contains(rows)
+                    && fadesNewContent,
                 codeLines: codeLines,
                 cardLines: cardLines,
                 tableColumns: tableColumns,

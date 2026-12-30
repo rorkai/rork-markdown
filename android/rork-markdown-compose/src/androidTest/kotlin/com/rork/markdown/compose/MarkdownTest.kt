@@ -20,6 +20,7 @@ import com.rork.markdown.InternalMarkdownApi
 import com.rork.markdown.MarkdownCodeHighlighter
 import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownMathDelimiter
+import com.rork.markdown.MarkdownSelectionAction
 import com.rork.markdown.MarkdownView
 import com.rork.markdown.MarkdownStyle
 import kotlin.test.Test
@@ -53,11 +54,13 @@ internal class MarkdownTest {
         var index by mutableStateOf(0)
         val style = MarkdownStyle { text.size = 40f }
         val highlighter = MarkdownCodeHighlighter { emptyList() }
+        val actions = listOf(MarkdownSelectionAction("Quote") {})
         TestScreen {
             Markdown(
                 documents[index],
                 style = if (index == 0) MarkdownStyle.DEFAULT else style,
                 isTextSelectable = index == 0,
+                selectionActions = if (index == 0) emptyList() else actions,
                 codeHighlighter = highlighter.takeIf { index == 1 },
             )
         }.use { screen ->
@@ -73,6 +76,7 @@ internal class MarkdownTest {
             screen.onScreen {
                 assertSame(style, view.style)
                 assertFalse(view.isTextSelectable)
+                assertEquals(actions, view.selectionActions)
                 assertSame(highlighter, view.codeHighlighter)
             }
         }

@@ -21,6 +21,7 @@ import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownImage
 import com.rork.markdown.MarkdownImageLoader
 import com.rork.markdown.MarkdownMathDelimiter
+import com.rork.markdown.MarkdownSelectionAction
 import com.rork.markdown.MarkdownStyle
 import com.rork.markdown.MarkdownTask
 import com.rork.markdown.MarkdownView
@@ -60,6 +61,14 @@ import com.rork.markdown.MarkdownView
  * Markdown(note.document, codeHighlighter = highlighter)
  * ```
  *
+ * An app adds entries to the menu of selected text with [selectionActions].
+ *
+ * ```kotlin
+ * val quote = MarkdownSelectionAction(stringResource(R.string.quote)) { draft.quote(it.markdown) }
+ *
+ * Markdown(note.document, selectionActions = listOf(quote))
+ * ```
+ *
  * In a scrolling layout of Compose, the composable needs the state of that layout as [scrollState].
  * The line at the top of the screen then stays in its place when the text above it gets another
  * height, such as when an image loads, and also when the screen turns.
@@ -90,6 +99,9 @@ import com.rork.markdown.MarkdownView
  * @param scrollState The state of the `LazyColumn` or of the `verticalScroll` that scrolls the text,
  *   or `null` without one. A state of another kind does nothing.
  * @param isTextSelectable Whether the reader can select and copy the text.
+ * @param selectionActions The entries that the app adds to the menu of selected text, as
+ *   [MarkdownView.selectionActions] describes. An app needs no `remember` for them, because an open
+ *   menu changes only when a title does.
  * @param imageLoader Loads the images, or `null` to show their alternative texts.
  * @param codeHighlighter Colors the blocks of code by their syntax, or `null` to show them in the
  *   color of the style. An app keeps the same highlighter with `remember`, because each new one that
@@ -110,6 +122,7 @@ public fun Markdown(
     style: MarkdownStyle = MarkdownStyle.DEFAULT,
     scrollState: ScrollableState? = null,
     isTextSelectable: Boolean = true,
+    selectionActions: List<MarkdownSelectionAction> = emptyList(),
     imageLoader: MarkdownImageLoader? = null,
     codeHighlighter: MarkdownCodeHighlighter? = null,
     onLinkClick: ((Uri) -> Boolean)? = null,
@@ -128,6 +141,7 @@ public fun Markdown(
             if (view.document !== document) view.letGoOfDocument()
             view.style = style
             view.isTextSelectable = isTextSelectable
+            view.selectionActions = selectionActions
             view.imageLoader = imageLoader
             view.codeHighlighter = codeHighlighter
             view.openLinksWith(linkOpener)
@@ -167,6 +181,9 @@ public fun Markdown(
  * @param scrollState The state of the `LazyColumn` or of the `verticalScroll` that scrolls the text,
  *   or `null` without one. The other variant describes what it does.
  * @param isTextSelectable Whether the reader can select and copy the text.
+ * @param selectionActions The entries that the app adds to the menu of selected text, as
+ *   [MarkdownView.selectionActions] describes. An app needs no `remember` for them, because an open
+ *   menu changes only when a title does.
  * @param imageLoader Loads the images, or `null` to show their alternative texts.
  * @param codeHighlighter Colors the blocks of code by their syntax, or `null` to show them in the
  *   color of the style. An app keeps the same highlighter with `remember`, because each new one that
@@ -186,6 +203,7 @@ public fun Markdown(
     style: MarkdownStyle = MarkdownStyle.DEFAULT,
     scrollState: ScrollableState? = null,
     isTextSelectable: Boolean = true,
+    selectionActions: List<MarkdownSelectionAction> = emptyList(),
     imageLoader: MarkdownImageLoader? = null,
     codeHighlighter: MarkdownCodeHighlighter? = null,
     onLinkClick: ((Uri) -> Boolean)? = null,
@@ -205,6 +223,7 @@ public fun Markdown(
         style = style,
         scrollState = scrollState,
         isTextSelectable = isTextSelectable,
+        selectionActions = selectionActions,
         imageLoader = imageLoader,
         codeHighlighter = codeHighlighter,
         onLinkClick = onLinkClick,

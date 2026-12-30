@@ -232,8 +232,7 @@ extension MarkdownSurfaceView {
             self?.copyCode(of: id.block)
         }
         card.fadeStart =
-            id.formulaPiece.map { fadeStart(at: $0.formula) }
-            ?? fadeStart(ofBlock: id.block)
+            fadeStart(of: id.formulaPiece.map { .formula($0.formula) } ?? .block(id.block))
         addGestures(of: card)
         cardViews[id] = card
         return card

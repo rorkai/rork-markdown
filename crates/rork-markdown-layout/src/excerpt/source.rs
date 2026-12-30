@@ -63,7 +63,7 @@ pub(crate) fn source_offsets(element: &SelectedText<'_>) -> Vec<i64> {
 /// The offsets never decrease. The marker of a list item comes from the start of the item, as does
 /// what any other block draws before its text. The break before a paragraph comes from the code unit
 /// before the paragraph, which is -1 at the start of the document.
-struct SourceOffsets {
+pub(crate) struct SourceOffsets {
     sources: Vec<i64>,
     /// The offset in the text where only separators follow, such as the tabs after the last cell
     /// with text.
@@ -73,7 +73,7 @@ struct SourceOffsets {
 }
 
 impl SourceOffsets {
-    fn new(selected: &SelectedText<'_>) -> Self {
+    pub(crate) fn new(selected: &SelectedText<'_>) -> Self {
         let records: &[Record] = &selected.element.records;
         let ranges = &selected.text.record_ranges;
         let shown = |index: usize| ranges.get(index).filter(|range| !range.is_empty());
@@ -196,8 +196,23 @@ impl SourceOffsets {
         u32::try_from(self.sources.get(last)? + 1).ok()
     }
 
-    /// Returns the offset in the source after the last code unit that the text comes from.
-    fn end_of_all(&self) -> Option<u32> {
+    /// Returns the offset in the source that the code unit at an index of the text comes from, or
+    /// `None` past the end of the text and for the break before a paragraph at the start of the
+    /// document.
+    pub(crate) fn source_of(&self, index: usize) -> Option<u32> {
+        u32::try_from(*self.sources.get(index)?).ok()
+    }
+
+    /// Returns the index of the first code unit that comes from an offset in the source or after it,
+    /// or the length of the text when all of it comes from before the offset.
+    pub(crate) fn offset_of(&self, source: u32) -> usize {
+        self.sources
+            .partition_point(|&found| found < i64::from(source))
+    }
+
+    /// Returns the offset in the source after the last code unit that the text comes from, or `None`
+    /// without text.
+    pub(crate) fn end_of_all(&self) -> Option<u32> {
         let last = self.sources.last()? + 1;
         u32::try_from(last.max(self.whole_end)).ok()
     }
