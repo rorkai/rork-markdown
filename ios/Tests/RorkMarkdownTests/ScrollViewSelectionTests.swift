@@ -216,19 +216,42 @@ func highlightHasTheColorOfTheSection() async throws {
 }
 
 @MainActor
-@Test("A selection ends when another document takes the place of the one with its end")
-func selectionEndsWithItsDocument() async throws {
+@Test(
+    "A selection ends when another document takes the place of the one with an end",
+    arguments: [0, 2]
+)
+func selectionEndsWithItsDocument(item: Int) async throws {
     let screen = try ListScreen(items: ["One", "Two", "Three"])
     await screen.settle()
     try screen.select(from: screen.position(1, in: 0), to: screen.position(2, in: 2))
-    screen.list.apply([
+    var items = [
         screen.item(0), .init(id: 1, document: MarkdownDocument("Middle")), screen.item(2),
-    ])
+    ]
+    screen.list.apply(items)
     #expect(screen.selectedText == "ne\n\nMiddle\n\nTh")
-    screen.list.apply([
-        screen.item(0), screen.item(1), .init(id: 2, document: MarkdownDocument("Last")),
-    ])
+    items[item] = .init(id: item, document: MarkdownDocument("Other"))
+    screen.list.apply(items)
     #expect(screen.list.selectedTextRange == nil)
+}
+
+@MainActor
+@Test(
+    "A selection ends when a view takes the place of the document with an end",
+    arguments: [0, 2]
+)
+func selectionEndsWhenAViewTakesItsPlace(item: Int) async throws {
+    var texts = ["One", "Two", "Three"]
+    let screen = try ListScreen(items: texts)
+    await screen.settle()
+    try screen.select(from: screen.position(1, in: 0), to: screen.position(2, in: 2))
+    texts[1] = "@Middle"
+    screen.show(items: texts)
+    #expect(screen.selectedText == "ne\n\nMiddle\n\nTh")
+    #expect(screen.highlightCount == 3)
+    texts[item] = "@Other"
+    screen.show(items: texts)
+    #expect(screen.list.selectedTextRange == nil)
+    #expect(screen.list.highlight.parts.isEmpty)
 }
 
 @MainActor
