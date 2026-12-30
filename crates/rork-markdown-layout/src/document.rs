@@ -519,8 +519,8 @@ impl<T> DocumentLayout<T> {
     /// part of it takes the whole width.
     ///
     /// Code blocks, tables, thematic breaks and views of the app take the whole width. So does text
-    /// without a layout that is estimated at more than a line, because a line that wraps is about as
-    /// wide as the document. The extent starts at the leading edge of each paragraph, so a narrower
+    /// that still has the layout of another width, and text without a layout that is estimated at
+    /// more than a line, because a line that wraps is about as wide as the document. The extent starts at the leading edge of each paragraph, so a narrower
     /// background around the text leaves the indents of lists and quotes as they are.
     #[must_use]
     pub fn extent(&self) -> Option<Extent> {
@@ -530,8 +530,11 @@ impl<T> DocumentLayout<T> {
         let longest_estimate = 2.0 * self.style.body.line_height;
         let mut extent: Option<Extent> = None;
         for block in &self.blocks {
+            let has_other_width = block
+                .fragments_width
+                .is_some_and(|width| width.total_cmp(&self.width).is_ne());
             let waits = block.first_fragment > 0 || block.estimate() >= longest_estimate;
-            if block.is_in_view() || waits {
+            if block.is_in_view() || has_other_width || waits {
                 return None;
             }
             let fragments = block.fragments.iter().map(PlacedFragment::metrics);

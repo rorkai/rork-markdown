@@ -18,10 +18,15 @@ enum RowKind: String {
     /// A ``Markdown`` view in a hosting configuration, whose cells size themselves too.
     case swiftUI = "swiftui"
 
+    /// The package's internal `MarkdownScrollView` in place of the collection view.
+    ///
+    /// It takes the scenarios that stream, scroll and fling.
+    case scrollView = "scroll-view"
+
     /// The cells of the rows.
     var cellClass: UICollectionViewCell.Type {
         switch self {
-        case .surface: MessageCell.self
+        case .surface, .scrollView: MessageCell.self
         case .view: MarkdownViewCell.self
         case .selfSizing: SelfSizingCell.self
         case .swiftUI: HostingCell.self
@@ -37,7 +42,7 @@ enum RowKind: String {
     /// keeps its layout when a row shows it.
     @MainActor
     func theme(for traits: UITraitCollection) -> MarkdownTheme {
-        guard self != .view, self != .selfSizing else {
+        guard self == .surface || self == .swiftUI else {
             return MarkdownViewCell.configuration.appearance(compatibleWith: traits).theme
         }
         var environment = EnvironmentValues()

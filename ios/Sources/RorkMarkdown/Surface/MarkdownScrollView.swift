@@ -1,0 +1,703 @@
+package import UIKit
+
+/// A scroll view that shows documents and views of the app one below the other.
+///
+/// The view keeps a view of its own for each document on the screen. It makes the views of the app
+/// within a screen of the visible area between frames, and uses those that are farther away for
+/// other items. Where the items lie and what the reader sees comes from ``CoreCollectionLayout``, so
+/// the reader keeps their place while items above them come, go and grow, and a reader at the end
+/// follows it.
+package final class MarkdownScrollView: UIScrollView {
+    /// How many screens above and below the visible one documents keep their lines.
+    private static let screensWithLines: CGFloat = 2
+
+    /// The look of the documents whose items have none of their own.
+    ///
+    /// Another look lays these documents out again.
+    package var configuration = MarkdownView.Configuration() {
+        didSet {
+            if !configuration.isSame(as: oldValue) {
+                updateDocuments()
+            }
+        }
+    }
+
+    /// Whether the view starts at the end of its first items.
+    package var opensAtEnd = false
+
+    /// The queue that prepares the items near the screen, and what the documents do in idle time.
+    package var idleQueue = IdleQueue.main
+
+    let layout = CoreCollectionLayout()
+
+    /// The numbers that the core knows the items by.
+    private var numbers: [AnyHashable: UInt64] = [:]
+
+    /// The numbers that the core knows the sections by.
+    private var sectionNumbers: [AnyHashable: UInt64] = [:]
+    private var latestNumber: UInt64 = 0
+
+    /// The contents of the items by their numbers.
+    private var contents: [UInt64: Item.Content] = [:]
+
+    /// The configurations that gave the documents their looks, by the numbers of the items.
+    private var configurations: [UInt64: MarkdownView.Configuration] = [:]
+
+    /// The backgrounds of the sections that have one, by the numbers of the sections.
+    private var backgrounds: [UInt64: UIBackgroundConfiguration] = [:]
+
+    /// The items of sections that are as wide as the widest line in them.
+    private var huggedItems: Set<UInt64> = []
+
+    /// The views of the documents on the screen.
+    private var documentViews: [UInt64: MarkdownSurfaceView] = [:]
+
+    /// The documents that gave up their lines while they were far from the screen.
+    private var documentsWithoutLines: Set<UInt64> = []
+
+    /// The views of the app near the screen.
+    private var contentViews: [UInt64: ContentItemView] = [:]
+
+    /// The backgrounds on the screen, by the numbers of their sections.
+    private var backgroundViews: [UInt64: SectionBackgroundView] = [:]
+
+    /// The view behind all items that holds the backgrounds, or `nil` before the first one.
+    private var backgroundContainer: UIView?
+
+    /// Hidden views that wait for another document.
+    private var spareDocumentViews: [MarkdownSurfaceView] = []
+
+    /// Hidden views that wait for another configuration of the app.
+    private var spareContentViews: [ContentItemView] = []
+
+    /// Hidden views that wait for another background.
+    private var spareBackgroundViews: [SectionBackgroundView] = []
+
+    /// How far the text at the reader's place moved in the documents that changed while the view
+    /// gives many of them a new width or look, or `nil` while it does not.
+    private var collectedShifts: [UInt64: CGFloat]?
+
+    private var viewport = CoreCollectionLayout.Viewport()
+
+    /// The offset that the layout knows of.
+    ///
+    /// Any other one comes from a scroll.
+    private var knownOffset: CGFloat = 0
+
+    /// Whether a finger holds the content, so that a reader at the end does not follow it.
+    private var isHeld = false
+
+    /// Whether the first items have their sizes.
+    ///
+    /// Until then all of them fit on the screen, where the reader would count as one at the end.
+    private var hasOpened = false
+
+    /// The height of all items after text below the screen grew, until the scroll view needs it.
+    private var laterContentHeight: CGFloat?
+
+    /// The size of all items.
+    ///
+    /// Each new size costs UIKit a layout pass, so the scroll view learns of text that grows below the
+    /// screen only when someone asks for the size or the reader touches the view.
+    package override var contentSize: CGSize {
+        get {
+            showLaterContentHeight()
+            return super.contentSize
+        }
+        set {
+            laterContentHeight = nil
+            super.contentSize = newValue
+        }
+    }
+
+    package override init(frame: CGRect) {
+        super.init(frame: frame)
+        alwaysBounceVertical = true
+        layout.setFollowsEnd(false)
+        registerForTraitChanges(
+            [
+                UITraitPreferredContentSizeCategory.self,
+                UITraitLegibilityWeight.self,
+                UITraitLayoutDirection.self,
+            ]
+        ) { (view: Self, _: UITraitCollection) in
+            view.updateDocuments()
+            view.setNeedsLayout()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("MarkdownScrollView is created in code only.")
+    }
+
+    package override var semanticContentAttribute: UISemanticContentAttribute {
+        didSet {
+            if semanticContentAttribute != oldValue {
+                updateDocuments()
+                setNeedsLayout()
+            }
+        }
+    }
+
+    /// Shows items in their order in one section without a background.
+    package func apply(_ items: [Item]) {
+        apply([Section(id: 0, items: items)])
+    }
+
+    /// Shows sections in their order.
+    ///
+    /// The items that the view has already keep their heights and their views. A section and an item
+    /// whose id comes again are left out.
+    package func apply(_ sections: [Section]) {
+        noteScroll()
+        updateViewport()
+        let earlier = contents
+        if earlier.isEmpty {
+            hasOpened = false
+            layout.setFollowsEnd(false)
+        }
+        let placed = takeSections(sections)
+        documentsWithoutLines.formIntersection(contents.keys)
+        for (number, content) in earlier {
+            if let document = content.document {
+                if document !== contents[number]?.document {
+                    document.storage?.layout.onChange = nil
+                    putAwayDocumentView(of: number)
+                    documentsWithoutLines.remove(number)
+                    configurations[number] = nil
+                }
+            } else if contents[number] == nil {
+                putAwayContentView(of: number)
+            }
+        }
+        follow(layout.setSections(placed))
+        updateDocuments()
+    }
+
+    /// Takes what the sections hold, and returns them as the core needs them.
+    private func takeSections(_ sections: [Section]) -> [CoreCollectionLayout.Section] {
+        let (earlierNumbers, earlierSectionNumbers) = (numbers, sectionNumbers)
+        numbers = [:]
+        sectionNumbers = [:]
+        contents = [:]
+        backgrounds = [:]
+        huggedItems = []
+        var placed: [CoreCollectionLayout.Section] = []
+        for section in sections where sectionNumbers[section.id] == nil {
+            let sectionNumber = earlierSectionNumbers[section.id] ?? nextNumber()
+            sectionNumbers[section.id] = sectionNumber
+            backgrounds[sectionNumber] = section.background
+            var items: [CoreCollectionLayout.Item] = []
+            for item in section.items where numbers[item.id] == nil {
+                let number = earlierNumbers[item.id] ?? nextNumber()
+                numbers[item.id] = number
+                contents[number] = item.content
+                var height: CGFloat = 0
+                if case .view(_, let estimatedHeight) = item.content {
+                    height = inPixels(estimatedHeight)
+                }
+                items.append(
+                    .init(id: number, margins: inPixels(item.margins), estimatedHeight: height)
+                )
+            }
+            if section.hugsContent {
+                huggedItems.formUnion(items.map(\.id))
+            }
+            let alignment: CoreCollectionLayout.HorizontalAlignment =
+                switch section.alignment {
+                case .leading: .leading
+                case .center: .center
+                case .trailing: .trailing
+                }
+            placed.append(
+                .init(
+                    id: sectionNumber,
+                    margins: inPixels(section.margins),
+                    maximumWidth: section.maximumWidth,
+                    alignment: alignment,
+                    hugsContent: section.hugsContent,
+                    items: items
+                )
+            )
+        }
+        return placed
+    }
+
+    private func nextNumber() -> UInt64 {
+        latestNumber += 1
+        return latestNumber
+    }
+
+    /// Gives each document the width and the look that its item has now, and the layout the sizes
+    /// that follow from them.
+    ///
+    /// The layout asks for another layout of each item whose width changed. A document does that work
+    /// itself, and a view of the app that the scroll view has already measures itself when it gets
+    /// its frame.
+    private func updateDocuments() {
+        guard viewport.width > 0, !contents.isEmpty else {
+            return
+        }
+        let traits = lookTraits
+        var newDocuments: [UInt64] = []
+        collectedShifts = [:]
+        for place in layout.items(in: -.infinity ..< .infinity) {
+            let number = place.id
+            guard case .document(let document, let configuration) = contents[number] else {
+                if contentViews[number] != nil {
+                    layout.setNeedsLayout(false, of: number)
+                }
+                continue
+            }
+            document.width = place.contentFrame.width
+            updateLook(of: document, number, to: configuration ?? self.configuration, in: traits)
+            if let storage = document.storage, storage.layout.onChange == nil {
+                storage.layout.onChange = { [weak self, unowned document] shift in
+                    self?.documentDidChange(document, number, movedBy: shift)
+                }
+                newDocuments.append(number)
+            }
+            layout.setNeedsLayout(documentsWithoutLines.contains(number), of: number)
+        }
+        var shifts = collectedShifts ?? [:]
+        collectedShifts = nil
+        for number in newDocuments {
+            shifts[number, default: 0] += 0
+        }
+        let sizes = shifts.compactMap { number, shift in
+            contents[number]?.document.map { (number, size(of: $0, number, movedBy: shift)) }
+        }
+        noteScroll()
+        follow(layout.setSizes(sizes))
+        open()
+    }
+
+    /// Shows the first items at their top or at their end once they have their sizes.
+    private func open() {
+        guard !hasOpened else {
+            return
+        }
+        hasOpened = true
+        layout.setFollowsEnd(!isHeld)
+        if opensAtEnd {
+            layout.scroll(to: .greatestFiniteMagnitude)
+            contentOffset.y = layout.offset
+            knownOffset = contentOffset.y
+        }
+    }
+
+    /// Gives a document and its view the look of a configuration, unless they have it.
+    private func updateLook(
+        of document: MarkdownDocument,
+        _ number: UInt64,
+        to configuration: MarkdownView.Configuration,
+        in traits: UITraitCollection
+    ) {
+        let appearance = configuration.appearance(compatibleWith: traits)
+        let hasConfiguration = configurations[number]?.isSame(as: configuration) == true
+        guard !hasConfiguration || document.appearance?.style !== appearance.style else {
+            return
+        }
+        configurations[number] = configuration
+        document.setAppearance(appearance)
+        if let view = documentViews[number] {
+            view.appearance = appearance
+            view.showDocument()
+        }
+    }
+
+    /// The heights of the items from top to bottom.
+    package var heights: [CGFloat] {
+        layout.items(in: -.infinity ..< .infinity).map(\.frame.height)
+    }
+
+    /// Scrolls to an item.
+    ///
+    /// - Parameters:
+    ///   - id: The id of the item.
+    ///   - position: Where in the view the item ends up with its margins.
+    func scrollToItem(_ id: AnyHashable, at position: CoreCollectionLayout.ScrollPosition) {
+        if let number = numbers[id], let offset = layout.offset(of: number, at: position) {
+            contentOffset.y = offset
+        }
+    }
+
+    /// Takes the size of a document that changed.
+    private func documentDidChange(
+        _ document: MarkdownDocument,
+        _ number: UInt64,
+        movedBy shift: CGFloat
+    ) {
+        if collectedShifts != nil {
+            collectedShifts?[number, default: 0] += shift
+            return
+        }
+        setSize(size(of: document, number, movedBy: shift), of: number)
+        if documentViews[number] == nil, document.isComplete {
+            setNeedsLayout()
+        }
+    }
+
+    /// Returns the size of a document in whole pixels, so that the next item and the edges of a
+    /// background start at one.
+    private func size(
+        of document: MarkdownDocument,
+        _ number: UInt64,
+        movedBy shift: CGFloat
+    ) -> CoreCollectionLayout.Size {
+        var extent: ClosedRange<CGFloat>?
+        if huggedItems.contains(number), let lines = document.storage?.layout.extent {
+            extent = -inPixels(-lines.lowerBound)...inPixels(lines.upperBound)
+        }
+        return .init(height: inPixels(document.height), extent: extent, change: .moved(shift))
+    }
+
+    /// Takes the new size of an item.
+    private func setSize(_ size: CoreCollectionLayout.Size, of number: UInt64) {
+        var movesText = false
+        if case .moved(let distance) = size.change {
+            movesText = distance != 0
+        }
+        guard let place = layout.place(of: number),
+            size.height != place.frame.height || movesText || huggedItems.contains(number)
+        else {
+            return
+        }
+        noteScroll()
+        let change = layout.setSizes([(number, size)])
+        let growsBelow = place.frame.minY >= bounds.maxY && size.height > place.frame.height
+        if growsBelow, change.offsetShift == 0, !isTracking, !isDecelerating {
+            laterContentHeight = change.height ?? laterContentHeight
+            placeViews()
+        } else {
+            follow(change)
+        }
+    }
+
+    private var pixelScale: CGFloat {
+        max(1, traitCollection.displayScale)
+    }
+
+    /// Returns a length in whole pixels that holds another one.
+    private func inPixels(_ length: CGFloat) -> CGFloat {
+        (length * pixelScale).rounded(.up) / pixelScale
+    }
+
+    private func inPixels(_ margins: NSDirectionalEdgeInsets) -> NSDirectionalEdgeInsets {
+        NSDirectionalEdgeInsets(
+            top: inPixels(margins.top),
+            leading: inPixels(margins.leading),
+            bottom: inPixels(margins.bottom),
+            trailing: inPixels(margins.trailing)
+        )
+    }
+
+    /// Returns a frame whose left edge lies at a pixel, which the middle of the view need not do.
+    private func atPixels(_ frame: CGRect) -> CGRect {
+        var frame = frame
+        frame.origin.x = (frame.origin.x * pixelScale).rounded() / pixelScale
+        return frame
+    }
+
+    /// Moves the content with a change of the layout.
+    ///
+    /// The offset of the scroll view is in whole pixels, and the one of the layout is exact. In a
+    /// bounce past an end, the scroll view keeps its distance from the one of the layout. The end can
+    /// then have moved past the content on the screen, so the layout learns where the reader is.
+    ///
+    /// The views on the screen move first, because each finds the reader's place in its text from its
+    /// own place at the new offset.
+    private func follow(_ change: CoreCollectionLayout.Change) {
+        let earlierOffset = change.offset - change.offsetShift
+        let isInBounce =
+            (isTracking || isDecelerating) && abs(contentOffset.y - earlierOffset) > 1
+        let offset = isInBounce ? contentOffset.y + change.offsetShift : change.offset
+        if let height = change.height {
+            contentSize = CGSize(width: viewport.width, height: height)
+        }
+        placeViews()
+        if contentOffset.y != offset, change.offsetShift != 0 || change.height != nil {
+            contentOffset.y = offset
+        }
+        knownOffset = contentOffset.y
+        if isInBounce {
+            layout.scroll(to: knownOffset)
+        }
+        setNeedsLayout()
+    }
+
+    private func showLaterContentHeight() {
+        if let height = laterContentHeight {
+            contentSize = CGSize(width: viewport.width, height: height)
+        }
+    }
+
+    /// Tells the layout where a scroll went since the last call.
+    private func noteScroll() {
+        if isHeld != isTracking {
+            isHeld = isTracking
+            layout.setFollowsEnd(!isHeld)
+        }
+        if contentOffset.y != knownOffset {
+            showLaterContentHeight()
+            knownOffset = contentOffset.y
+            layout.scroll(to: knownOffset)
+        }
+    }
+
+    private func updateViewport() {
+        let insets = adjustedContentInset
+        let latest = CoreCollectionLayout.Viewport(
+            width: max(0, bounds.width - insets.left - insets.right),
+            height: bounds.height,
+            topInset: insets.top,
+            bottomInset: insets.bottom,
+            isRightToLeft: effectiveUserInterfaceLayoutDirection == .rightToLeft
+        )
+        guard latest != viewport else {
+            return
+        }
+        let hasNewWidth = latest.width != viewport.width
+        viewport = latest
+        follow(layout.setViewport(latest))
+        if hasNewWidth {
+            contentSize.width = latest.width
+            updateDocuments()
+        }
+    }
+
+    /// Keeps the reader's place when a bar or the keyboard covers another part of the view.
+    ///
+    /// UIKit has already moved the offset by as much as the top inset changed (iOS 27.2,
+    /// 2026-12-30). That is not a scroll of the reader, and at the end of the content it is not the
+    /// right distance either, so the layout moves the offset in its place.
+    package override func adjustedContentInsetDidChange() {
+        super.adjustedContentInsetDidChange()
+        let shift = viewport.topInset - adjustedContentInset.top
+        if shift != 0, abs(contentOffset.y - knownOffset - shift) < 1 / pixelScale {
+            contentOffset.y = knownOffset
+        }
+        noteScroll()
+        updateViewport()
+    }
+
+    package override func layoutSubviews() {
+        super.layoutSubviews()
+        noteScroll()
+        updateViewport()
+        var places = layout.items(in: bounds.minY..<bounds.maxY)
+        for number in documentViews.keys where !places.contains(where: { $0.id == number }) {
+            putAwayDocumentView(of: number)
+        }
+        for place in layout.farItems(beyond: bounds.height) {
+            if let document = contents[place.id]?.document {
+                discardLines(of: document, at: place)
+            } else {
+                putAwayContentView(of: place.id)
+            }
+        }
+        while let place = places.first(where: { !hasView($0.id) }) {
+            showView(of: place.id)
+            places = layout.items(in: bounds.minY..<bounds.maxY)
+        }
+        showBackgrounds()
+        if isWaiting {
+            idleQueue.add(self)
+        }
+        for view in documentViews.values {
+            view.updateAfterMove()
+        }
+    }
+
+    /// Gives the scroll view the latest height before a touch that can scroll it.
+    package override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        showLaterContentHeight()
+        return super.hitTest(point, with: event)
+    }
+
+    /// Shows the backgrounds of the sections on the screen behind all other views.
+    private func showBackgrounds() {
+        guard !backgrounds.isEmpty || !backgroundViews.isEmpty else {
+            return
+        }
+        let places = layout.sections(in: bounds.minY..<bounds.maxY)
+            .filter { backgrounds[$0.id] != nil }
+        for number in backgroundViews.keys where !places.contains(where: { $0.id == number }) {
+            if let view = backgroundViews.removeValue(forKey: number) {
+                view.isHidden = true
+                spareBackgroundViews.append(view)
+            }
+        }
+        for place in places {
+            guard let background = backgrounds[place.id] else {
+                continue
+            }
+            let view =
+                backgroundViews[place.id] ?? spareBackgroundViews.popLast()
+                ?? SectionBackgroundView(frame: .zero)
+            backgroundViews[place.id] = view
+            view.show(background)
+            view.isHidden = false
+            let frame = atPixels(place.frame)
+            if view.frame != frame {
+                view.frame = frame
+            }
+            if view.superview == nil {
+                containerOfBackgrounds().addSubview(view)
+            }
+        }
+    }
+
+    private func containerOfBackgrounds() -> UIView {
+        if let backgroundContainer {
+            return backgroundContainer
+        }
+        let container = UIView()
+        container.isUserInteractionEnabled = false
+        insertSubview(container, at: 0)
+        backgroundContainer = container
+        return container
+    }
+
+    private func hasView(_ number: UInt64) -> Bool {
+        documentViews[number] != nil || contentViews[number] != nil
+    }
+
+    private func showView(of number: UInt64) {
+        switch contents[number] {
+        case .document(let document, _): showDocument(document, of: number)
+        case .view(let configuration, _): showView(configuration, of: number)
+        case nil: break
+        }
+    }
+
+    private func placeViews() {
+        for (number, view) in documentViews {
+            place(view, of: number)
+        }
+        for (number, view) in contentViews {
+            place(view, of: number)
+        }
+    }
+
+    /// Gives a view the frame of its item.
+    ///
+    /// A document is as wide as its layout, also in a narrower section, whose edges its lines do not
+    /// reach.
+    private func place(_ view: UIView, of number: UInt64) {
+        guard let place = layout.place(of: number) else {
+            return
+        }
+        let frame = atPixels(view is ContentItemView ? place.frame : place.contentFrame)
+        if view.frame != frame {
+            view.frame = frame
+        }
+    }
+
+    /// Adds a view above the backgrounds.
+    private func add(_ view: UIView) {
+        view.isHidden = false
+        guard view.superview == nil else {
+            return
+        }
+        if let backgroundContainer {
+            insertSubview(view, aboveSubview: backgroundContainer)
+        } else {
+            insertSubview(view, at: 0)
+        }
+    }
+
+    private func showDocument(_ document: MarkdownDocument, of number: UInt64) {
+        let view = spareDocumentViews.popLast() ?? MarkdownSurfaceView(frame: .zero)
+        view.setsDocumentWidth = false
+        view.watchesScrollView = false
+        view.idleQueue = idleQueue
+        view.appearance = document.appearance
+        place(view, of: number)
+        add(view)
+        view.document = document
+        documentViews[number] = view
+        restoreLines(of: document, number)
+    }
+
+    private func putAwayDocumentView(of number: UInt64) {
+        guard let view = documentViews.removeValue(forKey: number) else {
+            return
+        }
+        view.isHidden = true
+        view.document = nil
+        spareDocumentViews.append(view)
+    }
+
+    /// Frees the lines of a document that is some screens away, which keeps its size and its text.
+    ///
+    /// One that still grows keeps them, because it would need them again for its next text.
+    private func discardLines(of document: MarkdownDocument, at place: CoreCollectionLayout.Place) {
+        let near = bounds.insetBy(dx: 0, dy: -Self.screensWithLines * bounds.height)
+        let isFar = place.frame.minY > near.maxY || place.frame.maxY < near.minY
+        guard isFar, document.isComplete, !document.isHeightEstimated else {
+            return
+        }
+        documentsWithoutLines.insert(place.id)
+        layout.setNeedsLayout(true, of: place.id)
+        document.discardContentIfPossible()
+    }
+
+    /// Lays the lines of a document out again away from the main thread.
+    private func restoreLines(of document: MarkdownDocument, _ number: UInt64) {
+        guard documentsWithoutLines.remove(number) != nil else {
+            return
+        }
+        layout.setNeedsLayout(false, of: number)
+        document.storage?.layout.restoreLines()
+    }
+
+    /// Makes the view of the app for an item and gives the item its height.
+    private func showView(_ configuration: any UIContentConfiguration, of number: UInt64) {
+        let index = spareContentViews.lastIndex { $0.reuse(for: configuration) }
+        let view = index.map { spareContentViews.remove(at: $0) } ?? ContentItemView(configuration)
+        view.onHeightChange = { [weak self] height in
+            self?.setHeight(ofViewIn: number, to: height)
+        }
+        contentViews[number] = view
+        add(view)
+        layout.setNeedsLayout(false, of: number)
+        let height = view.measure(at: layout.place(of: number)?.frame.width ?? 0)
+        place(view, of: number)
+        setHeight(ofViewIn: number, to: height)
+    }
+
+    private func setHeight(ofViewIn number: UInt64, to height: CGFloat) {
+        setSize(.init(height: inPixels(height), change: .scaled), of: number)
+    }
+
+    private func putAwayContentView(of number: UInt64) {
+        guard let view = contentViews.removeValue(forKey: number) else {
+            return
+        }
+        view.isHidden = true
+        view.onHeightChange = nil
+        spareContentViews.append(view)
+        layout.setNeedsLayout(true, of: number)
+    }
+}
+
+extension MarkdownScrollView: IdleWork {
+    /// Whether an item near the screen waits for its view or its lines.
+    var isWaiting: Bool {
+        window != nil && layout.nextItem(within: bounds.height) != nil
+    }
+
+    func doNextPiece() {
+        guard let place = layout.nextItem(within: bounds.height) else {
+            return
+        }
+        if let document = contents[place.id]?.document {
+            restoreLines(of: document, place.id)
+        } else {
+            noteScroll()
+            showView(of: place.id)
+        }
+    }
+}

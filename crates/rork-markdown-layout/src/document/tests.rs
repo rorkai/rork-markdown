@@ -286,6 +286,11 @@ fn text_that_waits_for_its_layout_takes_the_width_when_it_wraps() {
     assert_eq!(page.layout.extent(), None);
     page.install(1, &metrics);
     assert_eq!(page.layout.extent(), Some(lines));
+    page.set_width(200.0, KeptFragments::All);
+    assert_eq!(page.layout.extent(), None);
+    page.install(0, &metrics);
+    page.install(1, &metrics);
+    assert_eq!(page.layout.extent(), Some(lines));
     page.layout
         .wait_for_blocks(TextCounts::default(), &mut page.app);
     assert_eq!(page.layout.extent(), None);
