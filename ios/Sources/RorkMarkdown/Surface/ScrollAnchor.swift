@@ -1344,7 +1344,10 @@ final class ScrollAnchor {
             endReturnOfUIKit(in: scrollView)
         }
         let earlier = anchorBeforeMove(in: scrollView)
-        guard !(followsEnd || takesNextChange) || !isPastEnd(of: scrollView) else {
+        guard
+            !(followsEnd || takesNextChange) || !isPastEnd(of: scrollView)
+                || isScrollToNewRow(scrollView)
+        else {
             offset = scrollView.contentOffset.y
             anchorBeforeMove = scrollView.isScrollAnimating ? nil : earlier
             return
@@ -1453,6 +1456,30 @@ final class ScrollAnchor {
             && !scrollView.isTracking && !scrollView.isDecelerating
             && !Self.isTableViewAtTop(scrollView)
             && scrollView.contentOffset.y > Self.end(of: scrollView, growth: 0)
+    }
+
+    /// Returns whether the app has scrolled a collection view to a row that its content does not include
+    /// yet.
+    ///
+    /// UIKit goes past the old end by itself only as far as the new end of the layout, or by the growth of
+    /// rows above the reader. A scroll that stops anywhere else is the app's.
+    private func isScrollToNewRow(_ scrollView: UIScrollView) -> Bool {
+        guard let list = scrollView as? UICollectionView, let observedOffset else {
+            return false
+        }
+        let growth = Self.growthOfLayout(of: list)
+        return growth >= 1 && list.contentOffset.y < Self.end(of: list, growth: growth) - 1
+            && !Self.isGrowth(
+                list.contentOffset.y - observedOffset,
+                ofRowsAbove: observedOffset + list.adjustedContentInset.top,
+                among: Self.changedRows(in: list)
+            )
+    }
+
+    /// Returns by how much the layout of a collection view is taller than its content, which takes its new
+    /// size later.
+    private static func growthOfLayout(of list: UICollectionView) -> CGFloat {
+        list.collectionViewLayout.collectionViewContentSize.height - list.contentSize.height
     }
 
     /// Returns whether a scroll view shows its whole content and rests at its top, which is its end
@@ -2093,8 +2120,7 @@ final class ScrollAnchor {
     /// Returns whether a collection view is at the end that its layout has now, and its content still has
     /// another height.
     private static func isAtEndOfEstimates(_ list: UICollectionView) -> Bool {
-        let growth =
-            list.collectionViewLayout.collectionViewContentSize.height - list.contentSize.height
+        let growth = growthOfLayout(of: list)
         return abs(growth) >= 1 && abs(list.contentOffset.y - end(of: list, growth: growth)) < 1
     }
 

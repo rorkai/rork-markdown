@@ -59,6 +59,20 @@ func appScrollsAListAsItsRowsChange(animated: Bool) async throws {
     #expect(try abs(chat.distanceFromTop(ofRow: 1)) < 1)
 }
 
+@MainActor
+@Test("An app that adds a long answer to a List and scrolls to its first line gets there")
+func appScrollsAListToALongNewAnswer() async throws {
+    let chat = try await ListChat()
+    try await chat.streamLastAnswer()
+    let paragraphs = (0..<40).map { "Paragraph \($0)" }.joined(separator: "\n\n")
+    try await chat.change(animated: false, scrollsToRow: 100) {
+        $0.rows[3].isComplete = true
+        $0.rows.append(ListChat.Row(id: 100, text: paragraphs))
+    }
+
+    #expect(try abs(chat.distanceFromTop(ofRow: 5)) < 1)
+}
+
 /// A chat in a SwiftUI `List` whose rows a test changes.
 @MainActor
 private final class ListChat {
@@ -72,7 +86,9 @@ private final class ListChat {
     @Observable
     final class Model {
         var rows: [Row]
-        @ObservationIgnored var scrollView: ScrollViewProxy?
+
+        /// The row that the app last scrolled to the top, or `nil` if it has not scrolled.
+        var rowAtTop: Int?
 
         init(rows: [Row]) {
             self.rows = rows
@@ -95,7 +111,11 @@ private final class ListChat {
                     .listRowSeparator(.hidden)
                 }
                 .listStyle(.plain)
-                .onAppear { model.scrollView = scrollView }
+                .onChange(of: model.rowAtTop) { _, row in
+                    if let row {
+                        scrollView.scrollTo(row, anchor: .top)
+                    }
+                }
             }
             .ignoresSafeArea()
         }
@@ -152,9 +172,7 @@ private final class ListChat {
         withAnimation(animated ? .default : nil) {
             change(model)
         }
-        if let row {
-            model.scrollView?.scrollTo(row, anchor: .top)
-        }
+        model.rowAtTop = row
         await settle()
     }
 
