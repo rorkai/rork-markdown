@@ -86,9 +86,9 @@ final class CollectionSelectionRect: UITextSelectionRect {
         )
     }
 
-    /// Returns whether two rectangles look the same.
+    /// Returns whether two rectangles lie in the same item and look the same.
     func isSame(as other: CollectionSelectionRect) -> Bool {
-        frame == other.frame && color == other.color && part == other.part
+        item == other.item && frame == other.frame && color == other.color && part == other.part
             && isRightToLeft == other.isRightToLeft && isStart == other.isStart
             && isEnd == other.isEnd
     }

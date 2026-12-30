@@ -15,21 +15,22 @@ extension ListScreen {
     func show(items: [String]) {
         list.apply(
             items.enumerated().map { id, text in
-                if text.hasPrefix("@") {
-                    let view = UIHostingConfiguration { Text(text).frame(height: 40) }
-                    let copied = String(text.dropFirst())
-                    return .init(
-                        id: id,
-                        view: view,
-                        estimatedHeight: 40,
-                        text: copied,
-                        margins: .init(top: 10, leading: 10, bottom: 0, trailing: 10)
-                    )
-                }
-                return item(id, text: text)
+                text.hasPrefix("@")
+                    ? itemOfView(id, text: String(text.dropFirst())) : item(id, text: text)
             }
         )
         window.layoutIfNeeded()
+    }
+
+    /// Returns an item with a view of the app that is 40 points high.
+    func itemOfView(_ id: Int, text: String) -> MarkdownScrollView.Item {
+        .init(
+            id: id,
+            view: UIHostingConfiguration { Text(text).frame(height: 40) },
+            estimatedHeight: 40,
+            text: text,
+            margins: .init(top: 10, leading: 10, bottom: 0, trailing: 10)
+        )
     }
 
     /// Returns the place a number of characters after the first one of an item.
@@ -289,6 +290,18 @@ func highlightFollowsAnotherDocument() async throws {
     ])
     screen.window.layoutIfNeeded()
     #expect(screen.selectedText == "ne\n\nWWWW\n\nTh")
+    #expect(screen.highlightCount == 3)
+}
+
+@MainActor
+@Test("Another view of the same size in the middle of a selection gets the highlight")
+func highlightFollowsAnotherView() async throws {
+    let screen = try ListScreen(items: ["One", "@Two", "Three"])
+    await screen.settle()
+    try screen.select(from: screen.position(1, in: 0), to: screen.position(2, in: 2))
+    screen.list.apply([screen.item(0), screen.itemOfView(7, text: "Six"), screen.item(2)])
+    screen.window.layoutIfNeeded()
+    #expect(screen.selectedText == "ne\n\nSix\n\nTh")
     #expect(screen.highlightCount == 3)
 }
 
