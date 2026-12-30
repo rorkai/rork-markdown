@@ -34,9 +34,14 @@ import java.nio.ByteBuffer
  * no two calls may use the document at the same time. Distances are in pixels, and heights count
  * from the top of the text.
  *
+ * @param beforeLayoutChange Runs before the text gets the heights that the workers found, which move
+ *   the text of the reader.
  * @param onLayoutChanged Runs after the workers laid out more of the text.
  */
-internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoCloseable {
+internal class CoreDocument(
+    private val beforeLayoutChange: () -> Unit,
+    private val onLayoutChanged: () -> Unit,
+) : AutoCloseable {
     private val document = CoreObject(this, CoreLibrary.documentCreate(), ::free)
 
     /** The calls of the highlighter for the code. */
@@ -450,6 +455,7 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
 
     private fun install(job: LayoutJob) {
         if (!document.isOpen) return
+        beforeLayoutChange()
         call { document -> job.use { CoreLibrary.documentInstall(document, it) } }
         onLayoutChanged()
     }
