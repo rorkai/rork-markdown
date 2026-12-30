@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 44u
+#define RMD_ABI_VERSION 45u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -365,6 +365,84 @@ typedef struct {
    */
   uint32_t columns;
 } RmdSpokenToken;
+
+/**
+ * The measures of the row above the code of a code block, in points.
+ *
+ * The row lies inside the top edge of the block, and the space above the code starts below it. The
+ * name and the symbol of the button lie in the middle of its height.
+ */
+typedef struct {
+  /**
+   * The height of the row.
+   */
+  double height;
+  /**
+   * The distance from the top of the row to the baseline of the name.
+   */
+  double baseline;
+  /**
+   * The size of the font whose symbol for a copy fits beside the name.
+   */
+  double symbol_size;
+} RmdCodeHeader;
+
+/**
+ * The space in points between the edges of a block and its text.
+ */
+typedef struct {
+  /**
+   * The space above the text.
+   */
+  double top;
+  /**
+   * The space to the left of the text.
+   */
+  double left;
+  /**
+   * The space below the text.
+   */
+  double bottom;
+  /**
+   * The space to the right of the text.
+   */
+  double right;
+} RmdPadding;
+
+/**
+ * From where to where a part of the row above the code reaches, in points from the left edge of the
+ * block.
+ *
+ * A part without any room has both edges at the same place.
+ */
+typedef struct {
+  /**
+   * The left edge.
+   */
+  double left;
+  /**
+   * The right edge.
+   */
+  double right;
+} RmdExtent;
+
+/**
+ * Where the parts of the row above the code lie, each over the whole height of the row.
+ */
+typedef struct {
+  /**
+   * The room for the name.
+   */
+  RmdExtent name;
+  /**
+   * The room for the symbol of the button, which ends where the lines of the code do.
+   */
+  RmdExtent button;
+  /**
+   * The part of the row where a touch means the button.
+   */
+  RmdExtent touch_area;
+} RmdCodeHeaderPlace;
 
 /**
  * How a part of a document changed.
@@ -1621,28 +1699,6 @@ typedef struct {
    */
   uint32_t number_color;
 } RmdListStyle;
-
-/**
- * The space in points between the edges of a block and its text.
- */
-typedef struct {
-  /**
-   * The space above the text.
-   */
-  double top;
-  /**
-   * The space to the left of the text.
-   */
-  double left;
-  /**
-   * The space below the text.
-   */
-  double bottom;
-  /**
-   * The space to the right of the text.
-   */
-  double right;
-} RmdPadding;
 
 /**
  * The values of a style, which `rmd_layout_style_create` copies.
@@ -5120,6 +5176,73 @@ RmdStatus rmd_formula_accessibility_text(const RmdFormulaAccessibility *accessib
 RmdStatus rmd_formula_accessibility_free(RmdFormulaAccessibility **accessibility);
 
 /**
+ * Gives the name that people know a language by, such as "JavaScript" for `js`.
+ *
+ * `word` is the first word after the fence of a code block in UTF-8, and the case of its letters
+ * does not matter. A word that has no name sets `*out_name` to null, and the host shows the word.
+ * The name is UTF-8 without a null byte at its end, and it stays valid until the process ends.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when an output is null, and when `word` is null and `len`
+ * is not 0. Every other status than `RMD_OK` leaves `*out_name` null and `*out_len` at 0. Any thread
+ * can make the call.
+ *
+ * # Safety
+ *
+ * `word` points to `len` readable bytes unless `len` is 0. `out_name` is null or points to aligned
+ * storage for a pointer, and `out_len` to such storage for a `size_t`. The outputs may be
+ * uninitialized, and nothing else reads or writes them during the call.
+ */
+RmdStatus rmd_code_language_name(const uint8_t *word,
+                                 size_t len,
+                                 const uint8_t **out_name,
+                                 size_t *out_len);
+
+/**
+ * Measures the row above the code for the font of the name.
+ *
+ * `font_size` is the size of the font, `line_height` the height of a line in it, and `ascent` the
+ * distance from the top of a line to its baseline, all in points.
+ *
+ * A null `out_header` returns `RMD_INVALID_ARGUMENT`, and a panic leaves `*out_header` at zeros. Any
+ * thread can make the call.
+ *
+ * # Safety
+ *
+ * `out_header` is null or points to aligned storage for the measures, which may be uninitialized
+ * and which nothing else reads or writes during the call.
+ */
+RmdStatus rmd_code_header_measure(double font_size,
+                                  double line_height,
+                                  double ascent,
+                                  RmdCodeHeader *out_header);
+
+/**
+ * Tells where the name and the button lie in the row above the code.
+ *
+ * The symbol of the button ends where the lines of the code do. A touch beside it means the button
+ * too, up to the edge of the block and at least over `shortest_side`, or over the whole width of a
+ * narrower block. Below the row, a touch selects code.
+ *
+ * `header` holds the measures from `rmd_code_header_measure`, `width` is the width of the block and
+ * `padding` the space around its code. In a layout from right to left, the name lies at the right
+ * edge and the button at the left one.
+ *
+ * A null `out_place` returns `RMD_INVALID_ARGUMENT`, and a panic leaves `*out_place` at zeros. Any
+ * thread can make the call.
+ *
+ * # Safety
+ *
+ * `out_place` is null or points to aligned storage for the place, which may be uninitialized and
+ * which nothing else reads or writes during the call.
+ */
+RmdStatus rmd_code_header_place(RmdCodeHeader header,
+                                double width,
+                                RmdPadding padding,
+                                bool is_right_to_left,
+                                double shortest_side,
+                                RmdCodeHeaderPlace *out_place);
+
+/**
  * Creates the content of an empty document.
  *
  * On `RMD_OK`, `*out_content` holds the content, which the caller owns and frees with
@@ -7239,6 +7362,23 @@ RmdStatus rmd_document_layout_element(const RmdDocumentLayout *layout,
                                       uint64_t block,
                                       size_t index,
                                       RmdTextElement **out_element);
+
+/**
+ * Gives the code of a block as a reader copies it, in UTF-16.
+ *
+ * The lines of the latest text are joined by line feeds, whatever ends them in the source, and the
+ * last one ends without one. There are none when the document has no code block with the id. The
+ * outputs and the statuses are those of `rmd_document_layout_blocks`.
+ *
+ * # Safety
+ *
+ * As for `rmd_document_layout_fragments`.
+ */
+RmdStatus rmd_document_layout_code(const RmdDocumentLayout *layout,
+                                   uint64_t id,
+                                   uint16_t *out_code,
+                                   size_t capacity,
+                                   size_t *out_count);
 
 /**
  * Tells where a block with a card, or with a view of the app, lies between the edges of the

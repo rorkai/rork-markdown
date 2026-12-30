@@ -326,19 +326,20 @@ package struct CodeHeaderStyle: Equatable, Sendable {
     package var isRightToLeft = false
 
     /// The height in points of the row.
-    package var height: CGFloat {
-        font.lineHeight.rounded(.up) + 20
-    }
+    package var height: CGFloat { measures.height }
 
     /// The distance in points from the top of the row to the baseline of the language's name.
-    package var baseline: CGFloat {
-        (height - font.lineHeight) / 2 + font.ascender
-    }
+    package var baseline: CGFloat { measures.baseline }
 
     /// The point size of the copy button's symbol, which is about 15 points wide next to a name of
     /// 13 points.
-    package var symbolSize: CGFloat {
-        (font.pointSize * 11 / 13).rounded()
+    package var symbolSize: CGFloat { measures.symbol_size }
+
+    /// The measures in points that the core gives the row for its ``font``.
+    var measures: RmdCodeHeader {
+        var measures = RmdCodeHeader()
+        _ = rmd_code_header_measure(font.pointSize, font.lineHeight, font.ascender, &measures)
+        return measures
     }
 
     /// Creates the look of the row.
