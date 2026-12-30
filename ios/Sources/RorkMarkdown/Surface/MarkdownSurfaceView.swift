@@ -559,6 +559,34 @@ package final class MarkdownSurfaceView: UIView {
     /// main thread, so the observer runs on the main actor.
     private var contentSizeObservation: NSKeyValueObservation?
 
+    /// Observes the layer that hides the view while the view rests, or `nil` while the view watches
+    /// the scroll view.
+    ///
+    /// A list keeps the cell of a row that left the screen in its window, hidden, and can show it
+    /// again without a word to the views in the cell. UIKit then changes the layer, so an observer of
+    /// the view's own `isHidden` would hear nothing (iOS 26.5 and 27.2 simulators, 2026-12-30). It does
+    /// so only on the main thread, so the observer runs on the main actor.
+    ///
+    /// The notification lets the view show its text in the commit that shows the cell. The view only
+    /// asks to be displayed then, because a list can show the cell in the middle of its layout, before
+    /// the cell has its place. UIKit does not promise the notification, so ``needsLayoutAfterMove()``
+    /// also looks whether the view is still hidden, at the end of each turn of the main run loop.
+    /// Without the notification, the text comes right after the commit.
+    private var hiddenLayerObservation: NSKeyValueObservation?
+
+    /// The top of the visible area, in the view's coordinates, that the document's anchor stands for
+    /// while the view rests.
+    private var visibleTopAtRest: CGFloat = 0
+
+    /// Whether the view shows nothing in a hidden cell and does not watch the scroll view.
+    ///
+    /// A list can keep dozens of cells for other rows, and each of them took part in every step of a
+    /// scroll otherwise. The view rests until its next layout pass. It takes one when the cell
+    /// shows again, and also when its document or its size changes.
+    fileprivate var isResting: Bool {
+        hiddenLayerObservation != nil
+    }
+
     /// The visible part of the view in its latest layout pass, or `nil` before the first pass since
     /// the view changed windows.
     private var latestPassArea: CGRect?
@@ -763,6 +791,7 @@ package final class MarkdownSurfaceView: UIView {
     /// it off at its bounds.
     package override func layoutSubviews() {
         super.layoutSubviews()
+        endRest()
         isUpdatingLayers = true
         defer { isUpdatingLayers = false }
         let heightBeforePass = intrinsicContentSize.height
@@ -1111,6 +1140,7 @@ package final class MarkdownSurfaceView: UIView {
             layoutIfNeeded()
         }
         replaceAnimationsOfRows()
+        restIfHidden()
     }
 
     /// Updates the document's anchor and asks for a layout pass if the view moved after its latest
@@ -1132,7 +1162,14 @@ package final class MarkdownSurfaceView: UIView {
     /// While an animation shows the move, the reader still sees the part that was visible before,
     /// and a pass can drop text there that is not visible at the new place. The view then needs the
     /// pass only once the animation ends.
+    ///
+    /// A view that rests needs a pass only once it is no longer hidden. Until then, its anchor also
+    /// follows a move that UIKit has not reported, such as a new origin of the scroll view's bounds.
     func needsLayoutAfterMove() -> Bool {
+        guard !isResting else {
+            followScrollAtRest()
+            return !isInHiddenView
+        }
         if areaBeforeResize != nil, !isScrollViewResizedByAnimation, !isMovedByAnimation {
             return true
         }
@@ -1158,8 +1195,68 @@ package final class MarkdownSurfaceView: UIView {
     /// keeps for other rows. A list can also give such a cell to a row in the same commit, so the view
     /// asks to be displayed, and ``display(_:)`` looks for a move once every view is laid out.
     fileprivate var staysOffScreen: Bool {
-        presentation == nil && pendingShift == nil && !isNear(visibleRect())
+        pendingShift == nil && isFarOffScreen
+    }
+
+    /// Whether the view shows nothing and is still too far from the visible area to show something
+    /// after a scroll, although it can still have to scroll for a change of its document.
+    private var isFarOffScreen: Bool {
+        presentation == nil && !isNear(visibleRect())
             && scrollAnchor?.movesWithText(of: self) != true && !isScrollViewResizedByAnimation
+    }
+
+    /// Stops watching the scroll view if a hidden view holds this one and this one shows nothing.
+    ///
+    /// The views of one scroll view move the reader's place as they see it scroll, so the last one
+    /// that watches it goes on. A scroll that waits for the document's height in the view does not
+    /// keep the view from resting, because the view gets that height only in a layout pass.
+    private func restIfHidden() {
+        guard offsetObservation != nil, isFarOffScreen,
+            pendingShift == nil || !hasDocumentHeight,
+            let hiddenView = sequence(first: self as UIView, next: \.superview).first(
+                where: \.isHidden
+            ),
+            scrollAnchor?.isInTurn != true, scrollAnchor?.isWatched(byOtherThan: self) != false
+        else {
+            return
+        }
+        offsetObservation = nil
+        contentSizeObservation = nil
+        visibleTopAtRest = visibleRect().minY
+        hiddenLayerObservation = hiddenView.layer.observe(\.isHidden) { [weak self] layer, _ in
+            guard !layer.isHidden else {
+                return
+            }
+            MainActor.assumeIsolated {
+                self?.layer.setNeedsDisplay()
+            }
+        }
+    }
+
+    /// Watches the scroll view again if the view rested.
+    fileprivate func endRest() {
+        guard isResting else {
+            return
+        }
+        hiddenLayerObservation = nil
+        watchScrollView()
+        endGrowthOfCell()
+        updateAnchor()
+    }
+
+    /// Moves the document's anchor with the scroll view while the view rests, so that a change of the
+    /// document still reports how far it moved the text at the anchor.
+    fileprivate func followScrollAtRest() {
+        let visibleTop = visibleRect().minY
+        guard let scrollView, visibleTop != visibleTopAtRest,
+            scrollAnchor?.isAtOtherWidth(than: scrollView) != true
+        else {
+            return
+        }
+        if let layout, layout.anchorOwner === self {
+            layout.anchor += visibleTop - visibleTopAtRest
+        }
+        visibleTopAtRest = visibleTop
     }
 
     /// Returns whether a part of the view is at most half a screen away from a visible area.
@@ -1225,10 +1322,7 @@ package final class MarkdownSurfaceView: UIView {
     /// scroll again before, because a table view that inserts rows ignores the scroll and still asks
     /// for another layout pass.
     private func performPendingScroll() {
-        let scale = max(1, traitCollection.displayScale)
-        let hasHeight =
-            abs(bounds.height - intrinsicContentSize.height) <= 1.01 / scale
-            && scrollAnchor?.awaitsContentSize != true
+        let hasHeight = hasDocumentHeight && scrollAnchor?.awaitsContentSize != true
         guard let shift = pendingShift, hasHeight || scrollsBeforeRowHasHeight(by: shift) else {
             return
         }
@@ -1245,6 +1339,12 @@ package final class MarkdownSurfaceView: UIView {
                 scrollAnchor.scrollsAfterContentGrows = true
             }
         }
+    }
+
+    /// Whether the host has given the view the height of its document, up to a pixel.
+    private var hasDocumentHeight: Bool {
+        abs(bounds.height - intrinsicContentSize.height)
+            <= 1.01 / max(1, traitCollection.displayScale)
     }
 
     /// Returns whether the view scrolls in a turn of a collection view before its row has the document's
@@ -1722,7 +1822,12 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// Moves the anchor to the reader's place after the reader takes hold of the scroll view.
+    ///
+    /// A view that rests has its anchor there already, and it shows nothing.
     fileprivate func readerTookHold() {
+        guard !isResting else {
+            return
+        }
         updateAnchor()
         setNeedsLayout()
     }
@@ -1844,11 +1949,30 @@ package final class MarkdownSurfaceView: UIView {
             anchorBeforeGrowth = nil
         }
         scrollView = enclosing
+        hiddenLayerObservation = nil
         updateScrollAnchor()
         guard watchesScrollView else {
             return
         }
-        contentSizeObservation = enclosing?.observe(\.contentSize, options: [.prior]) {
+        watchScrollView()
+    }
+
+    /// Moves the document's anchor to the offset of the scroll view, and asks for a layout pass or, if
+    /// the view stays off screen without one, only to be displayed.
+    fileprivate func takeOffset() {
+        if !keepsVisibleContentInPlace || scrollAnchor?.isResizing != true {
+            updateAnchor()
+        }
+        if staysOffScreen, scrollAnchor?.needsLayoutPass(of: self) != true {
+            layer.setNeedsDisplay()
+        } else {
+            setNeedsLayout()
+        }
+    }
+
+    /// Starts to watch the enclosing scroll view for scrolls and for changes of its content size.
+    private func watchScrollView() {
+        contentSizeObservation = scrollView?.observe(\.contentSize, options: [.prior]) {
             [weak self] scrollView, change in
             let isPrior = change.isPrior
             MainActor.assumeIsolated {
@@ -1867,7 +1991,7 @@ package final class MarkdownSurfaceView: UIView {
                 }
             }
         }
-        offsetObservation = enclosing?.observe(\.contentOffset, options: [.old, .new]) {
+        offsetObservation = scrollView?.observe(\.contentOffset, options: [.old, .new]) {
             [weak self] scrollView, change in
             let moves = change.oldValue?.y != change.newValue?.y
             MainActor.assumeIsolated {
@@ -1877,14 +2001,8 @@ package final class MarkdownSurfaceView: UIView {
                 if moves {
                     self.scrollAnchor?.offsetDidMove(in: scrollView)
                 }
-                if !self.keepsVisibleContentInPlace || self.scrollAnchor?.isResizing != true {
-                    self.updateAnchor()
-                }
-                if self.staysOffScreen, self.scrollAnchor?.needsLayoutPass(of: self) != true {
-                    self.layer.setNeedsDisplay()
-                } else {
-                    self.setNeedsLayout()
-                }
+                self.scrollAnchor?.updateRestingViews(in: scrollView)
+                self.takeOffset()
             }
         }
     }
@@ -4797,6 +4915,10 @@ private final class ScrollAnchor {
     /// The Markdown views that share the place.
     private let views = NSHashTable<MarkdownSurfaceView>.weakObjects()
 
+    /// The bounds of the scroll view to which the anchors of the views that rest in hidden cells last
+    /// moved.
+    private var boundsOfRestingViews: CGRect?
+
     private static let anchors = NSMapTable<UIScrollView, ScrollAnchor>.weakToWeakObjects()
 
     /// Returns the place that the Markdown views in `scrollView` share.
@@ -4843,10 +4965,14 @@ private final class ScrollAnchor {
     /// Removes a Markdown view that leaves the scroll view or stops scrolling it.
     ///
     /// Once the last view stops, a table view that waits for ``layoutRows(of:)`` keeps its offset.
-    /// A view that only leaves with its cell does not change that.
+    /// A view that only leaves with its cell does not change that. If all other views rest in hidden
+    /// cells, one of them watches the scroll view again.
     func remove(_ view: MarkdownSurfaceView) {
         views.remove(view)
         stopMovingWithText(of: view)
+        if !isWatched(byOtherThan: view) {
+            views.anyObject?.setNeedsLayout()
+        }
         if !view.keepsVisibleContentInPlace || view.leavesEndToHost, views.allObjects.isEmpty {
             pendingLayout = nil
         }
@@ -5371,8 +5497,43 @@ private final class ScrollAnchor {
     /// them stay off screen, one of them does that. A long message in a view of the app can fill the
     /// screen, for example.
     func needsLayoutPass(of view: MarkdownSurfaceView) -> Bool {
-        let views = views.allObjects
+        let views = views.allObjects.filter { !$0.isResting }
         return views.first === view && views.allSatisfy(\.staysOffScreen)
+    }
+
+    /// Moves the anchors of the views that rest in hidden cells with the scroll view, or makes the views
+    /// watch it again if it has another size than the one the place belongs to.
+    ///
+    /// A list can show such a cell in the middle of its layout for a new width. The view would then
+    /// take its layout pass at once, and the place would take the width before UIKit has made all of
+    /// its moves of the offset for it. UIKit sets the offset for the new size before that layout, even
+    /// if it stays the same. A view that asks for its layout pass at that time takes it after the
+    /// moves.
+    ///
+    /// Every view that watches the scroll view calls this for the same move, and only the first call
+    /// looks at the others. A move that UIKit makes while the content changes its size is not one of the
+    /// reader, so the anchors take it only with the next move.
+    func updateRestingViews(in scrollView: UIScrollView) {
+        let hasOtherSize =
+            width.map { $0 != scrollView.bounds.width || height != scrollView.bounds.height }
+            ?? false
+        guard hasOtherSize || !isResizing && boundsOfRestingViews != scrollView.bounds else {
+            return
+        }
+        boundsOfRestingViews = scrollView.bounds
+        for view in views.allObjects where view.isResting {
+            if hasOtherSize {
+                view.endRest()
+                view.takeOffset()
+            } else {
+                view.followScrollAtRest()
+            }
+        }
+    }
+
+    /// Returns whether a view other than this one watches the scroll view.
+    func isWatched(byOtherThan view: MarkdownSurfaceView) -> Bool {
+        views.allObjects.contains { $0 !== view && !$0.isResting }
     }
 
     /// Returns whether the place moves with the text of another view than this one.
