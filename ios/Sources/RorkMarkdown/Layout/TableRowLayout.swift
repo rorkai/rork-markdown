@@ -383,6 +383,12 @@ package final class TableRowLayout: LayoutFragment {
             .map(block.isRightToLeft(onLine:)) ?? columns.isRightToLeft
     }
 
+    /// Draws the row's shapes and the text of its cells.
+    ///
+    /// The background of a header row replaces what the context holds there, so the row has to draw
+    /// before anything else, as it does in a tile. Core Graphics took 18 times as many instructions to
+    /// blend a translucent color over the empty tile (iOS 27.2 simulator, 2026-12-30), and the header
+    /// row was then the most expensive tile of a list.
     package func draw(lines range: Range<Int>, in context: CGContext, for traits: UITraitCollection)
     {
         guard range.overlaps(lines.indices) else {
@@ -399,7 +405,10 @@ package final class TableRowLayout: LayoutFragment {
                 )
             }
         }
+        context.saveGState()
+        context.setBlendMode(.copy)
         drawShapes(.background)
+        context.restoreGState()
         let heights = area.minY - DocumentLayout.lineReach..<area.maxY + DocumentLayout.lineReach
         for cell in cells {
             let drawn = block.lineIndices(of: cell, drawingIn: heights, placedAt: 0)
