@@ -914,8 +914,10 @@ private final class ListOfDocuments {
             self.view.frame.size.width = width
             self.window.layoutIfNeeded()
         }
-        try await change()
-        removeAnimations()
+        do {
+            defer { removeAnimations() }
+            try await change()
+        }
         await showFrames(2)
         await mainRunLoopSleeps(times: 2)
     }
