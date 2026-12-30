@@ -41,7 +41,7 @@ internal abstract class TextInLayout(final override val id: ScrollableState) : S
         get() = id.canScrollBackward
 
     override val isAtExactPlace: Boolean
-        get() = !id.isScrollInProgress && !id.canScrollBackward
+        get() = !id.canScrollBackward
 
     override fun isMovedFrom(earlier: Any): Boolean {
         val isCutOff = !id.canScrollForward && isBefore(earlier)
@@ -186,7 +186,6 @@ private class TextInList(private val state: LazyListState) : TextInLayout(state)
 
     override val isAtExactPlace: Boolean
         get() {
-            if (state.isScrollInProgress) return false
             val isInItem = findItem()?.index == state.firstVisibleItemIndex
             return !isInItem || state.firstVisibleItemScrollOffset == 0
         }

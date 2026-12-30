@@ -28,7 +28,8 @@ public interface ScrollingLayout {
      * Whether the layout stays exactly where the app sent it when this text gets another height.
      *
      * That is so at the start of the content or of an item. It is also so when the app chose another
-     * item than the one of this text.
+     * item than the one of this text. A scroll can still run then, because an animation reaches its
+     * place before it ends.
      */
     @get:JvmSynthetic
     public val isAtExactPlace: Boolean

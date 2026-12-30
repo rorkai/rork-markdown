@@ -28,6 +28,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.dp
@@ -43,6 +44,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.junit.After
 
 /**
@@ -237,14 +239,32 @@ internal class ScrollStateTest {
         assertGoesTo(Layout.LIST, 0, 30) { (it as LazyListState).requestScrollToItem(0, 30) }
         assertGoesTo(Layout.LIST, 2) { (it as LazyListState).requestScrollToItem(2) }
         assertGoesTo(Layout.LIST, 0) { (it as LazyListState).scrollToItem(0) }
-        assertGoesTo(Layout.LIST, 0, 30) { (it as LazyListState).animateScrollToItem(0, 30) }
+    }
+
+    /** An animation takes no time on a device that has them turned off. */
+    @Test
+    fun aListGoesWhereAnAnimationOfTheAppEndsWhileAnImageLoads() {
+        for (speed in listOf(AnimationScale(0f), AnimationScale(1f))) {
+            for ((item, offset) in listOf(0 to 30, 1 to 0)) {
+                assertGoesTo(Layout.LIST, item, offset) {
+                    withContext(speed) { (it as LazyListState).animateScrollToItem(item, offset) }
+                }
+            }
+        }
     }
 
     @Test
     fun aColumnGoesToItsStartWhileAnImageLoads() {
         assertGoesTo(Layout.COLUMN) { (it as ScrollState).scrollTo(0) }
-        assertGoesTo(Layout.COLUMN) { (it as ScrollState).animateScrollTo(0) }
+        for (speed in listOf(AnimationScale(0f), AnimationScale(1f))) {
+            assertGoesTo(Layout.COLUMN) {
+                withContext(speed) { (it as ScrollState).animateScrollTo(0) }
+            }
+        }
     }
+
+    /** How long animations take, as a part of their usual time. */
+    private class AnimationScale(override val scaleFactor: Float) : MotionDurationScale
 
     /** Fails if the app does not get to an item, or the start of a column. */
     private fun assertGoesTo(
