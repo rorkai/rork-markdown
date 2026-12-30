@@ -35,6 +35,7 @@
 
 mod section;
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
@@ -270,7 +271,9 @@ impl CollectionLayout {
 
     /// Returns the items that lie in some heights, from top to bottom.
     pub fn items_in(&self, heights: Range<f64>) -> impl Iterator<Item = ItemPlace> {
-        let first = self.first_below(heights.start);
+        let first = self
+            .items
+            .partition_point(|item| item.bottom() <= heights.start || heights.is_empty());
         (first..self.items.len())
             .map(|index| self.place_at(index))
             .take_while(move |place| place.top < heights.end)
@@ -282,7 +285,7 @@ impl CollectionLayout {
     pub fn sections_in(&self, heights: Range<f64>) -> impl Iterator<Item = SectionPlace> {
         let first = self
             .sections
-            .partition_point(|section| section.bottom() <= heights.start);
+            .partition_point(|section| section.bottom() <= heights.start || heights.is_empty());
         self.sections[first..]
             .iter()
             .enumerate()
@@ -348,10 +351,10 @@ impl CollectionLayout {
             }
             let first = self.items.len();
             for item in section.items {
-                if self.indexes.contains_key(&item.id) {
+                let Entry::Vacant(index) = self.indexes.entry(item.id) else {
                     continue;
-                }
-                self.indexes.insert(item.id, self.items.len());
+                };
+                index.insert(self.items.len());
                 let placed = PlacedItem::new(item, self.sections.len());
                 let known = earlier_indexes.get(&item.id);
                 self.items.push(
@@ -479,6 +482,9 @@ impl CollectionLayout {
     ///
     /// A host turns it off while a finger holds the content.
     pub fn set_follows_end(&mut self, follows_end: bool) {
+        if self.follows_end == follows_end {
+            return;
+        }
         let offset = self.offset();
         self.follows_end = follows_end;
         self.place = self.place_of(offset);
@@ -491,7 +497,12 @@ impl CollectionLayout {
             return Some(Place::End);
         }
         let place = offset + self.viewport.top_inset;
-        let item = &self.items[self.first_below(place).min(last)];
+        let index = if place > 0.0 {
+            self.first_below(place).min(last)
+        } else {
+            0
+        };
+        let item = &self.items[index];
         Some(Place::Item {
             id: item.id,
             distance: place - item.top,

@@ -217,8 +217,28 @@ fn a_content_that_is_shorter_for_a_moment_brings_the_reader_back() {
     let top = screen.top(2);
     screen.set_height(5, 0.0, ContentChange::Moved(0.0));
     assert_near(screen.offset, 150.0);
+    screen.layout.set_follows_end(true);
     screen.set_height(5, 100.0, ContentChange::Moved(0.0));
     assert_near(screen.top(2), top);
+}
+
+#[test]
+fn a_reader_at_the_top_stays_there_when_items_get_their_first_heights() {
+    let mut layout = CollectionLayout::new();
+    let _ = layout.set_viewport(SCREEN);
+    layout.set_follows_end(false);
+    let items = [1, 2, 3].map(|id| Item {
+        id,
+        ..Item::default()
+    });
+    let _ = layout.set_sections([Section {
+        items: &items,
+        ..Section::default()
+    }]);
+    for id in 1..=3 {
+        let _ = layout.set_size(id, size(400.0, ContentChange::Moved(0.0)));
+    }
+    assert_near(layout.offset(), 0.0);
 }
 
 #[test]
@@ -427,7 +447,10 @@ fn a_box_lies_around_its_items() {
         ]
     );
     assert_near(screen.layout.height(), 334.0);
-    assert_eq!(screen.layout.sections_in(220.0..224.0).count(), 0);
+    for heights in [220.0..224.0, 50.0..50.0, 60.0..40.0] {
+        assert_eq!(screen.layout.sections_in(heights.clone()).count(), 0);
+        assert_eq!(screen.layout.items_in(heights).count(), 0);
+    }
 }
 
 #[test]
