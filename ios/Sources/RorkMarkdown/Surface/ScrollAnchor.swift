@@ -1452,11 +1452,15 @@ final class ScrollAnchor {
     /// Rows that take new heights leave the offset there in two cases. UIKit moves the offset
     /// before it changes the size of the content, and it scrolls back to the end with an animation
     /// after a row on screen got shorter. A reader who followed the end makes neither move.
+    ///
+    /// UIKit rounds every offset to a pixel, so an offset that is at most half a pixel past the end is at the
+    /// end. The method allows a thousandth of a pixel more for the rounding error of the comparison.
     private func isPastEnd(of scrollView: UIScrollView) -> Bool {
-        scrollView.isListOrTable
+        let scale = max(1, scrollView.traitCollection.displayScale)
+        return scrollView.isListOrTable
             && !scrollView.isTracking && !scrollView.isDecelerating
             && !Self.isTableViewAtTop(scrollView)
-            && scrollView.contentOffset.y > Self.end(of: scrollView, growth: 0)
+            && (scrollView.contentOffset.y - Self.end(of: scrollView, growth: 0)) * scale > 0.501
     }
 
     /// Returns whether the app has scrolled a collection view to a row that its content does not include
@@ -2542,7 +2546,8 @@ final class ScrollAnchor {
     /// Returns whether the reader stays where the end was before the app added rows below it.
     ///
     /// A row whose document was complete before it was shown is like any other content that the app adds.
-    /// It takes the reader along only if a document has grown since they last touched the scroll view.
+    /// It takes the reader along only if a document has grown since they last touched the scroll view, or if
+    /// the document at their place at the end got another text.
     private func staysAboveNewRows(in scrollView: UIScrollView) -> Bool {
         isAboveNewRows || followsEnd && hasNewRowsBelowText(in: scrollView)
     }
