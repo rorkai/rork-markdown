@@ -19,8 +19,31 @@ import com.rork.markdown.text.FontState
  */
 @TargetApi(Build.VERSION_CODES.S)
 internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
+    /** What draws the layers of a fragment, on a canvas that starts at its top left corner. */
+    private interface Layers {
+        /** Whether the background can draw something. */
+        val hasBackground: Boolean
+
+        fun draw(layer: Layer, canvas: Canvas)
+    }
+
+    /** The recorded layers of a fragment, without a node for a background that draws nothing. */
+    private class Nodes(private val background: RenderNode?, private val content: RenderNode) : Layers {
+        override val hasBackground: Boolean
+            get() = background != null
+
+        /** Whether the nodes still have what was recorded. */
+        val isComplete: Boolean
+            get() = content.hasDisplayList() && background?.hasDisplayList() != false
+
+        override fun draw(layer: Layer, canvas: Canvas) {
+            val node = if (layer == Layer.BACKGROUND) background else content
+            if (node != null) canvas.drawRenderNode(node)
+        }
+    }
+
     private val player = DrawingPlayer(fonts, colors)
-    private var nodes = HashMap<DocumentPlaces.Fragment.Id, Map<Layer, RenderNode>>()
+    private var nodes = HashMap<DocumentPlaces.Fragment.Id, Nodes>()
     private var window = Heights(0, 0)
 
     /** The heights whose fragments have nodes once the view drew. */
@@ -93,9 +116,8 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
             }
         stretchedWindow = null
         val isMoving =
-            draw(places, drawn, offsets, stretch, canvas, drawHighlight) { fragment, layer, target ->
-                val layers = nodes.getOrPut(fragment.id) { record(fragment, document, width) }
-                layers[layer]?.let(target::drawRenderNode)
+            draw(places, drawn, offsets, stretch, canvas, drawHighlight) { fragment ->
+                nodes.getOrPut(fragment.id) { record(fragment, document, width) }
             }
         return isMoving || drawn.size < fragments.size
     }
@@ -116,8 +138,13 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
     ) {
         val places = document.places(heights.top, heights.bottom)
         val fragments = places.fragments
-        draw(places, fragments, offsets, null, canvas, drawHighlight) { fragment, layer, target ->
-            player.draw(document.drawing(fragment)[layer], target)
+        draw(places, fragments, offsets, null, canvas, drawHighlight) { fragment ->
+            object : Layers {
+                override val hasBackground = true
+
+                override fun draw(layer: Layer, canvas: Canvas) =
+                    player.draw(document.drawing(fragment)[layer], canvas)
+            }
         }
     }
 
@@ -135,51 +162,61 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
         stretch: CardStretch?,
         canvas: Canvas,
         drawHighlight: (Canvas) -> Unit,
-        drawFragment: (DocumentPlaces.Fragment, Layer, Canvas) -> Unit,
+        layersOf: (DocumentPlaces.Fragment) -> Layers,
     ): Boolean {
-        val groups = fragments.groupBy { it.card }
+        val groups = fragments.groupBy({ it.card }) { it to layersOf(it) }
         val stretched = groups.keys.find { it != null && stretch?.holds(it) == true }
 
         fun drawGroup(card: DocumentPlaces.Card?, layer: Layer, target: Canvas) {
-            val untouched = target.save()
-            if (card != null) target.translate(-offsets[card].toFloat(), 0f)
-            for (fragment in groups.getValue(card)) {
+            val left = if (card == null) 0f else -offsets[card].toFloat()
+            for ((fragment, layers) in groups.getValue(card)) {
+                if (layer == Layer.BACKGROUND && !layers.hasBackground) continue
                 val top = fragment.top.toFloat()
-                target.translate(0f, top)
-                drawFragment(fragment, layer, target)
-                target.translate(0f, -top)
+                target.translate(left, top)
+                layers.draw(layer, target)
+                target.translate(-left, -top)
             }
-            target.restoreToCount(untouched)
         }
 
         fun drawLayer(layer: Layer) {
-            player.draw(places.background[layer], canvas)
-            for (card in groups.keys) {
-                if (card != null && card == stretched) continue
-                val outside = canvas.save()
-                if (card != null) canvas.clipPath(card.outline)
-                drawGroup(card, layer, canvas)
-                canvas.restoreToCount(outside)
+            if (layer == Layer.CONTENT || places.background.hasBackground) {
+                player.draw(places.background[layer], canvas)
+            }
+            for ((card, group) in groups) {
+                val isEmpty = layer == Layer.BACKGROUND && group.none { it.second.hasBackground }
+                when {
+                    isEmpty -> continue
+                    card == null -> drawGroup(null, layer, canvas)
+                    card != stretched -> canvas.withClip(card) { drawGroup(card, layer, canvas) }
+                }
             }
         }
 
         drawLayer(Layer.BACKGROUND)
+        if (stretched == null || stretch == null) {
+            drawHighlight(canvas)
+            drawLayer(Layer.CONTENT)
+            return false
+        }
         val outside = canvas.save()
-        if (stretched != null) canvas.clipOutRect(stretched.frame)
+        canvas.clipOutRect(stretched.frame)
         drawHighlight(canvas)
         canvas.restoreToCount(outside)
         drawLayer(Layer.CONTENT)
-        if (stretched == null || stretch == null) return false
-        canvas.save()
-        canvas.clipPath(stretched.outline)
-        val isMoving =
+        return canvas.withClip(stretched) {
             drawStretched(stretched, stretch, canvas) { target ->
                 drawGroup(stretched, Layer.BACKGROUND, target)
                 drawHighlight(target)
                 drawGroup(stretched, Layer.CONTENT, target)
             }
-        canvas.restoreToCount(outside)
-        return isMoving
+        }
+    }
+
+    /** Draws only what lies inside a card. */
+    private inline fun <T> Canvas.withClip(card: DocumentPlaces.Card, draw: () -> T): T {
+        val outside = save()
+        clipPath(card.outline)
+        return draw().also { restoreToCount(outside) }
     }
 
     /**
@@ -222,24 +259,22 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
      */
     private fun keepNodes(
         fragments: List<DocumentPlaces.Fragment>,
-    ): HashMap<DocumentPlaces.Fragment.Id, Map<Layer, RenderNode>> {
-        val kept = HashMap<DocumentPlaces.Fragment.Id, Map<Layer, RenderNode>>()
+    ): HashMap<DocumentPlaces.Fragment.Id, Nodes> {
+        val kept = HashMap<DocumentPlaces.Fragment.Id, Nodes>()
         for (fragment in fragments) {
             val layers = nodes[fragment.id] ?: continue
-            if (layers.values.all(RenderNode::hasDisplayList)) kept[fragment.id] = layers
+            if (layers.isComplete) kept[fragment.id] = layers
         }
         return kept
     }
 
-    /** Records the layers of a fragment, apart from a background that draws nothing. */
     private fun record(
         fragment: DocumentPlaces.Fragment,
         document: CoreDocument,
         width: Int,
-    ): Map<Layer, RenderNode> {
+    ): Nodes {
         val drawing = document.drawing(fragment)
-        val layers = Layer.entries.filter { it == Layer.CONTENT || drawing[it].hasRemaining() }
-        return layers.associateWith { layer ->
+        fun record(layer: Layer): RenderNode {
             val node = RenderNode("MarkdownFragment")
             node.clipToBounds = false
             node.setPosition(0, 0, width, fragment.height)
@@ -249,7 +284,9 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
             } finally {
                 node.endRecording()
             }
-            node
+            return node
         }
+        val background = if (drawing.hasBackground) record(Layer.BACKGROUND) else null
+        return Nodes(background, record(Layer.CONTENT))
     }
 }
