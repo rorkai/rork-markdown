@@ -26,7 +26,7 @@ import java.nio.ByteBuffer
  * @property isSlanted Whether Android slants the glyphs, because the family has no italic face.
  *   `Paint.textSkewX` does the same with [SLANT].
  */
-internal class SystemFont private constructor(
+internal class AndroidFont private constructor(
     val file: File,
     val collectionIndex: Int,
     val axes: List<FontVariationAxis>,
@@ -102,7 +102,7 @@ internal class SystemFont private constructor(
             isItalic: Boolean,
             languages: LocaleList,
             text: String,
-        ): SystemFont {
+        ): AndroidFont {
             val shaped =
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     shape(family, weight, isItalic, languages, text)
@@ -113,12 +113,12 @@ internal class SystemFont private constructor(
         }
 
         /** Reads a font that [toBytes] wrote, up to the end of the buffer. */
-        fun read(buffer: ByteBuffer): SystemFont {
+        fun read(buffer: ByteBuffer): AndroidFont {
             val collectionIndex = buffer.getInt()
             val isMadeBolder = buffer.getInt() != 0
             val isSlanted = buffer.getInt() != 0
             val axes = readAxes(buffer)
-            return SystemFont(File(readPath(buffer)), collectionIndex, axes, isMadeBolder, isSlanted)
+            return AndroidFont(File(readPath(buffer)), collectionIndex, axes, isMadeBolder, isSlanted)
         }
 
         /** Returns the font of the first glyph, or `null` when there is none or it has no file. */
@@ -129,7 +129,7 @@ internal class SystemFont private constructor(
             isItalic: Boolean,
             languages: LocaleList,
             text: String,
-        ): SystemFont? {
+        ): AndroidFont? {
             val paint = Paint()
             paint.typeface = Typeface.create(Typeface.create(family, Typeface.NORMAL), weight, isItalic)
             paint.textLocales = languages
@@ -141,7 +141,7 @@ internal class SystemFont private constructor(
             val font = glyphs.getFont(0)
             val file = font.file ?: return null
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-                return SystemFont(
+                return AndroidFont(
                     file,
                     font.ttcIndex,
                     drawnAxes(font, glyphs),
@@ -149,7 +149,7 @@ internal class SystemFont private constructor(
                     isSlanted = glyphs.getFakeItalic(0),
                 )
             }
-            return SystemFont(
+            return AndroidFont(
                 file,
                 font.ttcIndex,
                 font.axes.orEmpty().toList(),
@@ -175,7 +175,7 @@ internal class SystemFont private constructor(
             isItalic: Boolean,
             languages: LocaleList,
             text: String,
-        ): SystemFont {
+        ): AndroidFont {
             val description =
                 CoreLibrary.systemFont(
                     family.encodeToByteArray(),
@@ -189,7 +189,7 @@ internal class SystemFont private constructor(
             val fontWeight = buffer.getInt()
             val isFontItalic = buffer.getInt() != 0
             val axes = readAxes(buffer)
-            return SystemFont(
+            return AndroidFont(
                 File(readPath(buffer)),
                 collectionIndex,
                 axes,

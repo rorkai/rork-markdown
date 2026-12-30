@@ -8,9 +8,9 @@ import com.rork.markdown.selection.SelectedPart
 import com.rork.markdown.selection.SelectionAreas
 import com.rork.markdown.selection.SelectionUnit
 import com.rork.markdown.selection.scrolledCards
+import com.rork.markdown.text.AndroidFont
 import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
-import com.rork.markdown.text.SystemFont
 import com.rork.markdown.touch.TouchedLink
 
 /**
@@ -40,7 +40,7 @@ internal object CoreLibrary {
     external fun parserFree(parser: Long)
 
     /**
-     * Asks the NDK for a font, as [SystemFont] does on Android 10 and 11.
+     * Asks the NDK for a font, as [AndroidFont] does on Android 10 and 11.
      *
      * Only the libraries for Android have this function and those of a font state and a document. The
      * one that the unit tests load has none of them.

@@ -49,7 +49,7 @@ internal class Sample(val language: String, val text: String) {
     }
 }
 
-/** A font family with a style, as a paint takes it and as [SystemFont.pick] does. */
+/** A font family with a style, as a paint takes it and as [AndroidFont.pick] does. */
 internal class Face(val family: String, val weight: Int, val isItalic: Boolean) {
     /** Returns a paint with this face at 100 pixels, which places glyphs between whole pixels. */
     fun paint(language: String): TextPaint =

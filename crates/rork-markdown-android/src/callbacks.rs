@@ -60,7 +60,7 @@ impl Callbacks {
 }
 
 /// Returns the font that Android picks for the start of `text`, in the form that the Kotlin class
-/// `SystemFont` writes, or `None` on a thread that the virtual machine does not know.
+/// `AndroidFont` writes, or `None` on a thread that the virtual machine does not know.
 pub fn pick_font(request: &FontRequest<'_>, text: &str) -> Option<Vec<u8>> {
     call(|callbacks, environment| {
         let arguments = [

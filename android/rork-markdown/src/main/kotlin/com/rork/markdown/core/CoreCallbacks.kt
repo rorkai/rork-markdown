@@ -2,8 +2,8 @@ package com.rork.markdown.core
 
 import android.os.LocaleList
 import com.rork.markdown.images.ImageSizes
+import com.rork.markdown.text.AndroidFont
 import com.rork.markdown.text.MathFont
-import com.rork.markdown.text.SystemFont
 import com.rork.markdown.text.TextBreaks
 import java.nio.ByteBuffer
 import java.util.Locale
@@ -17,7 +17,8 @@ import java.util.Locale
  */
 internal object CoreCallbacks {
     /**
-     * Returns the font that Android picks for the start of a text, as [SystemFont.toBytes] writes it.
+     * Returns the font that Android picks for the start of a text, as [AndroidFont.toBytes] writes
+     * it.
      *
      * @param languages BCP 47 tags in the order of preference, with commas between them.
      */
@@ -30,7 +31,7 @@ internal object CoreCallbacks {
         text: ByteArray,
     ): ByteArray {
         val locales = languages.decodeToString().split(',').map(Locale::forLanguageTag).distinct()
-        return SystemFont.pick(
+        return AndroidFont.pick(
             family.decodeToString(),
             weight,
             isItalic,

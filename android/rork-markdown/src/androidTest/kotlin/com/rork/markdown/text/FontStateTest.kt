@@ -71,7 +71,7 @@ internal class FontStateTest {
                 val languages = LocaleList.forLanguageTags("${sample.language},en-US")
                 val changed =
                     sample.clusters.filter { cluster ->
-                        val expected = SystemFont.pick(face.family, face.weight, face.isItalic, languages, cluster)
+                        val expected = AndroidFont.pick(face.family, face.weight, face.isItalic, languages, cluster)
                         val actual = state.font(layout(cluster, face, sample.language).glyphs.first().font)
                         actual.size != SIZE || properties(actual.font!!) != properties(expected)
                     }
@@ -314,7 +314,7 @@ internal class FontStateTest {
             }
         }
 
-    private fun properties(font: SystemFont): List<Any> =
+    private fun properties(font: AndroidFont): List<Any> =
         listOf(font.file, font.collectionIndex, font.axes, font.isMadeBolder, font.isSlanted)
 
     private fun name(state: FontState, index: Int): String =

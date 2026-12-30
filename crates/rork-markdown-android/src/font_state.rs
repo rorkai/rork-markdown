@@ -54,13 +54,13 @@ pub fn functions() -> [NativeMethod; 6] {
 #[derive(Clone)]
 pub struct FontState {
     pub state: Arc<font_state::FontState>,
-    pub fonts: Arc<SystemFonts>,
+    pub fonts: Arc<AndroidFonts>,
 }
 
 impl FontState {
     fn new(languages: String) -> Self {
         let state = Arc::new(font_state::FontState::new());
-        let fonts = Arc::new(SystemFonts {
+        let fonts = Arc::new(AndroidFonts {
             state: Arc::downgrade(&state),
             shaping_languages: Languages::from_tags(&languages),
             languages,
@@ -122,12 +122,12 @@ pub struct FontStyle {
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct AddedFont {
     style: FontStyle,
-    /// The font as the Kotlin class `SystemFont` writes it, or nothing for the math font.
+    /// The font as the Kotlin class `AndroidFont` writes it, or nothing for the math font.
     description: Arc<[u8]>,
 }
 
 /// The fonts of the system in a font state, which adds those that a text needs.
-pub struct SystemFonts {
+pub struct AndroidFonts {
     /// The state, which holds this value as its fallback and would never be freed otherwise.
     state: Weak<font_state::FontState>,
     /// The languages of the device, as BCP 47 tags with commas between them.
@@ -157,7 +157,7 @@ struct FontFile {
     fonts: HashMap<u32, Font>,
 }
 
-impl SystemFonts {
+impl AndroidFonts {
     /// Returns the index of the font that a style has for Latin letters, or `None` when the layout
     /// cannot read it.
     pub fn font(&self, style: FontStyle) -> Option<u16> {
@@ -274,7 +274,7 @@ impl AddedFonts {
     }
 }
 
-impl FontFallback for SystemFonts {
+impl FontFallback for AndroidFonts {
     fn fallback_font(&self, base: u16, language: Option<&str>, cluster: &str) -> Option<u16> {
         self.pick(self.get(base)?.style, language, cluster)
     }
@@ -293,7 +293,7 @@ impl FontFallback for SystemFonts {
     }
 }
 
-impl Host for SystemFonts {
+impl Host for AndroidFonts {
     fn sized_font(&self, font: u16, point_size: f32) -> Option<u16> {
         let mut font = self.get(font)?;
         font.style.size = point_size.to_bits();
@@ -343,7 +343,8 @@ fn byte_offsets(text: &str, units: Vec<i32>) -> Vec<usize> {
     offsets
 }
 
-/// The part of a font that the layout reads, from the bytes that the Kotlin class `SystemFont` writes.
+/// The part of a font that the layout reads, from the bytes that the Kotlin class `AndroidFont`
+/// writes.
 ///
 /// The bytes also say whether Android makes the glyphs bolder or slants them. Neither moves a glyph,
 /// so only the renderer needs to know.
@@ -443,7 +444,7 @@ unsafe extern "system" fn add_font(
 }
 
 /// Returns the size of a font as an `f32` that starts with its highest byte. The font follows as the
-/// Kotlin class `SystemFont` writes it, unless it is the math font.
+/// Kotlin class `AndroidFont` writes it, unless it is the math font.
 unsafe extern "system" fn font(
     environment: *mut RawEnvironment,
     _library: Reference,

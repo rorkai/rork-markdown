@@ -31,12 +31,12 @@ internal class FontState(languages: LocaleList) {
     private val fonts = ConcurrentHashMap<Int, SizedFont>()
 
     /** The fonts of the system by what the core writes for them, which all their sizes share. */
-    private val systemFonts = ConcurrentHashMap<ByteBuffer, SystemFont>()
+    private val androidFonts = ConcurrentHashMap<ByteBuffer, AndroidFont>()
 
     /**
      * Returns the index of a font, which stays the same for the same arguments.
      *
-     * @param family The name of a generic family, as [SystemFont.pick] takes it.
+     * @param family The name of a generic family, as [AndroidFont.pick] takes it.
      * @param weight The weight from 1 to 1000, where 400 is regular and 700 is bold.
      * @param size The size in pixels, which is finite and at least 0.
      * @throws IllegalStateException The core cannot read the font's file.
@@ -53,13 +53,13 @@ internal class FontState(languages: LocaleList) {
         fonts.getOrPut(index) {
             val font = ByteBuffer.wrap(call { CoreLibrary.fontStateFont(it, index) })
             val size = font.getFloat()
-            val systemFont =
+            val androidFont =
                 if (font.hasRemaining()) {
-                    systemFonts.getOrPut(font.slice()) { SystemFont.read(font) }
+                    androidFonts.getOrPut(font.slice()) { AndroidFont.read(font) }
                 } else {
                     null
                 }
-            SizedFont(size, systemFont)
+            SizedFont(size, androidFont)
         }
 
     /**
@@ -141,7 +141,7 @@ internal class FontState(languages: LocaleList) {
 }
 
 /** A font of the system, or the math font when [font] is `null`, in a size in pixels. */
-internal class SizedFont(val size: Float, val font: SystemFont?) {
+internal class SizedFont(val size: Float, val font: AndroidFont?) {
     /** The font to draw glyphs with. */
     val opened: Font
         get() = font?.opened ?: checkNotNull(MathFont.font)
