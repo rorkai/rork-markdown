@@ -399,7 +399,7 @@ benchmark-android: install-ndk
 
 test-android:
 	mise exec -- android/scripts/install-sdk-packages.sh ndk emulator
-	$(GRADLE) emulatorsGroupDebugAndroidTest --continue
+	$(GRADLE) $(if $(ANDROID_VERSION),android$(ANDROID_VERSION),emulators)GroupDebugAndroidTest --continue
 
 test-demo-android:
 	mise exec -- android/scripts/install-sdk-packages.sh ndk emulator
