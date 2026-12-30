@@ -224,8 +224,11 @@ func viewsOfTheAppReportTheirHeights() async throws {
 }
 
 @MainActor
-@Test("A view of the app has the same height under the status bar as anywhere else")
-func heightOfAViewDoesNotDependOnItsPlace() async throws {
+@Test(
+    "A view of the app has the same height under the status bar as anywhere else",
+    arguments: [false, true]
+)
+func heightOfAViewDoesNotDependOnItsPlace(hasDefaultMargins: Bool) async throws {
     let window = try makeWindow()
     let controller = UIViewController()
     controller.additionalSafeAreaInsets.top = 60
@@ -240,7 +243,7 @@ func heightOfAViewDoesNotDependOnItsPlace() async throws {
             let configuration = UIHostingConfiguration { RowView(row: Row("Row \(id)")) }
             return MarkdownScrollView.Item(
                 id: id,
-                view: configuration.margins(.all, 0),
+                view: hasDefaultMargins ? configuration : configuration.margins(.all, 0),
                 estimatedHeight: 40
             )
         }

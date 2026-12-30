@@ -41,6 +41,7 @@ final class ContentItemView: UIView {
     init(_ configuration: any UIContentConfiguration) {
         content = configuration.makeContentView()
         super.init(frame: .zero)
+        insetsLayoutMarginsFromSafeArea = false
         content.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
         NSLayoutConstraint.activate([
@@ -53,7 +54,8 @@ final class ContentItemView: UIView {
     /// No insets, because the scroll view keeps its items out of the safe area.
     ///
     /// SwiftUI would add them to the content while the item lies under a bar, and its height would
-    /// then depend on its place.
+    /// then depend on its place. The content also takes its margins from this view, and UIKit adds the
+    /// insets to those unless ``insetsLayoutMarginsFromSafeArea`` is off (iOS 27.2, 2026-12-30).
     override var safeAreaInsets: UIEdgeInsets {
         .zero
     }
