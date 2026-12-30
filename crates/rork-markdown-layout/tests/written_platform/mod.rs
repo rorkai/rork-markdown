@@ -247,6 +247,8 @@ pub struct WrittenDocument {
     pub parser: Parser,
     pub content: DocumentContent,
     pub layout: DocumentLayout<Shown>,
+    /// Whether the layout takes the text for final, also while the parser goes on.
+    pub is_complete: bool,
 }
 
 impl WrittenDocument {
@@ -257,6 +259,7 @@ impl WrittenDocument {
             parser: Parser::with_math(MathDelimiters::ALL),
             content: DocumentContent::new(),
             layout: DocumentLayout::new(100.0, document_style()),
+            is_complete: true,
         })
     }
 
@@ -284,8 +287,13 @@ impl WrittenDocument {
     /// Gives the layout what changed in the content.
     pub fn apply(&mut self, change: &DocumentContentChange) {
         let mut elements = ElementLayouts::new(&mut self.platform);
-        self.layout
-            .apply(&self.content, change, false, true, &mut elements);
+        self.layout.apply(
+            &self.content,
+            change,
+            false,
+            self.is_complete,
+            &mut elements,
+        );
     }
 }
 
