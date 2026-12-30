@@ -76,6 +76,72 @@ func answerTakesTheReaderAlongAfterAScroll(kind: ListKind) async throws {
     #expect(abs(list.end - list.view.contentOffset.y) < 1)
 }
 
+/// The list scrolls to the end that it had when the scroll began.
+///
+/// A table view does the same in an app. In the test runner, it ends the scroll as soon as a row takes
+/// another height.
+@MainActor
+@Test("An answer that grows during an animated scroll to the end takes the reader along after it")
+func answerTakesTheReaderAlongAfterAnAnimatedScroll() async throws {
+    let list = try await ListOfDocuments(kind: .collectionView)
+    let answer = MarkdownDocument(paragraphs(1), isComplete: false)
+    await list.addRows([answer])
+    list.view.contentOffset.y -= 100
+    await list.settle()
+    list.view.scrollToEnd(animated: true)
+    let scroll = AnimatedScroll(to: list.end, in: list)
+    try #require(list.view.isScrollAnimating)
+    await scroll.move(toPart: 0.5)
+    try await list.write(answer)
+    await scroll.finish()
+
+    #expect(abs(list.end - list.view.contentOffset.y) < 1)
+}
+
+@MainActor
+@Test(
+    "The answer leaves the reader at an earlier row that the app scrolled to with an animation",
+    arguments: ListKind.allCases
+)
+func answerLeavesTheReaderAtAnEarlierRow(kind: ListKind) async throws {
+    let list = try await ListOfDocuments(kind: kind)
+    let answer = MarkdownDocument(isComplete: false)
+    await list.addRows([answer]) { $0.scrollToEnd() }
+    let target = list.view.contentOffset.y + list.distanceFromTop(ofRow: 7)
+    list.view.setContentOffset(CGPoint(x: 0, y: target), animated: true)
+    let scroll = AnimatedScroll(to: target, in: list)
+    try #require(list.view.isScrollAnimating)
+    await scroll.move(toPart: 0.1)
+    try await list.write(answer, isOnScreen: false)
+    await scroll.finish()
+
+    #expect(abs(list.distanceFromTop(ofRow: 7)) < 1)
+}
+
+/// A list that loads its next page when its last row comes on screen would otherwise load every page.
+@MainActor
+@Test(
+    "Finished rows that arrive during an animated scroll to the end leave the reader above them",
+    arguments: ListKind.allCases
+)
+func rowsDuringAnAnimatedScrollLeaveTheReaderAboveThem(kind: ListKind) async throws {
+    let list = try await ListOfDocuments(kind: kind)
+    var scroll: AnimatedScroll?
+    await list.addRows([MarkdownDocument(paragraphs(1))]) {
+        $0.scrollToEnd(animated: true)
+        scroll = AnimatedScroll(to: list.end, in: list)
+    }
+    try #require(list.view.isScrollAnimating)
+    await scroll?.move(toPart: 0.9)
+    await list.addRows((0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) })
+    await scroll?.finish()
+    let distance = list.distanceFromTop(ofRow: 8)
+    await list.settle()
+
+    #expect(abs(list.distanceFromTop(ofRow: 8) - distance) < 1)
+    #expect(list.end - list.view.contentOffset.y > 400)
+}
+
 /// A table view makes a cell for the answer below the screen too, unlike a collection view.
 @MainActor
 @Test(
@@ -122,6 +188,39 @@ private func paragraphs(_ count: Int) -> String {
 enum ListKind: CaseIterable {
     case collectionView
     case tableView
+}
+
+/// The steps of an animated scroll that the app has begun.
+///
+/// The test app has no scene, so UIKit moves no offset there. UIKit moves the target with the first row on
+/// screen if rows above it take other heights, and so do these steps.
+@MainActor
+private struct AnimatedScroll {
+    let list: ListOfDocuments
+    let targetBelowRow: CGFloat
+
+    init(to target: CGFloat, in list: ListOfDocuments) {
+        self.list = list
+        targetBelowRow = target - list.view.contentOffset.y - list.distanceFromTop(ofRow: 7)
+    }
+
+    /// The offset at which the scroll stops.
+    private var target: CGFloat {
+        list.view.contentOffset.y + list.distanceFromTop(ofRow: 7) + targetBelowRow
+    }
+
+    /// Moves the list by a part of the way that it still has to go.
+    func move(toPart part: CGFloat) async {
+        list.view.contentOffset.y += (target - list.view.contentOffset.y) * part
+        await list.settle()
+    }
+
+    /// Makes the last step.
+    func finish() async {
+        list.view.contentOffset.y = target
+        list.view.stopScrollingAndZooming()
+        await list.settle()
+    }
 }
 
 /// A list with a ``MarkdownView`` in each row, whose reader is at its end.
@@ -210,14 +309,17 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
     }
 
     /// Writes an answer of several lines into the last row and ends it.
-    func write(_ answer: MarkdownDocument) async throws {
+    ///
+    /// A row of a collection view takes its height only on screen, so the check waits for that.
+    func write(_ answer: MarkdownDocument, isOnScreen: Bool = true) async throws {
         answer.storage?.layout.synchronousBudget = .seconds(10)
         answer.append(String(repeating: "Some more words that need a line. ", count: 12))
         await settle()
         answer.finish()
         await settle()
         let height = try #require(answer.storage?.layout.height)
-        try #require(height > 100 && frame(ofRow: documents.count - 1).height >= height)
+        try #require(height > 100)
+        try #require(!isOnScreen || frame(ofRow: documents.count - 1).height >= height)
     }
 
     /// Lays a document out, and lets all its later layouts end at once.
@@ -248,7 +350,7 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
     }
 
     /// Lets the list take the exact heights of the documents on screen, in several frames.
-    private func settle() async {
+    func settle() async {
         for _ in 0..<4 {
             window.layoutIfNeeded()
             for document in documents {
@@ -328,10 +430,10 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
 
 extension UIScrollView {
     /// Scrolls to the end as the article on collection views shows it.
-    fileprivate func scrollToEnd() {
+    fileprivate func scrollToEnd(animated: Bool = false) {
         layoutIfNeeded()
         let end = CGRect(x: 0, y: contentSize.height - 1, width: 1, height: 1)
-        scrollRectToVisible(end, animated: false)
+        scrollRectToVisible(end, animated: animated)
     }
 }
 
