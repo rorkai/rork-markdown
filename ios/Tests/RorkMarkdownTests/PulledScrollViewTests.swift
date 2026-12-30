@@ -204,6 +204,19 @@ func contentBelowATextThatHasNotChangedDoesNotScroll() async throws {
 }
 
 @MainActor
+@Test("Content that gets taller while the phone turns keeps a reader at the end there")
+func contentThatGrowsInATurnKeepsTheReaderAtTheEnd() async throws {
+    let chat = try await PulledChat()
+    chat.touchDown()
+    chat.lift(decelerates: false)
+    chat.scrollView.frame.size.width = 400
+    chat.layoutSurface()
+    chat.addContentBelow(50)
+
+    #expect(chat.scrollView.contentOffset.y == chat.end)
+}
+
+@MainActor
 @Test("Content that loads below a text that replaced another leaves the reader where they are")
 func contentBelowATextThatReplacedAnotherDoesNotScroll() async throws {
     let chat = try await PulledChat()
