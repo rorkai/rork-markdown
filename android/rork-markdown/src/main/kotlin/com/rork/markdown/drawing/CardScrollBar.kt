@@ -12,9 +12,9 @@ import kotlin.math.roundToInt
 /**
  * The scroll bar of the card that moved last.
  *
- * It lies at the bottom of a table, but below a formula, whose glyphs reach down to the edge of its
- * card. It looks as the theme of the app wants it, and it fades out a moment after the last move, as
- * the scroll bars of Android do.
+ * It lies at the bottom of a table or of code, but below a formula, whose glyphs reach down to the
+ * edge of its card. It looks as the theme of the app wants it, and it fades out a moment after the
+ * last move, as the scroll bars of Android do.
  */
 internal class CardScrollBar(private val view: View) {
     private val thumb: Drawable? = run {
@@ -53,7 +53,8 @@ internal class CardScrollBar(private val view: View) {
         if (rest > 0) view.postDelayed(startFade, rest) else view.postInvalidateOnAnimation()
         val card = cards().find { it.id == id } ?: return
 
-        val (first, last) = card.offsets.first to card.offsets.last
+        val range = offsets.range(card)
+        val (first, last) = range.first to range.last
         val track = card.frame.width() - 2 * card.radius
         val size = view.scrollBarSize
         val length = max(track * card.frame.width() / (card.frame.width() + last - first), 2f * size)

@@ -8,6 +8,7 @@ use super::*;
 
 mod accessibility;
 mod code_header;
+mod code_highlights;
 mod content;
 mod excerpt;
 mod layout;

@@ -350,9 +350,11 @@ final class LayoutHost {
         var contents = RmdLayoutFragmentContents()
         var decorations = [RmdFragmentRectangle](repeating: RmdFragmentRectangle(), count: 4)
         var count = 0
+        var right = 0.0
         return [
             rmd_layout_fragment_contents(fragment, &contents),
             rmd_layout_fragment_paragraph(fragment, 0, &paragraph),
+            rmd_layout_fragment_right_of_lines(fragment, 100, &right),
             rmd_layout_fragment_decorations(
                 fragment,
                 0,
@@ -440,15 +442,20 @@ func callEveryCodeHeaderExport(word: [UInt8], isRightToLeft: Bool) -> [RmdStatus
     var header = RmdCodeHeader(height: 0, baseline: 0, symbol_size: 0)
     var place = RmdCodeHeaderPlace()
     let padding = RmdPadding(top: 0, left: 16, bottom: 0, right: 16)
+    let highlight = RmdCodeHighlight(start: 0, end: 3, color: 1)
+    var colors = Array(repeating: RmdCodeColor(line: 0, start: 0, end: 0, color: 0), count: 3)
+    var colorCount: Int = 0
     let statuses: [RmdStatus] = [
         rmd_code_language_name(word, word.count, &name, &length),
         rmd_code_header_measure(13, 15.5, 12.4, &header),
         rmd_code_header_place(header, 300, padding, isRightToLeft, 44, &place),
+        rmd_code_line_colors([highlight], 1, [5], 1, &colors, colors.count, &colorCount),
     ]
     let extents: [RmdExtent] = [place.name, place.button, place.touch_area]
     let lengths: [Double] = [header.height, header.baseline, header.symbol_size]
     let isKnown =
         extents.allSatisfy { $0.left >= 0 && $0.right >= $0.left } && lengths.allSatisfy { $0 > 0 }
+        && colorCount == 1 && colors[0].end == 3
     return statuses + [isKnown ? RMD_OK : RMD_INVALID_ARGUMENT]
 }
 

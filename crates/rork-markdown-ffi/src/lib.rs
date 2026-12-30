@@ -85,6 +85,7 @@ use rork_markdown_core::{MathDelimiters, Parser, TextCounts, TextMetrics};
 
 mod accessibility;
 mod code_header;
+mod code_highlights;
 mod content;
 mod excerpt;
 #[cfg(feature = "panic-injection")]
@@ -203,8 +204,9 @@ pub use layout::{
     rmd_font_state_create, rmd_font_state_free, rmd_font_state_set_break_iterator,
     rmd_font_state_set_fallback_provider, rmd_grapheme_cluster_ends, rmd_layout_fragment_contents,
     rmd_layout_fragment_decorations, rmd_layout_fragment_free, rmd_layout_fragment_paragraph,
-    rmd_layout_job_free, rmd_layout_job_run, rmd_layout_style_create, rmd_layout_style_free,
-    rmd_recent_layouts_add, rmd_recent_layouts_create, rmd_recent_layouts_free,
+    rmd_layout_fragment_right_of_lines, rmd_layout_job_free, rmd_layout_job_run,
+    rmd_layout_style_create, rmd_layout_style_free, rmd_recent_layouts_add,
+    rmd_recent_layouts_create, rmd_recent_layouts_free,
 };
 
 pub use excerpt::{
@@ -215,6 +217,7 @@ pub use code_header::{
     RmdCodeHeader, RmdCodeHeaderPlace, RmdExtent, rmd_code_header_measure, rmd_code_header_place,
     rmd_code_language_name,
 };
+pub use code_highlights::{RmdCodeHighlight, rmd_code_line_colors};
 pub use content::{
     RMD_LINES_PER_ELEMENT, RMD_PART_BLOCK_BITS, RMD_PART_CARD, RMD_PART_ELEMENTS_CHANGED,
     RMD_PART_MARKER, RMD_PART_NEW, RMD_PART_REPLACED, RMD_PART_TEXT, RMD_PLAIN_TEXT_PART,
@@ -284,7 +287,7 @@ pub const RMD_RECURSIVE_CALL: RmdStatus = 9_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 45_u32;
+pub const RMD_ABI_VERSION: u32 = 46_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -393,6 +396,7 @@ enum Function {
     AttributedTextFree,
     LayoutFragmentContents,
     LayoutFragmentParagraph,
+    LayoutFragmentRightOfLines,
     LayoutFragmentDecorations,
     LayoutFragmentFree,
     DocumentContentCreate,
@@ -414,6 +418,7 @@ enum Function {
     CodeLanguageName,
     CodeHeaderMeasure,
     CodeHeaderPlace,
+    CodeLineColors,
     LayoutJobRun,
     LayoutJobFree,
     TableMeasuresContents,
@@ -1143,6 +1148,7 @@ impl Function {
             Self::AttributedTextFree => "rmd_attributed_text_free",
             Self::LayoutFragmentContents => "rmd_layout_fragment_contents",
             Self::LayoutFragmentParagraph => "rmd_layout_fragment_paragraph",
+            Self::LayoutFragmentRightOfLines => "rmd_layout_fragment_right_of_lines",
             Self::LayoutFragmentDecorations => "rmd_layout_fragment_decorations",
             Self::LayoutFragmentFree => "rmd_layout_fragment_free",
             Self::DocumentContentCreate => "rmd_document_content_create",
@@ -1164,6 +1170,7 @@ impl Function {
             Self::CodeLanguageName => "rmd_code_language_name",
             Self::CodeHeaderMeasure => "rmd_code_header_measure",
             Self::CodeHeaderPlace => "rmd_code_header_place",
+            Self::CodeLineColors => "rmd_code_line_colors",
             Self::LayoutJobRun => "rmd_layout_job_run",
             Self::LayoutJobFree => "rmd_layout_job_free",
             Self::TableMeasuresContents => "rmd_table_measures_contents",

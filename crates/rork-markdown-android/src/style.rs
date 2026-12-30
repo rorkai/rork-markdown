@@ -12,6 +12,11 @@ use rork_markdown_layout::style::{
     CodeSpanStyle, LayoutStyle, LineHeight, LinkStyle, ListStyle, Padding, QuoteStyle, TextStyle,
 };
 
+/// The width in pixels at which a line of code wraps after all.
+///
+/// The view draws in single precision, which is exact to a hundredth of a pixel up to this width.
+pub const LONGEST_CODE_LINE: f64 = 100_000.0;
+
 /// The most in pixels that drawing can move the ink of a line down.
 ///
 /// The top of a fragment and the baseline in it each go to the nearest whole pixel, which can take
@@ -441,7 +446,7 @@ impl Sizes {
             formula_color: self.formula_color.map(Color::number),
             heading_padding: self.heading_blocks.map(|block| block.padding),
             code_padding: self.code_padding(header),
-            code_line_width: None,
+            code_line_width: Some(LONGEST_CODE_LINE),
             formula_padding: self.formula_block.padding,
             thematic_break_padding: self.rule_block.padding,
             code_tab_interval,

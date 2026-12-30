@@ -15,7 +15,7 @@ use rork_markdown_layout::element_layout::{
     ElementHost, LaidOutElement, Simplification, TextSources,
 };
 use rork_markdown_layout::font_state::FormulaFonts;
-use rork_markdown_layout::fragment::{FragmentLines, LineStart, RowMetrics};
+use rork_markdown_layout::fragment::{FragmentLines, LineStart, RowMetrics, right_of_lines};
 use rork_markdown_layout::math::TextFonts;
 use rork_markdown_layout::style::{FontTraits, LayoutStyle, StyleFont};
 use rork_markdown_layout::table::{TableColumns, TableMeasures};
@@ -26,7 +26,7 @@ use crate::drawing::{self, Drawing};
 use crate::font_state::{FontState, FontStyle};
 use crate::formula::WideFormula;
 use crate::images::{Images, PlacedImage};
-use crate::style::{self, Color, Sizes, TextSizes};
+use crate::style::{self, Color, LONGEST_CODE_LINE, Sizes, TextSizes};
 
 /// What the document keeps for an element that is laid out.
 #[derive(Clone)]
@@ -41,6 +41,9 @@ pub struct Fragment {
     pub images: Box<[PlacedImage]>,
     /// The row above the code whose first lines these are, or `None` for anything else.
     pub code_header: Option<Box<HeaderText>>,
+    /// How far the widest line of code reaches to the right with the space after it, or 0 for
+    /// anything else.
+    pub code_right: f64,
     /// Where the card that holds the element lies.
     pub card_insets: CardInsets,
     /// What the text gave up of its style, so that a selection finds the same text again.
@@ -434,9 +437,19 @@ impl ElementHost for Elements {
         let mut line_starts = Box::default();
         let mut targets = TouchTargets::default();
         let mut simplification = Simplification::None;
+        let is_code =
+            element.element.records.first().map(|root| root.kind) == Some(RecordKind::Code);
+        let mut code_right = 0.0;
         if let Some(laid_out) = laid_out {
             simplification = laid_out.simplification;
             let LaidOutElement { text, layout, .. } = laid_out;
+            if is_code {
+                let padding = self.sizes().code_padding(None).right;
+                let limit = LONGEST_CODE_LINE - padding;
+                let lines = layout.fragment.lines.iter();
+                let edges = lines.map(|line| (line.left + line.width, line.reach));
+                code_right = right_of_lines(edges, limit) + padding;
+            }
             let insets = &element.block.card_insets;
             let width = element.block.width - insets.right();
             let groups = drawing::line_groups(&layout);
@@ -459,8 +472,6 @@ impl ElementHost for Elements {
             targets = TouchTargets::from_layout(&text, &layout);
         }
         let insets = &element.block.card_insets;
-        let is_code =
-            element.element.records.first().map(|root| root.kind) == Some(RecordKind::Code);
         let header = self.code_header.filter(|_| is_code && element.index == 0);
         let code_header = header.map(|style| {
             let width = element.block.width - insets.left() - insets.right();
@@ -469,6 +480,7 @@ impl ElementHost for Elements {
         Fragment {
             drawing,
             code_header,
+            code_right,
             columns: table.map(|table| self.shared_columns(table.columns())),
             formulas,
             images,

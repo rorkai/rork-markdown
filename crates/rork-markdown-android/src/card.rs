@@ -33,14 +33,20 @@ impl CardId {
 /// A part of the document in which something wider can scroll sideways.
 pub struct Card {
     pub id: CardId,
-    /// Where the card lies in the document, without its border.
+    /// Where the card lies in the document, with its border and with the row above some code.
+    pub outside: Frame,
+    /// The part of the card in which the content scrolls.
     pub frame: Frame,
-    /// The radius of its corners.
+    /// The radius of the lower corners of that part.
     pub radius: f64,
+    /// The radius of its upper corners, which is 0 below a row above some code.
+    pub top_radius: f64,
     /// How far the content can move to the left, where a negative distance moves it to the right.
     ///
     /// At 0 its start shows, which is the right end of a right-to-left table.
     pub offsets: Range<f64>,
+    /// Whether some lines of the content have no layout yet, which can be longer than the others.
+    pub lacks_lines: bool,
 }
 
 impl Card {
@@ -60,8 +66,12 @@ impl Card {
         for number in [formula, offset] {
             bytes.extend(number.to_be_bytes());
         }
-        for distance in [left, top, right, bottom, self.radius, start, end] {
+        let radii = [self.radius, self.top_radius];
+        for distance in [left, top, right, bottom].into_iter().chain(radii) {
             bytes.extend(whole(distance).to_be_bytes());
+        }
+        for number in [whole(start), whole(end), self.lacks_lines.into()] {
+            bytes.extend(number.to_be_bytes());
         }
     }
 }
