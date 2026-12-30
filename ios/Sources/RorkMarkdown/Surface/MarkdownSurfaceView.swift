@@ -5522,13 +5522,12 @@ private final class ScrollAnchor {
     /// one.
     private func moveToNewEnd(of scrollView: UIScrollView) -> MoveToNewEnd? {
         guard !takesNextChange, !followsEnd || moveBeforeTurn != nil, !isTouched(scrollView),
-            !scrollView.isDecelerating, movedToNewEnd(scrollView), let observedOffset
+            !scrollView.isDecelerating, movedToNewEnd(scrollView)
         else {
             return nil
         }
-        let distance = observedOffset - scrollView.contentOffset.y
         return MoveToNewEnd(
-            distance: (moveBeforeTurn?.distance ?? 0) + distance,
+            distance: (moveBeforeTurn?.distance ?? 0) + offset - scrollView.contentOffset.y,
             time: moveBeforeTurn?.time ?? CACurrentMediaTime()
         )
     }

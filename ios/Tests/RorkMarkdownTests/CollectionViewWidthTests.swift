@@ -391,6 +391,37 @@ struct CollectionViewWidthTests {
         #expect(abs(try #require(list.distanceFromTop(of: line)).atEnd - distance) < 1)
     }
 
+    /// The keyboard goes away once the first turn is over, right before the turn back.
+    ///
+    /// The end of the content already holds the line lower on the screen then.
+    @Test(
+        "A line near the end is at its place after a turn back that a keyboard has left right before",
+        arguments: Keyboard.allCases
+    )
+    private func lineNearTheEndIsBackIfTheKeyboardLeavesBeforeTheTurnBack(
+        keyboard: Keyboard
+    ) async throws {
+        let list = try await ListOfDocuments(isWide: true)
+        let width = list.view.frame.width
+        try await list.scrollNearEnd(above: keyboard)
+        let line = try #require(list.firstLineBelowBar(inRow: 5))
+        let distance = try #require(list.distanceFromTop(of: line)).atEnd
+        try await list.turnWithAnimation(toWidth: 320) {
+            await list.settle()
+            list.hide(keyboard)
+        }
+        await showFrames(3)
+        try #require(abs(list.view.contentOffset.y - list.end) < 1)
+        list.hide(keyboard, part: 0.5)
+        await mainRunLoopSleeps(times: 1)
+        try #require(abs(list.view.contentOffset.y - list.end) < 1)
+        try await list.turnWithAnimation(toWidth: width) {
+            await list.settle()
+            list.show(keyboard, part: 1.5)
+        }
+        #expect(abs(try #require(list.distanceFromTop(of: line)).atEnd - distance) < 1)
+    }
+
     @Test(
         "A reader who came to the end as a keyboard left stays there in a turn over a second later",
         arguments: [[1.1, 0], [0.6, 0.6]]
@@ -897,10 +928,10 @@ private final class ListOfDocuments {
     }
 
     /// Makes room for a keyboard below the content.
-    func show(_ keyboard: Keyboard) {
+    func show(_ keyboard: Keyboard, part: CGFloat = 1) {
         switch keyboard {
-        case .height: view.frame.size.height -= Self.keyboardHeight
-        case .inset: view.contentInset.bottom += Self.keyboardHeight
+        case .height: view.frame.size.height -= part * Self.keyboardHeight
+        case .inset: view.contentInset.bottom += part * Self.keyboardHeight
         }
         window.layoutIfNeeded()
     }
