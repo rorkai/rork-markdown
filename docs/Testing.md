@@ -271,6 +271,23 @@ Run `make test CI_TESTS=1` to use the same test settings locally. CI keeps debug
 
 Each job finishes building before it boots its simulator. The runners had three virtual cores on 2026-12-15. A simulator that boots for the first time keeps those cores busy for about 15 minutes. On iOS 27.2 the load average stayed between 300 and 570, and a build of the core took 353 s right after the boot against 39 s before it. On iOS 26.5 the same build took 123 s against 25 s (2026-12-15). Each later step names the build it relies on with `make -o`, so no step builds the core again.
 
+## The CodeQL scan
+
+CodeQL scans the Swift code of a pull request that changes the package. On `main` and once a week it also scans the example apps and the checker in `ios/Tools/CheckSwift`. CodeQL learns about Swift code by following the compiler. After each call of `swift-frontend`, its extractor compiles the same files once more and records what they declare and call. It also records every module of the SDK that they import. The extractor exists only for Intel Macs, so it runs under Rosetta on the runners (CodeQL 2.27.7, 2026-12-30).
+
+The scan therefore does not build with Xcode. `.github/codeql/compile_swift.py` calls `swiftc` for each target and stops after the type check, because the extractor needs no machine code. The script repeats the settings of `Package.swift` and of the two app projects. When a target gets another setting, a dependency or a file from a different folder, add it there too. If something is missing, the scan fails with the error of the compiler.
+
+The script has this shape for these reasons (CodeQL 2.27.7, 2026-12-30).
+
+- Every target writes a module. Without one, the extractor does not connect the calls in a target to the functions of the library, and no error says so.
+- The library and the tests compile in three parts at the same time, because a runner has three cores. The extractor tells extensions apart by their position in the target, and the macros `@Test` and `@Observable` add declarations only in the part that holds their file. Files with these macros come last, so that the positions before them are the same in every part.
+- The benchmark app compiles after the tests, because it shares two files with them. CodeQL records a file only for the target that compiles it first, and the tests call the code in these files far more often.
+- The checker reads swift-syntax through a text interface that the script writes before the scan starts. The scan then covers the calls into swift-syntax but not its source.
+- The workflow starts the script with Python instead of the shell. The tracer replaces `/bin/bash` with a copy for Intel Macs, and the compiler below it then runs under Rosetta too.
+- The workflow looks up `install_name_tool` before the scan starts. The tracer changes each program that it follows with this tool, and the first lookup took 65 s under the tracer and 3 s before it.
+
+When you change the script, compare the calls whose target CodeQL knows, not only the files. A database can hold every file and still lack those links.
+
 ## Panics
 
 Each export of the C ABI catches a panic inside itself and leaves a defined state behind. A panic in a call that takes a parser poisons that parser, an export never leaves an output set after a panic, and `rmd_buffer_free` and `rmd_parser_free` clear the caller's pointer before anything can panic. `make check-panics` proves this on a Release build of the FFI crate in `crates/rork-markdown-ffi`, with the core behind it. It links the crate into the Swift program in `ios/Checks/PanicChecks`, makes each export panic once, and prints one line per export with every promise the export broke.
