@@ -229,6 +229,18 @@ fn the_reader_goes_on_below_an_item_that_goes_away() {
 }
 
 #[test]
+fn the_reader_stays_at_the_end_after_the_last_items_go_away() {
+    for follows_end in [false, true] {
+        let mut screen = Screen::new(1..=10, 550.0);
+        screen.layout.set_follows_end(follows_end);
+        screen.set_items(1..=4);
+        assert_near(screen.offset, 140.0);
+        screen.set_items(1..=7);
+        assert_near(screen.offset, if follows_end { 470.0 } else { 140.0 });
+    }
+}
+
+#[test]
 fn a_content_that_is_shorter_for_a_moment_brings_the_reader_back() {
     let mut screen = Screen::new(1..=5, 200.0);
     let top = screen.top(2);
